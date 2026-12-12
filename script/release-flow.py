@@ -53,6 +53,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_JOBS = ('Live (macOS)', 'Live (Windows)', 'Live (Linux)')
 NEEDED_PLATFORMS = ('darwin-aarch64', 'windows-x86_64')
 VERIFY_CONTEXT = 'verify-trek'
+# What answers `agent-cli release beta|gate|promote`: a checkout whose copy of these is behind main's
+# may answer wrongly (outdated()).
+TOOLS = ('bin/agent-cli', 'script/release-flow.py', 'script/ci-gate.py', 'script/live-plan.py',
+         'script/lib/release-finish.sh', 'script/lib/notes.sh')
 STABLE = re.compile(r'v(\d+)\.(\d+)\.(\d+)')
 BETA = re.compile(r'v(\d+\.\d+\.\d+)-beta\.(\d+)')
 
@@ -109,6 +113,14 @@ class Repo:
             return
         shallow = self.git('rev-parse', '--is-shallow-repository') == 'true'
         self.git('fetch', '-q', '--no-tags', *(['--depth', '3'] if shallow else []), 'origin', commit)
+
+    def lacks(self, head, paths):
+        """The commits of <head>, newest first, that changed <paths> and aren't in this checkout."""
+        # A shallow clone's oldest commit looks like one that added every file: all of it, then.
+        if self.git('rev-parse', '--is-shallow-repository') == 'true':
+            self.git('fetch', '-q', '--no-tags', '--unshallow', 'origin', head)
+        self.have(head)
+        return self.git('log', '--format=%h %s', f'HEAD..{head}', '--', *paths).splitlines()
 
     def settled(self, commit):
         """The commit whose code <commit> is, version aside (script/lib/release-finish.sh)."""
@@ -244,6 +256,35 @@ def newest_beta(refs):
     """The newest beta of the next stable version, or None: the one a gate or a promotion means."""
     mine = betas(refs, next_version('stable', refs))
     return f'{mine[-1][0]}-beta.{mine[-1][1]}' if mine else None
+
+
+def untested_version(refs, beta=None):
+    """The stable version `release promote --untested` releases: the named beta's, or the next one."""
+    if beta is None:
+        return next_version('stable', refs)
+    beta = beta.removeprefix('v')
+    m = BETA.fullmatch('v' + beta)
+    if not m:
+        raise RuntimeError(f'{beta} is not a beta version (1.2.3-beta.N)')
+    if f'refs/tags/v{beta}' not in refs:
+        raise RuntimeError(f'origin has no tag v{beta}')
+    core = m.group(1)
+    if tuple(int(x) for x in core.split('.')) <= (stable_versions(refs) or [(0, 0, 0)])[-1]:
+        raise RuntimeError(f'{core} (or a later version) is already released as stable')
+    return core
+
+
+def outdated(repo, refs):
+    """Why this checkout's release tools can't be trusted to answer, or None: main has changed them
+    since. (A checkout from before two fixes once failed a beta whose CI had passed, and named a
+    version three betas old.) Changes of this checkout's own don't count."""
+    missing = repo.lacks(refs['refs/heads/main'], TOOLS)
+    if not missing:
+        return None
+    return (f"this checkout's release tools are behind main's, so their answer could be wrong: it lacks {len(missing)} "
+            f'commit{"" if len(missing) == 1 else "s"} that changed them (newest: {missing[0]}). '
+            'Run this from an up-to-date checkout of main (git pull --ff-only, or '
+            'git fetch origin && git worktree add --detach ../trek-main origin/main)')
 
 
 def nightly(repo, dry_run=False, today=None):

@@ -126,7 +126,8 @@ never whatever `main` is that day: it is a beta that held up, built again from t
 
 `agent-cli` prints the `gh` lines and never dispatches a release itself (`verify` is the one that
 acts: it runs the check and writes a commit status). The rules are enforced where a release is made,
-in `release.yml`, so a dispatch typed by hand meets them too.
+in `release.yml`, so a dispatch typed by hand meets them too. `beta`, `gate` and `promote` refuse to
+answer from a checkout whose release tools are behind `main`'s: run them from an up-to-date one.
 
 **Nightly.** `nightly.yml` runs at 08:23 UTC on a Linux runner for well under a minute and, most
 days nothing merged, stops there (`script/release-flow.py nightly`). It dispatches
@@ -204,7 +205,8 @@ release tries it too, so a key that stopped working is found before a promotion 
 
 A dry run reports what the gate found without enforcing it. **`-f skip_beta_check=true`** releases a
 commit past the gate, for a fix that can't wait a day (`./bin/agent-cli release promote --untested`
-prints that line, from `main`'s head); the run's summary keeps what the gate said. It isn't the way
+prints that line, from `main`'s head, for the version of the beta `--version` names or else the next
+one); the run's summary keeps what the gate said. It isn't the way
 to ship a batch.
 
 Tests: `python3 script/tests/release-flow.py` (the next versions, when a nightly goes, each check of

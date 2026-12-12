@@ -651,6 +651,16 @@ def release_flow():
     return flow, flow.Repo(repo_slug() or "dokyit/Trek", cwd=str(ROOT))
 
 
+def current_release_flow():
+    """release_flow(), refused when main has newer release tools than this checkout (not for `verify`,
+    which runs in a checkout of the beta's tag)."""
+    flow, repo = release_flow()
+    why = flow.outdated(repo, repo.refs())
+    if why:
+        raise CliError(why)
+    return flow, repo
+
+
 RELEASE_FLOW = ["./bin/agent-cli release notes     # draft the users' notes from the merged pull requests; read them over, settle what's marked",
                 "./bin/agent-cli release beta      # the batch is merged: the line that cuts a beta of main, with those notes",
                 "./bin/agent-cli release verify    # in a checkout of the beta's tag: verify-trek's check, recorded on the tag",
@@ -715,7 +725,7 @@ def release_going(repo):
 
 def release_beta(a):
     """The line that cuts the next beta from main, once CI passed on main's head."""
-    flow, repo = release_flow()
+    flow, repo = current_release_flow()
     refs = repo.refs()
     head = refs.get("refs/heads/main")
     version = a.version or flow.next_version("beta", refs)
@@ -749,7 +759,7 @@ def release_beta(a):
 
 def release_gate(a):
     """Whether a beta may become the stable release (script/release-flow.py gate)."""
-    flow, repo = release_flow()
+    flow, repo = current_release_flow()
     found = flow.gate(repo, a.version)
     return {"action": "gate", **found, "_text": flow.show(found)}
 
@@ -765,7 +775,7 @@ def release_crashes(a):
 
 def release_promote(a):
     """The lines that release a beta's commit as stable; refused until the gate passes."""
-    flow, repo = release_flow()
+    flow, repo = current_release_flow()
     found = flow.gate(repo, a.version)
     text = flow.show(found)
     if not found["ready"] and not a.untested:
@@ -776,8 +786,9 @@ def release_promote(a):
     if found["ready"]:
         core, commit, skip = found["beta"].split("-")[0], found["commit"], ""
     else:
-        # --untested: main's head, as it is, with the workflow's gate switched off.
-        core, commit, skip = flow.next_version("stable", refs), repo.settled(head), " -f skip_beta_check=true"
+        # --untested: main's head, as it is, with the workflow's gate switched off; the version is
+        # the beta's when one is named.
+        core, commit, skip = flow.untested_version(refs, a.version), repo.settled(head), " -f skip_beta_check=true"
         text.append(f"UNTESTED: {core} from main at {head[:8]}, past the beta gate")
     notes, notes_ok, problems = notes_state(core)
     if notes_ok:
