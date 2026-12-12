@@ -6,9 +6,19 @@ mod common;
 
 use common::{Trek, open, run};
 use gpui_kit::TestAppContext;
+use std::sync::{Mutex, MutexGuard};
 use trek_app::settings_view::shown;
 use trek_app::workspace::{McpCheck, McpSignIn, Route, SettingsPage};
 use trek_core::mcp_catalog::{self, Category};
+use trek_core::settings::secrets;
+
+/// The secret of the user's Google client is kept under one name in the process's secret store:
+/// the tests that keep or forget it go one at a time. Each also waits for what it last did to the
+/// secret, which Trek does off the main thread, so nothing of it lands in the next test.
+fn one_google_client_at_a_time() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Settings › Connections in a window the sheet fits in, with its integrations on screen.
 fn connections(trek: &Trek, cx: &mut TestAppContext) {
@@ -266,6 +276,7 @@ fn each_card_says_where_its_server_stands() {
 /// server is added and its sign-in starts.
 #[test]
 fn google_workspace_asks_for_your_own_client_then_signs_in_with_it() {
+    let _one = one_google_client_at_a_time();
     run(async |cx| {
         let trek = open(cx);
         connections(&trek, cx);
@@ -333,7 +344,7 @@ fn google_workspace_asks_for_your_own_client_then_signs_in_with_it() {
         );
         assert!(signing_in.is_some_and(|s| s.busy()), "its sign-in started");
         assert_eq!(
-            trek_core::settings::secrets::oauth_client_secret("google").as_deref(),
+            secrets::oauth_client_secret("google").as_deref(),
             Some("GOCSPX-test")
         );
         let file = trek.read(cx, |ws, _| serde_json::to_string(&ws.settings).unwrap());
@@ -368,6 +379,7 @@ fn google_workspace_asks_for_your_own_client_then_signs_in_with_it() {
 /// the user's own client is folded away as the advanced way.
 #[test]
 fn google_workspace_signs_in_as_trek_with_one_click() {
+    let _one = one_google_client_at_a_time();
     run(async |cx| {
         mcp_catalog::with_trek_clients_for_tests(true);
         let trek = open(cx);
@@ -409,6 +421,8 @@ fn google_workspace_signs_in_as_trek_with_one_click() {
         trek.click(cx, "mkt-own-client-open");
         trek.render(cx);
         assert!(trek.visible(cx, "mkt-client"));
+        // An older client's secret, which mustn't outlive it: this one is given none.
+        secrets::set_oauth_client_secret("google", "GOCSPX-older").unwrap();
         trek.click(cx, "mkt-client-id");
         trek.type_live(cx, "123-abc.apps.googleusercontent.com");
         // Return in the field keeps it, the form being open.
@@ -419,9 +433,14 @@ fn google_workspace_signs_in_as_trek_with_one_click() {
             })
         })
         .await;
+        trek.wait_until(cx, "the older secret gone", |_, _| {
+            secrets::oauth_client_secret("google").is_none()
+        })
+        .await;
         trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("googledrive", cx));
         trek.render(cx);
-        // Kept, it can be given up for Trek's again.
+        // Kept, it can be given up for Trek's again, its secret too.
+        secrets::set_oauth_client_secret("google", "GOCSPX-given-up").unwrap();
         assert!(trek.visible(cx, "mkt-own-client-forget"));
         trek.click(cx, "mkt-own-client-forget");
         trek.render(cx);
@@ -433,6 +452,10 @@ fn google_workspace_signs_in_as_trek_with_one_click() {
                 .map(str::to_string)),
             None
         );
+        trek.wait_until(cx, "its secret forgotten", |_, _| {
+            secrets::oauth_client_secret("google").is_none()
+        })
+        .await;
         // Google Cloud's servers (the user's own project) still want the user's client.
         trek.update(cx, |ws, _| {
             assert!(
@@ -572,7 +595,7 @@ fn a_server_of_your_own_asks_for_its_address_and_token_first() {
         assert_eq!(server.headers.len(), 1);
         assert!(server.headers[0].secret && server.headers[0].value.is_empty());
         assert_eq!(
-            trek_core::settings::secrets::mcp_header("n8n", "Authorization").as_deref(),
+            secrets::mcp_header("n8n", "Authorization").as_deref(),
             Some("Bearer n8n-test-token")
         );
         // It's the listed one, at the user's address, logo and all.

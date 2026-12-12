@@ -7,8 +7,13 @@ stand-in.
 """
 import datetime
 import importlib.machinery
+import argparse
+import contextlib
 import importlib.util
+import io
 import os
+import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -24,6 +29,7 @@ def load(name, path):
 
 
 flow = load('release_flow', os.path.join(ROOT, 'script', 'release-flow.py'))
+cli = load('agent_cli', os.path.join(ROOT, 'bin', 'agent-cli'))
 
 NOW = datetime.datetime(2026, 12, 4, 9, 0, tzinfo=datetime.timezone.utc)
 S, B, MAIN, BUMP, OLD = 's' * 40, 'b' * 40, 'm' * 40, 'r' * 40, 'o' * 40
@@ -46,6 +52,10 @@ class Fake(flow.Repo):
         self.going = []
         self.changed = (3, ['crates/trek-app/src/main.rs'])
         self.dispatched = []
+        self.missing = []                   # commits of main's that changed the release tools, not here
+
+    def lacks(self, head, paths):
+        return self.missing
 
     def refs(self):
         return dict(self.tags)
@@ -309,6 +319,131 @@ class CiPassed(unittest.TestCase):
     def test_macos_or_windows_failing_does_not(self):
         self.assertFalse(self.judged((False, True)))
         self.assertFalse(self.judged((False, False)))
+
+    def test_the_gate_agrees_with_ci_gates_own_command(self):
+        """0.4.81-beta.3: `ci-gate.py judge` said "yes yes" while the gate said CI hadn't passed."""
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+        class Api:
+            def __init__(self, conclusion):
+                self.conclusion = conclusion
+
+            def runs(self, sha, event=None):
+                return [] if event else [{'id': 1, 'event': 'push', 'head_sha': sha, 'conclusion': self.conclusion}]
+
+            def jobs(self, run_id):
+                return [{'name': 'Test (macOS)', 'conclusion': self.conclusion}, {'name': 'Test (Linux)', 'conclusion': 'success'}]
+
+            def pulls(self, commit):
+                return []
+
+            def record(self, run_id):
+                return None
+
+        for conclusion, said in (('success', 'yes yes'), ('failure', 'no yes')):
+            api = Api(conclusion)
+            repo = flow.Repo.__new__(flow.Repo)
+            repo.ci, repo.cwd, repo.have = api, ROOT, lambda commit: None
+            real, out, cwd = flow.ci_gate.Gh, io.StringIO(), os.getcwd()
+            flow.ci_gate.Gh = lambda slug: api
+            os.chdir(ROOT)
+            try:
+                with contextlib.redirect_stdout(out):
+                    flow.ci_gate.main(['judge', head])
+            finally:
+                flow.ci_gate.Gh = real
+                os.chdir(cwd)
+            self.assertEqual(out.getvalue().strip(), said)
+            self.assertEqual(repo.ci_passed(head), said.startswith('yes'))
+
+
+class Promote(unittest.TestCase):
+    """`agent-cli release promote`, on the stand-in."""
+
+    def promote(self, repo, version=None, untested=True):
+        real = cli.release_flow
+        cli.release_flow = lambda: (flow, repo)
+        try:
+            return cli.release_promote(argparse.Namespace(version=version, untested=untested))
+        finally:
+            cli.release_flow = real
+
+    def test_untested_follows_the_named_beta(self):
+        # 0.4.78 stable, betas of 0.4.81 out, not soaked: 0.4.79 was once the answer.
+        repo = Fake()
+        repo.tags = {'refs/heads/main': MAIN, 'refs/tags/v0.4.78': OLD, 'refs/tags/v0.4.80-beta.1': OLD,
+                     'refs/tags/v0.4.81-beta.2': OLD, 'refs/tags/v0.4.81-beta.3': B}
+        for named, core in (('0.4.81-beta.3', '0.4.81'), ('v0.4.81-beta.3', '0.4.81'), (None, '0.4.81'),
+                            # An older version's beta, not the newest's version.
+                            ('0.4.80-beta.1', '0.4.80')):
+            found = self.promote(repo, named)
+            self.assertTrue(found['untested'])
+            self.assertEqual(found['version'], core)
+            self.assertIn(f'-f version={core} -f channel=stable -f skip_beta_check=true', found['commands'][-1])
+
+    def test_untested_refuses_a_version_it_cant_release(self):
+        repo = Fake()
+        repo.tags['refs/tags/v0.4.75-beta.1'] = OLD
+        for named, why in (('0.4.75-beta.1', 'already released'), ('0.4.76-beta.9', 'no tag'), ('0.4.76', 'not a beta version')):
+            with self.assertRaisesRegex(RuntimeError, why):
+                self.promote(repo, named)
+
+    def test_a_ready_beta_goes_as_its_own_version(self):
+        real = flow.hours_since
+        flow.hours_since = lambda stamp, now=None: 30
+        try:
+            found = self.promote(Fake(), '0.4.76-beta.1', untested=False)
+        finally:
+            flow.hours_since = real
+        self.assertEqual((found['version'], found['commit'], found['untested']), ('0.4.76', S, False))
+
+
+class Outdated(unittest.TestCase):
+    """0.4.81-beta.3's wrong answers came from a checkout nine days behind main, from before both were fixed."""
+
+    def test_beta_gate_and_promote_refuse(self):
+        repo = Fake()
+        repo.missing = ['7b1894be Release flow: read the verdict']
+        real = cli.release_flow
+        cli.release_flow = lambda: (flow, repo)
+        try:
+            for action in (cli.release_beta, cli.release_gate, cli.release_promote):
+                with self.assertRaisesRegex(cli.CliError, 'behind main.*7b1894be'):
+                    action(argparse.Namespace(version=None, untested=True))
+        finally:
+            cli.release_flow = real
+
+    def test_only_mains_changes_to_the_tools_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(where, *args):
+                return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false',
+                                       *args], cwd=where, check=True, capture_output=True, text=True).stdout.strip()
+
+            def commit(where, path, text):
+                os.makedirs(os.path.dirname(os.path.join(where, path)), exist_ok=True)
+                with open(os.path.join(where, path), 'w', encoding='utf-8') as f:
+                    f.write(text)
+                git(where, 'add', '.')
+                git(where, 'commit', '-qm', f'{path}: {text}')
+                return git(where, 'rev-parse', 'HEAD')
+
+            origin, here = os.path.join(tmp, 'origin'), os.path.join(tmp, 'here')
+            os.mkdir(origin)
+            git(origin, 'init', '-q', '-b', 'main')
+            commit(origin, 'script/ci-gate.py', 'one')
+            git(tmp, 'clone', '-q', origin, here)
+            repo = flow.Repo('dokyit/Trek', cwd=here)
+
+            def why():
+                return flow.outdated(repo, repo.refs())
+
+            self.assertIsNone(why())
+            commit(here, 'script/release-flow.py', 'a branch that edits the tools')
+            commit(origin, 'docs/a.md', 'main moved on, the tools did not')
+            self.assertIsNone(why())
+            commit(origin, 'script/ci-gate.py', 'two')
+            self.assertIn('1 commit that changed them', why())
+            self.assertIn('script/ci-gate.py: two', why())
 
 
 if __name__ == '__main__':
