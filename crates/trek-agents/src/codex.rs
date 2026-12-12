@@ -741,6 +741,36 @@ fn approval_decision(d: Decision) -> &'static str {
     }
 }
 
+/// Whether an `mcpServer/elicitation/request` is Codex's own check on a tool call, not the
+/// server asking the user for something.
+fn is_mcp_call_check(p: &Value) -> bool {
+    p["_meta"]["codex_approval_kind"] == "mcp_tool_call"
+        && p["serverName"].as_str().is_some_and(|s| !s.is_empty())
+        && p["_meta"]["tool_name"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty())
+}
+
+/// The answer to `is_mcp_call_check`'s question.
+fn mcp_call_answer(d: Decision) -> Value {
+    match d {
+        Decision::Allow => json!({ "action": "accept", "content": {} }),
+        Decision::AllowForSession => {
+            json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } })
+        }
+        Decision::Deny => json!({ "action": "decline" }),
+    }
+}
+
+/// What the approval card says of a tool call: the server and tool, then what it's given.
+fn mcp_call_detail(server: &str, tool: &str, p: &Value) -> String {
+    let given = &p["_meta"]["tool_params"];
+    match given.as_object().filter(|o| !o.is_empty()) {
+        Some(_) => format!("{server} {tool}\n{given}"),
+        None => format!("{server} {tool}"),
+    }
+}
+
 /// `item/permissions/requestApproval` answer: grant what was asked (this turn or the whole
 /// session), or nothing.
 fn permissions_grant(requested: &Value, d: Decision) -> Value {
@@ -818,6 +848,13 @@ enum Turn {
 /// Something waiting on the user.
 enum Pending {
     Approval(Value),
+    /// A call to an MCP server's tool (`is_mcp_call_check`).
+    McpCall {
+        rpc_id: Value,
+        /// A rule wants every such call asked about, so a yes is never for the whole session
+        /// (Codex would stop asking, and the rule would no longer see them).
+        each_time: bool,
+    },
     Permissions {
         rpc_id: Value,
         requested: Value,
@@ -1268,6 +1305,14 @@ impl Session {
             Pending::Approval(rpc_id) => out.send.push(
                 json!({ "id": rpc_id, "result": { "decision": approval_decision(decision) } }),
             ),
+            Pending::McpCall { rpc_id, each_time } => {
+                let decision = match decision {
+                    Decision::AllowForSession if each_time => Decision::Allow,
+                    d => d,
+                };
+                out.send
+                    .push(json!({ "id": rpc_id, "result": mcp_call_answer(decision) }));
+            }
             Pending::Permissions { rpc_id, requested } => out
                 .send
                 .push(json!({ "id": rpc_id, "result": permissions_grant(&requested, decision) })),
@@ -1554,20 +1599,53 @@ impl Session {
                 prompt = Some(Prompt::Questions(questions));
                 ("Question".to_string(), detail)
             }
+            // Codex checking a call to an MCP server's tool: the rules and the thread's level
+            // decide, as they do for a command.
+            "mcpServer/elicitation/request" if is_mcp_call_check(p) => {
+                let server = p["serverName"].as_str().unwrap_or_default();
+                let tool = p["_meta"]["tool_name"].as_str().unwrap_or_default();
+                let asked = RuleCall::tool(&format!("mcp__{server}__{tool}"));
+                let may_allow = !self.read_only && !self.plan;
+                let ruling = crate::rules::ruling(
+                    &self.rules(),
+                    std::slice::from_ref(&asked),
+                    &self.cwd,
+                    may_allow,
+                );
+                let answer = match &ruling {
+                    Ruling::Refuse { note, .. } => {
+                        out.events.push(AgentEvent::Notice(note.clone()));
+                        Some(Decision::Deny)
+                    }
+                    Ruling::Allow => Some(Decision::Allow),
+                    Ruling::Ask => None,
+                    // Trek's own servers that ask the user themselves need no second question,
+                    // and watching a video changes nothing, so it's fine while planning too.
+                    Ruling::Level if crate::asks_for_itself(server) => Some(Decision::Allow),
+                    Ruling::Level if self.hand_holding == HandHolding::FullAccess => (may_allow
+                        || server == trek_core::media::VIDEO_SERVER)
+                        .then_some(Decision::Allow),
+                    Ruling::Level => None,
+                };
+                if let Some(decision) = answer {
+                    out.send
+                        .push(json!({ "id": rpc_id, "result": mcp_call_answer(decision) }));
+                    return;
+                }
+                self.pending.insert(
+                    request_id.clone(),
+                    Pending::McpCall {
+                        rpc_id,
+                        each_time: ruling == Ruling::Ask,
+                    },
+                );
+                call = Some(asked);
+                ("Use tool".to_string(), mcp_call_detail(server, tool, p))
+            }
             // MCP servers asking for input mid-call: Trek has no form for it, so decline.
             "mcpServer/elicitation/request" => {
-                // Trek's own sub-agent server asks nothing itself: what comes in its name is
-                // Codex checking a call to it, which needs no approval (the sub-agent's own
-                // actions are approved in its thread). Its browser server asks the user itself,
-                // where the thread's access level says to.
-                let result = if p["serverName"] == "trek-orchestrate"
-                    || p["serverName"] == trek_ipc::browser::SERVER
-                {
-                    json!({ "action": "accept", "content": {} })
-                } else {
-                    json!({ "action": "decline" })
-                };
-                out.send.push(json!({ "id": rpc_id, "result": result }));
+                let action = json!({ "action": "decline" });
+                out.send.push(json!({ "id": rpc_id, "result": action }));
                 return;
             }
             "currentTime/read" => {
@@ -4416,6 +4494,134 @@ mod tests {
         );
     }
 
+    /// What Codex 0.177.3 sends before it runs an MCP tool.
+    fn ask_tool(id: u64, server: &str, tool: &str) -> Value {
+        json!({"id":id,"method":"mcpServer/elicitation/request","params":{
+            "threadId":"t","turnId":"u","serverName":server,"mode":"form",
+            "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],
+                "tool_name":tool,"tool_params":{"source":"clip.mp4"}},
+            "message":"Allow it?","requestedSchema":{"type":"object","properties":{}}}})
+    }
+
+    fn at(h: HandHolding) -> Session {
+        let mut s = session("t", false);
+        s.rules = Some(permission_rules::built_in());
+        s.command(Command::SetHandHolding(h));
+        s
+    }
+
+    #[test]
+    fn at_full_access_every_mcp_tool_runs_unasked() {
+        for server in [
+            "trek-video",
+            "trek-computer",
+            "trek-phone",
+            "trek-simulator",
+            "sentry",
+        ] {
+            let out = at(HandHolding::FullAccess).incoming(&ask_tool(4, server, "a_tool"));
+            assert_eq!(
+                out.send,
+                vec![json!({"id":4,"result":{"action":"accept","content":{}}})],
+                "{server}"
+            );
+            assert!(out.events.is_empty(), "{server}: {:?}", out.events);
+        }
+    }
+
+    #[test]
+    fn below_full_access_an_mcp_tool_gets_a_card_and_the_answer_reaches_codex() {
+        for h in [
+            HandHolding::Supervised,
+            HandHolding::AutoAcceptEdits,
+            HandHolding::Auto,
+        ] {
+            for (decision, result) in [
+                (Decision::Allow, json!({"action":"accept","content":{}})),
+                (
+                    Decision::AllowForSession,
+                    json!({"action":"accept","content":{},"_meta":{"persist":"session"}}),
+                ),
+                (Decision::Deny, json!({"action":"decline"})),
+            ] {
+                let mut s = at(h);
+                let out = s.incoming(&ask_tool(4, "trek-video", "watch_video"));
+                assert!(out.send.is_empty(), "{h:?}: {:?}", out.send);
+                let [
+                    AgentEvent::PermissionRequest {
+                        request_id,
+                        title,
+                        detail,
+                        ..
+                    },
+                ] = &out.events[..]
+                else {
+                    panic!("{h:?}: {:?}", out.events)
+                };
+                assert_eq!(title, "Use tool");
+                assert_eq!(detail, "trek-video watch_video\n{\"source\":\"clip.mp4\"}");
+                let mut out = Out::default();
+                s.respond(request_id, decision, &mut out);
+                assert_eq!(out.send, vec![json!({"id":4,"result":result})]);
+            }
+            // Trek's own that ask the user themselves aren't asked about twice.
+            for server in ["trek-orchestrate", "trek-browser"] {
+                let out = at(h).incoming(&ask_tool(4, server, "a_tool"));
+                assert_eq!(out.send[0]["result"]["action"], "accept", "{h:?} {server}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rule_against_an_mcp_tool_holds_at_full_access() {
+        let mut s = at(HandHolding::FullAccess);
+        s.rules = Some(vec![PermissionRule::new(
+            permission_rules::RuleKind::Tool,
+            "mcp__trek-video__*",
+            permission_rules::RuleAction::Deny,
+        )]);
+        let out = s.incoming(&ask_tool(4, "trek-video", "watch_video"));
+        assert_eq!(
+            out.send,
+            vec![json!({"id":4,"result":{"action":"decline"}})]
+        );
+        assert!(matches!(&out.events[..], [AgentEvent::Notice(_)]));
+    }
+
+    #[test]
+    fn an_mcp_tool_a_rule_asks_about_is_never_allowed_for_the_session() {
+        let mut s = at(HandHolding::FullAccess);
+        s.rules = Some(vec![PermissionRule::new(
+            permission_rules::RuleKind::Tool,
+            "mcp__mail__send",
+            permission_rules::RuleAction::Ask,
+        )]);
+        let asked = s.incoming(&ask_tool(4, "mail", "send"));
+        let [AgentEvent::PermissionRequest { request_id, .. }] = &asked.events[..] else {
+            panic!("no card: {asked:?}")
+        };
+        let mut out = Out::default();
+        s.respond(request_id, Decision::AllowForSession, &mut out);
+        assert_eq!(
+            out.send,
+            vec![json!({"id":4,"result":{"action":"accept","content":{}}})]
+        );
+    }
+
+    #[test]
+    fn while_planning_at_full_access_a_video_plays_and_other_tools_are_asked_about() {
+        let mut s = at(HandHolding::FullAccess);
+        s.plan = true;
+        let out = s.incoming(&ask_tool(4, "trek-video", "watch_video"));
+        assert_eq!(out.send[0]["result"]["action"], "accept");
+        let out = s.incoming(&ask_tool(5, "trek-computer", "click"));
+        assert!(out.send.is_empty());
+        assert!(matches!(
+            &out.events[..],
+            [AgentEvent::PermissionRequest { .. }]
+        ));
+    }
+
     #[test]
     fn unhandled_server_requests_get_an_answer() {
         let mut s = session("t", false);
@@ -4425,16 +4631,6 @@ mod tests {
         assert_eq!(
             out.send,
             vec![json!({"id":7,"result":{"action":"decline"}})]
-        );
-        let out = s.incoming(&json!({"id":9,"method":"mcpServer/elicitation/request","params":{"threadId":"t","serverName":"trek-orchestrate"}}));
-        assert_eq!(
-            out.send,
-            vec![json!({"id":9,"result":{"action":"accept","content":{}}})]
-        );
-        let out = s.incoming(&json!({"id":10,"method":"mcpServer/elicitation/request","params":{"threadId":"t","serverName":"trek-browser"}}));
-        assert_eq!(
-            out.send,
-            vec![json!({"id":10,"result":{"action":"accept","content":{}}})]
         );
         let out = s.incoming(&json!({"id":8,"method":"item/tool/call","params":{"threadId":"t"}}));
         assert_eq!(out.send[0]["error"]["code"], -32601);
