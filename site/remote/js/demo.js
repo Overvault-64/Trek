@@ -20,40 +20,19 @@ const agents = [
 ];
 // How the demo computer looks: `?demo&look=journal` (or `console`) puts one of Trek's themes on it, as
 // the iPhone's demo Mac takes `-TrekDemoMacTheme`; otherwise Trek's own, as a new computer has on.
-const LOOKS = {
-  journal: {
-    id: 'journal',
-    name: 'Journal',
-    description: 'Warm paper, the conversation set in a serif, olive-ink accents.',
-    mode: 'light',
-    ui_font: 'sans',
-    conversation_font: 'serif',
-    ui_size: 15,
-    conversation_size: 16,
-    corners: 1.25,
-    density: 'roomy',
-    motion: 'calm',
-    dark: { accent: '#B7C77EFF', on_accent: '#141A06FF', window: '#14110EFF', sidebar: '#191612FF', surface: '#221E19FF', raised: '#1D1915FF', text: '#ECE4D8FF', muted: '#9B9082FF', border: '#2E2922FF' },
-    light: { accent: '#56692AFF', on_accent: '#FFFFFFFF', window: '#FBF8F2FF', sidebar: '#F3EEE5FF', surface: '#F0EAE0FF', raised: '#FFFDF9FF', text: '#231E19FF', muted: '#776C61FF', border: '#E4DACCFF' },
-  },
-  console: {
-    id: 'console',
-    name: 'Console',
-    description: 'Every word in monospace, square corners, phosphor green on soft black.',
-    mode: 'dark',
-    ui_font: 'mono',
-    conversation_font: 'mono',
-    ui_size: 13,
-    conversation_size: 13.5,
-    corners: 0.25,
-    density: 'compact',
-    motion: 'brisk',
-    dark: { accent: '#6BDB9AFF', on_accent: '#06140CFF', window: '#0B0D0CFF', sidebar: '#0E1110FF', surface: '#151A18FF', raised: '#121615FF', text: '#D4DDD7FF', muted: '#7C8A82FF', border: '#222A26FF' },
-    light: { accent: '#17804AFF', on_accent: '#FFFFFFFF', window: '#F6F6F1FF', sidebar: '#EEEEE7FF', surface: '#E9EAE2FF', raised: '#FBFBF7FF', text: '#1A1E1BFF', muted: '#646B65FF', border: '#DADBD1FF' },
-  },
-};
 const TREK = { id: 'trek', name: 'Trek', description: 'Night and Paper, as Trek comes.', mode: 'any', ui_font: 'sans', conversation_font: 'sans', ui_size: 14, conversation_size: 14.5, corners: 1, density: 'regular', motion: 'standard', dark: {}, light: {} };
-const look = { theme: LOOKS[typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('look')] || TREK };
+/** The theme `?look=` names, from `demo/looks.json` (theme files, as the computer would read them). */
+async function demoLook() {
+  const id = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('look');
+  if (!id) return null;
+  try {
+    const looks = await (await fetch(new URL('./demo/looks.json', import.meta.url))).json();
+    return Object.hasOwn(looks, id) ? looks[id] : null;
+  } catch {
+    return null;
+  }
+}
+const look = { theme: (await demoLook()) || TREK };
 
 const ref = (p) => ({ id: p.id, name: p.name, hue: p.hue, monogram: p.monogram });
 const agentRef = (a) => ({ key: a.key, name: a.name, logo: a.logo });

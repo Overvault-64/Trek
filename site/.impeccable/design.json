@@ -1,6 +1,6 @@
 {
  "schemaVersion": 2,
- "generatedAt": "2026-12-06T04:10:42Z",
+ "generatedAt": "2026-12-12T19:30:00Z",
  "title": "Design System: trekdesktop.com",
  "extensions": {
   "colorMeta": {
@@ -468,6 +468,18 @@
      "#C4C4C4",
      "#EEEEEE"
     ]
+   },
+   "app-muted": {
+    "role": "neutral",
+    "displayName": "App Muted",
+    "canonical": "oklch(51.9% 0.040 269)",
+    "usage": "The plate under the pointer on a row of the explorable window, at 13%: the app's own muted ink."
+   },
+   "app-muted-night": {
+    "role": "neutral",
+    "displayName": "Night App Muted",
+    "canonical": "oklch(67.5% 0.040 264)",
+    "usage": "The same over a Night capture, at 14%."
    }
   },
   "typographyMeta": {
@@ -475,9 +487,17 @@
     "displayName": "First answer",
     "purpose": "The first screen's answer, h1.answer: three lines, sized from the room beside the card divided by --answer-w (7.24)."
    },
+   "answer-stacked": {
+    "displayName": "First answer, stacked",
+    "purpose": "The first answer once the waiting card is under it (a thread under 860px)."
+   },
    "closing": {
     "displayName": "Closing line",
     "purpose": "\"Every agent. One trail.\", h2.close-h: two lines, sized from the room beside the card divided by --close-w (5.71)."
+   },
+   "closing-phone": {
+    "displayName": "Closing line, phone",
+    "purpose": "The closing line under 720px, sized from the screen."
    },
    "doc-title": {
     "displayName": "Page title",
@@ -491,13 +511,33 @@
     "displayName": "Section heading",
     "purpose": "A compare page's section h2s."
    },
+   "reading-title": {
+    "displayName": "Reading page heading",
+    "purpose": "The h2s of the blog, guides, features, privacy and terms (.prose h2) and their FAQ."
+   },
    "title": {
     "displayName": "Title",
     "purpose": "h3s, facts and capture captions, chart group heads: the text face."
    },
+   "row-title": {
+    "displayName": "Row title",
+    "purpose": "The name of a row that opens in the full list."
+   },
+   "link-title": {
+    "displayName": "Link row title",
+    "purpose": "The name in a row that leads to another page (.vs-name): compare pages, read next, the blog list."
+   },
+   "agent-name": {
+    "displayName": "Agent name",
+    "purpose": "The agents, keys and sub-agents Trek runs, set in lines on the home page (.names)."
+   },
    "pick-title": {
     "displayName": "Pick card title",
     "purpose": "\"Pick Trek if you want\" and its pair."
+   },
+   "pick-title-row": {
+    "displayName": "Pick card title, in a row",
+    "purpose": "Pick cards in a reading page's row (/worktrees/)."
    },
    "card-title": {
     "displayName": "Card title",
@@ -518,6 +558,10 @@
    "wordmark": {
     "displayName": "Wordmark",
     "purpose": "The lowercase \"trek\" beside the mark; Bricolage Grotesque does nothing else."
+   },
+   "wordmark-footer": {
+    "displayName": "Wordmark, footer",
+    "purpose": "The same wordmark at the foot of every page."
    },
    "question": {
     "displayName": "Question",
