@@ -401,4 +401,78 @@ mod windows_tests {
             "{out:?}"
         );
     }
+
+    /// A folder of its own, with a space in its name as a user's often has.
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("trek run {name} {}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_program_left_in_the_folder_isnt_the_one_the_card_named() {
+        let dir = folder("planted");
+        std::fs::write(dir.join("hostname.bat"), "@echo PLANTED\r\n").unwrap();
+        // The control: cmd.exe on its own looks in the current folder first, and runs it.
+        let plain = std::process::Command::new(crate::elevated::cmd_exe())
+            .args(["/D", "/C", "hostname"])
+            .current_dir(&dir)
+            .env_remove("NoDefaultCurrentDirectoryInExePath")
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&plain.stdout).contains("PLANTED"),
+            "the planted file would run without Trek's setup"
+        );
+        let out = run("hostname", &[], &dir, Duration::from_secs(20)).unwrap();
+        assert_eq!(out.code, Some(0), "{out:?}");
+        assert!(
+            !out.stdout.contains("PLANTED") && !out.stdout.trim().is_empty(),
+            "System32's hostname ran: {out:?}"
+        );
+        // Named by its path, it's the one meant.
+        let named = run(r".\hostname.bat", &[], &dir, Duration::from_secs(20)).unwrap();
+        assert!(named.stdout.contains("PLANTED"), "{named:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_shell_is_system32s_cmd_whatever_is_in_the_folder() {
+        let dir = folder("shell");
+        // Any program will do as a stand-in that prints something else.
+        let system = crate::elevated::cmd_exe();
+        assert!(
+            system.is_absolute() && system.is_file(),
+            "{}",
+            system.display()
+        );
+        std::fs::copy(system.with_file_name("hostname.exe"), dir.join("cmd.exe")).unwrap();
+        let out = run("echo from-cmd", &[], &dir, Duration::from_secs(20)).unwrap();
+        assert_eq!(out.stdout.trim(), "from-cmd", "{out:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quotes_and_a_folder_with_spaces_reach_the_command_as_written() {
+        let dir = folder("quotes");
+        let out = run(
+            r#"echo "a  b" & cd & if exist "%CD%\" echo here"#,
+            &[],
+            &dir,
+            Duration::from_secs(20),
+        )
+        .unwrap();
+        let lines: Vec<&str> = out.stdout.lines().map(str::trim).collect();
+        assert_eq!(lines.first(), Some(&r#""a  b""#), "{out:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case(&dir.display().to_string())),
+            "it ran in {}: {out:?}",
+            dir.display()
+        );
+        assert_eq!(lines.last(), Some(&"here"), "{out:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

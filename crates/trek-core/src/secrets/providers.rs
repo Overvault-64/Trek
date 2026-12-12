@@ -49,8 +49,17 @@ pub fn program(provider: Provider) -> Option<PathBuf> {
     if (cfg!(test) || crate::paths::isolated())
         && let Some(dir) = std::env::var_os(TEST_BIN_ENV)
     {
-        let path = PathBuf::from(dir).join(name);
-        return path.is_file().then_some(path);
+        // On Windows a stand-in is `op.exe` or a script, `op.cmd`: a file named `op` won't run.
+        let dir = PathBuf::from(dir);
+        let names: &[&str] = if cfg!(windows) {
+            &[".exe", ".cmd"]
+        } else {
+            &[""]
+        };
+        return names
+            .iter()
+            .map(|ext| dir.join(format!("{name}{ext}")))
+            .find(|p| p.is_file());
     }
     // Asked again as the system has it now: a CLI winget just installed is on the user's Path
     // before Trek's own PATH has it.
