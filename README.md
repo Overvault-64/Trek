@@ -159,7 +159,7 @@ Claude Code, Codex, OpenCode, Cursor, Copilot, API and local models. On macOS, W
   <tr><th colspan="4" align="left">Accounts and secrets</th></tr>
   <tr>
     <td valign="top"><img src="docs/assets/icons/features/puzzle.svg" width="22" height="22" alt=""><br><b>Connections</b><br><sub>Gmail, Notion, GitHub and over 180 more, or your own MCP servers</sub></td>
-    <td valign="top"><img src="docs/assets/icons/features/key-round.svg" width="22" height="22" alt=""><br><b>Password managers</b><br><sub>1Password and Bitwarden; the agent never sees the value</sub></td>
+    <td valign="top"><img src="docs/assets/icons/features/key-round.svg" width="22" height="22" alt=""><br><b>Password managers</b><br><sub>1Password and Bitwarden, used for the agent with your OK</sub></td>
     <td valign="top"><img src="docs/assets/icons/features/lock.svg" width="22" height="22" alt=""><br><b>Link</b><br><sub>Agents ask to pay; you approve each one (macOS, US and Canada)</sub></td>
     <td valign="top"><img src="docs/assets/icons/features/shield-check.svg" width="22" height="22" alt=""><br><b>A bot’s own access</b><br><sub>Only the tools and accounts you give it</sub></td>
   </tr>

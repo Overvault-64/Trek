@@ -249,7 +249,7 @@
         "The longest list of agents: 34 named",
         "SSH hosts and a cloud VM per workspace",
         "Bots in Slack, Linear and GitHub",
-        "A phone app for Android as well as iOS"
+        "A phone app for Android and iOS, in beta"
       ],
       "pick_trek": [
         "Commands that ask first by default",

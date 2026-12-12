@@ -208,7 +208,7 @@ def hub(kind, reg):
                     'repository its files go back too. Trek also has an editor with language servers, a terminal, live cards for pull requests and CI, '
                     'an iOS Simulator on a Mac, an Android emulator or phone, and your history from Claude Code, Codex and OpenCode. <a href="/#every">The full list</a> is on the home page.</p>'
                     '<p class="hub-note">Settings › Connections gives your agents other services, more than 180 of them listed to add, such as Gmail, Google Calendar, Outlook, Notion and GitHub. '
-                    'Agents can use a secret from 1Password, Bitwarden or Trek’s own store once you allow it, and never see its value. '
+                    'Agents can use a secret from 1Password, Bitwarden or Trek’s own store once you allow it, and Trek puts it in place rather than handing it to them. '
                     'On a Mac in the US or Canada, an agent can ask to pay with your Link wallet, within limits you set and with your Touch ID each time. '
                     'A bot, which you can also reach from Telegram, gets only the tools and accounts you give it, and asks every time before it sends, deletes or spends.</p>'
                     '<p class="hub-note"><a href="/guides/best-apps-to-run-coding-agents/">Trek’s maker ranked 15 apps that run several agents</a> on 4 December 2026. '

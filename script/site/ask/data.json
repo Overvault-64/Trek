@@ -3,7 +3,7 @@
  "rows": [
   {
    "name": "Agents",
-   "items": "<li>Your CLI agents, with the logins you have</li><li>Any ACP agent, from the registry or your own</li><li>API keys and local models</li><li>Several accounts for Claude Code, Codex or Grok</li><li>Agents ask agents for a second opinion</li><li>Sub-agents, shown in their thread</li><li>Hand work off to a fresh thread</li><li>Four hand-holding levels, plus Plan mode</li><li>Rules that allow, ask or deny commands, edits and tools</li><li>Your MCP servers and skills, for every agent</li><li>Gmail, Notion, GitHub and over 180 more to connect</li><li>Secrets from 1Password or Bitwarden, used but never shown</li><li>Bots, with only the access you give them</li><li>Agent CLI updates, one click away</li>"
+   "items": "<li>Your CLI agents, with the logins you have</li><li>Any ACP agent, from the registry or your own</li><li>API keys and local models</li><li>Several accounts for Claude Code, Codex or Grok</li><li>Agents ask agents for a second opinion</li><li>Sub-agents, shown in their thread</li><li>Hand work off to a fresh thread</li><li>Four hand-holding levels, plus Plan mode</li><li>Rules that allow, ask or deny commands, edits and tools</li><li>Your MCP servers and skills, for every agent</li><li>Gmail, Notion, GitHub and over 180 more to connect</li><li>Secrets from 1Password or Bitwarden, used with your OK</li><li>Bots, with only the access you give them</li><li>Agent CLI updates, one click away</li>"
   },
   {
    "name": "Inbox and threads",
