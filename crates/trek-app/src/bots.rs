@@ -17,6 +17,7 @@
 
 mod access;
 mod chat_app;
+mod coat;
 mod group;
 mod memory;
 mod plush;

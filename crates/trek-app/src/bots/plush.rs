@@ -185,13 +185,17 @@ pub(super) fn draw(
     look: Option<(f32, f32)>,
 ) -> Div {
     let shape = Avatar::shape(n);
-    let (_, light, dark) = COLORS[Avatar::palette(n) as usize];
-    let gradient = || {
-        linear_gradient(
-            155.,
-            linear_color_stop(rgb(light), 0.),
-            linear_color_stop(rgb(dark), 1.),
-        )
+    let palette = Avatar::palette(n);
+    // The transparent border leaves space for the ends of the fibers.
+    let patch = |x: f32, y: f32, w: f32, h: f32, body: bool| {
+        let (w, h) = (w * s * 1.12, h * s * 1.12);
+        img(super::coat::coat(palette, body))
+            .absolute()
+            .left(px(x * s - w / 2.))
+            .top(px(y * s - h / 2.))
+            .w(px(w))
+            .h(px(h))
+            .object_fit(ObjectFit::Fill)
     };
     let hop = (pat * std::f32::consts::PI).sin().max(0.);
     let beat = (t * match mood {
@@ -210,7 +214,7 @@ pub(super) fn draw(
             .h(px(h * s))
             .rounded_full()
     };
-    let fur = |x: f32, y: f32, w: f32, h: f32| ball(x, y - breath, w, h).bg(gradient());
+    let fur = |x: f32, y: f32, w: f32, h: f32| patch(x, y - breath, w, h, false);
     let mut body = div()
         .relative()
         .size(px(s))
@@ -219,7 +223,7 @@ pub(super) fn draw(
     let wiggle = (t * 3.).sin() * 0.024;
     for side in [-1., 1.] {
         let x = 0.5 + side * 0.225;
-        body = body.child(ball(x, 0.84 - hop * 0.10, 0.23, 0.14).bg(rgb(dark)));
+        body = body.child(patch(x, 0.84 - hop * 0.10, 0.23, 0.14, false));
         let (dx, y, w, h) = match shape {
             1 => (0.21, 0.23, 0.265, 0.265),
             2 => (0.15, 0.205, 0.16, 0.38),
@@ -240,16 +244,14 @@ pub(super) fn draw(
         _ => 0.65,
     };
     let width = if shape == 6 { 0.86 } else { 0.77 };
-    body = body.child(
-        ball(
-            0.5,
-            0.87 - height / 2. - breath * 0.65,
-            width - breath,
-            height + breath,
-        )
-        .rounded(px(s * 0.30)) // scale: ok — the body contour scales with the character.
-        .bg(gradient()),
-    );
+    let lean = look.map_or(0., |(x, _)| x.clamp(-1., 1.) * 0.025);
+    body = body.child(patch(
+        0.5 + lean,
+        0.87 - height / 2. - breath * 0.65,
+        width - breath,
+        height + breath,
+        true,
+    ));
     let blink = t > 0. && t % 3.7 < 0.15;
     let happy = pat < 1. || hover || mood == Mood::Happy;
     let gaze = look.map_or_else(
@@ -257,7 +259,7 @@ pub(super) fn draw(
         |(x, _)| x.clamp(-1., 1.) * 0.066,
     );
     for side in [-1., 1.] {
-        let x = 0.5 + side * 0.131 + gaze;
+        let x = 0.5 + side * 0.131 + gaze + lean;
         let y = 0.54 + look.map_or(0., |(_, y)| y.clamp(-1., 1.) * 0.045) - breath
             + match mood {
                 Mood::Thinking => -0.068,
@@ -290,7 +292,7 @@ pub(super) fn draw(
             body = body.child(ball(x - side * 0.023, y - 0.11, 0.085, 0.027).bg(ink));
         }
         body = body.child(
-            ball(0.5 + side * 0.24 + gaze, y + 0.078, 0.093, 0.047)
+            ball(0.5 + side * 0.24 + gaze + lean, y + 0.078, 0.093, 0.047)
                 .bg(Hsla::from(rgb(0xffb4cc)).opacity(0.58)),
         );
     }
