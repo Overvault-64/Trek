@@ -5,14 +5,15 @@
 //! access); everything is in the audit log. The rows and the integrations sheet show them.
 //!
 //! The provider here is a stand-in `op` (`TREK_SECRETS_BIN`), written at run time with a value
-//! made at run time: no secret is in this file.
-#![cfg(unix)]
+//! made at run time: no secret is in this file. On Windows the stand-in is `op.cmd` and the
+//! commands are cmd.exe's (`%STRIPE_KEY%`), as Trek runs them there.
 
 mod common;
 
 use common::{Trek, open_with, run};
 use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -44,15 +45,27 @@ fn made_up_value() -> String {
 fn stand_in_op(value: &str) -> PathBuf {
     let dir = common::data_dir().join(format!("secrets-bin-{}", made_up_value()));
     std::fs::create_dir_all(&dir).unwrap();
-    let op = dir.join("op");
+    #[cfg(unix)]
+    {
+        let op = dir.join("op");
+        std::fs::write(
+            &op,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in\n  account) echo '[{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]' ;;\n  read) printf '%s' '{value}' ;;\n  *) echo \"[ERROR] 2026/12/10 10:00:00 unknown command\" >&2; exit 1 ;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // `set /p` with no input prints its prompt without a line ending, as printf '%s' does.
+    #[cfg(windows)]
     std::fs::write(
-        &op,
+        dir.join("op.cmd"),
         format!(
-            "#!/bin/sh\ncase \"$1\" in\n  account) echo '[{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]' ;;\n  read) printf '%s' '{value}' ;;\n  *) echo \"[ERROR] 2026/12/10 10:00:00 unknown command\" >&2; exit 1 ;;\nesac\n"
+            "@echo off\r\nif \"%~1\"==\"account\" (\r\n  echo [{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"read\" (\r\n  <nul set /p =\"{value}\"\r\n  exit /b 0\r\n)\r\necho [ERROR] 2026/12/10 10:00:00 unknown command 1>&2\r\nexit /b 1\r\n"
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&op, std::fs::Permissions::from_mode(0o755)).unwrap();
     // SAFETY: tests here run one at a time (`one_at_a_time`), and nothing reads it elsewhere.
     unsafe { std::env::set_var(trek_core::secrets::providers::TEST_BIN_ENV, &dir) };
     dir
@@ -146,7 +159,11 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
         assert!(!listed.contains(&value));
 
         // A use asks on the card: the command, the reference, where it goes, and why.
-        let command = "printf 'key=%s\\n' \"$STRIPE_KEY\"";
+        let command = if cfg!(windows) {
+            "echo key=%STRIPE_KEY%"
+        } else {
+            "printf 'key=%s\\n' \"$STRIPE_KEY\""
+        };
         let rx = call(
             &trek,
             cx,
@@ -229,7 +246,11 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
             cx,
             &id,
             trek_ipc::RUN_WITH_SECRETS,
-            run_params("curl -H \"Authorization: Bearer $STRIPE_KEY\" https://api.example.net/v1"),
+            run_params(if cfg!(windows) {
+                "curl -H \"Authorization: Bearer %STRIPE_KEY%\" https://api.example.net/v1"
+            } else {
+                "curl -H \"Authorization: Bearer $STRIPE_KEY\" https://api.example.net/v1"
+            }),
         );
         let (request, _, detail) = card(&trek, cx, &id).await;
         assert!(detail.contains("Sends to: api.example.net"), "{detail}");
@@ -279,9 +300,14 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
             .map(PathBuf::from)
             .expect("a path");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), value);
+        #[cfg(unix)]
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
+        );
+        assert!(
+            trek_private::is_private(&path).unwrap(),
+            "only the user can read it"
         );
         assert!(trek_core::session_secrets::forget_turn(&id));
         assert!(!path.exists());
