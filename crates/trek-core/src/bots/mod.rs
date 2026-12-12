@@ -43,8 +43,7 @@ pub use group::Group;
 pub use schedule::Schedule;
 pub use store::{Avatar, Bot, Log, LogEntry, TrekBot};
 
-/// How many of Trek's own bot characters there are to pick from (`Avatar::Pal`), drawn from
-/// `bots/pal-<n>-<size>.png` in Trek's assets.
+/// Number of base shapes. Desktop palettes do not change the phone's picture IDs.
 pub const PALS: u8 = 8;
 
 /// A standing job for a Trek bot: what New bot offers first, each with a name, a character and

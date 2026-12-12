@@ -78,7 +78,36 @@ impl Avatar {
 
     /// A character Trek ships, kept in range (a file from a later Trek may name one this doesn't).
     pub fn pal(n: u8) -> Avatar {
-        Avatar::Pal(n.clamp(1, super::PALS))
+        Avatar::Pal(if (128..192).contains(&n) {
+            n
+        } else {
+            n.clamp(1, super::PALS)
+        })
+    }
+
+    /// Legacy IDs keep their own matching palette. Reserve 128..192 for
+    /// explicit palette/shape pairs so old IDs and the ID hash stay stable.
+    pub fn styled(shape: u8, palette: u8) -> Self {
+        let shape = shape.clamp(1, super::PALS);
+        if shape - 1 == palette {
+            Self::Pal(shape)
+        } else {
+            Self::Pal(128 + (palette % 8) * 8 + shape - 1)
+        }
+    }
+    pub fn shape(n: u8) -> u8 {
+        if (128..192).contains(&n) {
+            n % 8 + 1
+        } else {
+            n.clamp(1, super::PALS)
+        }
+    }
+    pub fn palette(n: u8) -> u8 {
+        if (128..192).contains(&n) {
+            (n - 128) / 8
+        } else {
+            Self::shape(n) - 1
+        }
     }
 }
 
@@ -504,6 +533,23 @@ mod tests {
         assert_eq!(TrekBot::asked("And shorter"), "And shorter");
         // Someone typing the words is shown as typed.
         assert_eq!(TrekBot::asked("Now: hi"), "Now: hi");
+    }
+
+    #[test]
+    fn all_plush_styles_round_trip() {
+        for shape in 1..=8 {
+            for color in 0..8 {
+                let Avatar::Pal(n) = Avatar::styled(shape, color) else {
+                    unreachable!()
+                };
+                assert_eq!(Avatar::shape(n), shape);
+                assert_eq!(Avatar::palette(n), color);
+                assert_eq!(Avatar::pal(n), Avatar::Pal(n));
+                if shape == color + 1 {
+                    assert_eq!(n, shape);
+                }
+            }
+        }
     }
 
     #[test]

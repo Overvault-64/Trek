@@ -75,7 +75,7 @@ fn pal_hash(n: u8) -> String {
 
 fn avatar_hash(a: &Avatar) -> String {
     match a {
-        Avatar::Pal(n) => pal_hash(*n),
+        Avatar::Pal(n) => pal_hash(Avatar::shape(*n)),
         Avatar::Image(path) => super::icons::hash_of(&format!("file:{}", path.display())),
     }
 }
@@ -876,7 +876,7 @@ impl Workspace {
             )));
         };
         Some(match bot.avatar() {
-            Avatar::Pal(n) => pal(n),
+            Avatar::Pal(n) => pal(Avatar::shape(n)),
             Avatar::Image(path) => std::fs::read(&path)
                 .map(|bytes| {
                     let svg = path

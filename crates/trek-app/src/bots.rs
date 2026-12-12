@@ -19,6 +19,8 @@ mod access;
 mod chat_app;
 mod group;
 mod memory;
+mod plush;
+use plush::{Mood, portrait};
 
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
@@ -1070,11 +1072,13 @@ impl BotsView {
                             .gap(px(11.))
                             .rounded(px(radius::CARD))
                             .cursor_pointer()
-                            .when(active, |el| el.bg(theme.foreground.opacity(0.07)))
+                            .when(active, |el| {
+                                el.bg(plush::tint(bot, theme.foreground).opacity(0.15))
+                            })
                             .when(!active, |el| {
                                 el.hover(|s| s.bg(theme.foreground.opacity(0.035)))
                             })
-                            .child(avatar(bot, 38.))
+                            .child(portrait(&bot.avatar(), 46., plush::mood(bot, status, ws)))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -1230,6 +1234,7 @@ impl BotsView {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
         let status = ws.bot_status(bot, &ws.threads_calling());
+        let mood = plush::mood(bot, status, ws);
         let trek = bot.platform == Platform::Trek;
         let fresh = self.fresh.contains(&bot.id);
         let id = bot.id.clone();
@@ -1247,7 +1252,8 @@ impl BotsView {
         };
         h_flex()
             .flex_none()
-            .h(px(60.))
+            .h(px(74.))
+            .bg(plush::tint(bot, theme.foreground).opacity(0.075))
             .px(px(20.))
             .gap(px(10.))
             .border_b_1()
@@ -1262,7 +1268,7 @@ impl BotsView {
                     .min_w_0()
                     .gap(px(11.))
                     .cursor_pointer()
-                    .child(avatar(bot, 38.))
+                    .child(portrait(&bot.avatar(), 54., mood))
                     .child(
                         v_flex()
                             .min_w_0()
@@ -1288,7 +1294,9 @@ impl BotsView {
                         cx.notify();
                     })),
             )
-            .when(status.said(), |el| el.child(state_chip(bot, status, cx)))
+            .when(status.said(), |el| {
+                el.child(state_chip(bot, status, mood, cx))
+            })
             .when(trek, |el| {
                 let bid = id.clone();
                 el.child(
@@ -1400,11 +1408,19 @@ impl BotsView {
                     } else if working && !task.steps.iter().any(|(_, s)| *s == ToolStatus::Running)
                     {
                         // A step at work already turns in the list above.
-                        out.push(working_line(&task.steps, cx));
+                        out.push(working_line(bot, &task.steps, cx));
                     }
                     if last
-                        && let Some(card) =
-                            result_card(&thread, &title, state, asks.clone(), &task, compact, cx)
+                        && let Some(card) = result_card(
+                            bot,
+                            &thread,
+                            &title,
+                            state,
+                            asks.clone(),
+                            &task,
+                            compact,
+                            cx,
+                        )
                     {
                         out.push(card);
                     }
@@ -1463,7 +1479,7 @@ impl BotsView {
             }
         }
         if busy {
-            out.push(working_line(&[], cx));
+            out.push(working_line(bot, &[], cx));
         }
         out
     }
@@ -1706,7 +1722,7 @@ impl BotsView {
             .pt(px(60.))
             .items_center()
             .gap(px(10.))
-            .child(avatar(bot, 96.))
+            .child(portrait(&bot.avatar(), 126., Mood::Idle))
             .child(
                 div()
                     .text_size(px(text::HEADING))
@@ -2030,6 +2046,7 @@ impl BotsView {
         let mut columns: Vec<AnyElement> = vec![];
         for (i, bot) in bots.iter().enumerate() {
             let status = self.workspace.read(cx).bot_status(bot, &needing);
+            let mood = plush::mood(bot, status, self.workspace.read(cx));
             let messages = self.messages(bot, true, cx);
             let empty = messages.is_empty();
             let input = self.columns.get(&bot.id).cloned();
@@ -2059,7 +2076,7 @@ impl BotsView {
                             .cursor_pointer()
                             .border_b_1()
                             .border_color(theme.foreground.opacity(0.05))
-                            .child(avatar(bot, 30.))
+                            .child(portrait(&bot.avatar(), 34., mood))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -2079,7 +2096,9 @@ impl BotsView {
                                             .child(bot.role()),
                                     ),
                             )
-                            .when(status.said(), |el| el.child(state_chip(bot, status, cx)))
+                            .when(status.said(), |el| {
+                                el.child(state_chip(bot, status, mood, cx))
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.board = false;
                                 this.pick(pick.clone(), cx);
@@ -2341,25 +2360,28 @@ impl BotsView {
             v_flex()
                 .gap(px(10.))
                 .child(
-                    h_flex().gap(px(14.)).child(avatar(bot, 64.)).child(
-                        v_flex()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(text::HEADING))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(bot.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(text::LABEL))
-                                    .text_color(theme.muted_foreground)
-                                    .child(match bot.platform {
-                                        Platform::Trek => "One of Trek's bots".to_string(),
-                                        p => format!("On {}", p.label()),
-                                    }),
-                            ),
-                    ),
+                    h_flex()
+                        .gap(px(14.))
+                        .child(portrait(&bot.avatar(), 88., Mood::Idle))
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(text::HEADING))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(bot.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(text::LABEL))
+                                        .text_color(theme.muted_foreground)
+                                        .child(match bot.platform {
+                                            Platform::Trek => "One of Trek's bots".to_string(),
+                                            p => format!("On {}", p.label()),
+                                        }),
+                                ),
+                        ),
                 )
                 .child(picker)
                 .into_any_element(),
@@ -2751,7 +2773,11 @@ impl BotsView {
             .gap(px(4.))
             .flex_wrap();
         for n in 1..=PALS {
-            let on = *now == Avatar::Pal(n);
+            let choice = match now {
+                Avatar::Pal(a) => Avatar::styled(n, Avatar::palette(*a)),
+                _ => Avatar::Pal(n),
+            };
+            let on = *now == choice;
             let id = id.clone();
             row = row.child(
                 div()
@@ -2769,25 +2795,58 @@ impl BotsView {
                         transparent_black()
                     })
                     .hover(|s| s.bg(theme.foreground.opacity(0.05)))
-                    .child(pal_image(n, 38.))
+                    .child(portrait(&choice, 44., Mood::Idle))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_avatar(id.as_deref(), Avatar::Pal(n), cx)
+                        this.set_avatar(id.as_deref(), choice.clone(), cx)
                     })),
             );
         }
         let own = matches!(now, Avatar::Image(_));
-        row.child(
-            Button::new("bot-avatar-image")
-                .small()
-                .ghost()
-                .selected(own)
-                .icon(Icon::new(crate::assets::Lucide::ImagePlus))
-                .label("Your picture")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_picture(id.clone(), window, cx)
-                })),
-        )
-        .into_any_element()
+        let mut colors = h_flex().gap(px(8.)).flex_wrap();
+        if let Avatar::Pal(n) = now {
+            for (i, (name, _, color)) in plush::COLORS.into_iter().enumerate() {
+                let id = id.clone();
+                let choice = Avatar::styled(Avatar::shape(*n), i as u8);
+                colors = colors.child(
+                    div()
+                        .id(("bot-color", i))
+                        .test_support()
+                        .role(Role::Button)
+                        .aria_label(name)
+                        .cursor_pointer()
+                        .rounded_full()
+                        .p(px(3.))
+                        .border_2()
+                        .border_color(if choice == *now {
+                            theme.foreground
+                        } else {
+                            transparent_black()
+                        })
+                        .hover(|s| s.bg(theme.foreground.opacity(0.1)))
+                        .child(div().size(px(20.)).rounded_full().bg(rgb(color)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_avatar(id.as_deref(), choice.clone(), cx)
+                        })),
+                );
+            }
+        }
+        v_flex()
+            .gap(px(8.))
+            .child(row)
+            .child(
+                colors.child(
+                    Button::new("bot-avatar-image")
+                        .small()
+                        .ghost()
+                        .selected(own)
+                        .icon(Icon::new(crate::assets::Lucide::ImagePlus))
+                        .label("Your picture")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.pick_picture(id.clone(), window, cx)
+                        })),
+                ),
+            )
+            .into_any_element()
     }
 
     // ---------- drawing: hire, connect, empty ----------
@@ -2871,7 +2930,7 @@ impl BotsView {
             body.push(
                 h_flex()
                     .gap(px(14.))
-                    .child(avatar_of(&now, 64.))
+                    .child(portrait(&now, 88., Mood::Idle))
                     .child(div().flex_1().child(picker))
                     .into_any_element(),
             );
@@ -3416,11 +3475,9 @@ impl BotsView {
                 };
                 // The figure stands on its feet: squashing and stretching keep its bottom edge
                 // on the floor and its middle where it was.
-                let figure = div().absolute().child(
-                    img(SharedString::from(format!("bots/pal-{n}-256.png")))
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                );
+                let figure = div()
+                    .absolute()
+                    .child(portrait(&Avatar::Pal(n), size, Mood::Idle));
                 let figure_at = move |el: Div, pose: Pose| {
                     let (w, h) = (size * pose.sx, size * pose.sy);
                     el.left(px((size - w) / 2.))
@@ -3911,19 +3968,8 @@ fn hop(u: f32, height: f32) -> Pose {
     squash(0.16 * (1. - b) * (-2. * b).exp() * (3. * PI * b).cos())
 }
 
-/// One of Trek's characters, from the file nearest the size it's drawn at (twice, for a Retina
-/// screen).
 fn pal_image(n: u8, size: f32) -> AnyElement {
-    let file = match size * 2. {
-        s if s <= 64. => 64,
-        s if s <= 128. => 128,
-        _ => 256,
-    };
-    img(SharedString::from(format!("bots/pal-{n}-{file}.png")))
-        .size(px(size))
-        .flex_none()
-        .object_fit(ObjectFit::Contain)
-        .into_any_element()
+    plush::draw(n, size, Mood::Idle, 0., false, 1., None).into_any_element()
 }
 
 /// A count of what's new: ember when it needs the user, the ink otherwise.
@@ -3959,7 +4005,7 @@ fn count_badge(n: usize, needs_you: bool, cx: &App) -> AnyElement {
 
 /// A bot's state as a small chip: the word with its mark (a turning loader while it works, the
 /// ember dot when it needs you, emerald when it's done).
-fn state_chip(bot: &Bot, status: Status, cx: &App) -> AnyElement {
+fn state_chip(bot: &Bot, status: Status, mood: Mood, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mark: AnyElement = match status {
         Status::Working => Spinner::new()
@@ -3967,6 +4013,7 @@ fn state_chip(bot: &Bot, status: Status, cx: &App) -> AnyElement {
             .color(crate::palette::working(cx))
             .into_any_element(),
         Status::NeedsYou => dot(crate::palette::needs_you(cx)),
+        Status::Done if mood == Mood::Sad => dot(theme.muted_foreground),
         Status::Done => dot(crate::palette::emerald(cx)),
         Status::Scheduled => Icon::new(crate::assets::Lucide::Clock)
             .size(px(11.))
@@ -4003,6 +4050,8 @@ fn state_chip(bot: &Bot, status: Status, cx: &App) -> AnyElement {
                 .child(match (status, bot.trek.as_ref().and_then(|t| t.schedule)) {
                     // A bot on a timer says when: "weekdays 08:30".
                     (Status::Scheduled, Some(when)) => when.text(),
+                    _ if mood == Mood::Sad => "Failed".into(),
+                    _ if mood == Mood::Thinking => "Thinking".into(),
                     _ => status.label().to_string(),
                 }),
         )
@@ -4050,12 +4099,12 @@ fn reply(
                 .px(px(if compact { 10. } else { 14. }))
                 .py(px(if compact { 8. } else { 10. }))
                 .rounded(px(radius::CARD))
-                .bg(theme.foreground.opacity(0.045))
+                .bg(plush::tint(bot, theme.foreground).opacity(0.11))
                 .when(!compact, |el| {
                     el.child(
                         h_flex()
                             .gap(px(6.))
-                            .child(avatar(bot, 18.))
+                            .child(avatar(bot, 26.))
                             .child(
                                 div()
                                     .text_size(px(text::LABEL))
@@ -4190,7 +4239,7 @@ fn steps(steps: &[(String, ToolStatus)], compact: bool, cx: &App) -> AnyElement 
         .into_any_element()
 }
 
-fn working_line(steps: &[(String, ToolStatus)], cx: &App) -> AnyElement {
+fn working_line(bot: &Bot, steps: &[(String, ToolStatus)], cx: &App) -> AnyElement {
     let theme = cx.theme();
     let now = steps
         .iter()
@@ -4202,18 +4251,34 @@ fn working_line(steps: &[(String, ToolStatus)], cx: &App) -> AnyElement {
         .test_support()
         .gap(px(8.))
         .pl(px(6.))
-        .child(Spinner::new().xsmall().color(crate::palette::working(cx)))
+        .child(portrait(
+            &bot.avatar(),
+            38.,
+            if steps.is_empty() {
+                Mood::Thinking
+            } else {
+                Mood::Working
+            },
+        ))
         .child(
             div()
                 .text_size(px(text::LABEL))
                 .text_color(theme.muted_foreground)
-                .child(now.unwrap_or_else(|| "Working…".into())),
+                .child(now.unwrap_or_else(|| {
+                    if steps.is_empty() {
+                        "Thinking…".into()
+                    } else {
+                        "Working…".into()
+                    }
+                })),
         )
         .into_any_element()
 }
 
 /// How a task ended, as a card: waiting on the user (with Review), done, or failed.
+#[allow(clippy::too_many_arguments)]
 fn result_card(
+    bot: &Bot,
     thread: &str,
     title: &str,
     state: ThreadState,
@@ -4277,7 +4342,19 @@ fn result_card(
             .rounded(px(radius::CARD))
             .border_1()
             .border_color(theme.foreground.opacity(0.09))
-            .bg(theme.background)
+            .bg(plush::tint(bot, theme.foreground).opacity(0.08))
+            .when(!compact, |el| {
+                el.child(portrait(
+                    &bot.avatar(),
+                    44.,
+                    match state {
+                        ThreadState::Finished => Mood::Happy,
+                        ThreadState::Failed => Mood::Sad,
+                        ThreadState::NeedsApproval => Mood::Alert,
+                        _ => Mood::Idle,
+                    },
+                ))
+            })
             .child(
                 div()
                     .size(px(26.))
