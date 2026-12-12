@@ -32,6 +32,8 @@ colors:
   work-night: "#7DB3FF"
   done-night: "#45D394"
   shade-night: "#000000"
+  app-muted: "#5F6880"
+  app-muted-night: "#8A97B0"
 typography:
   answer:
     fontFamily: "Spectral, Georgia, serif"
@@ -40,9 +42,23 @@ typography:
     lineHeight: 0.97
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
+  answer-stacked:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "clamp(36px, calc(100cqw / 6.6), 76px)"
+    fontWeight: 700
+    lineHeight: 0.97
+    letterSpacing: "-0.0112em"
+    fontFeature: "lnum"
   closing:
     fontFamily: "Spectral, Georgia, serif"
     fontSize: "clamp(44px, calc((100cqw - 500px - 5vw) / 5.71), 112px)"
+    fontWeight: 700
+    lineHeight: 0.96
+    letterSpacing: "-0.0112em"
+    fontFeature: "lnum"
+  closing-phone:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "clamp(40px, 13vw, 64px)"
     fontWeight: 700
     lineHeight: 0.96
     letterSpacing: "-0.0112em"
@@ -68,15 +84,46 @@ typography:
     lineHeight: 1.05
     letterSpacing: "-0.0105em"
     fontFeature: "lnum"
+  reading-title:
+    fontFamily: "Spectral, Georgia, serif"
+    fontSize: "clamp(28px, 2.6vw, 36px)"
+    fontWeight: 700
+    lineHeight: 1.08
+    letterSpacing: "-0.0098em"
+    fontFeature: "lnum"
   title:
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif'
     fontSize: "21px"
     fontWeight: 640
     lineHeight: 1.2
     letterSpacing: "-0.007em"
+  row-title:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif'
+    fontSize: "clamp(21px, 2vw, 27px)"
+    fontWeight: 660
+    lineHeight: 1.55
+    letterSpacing: "-0.0077em"
+  link-title:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif'
+    fontSize: "clamp(22px, 2.2vw, 30px)"
+    fontWeight: 650
+    lineHeight: 1.1
+    letterSpacing: "-0.0088em"
+  agent-name:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif'
+    fontSize: "clamp(19px, 1.75vw, 25px)"
+    fontWeight: 600
+    lineHeight: 1.3
+    letterSpacing: "-0.007em"
   pick-title:
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif'
     fontSize: "clamp(23px, 2.2vw, 30px)"
+    fontWeight: 660
+    lineHeight: 1.1
+    letterSpacing: "-0.0084em"
+  pick-title-row:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif'
+    fontSize: "clamp(20px, 1.8vw, 24px)"
     fontWeight: 660
     lineHeight: 1.1
     letterSpacing: "-0.0084em"
@@ -106,7 +153,13 @@ typography:
     fontFeature: "tnum"
   wordmark:
     fontFamily: "Bricolage Grotesque, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "26px"
+    fontSize: "24px"
+    fontWeight: 700
+    lineHeight: 1
+    letterSpacing: "-0.035em"
+  wordmark-footer:
+    fontFamily: "Bricolage Grotesque, ui-sans-serif, system-ui, sans-serif"
+    fontSize: "22px"
     fontWeight: 700
     lineHeight: 1
     letterSpacing: "-0.035em"
@@ -136,7 +189,10 @@ typography:
     fontWeight: 400
     lineHeight: 1.45
 rounded:
+  stroke: "1px"
   tag: "5px"
+  focus: "6px"
+  bubble-tail: "6px"
   copy: "8px"
   key: "10px"
   crop: "12px"
@@ -260,6 +316,10 @@ The comparisons are drawn in ink alone. A mark is `ink` for yes and partly, `ink
 stated. Trek's bar is `ink`, the others `ink-2` at 42%. Never ember there, since nothing in a chart
 waits on the visitor, and never green, since nothing in it is done.
 
+`app-muted` is the app's own muted ink, not the page's. At 13% (14% at Night) it is the plate under
+the pointer on a row of the explorable window, as the app draws it, and it follows the theme of the
+capture shown, which a visitor can switch, rather than the page's.
+
 Night uses the `-night` values. Text is 4.5:1 or better against its ground in both.
 
 ## Typography
@@ -276,7 +336,9 @@ card titles and "Sources". Bricolage Grotesque is kept for the lowercase "trek" 
 Display tracking is the old grotesque's values times `--track` (0.35), so a Spectral line keeps
 the same rhythm with less squeeze. The first answer is always its three lines and the closing line
 its two. Each is sized from the room its column has beside the card, divided by `--answer-w`
-(7.24) or `--close-w` (5.71), the width in ems of its widest line in Spectral. Numbers in charts
+(7.24) or `--close-w` (5.71), the width in ems of its widest line in Spectral. Once the card is
+under it, the first answer takes its size from its column's whole width (`answer-stacked`), and on a
+phone the closing line takes its from the screen's (`closing-phone`). Numbers in charts
 use tabular figures. No italics, no bold lead-ins, no two-tone headlines, no pill or label above a
 headline, no colon or semicolon in display copy.
 
@@ -303,8 +365,8 @@ screen, `h2.say` in each section. The one exception is "Show me.", whose bubble 
 since no answer follows it.
 
 ### The sidebar
-The wordmark, then "Inbox 1" with its one row, then "Questions" with a link to each answer. A
-plate slides under the question on screen; at the foot of the page the last question is on. On a
+The wordmark (24 px; 22 in the footer), then "Inbox 1" with its one row, then "Questions" with a
+link to each answer. A plate slides under the question on screen; at the foot of the page the last question is on. On a
 compare page the heading reads "On this page", its links are the page's sections, a link back
 reads "All questions", and the waiting row points at the closing card.
 
@@ -331,7 +393,8 @@ a `bd-2` edge and a soft shadow. Each has an alt text that says what it shows.
 
 ### The full list and the facts
 "What is the full list?" is rows that open (`details`), the first one open, with a plus whose
-upright stroke lies down. "Where does my code go?" is the one tinted section, three ruled facts
+upright stroke lies down. A row's name is `row-title`, 21 to 27 px in the text face; in a
+document's FAQ it is `title`. "Where does my code go?" is the one tinted section, three ruled facts
 side by side.
 
 ### The closing band
@@ -376,12 +439,14 @@ under it with its sources. Charts sit side by side, at least 340 px each.
 ### The pick cards
 Two cards side by side: "Pick <other> if you want" on `bg` with a `bd-2` edge, then "Pick Trek if
 you want" on `win` with a 1.5 px `ink` edge. Corners 16 px. Each is a short list with check marks
-drawn in `ink`, and the reasons with their sources folded in "Why, with sources" at its foot.
+drawn in `ink` (its stroke's end rounded 1 px, as the plus's are), and the reasons with their
+sources folded in "Why, with sources" at its foot. Cards in a reading page's row, as on
+/worktrees/, take the smaller `pick-title-row`.
 
 ### Buttons
 The ember button (56 px, corners 14) is the one main action, and after a yes it turns `ink`.
 Keys are 38 to 40 px with corners 10; copy buttons 30 px with corners 8. Hover only where there
-is a hover.
+is a hover. A link in focus has a 2 px `ink` ring with corners 6, as a row of the explorable window has.
 
 ### Text sizes
 Body text is 17 to 20.5 px. Chart notes are 13.5 px, matrix notes 14.5. The smallest words are the tags that mark what is Mac only, not on
@@ -391,7 +456,7 @@ the app's, at its real size.
 ### The reading pages
 The blog, privacy, terms and not-found pages are the same thread, from the same stylesheet: the
 visitor's question as a bubble, the title and lede, one reading column of at most 68 characters
-(`.prose`: 18 px text, 26 to 36 px section headings, code on the surface colour), the page's
+(`.prose`: 18 px text, 28 to 36 px section headings (`reading-title`), code on the surface colour), the page's
 sections in the sidebar, and the closing band with the download. A post ends on a list of the
 others; the missing page lists the places to go instead.
 
@@ -403,6 +468,8 @@ In the first screen the question and answer are there from the first paint; the 
 moves is the thing that waits: the card rises into place on the spring and the sidebar's waiting
 row rings once. Further down, each question pops in from its corner and its answer rises after it;
 captures arrive from a touch smaller, as a window opens; the closing line arrives word by word.
+In the opening the agent's "Breaking trail…" shimmers as it does in the app: a brighter copy of
+the words, shown only inside a band that sweeps across them.
 The sidebar's plate slides on the spring. Transforms, opacity and short blurs only, never on a
 capture's words. Under Reduce Motion nothing moves and everything is in place; without script the
 page reads the same and every download link goes to the latest release.

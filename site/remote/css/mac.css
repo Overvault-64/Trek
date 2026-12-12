@@ -571,7 +571,7 @@
 
 .mac-limit-bar {
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-full);
   overflow: hidden;
   background: color-mix(in srgb, var(--fg) 10%, transparent);
 }
@@ -580,7 +580,7 @@
   display: block;
   height: 100%;
   min-width: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--fg) 85%, transparent);
 }
 

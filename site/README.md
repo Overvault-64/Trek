@@ -43,7 +43,8 @@ site/
   _worker.js  _routes.json  Cloudflare Pages: the one piece of code the site runs, for the web
                         remote's page alone (an iPhone or iPad gets remote/iphone/ there)
   robots.txt  sitemap.xml  site.webmanifest  favicon.ico  favicon.svg  apple-touch-icon.png  llms.txt
-  DESIGN.md             the design record
+  DESIGN.md             the design record (the web remote has its own, remote/DESIGN.md: it looks as the app
+                        does, not as the site)
   PRODUCT.md            who the site is for and what it has to say
   .impeccable/          the design tool's notes
 ```
