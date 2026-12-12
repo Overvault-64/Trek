@@ -247,7 +247,7 @@ pub(super) fn draw(
             width - breath,
             height + breath,
         )
-        .rounded(px(s * 0.30))
+        .rounded(px(s * 0.30)) // scale: ok — the body contour scales with the character.
         .bg(gradient()),
     );
     let blink = t > 0. && t % 3.7 < 0.15;
