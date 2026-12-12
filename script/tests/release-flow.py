@@ -441,7 +441,15 @@ class Outdated(unittest.TestCase):
             commit(here, 'script/release-flow.py', 'a branch that edits the tools')
             commit(origin, 'docs/a.md', 'main moved on, the tools did not')
             self.assertIsNone(why())
+            # The same in a shallow clone, with more commits since than the flow fetches by itself.
+            shallow = os.path.join(tmp, 'shallow')
+            git(tmp, 'clone', '-q', '--depth', '1', f'file://{origin}', shallow)
+            for n in range(5):
+                commit(origin, 'docs/a.md', f'more {n}')
+            in_shallow = flow.Repo('dokyit/Trek', cwd=shallow)
+            self.assertIsNone(flow.outdated(in_shallow, in_shallow.refs()))
             commit(origin, 'script/ci-gate.py', 'two')
+            self.assertIn('1 commit that changed them', flow.outdated(in_shallow, in_shallow.refs()))
             self.assertIn('1 commit that changed them', why())
             self.assertIn('script/ci-gate.py: two', why())
 

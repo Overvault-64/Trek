@@ -116,6 +116,9 @@ class Repo:
 
     def lacks(self, head, paths):
         """The commits of <head>, newest first, that changed <paths> and aren't in this checkout."""
+        # A shallow clone's oldest commit looks like one that added every file: all of it, then.
+        if self.git('rev-parse', '--is-shallow-repository') == 'true':
+            self.git('fetch', '-q', '--no-tags', '--unshallow', 'origin', head)
         self.have(head)
         return self.git('log', '--format=%h %s', f'HEAD..{head}', '--', *paths).splitlines()
 
