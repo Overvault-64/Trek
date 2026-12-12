@@ -33,8 +33,8 @@
 //! An isolated process (tests, the verify app) keeps everything in memory and never reaches the
 //! user's store.
 
-use std::collections::BTreeSet;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The service every Trek secret is saved under.
 pub const SERVICE: &str = "dev.trek.Trek";
@@ -371,9 +371,11 @@ fn stranded() -> MutexGuard<'static, BTreeSet<String>> {
 
 /// Before the first secret that stays with the build is used, move back any the shared store
 /// holds: once a run on macOS (listing it is one call), every time in an isolated process
-/// (tests plant them as they go, and memory is cheap).
+/// (tests plant them as they go, and memory is cheap). Either way whoever comes meanwhile waits
+/// for it, rather than read a secret on its way over.
 fn reclaim(shared: &dyn Store, own: &dyn Store) {
     static ONCE: std::sync::Once = std::sync::Once::new();
+    static EACH: Mutex<()> = Mutex::new(());
     let run = || {
         let left = reclaim_in(shared, own);
         let mut stranded = stranded();
@@ -381,6 +383,7 @@ fn reclaim(shared: &dyn Store, own: &dyn Store) {
         stranded.extend(left);
     };
     if crate::paths::isolated() {
+        let _one = EACH.lock().unwrap_or_else(PoisonError::into_inner);
         run();
     } else {
         ONCE.call_once(run);
@@ -403,28 +406,58 @@ fn read_with(account: &str, access: Access) -> Lookup {
     })
 }
 
+/// `f` with `account` to itself in this process. Saving a secret takes more than one step (its
+/// old item is deleted, then the new one added; a read may move it between stores), and a read
+/// between two of them would find nothing saved: Link's session, saved again after every call,
+/// then read as signed out. One turn for each account: a slow one holds up no other secret.
+/// Not to be nested.
+fn in_turn<T>(account: &str, f: impl FnOnce() -> T) -> T {
+    static TURNS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let turn = TURNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(account.to_string())
+        .or_default()
+        .clone();
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    f()
+}
+
 /// Read `account` without ever prompting.
 pub fn read(account: &str) -> Lookup {
-    noted(account, read_with(account, Access::Quiet))
+    in_turn(account, || {
+        noted(account, read_with(account, Access::Quiet))
+    })
 }
 
 /// Read `account`, letting macOS ask the user for a locked one. Only for a user's explicit
 /// action, after Trek has said a prompt is coming; it blocks until they answer, so call it off
 /// the main thread.
 pub fn unlock(account: &str) -> Lookup {
-    noted(account, read_with(account, Access::Ask))
+    // Only a locked one needs asking for, and that takes no turn: its prompt, however long it's
+    // up, holds up no quiet read of the same secret (the main thread's).
+    match read(account) {
+        Lookup::Locked => noted(account, read_with(account, Access::Ask)),
+        found => found,
+    }
 }
 
 pub fn write(account: &str, value: &str) -> anyhow::Result<()> {
-    with_stores(account, |own, shared| match shared {
-        Some(shared) => write_layered(shared, own, account, value),
-        None => write_in(own, account, value),
-    })?;
-    locked_set().remove(account);
-    Ok(())
+    in_turn(account, || {
+        with_stores(account, |own, shared| match shared {
+            Some(shared) => write_layered(shared, own, account, value),
+            None => write_in(own, account, value),
+        })?;
+        locked_set().remove(account);
+        Ok(())
+    })
 }
 
 pub fn delete(account: &str) -> anyhow::Result<()> {
+    in_turn(account, || delete_now(account))
+}
+
+fn delete_now(account: &str) -> anyhow::Result<()> {
     with_stores(account, |own, shared| match shared {
         Some(shared) => delete_layered(shared, own, account),
         None => delete_in(own, account),
@@ -1359,6 +1392,36 @@ mod tests {
             Lookup::Found("moved".into()),
             "beside the locked item, in the next slot"
         );
+    }
+
+    /// Link's session is saved again after every call to its CLI, while other threads ask whether
+    /// Trek is signed in. Between the old item's delete and the new one's save they read that it
+    /// wasn't, and a purchase was refused ("Link isn't connected in Trek").
+    #[test]
+    fn a_secret_saved_again_never_reads_as_missing_meanwhile() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        assert!(crate::paths::isolated());
+        let account = format!("provider-token:again-{}", uuid::Uuid::new_v4());
+        write(&account, "0").unwrap();
+        let done = AtomicBool::new(false);
+        let missed = std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                let mut missed = 0;
+                while !done.load(Ordering::Relaxed) {
+                    missed += usize::from(!matches!(read(&account), Lookup::Found(_)));
+                }
+                missed
+            });
+            for n in 1..=20_000 {
+                write(&account, &n.to_string()).unwrap();
+            }
+            done.store(true, Ordering::Relaxed);
+            reader.join().unwrap()
+        });
+        assert_eq!(missed, 0, "reads that found nothing while it was saved");
+        assert_eq!(read(&account), Lookup::Found("20000".into()));
+        delete(&account).unwrap();
+        assert_eq!(read(&account), Lookup::Missing);
     }
 
     #[test]

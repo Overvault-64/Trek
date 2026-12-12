@@ -375,10 +375,26 @@ async fn finished<T: Send + 'static>(
     }
 }
 
-/// The card waiting on `id`: its request, title and detail.
-async fn card(trek: &Trek, cx: &mut TestAppContext, id: &str) -> (String, String, String) {
-    trek.wait(cx, "the purchase card", |ws| {
-        ws.live.get(id).is_some_and(|l| !l.permissions.is_empty())
+/// A tool call still running on a thread of its own (`start_tool`).
+type Waiting = std::thread::JoinHandle<Result<Value, String>>;
+
+/// The card `waiting`'s call puts up on `id`: its request, title and detail. A call that ends
+/// without one fails the test there, with its answer: why there's no card.
+async fn card(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    id: &str,
+    waiting: &mut Option<Waiting>,
+) -> (String, String, String) {
+    trek.wait_until(cx, "the purchase card", |trek, cx| {
+        let up = trek.read(cx, |ws, _| {
+            ws.live.get(id).is_some_and(|l| !l.permissions.is_empty())
+        });
+        if !up && waiting.as_ref().is_some_and(|w| w.is_finished()) {
+            let answer = waiting.take().unwrap().join().unwrap();
+            panic!("the call ended without its card: {answer:?}");
+        }
+        up
     })
     .await;
     trek.read(cx, |ws, _| {
@@ -503,8 +519,8 @@ fn a_purchase_needs_trek_s_limits_the_card_presence_and_link_and_the_number_neve
         assert_eq!(creates(&stand_in), 0);
 
         // Approved: the card shows Link's merchant and amount; Allow, presence, then Link.
-        let waiting = start_tool(&client, "purchase_request", purchase(1_234));
-        let (request, title, detail) = card(&trek, cx, &id).await;
+        let mut waiting = Some(start_tool(&client, "purchase_request", purchase(1_234)));
+        let (request, title, detail) = card(&trek, cx, &id, &mut waiting).await;
         assert_eq!(title, "Pay $12.34 to Trailhead Maps");
         assert!(detail.contains("Site: shop.example.com"), "{detail}");
         assert!(detail.contains("Trail map"), "{detail}");
@@ -515,7 +531,7 @@ fn a_purchase_needs_trek_s_limits_the_card_presence_and_link_and_the_number_neve
             "a purchase is never allowed for the session"
         );
         trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
-        let done = finished(cx, waiting).await.unwrap();
+        let done = finished(cx, waiting.unwrap()).await.unwrap();
         let said = text_of(&done);
         let last4 = &stand_in.number[12..];
         assert!(said.contains(&format!("····{last4}")), "{said}");
@@ -551,10 +567,10 @@ fn a_purchase_needs_trek_s_limits_the_card_presence_and_link_and_the_number_neve
                 .count()
         };
         let before = cancels(&stand_in);
-        let waiting = start_tool(&client, "purchase_request", purchase(1_000));
-        let (request, ..) = card(&trek, cx, &id).await;
+        let mut waiting = Some(start_tool(&client, "purchase_request", purchase(1_000)));
+        let (request, ..) = card(&trek, cx, &id, &mut waiting).await;
         trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
-        let no = finished(cx, waiting).await.unwrap_err();
+        let no = finished(cx, waiting.unwrap()).await.unwrap_err();
         assert!(
             no.contains("didn't approve") && no.contains("another way"),
             "{no}"
@@ -565,10 +581,10 @@ fn a_purchase_needs_trek_s_limits_the_card_presence_and_link_and_the_number_neve
         // Allowed on the card, but the presence check said no: canceled too.
         trek_app::presence::set_stand_in(false);
         let before = cancels(&stand_in);
-        let waiting = start_tool(&client, "purchase_request", purchase(1_000));
-        let (request, ..) = card(&trek, cx, &id).await;
+        let mut waiting = Some(start_tool(&client, "purchase_request", purchase(1_000)));
+        let (request, ..) = card(&trek, cx, &id, &mut waiting).await;
         trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
-        let no = finished(cx, waiting).await.unwrap_err();
+        let no = finished(cx, waiting.unwrap()).await.unwrap_err();
         assert!(no.contains("wasn't approved"), "{no}");
         trek.wait(cx, "the cancel", |_| cancels(&stand_in) > before)
             .await;
@@ -589,10 +605,10 @@ fn a_purchase_needs_trek_s_limits_the_card_presence_and_link_and_the_number_neve
             ("failed", "insufficient_funds"),
         ] {
             stand_in.link_answers(status);
-            let waiting = start_tool(&client, "purchase_request", purchase(500));
-            let (request, ..) = card(&trek, cx, &id).await;
+            let mut waiting = Some(start_tool(&client, "purchase_request", purchase(500)));
+            let (request, ..) = card(&trek, cx, &id, &mut waiting).await;
             trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
-            let said = text_of(&finished(cx, waiting).await.unwrap());
+            let said = text_of(&finished(cx, waiting.unwrap()).await.unwrap());
             assert!(said.contains(words), "{status}: {said}");
             assert!(!said.contains("browser_fill_payment"), "{said}");
         }
@@ -639,10 +655,10 @@ async fn approved(
     client: &trek_ipc::Client,
     amount: i64,
 ) -> String {
-    let waiting = start_tool(client, "purchase_request", purchase(amount));
-    let (request, ..) = card(trek, cx, id).await;
+    let mut waiting = Some(start_tool(client, "purchase_request", purchase(amount)));
+    let (request, ..) = card(trek, cx, id, &mut waiting).await;
     trek.update(cx, |ws, cx| ws.respond(id, &request, Decision::Allow, cx));
-    let said = text_of(&finished(cx, waiting).await.unwrap());
+    let said = text_of(&finished(cx, waiting.unwrap()).await.unwrap());
     let at = said.find("trek_").expect(&said);
     said[at..]
         .chars()
@@ -714,8 +730,8 @@ fn purchases_waiting_on_their_card_count_and_the_limits_hold_when_the_user_appro
         let (trek, id, client, stand_in) = connected(cx, limits).await;
 
         // One card up: a second purchase that would take the day over the limit isn't asked.
-        let first = start_tool(&client, "purchase_request", purchase(4_000));
-        let (request, ..) = card(&trek, cx, &id).await;
+        let mut first = Some(start_tool(&client, "purchase_request", purchase(4_000)));
+        let (request, ..) = card(&trek, cx, &id, &mut first).await;
         let creates = stand_in.count("spend-request create");
         let no = tool(cx, &client, "purchase_request", purchase(4_000))
             .await
@@ -728,7 +744,7 @@ fn purchases_waiting_on_their_card_count_and_the_limits_hold_when_the_user_appro
         trek.update(cx, |ws, _| ws.settings.payments.link_limits = Some(lower));
         let cancels = stand_in.count("spend-request cancel");
         trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
-        let no = finished(cx, first).await.unwrap_err();
+        let no = finished(cx, first.unwrap()).await.unwrap_err();
         assert!(no.contains("Trek's limit"), "{no}");
         assert!(!audit_kinds().contains(&audit::Kind::PurchaseApproved));
         assert_eq!(stand_in.count("spend-request request-approval"), 0);
@@ -750,15 +766,15 @@ fn a_cancel_link_refuses_gives_nothing_back() {
         let (trek, id, client, stand_in) = connected(cx, limits).await;
         let purchase_id = approved(cx, &trek, &id, &client, 4_000).await;
         stand_in.refuse_cancels();
-        let canceling = start_tool(
+        let mut canceling = Some(start_tool(
             &client,
             "purchase_cancel",
             json!({ "purchase": purchase_id }),
-        );
-        let (request, title, _) = card(&trek, cx, &id).await;
+        ));
+        let (request, title, _) = card(&trek, cx, &id, &mut canceling).await;
         assert!(title.starts_with("Cancel the purchase"), "{title}");
         trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
-        let no = finished(cx, canceling).await.unwrap_err();
+        let no = finished(cx, canceling.unwrap()).await.unwrap_err();
         assert!(no.contains("didn't cancel"), "{no}");
         let status = text_of(&tool(cx, &client, "link_status", json!({})).await.unwrap());
         assert!(status.contains("$40.00 of $60.00 used today"), "{status}");
