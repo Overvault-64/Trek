@@ -31,11 +31,10 @@
 <link rel="icon" href="/favicon.svg?v=acedc7a9" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
-<link rel="preload" href="/assets/fonts/Spectral-Bold.woff2?v=5276f202" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=7d43b81d">
-<script src="/assets/ask/pre.js?v=dc3fceae"></script>
-<script src="/assets/ask/ask.js?v=43a8d08c" defer></script>
+<link rel="stylesheet" href="/assets/ask/ask.css?v=093fefbd">
+<script src="/assets/ask/pre.js?v=61c7021e"></script>
+<script src="/assets/ask/ask.js?v=738cb717" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -185,18 +184,11 @@
 <symbol id="os-cli" viewBox="0 0 24 24"><path class="stroke" d="m4 7 5 5-5 5M12 18h8"/></symbol>
 </defs></svg>
 <div class="page-ask">
-<aside class="side-col"><div class="side" data-side>
+<header class="mast">
   <a class="lockup" href="/" aria-label="Trek, home"><svg class="mark" viewBox="13 13 70 70" aria-hidden="true"><use href="/assets/img/mark.svg?v=7cbb7d26#post"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-a"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-b"/></svg><span>trek</span></a>
-  <nav class="side-nav" aria-label="On this page">
-    <p class="side-h"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4 13h4l1.5 3h5L16 13h4M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></svg>Inbox <span data-inbox-n>1</span></p>
-    <a class="side-need" href="#install"><i class="p-dot" aria-hidden="true"></i><span>Download Trek</span><small data-wait>Waiting on you</small></a>
-    <p class="side-h side-h2">On this page</p>
-    <ol class="side-qs" data-qs><li class="side-thumb" aria-hidden="true"></li><li><a href="#top" data-spy="top">Can my phone tell me when Claude Code needs approval?</a></li><li><a href="#what-claude-code-gives-you" data-spy="what-claude-code-gives-you">What Claude Code gives you</a></li><li><a href="#a-push-with-ntfy" data-spy="a-push-with-ntfy">A push with ntfy</a></li><li><a href="#answering-from-the-phone" data-spy="answering-from-the-phone">Answering from the phone</a></li><li><a href="#with-trek" data-spy="with-trek">With Trek</a></li></ol>
-    <a class="side-back" href="/">All questions</a>
-  </nav>
-  <nav class="side-links" aria-label="Site"><a href="/#features">Features</a><a href="/#compare">Compare</a><a href="https://github.com/dokyit/Trek">GitHub</a></nav>
-  <a class="side-gh text-link" href="https://github.com/dokyit/Trek">GitHub</a>
-</div></aside>
+  <nav aria-label="Main"><a href="/features/">Features</a><a href="/compare/">Compare</a><a href="/guides/">Guides</a><a href="/blog/">Blog</a><a href="/support/">Support</a></nav>
+  <a class="primary" href="#install">Download ↓</a>
+</header>
 <div class="thread">
 <main id="main">
 <article class="doc read" id="top" aria-labelledby="doc-h">
@@ -205,7 +197,7 @@
     <h1 id="doc-h">Get a phone notification when Claude Code needs approval</h1>
     <div class="doc-intro"><p>Claude Code stops when it needs your yes. A Notification hook can push that to your phone. Trek can also let you answer from it.</p><time class="read-date" datetime="2026-11-28">28 November 2026</time></div>
   </header>
-  <div class="prose"><h2 id="what-claude-code-gives-you">What Claude Code gives you</h2>
+  <div class="reading"><nav class="contents" aria-label="On this page"><strong>On this page</strong><a href="#what-claude-code-gives-you">What Claude Code gives you</a><a href="#a-push-with-ntfy">A push with ntfy</a><a href="#answering-from-the-phone">Answering from the phone</a><a href="#with-trek">With Trek</a></nav><div class="prose"><h2 id="what-claude-code-gives-you">What Claude Code gives you</h2>
       <p>Claude Code runs a hook on its <code>Notification</code> event. With the matcher <code>permission_prompt</code> it fires once an approval has waited about six seconds. With <code>idle_prompt</code> it fires when Claude finished about a minute ago and you haven’t typed since.</p>
       <p>A hook is a shell command. So it can send a message anywhere a command can.</p>
 
@@ -244,7 +236,7 @@
       </ul>
       <p>A notification says only that a thread needs you. Turn on <strong>Name the thread and its project</strong> to see which one.</p>
       <p>Both phones show the request with Allow and Deny. They connect straight to your computer, over your Wi-Fi or Tailscale. No Trek server sits in between.</p>
-      <p>Trek never answers for you.</p></div>
+      <p>Trek never answers for you.</p></div></div>
   <nav class="doc-also vs" aria-labelledby="more-h"><h2 id="more-h" data-rise>More posts</h2><ul class="vs-list"><li><a href="/guides/parallel-coding-agents-git-worktrees/"><span class="vs-name">Run coding agents in parallel with git worktrees</span><span class="vs-line">Two agents in one folder edit the same files. Give each one its own git worktree. This post shows the commands. Trek can do it for you.</span><svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></a></li><li><a href="/guides/claude-code-and-codex-side-by-side/"><span class="vs-name">Run Claude Code and Codex side by side</span><span class="vs-line">Run claude and codex in two terminal panes. Share one AGENTS.md. Give each its own worktree. Trek puts both in one window.</span><svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></a></li></ul></nav>
 </article>
 </main>
@@ -256,7 +248,7 @@
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
       <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
     </div>
-    <div class="ask-card">
+    <div id="download"><div class="ask-card">
     <p class="ask-card-h"><i class="p-dot" aria-hidden="true"></i><b>Download Trek</b><span data-wait>Waiting on you</span></p>
     <div class="get" data-get>
     <fieldset class="get-os"><legend class="vh">Your system</legend><label class="os-k"><input type="radio" name="os-c" value="mac" checked><svg class="os" aria-hidden="true"><use href="#os-apple"/></svg><span>macOS</span></label><label class="os-k"><input type="radio" name="os-c" value="win"><svg class="os" aria-hidden="true"><use href="#os-windows"/></svg><span>Windows</span></label><label class="os-k"><input type="radio" name="os-c" value="linux"><svg class="os" aria-hidden="true"><use href="#os-linux"/></svg><span>Linux</span></label><label class="os-k"><input type="radio" name="os-c" value="cli"><svg class="os" aria-hidden="true"><use href="#os-cli"/></svg><span>Terminal</span></label></fieldset>
@@ -285,7 +277,7 @@
     <button type="button" class="btn-get get-share" data-share hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg><span>Send this page to your computer</span></button>
     <p class="vh" aria-live="polite" data-copied></p>
     </div>
-  </div>
+  </div></div>
   </div>
   <footer class="foot"><div class="foot-in">
     <a class="lockup" href="/" aria-label="Trek, home"><svg class="mark" viewBox="13 13 70 70" aria-hidden="true"><use href="/assets/img/mark.svg?v=7cbb7d26#post"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-a"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-b"/></svg><span>trek</span></a>

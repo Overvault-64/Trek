@@ -29,11 +29,10 @@
 <link rel="icon" href="/favicon.svg?v=acedc7a9" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
-<link rel="preload" href="/assets/fonts/Spectral-Bold.woff2?v=5276f202" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=7d43b81d">
-<script src="/assets/ask/pre.js?v=dc3fceae"></script>
-<script src="/assets/ask/ask.js?v=43a8d08c" defer></script>
+<link rel="stylesheet" href="/assets/ask/ask.css?v=093fefbd">
+<script src="/assets/ask/pre.js?v=61c7021e"></script>
+<script src="/assets/ask/ask.js?v=738cb717" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -175,22 +174,15 @@
 <symbol id="os-cli" viewBox="0 0 24 24"><path class="stroke" d="m4 7 5 5-5 5M12 18h8"/></symbol>
 </defs></svg>
 <div class="page-ask">
-<aside class="side-col"><div class="side" data-side>
+<header class="mast">
   <a class="lockup" href="/" aria-label="Trek, home"><svg class="mark" viewBox="13 13 70 70" aria-hidden="true"><use href="/assets/img/mark.svg?v=7cbb7d26#post"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-a"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-b"/></svg><span>trek</span></a>
-  <nav class="side-nav" aria-label="On this page">
-    <p class="side-h"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4 13h4l1.5 3h5L16 13h4M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></svg>Inbox <span data-inbox-n>1</span></p>
-    <a class="side-need" href="#install"><i class="p-dot" aria-hidden="true"></i><span>Download Trek</span><small data-wait>Waiting on you</small></a>
-    <p class="side-h side-h2">On this page</p>
-    <ol class="side-qs" data-qs><li class="side-thumb" aria-hidden="true"></li><li><a href="#top" data-spy="top">What does Trek do?</a></li><li><a href="/features/inbox/" data-spy="features/inbox/">Inbox and approvals</a></li><li><a href="/features/worktrees/" data-spy="features/worktrees/">Worktrees</a></li><li><a href="/features/browser/" data-spy="features/browser/">Built-in browser</a></li><li><a href="/features/computer-use/" data-spy="features/computer-use/">Background computer use</a></li><li><a href="/features/delegation/" data-spy="features/delegation/">Delegation between agents</a></li></ol>
-    <a class="side-back" href="/">All questions</a>
-  </nav>
-  <nav class="side-links" aria-label="Site"><a href="/#features">Features</a><a href="/#compare">Compare</a><a href="https://github.com/dokyit/Trek">GitHub</a></nav>
-  <a class="side-gh text-link" href="https://github.com/dokyit/Trek">GitHub</a>
-</div></aside>
+  <nav aria-label="Main"><a href="/features/">Features</a><a href="/compare/">Compare</a><a href="/guides/">Guides</a><a href="/blog/">Blog</a><a href="/support/">Support</a></nav>
+  <a class="primary" href="#install">Download ↓</a>
+</header>
 <div class="thread">
 <main id="main">
 <article class="doc read" id="top" aria-labelledby="doc-h">
-  <p class="q q-first">What does Trek do?</p>
+  <p class="q q-first">Features</p>
   <header class="doc-head">
     <h1 id="doc-h">What Trek does</h1>
     <div class="doc-intro"><p>Trek runs coding agents side by side in one desktop window, with one inbox for the threads waiting on you. It runs Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, plus models on an API key and local models. It is free and <a href="https://github.com/dokyit/Trek">open source under Apache-2.0</a>, made by one developer, for macOS 13 or later and Windows 11 x64, with Linux in preview. Trek has no cloud option or team plan. <a href="/support/#iphone-and-ipad">An iPhone and iPad app</a> goes with it.</p><time class="read-date" datetime="2026-12-12">Updated 12 December 2026, for Trek 0.4.81</time></div>
@@ -207,7 +199,7 @@
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
       <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
     </div>
-    <div class="ask-card">
+    <div id="download"><div class="ask-card">
     <p class="ask-card-h"><i class="p-dot" aria-hidden="true"></i><b>Download Trek</b><span data-wait>Waiting on you</span></p>
     <div class="get" data-get>
     <fieldset class="get-os"><legend class="vh">Your system</legend><label class="os-k"><input type="radio" name="os-c" value="mac" checked><svg class="os" aria-hidden="true"><use href="#os-apple"/></svg><span>macOS</span></label><label class="os-k"><input type="radio" name="os-c" value="win"><svg class="os" aria-hidden="true"><use href="#os-windows"/></svg><span>Windows</span></label><label class="os-k"><input type="radio" name="os-c" value="linux"><svg class="os" aria-hidden="true"><use href="#os-linux"/></svg><span>Linux</span></label><label class="os-k"><input type="radio" name="os-c" value="cli"><svg class="os" aria-hidden="true"><use href="#os-cli"/></svg><span>Terminal</span></label></fieldset>
@@ -236,7 +228,7 @@
     <button type="button" class="btn-get get-share" data-share hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg><span>Send this page to your computer</span></button>
     <p class="vh" aria-live="polite" data-copied></p>
     </div>
-  </div>
+  </div></div>
   </div>
   <footer class="foot"><div class="foot-in">
     <a class="lockup" href="/" aria-label="Trek, home"><svg class="mark" viewBox="13 13 70 70" aria-hidden="true"><use href="/assets/img/mark.svg?v=7cbb7d26#post"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-a"/><use href="/assets/img/mark.svg?v=7cbb7d26#board-b"/></svg><span>trek</span></a>

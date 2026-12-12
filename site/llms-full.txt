@@ -9,13 +9,15 @@ Each page below starts with its address and the date it was last changed. Built 
 URL: https://trekdesktop.com/
 Updated: 2026-12-12
 
-Can I run Claude Code and Codex side by side?
+# Every agent. One trail.
 
-# Yes. In one window, with one inbox.
+Run Claude Code, Codex, OpenCode, Cursor and Copilot side by side in one desktop window. One inbox, with the logins you already use.
 
-Trek is a free, open-source desktop app for Mac, Windows and Linux (a preview). Each thread has its own agent and model.
+[Download Trek ↓](https://trekdesktop.com#download) [GitHub ↗](https://github.com/dokyit/Trek)
 
-## Show me.
+Free and open source for Mac, Windows and Linux (preview).
+
+## Explore Trek
 
 How does the Inbox work?
 
@@ -615,7 +617,7 @@ Yes. It is free and open source under Apache-2.0, with no account. It runs on ma
 URL: https://trekdesktop.com/features/
 Updated: 2026-12-12
 
-What does Trek do?
+Features
 
 # What Trek does
 
@@ -1207,7 +1209,7 @@ Not when it is signed in with a personal Google account, because its terms rule 
 URL: https://trekdesktop.com/compare/
 Updated: 2026-12-04
 
-How does Trek compare with the app I use now?
+Compare
 
 # Trek compared with other apps for coding agents
 
@@ -3321,7 +3323,7 @@ No. [Since release 0.1.46](https://github.com/BloopAI/vibe-kanban/releases/tag/v
 URL: https://trekdesktop.com/guides/
 Updated: 2026-12-04
 
-How do I run Claude Code, Codex and other agents on my computer?
+Guides
 
 # Guides to running coding agents
 
@@ -5329,7 +5331,7 @@ No. Trek on Linux is a preview, and one part depends on your desktop. Trek keeps
 URL: https://trekdesktop.com/blog/
 Updated: 2026-11-28
 
-Do you write about running agents?
+Blog
 
 # Blog
 

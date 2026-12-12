@@ -8,18 +8,13 @@
       send the page to a computer. Saying yes to it clears the Inbox: "You said yes".
    2. The explorable Trek window: one real capture per state, and the places in it that answer a
       click. It opens in Night when the system is dark.
-   3. The page: things rise as they are scrolled to, the sidebar marks the question on screen, and
-      the first exchange plays once (on a first visit, as a live thread). Motion uses the Web Animations API and CSS; none of it runs
-      with reduced motion. */
+   3. Optional transitions respect reduced motion. */
 (() => {
   "use strict";
   const root = document.documentElement;
   const all = (s, el = document) => Array.from(el.querySelectorAll(s));
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const dark = matchMedia("(prefers-color-scheme: dark)");
-  const SPRING = CSS.supports("transition-timing-function", "linear(0, 1)")
-    ? "linear(0, 0.36 9%, 0.74 18%, 0.98 27%, 1.08 36%, 1.09 44%, 1.04 56%, 1 70%, 0.995 84%, 1)"
-    : "cubic-bezier(0.16, 1, 0.3, 1)";
   const OUT = "cubic-bezier(0.16, 1, 0.3, 1)";
   // Something that travels and should be followed by eye: a gentle start, a long settle, no bounce.
   const GLIDE = "cubic-bezier(0.3, 0, 0, 1)";
@@ -151,7 +146,7 @@
   // Saying yes: a download, a copied command or a sent link clears the one thing that waited.
   function yes() {
     for (const el of all("[data-wait]")) el.textContent = "You said yes";
-    for (const el of all(".ask-card, .side-need")) el.classList.add("is-done");
+    for (const el of all(".ask-card")) el.classList.add("is-done");
     for (const el of all("[data-inbox-n]")) el.textContent = "0";
   }
 
@@ -264,7 +259,12 @@
       el.classList.remove("is-fresh");
       show(b.dataset.to, { by: b.dataset.key || "row" });
     });
+    const views = all("[data-view]", el);
+    for (const button of views) {
+      button.addEventListener("click", () => show((states[now].after ? "b-" : "") + button.dataset.view));
+    }
     function draw(id) {
+      for (const button of views) button.setAttribute("aria-pressed", String(button.dataset.view === id.replace(/^b-/, "")));
       spots.textContent = "";
       list.textContent = "";
       for (const s of states[id].spots) {
@@ -310,7 +310,6 @@
 
     function press(e) {
       const r = frame.getBoundingClientRect();
-      // On a phone the frame scrolls inside itself: the ring sits in what it scrolls.
       ring.style.setProperty("--rx", `${e.clientX - r.left + frame.scrollLeft}px`);
       ring.style.setProperty("--ry", `${e.clientY - r.top + frame.scrollTop}px`);
       ring.classList.remove("is-go");
@@ -327,12 +326,6 @@
     const label = () => { themeSay.textContent = theme === "night" ? "Paper" : "Night"; themeBtn.setAttribute("aria-pressed", String(theme !== sys())); };
     async function setTheme(th) {
       if (th === theme) return;
-      // The new theme's picture is ready before the frame changes with it, and replaces the old
-      // one outright (no crossfade through a mix of both). While the opening plays the window is
-      // faint, and a faint old picture on the new page reads as a grey slab, so for those few
-      // frames it stays out of sight.
-      const faint = root.classList.contains("op");
-      if (faint) el.classList.add("is-swapping");
       const ready = image(now, th);
       try { await ready.decode(); } catch (_) { /* shown when it arrives */ }
       theme = th;
@@ -389,239 +382,6 @@
     for (const ul of all("[data-names]")) all("li", ul).forEach((li, n) => li.style.setProperty("--n", String(n)));
     root.classList.add("is-armed");
     for (const el of all("[data-rise], .q")) io.observe(el);
-  }
-
-  // The sidebar of questions: the plate slides to the one on screen.
-  const qs = document.querySelector("[data-qs]");
-  if (qs) {
-    const links = all("a[data-spy]", qs);
-    const targets = links.map((a) => document.getElementById(a.dataset.spy)).filter(Boolean);
-    const mark = (a) => {
-      for (const l of links) l.classList.toggle("is-on", l === a);
-      if (!a) return;
-      qs.style.setProperty("--ty", `${a.offsetTop}px`);
-      qs.style.setProperty("--th", `${a.offsetHeight}px`);
-      qs.classList.add("is-live");
-    };
-    if (targets.length) {
-      const pick = () => {
-        let on = targets[0];
-        for (const t of targets) if (t.getBoundingClientRect().top < innerHeight * 0.42) on = t;
-        // At the foot of the page the last question is the one on screen, however short its answer.
-        if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) on = targets[targets.length - 1];
-        mark(links.find((l) => l.dataset.spy === on.id));
-      };
-      addEventListener("scroll", pick, { passive: true });
-      addEventListener("resize", pick);
-      if (document.fonts && document.fonts.ready) document.fonts.ready.then(pick);
-      pick();
-    }
-  }
-
-  // The first exchange. Usually the question and its answer are there from the first paint and
-  // the one thing that moves is the thing that waits: the card rises and its Inbox row rings.
-  const hero = document.querySelector(".hero");
-  const heroCard = hero && hero.querySelector(".ask-card");
-  if (hero) hero.classList.add("is-ready");
-  if (root.classList.contains("op")) opening();
-  else if (hero && heroCard && !calm && heroCard.animate) {
-    const q = hero.querySelector(".q-first");
-    if (q) q.animate([{ transform: "scale(0.94)" }, { transform: "none" }], { duration: 560, easing: SPRING });
-    heroCard.animate([{ opacity: 0, transform: "translateY(24px)" }, { opacity: 1, transform: "none" }], { duration: 820, delay: 140, easing: SPRING, fill: "backwards" });
-    const need = document.querySelector(".side-need");
-    if (need) setTimeout(() => { need.classList.add("is-ping"); setTimeout(() => need.classList.remove("is-ping"), 2000); }, 760);
-  }
-
-  /* The opening, on a first visit (pre.js decides): the page plays as a live Trek thread. The
-     composer types the question and sends it, the agent works, the answer streams in, the
-     download arrives as the thing waiting on you, then "Show me." brings the window up. Every
-     box is in place from the first paint; only opacity and transform move. Any click, key,
-     scroll or touch goes straight to the end, and so does anything that would leave it wrong
-     (a resize, a hidden tab, script that came too late). It never scrolls the page. */
-  function opening() {
-    const comp = hero && hero.querySelector(".op-comp");
-    const look = document.querySelector(".look");
-    const q2 = look && look.querySelector(".q");
-    const win = look && look.querySelector(".tw");
-    const parts = comp && {
-      text: comp.querySelector(".op-text"), line: comp.querySelector(".op-line"), send: comp.querySelector(".op-send"),
-      work: hero.querySelector(".op-work"), q1: hero.querySelector(".q-first"), answer: hero.querySelector(".answer"),
-      lede: hero.querySelector(".lede"),
-    };
-    root.classList.add("op-run");
-    const anims = [];
-    const timers = new Set();
-    const touched = new Set();
-    let done = false;
-    const STOP = ["pointerdown", "keydown", "wheel", "touchstart", "scroll", "resize"];
-    function finish() {
-      if (done) return;
-      done = true;
-      for (const t of timers) clearTimeout(t);
-      for (const ev of STOP) removeEventListener(ev, finish, true);
-      document.removeEventListener("visibilitychange", hidden);
-      root.classList.add("op-end");
-      root.classList.remove("op");
-      for (const a of anims) a.cancel();
-      for (const el of touched) { el.style.opacity = ""; el.style.position = ""; el.style.zIndex = ""; }
-      // The words go back to plain text inside the same elements, so nothing on the page is
-      // new (new elements would be painted again, as if they had just arrived).
-      if (parts) for (const el of [parts.answer, parts.lede]) {
-        for (const sp of el.querySelectorAll("span.op-t")) sp.replaceWith(sp.textContent);
-        el.normalize();
-      }
-      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("op-end", "op-run", "op-asked")));
-    }
-    function hidden() { if (document.hidden) finish(); }
-    if (!parts || !heroCard || !heroCard.animate || performance.now() > 2600 || scrollY > 40) { finish(); return; }
-    for (const ev of STOP) addEventListener(ev, finish, { capture: true, passive: true });
-    document.addEventListener("visibilitychange", hidden);
-
-    const wait = (ms) => new Promise((res) => { const t = setTimeout(() => { timers.delete(t); if (!done) res(); }, ms); timers.add(t); });
-    const play = (el, kf, o) => { const a = el.animate(kf, { fill: "both", easing: OUT, ...o }); anims.push(a); return a; };
-    const show = (el) => { touched.add(el); el.style.opacity = "1"; };
-    const jitter = (base, spread) => base + (Math.random() - 0.5) * spread;
-    // Words as spans, so they can arrive one by one; they go back to text at the end.
-    function words(el, cls) {
-      const out = [];
-      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      const nodes = [];
-      while (walk.nextNode()) nodes.push(walk.currentNode);
-      for (const n of nodes) {
-        const frag = document.createDocumentFragment();
-        for (const bit of n.textContent.split(/(\s+)/)) {
-          if (!bit) continue;
-          if (/^\s+$/.test(bit)) { frag.append(bit); continue; }
-          const sp = document.createElement("span");
-          if (cls) sp.className = cls;
-          sp.textContent = bit;
-          frag.append(sp);
-          out.push(sp);
-        }
-        n.replaceWith(frag);
-      }
-      return out;
-    }
-    async function type(str, pace) {
-      const { text } = parts;
-      comp.classList.add("is-typing");
-      for (let i = 1; i <= str.length; i++) {
-        text.textContent = str.slice(0, i);
-        if (i === 1) comp.classList.add("has-text");
-        const ch = str[i - 1];
-        await wait(Math.max(12, jitter(pace, pace * 0.9) + (ch === " " ? pace * 0.5 : 0) + (/[,.?]/.test(ch) ? pace * 2 : 0)));
-      }
-      comp.classList.remove("is-typing");
-    }
-    // Send: the words leave the composer and settle as the bubble, where it sits on the page.
-    // When the words take more than one line (a narrow screen) they may break differently, so they
-    // don't fly: the composer goes first and the bubble settles in its place.
-    function send(bubble) {
-      play(parts.send, [{ transform: "scale(1)" }, { transform: "scale(0.86)" }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out", fill: "none" });
-      const from = parts.line.getBoundingClientRect();
-      const fs = getComputedStyle(parts.line);
-      const to = bubble.getBoundingClientRect();
-      const bs = getComputedStyle(bubble);
-      const lh = parseFloat(fs.lineHeight) || 26;
-      const lines = (h, st) => Math.round((h - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom)) / lh);
-      // Only one line each side is sure to break the same way.
-      const fly = lines(from.height, fs) === 1 && lines(to.height, bs) === 1;
-      show(bubble);
-      bubble.style.position = "relative";
-      bubble.style.zIndex = "3";
-      // The composer stays blank (no placeholder, no caret) until it has landed or gone.
-      comp.classList.add("is-quiet");
-      if (!fly) return { fly, done: play(bubble, [{ opacity: 0, transform: "translateY(6px) scale(0.94)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: 100 }).finished };
-      const dx = from.left + parseFloat(fs.paddingLeft) - (to.left + parseFloat(bs.paddingLeft));
-      const dy = from.top + parseFloat(fs.paddingTop) - (to.top + parseFloat(bs.paddingTop));
-      parts.text.textContent = "";
-      comp.classList.remove("has-text");
-      return { fly, done: play(bubble, [{ transform: `translate(${dx}px, ${dy}px)`, opacity: 0.55 }, { opacity: 1, offset: 0.2 }, { transform: "none", opacity: 1 }], { duration: 540, easing: GLIDE }).finished };
-    }
-
-    const phone = matchMedia("(max-width: 720px)").matches;
-    // The rest of the story plays only where it can be seen without scrolling.
-    const room = !phone && q2 && win && q2.getBoundingClientRect().bottom + 140 < innerHeight;
-    // Script that arrives late (a slow connection) plays it quicker, so the answer still lands
-    // near the two-second mark; later than 2.6s it doesn't play at all (above).
-    const late = performance.now() > 900;
-    const k = (phone ? 0.78 : 1) * (late ? 0.6 : 1);
-    const answerWords = words(parts.answer, "op-t");
-    const ledeWords = words(parts.lede, "op-t op-lw");
-    for (const w of answerWords) play(w, [{ opacity: 0 }, { opacity: 0 }], { duration: 1 });
-    for (const w of ledeWords) play(w, [{ opacity: 0 }, { opacity: 0 }], { duration: 1 });
-    for (const w of parts.answer.querySelectorAll(".w")) show(w);
-    show(parts.lede);
-    const needs = all(".side-need, .side-h [data-inbox-n]");
-
-    (async () => {
-      await wait(late ? 40 : phone ? 100 : 110);
-      await type(parts.q1.textContent.trim(), late ? 7 : phone ? 16 : 19);
-      await wait(100 * k);
-      const sent = send(parts.q1);
-      const settled = sent.done;
-      root.classList.add("op-asked");
-      // The composer goes down to where the next question will be, once the words have left
-      // it, or away.
-      const c = comp.getBoundingClientRect();
-      let down = "none";
-      if (room && sent.fly) {
-        const t = q2.getBoundingClientRect();
-        down = `translateY(${Math.round(t.top + t.height / 2 - (c.top + c.height / 2))}px)`;
-        play(comp, [{ transform: "none" }, { transform: down }], { duration: 560, delay: 80, easing: GLIDE }).finished.then(() => comp.classList.remove("is-quiet"), () => {});
-      } else {
-        play(comp, [{ opacity: 1 }, { opacity: 0, transform: "translateY(6px)" }], { duration: 110, easing: "ease-in" });
-      }
-      // The agent at work: Trek's trail word, one sweep of its shimmer, once the composer has
-      // cleared its row (or, where the bubble settles in place, once it has).
-      if (!sent.fly) await settled;
-      await wait((room && sent.fly ? 220 : sent.fly ? 120 : 40) * k);
-      parts.work.classList.add("is-on");
-      const work = play(parts.work, [{ opacity: 0 }, { opacity: 1 }], { duration: 140 });
-      await wait(400 * k);
-      work.cancel();
-      await play(parts.work, [{ opacity: 1 }, { opacity: 0 }], { duration: 100, easing: "ease-in" }).finished;
-      // The answer streams in as an agent's reply does, word by word: "Yes.", then the line,
-      // then the words under it.
-      play(answerWords[0], [{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
-      await wait(150 * k);
-      answerWords.slice(1).forEach((w, i) => play(w, [{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: Math.max(0, i * 38 * k + jitter(0, 14)) }));
-      await wait((answerWords.length - 1) * 38 * k + 100);
-      ledeWords.forEach((w, i) => play(w, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: i * 19 * k }));
-      await wait(ledeWords.length * 19 * k * 0.6);
-      // The download arrives as the thing waiting on you, here and in the Inbox.
-      heroCard.classList.add("is-here");
-      play(heroCard, [{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], { duration: 620 });
-      for (const el of needs) play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 360, delay: 140 });
-      const need = document.querySelector(".side-need");
-      if (need) { need.classList.add("is-ping"); setTimeout(() => need.classList.remove("is-ping"), 2000); }
-      await settled;
-      if (!room) {
-        // A phone ends on the card's own action: send the page to a computer.
-        await wait(760);
-        const share = heroCard.querySelector(".get-share:not([hidden])");
-        if (share) share.classList.add("is-nudge");
-        await wait(500);
-        finish();
-        return;
-      }
-      await wait(780);
-      await type(q2.textContent.trim(), 58);
-      await wait(150);
-      const asked = send(q2);
-      play(comp, [{ opacity: 1, transform: down }, { opacity: 0, transform: `${down} translateY(8px)` }], { duration: 240, delay: asked.fly ? 60 : 0, easing: "ease-in" });
-      await wait(450);
-      // The window, which waited faint below (the page's style says how faint, per theme), comes
-      // up to full once the bubble has landed; from here the page is the visitor's.
-      const EASE = "cubic-bezier(0.3, 0, 0.2, 1)";
-      await Promise.all([asked.done,
-        play(win, [{ opacity: 1 }], { duration: 620, easing: EASE }).finished,
-        play(win, [{ transform: "none" }], { duration: 900, easing: EASE }).finished]);
-      finish();
-    })().catch(finish);
-    // Whatever happens, the page is never left half played.
-    const t = setTimeout(finish, 9000);
-    timers.add(t);
   }
 
   // The closing answer arrives word by word when it is reached.

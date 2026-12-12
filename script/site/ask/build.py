@@ -4,12 +4,6 @@
     python3 script/site/ask/build.py        writes site/index.html and site/compare/<slug>/index.html
     python3 script/site/stamp.py site       then stamps the asset links (always, after a build)
 
-The page is a Trek thread. The visitor's question is the prompt and the headline is the answer.
-The download is the one thing in the Inbox that waits on the visitor ("Waiting on you") and turns
-to "You said yes" once they download or copy a command. The sidebar lists the questions the page
-answers, each answered below with a real capture of the app. The questions and answers on the page
-are also its FAQPage markup, so what search engines read is what visitors read.
-
 The compare pages are written in content/*.md (front matter, then headings, paragraphs, lists and
 one table) and checked against each product's own pages; their sources are listed on the page.
 Nothing here runs on the live site: the output is plain HTML that needs no build step to serve.
@@ -199,6 +193,12 @@ def tw(first="split", lazy=True):
     s = states[first]
     img = pic(s["img"], 1360, 850, s["alt"], cls="tw-img is-on", lazy=lazy, sizes="(max-width: 720px) 1360px, (max-width: 1100px) 94vw, 1360px").replace("<img ", f'<img data-state="{first}" ')
     return f"""<figure class="tw" data-tw data-first="{first}">
+    <div class="tour" role="group" aria-label="Explore Trek">
+      <button type="button" data-view="split">Split view</button>
+      <button type="button" data-view="changes">Edits</button>
+      <button type="button" data-view="working">Agents</button>
+      <button type="button" data-view="migrate">Inbox</button>
+    </div>
     <div class="tw-frame">
       {img}
       <div class="tw-spots" data-tw-spots></div>
@@ -308,12 +308,12 @@ def body(key):
 
 def hero():
     return f"""<section class="hero" id="top" aria-labelledby="top-h">
-  <p class="q q-first" id="top-q">{Q["top"][0]}</p>
-  <h1 class="answer" id="top-h"><span class="w">Yes.</span> <span class="w">In one window,</span> <span class="w">with one inbox.</span></h1>
-  <p class="lede">Trek is a free, open-source desktop app for Mac, Windows and Linux (a preview). Each thread has its own agent and model.</p>
-  {card("h", "download")}
-  <div class="op-comp" aria-hidden="true"><p class="op-line"><span class="op-text"></span><span class="op-ph" data-t="Ask or build"></span></p><span class="op-send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></div>
-  <p class="op-work" aria-hidden="true" data-t="Breaking trail…"></p>
+  <h1 class="answer" id="top-h">Every agent. <br><em>One trail.</em></h1>
+  <div>
+    <p class="lede">Run Claude Code, Codex, OpenCode, Cursor and Copilot side by side in one desktop window. One inbox, with the logins you already use.</p>
+    <div class="actions"><a class="primary" href="#download">Download Trek ↓</a> <a href="{REPO}">GitHub ↗</a></div>
+    <p class="platforms">Free and open source for Mac, Windows and Linux (preview).</p>
+  </div>
 </section>"""
 
 
@@ -325,8 +325,8 @@ def sections():
     vs = "".join(f'<li><a href="/compare/{slug}/"><span class="vs-name">{name}</span><span class="vs-line">{line}</span>{ARROW}</a></li>' for slug, name, _, line in COMPARE)
     return f"""
 <section class="sec look" id="look" aria-labelledby="look-q">
-  {ask("look", "h2")}
-  {tw("split")}
+  <h2 id="look-q" class="tour-title">Explore Trek</h2>
+  {tw("split", lazy=False)}
 </section>
 
 <section class="sec spot" id="features" aria-labelledby="features-h">
@@ -395,21 +395,13 @@ def sections():
 """
 
 
-def side(items, back=False, need="#download"):
-    """The sidebar: the Inbox with the one thing that waits, then the page's questions."""
-    qs = "".join(f'<li><a href="{h}" data-spy="{h[1:]}">{html.escape(q)}</a></li>' for h, q in items)
-    return f"""<aside class="side-col"><div class="side" data-side>
+def mast(need="#download"):
+    links = "".join(f'<a href="/{name.lower()}/">{name}</a>' for name in ("Features", "Compare", "Guides", "Blog", "Support"))
+    return f"""<header class="mast">
   <a class="lockup" href="/" aria-label="Trek, home">{MARK}<span>trek</span></a>
-  <nav class="side-nav" aria-label="On this page">
-    <p class="side-h">{INBOX}Inbox <span data-inbox-n>1</span></p>
-    <a class="side-need" href="{need}"><i class="p-dot" aria-hidden="true"></i><span>Download Trek</span><small data-wait>Waiting on you</small></a>
-    <p class="side-h side-h2">{"On this page" if back else "Questions"}</p>
-    <ol class="side-qs" data-qs><li class="side-thumb" aria-hidden="true"></li>{qs}</ol>
-    {'<a class="side-back" href="/">All questions</a>' if back else ""}
-  </nav>
-  <nav class="side-links" aria-label="Site"><a href="/#features">Features</a><a href="/#compare">Compare</a><a href="https://github.com/dokyit/Trek">GitHub</a></nav>
-  <a class="side-gh text-link" href="https://github.com/dokyit/Trek">GitHub</a>
-</div></aside>"""
+  <nav aria-label="Main">{links}</nav>
+  <a class="primary" href="{need}">Download ↓</a>
+</header>"""
 
 
 def closing(who="© 2026 Trek. Apache-2.0."):
@@ -421,7 +413,7 @@ def closing(who="© 2026 Trek. Apache-2.0."):
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
       <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
     </div>
-    {card("c")}
+    <div id="download">{card("c")}</div>
   </div>
   <footer class="foot"><div class="foot-in">
     <a class="lockup" href="/" aria-label="Trek, home">{MARK}<span>trek</span></a>
@@ -475,7 +467,6 @@ def head(title, desc, canon, og_desc, ld, og_type="website", extra="", index=Tru
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="preload" href="/assets/fonts/Spectral-Bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/ask/ask.css">
 <script src="/assets/ask/pre.js"></script>
@@ -485,9 +476,9 @@ def head(title, desc, canon, og_desc, ld, og_type="website", extra="", index=Tru
 """
 
 
-def page(top, side_html, main_html, who="© 2026 Trek. Apache-2.0."):
+def page(top, mast_html, main_html, who="© 2026 Trek. Apache-2.0."):
     return (top + '<body class="d-ask">\n<a class="skip" href="#main">Skip to the page</a>\n' + SPRITE
-            + '\n<div class="page-ask">\n' + side_html + '\n<div class="thread">\n<main id="main">\n' + main_html
+            + '\n<div class="page-ask">\n' + mast_html + '\n<div class="thread">\n<main id="main">\n' + main_html
             + "\n</main>\n</div>\n</div>\n" + closing(who) + "\n</body>\n</html>\n")
 
 
@@ -509,8 +500,7 @@ def home():
          "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0", "targetProduct": {"@id": APP_ID}},
         faq_ld(pairs),
     ]
-    items = [(f"#{k}", q) for k, q, _, _ in QA]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), side(items), hero() + sections())
+    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast(), hero() + sections())
 
 
 # ---- the compare pages, from content/*.md ----
@@ -634,9 +624,11 @@ def doc(path, slug, name, who):
     titles |= {x["id"]: ("Pick Trek if…" if "trek" in x["id"] else f"Pick {p['pick_name']} if…") for x in picks}
     parts = [("#top", question)] + [(f"#{i}", titles[i]) for i in order if i in titles] + [
         (f"#{s['id']}", s["title"]) for s in secs if s["id"] not in order]
+    jumps = "".join(f'<a href="{href}">{html.escape(label)}</a>' for href, label in parts[1:])
+    main_html = main_html.replace("</header>", f'<nav class="jumps" aria-label="On this page">{jumps}</nav></header>', 1)
     return page(head(fm["title"], fm["description"], fm["slug"], fm["description"], ld, "article",
                      f'<meta property="article:modified_time" content="{checked}">\n'),
-                side(parts, back=True, need="#install"), main_html)
+                mast("#install"), main_html)
 
 
 # ---- the reading pages: the blog, privacy, terms and the missing page ----
@@ -675,17 +667,22 @@ def crumbs3(hub, hub_path, name, path):
 def read(*, path, title, desc, og_desc, ld, question, h1, lede, prose="", after="", date=None,
          og_type="article", extra="", index=True, who="© 2026 Trek. Apache-2.0.", parts=None):
     when = f'<time class="read-date" datetime="{date}">{long_date(date)}</time>' if date else ""
+    sections = (parts or sections_of(prose)) if prose else []
+    contents = ""
+    if len(sections) >= 3:
+        anchors = "".join(f'<a href="{href}">{html.escape(label)}</a>' for href, label in sections)
+        contents = f'<nav class="contents" aria-label="On this page"><strong>On this page</strong>{anchors}</nav>'
+    eyebrow = {"/features/": "Features", "/blog/": "Blog", "/guides/": "Guides", "/compare/": "Compare"}.get(path, question)
     main_html = f"""<article class="doc read" id="top" aria-labelledby="doc-h">
-  <p class="q q-first">{html.escape(question)}</p>
+  <p class="q q-first">{html.escape(eyebrow)}</p>
   <header class="doc-head">
     <h1 id="doc-h">{h1}</h1>
     <div class="doc-intro"><p>{lede}</p>{when}</div>
   </header>
-  {f'<div class="prose">{prose}</div>' if prose else ""}
+  {f'<div class="reading">{contents}<div class="prose">{prose}</div></div>' if prose else ""}
   {after}
 </article>"""
-    items = [("#top", question)] + (parts if parts is not None else sections_of(prose))
-    return page(head(title, desc, path, og_desc, ld, og_type, extra, index), side(items, back=True, need="#install"), main_html, who)
+    return page(head(title, desc, path, og_desc, ld, og_type, extra, index), mast("#install"), main_html, who)
 
 
 def posts():

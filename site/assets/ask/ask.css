@@ -306,7 +306,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
    click. Without script it is one picture and its caption. */
 .tw { display: grid; gap: 14px; width: min(100%, 1360px); margin-inline: auto; }
 .tw-frame { position: relative; aspect-ratio: 1360 / 850; border-radius: clamp(8px, 1.25vw, 17px); background: var(--win); box-shadow: 0 0 0 1px var(--bd-2), 0 2px 6px rgb(var(--shade) / 0.06), 0 34px 80px -20px rgb(var(--shade) / 0.3); isolation: isolate; container-type: inline-size; }
-.tw[data-shot="night"] .tw-frame { background: #0A101C; box-shadow: 0 0 0 1px #2A3A58, 0 34px 90px -20px rgb(0 0 0 / 0.7); }
+.tw[data-shot="night"] .tw-frame { background: #0A101C; box-shadow: 0 0 0 1px var(--bd-2), 0 34px 90px -20px rgb(0 0 0 / 0.7); }
 .tw[data-shot="paper"] .tw-frame { background: #FFFFFF; }
 .tw-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; opacity: 0; transition: opacity 280ms var(--out); }
 .tw-img.is-on { opacity: 1; z-index: 1; }
@@ -359,13 +359,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .tw:not(.is-live) .tw-tools, .tw:not(.is-live) .tw-hint { display: none; }
 .tw-list { display: none; }
 
-/* A phone can't show a 1360 point window whole and readable. It shows the window's top part at
-   the app's own size, the Inbox first, and scrolls sideways inside the frame to the thread; the
-   faded edges say there is more. Plain CSS, so it is the same with script off. */
 @media (max-width: 720px) {
-  .tw-frame { aspect-ratio: auto; height: 540px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent), linear-gradient(#000 calc(100% - 56px), transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent), linear-gradient(#000 calc(100% - 56px), transparent); mask-composite: intersect; }
-  .tw-frame::-webkit-scrollbar { display: none; }
-  .tw-img, .tw-spots { right: auto; bottom: auto; width: 1360px; max-width: none; height: 850px; object-fit: cover; border-radius: 0; }
   .tw-spot { border-radius: 6px; }
   .tw-tools { margin-left: 0; }
   .tw-list { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -378,55 +372,8 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
   .tw.is-fresh .tw-spot[data-nudge]::after { animation: none; opacity: 0.8; }
 }
 
-/* Direction "ask": the page is a thread in Trek. The visitor's question is the prompt, the headline
-   is the answer, and the download is the thing in the Inbox that waits on you, laid out as Trek lays
-   out an approval. The sidebar lists the questions the page answers and marks the one on screen. */
-.page-ask { display: grid; grid-template-columns: clamp(216px, 17vw, 286px) minmax(0, 1fr); align-items: start; }
-/* The thread is the page itself, white as Trek's window; the sidebar is the tinted part. */
 .thread { container: thread / inline-size; min-width: 0; min-height: 100vh; }
 .thread main { max-width: 1440px; margin-inline: auto; }
-.side-links { display: none; }
-
-/* ---- the sidebar ---- */
-.side-col { align-self: stretch; background: var(--bg); box-shadow: 1px 0 0 var(--bd); }
-.side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 20px; height: 100vh; height: 100svh; padding: 20px 12px 18px; overflow-y: auto; scrollbar-width: none; }
-.side .lockup { padding: 2px 10px; }
-.side-nav { display: grid; gap: 6px; }
-.side-h { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: 600 13.5px/1.3 var(--text); color: var(--ink-2); }
-.side-h svg { width: 16px; height: 16px; }
-.side-h span { margin-left: auto; font-variant-numeric: tabular-nums; }
-.side-h2 { margin-top: 16px; }
-/* The one thing that needs you, as an Inbox row. */
-.side-need { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; gap: 1px 8px; padding: 9px 10px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6.5%, transparent); }
-.side-need span { font: 600 15px/1.3 var(--text); }
-.side-need small { grid-column: 2; font: 550 13.5px/1.3 var(--text); color: var(--ember-ink); }
-.side-need .p-dot { position: relative; display: block; width: 8px; height: 8px; margin-left: 3px; border-radius: 50%; background: var(--ember); }
-.side-need .p-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--ember); opacity: 0; }
-@media (hover: hover) {
-  /* The waiting row: its dot rings out once, like a tap on the shoulder. */
-  .side-need:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); transition: background-color 160ms var(--out); }
-  .side-need:hover .p-dot::after { animation: side-ping 900ms var(--out); }
-}
-.side-need.is-ping .p-dot::after { animation: side-ping 900ms var(--out) 2; }
-@keyframes side-ping { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(3.2); opacity: 0; } }
-.side-need.is-done .p-dot { background: var(--done); }
-.side-need.is-done small { color: var(--done); }
-.side-qs { position: relative; display: grid; gap: 1px; isolation: isolate; }
-.side-qs a { display: block; text-wrap: pretty; padding: 7px 10px; border-radius: 8px; font: 450 14.5px/1.35 var(--text); color: var(--ink-2); }
-.side-qs a.is-on { color: var(--ink); font-weight: 600; }
-.side-qs:not(.is-live) a.is-on { background: color-mix(in srgb, var(--ink) 8%, transparent); }
-@media (hover: hover) { .side-qs a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 4.5%, transparent); transition: color 160ms var(--out), background-color 160ms var(--out); } }
-/* The selection plate slides from one question to the next as the page moves. */
-.side-thumb { position: absolute; z-index: -1; left: 0; right: 0; top: 0; height: var(--th, 0); transform: translateY(var(--ty, 0)); border-radius: 8px; background: color-mix(in srgb, var(--ink) 8%, transparent); opacity: 0; transition: transform 520ms var(--spring), height 320ms var(--out), opacity 200ms; }
-.side-qs.is-live .side-thumb { opacity: 1; }
-.side-gh { margin: auto 10px 0; align-self: start; font-size: 14.5px; color: var(--ink-2); }
-
-/* ---- the thread ---- */
-.d-ask .hero { container: askhero / inline-size; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 468px); column-gap: clamp(28px, 3.4vw, 52px); align-items: start; padding: clamp(18px, 3.4vh, 36px) clamp(24px, 5vw, 72px) 0; }
-.d-ask .hero > .q-first { margin-bottom: clamp(14px, 2.4vh, 28px); }
-.d-ask .hero > .q, .d-ask .hero > .answer, .d-ask .hero > .lede { grid-column: 1; }
-.d-ask .hero > .q { grid-column: 1 / -1; }
-.d-ask .hero > .ask-card { grid-column: 2; grid-row: 2 / 5; margin-top: 6px; }
 .d-ask .agents > .q, .d-ask .spot > .q, .d-ask .wt > .q { grid-column: 1 / -1; }
 .d-ask .sec, .d-ask .doc { padding-inline: clamp(24px, 5vw, 72px); max-width: none; margin-inline: 0; }
 .d-ask .q { display: block; width: fit-content; max-width: min(100%, 34em); margin: 0 0 clamp(18px, 2.2vw, 30px) auto; padding: 11px 18px 12px; border-radius: 18px 18px 6px 18px; background: var(--surface); font-family: var(--text); font-weight: 500; font-size: clamp(16.5px, 1.3vw, 19px); line-height: 1.4; letter-spacing: 0; color: var(--ink); text-wrap: balance; transform-origin: 100% 100%; }
@@ -451,8 +398,8 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .ask-card .get.is-live .get-os::before { top: 0; }
 .ask-card .os-k { height: 38px; padding: 0 10px; gap: 7px; font-size: 14.5px; }
 .ask-card .os-k:not(:has(:checked)) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
-.ask-card .get.is-live .get-os::before { height: 38px; background: color-mix(in srgb, var(--ink) 9%, var(--win)); box-shadow: none; }
-.ask-card .os-k:has(:checked) { background: color-mix(in srgb, var(--ink) 9%, var(--win)); box-shadow: none; }
+.ask-card .get.is-live .get-os::before { height: 38px; background: var(--surface); box-shadow: none; }
+.ask-card .os-k:has(:checked) { background: var(--surface); box-shadow: none; }
 .ask-card .btn-get { width: 100%; justify-content: center; }
 .ask-card .get-main { display: grid; gap: 10px; }
 .ask-card .get-cmds li { grid-template-columns: minmax(0, 1fr) 34px; row-gap: 1px; }
@@ -478,29 +425,6 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .side-back { margin: 10px 10px 0; font: 550 14px/1.3 var(--text); color: var(--ink-2); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 @media (hover: hover) { .side-back:hover { color: var(--ink); } }
 
-@container thread (max-width: 860px) {
-  .d-ask .hero { grid-template-columns: minmax(0, 1fr); }
-  .d-ask .hero > .ask-card { grid-column: 1; grid-row: auto; margin-top: 22px; }
-  .answer { font-size: clamp(36px, calc(100cqw / 6.6), 76px); }
-}
-@media (max-width: 1100px) {
-  .page-ask { grid-template-columns: minmax(0, 1fr); }
-  .side-col { display: contents; }
-  .side-links { display: flex; gap: 24px; margin-left: auto; font: 550 15px/1 var(--text); color: var(--ink-2); }
-  .side-links a { padding: 10px 0; }
-  .side .side-nav { margin-left: 0; }
-  .side { position: sticky; z-index: 30; flex-direction: row; align-items: center; gap: 12px; height: 60px; padding: 0 var(--gutter); background: var(--bg); overflow: visible; box-shadow: 0 1px 0 var(--bd); }
-  .side-nav { margin-left: auto; }
-  .side .lockup { margin-right: 0; }
-  .side-h, .side-qs, .side-gh, .side-back { display: none; }
-  .side-need { grid-template-columns: 14px auto; padding: 8px 12px; }
-  .side-need small { display: none; }
-  .thread { box-shadow: none; }
-}
-@media (max-width: 640px) {
-  .side-links { display: none; }
-  .side .side-nav { margin-left: auto; }
-}
 @media (max-width: 360px) {
   .ask-card-h b { font-size: 17px; }
   .ask-card-h span { font-size: 13.5px; white-space: nowrap; }
@@ -530,7 +454,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); background: var(--bg); box-shadow: inset 0 1px 0 var(--bd); }
 /* Its right edge is the thread's: past 1440 the thread centres its content, so the band follows it. */
 @media (min-width: 1101px) {
-  .close { --side: clamp(216px, 17vw, 286px); --centre: max(0px, (100vw - var(--side) - 1440px) / 2); padding-left: calc(var(--side) + var(--centre) + var(--pad)); padding-right: calc(var(--centre) + var(--pad)); }
+  .close { --side: 0px; --centre: max(0px, (100vw - var(--side) - 1440px) / 2); padding-left: calc(var(--side) + var(--centre) + var(--pad)); padding-right: calc(var(--centre) + var(--pad)); }
 }
 .close-in { container: close / inline-size; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 500px); column-gap: clamp(32px, 5vw, 96px); align-items: center; padding: clamp(36px, 4.4vw, 64px) 24px clamp(44px, 5vw, 72px); }
 .close-in > .q { grid-column: 1 / -1; margin-bottom: clamp(18px, 2.4vw, 32px); }
@@ -577,7 +501,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .doc-faq details.qa p { padding: 0 0 24px; max-width: 70ch; font-size: 18px; }
 .doc-faq summary h3 { margin-top: 0; }
 .doc-sources ul { gap: 6px; font-size: 15px; color: var(--ink-2); }
-.doc-sources h2 { font-family: var(--text); font-size: 22px; letter-spacing: calc(-0.02em * var(--track)); }
+.doc-sources h2 { font-family: var(--text); font-size: 28px; letter-spacing: calc(-0.02em * var(--track)); }
 .doc-sources ul li::before { display: none; }
 .doc-sources ul li { padding-left: 0; }
 .doc-also { padding-top: clamp(64px, 7vw, 104px); }
@@ -694,62 +618,6 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
   .table-hub table { min-width: 0; }
 }
 
-/* ---- the opening ----
-   On a first visit to the home page the first exchange plays as a live thread (pre.js adds .op,
-   ask.js runs it): the composer types the question and sends it, the agent works, the answer
-   streams in, the download arrives in the Inbox, and "Show me." brings the window up. Every box
-   is laid out from the first paint; only opacity and transform change, so nothing moves. If
-   ask.js never runs, all of it shows at 2.6s. */
-.op-comp, .op-work { display: none; }
-.d-ask .hero { position: relative; }
-.op .op-comp { display: flex; position: absolute; z-index: 2; grid-area: 1 / 1 / 2 / -1; top: -3px; left: 0; right: 0; align-items: flex-start; gap: 12px; padding: 8px 9px 8px 18px; border-radius: 18px; background: var(--win); box-shadow: 0 0 0 1px var(--bd-2), 0 1px 2px rgb(var(--shade) / 0.05), 0 18px 40px -28px rgb(var(--shade) / 0.3); }
-.op-line { flex: 1; min-width: 0; margin: 0; padding-top: 7px; font: 500 clamp(16.5px, 1.3vw, 19px)/1.4 var(--text); color: var(--ink); }
-/* The caret is painted on the typed words' own box, at its end, so it never moves a box. */
-.op-text { padding-right: 3px; background: linear-gradient(var(--work), var(--work)) 100% 50% / 2px 1.15em no-repeat; -webkit-box-decoration-break: slice; box-decoration-break: slice; animation: op-blink 1.06s steps(1) infinite; }
-.op-comp.is-typing .op-text { animation: none; }
-.op-ph::before { content: attr(data-t); color: var(--ink-2); }
-.op-comp.has-text .op-ph { display: none; }
-.op-ph { transition: opacity 200ms var(--out); }
-.op-comp.is-quiet .op-ph { opacity: 0; transition: none; }
-.op-comp.is-quiet .op-text { background: none; }
-.op-send { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--surface); color: var(--ink-2); }
-.op-send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.op-comp.has-text .op-send { background: var(--ember); color: var(--on-ember); transition: background-color 140ms, color 140ms; }
-@keyframes op-blink { 50% { background-size: 0 1.15em; } }
-/* While the agent works: Trek's own trail word, shimmering, where the answer will be. */
-.op .op-work { display: block; position: absolute; grid-area: 2 / 1 / 3 / 2; top: 6px; left: 0; margin: 0; font: 550 clamp(15.5px, 1.2vw, 17.5px)/1.3 var(--text); opacity: 0; pointer-events: none; }
-/* Drawn as the app draws it (working_bar.rs, shimmer): the words, then a brighter copy of them shown
-   only inside the band that sweeps across. */
-.op-work::before, .op-work::after { content: attr(data-t); color: var(--ink-2); }
-.op-work::after { position: absolute; inset: 0; color: var(--ink); -webkit-mask: linear-gradient(90deg, transparent 38%, #000 50%, transparent 62%) 0 0 / 260% 100%; mask: linear-gradient(90deg, transparent 38%, #000 50%, transparent 62%) 0 0 / 260% 100%; }
-.op-work.is-on::after { animation: op-shim 0.5s linear infinite; }
-@keyframes op-shim { from { -webkit-mask-position: 100% 0; mask-position: 100% 0; } to { -webkit-mask-position: 0 0; mask-position: 0 0; } }
-/* The thread's first question isn't marked in the sidebar until it has been asked. */
-:root.op:not(.op-asked) .side-qs .side-thumb { opacity: 0; }
-:root.op:not(.op-asked) .side-qs a.is-on { color: var(--ink-2); background: none; }
-.op-t { display: inline-block; }
-.op-t.op-lw { display: inline; }
-/* What arrives later waits, in its own place. */
-/* (Raised above the rules that rise things on scroll, which would show them.) */
-:root.op .d-ask :is(.hero > .q-first, .hero .answer .w, .hero > .lede, .hero > .ask-card, .side-need, .side-h [data-inbox-n], .look > .q) { opacity: 0; }
-/* The window is there from the first paint, faint and a little low, behind the typing; "Show me."
-   brings it up to full. (Its picture is the largest thing on the page, so it counts as painted
-   from the start.) */
-:root.op .d-ask .look > .tw { opacity: 0.3; transform: translateY(28px); will-change: opacity, transform; }
-@media (prefers-color-scheme: dark) { :root.op .d-ask .look > .tw { opacity: 0.26; } }
-.op .ask-card-h .p-dot::after { animation: none; }
-.op .ask-card.is-here .ask-card-h .p-dot::after { animation: side-ping 2.6s var(--out) 3; }
-/* Without ask.js it all shows anyway, and the composer goes. */
-.op:not(.op-run) :is(.hero > .q-first, .hero .answer .w, .hero > .lede, .hero > .ask-card, .side-need, .side-h [data-inbox-n], .look > .q) { animation: op-safe 1ms 2.6s forwards; }
-.op:not(.op-run) .look > .tw { animation: op-safe-tw 1ms 2.6s forwards; }
-@keyframes op-safe-tw { to { opacity: 1; transform: none; } }
-.op:not(.op-run) :is(.op-comp, .op-work) { animation: op-gone 1ms 2.6s forwards; }
-@keyframes op-safe { to { opacity: 1; } }
-@keyframes op-gone { to { visibility: hidden; } }
-/* The frame the opening hands over: nothing transitions into the end state. Colour transitions
-   live on hover states only, never on base rules, so a change of system theme has nothing to fade
-   through; is-retheme is the backstop for any that still start. */
-.op-end, .op-end *, .is-retheme, .is-retheme * { transition: none !important; }
 .get-share.is-nudge { animation: op-nudge 700ms var(--out); }
 @keyframes op-nudge { 0% { transform: none; } 30% { transform: scale(1.035); } 100% { transform: none; } }
 
@@ -790,8 +658,8 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .mx-key { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 16px; font-size: 14px; color: var(--ink-2); }
 .mx-key li { display: inline-flex; align-items: center; gap: 7px; }
 /* The hub's matrix: eleven apps across, dots only; each column's name leads to its page. */
-.mx-hub { overflow-x: auto; scrollbar-width: thin; }
-.mx-hub .mx { min-width: 900px; table-layout: fixed; font-size: 14.5px; }
+.mx-hub { contain: paint; position: relative; overflow-x: auto; scrollbar-width: thin; }
+.mx-hub .mx { min-width: 1200px; table-layout: fixed; font-size: 14.5px; }
 .mx-hub .mx tbody th { width: 210px; }
 .mx-hub .mx thead th { font-size: 14.5px; line-height: 1.2; padding-right: 8px; text-align: center; letter-spacing: calc(-0.005em * var(--track)); }
 .mx-hub .mx thead th a { display: inline-block; padding-bottom: 2px; background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; }
@@ -886,7 +754,7 @@ details.facts-all > ul { padding-bottom: 24px; }
 }
 @media (max-width: 640px) {
   .mx-hub .mx tbody th, .mx-hub .mx thead td { position: sticky; left: 0; z-index: 1; background: var(--win); width: 150px; }
-  .mx-hub .mx { min-width: 820px; }
+
   .doc-picks .pick, .pick-row .pick { padding: 20px 18px 18px; }
   .pick-list { font-size: 17px; }
   .bars th { width: 44%; }
@@ -899,3 +767,64 @@ details.facts-all > ul { padding-bottom: 24px; }
 .read-after > *, .doc-body > *, .viz-row > *, .doc-sec { min-width: 0; }
 .doc-sec .hub-note { font-size: 15px; }
 @media (max-width: 640px) { .bars { font-size: 14px; } .bars th { width: 36%; } }
+
+/* Trail masthead and product tour */
+:root { --display: var(--mark); --wide: 1260px; }
+@media (prefers-color-scheme: light) {
+  :root { --win: #fcfbf7; --bg: #f3f1ea; --surface: #eeede5; --ink: #182820; --ink-2: #505e57; --bd: #dedfd6; --bd-2: #c8ccc1; --ember-ink: #b44118; }
+}
+.page-ask { display: block; background: var(--win); }
+.mast, .d-ask .hero, .d-ask .look { width: min(90%, 1180px); margin-inline: auto; padding-inline: 0; }
+.mast, .mast nav, .actions, .tour { display: flex; align-items: center; }
+.mast { padding-block: 20px; justify-content: space-between; border-bottom: 1px solid var(--bd); font-size: 15px; font-weight: 550; }
+.mast nav, .actions { gap: clamp(16px, 2.5vw, 36px); }
+.mast nav a, .actions a { padding-block: 10px; }
+.mast nav a:hover, .actions a:not(.primary):hover { color: var(--ember-ink); }
+.mast .primary, .actions .primary { padding: 10px 18px; border-radius: 10px; background: var(--ink); color: var(--win); }
+.actions .primary { padding: 14px 24px; }
+.primary:hover { background: var(--ember-ink); }
+.d-ask .hero { grid-template-columns: 1.15fr 1fr; align-items: center; padding-block: clamp(52px, 7vw, 106px); }
+.hero .answer { font-size: clamp(54px, 7.8vw, 106px); letter-spacing: -.06em; line-height: .98; font-weight: 620; }
+.answer em { font: italic 600 1em/1 Spectral, Georgia, serif; letter-spacing: -.065em; color: var(--ember-ink); }
+.d-ask .hero .lede { margin: 0; color: var(--ink); line-height: 1.5; }
+.actions { margin-block: 24px 12px; font-size: 16px; font-weight: 600; }
+.platforms { color: var(--ink-2); font-size: 14px; }
+.d-ask .look { padding-top: 0; position: relative; }
+.tour-title { position: absolute; left: 0; top: 8px; font: 600 22px/1.25 var(--text); }
+.tour { display: none; justify-content: flex-end; gap: 4px; margin-bottom: 10px; }
+.is-live .tour { display: flex; }
+.tour button { padding: 10px 16px; font-size: 15px; font-weight: 550; color: var(--ink-2); border-radius: 10px; }
+.tour button:hover { background: var(--surface); }
+.tour button[aria-pressed=true] { background: var(--ink); color: var(--win); }
+.d-ask .q, .d-ask .private > .q { margin: 0 0 16px; padding: 0; background: transparent; color: var(--ember-ink); font-weight: 600; font-size: 16px; }
+.doc { padding-top: clamp(42px, 6vw, 96px); }
+.doc h1, .d-ask .say, .close-h, .prose h2 { letter-spacing: -.042em; line-height: 1.06; }
+.doc h1 { font-size: clamp(38px, 5.6vw, 80px); }
+.doc-head { padding-bottom: 36px; border-bottom: 1px solid var(--bd); }
+#download, .tw { min-width: 0; }
+@media (max-width: 800px) {
+  .mast { flex-wrap: wrap; padding: 14px 0 4px; }
+  .mast nav { order: 3; width: 100%; justify-content: space-between; font-size: clamp(13px, 3.55vw, 15px); gap: 4px; margin-top: 6px; }
+  .d-ask .hero { grid-template-columns: 1fr; gap: 18px; padding-block: 38px; }
+  .hero .answer { font-size: min(14.7vw, 84px); }
+  .actions { margin-top: 18px; }
+  .tour-title { position: static; margin-bottom: 10px; }
+  .tour { justify-content: space-between; margin-bottom: 0; }
+  .tour button { padding: 10px 2.4vw; font-size: 14px; }
+  .tw .tw-frame { overflow: hidden; }
+}
+
+.contents { display: grid; gap: 12px; padding-top: 36px; font-size: 15px; line-height: 1.4; }
+.contents a { color: var(--ink-2); }
+.contents a:hover { color: var(--ember-ink); text-decoration: underline; }
+@media (min-width: 1080px) {
+  .reading:has(.contents) { display: grid; grid-template-columns: minmax(0, 68ch) minmax(220px, 1fr); gap: 8vw; font-size: 18px; }
+  .contents { grid-area: 1 / 2; position: sticky; top: 20px; align-self: start; max-height: 85vh; overflow: auto; padding: clamp(40px, 5vw, 72px) 6px 12px; }
+}
+.d-ask .sec.private { background: transparent; border-block: 1px solid var(--bd); }
+.d-ask .doc, .d-ask .sec:not(.look) { max-width: 1324px; margin-inline: auto; }
+
+.jumps { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px; }
+.jumps a { padding-block: 6px; text-decoration: underline; text-underline-offset: 5px; text-decoration-color: var(--bd-2); }
+.jumps a:hover { color: var(--ember-ink); text-decoration-color: currentColor; }
+.look:not(:has(.is-live)) .tour-title { position: static; margin-bottom: 16px; }

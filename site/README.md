@@ -6,12 +6,7 @@ before serving; the folder is served as it is.
 
 ```
 site/
-  index.html            the page, "Ask": the page is a Trek thread. The visitor's question
-                        ("Can I run Claude Code and Codex side by side?") is the prompt, the headline
-                        is the answer, and the download card is the one Inbox item waiting on the
-                        visitor; it turns to "You said yes" after a download or a copied command.
-                        The sidebar lists the questions the page answers, each answered below with a
-                        real capture. The questions and answers are also its FAQPage markup.
+  index.html            desktop introduction, interactive capture tour and platform installer
   compare/<slug>/       Trek beside Claude desktop, the Codex app, Conductor and six more, with the
                         sources each fact came from: a matrix of marks, small charts and a card for
                         when to pick which (script/site/ask/viz.py, from compare_data.json), with
@@ -29,11 +24,7 @@ site/
   remote/iphone/        "Get Trek for iPhone": what an iPhone or iPad gets instead of the remote, its
                         one button the App Store's page for Trek (docs/MOBILE.md, "Who it's for")
   404.html
-  assets/ask/           every page's files (home, compare, blog, privacy, terms, not found): ask.css (all their styles, Paper by day
-                        and Night after dark), pre.js (before the first paint: script is on, the
-                        visitor's system, a phone, and whether the opening plays), ask.js (the
-                        download card, the explorable window, the sidebar's marker, the opening and
-                        the motion, with the Web Animations API)
+  assets/ask/           shared styles, platform detection and interactions
   assets/img/ask/       the real captures those pages show, Paper and Night, at 2x with half-size
                         copies (@1x); where each came from is in script/site/ask/README.md
   assets/fonts/         Spectral, Bricolage Grotesque (the wordmark) and JetBrains Mono, with their OFL licences
@@ -68,23 +59,13 @@ take effect on Cloudflare.
 
 Four views are worth a look before a change goes out:
 
-- **The opening.** On a first visit to the home page in a session, the first exchange plays as a
-  live Trek thread: the composer types the question and sends it, the agent works ("Breaking
-  trail…"), the answer streams in, the download arrives in the Inbox, then "Show me." brings the
-  window up (on a phone it ends on the card). The window is painted faintly behind it from the
-  first frame (so it is the page's largest paint at once) and brightens and rises into place. Every
-  box is laid out from the first paint and only opacity and transform move, so nothing shifts.
-  Colour transitions sit on hover states only, so a change of system theme mid-play repaints at once. Any click, key, scroll or touch ends it. Reduce
-  Motion, crawlers, a link to a section and a return in the same session get the page at once; so
-  does a page whose script never arrives, after 2.6 s. To see it again, open a new tab or clear the
-  `trek-opening` key from session storage.
-
+- **The tour.** Switch views, open threads in the real capture and try both themes.
 - **Paper and Night.** The page follows the system's light or dark setting and has no switch of
   its own. Change the system setting, or the browser's emulation of it, to see the other theme.
 - **Without the script, and with Reduce Motion on.** Nothing is hidden waiting for the script:
   every section is there, the window is one still capture, and the download card's systems still
   switch (they are radio buttons). Every download link leads to the latest release.
-- **On a phone, under 720 px.** The sidebar becomes a bar with the waiting download in it, and the
+- **On a phone, under 720 px.** The navigation wraps onto two rows and the
   card's main action sends the page to a computer; the installers stay under it, quieter.
 - **Pictures in their own proportions.** `ask.css` says `img { height: auto }`: an `img` with
   `width` and `height` attributes is otherwise drawn at the attribute's height whatever its width,
@@ -147,9 +128,9 @@ These places say a state in words, and should be read again when it changes:
 
 | Face | Use | File |
 |---|---|---|
-| Spectral | Display lines only, 28 px and up: the answers, page titles, section headings and "Every agent. One trail." At 700 (600 is there too) | `Spectral-Bold.woff2`, `Spectral-SemiBold.woff2`, Latin |
+| Spectral | The second line of the home tagline | `Spectral-SemiBold.woff2` |
 | The system's own face | Text, and every heading under 28 px: SF on a Mac, Segoe UI on Windows, Noto Sans, Ubuntu or Cantarell on Linux | none: nothing is downloaded |
-| Bricolage Grotesque | The lowercase "trek" wordmark alone, at 700 | `BricolageGrotesque.woff2`, a variable file, Latin |
+| Bricolage Grotesque | The wordmark and display headings | `BricolageGrotesque.woff2`, a variable file, Latin |
 | JetBrains Mono | Commands and code | `JetBrainsMono-Regular.woff2`, a Latin subset of the app's own copy (`crates/trek-assets/assets/fonts`) |
 
 Spectral is the serif Trek itself ships for reading (`crates/trek-assets/assets/fonts`), so the
