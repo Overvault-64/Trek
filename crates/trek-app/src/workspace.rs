@@ -408,6 +408,9 @@ pub struct LiveThread {
     seen_at_turn_end: bool,
     /// The turn running is one the agent took by itself, woken by work in the background.
     self_started: bool,
+    /// The turn running, or the last there was, began with Muse's words, or goes on from one that
+    /// did. `None` until one starts here: the transcript says then (`muse_control::began`).
+    muse_turn: Option<bool>,
     /// When a turn its agent took by itself last raised an alert as it ended.
     woke_alert: Option<Instant>,
     /// Last prompt or agent event (idle sessions are shut down; they resume on the next message).
@@ -6007,6 +6010,7 @@ impl Workspace {
             }
             _ => None,
         };
+        let muse_turn = (!running).then(|| self.muse_begins(&id, &text));
         let cwd = self.thread(&id).and_then(|t| t.cwd.clone());
         // Its folder was moved or deleted: no agent can start there (each said "No such file or
         // directory", as if it weren't installed). The message stays, and the turn fails saying so.
@@ -6044,6 +6048,7 @@ impl Workspace {
             live.stopped_out = None;
             live.quiet_turn = false;
             live.self_started = false;
+            live.muse_turn = muse_turn;
             // The agent's own sub-agents still out in the background carry on into this turn.
             live.tasks.retain(|t| t.done.is_none());
             // A new turn starts from a checkpoint of the files, so a rewind can put them back,
@@ -8753,13 +8758,21 @@ impl Workspace {
     /// next message starts a new one, from where this one stood.
     fn force_stop(&mut self, id: &str, cx: &mut Context<Self>) {
         tracing::warn!("{id}: the agent took no notice of a stop; ending its session");
-        self.apply_events(
-            id,
-            vec![AgentEvent::TurnComplete {
-                error: Some("Interrupted".into()),
-            }],
-            cx,
-        );
+        self.stop_session(id, cx);
+    }
+
+    /// End `id`'s session, and every process of its, whether or not it's in a turn: one that's
+    /// running ends as the user's stop.
+    fn stop_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.live.get(id).is_some_and(|l| l.turn_started.is_some()) {
+            self.apply_events(
+                id,
+                vec![AgentEvent::TurnComplete {
+                    error: Some("Interrupted".into()),
+                }],
+                cx,
+            );
+        }
         if let Some(live) = self.live.get_mut(id) {
             if let Some(tx) = live.commands.take() {
                 let _ = tx.try_send(Command::Shutdown);

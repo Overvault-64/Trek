@@ -630,7 +630,15 @@ pub fn said_by_muse(message: &str) -> Option<String> {
 /// words they are, and they still attach no file. `None`: it isn't Muse's.
 pub fn to_send_again(message: &str) -> Option<String> {
     let said = said_by_muse(message)?.replace('@', PLAIN_AT);
-    Some(format!("From Muse:\n\n{said}"))
+    Some(format!("{AGAIN}{said}"))
+}
+
+const AGAIN: &str = "From Muse:\n\n";
+
+/// Whether `text` is Muse's, put back in a composer ([`to_send_again`]): nothing in it picks
+/// anything there.
+pub fn is_sent_again(text: &str) -> bool {
+    text.starts_with(AGAIN)
 }
 
 /// `message` as it goes into a composer: the person's as it is, Muse's [`to_send_again`].

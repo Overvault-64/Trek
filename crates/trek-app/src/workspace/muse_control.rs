@@ -16,6 +16,7 @@
 
 use super::browser_use::MUSE_PREFIX;
 use super::lineage::ThreadState;
+use super::resume::ResumeState;
 use super::{Prefs, Workspace};
 use gpui_kit::{Context, Task};
 use serde_json::{Value, json};
@@ -31,7 +32,10 @@ use trek_core::bots::muse_control::{
 };
 use trek_core::bots::{Bot, muse_link as link, reply};
 use trek_core::google::{self, Driver};
-use trek_core::rewind::turn_start;
+use trek_core::interrupted::RESUME_MESSAGE;
+use trek_core::limit::CONTINUE;
+use trek_core::orchestrate::is_wake;
+use trek_core::rewind::ends_turn;
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{AgentId, HandHolding, ThreadSource};
@@ -95,6 +99,31 @@ enum Act {
 /// The agent and access a card said: when either has changed by the yes, nothing is done.
 type RunsOn = (AgentId, HandHolding);
 
+/// Trek's own words to an agent, that go on with the turn before them.
+fn goes_on(text: &str) -> bool {
+    [CONTINUE, RESUME_MESSAGE].contains(&text) || is_wake(text)
+}
+
+/// Whether the last turn in `items` began with Muse's words (`Workspace::muse_began`), for a
+/// thread none has started in since it was opened. A turn can end with nothing to show for it, so
+/// the one after it may be taken for part of it.
+fn began(items: &[Item]) -> bool {
+    let (mut muse, mut open) = (false, false);
+    for item in items {
+        match item {
+            Item::User {
+                text, aside: false, ..
+            } => {
+                muse = said_by_muse(text).is_some() || (muse && (open || goes_on(text)));
+                open = true;
+            }
+            i if ends_turn(i) => open = false,
+            _ => {}
+        }
+    }
+    muse
+}
+
 impl Workspace {
     // ---------- the permission ----------
 
@@ -157,9 +186,6 @@ impl Workspace {
         let Some(p) = self.pause(thread) else { return };
         let queued = p.queued.iter().any(|q| said_by_muse(&q.text).is_some());
         let offline = p.offline;
-        if turn {
-            self.ensure_loaded(thread, cx);
-        }
         if !queued && !(turn && (self.is_muse_thread(thread) || self.muse_began(thread))) {
             return;
         }
@@ -176,20 +202,26 @@ impl Workspace {
     /// Whether the turn `thread` is in, or was in last, began with Muse's words. What the person
     /// put into it since (an answer, a command, a word to steer it) doesn't make it theirs.
     fn muse_began(&self, thread: &str) -> bool {
-        let Some(live) = self.live.get(thread) else {
-            return false;
-        };
-        let items = &live.items[..];
-        // One the agent took by itself goes on from the last message there was.
-        let first = turn_start(items, items.len())
-            .or_else(|| (items.iter()).rposition(|i| matches!(i, Item::User { aside: false, .. })));
-        first.is_some_and(
-            |i| matches!(&items[i], Item::User { text, .. } if said_by_muse(text).is_some()),
-        )
+        let live = self.live.get(thread);
+        if let Some(muse) = live.and_then(|l| l.muse_turn) {
+            return muse;
+        }
+        match live.filter(|l| l.loaded) {
+            Some(l) => began(&l.items[..]),
+            None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| began(&i)),
+        }
+    }
+
+    /// Whether the turn `text` starts in `thread` is Muse's: its own words, or Trek's to go on
+    /// with a turn of its (a limit that reset, a sub-agent's answer, a quit that cut it off).
+    pub(super) fn muse_begins(&self, thread: &str, text: &str) -> bool {
+        let resumed =
+            (self.interrupted.get(thread)).is_some_and(|o| o.state == ResumeState::Resuming);
+        said_by_muse(text).is_some() || ((resumed || goes_on(text)) && self.muse_began(thread))
     }
 
     /// Everything Muse has at work stops, and nothing of it goes on later: whatever runs in a
-    /// thread it started, and in the person's a turn its words began.
+    /// thread it started, and in the person's a turn its words began, with what that sent out.
     fn muse_halt(&mut self, cx: &mut Context<Self>) {
         self.muse_recall(None, cx);
         let paused: Vec<String> = (self.threads.iter())
@@ -199,22 +231,35 @@ impl Workspace {
         for id in paused {
             self.muse_unpause(&id, true, cx);
         }
-        let at_work: Vec<(String, bool)> = (self.live.iter())
-            .filter(|(_, l)| l.turn_started.is_some() || l.preparing || !l.background.is_empty())
-            .map(|(id, _)| (id.clone(), self.is_muse_thread(id)))
-            .filter(|(id, muse)| *muse || self.muse_began(id))
-            .collect();
-        for (id, muse) in at_work {
-            // A server or a watcher the person's thread has running may be from before Muse.
-            let left: Vec<String> = (self.live.get(&id).iter())
-                .flat_map(|l| l.background.iter())
-                .filter(|b| muse || b.is_agent())
+        // Nor is one a quit cut off there to resume.
+        for id in self.interrupted.keys().cloned().collect::<Vec<_>>() {
+            if self.is_muse_thread(&id) || self.muse_began(&id) {
+                self.forget_interrupted(&id);
+            }
+        }
+        let (its, told): (Vec<String>, Vec<String>) =
+            (self.live.keys().cloned()).partition(|id| self.is_muse_thread(id));
+        for id in told {
+            if !self.muse_busy(&id) || !self.muse_began(&id) {
+                continue;
+            }
+            // A server or a watcher running there may be from before Muse.
+            let agents: Vec<String> = (self.live.get(&id).iter())
+                .flat_map(|l| l.background_agents())
                 .map(|b| b.task.id.clone())
                 .collect();
-            for task in &left {
+            for task in &agents {
                 self.stop_background(&id, task, cx);
             }
             self.interrupt(&id, cx);
+        }
+        // Its own threads' sessions end: an agent may have a command running that it never told
+        // Trek of. The next message there opens one again.
+        for id in its {
+            if self.live.get(&id).is_some_and(|l| l.commands.is_some()) || self.muse_busy(&id) {
+                self.interrupt(&id, cx);
+                self.stop_session(&id, cx);
+            }
         }
     }
 
@@ -980,12 +1025,11 @@ impl Workspace {
         Ok(Asked::Waiting)
     }
 
-    /// The agent and access a message to `t` would run on and at now: a switch the person has
-    /// picked in the composer is made as the next message goes.
+    /// The agent and access a message to `t` would run on and at now. A switch the person has
+    /// picked there waits for a message of their own.
     fn muse_runs_on(&self, t: &Thread) -> RunsOn {
-        let agent = self.pending_switch(&t.id).map_or(&t.agent, |p| &p.agent);
         let level = self.level_for(Some(&t.id), t.hand_holding);
-        (agent.clone(), level)
+        (t.agent.clone(), level)
     }
 
     /// Why `t` can't be sent a message now.
@@ -1250,5 +1294,49 @@ impl Workspace {
             return;
         }
         self.delete_thread(thread, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONTINUE, RESUME_MESSAGE, began};
+    use trek_core::bots::muse_control::from_muse;
+    use trek_core::store::Item;
+
+    fn said(text: &str) -> Item {
+        Item::User {
+            text: text.into(),
+            images: vec![],
+            at: None,
+            resume: None,
+            aside: false,
+        }
+    }
+
+    #[test]
+    fn whose_the_last_turn_is() {
+        let muse = || said(&from_muse("Fix it"));
+        let end = || Item::TurnEnd {
+            at: 1,
+            took_secs: 1,
+        };
+        assert!(!began(&[]) && !began(&[said("hi")]) && began(&[muse()]));
+        // Steered by the person, gone on with after a limit, a quit or a sub-agent: still Muse's.
+        for more in [
+            "and the docs",
+            CONTINUE,
+            RESUME_MESSAGE,
+            "[Trek] Sub-agent x",
+        ] {
+            assert!(began(&[end(), muse(), said(more)]), "{more}");
+        }
+        for more in [CONTINUE, RESUME_MESSAGE, "[Trek] Sub-agent x"] {
+            assert!(began(&[muse(), end(), said(more)]), "{more}");
+            assert!(!began(&[said("hi"), end(), said(more)]), "{more}");
+            assert!(!began(&[muse(), end(), said("hi"), end(), said(more)]));
+        }
+        // The person's next turn is theirs.
+        assert!(!began(&[muse(), end(), said("and the docs")]));
+        assert!(began(&[said("hi"), end(), muse()]));
     }
 }

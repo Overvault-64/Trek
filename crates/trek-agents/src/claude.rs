@@ -704,9 +704,9 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
 /// work in its folder and talk to the user. Named, so that none a later Claude Code adds comes in.
 /// Among the rest are tools that message the user's other sessions (`SendMessage`), publish pages
 /// (`Artifact`), start cloud agents and schedules (`RemoteTrigger`, `CronCreate`), and start
-/// sub-agents that work on after the turn. Checked against Claude Code 2.1.346, which takes no
-/// notice of a name it doesn't have.
-const TOOLS_OUTSIDE: [&str; 24] = [
+/// sub-agents that work on after the turn (`Agent`, and `Skill` for a skill that asks for one).
+/// Checked against Claude Code 2.1.346, which takes no notice of a name it doesn't have.
+const TOOLS_OUTSIDE: [&str; 23] = [
     "AskUserQuestion",
     "Bash",
     "Edit",
@@ -719,7 +719,6 @@ const TOOLS_OUTSIDE: [&str; 24] = [
     "NotebookEdit",
     "PowerShell",
     "Read",
-    "Skill",
     "TaskCreate",
     "TaskGet",
     "TaskList",
@@ -3643,6 +3642,7 @@ mod tests {
         for tool in [
             "Agent",
             "Task",
+            "Skill",
             "SendMessage",
             "ListAgents",
             "Artifact",
