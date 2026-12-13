@@ -61,8 +61,8 @@ Muse from Bots turns it off and deletes the keys and the folder. Trek doesn't de
 ## On the iPhone
 
 The iPhone app's Bots lists Muse once it's been added on the computer, with how it stands: off,
-connected, or why it can't be reached. Its page has what Muse may do and where, its Activity, and
-two buttons:
+connected, or that the Worker can't be reached (why stays on the computer: it can hold the
+address). Its page has what Muse may do and where, its Activity, and two buttons:
 
 - **Open Muse** leaves Trek for `https://muse.ai/chat`. The Muse app claims that address (Meta's
   [app link file](https://app-site-association.cdn-apple.com/a/v1/muse.ai)) and not the bare
@@ -76,7 +76,8 @@ over can't make one up. The page never gets the Worker's address or a key.
 
 A card is on its thread on the phone as on the computer, and it's news like any approval: with
 notifications on, "Needs your approval: Muse: …" comes when the app is closed, and tapping it opens
-the thread with the card.
+the thread with the card. Deny leads back to the threads, as a thread Muse asked to start goes with
+the answer.
 
 ## What Muse can do
 

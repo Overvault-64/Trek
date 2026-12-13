@@ -318,4 +318,22 @@ struct WorkingLineTests {
         working.applyReply(reset: true, seq: 0, items: [], more: false)
         #expect(!working.nothingYet, "the working line is under it")
     }
+
+    /// A thread there only for a request (Muse asking to start it) closes once that's turned down;
+    /// one with work in it that goes, or whose answer wasn't taken, still says what became of it.
+    @Test func onlyAnEmptyThreadGoesWithTheAnswer() {
+        let empty = ThreadStore(id: "h:t", host: "h", summary: row(.idle))
+        empty.applyReply(reset: true, seq: 0, items: [], more: false)
+        empty.answered(goesAhead: true)
+        #expect(!empty.turnedDown)
+        empty.answered(goesAhead: false)
+        #expect(empty.turnedDown)
+        empty.answerRefused()
+        #expect(!empty.turnedDown)
+
+        let used = ThreadStore(id: "h:t", host: "h", summary: row(.idle))
+        used.applyReply(reset: true, seq: 1, items: [item("i1", 1)], more: false)
+        used.answered(goesAhead: false)
+        #expect(!used.turnedDown)
+    }
 }
