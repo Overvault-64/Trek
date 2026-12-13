@@ -2523,7 +2523,7 @@ live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 1000",
 how = { macos = "The keys are in the keychain, tied to the build: after an update macOS asks once (Allow access). A copied key is kept out of clipboard history and cleared after a minute.", windows = "The keys are in Credential Manager. A copied key is cleared after a minute.", linux = "The keys are in the Secret Service. A copied key is cleared after a minute." }
 note = "Checked against the Worker in `wrangler dev` and an MCP client in Muse's place (`fixtures/muse_control.py`), never muse.ai. Deploy was run with the real wrangler against a stand-in for Cloudflare, on a Mac; Windows runs the same command in PowerShell."
 code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/bots/muse_settings.rs", "crates/trek-app/src/bots/muse_deploy.rs"]
-tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-app/tests/muse_control.rs"]
+tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-app/tests/muse_control.rs", "crates/trek-agents/tests/rules_live.rs"]
 
 [[feature.promise]]
 what = "Muse can do nothing until it's turned on, and then only read, in no project until one is switched on"

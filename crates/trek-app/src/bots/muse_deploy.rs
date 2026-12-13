@@ -25,19 +25,33 @@ pub(super) struct Deploy {
 impl BotsView {
     /// Deploy the Worker, or do it again. What its button does.
     fn muse_deploy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.replies_error = self.workspace.update(cx, |ws, _| ws.muse_worker()).err();
-        self.deploy = self.replies_error.is_none().then(|| Deploy {
-            window: window.window_handle(),
-            terminal: None,
-            ended: None,
-        });
+        self.muse_ready_to_deploy(window, cx);
+        if self.deploy.is_none() {
+            return;
+        }
         if !trek_core::paths::isolated() && trek_core::node::find_npm().is_none() {
             self.workspace
                 .update(cx, |ws, cx| ws.install_node(None, cx));
         } else {
             self.muse_run_deploy(window, cx);
         }
+    }
+
+    /// The Worker written for a deploy that hasn't begun, or why it can't be.
+    fn muse_ready_to_deploy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replies_error = self.workspace.update(cx, |ws, _| ws.muse_worker()).err();
+        self.deploy = self.replies_error.is_none().then(|| Deploy {
+            window: window.window_handle(),
+            terminal: None,
+            ended: None,
+        });
         cx.notify();
+    }
+
+    /// Deploy pressed on a computer without Node.js, its install left to the test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn muse_deploy_awaiting_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.muse_ready_to_deploy(window, cx);
     }
 
     fn muse_run_deploy(&mut self, window: &mut Window, cx: &mut Context<Self>) {

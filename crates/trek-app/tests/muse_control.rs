@@ -17,7 +17,7 @@ use trek_app::agent_updates::Runner;
 use trek_app::thread_view::CardRead;
 use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::resume::{Offer, ResumeState};
-use trek_app::workspace::{ForkAt, PanelTool, Prefs, Route, Scope, Workspace};
+use trek_app::workspace::{ForkAt, NodeSetup, PanelTool, Prefs, Route, Scope, Workspace};
 use trek_core::bots::muse_control::{self as control, Mode, said_by_muse};
 use trek_core::bots::muse_link::{Call, Said, State};
 use trek_core::limit::CONTINUE;
@@ -2006,6 +2006,59 @@ fn deploy_runs_in_trek_and_fills_in_the_address() {
         trek.update(cx, |ws, cx| ws.bot_remove(&id, cx));
         cx.run_until_parked();
         assert!(terminal(cx).is_none());
+    });
+}
+
+/// wrangler runs on Node.js: on a computer without it, Trek installs its own and goes on by itself.
+#[test]
+fn deploy_waits_for_nodejs_and_then_runs() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            let id = ws.bot_add_muse(cx).unwrap();
+            ws.open_bots(cx);
+            ws.select_bot(Some(id), cx);
+        });
+        trek.render(cx);
+        trek.click(cx, "bot-settings-open");
+        let bots = cx.read(|cx| trek.root.read(cx).bots.clone());
+        let node = |cx: &mut TestAppContext, setup: Option<NodeSetup>| {
+            trek.update(cx, |ws, cx| {
+                ws.node_setup = setup;
+                cx.notify();
+            });
+            trek.render(cx);
+        };
+        let installing = || NodeSetup::Installing {
+            progress: None,
+            then: None,
+        };
+        let deploy = |cx: &mut TestAppContext| {
+            node(cx, Some(installing()));
+            trek.window(cx, |window, cx| {
+                bots.update(cx, |b, cx| b.muse_deploy_awaiting_node(window, cx))
+            });
+            trek.render(cx);
+            assert!(trek.visible(cx, "muse-node") && !trek.visible(cx, "muse-terminal"));
+        };
+        deploy(cx);
+        node(cx, None);
+        assert!(trek.visible(cx, "muse-terminal") && !trek.visible(cx, "muse-node"));
+        // Its install fails: that's said, and nothing runs.
+        deploy(cx);
+        node(
+            cx,
+            Some(NodeSetup::Failed {
+                error: "No connection".into(),
+                then: None,
+            }),
+        );
+        assert!(trek.visible(cx, "muse-deploy-error") && !trek.visible(cx, "muse-terminal"));
+        node(cx, None);
+        assert!(
+            !trek.visible(cx, "muse-terminal"),
+            "it's for the person to try again"
+        );
     });
 }
 
