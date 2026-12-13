@@ -32,9 +32,9 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=7da861d9">
+<link rel="stylesheet" href="/assets/ask/ask.css?v=8679f05e">
 <script src="/assets/ask/pre.js?v=61c7021e"></script>
-<script src="/assets/ask/ask.js?v=6763565e" defer></script>
+<script src="/assets/ask/ask.js?v=aa97121f" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -221,9 +221,17 @@
   <p class="q q-first">Trek features</p>
   <header class="doc-head">
     <h1 id="doc-h">Share a Mac window with an agent</h1>
-    <div class="doc-intro"><p>Let your agent click and type in one window in the background while you keep working in another.</p><time class="read-date" datetime="2026-12-12">Updated 12 December 2026</time></div><div class="stage scene-computer-use" data-panel><div class="piece"><strong>Computer use</strong><p>Computer use tools</p>
-        <button type="button" role="switch" aria-checked="false" data-access>Off</button>
-        <p class="feedback" aria-live="polite">Example only. No access to your computer.</p></div><div class="outcome" data-result role="status" hidden><strong></strong><span></span></div><small>Interactive example</small></div>
+    <div class="doc-intro"><p>Let your agent click and type in one window in the background while you keep working in another.</p><time class="read-date" datetime="2026-12-12">Updated 12 December 2026</time></div><div class="stage scene-computer-use" data-state="0">
+      <picture class="context" aria-hidden="true">
+        <source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-b-working-night.webp?v=7c97dbc5" width="1360" height="850">
+        <img src="/assets/img/ask/w-b-working-paper.webp?v=148786da" width="1360" height="850" alt="" loading="lazy">
+      </picture><div class="detail" data-detail="off">
+          <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-off-night.webp?v=f3c8e0d6" width="360" height="251">
+          <img src="/assets/img/ask/detail-off-paper.webp?v=3d46cb10" width="360" height="251" alt="Computer use tools off" loading="lazy"></picture>
+          <button type="button" data-rect="305,97,48,36" aria-label="Turn on computer use"></button></div><div class="detail" data-detail="on" hidden>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-on-night.webp?v=d8862c3b" width="360" height="251">
+          <img src="/assets/img/ask/detail-on-paper.webp?v=e2333f4f" width="360" height="251" alt="Computer use tools on" loading="lazy"></picture>
+          <button type="button" data-rect="305,97,48,36" aria-label="Turn off computer use"></button></div><span class="vh" role="status"></span></div>
   </header>
   <div class="reading"><nav class="contents" aria-label="On this page"><strong>On this page</strong><a href="#turn-it-on">Turn it on</a><a href="#how-it-works">How it works</a><a href="#what-the-agent-cant-use">What the agent can’t use</a><a href="#watch-it-work">Watch it work</a><a href="#platforms">Platforms</a><a href="#other-apps">Other apps</a><a href="#faq">Questions</a><a href="#sources">Sources</a></nav><div class="prose"><h2 id="turn-it-on">Turn it on</h2>
 <p>Open Settings › Tools &amp; MCP › Computer use. On a Mac it has these rows, in order:</p>
@@ -273,7 +281,7 @@
   <div class="close-in">
     <div class="close-say">
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
-      <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
+      <p class="close-lede">Free and open source for macOS, Windows and Linux (preview).</p>
     </div>
     <div id="download"><div class="ask-card">
     <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>

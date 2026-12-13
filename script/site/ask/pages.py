@@ -285,7 +285,7 @@ class Text(HTMLParser):
     """A page's <main> as plain Markdown-like text: headings, paragraphs, lists, tables and code.
     The download card, the explorable window and anything hidden from screen readers are left out.
     A matrix cell's word and note stay, though they're hidden from sight: they are its facts."""
-    SKIP = {"ask-card", "workspace", "stage", "vh", "pm", "go"}
+    SKIP = {"ask-card", "get", "explorer", "stage", "vh", "pm", "go"}
     BLOCK = {"p", "li", "h1", "h2", "h3", "tr", "pre", "figcaption", "time", "summary"}
 
     def __init__(self):

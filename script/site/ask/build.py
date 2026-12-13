@@ -16,7 +16,6 @@ from pathlib import Path
 
 import viz
 import tour
-import landscape
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -172,6 +171,11 @@ def card(n, cid=None):
         f'<label class="os-k"><input type="radio" name="os-{n}" value="{v}"{" checked" if v == "mac" else ""}><svg class="os" aria-hidden="true"><use href="#{icon}"/></svg><span>{name}</span></label>'
         for v, icon, name in OS)
     idattr = f' id="{cid}"' if cid else ""
+    if n == "hero":
+        return f"""<div class="get" data-get{idattr}>
+          <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
+          {panes()}<p class="vh" aria-live="polite" data-copied></p>
+        </div>"""
     return f"""<div class="ask-card"{idattr}>
     <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
     <div class="get" data-get>
@@ -201,7 +205,7 @@ def closing(who="© 2026 Trek. Apache-2.0."):
   <div class="close-in">
     <div class="close-say">
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
-      <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
+      <p class="close-lede">Free and open source for macOS, Windows and Linux (preview).</p>
     </div>
     <div id="download">{card("c")}</div>
   </div>
@@ -278,7 +282,7 @@ def faq_ld(pairs):
 
 
 def capture():
-    return pic("w-a-split", 1360, 850, ALT["split"])
+    return tour.window()
 
 
 def home():
@@ -289,7 +293,7 @@ def home():
          "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0", "targetProduct": {"@id": APP_ID}},
         faq_ld(tour.FAQ),
     ]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast(), tour.home(capture(), DATA["rows"]))
+    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(capture(), DATA["rows"], card("hero", "get")))
 
 
 # ---- the compare pages, from content/*.md ----
@@ -403,7 +407,7 @@ def doc(path, slug, name, who):
     <div class="doc-intro">{intro}<time class="read-date" datetime="{checked}">Checked against each product’s own pages on {long_date(checked)}, with Trek {fm.get("checked_version") or VERSION or "0.4"}</time></div>
   </header>
   <div class="doc-body">{"".join(top)}</div>
-  <div class="doc-window">{tour.demo(capture())}</div>
+  <div class="doc-window">{capture()}</div>
   <div class="doc-body">{"".join(out)}</div>
   <nav class="doc-also vs" aria-labelledby="also-h"><h2 id="also-h" data-rise>More comparisons</h2><ul class="vs-list">{also}</ul>
     <p class="doc-hub"><a class="text-link" href="/compare/">All comparisons in one table</a> · <a class="text-link" href="/guides/best-apps-to-run-coding-agents/">The best apps to run several coding agents at once</a></p></nav>
@@ -562,8 +566,6 @@ def write(path, text):
 
 
 if __name__ == "__main__":
-    for mode in ("paper", "night"):
-        write(IMG / f"range-{mode}.svg", landscape.draw(mode == "night"))
     write(SITE / "index.html", home())
     for slug, name, who, _ in COMPARE:
         write(SITE / "compare" / slug / "index.html", doc(HERE / "content" / f"compare-{slug}.md", slug, name, who))

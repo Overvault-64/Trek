@@ -11,13 +11,11 @@ Updated: 2026-12-12
 
 # Every agent. One trail.
 
-Run Claude Code, Codex and more side by side in one desktop app. One inbox, with the logins you already use.
+Run Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.
 
-[Download Trek ↓](https://trekdesktop.com#download) [View on GitHub ↗](https://github.com/dokyit/Trek) Free and open source · Mac, Windows and Linux (preview)
+## Bring your agents
 
-## Bring your agents.
-
-Trek runs each agent’s own CLI. Your subscriptions work just as they do in the terminal.
+Keep the same logins and subscriptions you use in the terminal.
 
 - Claude Code
 
@@ -47,39 +45,35 @@ Also supports Droid, Antigravity CLI and other agents that speak ACP.
 
 01
 
-## A second opinion, right in the thread
+## Ask another agent
 
-Ask another agent to check a plan before the first one edits a file. Its advice comes back to the same conversation.
+Have a second agent check the plan before you edit a file. Its advice lands in the same thread.
 
 [Explore delegation →](https://trekdesktop.com/features/delegation/)
 
 02
 
-## A separate checkout for each task
+## Keep changes separate
 
-Give a new thread its own Git worktree. Two agents can change the same project without writing over each other’s files.
+Start a thread in its own Git worktree. Two agents can edit the same project without overwriting each other’s work.
 
 [Explore worktrees →](https://trekdesktop.com/features/worktrees/)
 
 03
 
-## Show the agent exactly what you mean
+## Point to the problem
 
-Open a page beside the chat. Pick an element to send it to the agent, then watch the agent check the result.
+Open a page beside the chat. Pick an element and send it to your agent to check.
 
 [Explore the browser →](https://trekdesktop.com/features/browser/)
 
 04
 
-## One inbox across every project
+## One inbox for every project
 
 When a thread needs an answer, it moves to the top. Reply there while the rest keep working.
 
 [Explore the inbox →](https://trekdesktop.com/features/inbox/)
-
-## How does Trek compare?
-
-[Compare desktop apps →](https://trekdesktop.com/compare/)
 
 ## Common questions
 
@@ -102,6 +96,10 @@ Trek runs on macOS 13 or later and Windows 11. Linux is available as a preview.
 ### Can I follow work from my phone?
 
 Trek for iPhone and iPad connects to your Mac so you can read threads and answer questions away from your desk.
+
+### How does Trek compare?
+
+Compare agents, platforms and pricing side by side. [See the comparison →](https://trekdesktop.com/compare/)
 
 ### What else can Trek do?
 

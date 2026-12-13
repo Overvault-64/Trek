@@ -6,7 +6,7 @@ before serving; the folder is served as it is.
 
 ```
 site/
-  index.html            desktop introduction, scripted HTML examples and platform installer
+  index.html            desktop introduction, explorable desktop captures and platform installer
   compare/<slug>/       Trek beside Claude desktop, the Codex app, Conductor and six more, with the
                         sources each fact came from: a matrix of marks, small charts and a card for
                         when to pick which (script/site/ask/viz.py, from compare_data.json), with
@@ -128,32 +128,19 @@ These places say a state in words, and should be read again when it changes:
 
 | Face | Use | File |
 |---|---|---|
-| Spectral | The second line of the home tagline | `Spectral-SemiBold.woff2` |
-| The system's own face | Text, and every heading under 28 px: SF on a Mac, Segoe UI on Windows, Noto Sans, Ubuntu or Cantarell on Linux | none: nothing is downloaded |
-| Bricolage Grotesque | The wordmark and display headings | `BricolageGrotesque.woff2`, a variable file, Latin |
-| JetBrains Mono | Commands and code | `JetBrainsMono-Regular.woff2`, a Latin subset of the app's own copy (`crates/trek-assets/assets/fonts`) |
+| System display face | Titles and section numbers | Built in |
+| System text face | Body copy and controls | Built in |
+| Bricolage Grotesque | Wordmark | `BricolageGrotesque.woff2` |
+| JetBrains Mono | Commands and code | `JetBrainsMono-Regular.woff2` |
 
-Spectral is the serif Trek itself ships for reading (`crates/trek-assets/assets/fonts`), so the
-site speaks in the app's own reading voice; the text is in the face of the system the app runs on,
-as a native app's is. The Spectral files are the Latin files of the `@fontsource/spectral` package,
-the Bricolage file the Latin file of `@fontsource-variable/bricolage-grotesque`, copied as they are.
-All three are under the SIL Open Font License 1.1, each licence beside its file as `OFL-*.txt`.
-Fonts are served from this domain and cached for a year, so give a changed font a new file name.
-
-Two numbers in `ask.css` follow the display face and change with it: `--answer-w` and `--close-w`,
-the width in ems of the widest line of the first answer and of the closing line, which their sizes
-are worked out from, and `--track`, which scales every headline's letter-spacing.
-
-There are no italics: no italic file is shipped, and the stylesheet stops the browser from
-slanting or thickening a face itself.
+The local files have SIL Open Font License 1.1 licences beside them.
 
 ## Pictures
 
 Every picture of the app is a real capture. The Mac pictures are taken from the isolated test app
 of the verify-trek skill (`.agents/skills/verify-trek`) in its demo dress: demo projects,
 believable names, staged threads, and the scripted agent dressed as Claude Code, so no picture
-names a mock agent. Check that again whenever a picture is replaced. Staged content is said to be
-staged in a line beside each picture.
+names a mock agent. Check that again whenever a picture is replaced. The example projects contain no user data.
 
 | File in `assets/img/` | What it is | How it is shown |
 |---|---|---|
@@ -194,7 +181,6 @@ app.
 ## Rules for the words
 
 Every claim on the home page is true today and stays within what this repository's `README.md`
-says. The privacy page follows `docs/PRIVACY.md`. No testimonials, no logos of other companies on the home page (the web remote shows the agents'
-own marks, as the app does, with the trademark note in `NOTICE`). Other apps are named only on
+says. The privacy page follows `docs/PRIVACY.md`. No testimonials. Use the agents’ own marks from the app for the compatibility grid. Other apps are named only on
 the compare pages and in the home page's links to them, with facts from their own pages and the
 sources listed. Nothing that isn't shipped.

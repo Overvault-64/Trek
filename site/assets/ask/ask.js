@@ -5,7 +5,8 @@
    1. The download card: picks the visitor's system, keeps every card on the page on the same key,
       slides the thumb, copies commands, points each file at the latest release once GitHub's API
       answers (version and sizes come from there, never from the page), and on a phone offers to
-      send the page to a computer. Saying yes to it clears the Inbox: "You said yes".
+      send the page to a computer.
+   2. Explore native desktop captures and their controls.
    3. Optional transitions respect reduced motion. */
 (() => {
   "use strict";
@@ -197,92 +198,108 @@
     latest().then((rel) => { if (rel) paint(rel); });
   });
 
-  // A local, scripted version of the two example threads in the product captures.
-  for (const desk of all("[data-workspace]")) {
-    const find = selector => desk.querySelector(selector);
-    const run = find("[data-run]");
-    const note = find("[data-note]");
-    const change = find("[data-diff]");
-    const patches = all(".patch", desk);
-    const edits = find("[data-edit]");
-    const review = find("[data-review]");
-    const originals = [edits, review].map(el => el.innerHTML);
-    const pause = ms => calm ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms));
-    change.addEventListener("click", () => {
-      patches[1].open = true;
-      patches[1].querySelector("summary").focus({ preventScroll: true });
-      patches[1].scrollIntoView({ block: "center", behavior: calm ? "instant" : "smooth" });
-    });
-    run.addEventListener("click", async () => {
-      if (run.getAttribute("aria-disabled") === "true") return;
-      run.setAttribute("aria-disabled", "true");
-      run.textContent = "Working…";
-      change.hidden = true;
-      for (const patch of patches) patch.hidden = true;
-      note.textContent = "Two threads running";
-      find("[data-incoming]").textContent = "No questions";
-      edits.textContent = "Reading the argument parser in cli.rs…";
-      review.textContent = "Checking how the CLI writes output…";
-      await pause(950);
-      edits.textContent = "Adding --verbose to Config…";
-      review.textContent = "Reading the sync command…";
-      await pause(1000);
-      edits.innerHTML = originals[0];
-      patches[0].hidden = false;
-      patches[0].open = true;
-      note.textContent = "Claude Code finished. Reviewing…";
-      await pause(950);
-      review.innerHTML = originals[1];
-      patches[1].hidden = false;
-      patches[1].open = false;
-      find("[data-incoming]").textContent = "Review the verbose flag";
-      note.textContent = "One suggestion in sync.rs";
-      change.hidden = false;
-      run.textContent = "Replay example ↻";
-      run.removeAttribute("aria-disabled");
-    });
+  const opening = document.querySelector(".summit");
+  if (opening && !calm && matchMedia("(hover:hover)").matches) {
+    opening.onpointermove = e => {
+      const rect = opening.getBoundingClientRect();
+      opening.style.setProperty("--light-x", e.clientX - rect.left + "px");
+      opening.style.setProperty("--light-y", e.clientY - rect.top + "px");
+    };
+    opening.onpointerleave = () => opening.style.removeProperty("--light-x");
+  }
+  for (const app of all(".explorer")) {
+    const screen = app.querySelector(".screen");
+    const viewport = app.querySelector(".viewport");
+    const views = all("[data-view]", app);
+    const theme = app.querySelector(".theme");
+    const narrow = matchMedia("(max-width:640px)");
+    function syncTheme(night) {
+      theme.setAttribute("aria-pressed", night);
+      for (const source of all("source", screen)) source.media = night ? "all" : "not all";
+    }
+    theme.onclick = () => syncTheme(theme.getAttribute("aria-pressed") !== "true");
+    dark.addEventListener("change", () => syncTheme(dark.matches));
+    syncTheme(dark.matches);
+    function nameView() { views[0].textContent = narrow.matches ? "Threads" : "Split view"; }
+    narrow.addEventListener("change", nameView);
+    nameView();
+    // The two projects have different sets of tabs. Coordinates are in app points.
+    const rows = all("picture[data-shot]", screen).filter(p => p.dataset.shot !== "applied");
+    const tabs = {tour:[277,189], changes:[469,176], split:[648,206]};
+    const billing = {migrate:[277,181], working:[461,187]};
+    const offsets = {split:0, tour:365, changes:365, working:365, migrate:895, applied:365};
+    function frame(name) {
+      viewport.scrollLeft = viewport.clientWidth < 800 ? offsets[name] : 0;
+      viewport.scrollTop = 0;
+    }
+    function spot(name, x, y, width, height, label) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-label", label);
+      Object.assign(button.style, {left:x+"px", top:y+"px", width:width+"px", height:height+"px"});
+      button.onclick = () => select(name, button.matches(":focus-visible"));
+      screen.append(button);
+      return button;
+    }
+    function select(name, keyboard = false) {
+      app.dataset.current = name;
+      for (const shot of all("picture", screen)) shot.setAttribute("aria-hidden", shot.dataset.shot !== name);
+      for (const key of views) key.setAttribute("aria-pressed", key.dataset.view === (name === "applied" ? "migrate" : name));
+      for (const b of all("button", screen)) b.remove();
+      const waiting = name === "migrate";
+      const label = key => screen.querySelector('[data-shot="'+key+'"] img').alt;
+      for (const picture of rows) {
+        const key = picture.dataset.shot;
+        const [x, y, width, height] = picture.dataset.row.split(",").map(Number);
+        if (name === key) continue;
+        const row = spot(key, x, waiting ? (key === "working" ? 351 : y+66) : y, width, height, label(key));
+        if (key === "changes" && name === "split") {
+          row.className = "hint";
+          row.onanimationend = () => row.classList.remove("hint");
+        }
+      }
+      for (const [key, [x,w]] of Object.entries(name in billing || name === "applied" ? billing : tabs)) {
+        if (key !== name) spot(key, x, 37, w, 32, label(key));
+      }
+      if (waiting) spot("applied",1151,315,85,28,"Allow migration");
+      if (name === "split") {
+        spot("changes",300,291,248,32,"Show the two edited files");
+        spot("changes",279,74,210,28,"Open Add a verbose flag");
+      }
+      frame(name);
+      if (keyboard) views.find(b => b.dataset.view === (name === "applied" ? "migrate" : name))?.focus({preventScroll:true});
+    }
+    for (const [index, key] of views.entries()) {
+      key.onclick = () => select(key.dataset.view);
+      key.onkeydown = event => {
+        const step = {ArrowLeft:-1, ArrowRight:1}[event.key];
+        if (!step) return;
+        event.preventDefault();
+        select(views[(index + step + views.length) % views.length].dataset.view, true);
+      };
+    }
+    select("split");
+    new ResizeObserver(() => frame(app.dataset.current)).observe(viewport);
   }
 
-  for (const panel of all("[data-panel]")) {
-    const feedback = panel.querySelector(".feedback");
-    const result = panel.querySelector("[data-result]");
-    function show(title, message) {
-      result.querySelector("strong").textContent = title;
-      result.querySelector("span").textContent = message;
-      result.hidden = false;
-    }
-    panel.addEventListener("click", event => {
-      const button = event.target.closest("button");
-      if (!button) return;
-      const data = button.dataset;
-      if ("place" in data || "answer" in data) {
-        for (const choice of all("button", panel)) choice.setAttribute("aria-pressed", String(choice === button));
-      }
-      if ("place" in data) {
-        const separate = data.place !== "Local";
-        feedback.textContent = separate ? "New branch from main" : "Current folder · main";
-        show(separate ? "trek/fix-the-login-redirect" : "main", separate ? "This thread gets a separate checkout." : "Edits go into the project folder.");
-      } else if ("answer" in data) {
-        feedback.textContent = "Answered · Inbox clear";
-        show("Claude Code", "I’ll send verbose logs to " + data.answer + ".");
-      } else if ("pick" in data) {
-        const picked = button.getAttribute("aria-pressed") !== "true";
-        button.setAttribute("aria-pressed", String(picked));
-        if (picked) show("Attached to chat", '<button>Subscribe</button>');
-        else result.hidden = true;
-        feedback.textContent = picked ? "Pick again to remove the element." : "Pick the Subscribe button to attach it to the chat.";
-      } else if ("access" in data) {
-        const on = button.getAttribute("aria-checked") !== "true";
-        button.setAttribute("aria-checked", String(on));
-        button.textContent = on ? "On" : "Off";
-        if (on) show("Mac permissions", "Allow Accessibility to click and type in the chosen window.");
-        else result.hidden = true;
-      } else if ("consult" in data) {
-        const expanded = button.getAttribute("aria-expanded") !== "true";
-        button.setAttribute("aria-expanded", String(expanded));
-        if (expanded) show("Codex · Advice", "Keep stdout clean for scripts. Write verbose logs to stderr and test both streams.");
-        else result.hidden = true;
-        button.lastChild.textContent = expanded ? " Hide advice" : " Consult Codex";
+  for (const stage of all(".stage")) {
+    const states = all(".detail", stage);
+    states.forEach((state, i) => {
+      for (const button of all("button", state)) {
+        if (button.dataset.rect) {
+          const [x, y, w, h] = button.dataset.rect.split(",").map(Number);
+          Object.assign(button.style, {left:x+"px", top:y+"px", width:w+"px", height:h+"px"});
+        }
+        button.onclick = () => {
+          const keyboard = button.matches(":focus-visible");
+          const index = Number(button.dataset.next ?? (i === 0 ? 1 : 0));
+          const next = states[index];
+          state.hidden = true;
+          next.hidden = false;
+          stage.dataset.state = index;
+          stage.querySelector("[role=status]").textContent = next.querySelector("img").alt;
+          if (keyboard) next.querySelector(i === 2 ? ".send-request" : "button").focus({preventScroll:true});
+        };
       }
     });
   }

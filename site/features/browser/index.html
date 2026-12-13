@@ -32,9 +32,9 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=7da861d9">
+<link rel="stylesheet" href="/assets/ask/ask.css?v=8679f05e">
 <script src="/assets/ask/pre.js?v=61c7021e"></script>
-<script src="/assets/ask/ask.js?v=6763565e" defer></script>
+<script src="/assets/ask/ask.js?v=aa97121f" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -221,9 +221,20 @@
   <p class="q q-first">Trek features</p>
   <header class="doc-head">
     <h1 id="doc-h">Browse beside your agent</h1>
-    <div class="doc-intro"><p>Pick an element and send it to the chat. Your agent can click, type and check the result while you watch.</p><time class="read-date" datetime="2026-12-04">Updated 4 December 2026</time></div><div class="stage scene-browser" data-panel><div class="piece"><div class="address">←　→　↻　 <code>localhost:3000</code></div>
-        <div class="sample-site"><strong>Field notes</strong><p>Updates from the trail.</p><button type="button" aria-pressed="false" data-pick>Subscribe</button></div>
-        <p class="feedback" aria-live="polite">Pick the Subscribe button to attach it to the chat.</p></div><div class="outcome" data-result role="status" hidden><strong></strong><span></span></div><small>Interactive example</small></div>
+    <div class="doc-intro"><p>Pick an element and send it to the chat. Your agent can click, type and check the result while you watch.</p><time class="read-date" datetime="2026-12-04">Updated 4 December 2026</time></div><div class="stage scene-browser" data-state="0">
+      <picture class="context" aria-hidden="true">
+        <source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-b-working-night.webp?v=7c97dbc5" width="1360" height="850">
+        <img src="/assets/img/ask/w-b-working-paper.webp?v=148786da" width="1360" height="850" alt="" loading="lazy">
+      </picture><div class="detail" data-detail="browse">
+          <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-browse-night.webp?v=e51441e5" width="429" height="370">
+          <img src="/assets/img/ask/detail-browse-paper.webp?v=406f504e" width="429" height="370" alt="Billing API reference in Trek’s browser" loading="lazy"></picture>
+          <button type="button" data-rect="330,40,36,36" aria-label="Pick an element"></button><button type="button" class="send-request" data-rect="15,261,122,37" data-next="2" aria-label="Send request"></button></div><div class="detail" data-detail="pick" hidden>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-pick-night.webp?v=a57c9b08" width="429" height="370">
+          <img src="/assets/img/ask/detail-pick-paper.webp?v=ad261025" width="429" height="370" alt="Element picker active in the browser" loading="lazy"></picture>
+          <button type="button" data-rect="330,40,36,36" aria-label="Cancel picking"></button></div><div class="detail" data-detail="response" hidden>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-response-night.webp?v=952a093a" width="429" height="370">
+          <img src="/assets/img/ask/detail-response-paper.webp?v=8956b4fa" width="429" height="370" alt="Billing API returned 200 OK and an empty invoice list" loading="lazy"></picture>
+          <button type="button" data-rect="15,261,70,37" aria-label="Reset"></button></div><span class="vh" role="status"></span></div>
   </header>
   <div class="reading"><nav class="contents" aria-label="On this page"><strong>On this page</strong><a href="#open-it">Open it</a><a href="#show-the-agent-what-you-mean">Show the agent what you mean</a><a href="#how-agents-drive-it">How agents drive it</a><a href="#what-asks-you-first">What asks you first</a><a href="#taking-it-back">Taking it back</a><a href="#platforms">Platforms</a><a href="#when-another-tool-fits">When another browser tool fits better</a><a href="#faq">Questions</a><a href="#sources">Sources</a></nav><div class="prose"><h2 id="open-it">Open it</h2>
 <p>Press ⌘J, or Ctrl+J, for the right panel and choose Browser. Its toolbar has, from left to right:</p>
@@ -289,7 +300,7 @@
   <div class="close-in">
     <div class="close-say">
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
-      <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
+      <p class="close-lede">Free and open source for macOS, Windows and Linux (preview).</p>
     </div>
     <div id="download"><div class="ask-card">
     <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>

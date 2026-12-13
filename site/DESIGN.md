@@ -1,34 +1,22 @@
 ---
 name: trekdesktop.com
-description: "A desktop-first product tour and reading guide for Trek."
+description: "Trek desktop, shown through real, interactive Paper and Night captures."
 colors:
-  stop: "#ee6258"
-  minimize: "#efb642"
-  expand: "#56b858"
-  claude: "#cc6039"
-  sage: "#e7eae4"
-  dawn: "#fff9e8"
-  lavender: "#e4e5ee"
-  ivory: "#faf5ea"
-  peach: "#f4d2bc"
-  sand: "#fdf4e8"
-  mist: "#d6e4e3"
-  cloud: "#f6f4ed"
-  bg: "#f3f1ea"
-  win: "#fcfbf7"
-  surface: "#eeede5"
+  bg: "#F4F6FA"
+  win: "#FFFFFF"
+  surface: "#EDF0F6"
   raised: "#FFFFFF"
-  bd: "#dedfd6"
-  bd-2: "#c8ccc1"
-  ink: "#182820"
-  ink-2: "#505e57"
+  bd: "#E1E6EE"
+  bd-2: "#CDD5E1"
+  ink: "#171B24"
+  ink-2: "#566078"
   ember: "#EE5A24"
   ember-hover: "#F26A37"
-  ember-ink: "#b44118"
+  ember-ink: "#B73A0B"
   on-ember: "#1F1714"
   work: "#2563C9"
   done: "#177D4E"
-  shade: "#182820"
+  shade: "#171B24"
   bg-night: "#0E1522"
   win-night: "#0A101C"
   surface-night: "#172033"
@@ -47,64 +35,57 @@ colors:
   app-muted: "#5F6880"
   app-muted-night: "#8A97B0"
 typography:
-  trail:
-    fontFamily: "Spectral, Georgia, serif"
-    fontWeight: 600
-  article:
-    fontSize: "clamp(38px, 5.6vw, 80px)"
-  comparison:
-    fontSize: "clamp(32px, 3.7vw, 54px)"
   answer:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
-    fontSize: "clamp(64px, 6.5vw, 96px)"
+    fontFamily: "system-ui, sans-serif"
+    fontSize: "clamp(40px, calc((100cqw - 468px - 3.4vw) / 7.24), 80px)"
     fontWeight: 700
     lineHeight: 0.97
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   answer-stacked:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
-    fontSize: "clamp(44px, 10vw, 76px)"
+    fontFamily: "system-ui, sans-serif"
+    fontSize: "clamp(36px, calc(100cqw / 6.6), 76px)"
     fontWeight: 700
     lineHeight: 0.97
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   closing:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "clamp(44px, calc((100cqw - 500px - 5vw) / 5.71), 112px)"
     fontWeight: 700
     lineHeight: 0.96
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   closing-phone:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "clamp(40px, 13vw, 64px)"
     fontWeight: 700
     lineHeight: 0.96
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   doc-title:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "clamp(44px, 6.2vw, 96px)"
     fontWeight: 700
     lineHeight: 0.96
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   headline:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "clamp(30px, 3.3vw, 48px)"
     fontWeight: 700
     lineHeight: 1.03
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   section-title:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "clamp(28px, 3vw, 42px)"
     fontWeight: 700
     lineHeight: 1.05
     letterSpacing: "-0.0105em"
     fontFeature: "lnum"
   reading-title:
-    fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
+    fontFamily: "system-ui, sans-serif"
     fontSize: "clamp(28px, 2.6vw, 36px)"
     fontWeight: 700
     lineHeight: 1.08
@@ -246,6 +227,10 @@ components:
     textColor: "{colors.win}"
     rounded: "{rounded.button}"
     height: "56px"
+  sidebar-waiting:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.key}"
   matrix-trek-column:
     backgroundColor: "{colors.bg}"
     textColor: "{colors.ink}"
@@ -278,12 +263,89 @@ components:
     padding: "24px 26px 22px"
 ---
 
-# Trek on the web
+# Design System: trekdesktop.com
 
-Frame the desktop app with an original mountain panorama. The sky stays quiet behind the headline. The valley frames the two example threads. Switch to moonlight with the system theme. On phones, place the skyline below the headline and stack the threads.
+## Overview
 
-Use Bricolage Grotesque for the wordmark and display lines, the system face for reading and JetBrains Mono for code. Keep the tagline in a single weight and use the same tracking on both lines.
+Lead with the real desktop window. Centre the tagline in the system display face and place the system selector and download immediately below. Keep one quiet ground in Paper or Night. Use the masthead and footer for the mark. Ask the owner before removing any Don't.
 
-Show how work moves between agents with scripted HTML examples. Keep every action local and identify it as an example. Offer a real desktop capture below the demo. Each numbered section pairs one workflow with a hands-on example. Reverse the columns on alternate rows and keep text first on phones. Reuse the same panels at the top of feature pages.
+Use real 2x captures at their native logical size. Position keyboard-accessible controls over the matching pixels. Keep the capture visible without script and skip motion when requested. Alternate the text and close-up in sections 01–04, with text first on phones.
 
-The five destinations stay visible. Long articles get a linked outline. Keep comparison sources, dates and underlying text with the charts. The installer uses platform radio buttons and copyable commands. Preserve visible keyboard focus and skip all staged delays for reduced motion.
+## Colors
+
+Use the app’s Paper and Night tokens above. Keep text and links in ink. Use the quieter ink for secondary text. Ember belongs to the download and to requests waiting for an answer. Use blue to show focus and work in progress.
+
+### The compare pages
+A question in a bubble, a large title (`doc-title`), an intro, then the comparison drawn before it
+is told: "At a glance" (a matrix), "In numbers" (bar charts), the two pick cards, the explorable
+window, and then the words: two sections that belong together side by side (the shorter one stays
+in view), a FAQ of rows that open, and the sources. The other compare pages are listed at the end.
+Their words live in `script/site/ask/content/*.md`, their facts and numbers in
+`script/site/ask/compare_data.json`, drawn by `script/site/ask/viz.py`.
+
+The /compare/ hub has one matrix of eleven apps (dots only, each column's name a link to its page),
+memory and agent-count charts across the apps, and "Trek's own" charts: launch time, and memory
+with 10 Claude Code threads at rest. /worktrees/ has its own matrix and three pick cards. Every
+number comes from a cited source (the benchmark branch, `docs/PERFORMANCE.md`, a pull request, a
+README). None is invented.
+
+### The matrix
+A real table, one row per question and one column per app, Trek's first. Each cell is a mark, its
+word for a reader ("Yes", "Partly", "No", "Not stated") and a short note. Heads in the text face
+(`matrix-head`) over an `ink` rule, rows on `bd` hairlines. Trek's column sits on `bg`, its top
+and bottom corners 12 px. The full table of facts with sources is folded beneath it in a `details`,
+"Every fact in words, with its source". On a phone a row becomes its label across the width with
+one cell per app under it. The hub's matrix scrolls sideways instead, its row names sticky.
+
+### The mark
+A 16 px shape, so it reads without colour: a filled dot for yes, a half dot for partly, a ring for
+no, a dash for not stated or up to the agent. Yes and partly in `ink`, no and not stated in
+`ink-2`. A key under the matrix names all four.
+
+### The bar chart
+A small chart that is a real table: the row's name, then its bar with the value at its end. The bar
+is an SVG whose width attribute is a share of the cell, since the CSP allows no inline style. 14 px
+tall, corners 3. Trek's row is `ink` and its name bold; the others `ink-2` at 42%. Values in
+tabular figures. A title (`chart-title`) and what the number means over an `ink` rule, then a note
+under it with its sources. Charts sit side by side, at least 340 px each.
+
+### The pick cards
+Two cards side by side: "Pick <other> if you want" on `bg` with a `bd-2` edge, then "Pick Trek if
+you want" on `win` with a 1.5 px `ink` edge. Corners 16 px. Each is a short list with check marks
+drawn in `ink` (its stroke's end rounded 1 px, as the plus's are), and the reasons with their
+sources folded in "Why, with sources" at its foot. Cards in a reading page's row, as on
+/worktrees/, take the smaller `pick-title-row`.
+
+### Buttons
+The ember button (56 px, corners 14) is the one main action, and after a yes it turns `ink`.
+Keys are 38 to 40 px with corners 10; copy buttons 30 px with corners 8. Hover only where there
+is a hover. A link in focus has a 2 px `ink` ring with corners 6, as a row of the explorable window has.
+
+### Text sizes
+Body text is 17 to 20.5 px. Chart notes are 13.5 px, matrix notes 14.5. The smallest words are the tags that mark what is Mac only, not on
+Linux, partial or a preview, at 11.5 px, and the keys' names on a phone, at 12.5 px. The captures' own text is
+the app's, at its real size.
+
+### The reading pages
+The blog, privacy, terms and not-found pages are the same thread, from the same stylesheet: the
+visitor's question as a bubble, the title and lede, one reading column of at most 68 characters
+(`.prose`: 18 px text, 28 to 36 px section headings (`reading-title`), code on the surface colour), the page's
+sections in the sidebar, and the closing band with the download. A post ends on a list of the
+others; the missing page lists the places to go instead.
+
+## Motion
+
+The selected system slides into place and threads crossfade. Disable both for reduced motion.
+Keep every install route available with script off.
+
+### Don't
+- Don't draw anything outdoors (hills, trails, mountains), and don't use the mark as scenery: it
+  is in the sidebar and the footer only.
+- Don't put a pill or label above a headline, or a second colour inside one.
+- Don't set Spectral under 28 px, or the text face in a display heading.
+- Don't make a question bubble a heading when an answer follows it.
+- Don't colour a mark or a bar ember or green, or tell a mark only by its colour.
+- Don't show a picture of the app that isn't a real capture.
+- Don't load type, script or pictures from another domain; the only request elsewhere is the
+  release API, for the download.
+- Don't add trackers, analytics or cookies.

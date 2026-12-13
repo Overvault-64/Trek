@@ -9,7 +9,7 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
 ```
 
 - `tour.py` renders the desktop and feature examples, agent marks from the iOS asset catalog
-  and the visible FAQ used for structured data. `landscape.py` draws the Paper and Night panoramas.
+  and the visible FAQ used for structured data.
   Interactive examples use the shared `site/assets/ask/ask.js` and never call an agent.
 - Each compare page is `content/compare-<slug>.md`: front matter, an "At a glance" table, then
   sections. Facts about the other product come from its own pages, listed under "Sources";
@@ -43,3 +43,12 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty
   draft is tall enough that nothing sits under the menu, `control click env-place`, then
   `screenshot main` in each theme), cut 506x268 at (1014, 500); see `worktree-origin.json`.
+
+- `detail-*` are lossless 2x crops of the isolated app in Paper and Night. Use
+  `trek-dev start --size 1180x760`, a billing-api fixture made with `script/site/make_repo.py`,
+  and the demo dress from `masters.sh`. The Consult shots switch between Advise and Discuss
+  with Opus selected. The browser shows the fixture's local invoice reference, picker and
+  empty response, captured with `screenshot main --real` to include the native web view.
+  The Local and New worktree menus use a 920×720 window, the migration before and after Allow
+  uses 640×700 and Settings → Tools uses 646×720. Crop in points multiplied by two.
+  The control coordinates in `tour.py` are in logical points from each crop's top left.

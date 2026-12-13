@@ -1,4 +1,5 @@
-"""Accessible, local examples of Trek workflows. No prompts leave the page."""
+"""Interactive views of real captures from the isolated Trek app."""
+import json
 from pathlib import Path
 
 GLYPHS = Path(__file__).resolve().parents[3] / "ios/Trek/Assets.xcassets/Glyphs"
@@ -19,68 +20,80 @@ def mark(name):
     return svg.replace('<svg ', f'<svg class="agent-mark {slug}" aria-hidden="true" fill="currentColor" ', 1)
 
 
-def demo(capture):
-    return f'''<section id="look" class="workspace" aria-label="Interactive split view example" data-workspace>
-    <div class="desk">
-      <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><b>Trek</b><span>atlas-web　 /　 CLI tools</span><span>Split view</span></div>
-      <div class="project"><b>Inbox</b><span data-incoming>Review the verbose flag</span>
-        <small>Projects</small><strong>atlas-web</strong><span>Add a verbose flag</span><span>Review the verbose flag</span><span>Tour the startup code</span></div>
-      <div class="pane">
-        <strong>{mark("Claude Code")} Claude Code</strong>
-        <p class="bubble">Add a --verbose flag to the CLI tools</p>
-        <div data-edit><small>Read cli.rs and main.rs</small><p>Added <code>--verbose</code> to the argument parser and wired it through to the sync command.</p></div>
-        <details class="patch" open><summary>cli.rs <b>+1</b></summary><pre>  struct Config {{
-<span>+     verbose: bool,</span>
-  }}</pre></details>
-      </div>
-      <div class="pane review" id="undo">
-        <strong>{mark("Codex")} Codex</strong>
-        <p class="bubble">Review the verbose flag</p>
-        <div data-review><small>Reviewed the changes</small><p>Verbose output goes to stdout. Scripts that read the output will break. Send it to stderr.</p></div>
-        <details class="patch"><summary>sync.rs <b>+1</b> <del>−1</del></summary><pre><del>− println!("Sync complete");</del>
-<span>+ eprintln!("Sync complete");</span></pre></details>
-      </div>
-      <div class="runbar"><span data-run-label>Sample prompts · Claude Code + Codex</span><button type="button" data-run>Send both prompts ↑</button></div>
-    </div>
-    <aside class="float-note" aria-live="polite"><strong>{mark("Codex")} Codex <small>Review</small></strong><p data-note>One suggestion in <code>sync.rs</code></p><button type="button" data-diff>Show change ↓</button></aside>
-    <p class="example">Scripted example · No agent connection needed</p>
-    <details class="actual"><summary>See the full desktop capture</summary>{capture}</details>
+def window():
+    rows = json.loads(Path(__file__).with_name("spots-b.json").read_text())
+    titles = dict(split="Split view", changes="Edits", tour="Code", working="Agents", migrate="Inbox")
+    keys = "".join(f'<button type="button" data-view="{name}" aria-pressed="{str(name == "split").lower()}">{label}</button>'
+                   for name, label in titles.items())
+    pictures = []
+    for name, x, y, w, h, label in rows + [["applied", 0, 0, 0, 0, "Schema migration complete"]]:
+        prefix = "a" if name == "migrate" else "b"
+        src = f"/assets/img/ask/w-{prefix}-{'migrate' if name == 'applied' else name}"
+        load = 'fetchpriority="high"' if name == "split" else 'loading="lazy"'
+        pictures.append(f'''<picture data-shot="{name}" data-row="{x},{y},{w},{h}" aria-hidden="{str(name != 'split').lower()}">
+          <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="{src}-night.webp">
+          <img src="{src}-paper.webp" width="1360" height="850" alt="Trek · {label}" {load}></picture>''')
+    return f'''<section class="explorer" id="look" aria-label="Trek desktop" data-current="split">
+      <div class="views" role="group" aria-label="Threads">{keys}
+        <button type="button" class="theme" aria-label="Night theme" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="8"/><path d="M10 2a8 8 0 0 1 0 16Z" fill="currentColor"/></svg></button></div>
+      <div class="viewport"><div class="screen">{"".join(pictures)}</div></div>
     </section>'''
 
 
+# Each button overlays the corresponding control in the native 2x captures.
+DETAILS = {
+    "delegation": [
+        ("consult", 330, 279, "Consult Opus 5.5 for advice", "Discuss", (76, 201, 69, 32)),
+        ("discuss", 330, 297, "Discuss the plan with Opus 5.5", "Advise", (11, 219, 64, 32)),
+    ],
+    "worktrees": [
+        ("local", 524, 224, "Check invoice totals in the project folder", "New worktree", (228, 99, 234, 29)),
+        ("branch", 524, 224, "Check invoice totals in a new worktree off main", "Local", (228, 70, 249, 29)),
+    ],
+    "browser": [
+        ("browse", 429, 370, "Billing API reference in Trek’s browser", "Pick an element", (330, 40, 36, 36)),
+        ("pick", 429, 370, "Element picker active in the browser", "Cancel picking", (330, 40, 36, 36)),
+        ("response", 429, 370, "Billing API returned 200 OK and an empty invoice list", "Reset", (15, 261, 70, 37)),
+    ],
+    "inbox": [
+        ("request", 404, 260, "Claude Code asks to run the migration", "Allow", (294, 208, 88, 26)),
+        ("completed", 404, 260, "Migration applied", "Replay", None),
+    ],
+    "computer-use": [
+        ("off", 360, 251, "Computer use tools off", "Turn on computer use", (305, 97, 48, 36)),
+        ("on", 360, 251, "Computer use tools on", "Turn off computer use", (305, 97, 48, 36)),
+    ],
+}
+
+
 def panel(kind):
-    if kind == "browser":
-        content = '''<div class="address">←　→　↻　 <code>localhost:3000</code></div>
-        <div class="sample-site"><strong>Field notes</strong><p>Updates from the trail.</p><button type="button" aria-pressed="false" data-pick>Subscribe</button></div>
-        <p class="feedback" aria-live="polite">Pick the Subscribe button to attach it to the chat.</p>'''
-    elif kind == "worktrees":
-        content = '''<strong>New thread runs in</strong><div class="choices"><button type="button" aria-pressed="true" data-place="Local">Local</button><button type="button" aria-pressed="false" data-place="New worktree">New worktree</button></div>
-        <p>Fix the login redirect</p><p class="feedback" aria-live="polite">Current folder · main</p>'''
-    elif kind == "inbox":
-        content = f'''<strong>{mark("Claude Code")} Claude Code · Inbox</strong>
-        <p>Where should verbose logs go?</p>
-        <div class="choices"><button type="button" aria-pressed="false" data-answer="stderr">stderr</button><button type="button" aria-pressed="false" data-answer="stdout">stdout</button></div>
-        <p class="feedback" aria-live="polite">Waiting for your answer</p>'''
-    elif kind == "computer-use":
-        content = '''<strong>Computer use</strong><p>Computer use tools</p>
-        <button type="button" role="switch" aria-checked="false" data-access>Off</button>
-        <p class="feedback" aria-live="polite">Example only. No access to your computer.</p>'''
-    else:
-        content = f'''<strong>{mark("Claude Code")} Claude Code</strong><p>Check the plan before I edit the parser.</p>
-        <button type="button" aria-expanded="false" data-consult>{mark("Codex")} Consult Codex</button>
-        <p class="feedback" aria-live="polite">Advise · Get a second opinion</p>'''
-    return f'<div class="stage scene-{kind}" data-panel><div class="piece">{content}</div><div class="outcome" data-result role="status" hidden><strong></strong><span></span></div><small>Interactive example</small></div>'
+    shots = []
+    for i, (key, w, h, alt, action, box) in enumerate(DETAILS[kind]):
+        src = f"/assets/img/ask/detail-{key}"
+        target = f'data-rect="{",".join(map(str, box))}"' if box else 'class="replay"'
+        extra = ""
+        if key == "browse":
+            extra = '<button type="button" class="send-request" data-rect="15,261,122,37" data-next="2" aria-label="Send request"></button>'
+        shots.append(f'''<div class="detail" data-detail="{key}"{" hidden" if i else ""}>
+          <picture><source media="(prefers-color-scheme: dark)" srcset="{src}-night.webp" width="{w}" height="{h}">
+          <img src="{src}-paper.webp" width="{w}" height="{h}" alt="{alt}" loading="lazy"></picture>
+          <button type="button" {target} aria-label="{action}">{"↻ Replay" if not box else ""}</button>{extra}</div>''')
+    return f'''<div class="stage scene-{kind}" data-state="0">
+      <picture class="context" aria-hidden="true">
+        <source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-b-working-night.webp" width="1360" height="850">
+        <img src="/assets/img/ask/w-b-working-paper.webp" width="1360" height="850" alt="" loading="lazy">
+      </picture>{"".join(shots)}<span class="vh" role="status"></span></div>'''
 
 
 STEPS = [
-    ("delegation", "A second opinion, right in the thread", "Ask another agent to check a plan before the first one edits a file. Its advice comes back to the same conversation.", "Explore delegation"),
-    ("worktrees", "A separate checkout for each task", "Give a new thread its own Git worktree. Two agents can change the same project without writing over each other’s files.", "Explore worktrees"),
-    ("browser", "Show the agent exactly what you mean", "Open a page beside the chat. Pick an element to send it to the agent, then watch the agent check the result.", "Explore the browser"),
-    ("inbox", "One inbox across every project", "When a thread needs an answer, it moves to the top. Reply there while the rest keep working.", "Explore the inbox"),
+    ("delegation", "Ask another agent", "Have a second agent check the plan before you edit a file. Its advice lands in the same thread.", "Explore delegation"),
+    ("worktrees", "Keep changes separate", "Start a thread in its own Git worktree. Two agents can edit the same project without overwriting each other’s work.", "Explore worktrees"),
+    ("browser", "Point to the problem", "Open a page beside the chat. Pick an element and send it to your agent to check.", "Explore the browser"),
+    ("inbox", "One inbox for every project", "When a thread needs an answer, it moves to the top. Reply there while the rest keep working.", "Explore the inbox"),
 ]
 
 
-def home(capture, rows):
+def home(capture, rows, installer):
     catalog = "".join(f'<h3>{row["name"]}</h3><ul>{row["items"]}</ul>' for row in rows if row["name"] != "Away from your desk")
     logos = ''.join(f'<li>{mark(n)}{n}</li>' for n in NAMES)
     steps = ''.join(f'''<section class="chapter" id="{slug}"><div><span class="number">0{i}</span>
@@ -90,17 +103,15 @@ def home(capture, rows):
     return f'''<div class="summit">
     <section class="intro" id="top">
       <h1>Every agent. <span>One trail.</span></h1>
-      <p>Run Claude Code, Codex and more side by side in one desktop app. One inbox, with the logins you already use.</p>
-      <div class="actions"><a class="primary" href="#download">Download Trek ↓</a> <a href="https://github.com/dokyit/Trek">View on GitHub ↗</a></div>
-      <small>Free and open source · Mac, Windows and Linux (preview)</small>
-    </section>{demo(capture)}</div>
+      <p>Run Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.</p>
+      {installer}
+    </section>{capture}</div>
     <div class="route">
-      <section id="agents" class="roster"><h2>Bring your agents.</h2><p>Trek runs each agent’s own CLI. Your subscriptions work just as they do in the terminal.</p>
+      <section id="agents" class="roster"><h2>Bring your agents</h2><p>Keep the same logins and subscriptions you use in the terminal.</p>
         <ul>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
       </section>
       <div id="features"><div id="more">{steps}</div></div>
-      <section class="crossroads" id="compare"><h2>How does Trek compare?</h2><a href="/compare/">Compare desktop apps →</a></section>
-      <section class="questions" id="private"><h2>Common questions</h2><div>{faq}<details id="every"><summary>What else can Trek do?</summary>{catalog}</details><a href="/support/">Get support →</a></div></section>
+      <section class="questions" id="private"><h2>Common questions</h2><div>{faq}<details id="compare"><summary>How does Trek compare?</summary><p>Compare agents, platforms and pricing side by side. <a href="/compare/">See the comparison →</a></p></details><details id="every"><summary>What else can Trek do?</summary>{catalog}</details><a href="/support/">Get support →</a></div></section>
     </div>'''
 
 
