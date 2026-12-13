@@ -75,6 +75,30 @@ When a thread needs an answer, it moves to the top. Reply there while the rest k
 
 [Explore the inbox →](https://trekdesktop.com/features/inbox/)
 
+### Study
+
+Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.
+
+[  Enlarge Study screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-study-paper.webp)
+
+### Basecamp
+
+See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.
+
+[  Enlarge Basecamp screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-basecamp-paper.webp)
+
+### Connected machines
+
+Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.
+
+[  Enlarge Connected machines screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-machines-paper.webp)
+
+### Connections
+
+Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.
+
+[  Enlarge Connections screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-connections-paper.webp)
+
 ## Common questions
 
 ### What does Trek cost?

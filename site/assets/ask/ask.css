@@ -814,7 +814,7 @@ html:not(.js) .views { display: none; }
   .screen picture { transition: opacity .22s ease; }
   .invite { animation: invite 1250ms ease-out; }
   @keyframes invite {
-    35% { background: color-mix(in srgb,var(--work) 14%,transparent); box-shadow: 0 0 12px 6px color-mix(in srgb,var(--work) 15%,transparent); }
+    35% { background: color-mix(in srgb,var(--work) 14%,transparent); }
   }
 }
 @media (max-width: 800px) {
@@ -900,11 +900,30 @@ html:not(.js) .detail button { display: none; }
 .summit { position: relative; isolation: isolate; }
 .summit::before { content: ""; position: absolute; inset: 0 0 auto; height: 620px; z-index: -1; pointer-events: none;
   background: radial-gradient(circle, var(--bd-2) .85px, transparent 1px) center / 16px 16px;
-  mask-image: radial-gradient(ellipse 62% 75% at 50% 32%, transparent 35%, #0007 83%, transparent),
-    radial-gradient(180px at var(--light-x,-300px) var(--light-y,0), #000a, transparent); }
+  mask-image: radial-gradient(ellipse 62% 75% at 50% 32%, transparent 35%, #0007 83%, transparent); }
 @media (max-width:800px) { .summit::before { display: none; } }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   .views button { transition: background .18s, color .18s, transform .2s var(--out); }
   .views button:hover { transform: translateY(-2px); }
   .views button:active { transform: scale(.96); }
 }
+
+.dot-trail { position: absolute; inset: 0 0 auto; height: 620px; overflow: clip; pointer-events: none; z-index: -1; }
+.dot-trail canvas { display: block; width: 320px; height: 320px; }
+.workspace { position: relative; border-top: 1px solid var(--bd); padding-block: 56px; min-height: min(43vw, 550px); display: flex; flex-direction: column; justify-content: center; }
+.workspace details { width: 38%; border-bottom: 1px solid var(--bd); }
+.workspace summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; font: 560 clamp(22px,2vw,30px)/1.2 var(--display); padding: 16px 0; }
+.workspace summary::-webkit-details-marker { display: none; }
+.workspace summary::after { content: "+"; color: var(--ink-2); }
+.workspace details[open] summary::after { content: "−"; }
+.workspace summary:hover { color: var(--work); }
+.workspace p { margin-bottom: 20px; }
+.workspace details a { position: absolute; width: 57%; top: 50%; right: 0; transform: translateY(-50%); padding: 0; cursor: zoom-in; }
+.workspace img { display: block; width: 100%; height: auto; border-radius: 2%; box-shadow: 0 0 0 1px var(--bd), 0 20px 48px -18px rgb(var(--shade) / .26); }
+@media (max-width:800px) {
+  .workspace { padding-block: 38px; }
+  .workspace details { width: 100%; }
+  .workspace details a { position: static; transform: none; width: 100%; margin-bottom: 22px; }
+}
+
+.workspace a span { display: block; text-align: right; font-size: 14px; margin-top: 10px; color: var(--ink-2); }

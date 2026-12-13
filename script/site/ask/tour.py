@@ -95,6 +95,22 @@ STEPS = [
 ]
 
 
+def workspace():
+    views = [
+        ('study', 'Study', 'Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.', 'Study session types and learning goals'),
+        ('basecamp', 'Basecamp', 'See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.', 'Basecamp totals and activity by agent'),
+        ('machines', 'Connected machines', 'Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.', 'A paired computer and its threads in the sidebar'),
+        ('connections', 'Connections', 'Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.', 'Apps and integrations in Connections settings'),
+    ]
+    return '<section class="workspace" aria-label="More desktop features">' + ''.join(
+        f'''<details name="workspace" {"open" if i == 0 else ""}>
+          <summary>{title}</summary><p>{copy}</p>
+          <a href="/assets/img/ask/w-{key}-paper.webp" aria-label="Enlarge {title} screenshot">
+            <picture><source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-{key}-night@1x.webp 1x, /assets/img/ask/w-{key}-night.webp 2x">
+            <img src="/assets/img/ask/w-{key}-paper@1x.webp" srcset="/assets/img/ask/w-{key}-paper.webp 2x" loading="lazy" width="1360" height="850" alt="{alt}"></picture><span>Enlarge {title} screenshot ↗</span>
+          </a></details>''' for i, (key, title, copy, alt) in enumerate(views)) + '</section>'
+
+
 def home(capture, rows, installer):
     catalog = "".join(f'<h3>{row["name"]}</h3><ul>{row["items"]}</ul>' for row in rows if row["name"] != "Away from your desk")
     logos = ''.join(f'<li>{mark(n)}{n}</li>' for n in NAMES)
@@ -113,6 +129,7 @@ def home(capture, rows, installer):
         <ul>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
       </section>
       <div id="features"><div id="more">{steps}</div></div>
+      {workspace()}
       <section class="questions" id="private"><h2>Common questions</h2><div>{faq}<details id="compare"><summary>How does Trek compare?</summary><p>Compare agents, platforms and pricing side by side. <a href="/compare/">See the comparison →</a></p></details><details id="every"><summary>What else can Trek do?</summary>{catalog}</details><a href="/support/">Get support →</a></div></section>
     </div>'''
 

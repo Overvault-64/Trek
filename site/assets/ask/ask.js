@@ -236,13 +236,71 @@
   for (const button of all(".stage .detail:first-of-type button:first-of-type")) invite(button);
 
   const opening = document.querySelector(".summit");
-  if (opening && !calm && matchMedia("(hover:hover)").matches) {
-    opening.onpointermove = e => {
+  if (opening) {
+    const motion = matchMedia("(min-width:801px) and (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)");
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.width = canvas.height = 640;
+    const ctx = canvas.getContext("2d");
+    const layer = document.createElement("div");
+    layer.className = "dot-trail";
+    layer.append(canvas);
+    opening.prepend(layer);
+    ctx.scale(2, 2);
+    let x, y, last, frame, color;
+    // A small patch follows the same centered 16px grid as the static dots.
+    // Each sample fades out on its own clock, even if the pointer stays put.
+    const trail = [];
+    function draw(now) {
+      frame = 0;
+      ctx.clearRect(0, 0, 320, 320);
+      while (trail.length && now - trail[0].time >= 460) trail.shift();
+      if (!trail.length || !motion.matches) return;
+      canvas.style.transform = 'translate(' + (x - 160) + 'px,' + (y - 160) + 'px)';
+      ctx.fillStyle = color;
+      for (let i = -144; i <= 144; i += 16) {
+        for (let j = -144; j <= 144; j += 16) {
+          let strength = 0;
+          for (const point of trail) {
+            const d = ((x+i-point.x)**2 + (y+j-point.y)**2) / 16384;
+            if (d < 1) strength = Math.max(strength, (1-d)**2 * (1-(now-point.time)/460)**2);
+          }
+          if (strength < .01) continue;
+          ctx.globalAlpha = strength * .55;
+          ctx.beginPath();
+          ctx.arc(160+i, 160+j, 1 + strength * .85, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+      frame = requestAnimationFrame(draw);
+    }
+    opening.addEventListener("pointermove", e => {
+      if (!motion.matches || navigator.maxTouchPoints || e.pointerType !== "mouse") return;
       const rect = opening.getBoundingClientRect();
-      opening.style.setProperty("--light-x", e.clientX - rect.left + "px");
-      opening.style.setProperty("--light-y", e.clientY - rect.top + "px");
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      if (py > 620) return;
+      x = rect.width/2 + 16*Math.round((px-rect.width/2)/16);
+      y = 310 + 16*Math.round((py-310)/16);
+      const time = performance.now();
+      if (trail.length && time - last < 24) trail.pop();
+      else last = time;
+      trail.push({x:px, y:py, time});
+      if (!frame) {
+        color = getComputedStyle(opening).getPropertyValue("--work");
+        frame = requestAnimationFrame(draw);
+      }
+    });
+  }
+
+  for (const summary of all(".workspace summary")) {
+    summary.onclick = e => {
+      if (summary.parentElement.open) e.preventDefault();
     };
-    opening.onpointerleave = () => opening.style.removeProperty("--light-x");
+  }
+  for (const link of all(".workspace a")) {
+    link.onclick = () => {
+      link.href = link.querySelector("img").currentSrc.replace("@1x", "");
+    };
   }
   for (const app of all(".explorer")) {
     const screen = app.querySelector(".screen");
