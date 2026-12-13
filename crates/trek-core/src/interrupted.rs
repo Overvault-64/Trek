@@ -66,7 +66,7 @@ pub fn waiting_too(working: usize, waiting: usize) -> Option<String> {
 
 /// What the agent is told, under the message the user sees: the transcript keeps the message as
 /// typed. Tool calls are never replayed: Trek can't know how far one got.
-fn note(waiting: bool) -> &'static str {
+pub fn note(waiting: bool) -> &'static str {
     if waiting {
         "(Trek closed while this turn waited for the user's answer, and that request has gone. Nothing was answered. Ask again if you still need it.)"
     } else {

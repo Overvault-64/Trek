@@ -140,34 +140,66 @@ pub fn is_reserved_server(name: &str) -> bool {
 pub fn mcp_server_of(s: &McpServerConfig) -> McpServer {
     match &s.url {
         Some(url) => McpServer::http(s.name.clone(), url.clone(), s.resolved_headers()),
-        None => McpServer::stdio(
-            s.name.clone(),
-            s.command.clone(),
-            s.args.clone(),
-            s.resolved_env()
+        None => {
+            let mut env: Vec<(String, String)> = s
+                .resolved_env()
                 .into_iter()
                 .filter(|(name, _)| !is_trek_channel(name))
-                .collect(),
-        ),
+                .collect();
+            let late = trek_core::mcp_catalog::late_tools(s);
+            for (name, value) in late.into_iter().flat_map(|l| l.env) {
+                if !env.iter().any(|(k, _)| k == name) {
+                    env.push((name.to_string(), value.to_string()));
+                }
+            }
+            McpServer {
+                tool_timeout_secs: late.map(|l| l.call_secs),
+                ..McpServer::stdio(s.name.clone(), s.command.clone(), s.args.clone(), env)
+            }
+        }
     }
 }
 
+/// The command line of `trek-mcp filter` in front of `s` (started as `command` with `args`):
+/// what's switched off, the server whose tools come late, and, for a bot's, its name to judge
+/// calls by.
+fn filter_line(s: &McpServerConfig, guard: bool, command: &str, args: &[String]) -> Vec<String> {
+    let mut line = vec!["filter".to_string()];
+    if guard {
+        line.extend(["--guard".to_string(), s.name.clone()]);
+    }
+    for tool in &s.off_tools {
+        line.extend(["--off".to_string(), tool.clone()]);
+    }
+    if let Some(late) = trek_core::mcp_catalog::late_tools(s) {
+        line.extend(["--late", late.opens, late.note].map(String::from));
+    }
+    line.push("--".into());
+    line.push(command.to_string());
+    line.extend(args.iter().cloned());
+    line
+}
+
 /// `s` as a session is given it. A command with tools switched off is started through
-/// `trek-mcp filter` (`trek_mcp`: Trek's tool server, when there is one), which leaves them out;
+/// `trek-mcp filter` (`trek_mcp`: Trek's tool server, when there is one), which leaves them out,
+/// and so is one whose tools come late (`mcp_catalog::LateTools`), for the agents that don't look;
 /// a remote server that goes through Trek is swapped for `trek-mcp remote` by `session_mcp`,
 /// which has the session's channel to give it.
 pub fn session_server_of(s: &McpServerConfig, trek_mcp: Option<&str>) -> McpServer {
     let plain = mcp_server_of(s);
     match (&plain.transport, trek_mcp) {
-        (McpTransport::Stdio { command, args, env }, Some(bin)) if !s.off_tools.is_empty() => {
-            let mut line = vec!["filter".to_string()];
-            for tool in &s.off_tools {
-                line.extend(["--off".to_string(), tool.clone()]);
+        (McpTransport::Stdio { command, args, env }, Some(bin))
+            if !s.off_tools.is_empty() || trek_core::mcp_catalog::late_tools(s).is_some() =>
+        {
+            McpServer {
+                tool_timeout_secs: plain.tool_timeout_secs,
+                ..McpServer::stdio(
+                    s.name.clone(),
+                    bin,
+                    filter_line(s, false, command, args),
+                    env.clone(),
+                )
             }
-            line.push("--".into());
-            line.push(command.clone());
-            line.extend(args.iter().cloned());
-            McpServer::stdio(s.name.clone(), bin, line, env.clone())
         }
         _ => plain,
     }
@@ -186,18 +218,18 @@ pub fn guarded_server(
     let McpTransport::Stdio { command, args, env } = &plain.transport else {
         return plain;
     };
-    let mut line = vec!["filter".to_string(), "--guard".into(), s.name.clone()];
-    for tool in &s.off_tools {
-        line.extend(["--off".to_string(), tool.clone()]);
-    }
-    line.push("--".into());
-    line.push(command.clone());
-    line.extend(args.iter().cloned());
     let mut env = env.clone();
     env.extend(channel);
+    // Time for the owner's card, and for the call itself where that may run long.
+    let card = super::bot_access::TOOL_TIMEOUT_SECS;
     McpServer {
-        tool_timeout_secs: Some(super::bot_access::TOOL_TIMEOUT_SECS),
-        ..McpServer::stdio(s.name.clone(), trek_mcp, line, env)
+        tool_timeout_secs: Some(plain.tool_timeout_secs.map_or(card, |call| card + call)),
+        ..McpServer::stdio(
+            s.name.clone(),
+            trek_mcp,
+            filter_line(s, true, command, args),
+            env,
+        )
     }
 }
 
@@ -479,7 +511,8 @@ impl Workspace {
             | Access::Token { .. }
             | Access::OwnClient { .. }
             | Access::DeviceCode
-            | Access::Cli { .. } => self.check_mcp_server(name, cx),
+            | Access::Cli { .. }
+            | Access::Browser { .. } => self.check_mcp_server(name, cx),
         }
     }
 
@@ -983,6 +1016,10 @@ impl Workspace {
         let (tx, rx) = async_channel::bounded(1);
         use trek_core::mcp_catalog::{self, Access};
         let listed = mcp_catalog::of(&config).map(|e| e.access);
+        let limit = mcp_catalog::late_tools(&config)
+            .map_or(trek_agents::mcp_check::STDIO_TIMEOUT, |l| {
+                std::time::Duration::from_secs(l.first_start_secs)
+            });
         trek_core::runtime().spawn(async move {
             // Google's servers list their tools to anyone and refuse only a call: one that isn't
             // signed in isn't working, whatever a list says.
@@ -1047,7 +1084,9 @@ impl Workspace {
                         Err(_) => trek_agents::mcp_check::list_tools(&server).await,
                     }
                 }
-                Ok((server, _)) => trek_agents::mcp_check::list_tools(&server).await,
+                Ok((server, _)) => {
+                    trek_agents::mcp_check::list_tools_within(&server, limit).await
+                }
                 Err(e) => Err(e.to_string()),
             };
             let _ = tx.send((found, who_there)).await;
@@ -1134,6 +1173,75 @@ mod tests {
         assert!(paper(&tools, Paper::Running).is_some());
         tools.paper = false;
         assert_eq!(paper(&tools, Paper::Running), None, "switched off");
+    }
+
+    /// Colab's connector is started with Trek in front of it, which tells the agent about the
+    /// page and reaches the tools it brings; with no settings file of the project's to read, and
+    /// time for a cell to run.
+    #[test]
+    fn colab_is_handed_over_with_trek_in_front() {
+        let colab = trek_core::mcp_catalog::by_id("googlecolab").unwrap();
+        let late = &trek_core::mcp_catalog::COLAB;
+        let mut server = colab.server();
+        let session = session_server_of(&server, Some("/trek-mcp"));
+        assert_eq!(session.name, "googlecolab");
+        assert_eq!(session.tool_timeout_secs, Some(late.call_secs));
+        let McpTransport::Stdio {
+            command,
+            args,
+            env: given,
+        } = &session.transport
+        else {
+            panic!("a command")
+        };
+        assert_eq!(command, "/trek-mcp");
+        let mut line = vec!["filter", "--late", late.opens, late.note, "--", "uvx"];
+        line.extend(server.args.iter().map(String::as_str));
+        assert_eq!(args, &line);
+        let no_file = ("FASTMCP_ENV_FILE".to_string(), "/dev/null".to_string());
+        assert!(given.contains(&no_file), "{given:?}");
+        // The check in Settings starts it the same way, without Trek in front.
+        let checked = mcp_server_of(&server);
+        assert!(checked.env().contains(&no_file));
+        assert!(
+            matches!(&checked.transport, McpTransport::Stdio { command, .. } if command == "uvx")
+        );
+        // What the user set stands, and a tool they switched off goes too.
+        server.env.push(env("FASTMCP_ENV_FILE", "/mine"));
+        server.off_tools = vec!["delete_cell".into()];
+        let session = session_server_of(&server, Some("/trek-mcp"));
+        assert_eq!(
+            session
+                .env()
+                .iter()
+                .filter(|(k, _)| k == &no_file.0)
+                .count(),
+            1
+        );
+        assert!(
+            session
+                .env()
+                .contains(&(no_file.0.clone(), "/mine".to_string()))
+        );
+        let McpTransport::Stdio { args, .. } = &session.transport else {
+            panic!("a command")
+        };
+        assert_eq!(args[..4], ["filter", "--off", "delete_cell", "--late"]);
+        // A bot's is judged as well, with time for the owner's card on top.
+        let guarded = guarded_server(&server, "/trek-mcp", vec![]);
+        let McpTransport::Stdio { args, .. } = &guarded.transport else {
+            panic!("a command")
+        };
+        assert_eq!(args[..3], ["filter", "--guard", "googlecolab"]);
+        assert!(args.contains(&"--late".to_string()));
+        assert!(guarded.tool_timeout_secs.unwrap() > late.call_secs);
+        // Any other command goes as it is.
+        let time = trek_core::mcp_catalog::by_id("time").unwrap().server();
+        assert_eq!(
+            session_server_of(&time, Some("/trek-mcp")),
+            mcp_server_of(&time)
+        );
+        assert_eq!(mcp_server_of(&time).tool_timeout_secs, None);
     }
 
     fn env(name: &str, value: &str) -> McpEnvVar {

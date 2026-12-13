@@ -68,6 +68,39 @@ pub enum Avatar {
 }
 
 impl Avatar {
+    /// A look no bot has yet, `preferred` first: the eight characters dressed, then plain. Once
+    /// all sixteen are taken, `preferred` again.
+    pub fn available(bots: &[Bot], preferred: u8) -> Self {
+        let (first, _) = Self::look(preferred);
+        [true, false]
+            .into_iter()
+            .flat_map(|dressed| {
+                (0..super::PALS)
+                    .map(move |i| Self::dress((first - 1 + i) % super::PALS + 1, dressed))
+            })
+            .find(|look| {
+                !bots
+                    .iter()
+                    .any(|b| b.avatar.is_some() && b.avatar() == *look)
+            })
+            .unwrap_or(Self::dress(first, true))
+    }
+
+    /// Resolve old missing avatars once, reserving all existing choices first.
+    pub fn assign_missing(bots: &mut [Bot]) -> bool {
+        let mut changed = false;
+        for i in 0..bots.len() {
+            if bots[i].avatar.is_none() {
+                let Self::Pal(seed) = Self::for_id(&bots[i].id) else {
+                    unreachable!()
+                };
+                bots[i].avatar = Some(Self::available(bots, seed));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The character a bot without a picture gets: the same one every time, from its id.
     pub fn for_id(id: &str) -> Avatar {
         let n = id
@@ -77,8 +110,55 @@ impl Avatar {
     }
 
     /// A character Trek ships, kept in range (a file from a later Trek may name one this doesn't).
+    /// A drawn bot's old shape and colour (128..192) becomes the character nearest to it.
     pub fn pal(n: u8) -> Avatar {
-        Avatar::Pal(n.clamp(1, super::PALS))
+        Avatar::Pal(match n {
+            128..192 => Self::nearest((n - 128) % 8, (n - 128) / 8),
+            n if (1..=2 * super::PALS).contains(&n) => n,
+            n => n.clamp(1, super::PALS),
+        })
+    }
+
+    /// Character `character` (1 to `PALS`) in its own thing (a scarf, a bow, glasses) or plain.
+    /// Dressed is the character's old number, so saved bots and phones mean the same one.
+    pub fn dress(character: u8, dressed: bool) -> Avatar {
+        let n = character.clamp(1, super::PALS);
+        Avatar::Pal(if dressed { n } else { n + super::PALS })
+    }
+
+    /// Which character `n` is (1 to `PALS`), and whether it's dressed.
+    pub fn look(n: u8) -> (u8, bool) {
+        let Avatar::Pal(n) = Self::pal(n) else {
+            unreachable!()
+        };
+        ((n - 1) % super::PALS + 1, n <= super::PALS)
+    }
+
+    /// The character nearest to a drawn bot's shape and colour. The colour decides, as it's what a
+    /// bot is known by in the list; its shape does where that's closer.
+    fn nearest(shape: u8, colour: u8) -> u8 {
+        const POINTED_EARS: u8 = 4;
+        const SPINY: u8 = 7;
+        match (colour, shape) {
+            // Lavender.
+            (0, _) => 1,
+            // Mint.
+            (1, _) => 2,
+            // Rose.
+            (2, _) => 3,
+            // Sky.
+            (3, _) => 4,
+            // Pear.
+            (4, _) => 5,
+            // Butter: the fox's warm coat where the ears are a fox's, else the bear's.
+            (5, POINTED_EARS) => 8,
+            (5, _) => 6,
+            // Lagoon.
+            (6, _) => 7,
+            // Lilac: the spiny one was number 8 and stays it, else the kitten's lavender.
+            (_, SPINY) => 8,
+            _ => 1,
+        }
     }
 }
 
@@ -504,6 +584,85 @@ mod tests {
         assert_eq!(TrekBot::asked("And shorter"), "And shorter");
         // Someone typing the words is shown as typed.
         assert_eq!(TrekBot::asked("Now: hi"), "Now: hi");
+    }
+
+    #[test]
+    fn new_bots_take_each_look_once_and_keep_it() {
+        let mut bots: Vec<_> = (0..16).map(|_| Bot::new(Platform::Trek, "Test")).collect();
+        bots[15].avatar = Some(Avatar::dress(6, false));
+        let mut photo = Bot::new(Platform::Trek, "Photo");
+        photo.avatar = Some(Avatar::Image("photo.png".into()));
+        bots.push(photo.clone());
+        assert!(Avatar::assign_missing(&mut bots));
+        assert_eq!(bots[15].avatar, Some(Avatar::dress(6, false)));
+        assert_eq!(bots[16], photo);
+        for (i, b) in bots.iter().enumerate() {
+            assert!(!bots[..i].iter().any(|a| a.avatar == b.avatar));
+        }
+        let mut loaded: Vec<Bot> =
+            serde_json::from_slice(&serde_json::to_vec(&bots).unwrap()).unwrap();
+        assert!(!Avatar::assign_missing(&mut loaded));
+        assert_eq!(loaded, bots);
+        assert_eq!(Avatar::available(&loaded, 4), Avatar::Pal(4));
+        // Dressed first, and the one asked for before its neighbours.
+        assert_eq!(Avatar::available(&[], 8), Avatar::dress(8, true));
+        assert_eq!(Avatar::available(&loaded[16..], 8), Avatar::dress(8, true));
+    }
+
+    #[test]
+    fn looks_round_trip() {
+        for n in 1..=super::super::PALS {
+            for dressed in [true, false] {
+                let Avatar::Pal(saved) = Avatar::dress(n, dressed) else {
+                    unreachable!()
+                };
+                assert_eq!(Avatar::look(saved), (n, dressed));
+                assert_eq!(Avatar::pal(saved), Avatar::Pal(saved));
+            }
+        }
+    }
+
+    /// Every bot saved before the characters were pictures, and who it is now.
+    #[test]
+    fn old_shapes_and_colours_become_the_nearest_character() {
+        const KITTEN: u8 = 1;
+        const BUNNY: u8 = 2;
+        const AXOLOTL: u8 = 3;
+        const YETI: u8 = 4;
+        const FROG: u8 = 5;
+        const BEAR: u8 = 6;
+        const DRAGON: u8 = 7;
+        const FOX: u8 = 8;
+        // Numbers 1 to 8, in every Trek so far: the same number, whose colour it was.
+        for n in [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, FOX] {
+            assert_eq!(Avatar::look(n), (n, true));
+        }
+        // 128 to 191, a shape (down) in a colour (across), from the drawn bots.
+        #[rustfmt::skip]
+        let table = [
+            // iris   mint   rose     sky   pear  butter lagoon  lilac
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, KITTEN], // bear
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, KITTEN], // hare
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, KITTEN], // spaniel
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, KITTEN], // sprout
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, FOX,  DRAGON, KITTEN], // fox
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, KITTEN], // puddle
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, KITTEN], // moth
+            [KITTEN, BUNNY, AXOLOTL, YETI, FROG, BEAR, DRAGON, FOX],    // hedgehog
+        ];
+        for (shape, row) in table.iter().enumerate() {
+            for (colour, now) in row.iter().enumerate() {
+                let old = 128 + (colour * 8 + shape) as u8;
+                assert_eq!(Avatar::look(old), (*now, true), "{shape} {colour}");
+            }
+        }
+        // A file that still has a drawn bot's eyes, mouth and accessory reads as usual.
+        let mut bot = Bot::new(Platform::Trek, "Pip");
+        bot.avatar = Some(Avatar::Pal(128 + 5 * 8 + 4));
+        let mut json = serde_json::to_value(&bot).unwrap();
+        json["features"] = serde_json::json!({"eyes": 2, "mouth": 1, "accessory": 3});
+        let read: Bot = serde_json::from_value(json).unwrap();
+        assert_eq!(read.avatar(), Avatar::dress(FOX, true));
     }
 
     #[test]
