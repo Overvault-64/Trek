@@ -44,8 +44,9 @@ USAGE:
     trek-mcp browser      browser use in Trek's Browser tool (run by the Trek that started the agent)
     trek-mcp phone        the user's real iPhone through Trek's iPhone tool
     trek-mcp remote NAME  a remote MCP server of the user's, called by the Trek that started the agent
-    trek-mcp filter [--off TOOL]... -- COMMAND [ARGS]...
-                          an MCP server of the user's, without the tools switched off in Trek
+    trek-mcp filter [--off TOOL]... [--late TOOL NOTE] -- COMMAND [ARGS]...
+                          an MCP server of the user's, without the tools switched off in Trek;
+                          --late: its other tools come once TOOL has been called
     trek-mcp phone-device the iPhone's apps and files over USB, no Xcode (run alone for help)
     trek-mcp mac-update [--status] [--app PATH]
                           update the installed Trek while it's closed (macOS)

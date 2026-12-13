@@ -693,6 +693,11 @@ impl Workspace {
                     Access::Cli { login } => tr::CatalogAccess::Cli {
                         login: login.to_string(),
                     },
+                    // In the words every iPhone app already has: "It uses the sign-in of Google
+                    // in your browser on …".
+                    Access::Browser { account } => tr::CatalogAccess::Cli {
+                        login: format!("{account} in your browser"),
+                    },
                 },
                 asks: e
                     .asks

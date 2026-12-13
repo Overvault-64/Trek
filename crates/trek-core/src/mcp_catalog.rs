@@ -28,6 +28,24 @@
 //! sign-in, a code entered at microsoft.com). Left out: Word and PowerPoint, which no server
 //! edits (their files only go up and down through OneDrive).
 //!
+//! Google Colab (2026-12-13): Google's own connector (`github.com/googlecolab/colab-mcp`,
+//! Apache-2.0) has no release and no package (the `colab-mcp` on PyPI is someone else's), so it
+//! runs from its repository as its README says, but held to the commit whose source was read
+//! (b9ab389, 2026-04-01) and, its dependencies being open ranges, to what PyPI had on the day it
+//! was tried (`--exclude-newer`; `uvx` doesn't read the repository's lock file). To move it:
+//! read the new source, change both, and see [`LateTools`]. What the source does, each tried:
+//! - It listens on the loopback alone, on a port the system picks, and opens
+//!   `colab.research.google.com/notebooks/empty.ipynb` in the default browser with that port and
+//!   a random 128-bit token after the `#`. The page asks (Connect or Cancel) before it connects.
+//! - It takes one page at a time, and only with the token and an `Origin` of Colab's two domains:
+//!   another website is refused (401 without the token, 403 from elsewhere). A program on this
+//!   computer that got hold of the token (it stays in the browser's history, and good until the
+//!   connector ends) could make up the origin and stand in for the page: it would be sent what
+//!   the agent writes, but not reach the account, which only the page has.
+//! - The page gives seven tools, all for the one notebook it shows; none picks the machine, so
+//!   the user picks a graphics card in the page. They're there only once it's connected.
+//! - Chrome asks before letting the page reach this computer. Safari's engine refuses it.
+//!
 //! The rest (2026-12-06): every remote one was asked as Trek asks (`trek_agents::mcp_oauth`'s
 //! `listed_servers_let_trek_in_the_way_the_list_says`), and every command is the one its
 //! project's README gives, with the runtime it needs ([`RUNTIMES`]). Servers at the user's own
@@ -79,6 +97,9 @@ pub enum Access {
     /// A server that runs on this computer as the user its vendor's own command line has signed
     /// in (`login`, typed once in a terminal), or with their own credentials.
     Cli { login: &'static str },
+    /// A server that runs on this computer and works through a page in the user's browser, as
+    /// whoever is signed in there with `account`'s maker.
+    Browser { account: &'static str },
 }
 
 /// How to make an OAuth client with a vendor, for [`Access::OwnClient`]: one client serves all
@@ -208,6 +229,7 @@ impl Access {
             Access::OwnClient { .. } => "Signs in with a client you make",
             Access::DeviceCode => "Signs in with a code in your browser",
             Access::Cli { .. } => "Uses your command line's sign-in",
+            Access::Browser { .. } => "Uses your browser's sign-in",
         }
     }
 }
@@ -2182,6 +2204,19 @@ pub const ENTRIES: &[Entry] = &[
         asks: &[Ask::key("API key", "KAGI_API_KEY")],
     },
     Entry {
+        id: "googlecolab",
+        name: "Google Colab",
+        url: "uvx --exclude-newer 2026-12-13 git+https://github.com/googlecolab/colab-mcp@b9ab3899e0f1fa493390b1fd6d54aa2e464ecdf1",
+        about: "Run notebooks on Colab's machines and graphics cards.",
+        access: Access::Browser { account: "Google" },
+        docs: "https://github.com/googlecolab/colab-mcp",
+        category: Category::Ai,
+        note: Some(
+            "When an agent uses it, a new Colab page opens in your browser. Click Connect there, allow the connection if the browser asks, and keep the page open while the agent works. It needs Chrome: Safari blocks the connection. You pick a graphics card in the page's Runtime menu; which ones you get, and for how long, depends on your Google plan.",
+        ),
+        asks: &[],
+    },
+    Entry {
         id: "pinecone",
         name: "Pinecone",
         url: "npx -y @pinecone-database/mcp",
@@ -2816,6 +2851,55 @@ pub fn of(server: &McpServerConfig) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.is(server))
 }
 
+/// A command whose tools come only once one of them (`opens`) has connected it to something:
+/// what a session needs to work with it.
+///
+/// The server says when they come (`notifications/tools/list_changed`), which Claude Code,
+/// OpenCode and Trek's own agent act on (tried 2026-12-13 with Claude Code 2.1.346 and OpenCode
+/// 1.19.6). Codex doesn't (0.177.3: its `mcp_tool_list_changed` is unfinished and off), and an
+/// agent over ACP may not, so `trek-mcp filter --late` stands in front and gives those two tools
+/// that reach the late ones.
+#[derive(Debug, PartialEq, Eq)]
+pub struct LateTools {
+    /// The tool that connects it.
+    pub opens: &'static str,
+    /// What an agent should know before calling that: added to its description.
+    pub note: &'static str,
+    /// How long one call may take: it answers when the work is done.
+    pub call_secs: u64,
+    /// How long its first start may take, which fetches it.
+    pub first_start_secs: u64,
+    /// The environment it's started with, besides the user's.
+    pub env: &'static [(&'static str, &'static str)],
+}
+
+/// Google Colab's connector.
+pub static COLAB: LateTools = LateTools {
+    opens: "open_colab_browser_connection",
+    note: "Before calling this, tell the user that a new Colab page is about to open in their browser, that they should click Connect in it and allow the connection if the browser asks, and that the page has to stay open while you work: closing it ends the connection. It waits a minute for them. The page has to be in Chrome (Safari blocks the connection; its address can be pasted into Chrome) and signed in to Google. If this answers false, nobody connected in time: ask the user before calling it again, as each call opens another page. Once it answers true, the notebook's tools are there (add_code_cell, run_code_cell, get_cells and more). You can't pick the machine: if the work needs a graphics card, ask the user to choose one in the page under Runtime > Change runtime type before you run anything, then check with nvidia-smi. Which cards there are, and for how long, depends on their Google plan. A cell's call answers when the cell is done and is given up after an hour: start longer work in the background from a cell and look in on it from later ones. Colab's machine is wiped when it disconnects, so save what matters.",
+    call_secs: 60 * 60,
+    first_start_secs: 120,
+    // FastMCP, which it's built on, reads settings from a `.env` in the folder it's started in:
+    // the project's, which could point its job queue at someone else's server. It's given no
+    // file to read (on Windows that's a path to nothing, which does as well). Nor does it ask
+    // PyPI for a newer FastMCP at each start.
+    env: &[
+        ("FASTMCP_ENV_FILE", "/dev/null"),
+        ("FASTMCP_CHECK_FOR_UPDATES", "off"),
+    ],
+};
+
+/// What a session needs for `server`, if its tools come late: Colab's connector, as listed or
+/// as its README has it.
+pub fn late_tools(server: &McpServerConfig) -> Option<&'static LateTools> {
+    (!server.is_http()
+        && server
+            .args
+            .iter()
+            .any(|a| a.contains("github.com/googlecolab/colab-mcp")))
+    .then_some(&COLAB)
+}
+
 impl Entry {
     /// The server as it's added: on, at its address, with nothing else yet (a sign-in or a
     /// token comes after).
@@ -3219,7 +3303,10 @@ mod tests {
             if e.asks_address()
                 || matches!(
                     e.access,
-                    Access::Token { .. } | Access::Open | Access::Cli { .. }
+                    Access::Token { .. }
+                        | Access::Open
+                        | Access::Cli { .. }
+                        | Access::Browser { .. }
                 )
             {
                 assert!(!e.takes_accounts(), "{}", e.id);
@@ -3257,7 +3344,11 @@ mod tests {
                 }
             }
             assert!(
-                e.runs_here() || !matches!(e.access, Access::DeviceCode | Access::Cli { .. }),
+                e.runs_here()
+                    || !matches!(
+                        e.access,
+                        Access::DeviceCode | Access::Cli { .. } | Access::Browser { .. }
+                    ),
                 "{}",
                 e.id
             );
@@ -3542,6 +3633,46 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// Colab's connector runs from its repository at the commit that was read, with nothing newer
+    /// than the day it was tried, and is known for what it is however it was added.
+    #[test]
+    fn google_colab_is_held_to_what_was_read() {
+        let colab = by_id("googlecolab").unwrap();
+        let server = colab.server();
+        assert_eq!(server.command, "uvx");
+        assert_eq!(server.args[0], "--exclude-newer");
+        let (from, commit) = server.args[2].rsplit_once('@').unwrap();
+        assert_eq!(from, "git+https://github.com/googlecolab/colab-mcp");
+        assert!(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(colab.runtime().map(|r| r.name), Some("uv"));
+        // What the user must know: the page, Connect, keeping it open, the browser, the plan.
+        let note = colab.note.unwrap();
+        for word in ["Connect", "keep the page open", "Chrome", "Google plan"] {
+            assert!(note.contains(word), "{word}");
+            assert!(
+                word == "keep the page open" || COLAB.note.contains(word),
+                "{word}"
+            );
+        }
+        assert!(COLAB.note.contains("stay open"));
+        assert_eq!(late_tools(&server), Some(&COLAB));
+        let readme = McpServerConfig::stdio(
+            "colab-mcp",
+            "uvx",
+            vec!["git+https://github.com/googlecolab/colab-mcp".into()],
+        );
+        assert_eq!(late_tools(&readme), Some(&COLAB));
+        for e in ENTRIES.iter().filter(|e| e.id != "googlecolab") {
+            assert_eq!(late_tools(&e.server()), None, "{}", e.id);
+        }
+        for asked in ["colab", "notebooks", "graphics card", "google colab"] {
+            assert!(
+                search(asked).iter().any(|e| e.id == "googlecolab"),
+                "{asked}"
+            );
+        }
     }
 
     /// Google Cloud's servers sign in as the user's own Google client, asking for what each
