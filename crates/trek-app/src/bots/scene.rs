@@ -418,7 +418,7 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Character, Features};
 
     #[test]
     fn phone_uses_the_exact_look_and_transparent_background() {
