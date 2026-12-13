@@ -36,14 +36,18 @@ fn refused(r: Result<impl std::fmt::Debug, String>) -> String {
 /// Antigravity and Gemini CLI found and signed in, each with one model; Gemini CLI's settings
 /// say it signs in with an API key.
 fn google_agents(trek: &Trek, cx: &mut TestAppContext) {
-    let dir = data_dir().join("gemini-settings");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("settings.json"),
-        r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#,
-    )
-    .unwrap();
-    trek_core::google::use_gemini_settings_dir(dir);
+    // Once: written again, it's empty for a moment, as another test may be reading it.
+    static SETTINGS: std::sync::Once = std::sync::Once::new();
+    SETTINGS.call_once(|| {
+        let dir = data_dir().join("gemini-settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"security":{"auth":{"selectedType":"gemini-api-key"}}}"#,
+        )
+        .unwrap();
+        trek_core::google::use_gemini_settings_dir(dir);
+    });
     trek.update(cx, |ws, _| {
         for (agent, name) in [(antigravity(), "Antigravity CLI"), (gemini(), "Gemini CLI")] {
             ws.agents.push(DetectedAgent {
