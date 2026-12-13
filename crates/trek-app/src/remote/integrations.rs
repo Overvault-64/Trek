@@ -73,7 +73,7 @@ fn pal_hash(n: u8) -> String {
     super::icons::hash_of(&format!("pal:{n}"))
 }
 
-fn avatar_hash(a: &Avatar) -> String {
+pub(super) fn avatar_hash(a: &Avatar) -> String {
     match a {
         Avatar::Pal(n) => pal_hash(*n),
         Avatar::Image(path) => super::icons::hash_of(&format!("file:{}", path.display())),
@@ -126,7 +126,7 @@ impl Workspace {
             .bots
             .bots
             .iter()
-            // Muse's chat is its own page, and it has an app of its own on the phone.
+            // Muse goes by itself (`muse.rs`): an iPhone app that doesn't know it lists none.
             .filter(|b| b.platform != Platform::Muse)
             .map(|b| {
                 let caps = b.platform.capabilities();
@@ -246,6 +246,7 @@ impl Workspace {
             roles,
             agents,
             pals: (1..=bots::PALS).map(pal_hash).collect(),
+            muse: self.remote_muse(),
         }
     }
 
@@ -260,11 +261,16 @@ impl Workspace {
             | tr::BotActionRequest::Resume { bot_id }
             | tr::BotActionRequest::Remove { bot_id }
             | tr::BotActionRequest::SetKey { bot_id, .. }
-            | tr::BotActionRequest::TakeOver { bot_id } => bot_id.clone(),
+            | tr::BotActionRequest::TakeOver { bot_id }
+            | tr::BotActionRequest::TurnOff { bot_id } => bot_id.clone(),
         };
         let Some(bot) = self.bot(&id).cloned() else {
             return Err(tr::HostError::not_found("That bot isn't here any more."));
         };
+        if bot.platform == Platform::Muse {
+            self.remote_muse_action(&req, cx)?;
+            return Ok(self.remote_bots(cx));
+        }
         match req {
             tr::BotActionRequest::Pause { .. } | tr::BotActionRequest::Resume { .. } => {
                 if let Some(why) = bot.platform.capabilities().pause.why_not() {
@@ -285,6 +291,7 @@ impl Workspace {
                 self.bot_set_key(&id, secret.expose(), cx).map_err(bad)?;
             }
             tr::BotActionRequest::TakeOver { .. } => self.bot_control(&id, Control::TakeOver, cx),
+            tr::BotActionRequest::TurnOff { .. } => return Err(bad("Only Muse is turned off.")),
         }
         Ok(self.remote_bots(cx))
     }

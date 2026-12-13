@@ -10,7 +10,8 @@
 
 Code: `crates/trek-core/src/bots/muse_worker/` (the Worker), `muse_link.rs` (Trek's line to it),
 `muse_control.rs` (keys, permission, how a call is read), `crates/trek-app/src/workspace/muse_control.rs`
-(answering calls), `crates/trek-app/src/bots/muse_settings.rs` and `muse_deploy.rs` (its settings).
+(answering calls), `crates/trek-app/src/bots/muse_settings.rs` and `muse_deploy.rs` (its settings),
+`crates/trek-app/src/remote/muse.rs` and `ios/Trek/Views/Integrations/MuseView.swift` (the iPhone's).
 
 ## The way through
 
@@ -57,6 +58,26 @@ project switched off, its cards and unsent messages there go, and what's running
 Muse from Bots turns it off and deletes the keys and the folder. Trek doesn't delete the Worker:
 `npx wrangler delete --name trek-muse` does.
 
+## On the iPhone
+
+The iPhone app's Bots lists Muse once it's been added on the computer, with how it stands: off,
+connected, or why it can't be reached. Its page has what Muse may do and where, its Activity, and
+two buttons:
+
+- **Open Muse** leaves Trek for `https://muse.ai/chat`. The Muse app claims that address (Meta's
+  [app link file](https://app-site-association.cdn-apple.com/a/v1/muse.ai)) and not the bare
+  muse.ai, so iOS opens the app where it's installed; in a browser it leads to muse.ai. Trek's app
+  shows none of Muse itself.
+- **Turn off** is the one on the computer, done there at once.
+
+Everything that gives Muse more stays on the computer: turning it on, starting work, a project,
+starts without asking, the keys. There's no request for any of them, so a phone that's been taken
+over can't make one up. The page never gets the Worker's address or a key.
+
+A card is on its thread on the phone as on the computer, and it's news like any approval: with
+notifications on, "Needs your approval: Muse: …" comes when the app is closed, and tapping it opens
+the thread with the card.
+
 ## What Muse can do
 
 Meta's connector guidelines ([platform.muse.ai/docs](https://platform.muse.ai/docs)) class each
@@ -82,7 +103,8 @@ Muse. Nor is what's made from one of them: its forks, what it's handed off to, a
 agent starts. Trek kept no record of that before, so the first time it opens its threads with this,
 every fork made until then (a thread named "… (fork)") is hidden from Muse as well, and stays so.
 
-Every call is in the bot's Activity: when, which tool, what it was about, and what came of it.
+Every call is in the bot's Activity: when, which tool, what it was about, and what came of it. So is
+being turned on or off, and each request that went unanswered because of it.
 Reads, retries and refusals make room first, so a flood of them never pushes out what was done. A
 request the Worker turns away (a wrong key, too many) never reaches Trek, and isn't there. A call
 Trek can't read is noted without what was in it.

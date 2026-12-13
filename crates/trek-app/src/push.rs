@@ -529,6 +529,19 @@ impl Workspace {
         if !due(m.push_when, idle_seconds, screen_locked) {
             return;
         }
+        let note = self.alert_note(message, thread);
+        for job in self.note_jobs(note, Some(thread), m.push_names, 1 + RETRIES.len()) {
+            trek_core::runtime().spawn(async move {
+                if let Ok(Err(e)) = job.await {
+                    tracing::warn!("phone notification: {e}");
+                }
+            });
+        }
+    }
+
+    /// What the phone is told of an alert the computer raised.
+    pub fn alert_note(&self, message: &str, thread: &str) -> Note {
+        let m = &self.settings.mobile;
         let project = self
             .thread(thread)
             .and_then(|t| t.project_id.as_deref())
@@ -538,21 +551,14 @@ impl Workspace {
             .thread(thread)
             .map(|t| t.title.as_str())
             .unwrap_or_default();
-        let note = note_for(
+        note_for(
             &m.push_topic,
             &for_the_phone(message, title),
             Some(thread),
             project.as_deref(),
             m.push_names,
             &crate::remote::host_info().id,
-        );
-        for job in self.note_jobs(note, Some(thread), m.push_names, 1 + RETRIES.len()) {
-            trek_core::runtime().spawn(async move {
-                if let Ok(Err(e)) = job.await {
-                    tracing::warn!("phone notification: {e}");
-                }
-            });
-        }
+        )
     }
 
     /// Whether a thread can be sent to the phone: phone notifications are on, and reach one.

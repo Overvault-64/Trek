@@ -20,6 +20,8 @@ extension MockHost {
                     return deliver(.error(re: id, code: .badRequest, message: "Type its key first"))
                 }
                 D.setBot(b) { $0.state = .connected; $0.words = "Connected"; $0.detail = nil }
+            case .turnOff:
+                D.muse = MuseRow(id: D.muse.id, name: D.muse.name, state: .off, words: "Off", activity: D.muse.activity)
             }
             deliver(.bots(re: id, D.botsList), after: 0.3)
         case .botCheck(let platform, let secret, _, let checkId):
@@ -150,8 +152,17 @@ enum DemoIntegrations {
 
     static var botsList: BotsList {
         BotsList(bots: bots, platforms: platforms, roles: roles,
-                 agents: [BotAgent(key: "claude", name: "Claude Code"), BotAgent(key: "codex", name: "Codex")])
+                 agents: [BotAgent(key: "claude", name: "Claude Code"), BotAgent(key: "codex", name: "Codex")], muse: muse)
     }
+
+    static var muse = MuseRow(
+        id: "bot-muse", name: "Muse", state: .connected, words: "Connected", may: "Read and start work",
+        projects: [MuseProject(name: "trek"), MuseProject(name: "website", always: true)],
+        activity: [
+            MuseNote(at: RemoteCard.nowMs() - 4 * 60_000, text: "List what needs you: allowed"),
+            MuseNote(at: RemoteCard.nowMs() - 3 * 3_600_000, text: "Start a thread “Muse: Fix the footer links”: you allowed it"),
+            MuseNote(at: RemoteCard.nowMs() - 26 * 3_600_000, text: "Start a thread “Muse: Rename the repo”: you said no"),
+        ])
 
     static let platforms: [BotPlatform] = [
         BotPlatform(key: "grok-bot", name: "Grok Bot", blurb: "A routine with replies on."),

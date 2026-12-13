@@ -29,6 +29,12 @@ struct IntegrationsTests {
         #expect(api?.credentialOptional == true && api?.picksModel == true && api?.endpoint == "Address" && api?.namesBot == true)
         #expect(list.roles.first?.isStudyPartner == true)
         #expect(list.pal(3) == "p3" && list.pal(4) == nil)
+        let muse = try #require(list.muse)
+        #expect(muse.id == "m1" && muse.avatar == "c3d4" && muse.state == .connected)
+        #expect(muse.mayHere == "Read and start work")
+        #expect(muse.projects == [MuseProject(name: "trek", always: true), MuseProject(name: "site")])
+        #expect(muse.activity.map(\.failed) == [nil, true])
+        #expect(muse.activity[0].at == 1_765_600_000_000)
 
         guard case .botCheck(_, let check) = replies[1] else { Issue.record("not bot_check"); return }
         #expect(check.checkId == "c1" && check.code == nil && check.error == nil)
@@ -61,6 +67,45 @@ struct IntegrationsTests {
         let rows = #"{"type":"connections","servers":[{"name":"n","title":"N","on":true,"state":"warp","words":"?","next":{"kind":"teleport"}}]}"#
         guard case .connections(_, let c) = try ServerMessage.decode(Data(rows.utf8)) else { Issue.record("not connections"); return }
         #expect(c.servers.first?.state == .unknown)
+    }
+
+    private func bots(_ json: String) throws -> BotsList {
+        guard case .bots(_, let list) = try ServerMessage.decode(Data(json.utf8)) else { throw AppError("not bots") }
+        return list
+    }
+
+    /// An older Mac says nothing of Muse: there's no row of it. A newer one's Muse that this app
+    /// can't read doesn't take the bots with it.
+    @Test func museIsThereOnlyWhenTheMacSaysSo() throws {
+        let bot = #"{"id":"b","name":"B","platform":"trek","state":"connected","words":"Ready","on":true}"#
+        #expect(try bots(#"{"type":"bots","bots":[\#(bot)]}"#).muse == nil)
+        let strange = try bots(#"{"type":"bots","bots":[\#(bot)],"muse":{"who":"knows"}}"#)
+        #expect(strange.muse == nil && strange.bots.count == 1)
+        let newer = try bots(#"{"type":"bots","muse":{"id":"m","name":"Muse","state":"napping","words":"Napping","may":"Read only","projects":[{"name":"trek"},{}]}}"#)
+        #expect(newer.muse?.state == .unknown && newer.muse?.words == "Napping")
+        #expect(newer.muse?.projects.map(\.name) == ["trek"])
+    }
+
+    /// Off, it may do nothing, and the page says where that's changed. On, the same: a phone only
+    /// turns it off.
+    @Test func musesPageSaysWhatItMayDoAndWhereThatsChanged() throws {
+        let off = try #require(try bots(#"{"type":"bots","muse":{"id":"m","name":"Muse","state":"off","words":"Off"}}"#).muse)
+        #expect(off.mayHere == "Nothing in Trek" && off.projects.isEmpty && off.activity.isEmpty)
+        #expect(off.changedOn("Studio") == "Turn it on in Trek on Studio.")
+        let on = DemoIntegrations.muse
+        #expect(on.changedOn("Studio") == "To let it do more, use Trek on Studio.")
+
+        let turnOff = ClientMessage.botAction(.turnOff("m")).json(id: "3")
+        #expect(turnOff["type"] as? String == "bot_action" && turnOff["action"] as? String == "turn_off")
+        #expect(turnOff["bot_id"] as? String == "m")
+        // Pressed as the connection comes back, it goes as soon as that's up.
+        #expect(HostLink.waits(.botAction(.turnOff("m"))))
+    }
+
+    /// Open Muse leaves Trek for an address of Meta's: one the Muse app takes (its chat), that
+    /// carries nothing of the user's.
+    @Test func openMuseIsMusesOwnAddress() {
+        #expect(MuseRow.page.absoluteString == "https://muse.ai/chat")
     }
 
     @Test func botAnswersAreOptionalPlainStrings() throws {
@@ -135,6 +180,7 @@ struct IntegrationsTests {
         #expect(MockHost.features.contains(MacFeature.bots.rawValue))
         #expect(MockHost.features.contains(MacFeature.connections.rawValue))
         #expect(!DemoIntegrations.botsList.bots.isEmpty)
+        #expect(DemoIntegrations.botsList.muse?.state == .connected)
         #expect(DemoIntegrations.servers.contains { $0.state == .needsSignIn })
     }
 }

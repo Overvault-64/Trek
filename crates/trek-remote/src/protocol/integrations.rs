@@ -170,6 +170,64 @@ pub struct BotsList {
     /// A character's hash for `icon {pal}`, by number (1 to 8).
     #[serde(default)]
     pub pals: Vec<String>,
+    /// Muse, once it's been added on the Mac. It's beside `bots` and not among them: an iPhone app
+    /// that knows no Muse shows none, as it can neither open it nor turn it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muse: Option<MuseRow>,
+}
+
+/// Muse (Meta's assistant), and what it may do in Trek. Never in here: the Worker's address, its
+/// key, and Muse's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuseRow {
+    pub id: String,
+    pub name: String,
+    /// `icon {bot}` gets the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    pub state: MuseState,
+    /// The state in the Mac's words.
+    pub words: String,
+    /// What it may do, in the Mac's words ("Read only"). Empty while it's off: nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub may: String,
+    /// Where. None while it's off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<MuseProject>,
+    /// What it did lately, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity: Vec<MuseNote>,
+}
+
+/// Whether Muse can use Trek now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MuseState {
+    Off,
+    Connecting,
+    Connected,
+    /// On, and Trek can't reach the Worker or isn't let in.
+    CantReach,
+}
+
+/// A project Muse was let into.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuseProject {
+    pub name: String,
+    /// It starts threads here without asking.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always: bool,
+}
+
+/// A line of Muse's activity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuseNote {
+    /// Milliseconds since 1970.
+    pub at: i64,
+    pub text: String,
+    /// Refused, or it went wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// `bot_action`.
@@ -193,6 +251,11 @@ pub enum BotActionRequest {
     },
     /// Make Trek the one that reads it, after something else did.
     TakeOver {
+        bot_id: String,
+    },
+    /// Muse can't use Trek any more, from now. The only thing a phone can change about Muse:
+    /// turning it on, and letting it do more, are the Mac's.
+    TurnOff {
         bot_id: String,
     },
 }
@@ -537,6 +600,7 @@ mod tests {
             r#"{"type":"bots","id":"1"}"#,
             r#"{"type":"bot_action","action":"pause","bot_id":"b1"}"#,
             r#"{"type":"bot_action","action":"set_key","bot_id":"b1","secret":"k"}"#,
+            r#"{"type":"bot_action","action":"turn_off","bot_id":"b1"}"#,
             r#"{"type":"bot_check","platform":"telegram","secret":"k"}"#,
             r#"{"type":"bot_check","check_id":"c1"}"#,
             r#"{"type":"bot_add","check_id":"c1","remote_ids":["7"]}"#,
@@ -552,6 +616,29 @@ mod tests {
             let env: Result<ClientEnvelope, _> = serde_json::from_str(text);
             assert!(env.is_ok(), "{text}: {:?}", env.err());
         }
+    }
+
+    /// With no Muse there's no word of it, so the reply is what it always was.
+    #[test]
+    fn bots_without_muse_read_as_before() {
+        let json = serde_json::to_value(BotsList::default()).unwrap();
+        assert!(json.get("muse").is_none(), "{json}");
+        let older: BotsList = serde_json::from_str(r#"{"bots":[]}"#).unwrap();
+        assert_eq!(older.muse, None);
+        let off = serde_json::to_value(MuseRow {
+            id: "m1".into(),
+            name: "Muse".into(),
+            avatar: None,
+            state: MuseState::Off,
+            words: "Off".into(),
+            may: String::new(),
+            projects: vec![],
+            activity: vec![],
+        });
+        assert_eq!(
+            off.unwrap(),
+            serde_json::json!({ "id": "m1", "name": "Muse", "state": "off", "words": "Off" })
+        );
     }
 
     #[test]
@@ -670,6 +757,36 @@ mod tests {
                 name: "Claude Code".into(),
             }],
             pals: vec!["p1".into(), "p2".into(), "p3".into()],
+            muse: Some(MuseRow {
+                id: "m1".into(),
+                name: "Muse".into(),
+                avatar: Some("c3d4".into()),
+                state: MuseState::Connected,
+                words: "Connected".into(),
+                may: "Read and start work".into(),
+                projects: vec![
+                    MuseProject {
+                        name: "trek".into(),
+                        always: true,
+                    },
+                    MuseProject {
+                        name: "site".into(),
+                        always: false,
+                    },
+                ],
+                activity: vec![
+                    MuseNote {
+                        at: 1_765_600_000_000,
+                        text: "Start a thread “Muse: Fix the footer”: you allowed it".into(),
+                        failed: false,
+                    },
+                    MuseNote {
+                        at: 1_765_599_000_000,
+                        text: "Read a thread: refused. No such thread.".into(),
+                        failed: true,
+                    },
+                ],
+            }),
         });
         let check = ServerMessage::BotCheck(BotCheck {
             check_id: "c1".into(),

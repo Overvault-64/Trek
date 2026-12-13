@@ -7,6 +7,11 @@ anywhere, and nothing goes to muse.ai. Run from the checkout after `trek-dev sta
     python3 crates/trek-app/src/panels/browser/fixtures/muse_control.py [--shots <folder>]
 
 Ends "Muse using Trek: all N checks passed." or what failed (exit 1).
+
+With --hold it stops once Muse is connected and may start work in a project, and is Muse for as long
+as it's told to, to look at by hand (on a phone paired with `control pair-device`). A line on stdin:
+`start <words>` asks for a thread, and `end`, or no more lines, ends it. Each note Trek sends the
+phone is printed, to give a simulator as a push.
 """
 
 import json
@@ -25,6 +30,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
+HOLD = "--hold" in sys.argv
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from muse_check import SITE, check, control, count, dev, results, serve, wait_for  # noqa: E402
@@ -167,6 +173,23 @@ class Cloudflare(BaseHTTPRequestHandler):
         self.wfile.write(text)
 
 
+class Notes(BaseHTTPRequestHandler):
+    """A stand-in for ntfy: what Trek would tell the person's phone."""
+
+    port, heard = 47643, []
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        note = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        Notes.heard.append(note)
+        if HOLD:
+            print("note", json.dumps(note, ensure_ascii=False), flush=True)
+        self.send_response(200)
+        self.end_headers()
+
+
 def a_shell():
     """The shell Trek's terminal runs its command in: no profile, a home of its own, and the
     stand-in in place of Cloudflare, signed in to already, so no browser opens."""
@@ -266,7 +289,7 @@ def wrangler(folder):
     return subprocess.Popen(
         ["npx", "--no-install", "wrangler", "dev", "--config", os.path.join(folder, "wrangler.jsonc"),
          "--ip", "127.0.0.1", "--port", str(PORT), "--persist-to", os.path.join(WORK, "state")],
-        cwd=WORK, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        cwd=WORK, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
     )
 
 
@@ -286,6 +309,9 @@ def main():
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
     pages = serve()
+    notes = ThreadingHTTPServer(("127.0.0.1", Notes.port), Notes)
+    threading.Thread(target=notes.serve_forever, daemon=True).start()
+    control("push-to", str(Notes.port))
     project = os.path.join(WORK, "acorn")
     os.makedirs(project)
     subprocess.run(["git", "init", "-q", project], check=True)
@@ -312,6 +338,8 @@ def main():
         check("Trek connects by itself", wait_for(lambda: call("list_projects")[1] is False, 90))
         settings()
         shot("03-connected")
+        if HOLD:
+            return hold()
         run(pid, pages, data)
     finally:
         os.killpg(worker.pid, signal.SIGTERM)
@@ -321,6 +349,20 @@ def main():
     with open(os.path.join(WORK, "wrangler.log"), encoding="utf-8") as f:
         log = f.read()
     check("the Worker logged no key and no words", KEY[0] not in log and "login test" not in log)
+
+
+def hold():
+    """Muse, let into the project and to start work, asking for what stdin says."""
+    press("muse-project#0")
+    control("click", "muse-mode-pick#1")
+    project = wait_for(lambda: call("list_projects")[0]["projects"], 5)[0]["id"]
+    print("Muse is connected. start <words>, or end", flush=True)
+    for n, line in enumerate(sys.stdin):
+        what, _, words = line.strip().partition(" ")
+        if what == "end":
+            return
+        said = call("start_thread", {"project_id": project, "prompt": words, "request_id": f"hold-request-{os.getpid()}-{n}"})
+        print(said, flush=True)
 
 
 def run(pid, pages, data):
@@ -358,6 +400,9 @@ def run(pid, pages, data):
     first = Later("start_thread", start)
     check("a start shows in Trek", wait_for(lambda: call("needs_you")[0]["threads"], 10))
     waiting = call("needs_you")[0]["threads"][0]
+    note = wait_for(lambda: Notes.heard[-1] if Notes.heard else None, 10)
+    check("the phone is told, by its thread's name and no more", note and note["message"] == "Needs your approval: Muse: mock:say Looked at the login test.", note)
+    check("and the note opens it", note and f"thread={waiting['id']}&" in note["click"], note)
     again = Later("start_thread", start)
     dev("open", "thread:" + waiting["id"])
     check("on its card", count("allow", "1"))

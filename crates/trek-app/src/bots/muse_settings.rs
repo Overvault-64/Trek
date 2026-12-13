@@ -53,7 +53,7 @@ pub(crate) fn from_muse(ws: &Workspace, ix: usize, cx: &App) -> AnyElement {
 }
 
 /// How the line stands, in words, and whether that's good, wrong, or on its way.
-fn words(state: &State) -> (String, Option<bool>) {
+pub(crate) fn words(state: &State) -> (String, Option<bool>) {
     match state {
         State::Connecting => ("Connecting…".into(), None),
         State::Connected => ("Connected".into(), Some(true)),
