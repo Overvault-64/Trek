@@ -131,18 +131,21 @@ def companion():
 
 def workspace():
     views = [
-        ('study', 'Study', 'Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.', 'Study session types and learning goals'),
-        ('basecamp', 'Basecamp', 'See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.', 'Basecamp totals and activity by agent'),
-        ('machines', 'Connected machines', 'Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.', 'A paired computer and its threads in the sidebar'),
-        ('connections', 'Connections', 'Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.', 'Apps and integrations in Connections settings'),
+        ('study', 404, 188, 'Study', 'Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.', 'Study session types and learning goals'),
+        ('basecamp', 472, 120, 'Basecamp', 'See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.', 'Basecamp totals and activity by agent'),
+        ('machines', 272, 184, 'Connected machines', 'Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.', 'A paired computer and its threads in the sidebar'),
+        ('connections', 472, 310, 'Connections', 'Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.', 'Apps and integrations in Connections settings'),
     ]
     return '<section class="workspace" aria-label="More desktop features">' + ''.join(
         f'''<details name="workspace" {"open" if i == 0 else ""}>
           <summary>{title}</summary><p>{copy}</p>
-          <a href="/assets/img/ask/w-{key}-paper.webp" aria-label="Enlarge {title} screenshot">
-            <picture><source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-{key}-night@1x.webp 1x, /assets/img/ask/w-{key}-night.webp 2x">
+          <a href="/assets/img/ask/w-{key}-paper.webp" data-full-night="/assets/img/ask/w-{key}-night.webp" aria-label="Enlarge {title} screenshot">
+            <picture>
+              <source width="{width}" height="{height}" media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-{key}-night.webp">
+              <source width="{width}" height="{height}" media="(max-width: 640px)" srcset="/assets/img/ask/detail-{key}-paper.webp">
+              <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-{key}-night@1x.webp 1x, /assets/img/ask/w-{key}-night.webp 2x">
             <img src="/assets/img/ask/w-{key}-paper@1x.webp" srcset="/assets/img/ask/w-{key}-paper.webp 2x" loading="lazy" width="1360" height="850" alt="{alt}"></picture><span>Enlarge {title} screenshot ↗</span>
-          </a></details>''' for i, (key, title, copy, alt) in enumerate(views)) + '</section>'
+          </a></details>''' for i, (key, width, height, title, copy, alt) in enumerate(views)) + '</section>'
 
 
 def home(capture, rows, installer, sponsors_enabled):

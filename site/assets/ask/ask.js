@@ -297,10 +297,13 @@
       if (summary.parentElement.open) e.preventDefault();
     };
   }
-  for (const link of all(".workspace a")) {
-    link.onclick = () => {
-      link.href = link.querySelector("img").currentSrc.replace("@1x", "");
-    };
+  // The preview may be a phone crop. Always open the full, stamped window.
+  const windowTheme = matchMedia("(prefers-color-scheme: dark)");
+  for (const link of all(".workspace [data-full-night]")) {
+    const paper = link.href;
+    const syncLink = () => { link.href = windowTheme.matches ? link.dataset.fullNight : paper; };
+    syncLink();
+    windowTheme.addEventListener("change", syncLink);
   }
   for (const app of all(".explorer")) {
     const screen = app.querySelector(".screen");
