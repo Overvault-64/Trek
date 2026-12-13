@@ -283,6 +283,12 @@ Compare agents, platforms and pricing side by side. [See the comparison →](htt
 
 [Get support →](https://trekdesktop.com/support/)
 
+## Support Trek
+
+Sponsoring Trek helps pay for the time and costs of building it. Trek stays free and open source either way.
+
+[Sponsor Trek on GitHub →](https://github.com/sponsors/dokyit)
+
 ---
 
 URL: https://trekdesktop.com/worktrees/
