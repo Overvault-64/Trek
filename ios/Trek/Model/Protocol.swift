@@ -1032,13 +1032,14 @@ nonisolated enum ProtocolError: Error {
 // MARK: Phone → server
 
 nonisolated enum AnswerResponse {
-    case approval(Decision)
+    /// `read`: the whole request was there to read (the Mac takes no Allow for Muse's without it).
+    case approval(Decision, read: Bool = false)
     case questions([QuestionAnswer])
     case plan(approve: Bool, feedback: String?)
 
     var json: [String: Any] {
         switch self {
-        case .approval(let d): ["kind": "approval", "decision": d.rawValue]
+        case .approval(let d, let read): ["kind": "approval", "decision": d.rawValue, "read": read]
         case .questions(let qa):
             ["kind": "questions", "answers": qa.map { ["question": $0.question, "answer": $0.answer] }]
         case .plan(let approve, let feedback):

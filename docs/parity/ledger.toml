@@ -2556,6 +2556,12 @@ windows = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_
 linux = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
 
 [[feature.promise]]
+what = "A phone or another computer that doesn't say it showed all of Muse's request can't allow it"
+macos = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+windows = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+linux = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+
+[[feature.promise]]
 what = "Muse's threads have none of Trek's tools and stay at asking first, with Muse removed too"
 macos = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_and_have_none_of_treks_tools"
 windows = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_and_have_none_of_treks_tools"
@@ -2566,6 +2572,12 @@ what = "Turned off, what Muse has running stops"
 macos = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
 windows = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
 linux = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+
+[[feature.promise]]
+what = "Turned off, nothing of Muse's goes on when a usage limit resets"
+macos = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+windows = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+linux = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
 
 [[feature.promise]]
 what = "No tool of Muse's answers an approval, a question or a plan"
@@ -2587,7 +2599,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["route bots", "wait 300", "bots demo", "wait 600", "bots accounts", "wait 300", "click bot-header", "wait 400", "count bot-settings 1", "reveal-in bot-settings bot-level", "count bot-level 1", "reveal-in bot-settings bot-connections", "count bot-connections 1", "reveal-in bot-settings bot-kind-row#0", "count bot-kind-row* 1", "reveal-in bot-settings bot-rule-input", "count bot-rule-input 1", "click bot-settings-close", "wait 300"]
-note = "On every platform: Claude Code starts a bot's thread with --strict-mcp-config and ENABLE_CLAUDEAI_MCP_SERVERS=false, and Codex with its own MCP servers, apps and plugins turned off, so only what Trek hands the thread is there; the owner's connections reach it through Trek (trek-mcp remote for a remote one, trek-mcp filter --guard for a command), which reads each call first. The bot's own rules are tried first on Claude Code and Codex; on Trek's own loop its threads use the owner's rules. A bot doesn't run on an ACP agent (OpenCode, Droid, Gemini CLI): it loads every server in its own config, which Trek can't cut or read. A file a bot attaches comes only from its own folder, links followed; that test makes a symlink, so it runs on the Mac and Linux. Link (paying) is never among what a bot can be given."
+note = "On every platform: Claude Code starts a bot's thread with --strict-mcp-config and ENABLE_CLAUDEAI_MCP_SERVERS=false, and Codex with its own MCP servers, apps and plugins turned off, so only what Trek hands the thread is there; the owner's connections reach it through Trek (trek-mcp remote for a remote one, trek-mcp filter --guard for a command), which reads each call first. The bot's own rules are tried first on Claude Code, Codex and Trek's own loop. A bot doesn't run on an ACP agent (OpenCode, Droid, Gemini CLI): it loads every server in its own config, which Trek can't cut or read. A file a bot attaches comes only from its own folder, links followed; that test makes a symlink, so it runs on the Mac and Linux. Link (paying) is never among what a bot can be given."
 code = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/bots/access.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/workspace/bot_access.rs", "crates/trek-mcp/src/filter.rs"]
 tests = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/bots/access.rs", "crates/trek-app/src/workspace/bot_access.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-app/tests/bot_access.rs", "crates/trek-app/tests/bot_gateway.rs"]
 

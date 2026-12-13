@@ -2107,6 +2107,8 @@ impl Workspace {
                     trek_agents::Decision::AllowForSession => tr::Decision::AllowForSession,
                     trek_agents::Decision::Deny => tr::Decision::Deny,
                 },
+                // The card here waits for it too.
+                read: true,
             },
         };
         self.machine_answer(id, request_id, response, cx);

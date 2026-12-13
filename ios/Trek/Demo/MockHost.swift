@@ -614,7 +614,7 @@ final class MockHost: Backend {
         ack(id)
         var allowed = true
         switch (item.body, response) {
-        case (.approval(var a), .approval(let d)):
+        case (.approval(var a), .approval(let d, _)):
             a.state = switch d { case .allow: .allowed; case .allowForSession: .allowedForSession; case .deny: .denied }
             allowed = d != .deny
             put(tid, TItem(id: item.id, seq: 0, body: .approval(a)), keepID: true)

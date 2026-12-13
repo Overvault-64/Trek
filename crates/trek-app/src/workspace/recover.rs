@@ -353,7 +353,7 @@ impl Workspace {
         }
         let text = queued
             .iter()
-            .map(|q| q.text.as_str())
+            .map(|q| trek_core::bots::muse_control::to_compose(&q.text))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");

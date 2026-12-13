@@ -31,7 +31,7 @@ use trek_core::store::{Item, ToolStatus};
 
 mod permission_cards;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
-pub use permission_cards::{CardKey, CardReach, KEY_GUARD};
+pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
 
 /// How long a message a search result led to stays tinted (it holds, then fades).
 const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -543,8 +543,8 @@ pub struct ThreadView {
     /// The approval card last drawn here and when it first was: keys answer it only once it's
     /// been on screen a moment (`KEY_GUARD`).
     card_seen: Option<(String, std::time::Instant)>,
-    /// How much of its text has been in view (`card_shown`).
-    card_read: Option<permission_cards::CardRead>,
+    /// How much of its text has been in view.
+    card_read: Option<CardRead>,
     /// On the approval card's buttons: Tab from the composer lands there (`card_reach`), and it
     /// says whether the card is in the frame on screen.
     card_focus: FocusHandle,
@@ -2542,7 +2542,10 @@ impl ThreadView {
                         thread.clone(),
                         scope.clone(),
                         item.clone(),
-                        muse.clone().unwrap_or_else(|| full.clone()),
+                        match muse.is_some() {
+                            true => trek_core::bots::muse_control::to_compose(&full).into(),
+                            false => full.clone(),
+                        },
                     );
                     let images: Vec<std::path::PathBuf> =
                         images.iter().map(std::path::PathBuf::from).collect();
@@ -4950,8 +4953,10 @@ impl ThreadView {
             );
         }
         let first = (self.workspace.read(cx).live.get(&id))
-            .and_then(|l| Some(l.permissions.first()?.request_id.clone()));
-        let shown = first.map(|request| self.card_shown(&request, window, cx));
+            .and_then(|l| l.permissions.first())
+            .map(|p| (p.request_id.clone(), !p.detail.is_empty()));
+        let shown = first
+            .map(|(request, text)| CardRead::look(&mut self.card_read, &request, text, window, cx));
         let ws = self.workspace.read(cx);
         let live = ws.live.get(&id)?;
         let thread = ws.thread(&id)?;

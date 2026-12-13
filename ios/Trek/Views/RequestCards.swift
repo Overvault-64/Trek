@@ -167,7 +167,7 @@ struct ApprovalCard: View {
                 // A destructive-looking command gets no visual push towards Allow.
                 if warning == nil {
                     Button {
-                        answer(.approval(.allow))
+                        answer(.approval(.allow, read: !isLong || expanded))
                     } label: {
                         PrimaryLabel(title: "Allow")
                     }
@@ -177,7 +177,7 @@ struct ApprovalCard: View {
                     .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 } else {
                     Button {
-                        answer(.approval(.allow))
+                        answer(.approval(.allow, read: !isLong || expanded))
                     } label: {
                         Text("Allow").frame(maxWidth: .infinity)
                     }

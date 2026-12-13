@@ -76,6 +76,9 @@ struct ApprovalHeadingTests {
         #expect(!ApprovalCard.mustOpen(muse, isLong: true, expanded: true))
         #expect(!ApprovalCard.mustOpen(muse, isLong: false, expanded: false))
         #expect(!ApprovalCard.mustOpen(try approval(), isLong: true, expanded: false))
+        // The Mac takes no Allow for Muse's that doesn't say so.
+        #expect(AnswerResponse.approval(.allow, read: true).json["read"] as? Bool == true)
+        #expect(AnswerResponse.approval(.deny).json["read"] as? Bool == false)
     }
 }
 

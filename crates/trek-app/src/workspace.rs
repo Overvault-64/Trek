@@ -5250,6 +5250,13 @@ impl Workspace {
         p: Prefs,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        // Beside a bot's thread or one of Muse's, on an agent that keeps to what it's given.
+        let mut p = p;
+        if self.held_from(&parent, &p.agent).is_some()
+            && let Some(t) = self.thread(&parent)
+        {
+            (p.agent, p.model, p.account) = (t.agent.clone(), t.model.clone(), t.account.clone());
+        }
         let account = self.account_on(&p.agent, p.account.clone());
         let mut t = self
             .store
@@ -7752,7 +7759,7 @@ impl Workspace {
         }
         let text = queued
             .iter()
-            .map(|(t, _)| t.as_str())
+            .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -7779,7 +7786,7 @@ impl Workspace {
         {
             let text = left
                 .iter()
-                .map(|(t, _)| t.as_str())
+                .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
@@ -9516,8 +9523,7 @@ impl Workspace {
                     pos,
                     Some(resume.clone()),
                     Some((
-                        trek_core::bots::muse_control::to_send_again(text)
-                            .unwrap_or_else(|| text.clone()),
+                        trek_core::bots::muse_control::to_compose(text),
                         images.iter().map(PathBuf::from).collect::<Vec<_>>(),
                     )),
                 )

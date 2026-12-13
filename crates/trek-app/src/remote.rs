@@ -1773,7 +1773,20 @@ impl Workspace {
                 .insert((id.clone(), req.request_id.clone()), phone_response);
         }
         match (response, prompt) {
-            (tr::AnswerResponse::Approval { decision }, None) => {
+            (tr::AnswerResponse::Approval { decision, read }, None) => {
+                if !read
+                    && decision != tr::Decision::Deny
+                    && crate::workspace::muse_control::is_card(&req.request_id)
+                {
+                    if let Some(remote) = self.remote.as_mut() {
+                        remote
+                            .answered
+                            .remove(&(id.clone(), req.request_id.clone()));
+                    }
+                    return Err(tr::HostError::bad_request(
+                        "Update Trek on this device to allow this, or allow it on your computer.",
+                    ));
+                }
                 let decision = match decision {
                     tr::Decision::Allow => trek_agents::Decision::Allow,
                     // A rule of the user's asks about this every time: a session's yes would
@@ -3271,10 +3284,7 @@ fn item_body(
             aside,
             ..
         } => tr::ItemBody::User {
-            text: match trek_core::bots::muse_control::said_by_muse(text) {
-                Some(said) => clip_text(&format!("From Muse:\n\n{said}")),
-                None => clip_text(text),
-            },
+            text: clip_text(&trek_core::bots::muse_control::to_compose(text)),
             images: images.len() as u32,
             aside: *aside,
             // What the Mac plays under the message (`video::AttachedVideos`).
@@ -3675,7 +3685,10 @@ fn instant_ms(at: std::time::Instant) -> i64 {
 /// when it was answered on the Mac (or the turn ended).
 fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::ItemBody {
     match (&mut body, answer) {
-        (tr::ItemBody::Approval { state, .. }, Some(tr::AnswerResponse::Approval { decision })) => {
+        (
+            tr::ItemBody::Approval { state, .. },
+            Some(tr::AnswerResponse::Approval { decision, .. }),
+        ) => {
             *state = match decision {
                 tr::Decision::Allow => tr::ApprovalState::Allowed,
                 tr::Decision::AllowForSession => tr::ApprovalState::AllowedForSession,

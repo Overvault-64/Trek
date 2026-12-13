@@ -972,7 +972,7 @@ impl RemoteHost for DemoHost {
                     asked_by,
                     always_allow,
                 },
-                AnswerResponse::Approval { decision },
+                AnswerResponse::Approval { decision, .. },
             ) => {
                 if state != ApprovalState::Pending {
                     return Err(HostError::conflict("Already answered"));

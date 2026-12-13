@@ -1046,6 +1046,10 @@ pub struct AnswerRequest {
 pub enum AnswerResponse {
     Approval {
         decision: Decision,
+        /// The whole request was there to read when it was answered. Allowing one of Muse's
+        /// needs it: an app that doesn't say so may have shown only its start.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read: bool,
     },
     Questions {
         answers: Vec<QA>,

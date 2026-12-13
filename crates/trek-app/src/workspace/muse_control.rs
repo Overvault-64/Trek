@@ -31,6 +31,7 @@ use trek_core::bots::muse_control::{
 };
 use trek_core::bots::{Bot, muse_link as link, reply};
 use trek_core::google::{self, Driver};
+use trek_core::rewind::turn_start;
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{AgentId, HandHolding, ThreadSource};
@@ -79,15 +80,20 @@ enum Act {
     Start {
         project: PathBuf,
         prompt: String,
+        on: RunsOn,
     },
     Send {
         message: String,
-        /// What the card said it would run on and at: it's asked about again when that changed.
-        agent: AgentId,
-        level: HandHolding,
+        on: RunsOn,
     },
-    Stop,
+    /// The turn that was running when Muse asked, and no later one.
+    Stop {
+        turn: Option<Instant>,
+    },
 }
+
+/// The agent and access a card said: when either has changed by the yes, nothing is done.
+type RunsOn = (AgentId, HandHolding);
 
 impl Workspace {
     // ---------- the permission ----------
@@ -137,32 +143,77 @@ impl Workspace {
         for id in threads {
             if let Some(live) = self.live.get_mut(&id) {
                 live.queued.retain(|(text, _)| said_by_muse(text).is_none());
+                live.left_over
+                    .retain(|(text, _)| said_by_muse(text).is_none());
             }
+            self.muse_unpause(&id, false, cx);
         }
         cx.notify();
     }
 
-    /// Whether what `thread` is working on is Muse's: the message it's answering.
-    fn muse_turn(&self, thread: &str) -> bool {
-        let last = (self.live.get(thread))
-            .filter(|l| l.turn_started.is_some())
-            .and_then(|l| {
-                l.items.iter().rev().find_map(|i| match i {
-                    Item::User { text, .. } => Some(text),
-                    _ => None,
-                })
-            });
-        last.is_some_and(|text| said_by_muse(text).is_some())
+    /// What of Muse's waits for the end of `thread`'s pause doesn't go then. With `turn`, nor
+    /// does the turn of its that was paused.
+    fn muse_unpause(&mut self, thread: &str, turn: bool, cx: &mut Context<Self>) {
+        let Some(p) = self.pause(thread) else { return };
+        let queued = p.queued.iter().any(|q| said_by_muse(&q.text).is_some());
+        let offline = p.offline;
+        if turn {
+            self.ensure_loaded(thread, cx);
+        }
+        if !queued && !(turn && (self.is_muse_thread(thread) || self.muse_began(thread))) {
+            return;
+        }
+        self.update_pause(thread, cx, |p| {
+            p.queued.retain(|q| said_by_muse(&q.text).is_none());
+            // With nothing of the person's to send, it doesn't go on by itself.
+            p.resume &= !p.queued.is_empty();
+        });
+        if offline && self.pause(thread).is_some_and(|p| !p.resume) {
+            self.end_pause(thread, false, cx);
+        }
     }
 
-    /// Everything Muse has at work stops.
+    /// Whether the turn `thread` is in, or was in last, began with Muse's words. What the person
+    /// put into it since (an answer, a command, a word to steer it) doesn't make it theirs.
+    fn muse_began(&self, thread: &str) -> bool {
+        let Some(live) = self.live.get(thread) else {
+            return false;
+        };
+        let items = &live.items[..];
+        // One the agent took by itself goes on from the last message there was.
+        let first = turn_start(items, items.len())
+            .or_else(|| (items.iter()).rposition(|i| matches!(i, Item::User { aside: false, .. })));
+        first.is_some_and(
+            |i| matches!(&items[i], Item::User { text, .. } if said_by_muse(text).is_some()),
+        )
+    }
+
+    /// Everything Muse has at work stops, and nothing of it goes on later: whatever runs in a
+    /// thread it started, and in the person's a turn its words began.
     fn muse_halt(&mut self, cx: &mut Context<Self>) {
         self.muse_recall(None, cx);
-        let at_work: Vec<String> = (self.live.keys())
-            .filter(|id| self.muse_turn(id))
-            .cloned()
+        let paused: Vec<String> = (self.threads.iter())
+            .filter(|t| t.paused.as_ref().is_some_and(|p| p.resume))
+            .map(|t| t.id.clone())
             .collect();
-        for id in at_work {
+        for id in paused {
+            self.muse_unpause(&id, true, cx);
+        }
+        let at_work: Vec<(String, bool)> = (self.live.iter())
+            .filter(|(_, l)| l.turn_started.is_some() || l.preparing || !l.background.is_empty())
+            .map(|(id, _)| (id.clone(), self.is_muse_thread(id)))
+            .filter(|(id, muse)| *muse || self.muse_began(id))
+            .collect();
+        for (id, muse) in at_work {
+            // A server or a watcher the person's thread has running may be from before Muse.
+            let left: Vec<String> = (self.live.get(&id).iter())
+                .flat_map(|l| l.background.iter())
+                .filter(|b| muse || b.is_agent())
+                .map(|b| b.task.id.clone())
+                .collect();
+            for task in &left {
+                self.stop_background(&id, task, cx);
+            }
             self.interrupt(&id, cx);
         }
     }
@@ -245,7 +296,8 @@ impl Workspace {
     }
 
     /// Both keys replaced: Muse's old one is refused from now, and Trek's goes as soon as the
-    /// Worker has the new one.
+    /// Worker has the new one. Whoever had the old one may have asked for what's waiting and
+    /// what's running, so that stops as on Turn off.
     pub fn muse_replace_keys(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let id = self.muse_bot().ok_or("Add Muse first.")?.id.clone();
         if control::keys_locked(&id) {
@@ -257,6 +309,8 @@ impl Workspace {
         // Deployed again from the folder, the Worker takes the new one too.
         let _ = control::write_worker(&control::worker_dir(), &keys);
         self.bot_note(&id, "Replaced Muse's key", false);
+        self.muse_drop_waiting(cx);
+        self.muse_halt(cx);
         self.muse_connect(cx);
         cx.notify();
         Ok(())
@@ -487,8 +541,8 @@ impl Workspace {
         let call = match Call::parse(tool, args) {
             Ok(c) => c,
             Err(why) => {
-                self.bot_note_minor(&id, format!("Refused a call: {why}"), true);
-                cx.notify();
+                // Why names what the call had in it, which is anyone's words.
+                self.muse_note_once(&id, "Refused a call Trek couldn't read", cx);
                 return Said::Now(Err(why));
             }
         };
@@ -825,12 +879,14 @@ impl Workspace {
         let (name, path) = self.muse_project(project)?;
         self.muse_room()?;
         self.bots.muse.pace.may_ask(now_ms())?;
-        // Those waiting for a yes count: all of them could begin at once.
+        // Those waiting for a yes count, as all of them could begin at once, and those that go on
+        // by themselves when a limit resets.
         let cards = self.muse_cards();
         let at_work = (self.threads.iter())
             .filter(|t| t.from_muse && t.side_of.is_none())
             .filter(|t| {
                 self.thread_state(&t.id) == ThreadState::Working
+                    || t.paused.as_ref().is_some_and(|p| p.resume)
                     || cards.iter().any(|(thread, _)| *thread == t.id)
             })
             .count();
@@ -842,8 +898,7 @@ impl Workspace {
         let prefs = self.muse_prefs(&path)?;
         let free = Self::muse_reads_held(&prefs.agent)
             && self.muse_control().is_some_and(|c| c.starts_freely(&path));
-        let runs_on = prefs.agent.display_name();
-        let level = prefs.hand_holding.label();
+        let on = (prefs.agent.clone(), prefs.hand_holding);
         self.bots.muse.pace.start(now_ms())?;
         let title = format!("Muse: {}", trek_core::import_title(prompt));
         let thread = self
@@ -868,11 +923,16 @@ impl Workspace {
             self.muse_ask(
                 &thread,
                 "Muse wants to start this thread",
-                format!("Project: {name}\nAgent: {runs_on}\nAccess: {level}\n\n{prompt}"),
+                format!(
+                    "Project: {name}\nAgent: {}\nAccess: {}\n\n{prompt}",
+                    on.0.display_name(),
+                    on.1.label(),
+                ),
                 request,
                 Act::Start {
                     project: path,
                     prompt: prompt.into(),
+                    on,
                 },
                 cx,
             );
@@ -896,19 +956,18 @@ impl Workspace {
         self.bots.muse.pace.message(now_ms())?;
         let project = self.muse_sees(&t, &self.muse_projects()).map(|p| p.0);
         // What the agent may do with it unasked is part of what's being allowed.
-        let level = self.level_for(Some(id), t.hand_holding);
+        let on = self.muse_runs_on(&t);
         let detail = format!(
             "Thread: {}\nProject: {}\nAgent: {}\nAccess: {}\n\n{message}",
             t.title,
             project.unwrap_or_default(),
-            t.agent.display_name(),
-            level.label(),
+            on.0.display_name(),
+            on.1.label(),
         );
         self.muse_keep(request, what, id, Asked::Waiting, cx);
         let act = Act::Send {
             message: message.into(),
-            agent: t.agent.clone(),
-            level,
+            on,
         };
         self.muse_ask(
             id,
@@ -919,6 +978,14 @@ impl Workspace {
             cx,
         );
         Ok(Asked::Waiting)
+    }
+
+    /// The agent and access a message to `t` would run on and at now: a switch the person has
+    /// picked in the composer is made as the next message goes.
+    fn muse_runs_on(&self, t: &Thread) -> RunsOn {
+        let agent = self.pending_switch(&t.id).map_or(&t.agent, |p| &p.agent);
+        let level = self.level_for(Some(&t.id), t.hand_holding);
+        (agent.clone(), level)
     }
 
     /// Why `t` can't be sent a message now.
@@ -942,6 +1009,10 @@ impl Workspace {
         if self.muse_busy(&t.id) {
             return Err("That thread is still working. Send it once it has finished.".into());
         }
+        // So it would on one that's paused: hours later, when the limit resets.
+        if t.paused.is_some() {
+            return Err("That thread is paused. The user can go on with it in Trek.".into());
+        }
         Ok(())
     }
 
@@ -959,7 +1030,7 @@ impl Workspace {
             return Err("That thread isn't working, so there's nothing to stop.".into());
         }
         self.bots.muse.pace.stop(now_ms())?;
-        if self.is_muse_thread(id) && self.muse_turn(id) {
+        if self.is_muse_thread(id) && self.muse_began(id) {
             self.interrupt(id, cx);
             self.muse_keep(request, what, id, Asked::Done, cx);
             return Ok(Asked::Done);
@@ -967,12 +1038,13 @@ impl Workspace {
         self.muse_room()?;
         self.bots.muse.pace.may_ask(now_ms())?;
         self.muse_keep(request, what, id, Asked::Waiting, cx);
+        let turn = self.live.get(id).and_then(|l| l.turn_started);
         self.muse_ask(
             id,
             "Muse wants to stop this thread",
             format!("Thread: {title}"),
             request,
-            Act::Stop,
+            Act::Stop { turn },
             cx,
         );
         Ok(Asked::Waiting)
@@ -1082,7 +1154,7 @@ impl Workspace {
             match &act {
                 Act::Start { .. } => "Start a thread",
                 Act::Send { .. } => "Send a message",
-                Act::Stop => "Stop a thread",
+                Act::Stop { .. } => "Stop a thread",
             },
             (self.thread(thread).map(|t| t.title.clone())).unwrap_or_default(),
         );
@@ -1135,30 +1207,31 @@ impl Workspace {
             return Err("Muse may not start work any more.".into());
         }
         let t = self.muse_thread(thread)?.clone();
+        if let Act::Start { on, .. } | Act::Send { on, .. } = &act
+            && self.muse_runs_on(&t) != *on
+        {
+            return Err("Its agent or access changed while Muse waited.".into());
+        }
         match act {
-            Act::Start { project, prompt } => {
+            Act::Start {
+                project, prompt, ..
+            } => {
                 if !self.muse_control().is_some_and(|c| c.allows(&project)) {
                     return Err("Its project isn't shared with Muse any more.".into());
                 }
                 self.send_to(thread, control::from_muse(&prompt), vec![], cx);
             }
-            Act::Send {
-                message,
-                agent,
-                level,
-            } => {
+            Act::Send { message, .. } => {
                 self.muse_can_message(&t)?;
-                if (
-                    t.agent.clone(),
-                    self.level_for(Some(thread), t.hand_holding),
-                ) != (agent, level)
-                {
-                    return Err("Its agent or access changed while Muse waited.".into());
-                }
                 let message = control::from_muse(&message);
                 self.send_as(thread, message, vec![], Some(FollowUp::Queue), cx);
             }
-            Act::Stop => self.interrupt(thread, cx),
+            Act::Stop { turn } => {
+                if self.live.get(thread).and_then(|l| l.turn_started) != turn {
+                    return Err("What it was doing is over.".into());
+                }
+                self.interrupt(thread, cx)
+            }
         }
         Ok(())
     }

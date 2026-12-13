@@ -755,6 +755,7 @@ fn allow_for_session_is_once_where_a_rule_asks_every_time() {
                 request_id: "r2".into(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::AllowForSession,
+                    read: false,
                 },
             },
             reply,

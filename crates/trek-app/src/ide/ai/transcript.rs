@@ -396,6 +396,8 @@ pub struct AiTranscript {
     /// Masked fields for the question card's secret questions (with their Return watch), and
     /// the request they're for.
     secrets: (Option<String>, Vec<(Entity<InputState>, Subscription)>),
+    /// How much of the approval card's text has been in view.
+    card_read: Option<crate::thread_view::CardRead>,
     /// The plan card's document: (request, markdown).
     plan_md: Option<(String, Entity<TextViewState>, Subscription)>,
     /// Redraws once a second while a turn runs (its time ticks).
@@ -439,6 +441,7 @@ impl AiTranscript {
             expanded: HashSet::new(),
             shown: SHOWN,
             secrets: (None, vec![]),
+            card_read: None,
             plan_md: None,
             _ticker: None,
             _subscriptions: subscriptions,
@@ -1472,16 +1475,27 @@ impl AiTranscript {
             )
         };
         let card = match &p.prompt {
-            None => cards::approval(
-                &self.workspace,
-                &id,
-                &p.request_id,
-                &agent,
-                &p.title,
-                &p.detail,
-                asked_by,
-                cx,
-            ),
+            None => {
+                let text = !p.detail.is_empty();
+                let seen = crate::thread_view::CardRead::look(
+                    &mut self.card_read,
+                    &p.request_id,
+                    text,
+                    window,
+                    cx,
+                );
+                cards::approval(
+                    &self.workspace,
+                    &id,
+                    &p.request_id,
+                    &agent,
+                    &p.title,
+                    &p.detail,
+                    asked_by,
+                    seen,
+                    cx,
+                )
+            }
             Some(trek_agents::Prompt::Questions(questions)) => {
                 self.secret_fields(&p.request_id, questions, window, cx);
                 let complete = self.card_answers(&p.request_id, questions, cx).is_some();
@@ -1899,7 +1913,7 @@ impl Render for AiTranscript {
                                                     let Some(thread) = this.current.clone() else { return };
                                                     let item = k_edit.clone();
                                                     let msg = this.workspace.read(cx).live.get(&thread).and_then(|l| l.items.position(&item).and_then(|p| match &l.items[p] {
-                                                        Item::User { text, images, .. } => Some((text.clone(), images.iter().map(PathBuf::from).collect::<Vec<_>>())),
+                                                        Item::User { text, images, .. } => Some((trek_core::bots::muse_control::to_compose(text), images.iter().map(PathBuf::from).collect::<Vec<_>>())),
                                                         _ => None,
                                                     }));
                                                     if let Some((text, images)) = msg {

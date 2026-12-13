@@ -38,12 +38,14 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
    credentials prompt: **Copy** the key and paste it there, never in the chat.
 5. **Test** calls Trek as Muse would, with Muse's key, through the Worker and back.
 
-**Replace** makes both keys new: Muse's old one stops at once, and the new one goes in Muse's
-secure prompt again. **Turn off** stops every call at once, takes Muse's cards down, and stops
-whatever is working on something Muse sent. Back to **Read only**, or with a project switched off,
-its cards there come down too. Removing Muse from Bots turns it off and deletes the keys and the
-folder. Trek doesn't delete the Worker: `npx wrangler delete --name
-trek-muse` does.
+**Turn off** stops every call at once and takes Muse's cards down. Whatever is running in a thread
+Muse started stops too, in the background as well, and so does a turn one of its messages began in
+a thread of the person's. One that was paused at a usage limit doesn't go on when it resets.
+**Replace** does the same, since whoever had the old key may have asked for it, makes both keys new
+and connects again: the new one goes in Muse's secure prompt. Back to **Read only**, or with a
+project switched off, its cards and unsent messages there go, and what's running goes on. Removing
+Muse from Bots turns it off and deletes the keys and the folder. Trek doesn't delete the Worker:
+`npx wrangler delete --name trek-muse` does.
 
 ## What Muse can do
 
@@ -64,13 +66,14 @@ the tool does; none tells Muse when to use it. The MCP annotations say the same.
 No tool gives a file, a path, a setting, an account, a secret, what an approval asks for, or how
 much access a thread has, and one that failed says only that it did. None answers an approval, a question or a plan, and a message to a thread
 that's waiting for one is refused, since it could be taken for the answer. So is one to a thread
-that's still working, since it would run later. Threads of bots, sub-agents, side chats, Editor
+that's still working or paused at a usage limit, since it would run later. Threads of bots, sub-agents, side chats, Editor
 mode, other computers, other apps (gone on with in Trek or not) and no project aren't there for
 Muse.
 
 Every call is in the bot's Activity: when, which tool, what it was about, and what came of it.
 Reads, retries and refusals make room first, so a flood of them never pushes out what was done. A
-request the Worker turns away (a wrong key, too many) never reaches Trek, and isn't there.
+request the Worker turns away (a wrong key, too many) never reaches Trek, and isn't there. A call
+Trek can't read is noted without what was in it.
 
 ## Threat model
 
@@ -82,12 +85,12 @@ person wants it.
 | What could go wrong | What holds |
 |---|---|
 | Muse is talked into running something here | Off until turned on, and then read only with no project. Starting is another switch. Each start shows the whole prompt, the project, the agent and its access on a card in Trek, or on the phone, and does nothing without a yes. |
-| The person allows starts in a project ahead of time, and an injected one comes | **Start threads without asking me** is per project, off by default, and only for starts. The thread asks before every edit, command and web page, whatever the person's own rules in Trek or Claude Code's settings allow, and before it reads a file outside the project. It has no connections, none of Trek's tools (its Browser, secrets, other threads' transcripts) and no sub-agents. Codex can read any file on the computer without Trek hearing of it, so a start on Codex always asks. At most 3 work or wait for a yes at once, and 6 start in an hour. |
+| The person allows starts in a project ahead of time, and an injected one comes | **Start threads without asking me** is per project, off by default, and only for starts. The thread asks before every edit, command and web page, whatever the person's own rules in Trek or Claude Code's settings allow, and before it reads a file outside the project. It has no connections and none of Trek's tools (its Browser, secrets, other threads' transcripts). Claude Code has only its tools for working in a folder there, by name: none that messages the person's other sessions, publishes a page, starts a cloud agent or a schedule, or starts sub-agents. Codex can read any file on the computer without Trek hearing of it, so a start on Codex always asks. At most 3 work, wait for a yes or wait out a usage limit at once, and 6 start in an hour. |
 | An injected start reads the project and reports it | A thread reads its own project without asking, and Muse can read its answer. **Allowing starts without asking in a project lets Muse learn whatever is in that folder**, `.env` files included but for what's cut out of every answer (below). |
 | A thread of Muse's is given more access | It stays at asking first, however the level is picked (the composer, the palette, a shortcut, the phone), and on an agent that keeps to what it's given. So do its forks, side chats and the threads that carry on from it. That's kept on the thread, so it holds with Muse turned off or removed. |
-| A message steers a thread that has Full access | A message is asked about every time, with no "always" and no "for the session". The card says the thread's agent and access, and when either has changed by the yes, nothing is sent. |
-| The agent takes Muse's words for the person's | The message says it's from Muse and is outside text, between random marks made for it, and the thread shows it under **From Muse**. Put back in the composer to edit, it still begins "From Muse:". An `@file` in it attaches nothing. |
-| The card hides what it's asking | Over 6,000 characters or with control characters in it, a call is refused. Characters that draw nothing or turn text around are taken out, and long stretches of blanks and empty lines closed up, before it's shown: what's shown is what's sent. When it's more than fits, Allow waits until its end has been scrolled to (on the phone, until it's opened in full). |
+| A message steers a thread that has Full access | A message is asked about every time, with no "always" and no "for the session". The card says the thread's agent and access, and when either has changed by the yes, nothing is sent. The same goes for a start, and a yes to a stop is for the turn that was running when Muse asked. |
+| The agent takes Muse's words for the person's | The message says it's from Muse and is outside text, between random marks made for it, and the thread shows it under **From Muse**. Put back in the composer to edit, it still begins "From Muse:", and shortened for another agent to carry on from, it's still between its marks. An `@file` in it attaches nothing. |
+| The card hides what it's asking | Over 6,000 characters or with control characters in it, a call is refused. Characters that draw nothing or turn text around are taken out, and long stretches of blanks and empty lines closed up, before it's shown: what's shown is what's sent. When it's more than fits, Allow waits until its end has been scrolled to, in a side pane too (on the phone, until it's opened in full). An Allow from a device that doesn't say the whole of it was there to read is refused, so an iPhone app from before this can only say no. |
 | The person is asked until they give in | 3 cards at most at once. After 3 noes in an hour with no yes between, Muse asks for nothing more in that hour. |
 | Muse is used to read what's here | Only shared projects. An answer has Trek's known secrets, anything shaped like a secret, and the home folder's path cut out. But an agent's answer can quote the project: **sharing a project means Muse, and so Meta, may be told what its agents say about it.** |
 | A retry starts a second thread | Each action has a `request_id`, kept a week as a hash. The same one gets the first call's result; the same one with other arguments is refused. |
@@ -103,7 +106,9 @@ Not covered:
 - The person saying yes to something harmful they read on the card.
 - What an agent's own settings allow that Trek can't turn off: Claude Code reads a folder that
   `~/.claude/settings.json` or the project's `.claude/settings.json` lets it read (`Read(…)`,
-  `additionalDirectories`), and runs their hooks; Codex runs what its own rules allow.
+  `additionalDirectories`), and runs their hooks; Codex runs what its own rules allow, and has its own sub-agents.
+- What a thread of the person's can do once they've allowed a message into it: it has that thread's
+  access, connections and tools.
 - Someone who can already run programs as the person on this computer.
 - Use of the Worker's daily limit. Anyone can send it requests. One without a key of the right
   form is refused at the door; one with a made-up key is looked at by the Durable Object first.
@@ -155,8 +160,8 @@ it writes a log). Cloudflare itself sees what passes, as it ends the TLS.
 ## Testing
 
 Claude Code's part (an `ask` rule holds over an `allow` in the person's or the project's settings,
-and over its sandbox's leave to run commands unasked) was checked against Claude Code 2.1.346 on
-2026-12-13.
+and over its sandbox's leave to run commands unasked, and `--tools` leaves the session only the
+tools named) was checked against Claude Code 2.1.346 on 2026-12-13.
 
 - `node --test crates/trek-core/src/bots/muse_worker/worker.test.mjs`: the Worker.
 - `cargo test -p trek-core --lib bots::muse`: keys, calls, marks, the line.

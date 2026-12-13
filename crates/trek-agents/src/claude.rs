@@ -659,6 +659,7 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
         settings.insert("permissions".into(), json!({ "ask": ASKED_OUTSIDE }));
         let sandbox = settings.entry("sandbox").or_insert_with(|| json!({}));
         sandbox["autoAllowBashIfSandboxed"] = json!(false);
+        flag(&mut args, "--tools", &TOOLS_OUTSIDE.join(","));
     }
     // Handed Trek's computer use, the session lists no skill named `computer-use`: one another
     // agent app left in the user's folders sends the model to that app's CLI instead (and
@@ -699,9 +700,43 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
     args
 }
 
-/// The tools a session outside text started (`BotSession::outside`) asks about every time.
-const ASKED_OUTSIDE: [&str; 7] = [
+/// The built-in tools a session outside text started (`BotSession::outside`) has: what it takes to
+/// work in its folder and talk to the user. Named, so that none a later Claude Code adds comes in.
+/// Among the rest are tools that message the user's other sessions (`SendMessage`), publish pages
+/// (`Artifact`), start cloud agents and schedules (`RemoteTrigger`, `CronCreate`), and start
+/// sub-agents that work on after the turn. Checked against Claude Code 2.1.346, which takes no
+/// notice of a name it doesn't have.
+const TOOLS_OUTSIDE: [&str; 24] = [
+    "AskUserQuestion",
     "Bash",
+    "Edit",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "Glob",
+    "Grep",
+    "LSP",
+    "MultiEdit",
+    "NotebookEdit",
+    "PowerShell",
+    "Read",
+    "Skill",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskOutput",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+/// Those it asks about every time.
+const ASKED_OUTSIDE: [&str; 8] = [
+    "Bash",
+    "PowerShell",
     "Edit",
     "Write",
     "MultiEdit",
@@ -3582,6 +3617,7 @@ mod tests {
         let mut c = config();
         c.bot = Some(crate::BotSession::default());
         assert!(settings(&c)["permissions"].is_null());
+        assert!(!cli_args(&c).iter().any(|a| a == "--tools"));
         c.bot = Some(bot);
         c.read_only = true;
         let s = settings(&c);
@@ -3595,6 +3631,31 @@ mod tests {
             json!(true),
             "an advisor's stays shut in"
         );
+        // It has the tools for work in its folder: none that reaches another session, the web
+        // unasked or the cloud, nor sub-agents, and with the setting that keeps Claude's extras.
+        c.claude_extra_tools = true;
+        let args = cli_args(&c);
+        let at = args.iter().position(|a| a == "--tools").unwrap();
+        let has: Vec<&str> = args[at + 1].split(',').collect();
+        for tool in ["Read", "Bash", "Edit", "AskUserQuestion", "ExitPlanMode"] {
+            assert!(has.contains(&tool), "{has:?}");
+        }
+        for tool in [
+            "Agent",
+            "Task",
+            "SendMessage",
+            "ListAgents",
+            "Artifact",
+            "RemoteTrigger",
+            "CronCreate",
+            "Monitor",
+            "Workflow",
+        ] {
+            assert!(!has.contains(&tool), "{tool}");
+        }
+        for asked in ASKED_OUTSIDE {
+            assert!(TOOLS_OUTSIDE.contains(&asked), "{asked}");
+        }
     }
 
     #[test]

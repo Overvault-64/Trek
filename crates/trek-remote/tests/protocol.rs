@@ -732,8 +732,19 @@ fn spec_actions() {
         a.msg,
         ClientMessage::Answer(AnswerRequest {
             response: AnswerResponse::Approval {
-                decision: Decision::Allow
+                decision: Decision::Allow,
+                read: false
             },
+            ..
+        })
+    ));
+    let a = client_round_trip(
+        r#"{"type":"answer","id":"11b","thread_id":"01J…","request_id":"r1","response":{"kind":"approval","decision":"allow","read":true}}"#,
+    );
+    assert!(matches!(
+        a.msg,
+        ClientMessage::Answer(AnswerRequest {
+            response: AnswerResponse::Approval { read: true, .. },
             ..
         })
     ));

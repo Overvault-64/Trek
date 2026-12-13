@@ -540,7 +540,12 @@ impl Workspace {
     }
 
     /// Change `id`'s pause and save it.
-    fn update_pause(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Pause)) {
+    pub(super) fn update_pause(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Pause),
+    ) {
         self.mutate_thread(id, cx, |t| {
             if let Some(p) = t.paused.as_mut() {
                 f(p);
@@ -619,7 +624,7 @@ impl Workspace {
         }
         let text = queued
             .iter()
-            .map(|q| q.text.as_str())
+            .map(|q| trek_core::bots::muse_control::to_compose(&q.text))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");

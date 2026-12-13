@@ -46,20 +46,60 @@ pub(super) struct CardKeys {
     pub(super) unread: bool,
 }
 
-/// How much of an approval card's text has been in view.
-pub(super) struct CardRead {
+/// How much of an approval card's text has been in view: kept by whatever draws the card.
+pub struct CardRead {
     request: String,
     scroll: ScrollHandle,
     to_the_end: bool,
+    /// Frames asked for to measure it in.
+    looks: u8,
 }
 
 /// What a card's text box is drawn from.
-pub(super) struct Shown {
-    pub(super) scroll: ScrollHandle,
+pub struct CardShown {
+    pub scroll: ScrollHandle,
     /// There's more than the box shows at once.
-    pub(super) more: bool,
+    pub more: bool,
     /// Its end has been in view.
-    pub(super) to_the_end: bool,
+    pub to_the_end: bool,
+}
+
+impl CardRead {
+    /// How much of card `request`'s text has been in view, as last drawn by `view`. (Measured,
+    /// not counted in lines: one line can wrap to fill the box many times over.) One with no text
+    /// has nothing left to read.
+    pub fn look<T: 'static>(
+        kept: &mut Option<CardRead>,
+        request: &str,
+        text: bool,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> CardShown {
+        let card = match kept {
+            Some(card) if card.request == request => card,
+            other => other.insert(CardRead {
+                request: request.to_string(),
+                scroll: ScrollHandle::new(),
+                to_the_end: !text,
+                looks: 0,
+            }),
+        };
+        let drawn = card.scroll.bounds().size.height > px(0.);
+        let over = card.scroll.max_offset().y;
+        card.to_the_end |= drawn && over + card.scroll.offset().y <= px(2.);
+        // Its size is known once it's been on screen: the next frame, unless it's somewhere
+        // nothing is drawn.
+        if text && !drawn && card.looks < 3 {
+            card.looks += 1;
+            let view = cx.entity();
+            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+        }
+        CardShown {
+            scroll: card.scroll.clone(),
+            more: drawn && over > px(1.),
+            to_the_end: card.to_the_end,
+        }
+    }
 }
 
 /// What the composer needs to Tab onto the approval card: the focus on its buttons, and whether
@@ -96,37 +136,6 @@ pub(super) fn key_cap(key: crate::keys::Id, _: &App) -> AnyElement {
 }
 
 impl ThreadView {
-    /// How much of card `request`'s text has been in view, as last drawn. (Measured, not counted
-    /// in lines: one line can wrap to fill the box many times over.)
-    pub(super) fn card_shown(
-        &mut self,
-        request: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Shown {
-        let card = match &mut self.card_read {
-            Some(card) if card.request == request => card,
-            other => other.insert(CardRead {
-                request: request.to_string(),
-                scroll: ScrollHandle::new(),
-                to_the_end: false,
-            }),
-        };
-        let drawn = card.scroll.bounds().size.height > px(0.);
-        let over = card.scroll.max_offset().y;
-        card.to_the_end |= drawn && over + card.scroll.offset().y <= px(2.);
-        if !drawn {
-            // Its size is known once it's been on screen.
-            let view = cx.entity();
-            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
-        }
-        Shown {
-            scroll: card.scroll.clone(),
-            more: drawn && over > px(1.),
-            to_the_end: card.to_the_end,
-        }
-    }
-
     /// The composer's way onto this view's approval card.
     pub fn card_reach(&self) -> CardReach {
         CardReach {

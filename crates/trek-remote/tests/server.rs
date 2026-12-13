@@ -2322,6 +2322,7 @@ async fn channel_host_round_trip() {
         request_id: "r".into(),
         response: AnswerResponse::Approval {
             decision: Decision::Deny,
+            read: false,
         },
     };
     assert_eq!(
