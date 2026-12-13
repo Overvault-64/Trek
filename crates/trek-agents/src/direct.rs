@@ -1,7 +1,7 @@
 //! Direct providers (API keys and local servers): Trek's own agent loop. A model request and what
 //! comes back (`openai_turn`, `anthropic_turn`), its failures told apart (`failure`), tool calls
-//! made sense of however a model sent them (`repair`), the files a message asks for by name checked
-//! once the model says it's done (`asked`), and the tools themselves with their
+//! made sense of however a model sent them (`repair`), the files a message names looked
+//! for once the model says it's done (`asked`), and the tools themselves with their
 //! HandHolding permission gates (`execute_tool`, `edit`, `search`, `web`, `executor`).
 
 pub mod asked;
@@ -1028,10 +1028,11 @@ async fn session(
     // Where the model compacts, as last reported (`AgentEvent::CompactsAt`).
     let mut told_compacts_at: Option<Option<u64>> = None;
     let mut trail = Trail::default();
-    // Files the request under way asks for by name, checked when the model says it's done.
+    // The files the request under way names that weren't there yet, looked for when the model
+    // says it's done.
     // Planning or reading only, nothing is to be made.
     let mut plan = config.plan;
-    let mut asked: Vec<asked::Asked> = Vec::new();
+    let mut asked = asked::Request::default();
     let mut cut_short = false;
 
     loop {
@@ -1075,7 +1076,8 @@ async fn session(
                         trail.prompt(&text);
                         // "Continue" after a Stop or a failure still wants what was asked for then.
                         if !(cut_short && asked::picks_up(&text)) {
-                            asked = asked::asked_files(&text, &config.cwd);
+                            let exec = options.executor.as_ref();
+                            asked = asked::Request::of(&text, exec, &config.cwd).await;
                         }
                     }
 
@@ -1091,8 +1093,8 @@ async fn session(
                     let mut empty_nudge: Option<usize> = None;
                     let mut cut_offs = 0u32;
                     let mut nudged = false;
-                    // The files asked for were checked (once per answer), or aren't to be: the
-                    // user or a rule refused a call, or the work was handed on.
+                    // The files named were looked for (once per answer), or aren't to be: the
+                    // user or a rule refused a call.
                     let mut checked = config.read_only;
                     let mut overflowed = false;
                     let mut force_fresh = compacting;
@@ -1589,13 +1591,14 @@ async fn session(
                                         );
                                         continue;
                                     }
-                                    // It says it's done: are the files it was asked for there?
+                                    // It says it's done: are the files it was to make there?
                                     // Not with a message of the user's waiting (it may change what's
                                     // wanted), or with no request left to put it right in.
-                                    if !checked
-                                        && !plan
-                                        && !asked.is_empty()
-                                        && !asked::holds_back(&resp.text)
+                                    let suspects = match checked || plan {
+                                        true => Vec::new(),
+                                        false => asked.suspects(&resp.text),
+                                    };
+                                    if !suspects.is_empty()
                                         && !changes_the_request(&kept)
                                         && !shutdown
                                         && turn_count < options.max_turns
@@ -1605,7 +1608,7 @@ async fn session(
                                         let look = not_there(
                                             options.executor.as_ref(),
                                             &config.cwd,
-                                            &asked,
+                                            (&asked, &suspects),
                                             &background,
                                             options.deadline,
                                         );
@@ -1764,10 +1767,8 @@ async fn session(
                                     let script_declined = std::mem::take(&mut background.declined);
                                     checked |= declined
                                         || script_declined
-                                        || call.name == "bash"
-                                            && asked::leaves_running(&call.arguments)
-                                        || !ok && output.starts_with("Refused by ")
-                                        || asked::hands_on(&call.name, &call.arguments);
+                                        || !ok && output.starts_with("Refused by ");
+                                    asked.saw(&call.name, &call.arguments, ok, &config.cwd);
                                     results.push((call.id.clone(), output, ok));
 
                                     if let Some(e) = stop {
@@ -1901,9 +1902,10 @@ async fn session(
                                     }
                                     history.push(message);
                                     trail.steer(&text);
-                                    // It may change what's wanted, so only what it asks for itself
-                                    // is sure.
-                                    asked = asked::asked_files(&text, &config.cwd);
+                                    // It may change what's wanted, so only what it names itself
+                                    // is looked for.
+                                    let exec = options.executor.as_ref();
+                                    asked = asked::Request::of(&text, exec, &config.cwd).await;
                                 }
                             }
                             Err(e) => {
@@ -2230,15 +2232,15 @@ impl BackgroundGroups {
     }
 }
 
-/// The files of `asked` that aren't there or are empty, as far as that's surely so: none while
+/// The suspects of `asked` that aren't there or are empty, as far as that's surely so: none while
 /// something left running may yet write them, or when it takes too long to tell.
 async fn not_there(
     exec: &dyn ToolExecutor,
     cwd: &Path,
-    asked: &[asked::Asked],
+    (asked, suspects): (&asked::Request, &[String]),
     background: &BackgroundGroups,
     deadline: Option<Instant>,
-) -> Vec<(asked::Asked, asked::Standing)> {
+) -> Vec<(String, asked::Standing)> {
     let limit = deadline
         .map(|d| d.saturating_duration_since(Instant::now()))
         .unwrap_or(LOOK_FOR_ALL)
@@ -2248,10 +2250,10 @@ async fn not_there(
             return Vec::new();
         }
         let mut missing = Vec::new();
-        for a in asked {
-            let standing = asked::look(exec, cwd, a).await;
-            if matches!(standing, asked::Standing::Missing | asked::Standing::Empty) {
-                missing.push((a.clone(), standing));
+        for path in suspects {
+            let standing = asked::look(exec, cwd, path).await;
+            if asked.counts(path, standing) {
+                missing.push((path.clone(), standing));
             }
         }
         missing
@@ -12073,7 +12075,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
                     "write_file",
                     json!({ "path": "draft/sum.md", "content": "hi" }),
                 ),
-                openai_text("Done. The summary is written."),
+                openai_text("Done. The summary is in summary.md."),
                 openai_tool_call(
                     "c2",
                     "write_file",
@@ -12089,7 +12091,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert_eq!(
             notes,
             [
-                "The model said it was done, but summary.md isn't there yet, so it was asked to check it."
+                "The model said it was done, but summary.md isn't there yet, so it was asked to check."
             ]
         );
         assert_eq!(requests(&s), 4);
@@ -12127,11 +12129,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
             "ollama",
             HandHolding::FullAccess,
             vec![
-                openai_tool_call(
-                    "c1",
-                    "write_file",
-                    json!({ "path": "notes.md", "content": "" }),
-                ),
+                openai_tool_call("c1", "bash", json!({ "command": "printf '' > notes.md" })),
                 openai_text("Done."),
                 openai_tool_call(
                     "c2",
