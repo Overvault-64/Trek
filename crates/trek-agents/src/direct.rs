@@ -1,8 +1,10 @@
 //! Direct providers (API keys and local servers): Trek's own agent loop. A model request and what
 //! comes back (`openai_turn`, `anthropic_turn`), its failures told apart (`failure`), tool calls
-//! made sense of however a model sent them (`repair`), and the tools themselves with their
+//! made sense of however a model sent them (`repair`), the files a message asks for by name checked
+//! once the model says it's done (`asked`), and the tools themselves with their
 //! HandHolding permission gates (`execute_tool`, `edit`, `search`, `web`, `executor`).
 
+pub mod asked;
 pub mod edit;
 pub mod executor;
 pub mod failure;
@@ -1024,6 +1026,11 @@ async fn session(
     // Where the model compacts, as last reported (`AgentEvent::CompactsAt`).
     let mut told_compacts_at: Option<Option<u64>> = None;
     let mut trail = Trail::default();
+    // Files the request under way asks for by name, checked when the model says it's done.
+    // Planning or reading only, nothing is to be made.
+    let mut plan = config.plan;
+    let mut asked: Vec<asked::Asked> = Vec::new();
+    let mut cut_short = false;
 
     loop {
         let cmd = match kept.pop_front() {
@@ -1064,6 +1071,10 @@ async fn session(
                         }
                         history.push(message);
                         trail.prompt(&text);
+                        // "Continue" after a Stop or a failure still wants what was asked for then.
+                        if !(cut_short && asked::picks_up(&text)) {
+                            asked = asked::asked_files(&text, &config.cwd);
+                        }
                     }
 
                     // Multi-turn agent loop for tool calls
@@ -1078,6 +1089,9 @@ async fn session(
                     let mut empty_nudge: Option<usize> = None;
                     let mut cut_offs = 0u32;
                     let mut nudged = false;
+                    // The files asked for were checked (once per answer), or aren't to be: the
+                    // user or a rule refused a call, or the work was handed on.
+                    let mut checked = config.read_only;
                     let mut overflowed = false;
                     let mut force_fresh = compacting;
                     let mut refused_history = false;
@@ -1573,6 +1587,63 @@ async fn session(
                                         );
                                         continue;
                                     }
+                                    // It says it's done: are the files it was asked for there?
+                                    // Not with a message of the user's waiting (it may change what's
+                                    // wanted), with something still running that may yet write them,
+                                    // or with no request left to put it right in.
+                                    if !checked
+                                        && !plan
+                                        && !asked.is_empty()
+                                        && !asked::holds_back(&resp.text)
+                                        && background.groups.is_empty()
+                                        && !kept.iter().any(|c| matches!(c, Command::Prompt { .. }))
+                                        && !shutdown
+                                        && turn_count < options.max_turns
+                                        && !past_deadline()
+                                    {
+                                        checked = true;
+                                        let look = async {
+                                            let mut missing = Vec::new();
+                                            for a in &asked {
+                                                let exec = options.executor.as_ref();
+                                                match asked::look(exec, &config.cwd, a).await {
+                                                    s @ (asked::Standing::Missing
+                                                    | asked::Standing::Empty) => {
+                                                        missing.push((a.clone(), s))
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                            missing
+                                        };
+                                        match until_stopped(
+                                            look,
+                                            &commands,
+                                            &mut kept,
+                                            &mut shutdown,
+                                        )
+                                        .await
+                                        {
+                                            Ok(missing) if !missing.is_empty() => {
+                                                events
+                                                    .send(AgentEvent::Notice(asked::notice(
+                                                        &missing,
+                                                    )))
+                                                    .await?;
+                                                history.push(json!({
+                                                    "role": "user",
+                                                    "content": asked::note(&missing, &config.cwd)
+                                                }));
+                                                continue;
+                                            }
+                                            Ok(_) => {}
+                                            Err(stopped) => {
+                                                turn_error
+                                                    .get_or_insert_with(|| format!("{stopped:#}"));
+                                                break;
+                                            }
+                                        }
+                                    }
                                     why = Some(Stop::EndTurn);
                                     break;
                                 }
@@ -1591,6 +1662,7 @@ async fn session(
                                         &mut model,
                                         &mut effort,
                                         &mut hand_holding,
+                                        &mut plan,
                                         &mut history,
                                     );
                                     let (title, detail) = tool_display(&call.name, &call.arguments);
@@ -1689,6 +1761,9 @@ async fn session(
                                         ));
                                     }
                                     let declined = output.starts_with("Permission denied by user");
+                                    checked |= declined
+                                        || !ok && output.starts_with("Refused by ")
+                                        || asked::hands_on(&call.name, &call.arguments);
                                     results.push((call.id.clone(), output, ok));
 
                                     if let Some(e) = stop {
@@ -1800,6 +1875,7 @@ async fn session(
                                     &mut model,
                                     &mut effort,
                                     &mut hand_holding,
+                                    &mut plan,
                                     &mut history,
                                 );
                                 while let Some(pos) = kept
@@ -1821,6 +1897,9 @@ async fn session(
                                     }
                                     history.push(message);
                                     trail.steer(&text);
+                                    // It may change what's wanted, so only what it asks for itself
+                                    // is sure.
+                                    asked = asked::asked_files(&text, &config.cwd);
                                 }
                             }
                             Err(e) => {
@@ -1993,6 +2072,7 @@ async fn session(
                         (None, None) => Stop::Error("Interrupted".into()),
                     };
                     observe(&|o| o.stopped(&why));
+                    cut_short = why != Stop::EndTurn;
                     if let Some(err) = turn_error {
                         error.get_or_insert(err);
                     }
@@ -2013,7 +2093,12 @@ async fn session(
                                 model = m;
                                 effort = e;
                             }
-                            Command::SetModes { effort: e, .. } => effort = e,
+                            Command::SetModes {
+                                effort: e, plan: p, ..
+                            } => {
+                                effort = e;
+                                plan = p;
+                            }
                             Command::SetHandHolding(h) => hand_holding = h,
                             Command::Shutdown => {
                                 shutdown = true;
@@ -2046,7 +2131,12 @@ async fn session(
                 model = m;
                 effort = e;
             }
-            Command::SetModes { effort: e, .. } => effort = e,
+            Command::SetModes {
+                effort: e, plan: p, ..
+            } => {
+                effort = e;
+                plan = p;
+            }
             Command::SetHandHolding(h) => hand_holding = h,
             Command::Answer { .. } => {}
             Command::Shutdown => break,
@@ -2112,6 +2202,7 @@ fn apply_settings(
     model: &mut String,
     effort: &mut Effort,
     hand_holding: &mut HandHolding,
+    plan: &mut bool,
     history: &mut [Value],
 ) {
     let mut others = VecDeque::with_capacity(kept.len());
@@ -2127,7 +2218,12 @@ fn apply_settings(
                 *model = m;
                 *effort = e;
             }
-            Command::SetModes { effort: e, .. } => *effort = e,
+            Command::SetModes {
+                effort: e, plan: p, ..
+            } => {
+                *effort = e;
+                *plan = p;
+            }
             Command::SetHandHolding(h) => *hand_holding = h,
             other => others.push_back(other),
         }
@@ -11864,6 +11960,223 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert_eq!(s.bodies.lock().unwrap().len(), 4);
         let messages = s.body(2)["messages"].as_array().unwrap().clone();
         assert_eq!(messages.last().unwrap()["content"], NUDGE_PROMPT);
+        s.finish().await;
+    }
+
+    /// The last message of request `n`, when it's the note about missing files.
+    fn asked_note(s: &TestSession, n: usize) -> Option<String> {
+        let body = s.body(n);
+        let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+        let text = last["content"].as_str()?.to_string();
+        (last["role"] == "user" && text.starts_with("Before you finish, Trek checked"))
+            .then_some(text)
+    }
+
+    fn requests(s: &TestSession) -> usize {
+        s.bodies.lock().unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_file_asked_for_that_isnt_there_is_said_once_and_put_right() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call(
+                    "c1",
+                    "write_file",
+                    json!({ "path": "draft/sum.md", "content": "hi" }),
+                ),
+                openai_text("Done. The summary is written."),
+                openai_tool_call(
+                    "c2",
+                    "write_file",
+                    json!({ "path": "summary.md", "content": "hi" }),
+                ),
+                openai_text("It's in summary.md now."),
+            ],
+        )
+        .await;
+        s.prompt("Write a short summary to summary.md").await;
+        let (notes, error) = s.notes_until_complete().await;
+        assert_eq!(error, None);
+        assert_eq!(
+            notes,
+            [
+                "The model said it was done, but summary.md isn't there yet, so it was asked to check it."
+            ]
+        );
+        assert_eq!(requests(&s), 4);
+        let note = asked_note(&s, 2).expect("the note is the last message");
+        assert!(note.contains("- summary.md isn't there"), "{note}");
+        s.finish().await;
+    }
+
+    /// One note for an answer, whatever comes of it; the next message starts over.
+    #[tokio::test]
+    async fn a_file_still_missing_after_the_note_ends_the_answer() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_text("Done."),
+                openai_text("All done."),
+                openai_text("You're welcome."),
+            ],
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 2);
+        s.prompt("thanks").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 3);
+        assert_eq!(asked_note(&s, 2), None);
+        s.finish().await;
+    }
+
+    #[tokio::test]
+    async fn an_empty_file_is_said_to_be_empty_and_one_thats_there_is_left_alone() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call(
+                    "c1",
+                    "write_file",
+                    json!({ "path": "notes.md", "content": "" }),
+                ),
+                openai_text("Done."),
+                openai_tool_call(
+                    "c2",
+                    "write_file",
+                    json!({ "path": "notes.md", "content": "x" }),
+                ),
+                openai_text("Done."),
+                openai_text("Nothing to do."),
+            ],
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert!(
+            asked_note(&s, 2)
+                .unwrap()
+                .contains("- notes.md is there, but it's empty")
+        );
+        s.prompt("Create notes.md with a line in it").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 5);
+        s.finish().await;
+    }
+
+    /// Reading only or planning, with the model asking something back, or with the user having
+    /// said no, a missing file is no surprise.
+    #[tokio::test]
+    async fn no_file_is_asked_after_where_none_could_be_made() {
+        for (read_only, plan, said) in [
+            (true, false, "Done."),
+            (false, true, "Done."),
+            (false, false, "What should go in it?"),
+            (false, false, "I couldn't write it."),
+        ] {
+            let s = TestSession::start_configured(
+                "ollama",
+                HandHolding::FullAccess,
+                vec![openai_text(said)],
+                DirectOptions::default(),
+                |c| (c.read_only, c.plan) = (read_only, plan),
+            )
+            .await;
+            s.prompt("Create notes.md").await;
+            assert_eq!(s.turn_complete().await, None, "{said}");
+            assert_eq!(requests(&s), 1, "{read_only} {plan} {said}");
+            s.finish().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_the_user_declined_isnt_asked_for_again() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::Supervised,
+            vec![
+                openai_tool_call(
+                    "c1",
+                    "write_file",
+                    json!({ "path": "notes.md", "content": "x" }),
+                ),
+                openai_text("Understood."),
+            ],
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        let request_id = s
+            .until(|e| match e {
+                AgentEvent::PermissionRequest { request_id, .. } => Some(request_id.clone()),
+                _ => None,
+            })
+            .await;
+        s.send(Command::Respond {
+            request_id,
+            decision: Decision::Deny,
+        })
+        .await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 2);
+        s.finish().await;
+    }
+
+    /// Stopped, nothing is checked; "continue" picks the request up with the files it named.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_answer_is_checked_once_its_continued() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call("c1", "bash", json!({ "command": "sleep 30" })),
+                openai_text("Done."),
+                openai_tool_call(
+                    "c2",
+                    "write_file",
+                    json!({ "path": "notes.md", "content": "x" }),
+                ),
+                openai_text("Done now."),
+            ],
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        s.until(|e| matches!(e, AgentEvent::ToolStarted { .. }).then_some(()))
+            .await;
+        s.send(Command::Interrupt).await;
+        assert_eq!(s.turn_complete().await.as_deref(), Some("Interrupted"));
+        assert_eq!(requests(&s), 1);
+        s.prompt("continue").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 4);
+        assert!(asked_note(&s, 2).is_some());
+        s.finish().await;
+    }
+
+    /// With no request left, the answer ends as it did rather than as one cut off.
+    #[tokio::test]
+    async fn the_check_never_goes_past_the_limit_of_rounds() {
+        let s = TestSession::start_with(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![openai_text("Done.")],
+            DirectOptions {
+                max_turns: 1,
+                ..DirectOptions::default()
+            },
+            false,
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        let (notes, error) = s.notes_until_complete().await;
+        assert_eq!((notes.len(), error), (0, None));
+        assert_eq!(requests(&s), 1);
         s.finish().await;
     }
 
