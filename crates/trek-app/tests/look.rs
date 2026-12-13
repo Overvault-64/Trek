@@ -310,8 +310,13 @@ fn options_fit(
             && a.bottom() <= b.bottom() + give
     };
     let track = trek
-        .bounds(cx, bar)
+        .bounds(cx, gpui_kit::SharedString::from(format!("track-{bar}")))
         .unwrap_or_else(|| panic!("no {bar} at {width}"));
+    // The live checks count and reveal options by `bar*`.
+    assert!(
+        trek.bounds(cx, bar).is_none(),
+        "{bar}'s track answers to its options' name"
+    );
     let page = trek.bounds(cx, around).expect("the page");
     assert!(
         track.left() >= page.left() && track.right() <= page.right(),

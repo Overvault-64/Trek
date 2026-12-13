@@ -842,7 +842,8 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     let ring = focus_ring(cx);
     let well = tactile::well(cx).rest;
     h_flex()
-        .id(id)
+        // Not `id` itself: a look for `id*` finds the options alone.
+        .id(SharedString::from(format!("track-{id}")))
         .test_support()
         .flex_none()
         .max_w_full()
