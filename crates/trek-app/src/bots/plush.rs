@@ -3,13 +3,14 @@ use super::scene::{self, Character, Frame};
 use super::*;
 use std::time::{Duration, Instant};
 
+pub(super) const BUTTER: u32 = 0xffbc32;
 pub(super) const COLORS: [(&str, u32, u32); 8] = [
     ("Iris", 0xdbcaff, 0x8967dc),
     ("Mint", 0xb5f7de, 0x35ae95),
     ("Rose", 0xffcce3, 0xe5669a),
     ("Sky", 0xbcecff, 0x509ade),
     ("Pear", 0xe8f7ae, 0x91b951),
-    ("Butter", 0xfff6bc, 0xd7bf49),
+    ("Butter", 0xfff8ae, BUTTER),
     ("Lagoon", 0xa6f5f8, 0x36aabc),
     ("Lilac", 0xf4ceff, 0xb076d4),
 ];

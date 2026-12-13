@@ -1,5 +1,6 @@
 //! Shared geometry for desktop animation and the companion's still PNG.
 //! All measurements are fractions of the portrait square.
+use super::coat::Cut;
 use super::{Avatar, Features, coat, plush::Mood};
 use gpui_kit::*;
 use image::{Rgba, RgbaImage, imageops};
@@ -9,7 +10,6 @@ const INK: u32 = 0x242039;
 const MILK: u32 = 0xfff9f4;
 const PINK: u32 = 0xff88ae;
 const MINT: u32 = 0x70e0cf;
-const BERRY: u32 = 0xba356d;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Character {
@@ -24,7 +24,7 @@ impl Character {
             mouth,
             accessory,
         } = self.features;
-        format!("fluff-v1-{}-{eyes}-{mouth}-{accessory}", self.n)
+        format!("fluff-v2-{}-{eyes}-{mouth}-{accessory}", self.n)
     }
 
     pub(crate) fn png(self) -> image::ImageResult<Vec<u8>> {
@@ -150,28 +150,53 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
         3 => (0.61, 0.62, 0.109, 3, 1), // long, swinging ears
         4 => (0.62, 0.69, 0.127, 1, 3), // sprout
         5 => (0.80, 0.58, 0.159, 4, 2), // pointed ears, broad cheeks
-        6 => (0.87, 0.44, 0.19, 2, 3),  // low, rippling feet
+        6 => (0.91, 0.585, 0.19, 2, 3), // low, rippling feet
         7 => (0.46, 0.69, 0.092, 3, 4), // fluttering wings
         _ => (0.68, 0.58, 0.142, 4, 1), // spiny crown
     };
-    let y = 0.87 - h / 2. - bob;
-    let face = y
+    let base = if n == 6 { 0.805 } else { 0.87 };
+    let y = base - h / 2. - bob;
+    let scarf = c.features.accessory == 3;
+    let face = y - if scarf { 0.051 } else { 0. }
         + 0.012
-        + f.look.1 * 0.04
+        + f.look.1 * if scarf { 0.019 } else { 0.04 }
         + match mood {
+            Mood::Alert => -0.025 - 0.016 * beat,
             Mood::Thinking => -0.068,
+            Mood::Sad if scarf => 0.012,
             Mood::Sad => 0.046,
             Mood::Working => 0.026,
             _ => 0.,
         };
-    p.add(0.5, 0.909, 0.62 - lift, 0.067, Paint::Solid(0, 0.13));
+    let fabric =
+        |p: &mut Scene, cut, x, y, w, h| p.add(x, y, w, h, Paint::Pile(coat::patch(palette, cut)));
+    let scale = 1. - 2.65 * lift.max(0.);
+    fabric(
+        &mut p,
+        Cut::Shadow,
+        x,
+        base + 0.036,
+        (w + 0.18) * scale,
+        0.135 * scale,
+    );
+    if n == 4 {
+        // Anchor both leaves to the crown, even at full stretch.
+        fabric(
+            &mut p,
+            Cut::Round,
+            x + 0.018 * beat,
+            y - h * 0.49,
+            0.081,
+            0.184,
+        );
+    }
     let fur = |p: &mut Scene, x, y, w: f32, h: f32| {
         p.add(
             x,
             y,
             w * 1.12,
             h * 1.12,
-            Paint::Pile(coat::coat(palette, false)),
+            Paint::Pile(coat::patch(palette, Cut::Round)),
         )
     };
     for side in [-1., 1.] {
@@ -179,7 +204,7 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
         fur(
             &mut p,
             x + side * foot,
-            0.844 - lift + if n == 6 { side * beat * 0.046 } else { 0. },
+            base - 0.026 - lift + if n == 6 { side * beat * 0.046 } else { 0. },
             0.20,
             0.14,
         );
@@ -194,7 +219,7 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
             2 => fur(
                 &mut p,
                 x + side * (0.145 + beat * 0.032),
-                0.24 - bob * 0.42 + side * beat * 0.036,
+                (0.24 - bob * 0.42 + side * beat * 0.036).max(0.217),
                 0.157,
                 0.41,
             ),
@@ -207,27 +232,23 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
             ),
             4 => fur(
                 &mut p,
-                x + side * 0.091 + 0.034 * beat,
-                0.141 + side * 0.035 - lift * 0.52,
+                x + side * 0.081 + 0.026 * beat,
+                (y - h * 0.56 + side * 0.024).max(0.079),
                 0.222,
                 0.139,
             ),
-            5 => {
-                for j in 0..5 {
-                    let d = j as f32 / 4.;
-                    fur(
-                        &mut p,
-                        x + side * (0.32 - 0.08 * d),
-                        0.155 + 0.229 * d - lift * 0.6 + side * beat * 0.019,
-                        0.088 + 0.223 * d,
-                        0.134,
-                    );
-                }
-            }
+            5 => fabric(
+                &mut p,
+                Cut::Ear,
+                x + side * (0.27 + beat * 0.012),
+                (y - 0.29 + side * beat * 0.018).max(0.204),
+                0.322,
+                0.414,
+            ),
             6 => fur(
                 &mut p,
                 x + side * 0.102,
-                0.86 - lift - side * beat * 0.042,
+                base - 0.01 - lift - side * beat * 0.042,
                 0.182,
                 0.163,
             ),
@@ -262,7 +283,10 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
         y + stretch * 0.28,
         (w - stretch) * 1.12,
         (h + stretch) * 1.12,
-        Paint::Pile(coat::coat(palette, true)),
+        Paint::Pile(coat::patch(
+            palette,
+            if n == 6 { Cut::Dome } else { Cut::Body },
+        )),
     );
     let cx = x + gaze * 0.057;
     let eyes = match c.features.eyes {
@@ -277,9 +301,10 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
     let blink = t > 0. && t % 4.3 < 0.25;
     for side in [-1., 1.] {
         let ex = cx + side * spacing;
+        let glasses = c.features.accessory == 1;
         let ey = face
             + side
-                * match n {
+                * match if glasses { 0 } else { n } {
                     3 => beat * 0.027,
                     4 => gaze * 0.037,
                     8 => 0.014 * beat,
@@ -288,7 +313,15 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
         if f.asleep || blink {
             p.dot(ex, ey, 0.092, 0.029, INK);
         } else if happy {
-            p.arc(ex, ey - 0.022, 0.097, 0.048, 0.036, INK);
+            let size = if glasses { 0.79 } else { 1. };
+            p.arc(
+                ex,
+                ey - 0.022,
+                0.097 * size,
+                0.048 * size,
+                0.036 * size,
+                INK,
+            );
         } else {
             let (ew, eh) = match eyes {
                 2 => (0.07, 0.151),
@@ -296,13 +329,13 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
                 4 => (0.093, 0.070),
                 _ => (0.083, 0.097),
             };
-            p.dot(
-                ex,
-                ey,
-                ew,
-                if mood == Mood::Alert { 0.168 } else { eh },
-                INK,
-            );
+            let eh = if mood == Mood::Alert { 0.168 } else { eh };
+            let fit = if glasses {
+                (spacing.min(0.116) * 1.03 / eh).min(1.)
+            } else {
+                1.
+            };
+            p.dot(ex, ey, ew * fit, eh * fit, INK);
             if eyes != 4 {
                 p.dot(ex - 0.012, ey - 0.022, 0.028, 0.028, MILK);
             }
@@ -321,7 +354,12 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
             Paint::Solid(PINK, 0.65),
         );
     }
-    let lip = face + 0.096;
+    let lip = face
+        + if c.features.accessory == 1 {
+            0.136
+        } else {
+            0.096
+        };
     if mood == Mood::Sad && !happy {
         p.arc(cx, lip, 0.092, 0.031, 0.026, INK);
     } else if mood == Mood::Alert || f.asleep {
@@ -340,35 +378,63 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
     }
     match c.features.accessory {
         1 => {
-            // round glasses
+            let radius = spacing.min(0.116);
             for side in [-1., 1.] {
-                for i in 0..24 {
-                    let a = i as f32 * std::f32::consts::TAU / 24.;
-                    p.dot(
-                        cx + side * spacing + 0.102 * a.cos(),
-                        face + 0.102 * a.sin(),
-                        0.033,
-                        0.033,
-                        INK,
-                    );
-                }
+                fabric(
+                    &mut p,
+                    Cut::Rim,
+                    cx + side * spacing,
+                    face,
+                    2. * radius,
+                    2. * radius,
+                );
             }
-            p.dot(cx, face, 2. * (spacing - 0.084).max(0.03), 0.031, INK);
+            p.dot(cx, face, 2. * (spacing - radius * 0.80), 0.021, 0x312d4c);
         }
         2 => {
-            // bow
-            let (bx, by) = (x + w * 0.28, y - h * 0.41);
+            // Pin to the ear root, crown or side tuft, leaving the sprout free.
+            let (dx, dy, size) = [
+                (0.28, 0.4, 0.96),
+                (0.225, 0.405, 0.87),
+                (0.312, 0.324, 0.90),
+                (0.31, 0.29, 0.82),
+                (0.24, 0.34, 0.89),
+                (0.22, 0.344, 0.94),
+                (0.27, 0.356, 0.80),
+                (0.29, 0.386, 0.94),
+            ][n as usize - 1];
+            let (bx, by) = (x + (w - stretch) * dx, y - (h + stretch) * dy);
             for side in [-1., 1.] {
-                p.dot(bx + side * 0.077, by, 0.142, 0.154, BERRY);
-                p.dot(bx + side * 0.084, by - 0.019, 0.113, 0.10, PINK);
+                fabric(
+                    &mut p,
+                    Cut::Bow,
+                    bx + side * 0.075 * size,
+                    by - side * 0.016 * size,
+                    0.171 * size,
+                    0.191 * size,
+                );
             }
-            p.dot(bx, by, 0.081, 0.085, MILK);
+            fabric(&mut p, Cut::Knot, bx, by, 0.098 * size, 0.103 * size);
         }
         3 => {
-            let sy = 0.813 - lift;
-            p.dot(x + w * 0.24, sy + 0.035, 0.093, 0.197, 0x176960);
-            p.dot(x, sy, w * 0.82, 0.094, 0x24847d);
-            p.dot(x, sy - 0.021, w * 0.78, 0.048, MINT);
+            // Follow the moving chin. The ends tuck behind the curved band.
+            let width =
+                [0.77, 0.78, 0.82, 0.74, 0.79, 0.74, 0.89, 0.79][n as usize - 1] * (w - stretch);
+            let sy = (y + h * 0.355 + stretch * 0.3).max(lip + 0.10);
+            let knot = x + width * 0.31;
+            let sway = 0.027 * beat + 0.026 * pop;
+            for (offset, length, drift) in [(-0.024, 0.183, 0.52), (0.032, 0.138, 1.)] {
+                fabric(
+                    &mut p,
+                    Cut::Tail,
+                    knot + offset + sway * drift,
+                    sy + length * 0.32 - 0.015,
+                    0.117,
+                    length,
+                );
+            }
+            fabric(&mut p, Cut::Band, x, sy, width * 1.19, 0.161);
+            fabric(&mut p, Cut::Tail, knot, sy - 0.006, 0.152, 0.11);
         }
         _ => {}
     }
@@ -390,8 +456,8 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
         for side in [-1., 1.] {
             fur(
                 &mut p,
-                x + side * w * 0.27,
-                face + 0.14 + side * (t * 7.).sin() * 0.039,
+                cx + side * (w * 0.27).max(0.161),
+                face + 0.153 + side * (t * 7.).sin() * 0.039,
                 0.16,
                 0.15,
             );
@@ -403,16 +469,10 @@ pub(super) fn pose(c: Character, f: Frame) -> Scene {
             p.dot(x, y - lift, 0.036, 0.12 * pop, MINT);
         }
     }
-    if pop > 0.03 || mood == Mood::Alert {
+    if pop > 0.03 && (mood != Mood::Alert || f.pat > 0.) {
         let (x, y) = (0.865, 0.162 - lift * 0.5 + 0.03 * (t * 4.).sin());
-        if mood == Mood::Alert && f.pat <= 0. {
-            p.dot(x, y, 0.111, 0.201, INK);
-            p.dot(x, y - 0.029, 0.032, 0.076, MILK);
-            p.dot(x, y + 0.039, 0.033, 0.034, MILK);
-        } else {
-            p.dot(x, y, 0.16 * pop, 0.049, MINT);
-            p.dot(x, y, 0.049, 0.16 * pop, MINT);
-        }
+        p.dot(x, y, 0.16 * pop, 0.049, MINT);
+        p.dot(x, y, 0.049, 0.16 * pop, MINT);
     }
     p
 }

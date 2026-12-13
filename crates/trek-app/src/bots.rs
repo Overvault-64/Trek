@@ -2802,8 +2802,8 @@ impl BotsView {
         let mut row = h_flex()
             .id("bot-avatars")
             .test_support()
-            .gap(px(4.))
-            .flex_wrap();
+            .gap(px(2.))
+            .justify_between();
         for n in 1..=PALS {
             let choice = match now {
                 Avatar::Pal(a) => Avatar::styled(n, Avatar::palette(*a)),
@@ -2822,7 +2822,7 @@ impl BotsView {
                             "Hedgehog",
                         ][n as usize - 1],
                     )
-                    .p(px(3.))
+                    .p(px(1.))
                     .rounded_full()
                     .cursor_pointer()
                     .border_2()
@@ -2832,7 +2832,7 @@ impl BotsView {
                         transparent_black()
                     })
                     .hover(|s| s.bg(theme.foreground.opacity(0.05)))
-                    .child(portrait(&choice, features, 44., Mood::Idle))
+                    .child(portrait(&choice, features, 38., Mood::Idle))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_avatar(id.as_deref(), choice.clone(), features, cx)
                     })),

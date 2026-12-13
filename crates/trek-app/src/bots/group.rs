@@ -192,7 +192,7 @@ impl BotsView {
                             .when(!active, |el| {
                                 el.hover(|s| s.bg(theme.foreground.opacity(0.035)))
                             })
-                            .child(stack(&bots, 38.))
+                            .child(stack(&bots, 46.))
                             .child(
                                 v_flex()
                                     .flex_1()
