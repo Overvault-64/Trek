@@ -100,6 +100,7 @@ impl Scene {
                     let _ = window.paint_image(rect, rect, Default::default(), data, 0, false);
                 }
                 Paint::Solid(color, a) => window.paint_quad(
+                    // scale: ok — portrait ellipses use half their short side at every size.
                     fill(rect, Hsla::from(rgb(color)).opacity(a)).corner_radii(s * (w.min(h) / 2.)),
                 ),
             }
