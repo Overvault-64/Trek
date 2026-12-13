@@ -1156,7 +1156,7 @@ linux = "yes"
 live = ["route project:{project}", "pace 0", "send Read the project, then run a command that needs permission", "wait permission 30000", "approve", "wait idle 30000", "wait 1000", "count tool-group* 1+"]
 how = { macos = "bash.", windows = "Git for Windows' bash (never WSL's), the script handed over whole; background tasks end with the session through a job object. cmd.exe where Git for Windows isn't installed." }
 code = ["crates/trek-agents/src/direct.rs", "crates/trek-agents/src/direct/executor.rs", "crates/trek-agents/src/direct/search.rs"]
-tests = ["crates/trek-agents/src/direct.rs", "crates/trek-agents/src/direct/search.rs", "crates/trek-agents/src/direct/script.rs", "crates/trek-script/examples/harness.rs", "crates/trek-bench/tests/bench.rs"]
+tests = ["crates/trek-agents/src/direct.rs", "crates/trek-agents/src/direct/asked.rs", "crates/trek-agents/src/direct/search.rs", "crates/trek-agents/src/direct/script.rs", "crates/trek-script/examples/harness.rs", "crates/trek-bench/tests/bench.rs"]
 
 [[feature.promise]]
 what = "An empty or reasoning-only answer gets more output room, then one step less effort, then a nudge, each with a note, before the answer stops"
@@ -1169,6 +1169,12 @@ what = "Output capped by OpenRouter credit goes straight to less effort, and the
 macos = "crates/trek-agents/src/direct.rs::output_capped_by_credit_goes_straight_to_less_effort_and_says_why"
 windows = "crates/trek-agents/src/direct.rs::output_capped_by_credit_goes_straight_to_less_effort_and_says_why"
 linux = "crates/trek-agents/src/direct.rs::output_capped_by_credit_goes_straight_to_less_effort_and_says_why"
+
+[[feature.promise]]
+what = "A file asked for by name that's missing or empty when the model says it's done is pointed out once, with a chance to put it right"
+macos = "crates/trek-agents/src/direct.rs::a_file_asked_for_that_isnt_there_is_said_once_and_put_right"
+windows = "crates/trek-agents/src/direct.rs::a_file_asked_for_that_isnt_there_is_said_once_and_put_right"
+linux = "crates/trek-agents/src/direct.rs::a_file_asked_for_that_isnt_there_is_said_once_and_put_right"
 
 [[feature]]
 id = "google-agents-user-driven"
