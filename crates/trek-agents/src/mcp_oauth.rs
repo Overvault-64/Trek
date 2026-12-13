@@ -163,7 +163,7 @@ fn safe(url: &str) -> Result<url::Url, String> {
 }
 
 fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::mcp_check::client()
         .timeout(HTTP_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())
@@ -1407,6 +1407,38 @@ mod tests {
         assert!(said.contains("doesn't say where"), "{said}");
     }
 
+    /// Trek says who it is to every server, signing in or checking: Mermaid's refuses a client
+    /// that says nothing. A `User-Agent` the user set on the server wins.
+    #[tokio::test]
+    async fn servers_are_told_it_is_trek() {
+        let (base, _) = serve(|_, head, body, _| {
+            let head = head.to_ascii_lowercase();
+            let agent = head
+                .lines()
+                .find_map(|l| l.strip_prefix("user-agent: "))
+                .unwrap_or_default()
+                .to_string();
+            if agent != format!("trek/{}", trek_core::VERSION) && agent != "mine/1" {
+                return reply("403 Forbidden", "", "");
+            }
+            let asked: Value = serde_json::from_str(body).unwrap_or_default();
+            let result = match asked["method"].as_str() {
+                Some("tools/list") => json!({ "tools": [{ "name": agent.replace(['/', '.'], "_"), "inputSchema": {} }] }),
+                _ => json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": { "name": "x", "version": "1" } }),
+            };
+            json_reply(json!({ "jsonrpc": "2.0", "id": asked["id"], "result": result }))
+        })
+        .await;
+        let url = format!("{base}/mcp");
+        assert_eq!(discover(&url).await, Ok(Door::Open));
+        let server = crate::McpServer::http("x", url.clone(), vec![]);
+        let tools = crate::mcp_check::list_tools(&server).await.unwrap();
+        assert!(tools[0].starts_with("trek_"), "{tools:?}");
+        let server = crate::McpServer::http("x", url, vec![("User-Agent".into(), "mine/1".into())]);
+        let tools = crate::mcp_check::list_tools(&server).await.unwrap();
+        assert_eq!(tools, ["mine_1"]);
+    }
+
     /// Every server Settings lists, asked for real: the ones that sign in let Trek find their
     /// sign-in and register (up to the page for the browser), the open one answers, and the
     /// one that takes a token has no self-registration. It asks the vendors' servers and leaves
@@ -1423,8 +1455,12 @@ mod tests {
             .iter()
             .filter(|e| only.is_empty() || only.split(',').any(|c| c == e.id))
         {
-            // One at the user's own address, or a command, has nothing here to ask.
-            if entry.asks_address() || (entry.runs_here() && entry.access != Access::DeviceCode) {
+            // One at the user's own address, or a command, has nothing here to ask. Nor does the
+            // user's own JupyterLab, unless it was asked for by name.
+            if entry.asks_address()
+                || (only.is_empty() && entry.url.starts_with("http://localhost"))
+                || (entry.runs_here() && entry.access != Access::DeviceCode)
+            {
                 println!(
                     "{}: at your own address, or runs on this computer",
                     entry.name
@@ -1485,6 +1521,10 @@ mod tests {
                         Err(why) => Ok(format!("turns registration away ({why}): a token it is")),
                         Ok(_) => Err("lets clients register: it could sign in".to_string()),
                     },
+                    // Two list their tools to anyone, and refuse at the call.
+                    Ok(Door::Open) if ["kaggle", "greptile"].contains(&entry.id) => {
+                        Ok("shows its tools to anyone; a call takes a token".to_string())
+                    }
                     Ok(Door::Open) => Err("answers without a token".to_string()),
                     // No metadata Trek can use is as good a reason for a token.
                     Err(why) => Ok(format!("can't be signed in to ({why})")),

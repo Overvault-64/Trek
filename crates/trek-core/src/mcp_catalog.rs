@@ -46,6 +46,29 @@
 //!   the user picks a graphics card in the page. They're there only once it's connected.
 //! - Chrome asks before letting the page reach this computer. Safari's engine refuses it.
 //!
+//! Jupyter (2026-12-13): `jupyter-server-mcp` (BSD-3), the server Jupyter AI's README names as
+//! its own and installs. It runs inside the user's JupyterLab, so Trek starts and fetches
+//! nothing: the listing is its usual address on this computer. Tried with Jupyter AI 3.3.0 and
+//! jupyter-server-mcp 0.4.1: 17 tools, which made a notebook, wrote a cell and ran it. It
+//! listens on the loopback alone and refuses another website's `Origin` and `Host`, but asks
+//! for no token, so any program on this computer can use it while JupyterLab runs (as it could
+//! run Python itself). Its own stdio proxy, which finds the server for the folder it's started
+//! in, isn't used: it stops at once in any other folder, Settings' check included.
+//!
+//! Postgres (2026-12-13): Postgres MCP Pro's last release (0.3.0) needs a version of `pglast`
+//! that is gone from PyPI, and `uvx` then takes an old one that can't be held to reading. Its
+//! repository is kept up (MIT), so it runs from there, held to the commit that was read
+//! (03c9b31, 2026-11-29) and to what PyPI had that day. It reads `DATABASE_URI` and nothing
+//! from the folder; it sends nothing anywhere but the database, unless `OPENAI_API_KEY` is set
+//! and an agent asks for its `llm` way of tuning indexes. Tried on a database made for it: it
+//! listed and read, and refused a delete, a `commit` slipped in before a `drop`, and
+//! `pg_read_file`. [`MOVED`] brings along what was added under an older command.
+//!
+//! The twenty added on 2026-12-13 were each read up on at their maker's documentation and asked
+//! the same way. Kaggle and Greptile list their tools to anyone and refuse at the call, so they
+//! take a token here (Trek takes an open answer for "no sign-in"). Rootly's address is the one
+//! its docs recommend: its other one puts some 280 tools in front of the agent.
+//!
 //! The rest (2026-12-06): every remote one was asked as Trek asks (`trek_agents::mcp_oauth`'s
 //! `listed_servers_let_trek_in_the_way_the_list_says`), and every command is the one its
 //! project's README gives, with the runtime it needs ([`RUNTIMES`]). Servers at the user's own
@@ -55,6 +78,14 @@
 //!   Slack, Asana, HubSpot, Zoom, Box, Modal, ngrok, Steel, PagerDuty, ElevenLabs, Checkly,
 //!   and Kagi's and MongoDB's hosted servers (their commands are listed instead). Figma turns
 //!   registration away (403).
+//! - The same, found on 2026-12-13: Discord's hosted server, and CockroachDB (an organisation's
+//!   admin must allow each client's address first). PagerDuty, Checkly, Steel, Devin, Overleaf,
+//!   Chromatic, Northflank and Sumo Logic now take a client that publishes a page about itself
+//!   (a client ID metadata document), which Trek doesn't have yet.
+//! - No server of their maker's (2026-12-13): Zotero and Lightning AI (others' projects only);
+//!   Modal documents only how to host one there. Stack Overflow's doesn't say how to sign in,
+//!   CodeRabbit's sign-in refuses what its own registration gave, and Langfuse takes a pair of
+//!   keys as a password.
 //! - Salesforce: each org must make an External Client App for the client, with a fixed
 //!   callback, and Salesforce doesn't let clients register; a token would last hours.
 //! - No sign-in Trek can use: Plaid (client credentials only), Similarweb (its sign-in doesn't
@@ -1539,7 +1570,7 @@ pub const ENTRIES: &[Entry] = &[
         url: "https://mcp.buffer.com/mcp",
         about: "Draft, schedule and review social posts.",
         access: Access::SignIn,
-        docs: "https://developers.buffer.com/guides/integrations/mcp",
+        docs: "https://developers.buffer.com/guides/mcp-setup.html",
         category: Category::Analytics,
         note: None,
         asks: &[],
@@ -1844,6 +1875,17 @@ pub const ENTRIES: &[Entry] = &[
         asks: &[],
     },
     Entry {
+        id: "rootly",
+        name: "Rootly",
+        url: "https://mcp.rootly.com/mcp-codemode",
+        about: "Work with incidents, on-call schedules and alerts in Rootly.",
+        access: Access::SignIn,
+        docs: "https://docs.rootly.com/integrations/mcp-server",
+        category: Category::Monitoring,
+        note: None,
+        asks: &[],
+    },
+    Entry {
         id: "logfire",
         name: "Logfire",
         url: "https://logfire-us.pydantic.dev/mcp",
@@ -1865,6 +1907,30 @@ pub const ENTRIES: &[Entry] = &[
         docs: "https://developer.vanta.com/docs/vanta-mcp",
         category: Category::Security,
         note: None,
+        asks: &[],
+    },
+    Entry {
+        id: "statsig",
+        name: "Statsig",
+        url: "https://api.statsig.com/v3/mcp",
+        about: "Look into feature gates, experiments and metrics in Statsig.",
+        access: Access::SignIn,
+        docs: "https://docs.statsig.com/integrations/mcp/overview",
+        category: Category::Analytics,
+        note: Some(
+            "Sign-in makes a personal API key, which your organisation's owner must allow. It can do what you can.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "mermaid",
+        name: "Mermaid",
+        url: "https://mcp.mermaid.ai/mcp",
+        about: "Check and draw Mermaid diagrams, and keep them in your account.",
+        access: Access::SignIn,
+        docs: "https://mermaid.ai/docs/ai/mcp-server",
+        category: Category::Design,
+        note: Some("A free Mermaid account will do."),
         asks: &[],
     },
     Entry {
@@ -2193,7 +2259,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         id: "kagi",
         name: "Kagi",
-        url: "uvx kagimcp",
+        url: "uvx --python 3.13 kagimcp",
         about: "Search the web with Kagi and summarise pages.",
         access: Access::Token {
             from: "https://kagi.com/settings/api",
@@ -2217,6 +2283,112 @@ pub const ENTRIES: &[Entry] = &[
         asks: &[],
     },
     Entry {
+        id: "jupyter",
+        name: "Jupyter",
+        url: "http://localhost:3001/mcp",
+        about: "Read, edit and run the notebooks open in your own JupyterLab.",
+        access: Access::Open,
+        docs: "https://github.com/jupyter-ai-contrib/jupyter-server-mcp",
+        category: Category::Ai,
+        note: Some(
+            "It's part of Jupyter AI: install jupyter-ai beside JupyterLab, start JupyterLab, then add this. Agents run cells in your own kernels, so keep JupyterLab open in a browser while they work. If you gave its server another port than 3001, add it as a custom server at that address.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "kaggle",
+        name: "Kaggle",
+        url: "https://www.kaggle.com/mcp",
+        about: "Find datasets, models and competitions, and save and run notebooks.",
+        access: Access::Token {
+            from: "https://www.kaggle.com/settings",
+        },
+        docs: "https://www.kaggle.com/docs/mcp",
+        category: Category::Ai,
+        note: Some(
+            "Kaggle is free. The token acts as you: agents can also make notebooks and datasets, and enter competitions. Kaggle shows its tools even to a wrong token, so if an agent is refused, make a new one.",
+        ),
+        asks: &[Ask::bearer("API token", "Bearer ")],
+    },
+    Entry {
+        id: "wandb",
+        name: "Weights & Biases",
+        url: "https://mcp.withwandb.com/mcp",
+        about: "Look into training runs, sweeps and Weave traces, and compare them.",
+        access: Access::Token {
+            from: "https://wandb.ai/authorize",
+        },
+        docs: "https://github.com/wandb/wandb-mcp-server",
+        category: Category::Ai,
+        note: Some(
+            "The key acts as you: agents can also write reports and log results. For a W&B on your company's own servers, add its address as a custom server.",
+        ),
+        asks: &[Ask::bearer("API key", "Bearer ")],
+    },
+    Entry {
+        id: "langsmith",
+        name: "LangSmith",
+        url: "https://api.smith.langchain.com/mcp",
+        about: "Look into traces, prompts, datasets and experiments of your AI apps.",
+        access: Access::SignIn,
+        docs: "https://docs.langchain.com/langsmith/langsmith-remote-mcp",
+        category: Category::Ai,
+        note: Some(
+            "This is the US region. For another region, add its own address as a custom server: eu.api.smith.langchain.com/mcp, or apac, aws or azure in place of eu.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "openrouter",
+        name: "OpenRouter",
+        url: "https://mcp.openrouter.ai/mcp",
+        about: "Compare models, prices and providers, and try one with a prompt.",
+        access: Access::SignIn,
+        docs: "https://openrouter.ai/docs/guides/overview/mcp-server",
+        category: Category::Ai,
+        note: Some(
+            "Looking things up is free. Trying a model or making a picture spends your OpenRouter credit: the key it makes at sign-in has a $10 limit, which you can change there, and lasts 7 days, so you sign in again each week.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "roboflow",
+        name: "Roboflow",
+        url: "https://mcp.roboflow.com/mcp",
+        about: "Label images, train vision models and build workflows.",
+        access: Access::SignIn,
+        docs: "https://docs.roboflow.com/agents/mcp-server",
+        category: Category::Ai,
+        note: Some(
+            "Trek asks for all the access Roboflow offers, which its sign-in page lists, for the workspace you choose there. Training and running models spends your workspace's credits.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "wolfram",
+        name: "Wolfram",
+        url: "https://agenttools.wolfram.com/mcp",
+        about: "Work out maths exactly, run Wolfram Language and ask Wolfram|Alpha.",
+        access: Access::Open,
+        docs: "https://support.wolfram.com/75237",
+        category: Category::Ai,
+        note: Some(
+            "Free. It runs on Wolfram's servers, so what an agent asks or runs is sent there.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "parallel",
+        name: "Parallel",
+        url: "https://mcp.parallel.ai/mcp",
+        about: "Search the web and read pages, made for agents.",
+        access: Access::Open,
+        docs: "https://docs.parallel.ai/integrations/mcp/quickstart",
+        category: Category::Ai,
+        note: Some("Free without an account, at lower limits."),
+        asks: &[],
+    },
+    Entry {
         id: "pinecone",
         name: "Pinecone",
         url: "npx -y @pinecone-database/mcp",
@@ -2232,7 +2404,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         id: "qdrant",
         name: "Qdrant",
-        url: "uvx mcp-server-qdrant",
+        url: "uvx --python 3.13 mcp-server-qdrant",
         about: "Store and find memories in a Qdrant vector collection.",
         access: Access::Open,
         docs: "https://github.com/qdrant/mcp-server-qdrant",
@@ -2262,6 +2434,32 @@ pub const ENTRIES: &[Entry] = &[
             .or_not(),
             Ask::key("Master key", "MEILI_MASTER_KEY").or_not(),
         ],
+    },
+    Entry {
+        id: "runpod",
+        name: "Runpod",
+        url: "https://mcp.runpod.io/",
+        about: "Start and manage GPU machines, endpoints and storage.",
+        access: Access::SignIn,
+        docs: "https://docs.runpod.io/get-started/mcp-servers",
+        category: Category::Cloud,
+        note: Some(
+            "What it starts costs money until it's stopped: Runpod bills your account for Pods, endpoints and storage.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "triggerdev",
+        name: "Trigger.dev",
+        url: "https://mcp.trigger.dev/mcp",
+        about: "Look into background runs, errors and queues, and replay them.",
+        access: Access::SignIn,
+        docs: "https://trigger.dev/docs/mcp-remote",
+        category: Category::Cloud,
+        note: Some(
+            "Your organisation's owners can decide what it may do, and which changes Trigger.dev asks about first.",
+        ),
+        asks: &[],
     },
     Entry {
         id: "aws",
@@ -2353,7 +2551,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         id: "terraform",
         name: "Terraform",
-        url: "docker run -i --rm -e TFE_TOKEN hashicorp/terraform-mcp-server:1.5.0",
+        url: "docker run -i --rm -e TFE_TOKEN hashicorp/terraform-mcp-server:1.4.1",
         about: "Look up providers and modules, and work with HCP Terraform.",
         access: Access::Open,
         docs: "https://developer.hashicorp.com/terraform/mcp-server",
@@ -2380,6 +2578,34 @@ pub const ENTRIES: &[Entry] = &[
             ),
             Ask::key("API token", "ARGOCD_API_TOKEN"),
         ],
+    },
+    Entry {
+        id: "blacksmith",
+        name: "Blacksmith",
+        url: "https://mcp.blacksmith.sh/mcp",
+        about: "Find out why CI jobs failed or ran slowly, from their logs and tests.",
+        access: Access::SignIn,
+        docs: "https://docs.blacksmith.sh/blacksmith-mcp/overview",
+        category: Category::Code,
+        note: Some(
+            "For GitHub organisations whose CI runs on Blacksmith. You choose read-only, or read and write, at sign-in.",
+        ),
+        asks: &[],
+    },
+    Entry {
+        id: "greptile",
+        name: "Greptile",
+        url: "https://api.greptile.com/mcp",
+        about: "Read Greptile's code reviews, start new ones and set their rules.",
+        access: Access::Token {
+            from: "https://app.greptile.com/",
+        },
+        docs: "https://www.greptile.com/docs/mcp/setup",
+        category: Category::Code,
+        note: Some(
+            "It takes your organisation's API key. Greptile shows its tools even to a wrong key, so if an agent is refused, check the key.",
+        ),
+        asks: &[Ask::bearer("Organisation API key", "Bearer ")],
     },
     Entry {
         id: "codacy",
@@ -2544,7 +2770,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         id: "postgres",
         name: "Postgres",
-        url: "uvx postgres-mcp --access-mode=restricted",
+        url: "uvx --python 3.13 --exclude-newer 2026-12-13 git+https://github.com/crystaldba/postgres-mcp@03c9b31684c178dff0a4139811626411083cebf6 --access-mode=restricted",
         about: "Query Postgres safely, and tune indexes and health.",
         access: Access::Token {
             from: "https://github.com/crystaldba/postgres-mcp",
@@ -2726,6 +2952,17 @@ pub const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        id: "shortcut",
+        name: "Shortcut",
+        url: "https://mcp.shortcut.com/mcp",
+        about: "Work with stories, epics, iterations and docs in Shortcut.",
+        access: Access::SignIn,
+        docs: "https://www.shortcut.com/help/integrations/mcp-server",
+        category: Category::Work,
+        note: Some("You choose what it may do at sign-in: only read, or also write."),
+        asks: &[],
+    },
+    Entry {
         id: "trello",
         name: "Trello",
         url: "npx -y @delorenj/mcp-server-trello",
@@ -2744,7 +2981,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         id: "freshdesk",
         name: "Freshdesk",
-        url: "uvx freshdesk-mcp",
+        url: "uvx --python 3.13 --with mcp~=1.0 freshdesk-mcp",
         about: "Read and update Freshdesk tickets, contacts and companies.",
         access: Access::Token {
             from: "https://support.freshdesk.com/support/solutions/articles/215517",
@@ -2760,6 +2997,50 @@ pub const ENTRIES: &[Entry] = &[
                 "yourcompany.freshdesk.com",
             ),
         ],
+    },
+    Entry {
+        id: "svelte",
+        name: "Svelte",
+        url: "https://mcp.svelte.dev/mcp",
+        about: "Svelte and SvelteKit's documentation, and a check of Svelte code.",
+        access: Access::Open,
+        docs: "https://svelte.dev/docs/ai/remote-setup",
+        category: Category::Docs,
+        note: Some("The check sends the component's code to Svelte's server."),
+        asks: &[],
+    },
+    Entry {
+        id: "nuxt",
+        name: "Nuxt",
+        url: "https://nuxt.com/mcp",
+        about: "Nuxt's documentation, modules and deployment guides.",
+        access: Access::Open,
+        docs: "https://nuxt.com/docs/4.x/guide/ai/mcp",
+        category: Category::Docs,
+        note: None,
+        asks: &[],
+    },
+    Entry {
+        id: "astrodocs",
+        name: "Astro Docs",
+        url: "https://mcp.docs.astro.build/mcp",
+        about: "Search Astro's documentation.",
+        access: Access::Open,
+        docs: "https://docs.astro.build/en/guides/build-with-ai/",
+        category: Category::Docs,
+        note: None,
+        asks: &[],
+    },
+    Entry {
+        id: "langchaindocs",
+        name: "LangChain Docs",
+        url: "https://docs.langchain.com/mcp",
+        about: "Search LangChain, LangGraph and LangSmith's documentation.",
+        access: Access::Open,
+        docs: "https://docs.langchain.com/use-these-docs",
+        category: Category::Docs,
+        note: None,
+        asks: &[],
     },
     Entry {
         id: "obsidian",
@@ -2815,6 +3096,35 @@ pub const ENTRIES: &[Entry] = &[
         asks: &[],
     },
 ];
+
+/// Commands a listed server had before, which stopped working: what its package needs left PyPI
+/// or never had the version, or it broke on a newer Python. `(its id, the command it had)`.
+const MOVED: &[(&str, &str)] = &[
+    ("kagi", "uvx kagimcp"),
+    ("qdrant", "uvx mcp-server-qdrant"),
+    (
+        "terraform",
+        "docker run -i --rm -e TFE_TOKEN hashicorp/terraform-mcp-server:1.5.0",
+    ),
+    ("postgres", "uvx postgres-mcp --access-mode=restricted"),
+    ("freshdesk", "uvx freshdesk-mcp"),
+];
+
+/// Give each of `servers` that was added from this list, under a command that has since stopped
+/// working, the command that works. Its name, keys and the rest stay. One the user named or
+/// wrote differently is theirs and is left alone.
+pub fn bring_up_to_date(servers: &mut [McpServerConfig]) {
+    for server in servers.iter_mut().filter(|s| !s.is_http()) {
+        let moved = MOVED
+            .iter()
+            .any(|(id, old)| server.name == *id && command_is(old, &server.summary(), false));
+        if let Some(entry) = by_id(&server.name).filter(|_| moved) {
+            let now = entry.server();
+            server.command = now.command;
+            server.args = now.args;
+        }
+    }
+}
 
 /// The same address, whatever its case or last slash.
 fn same_url(a: &str, b: &str) -> bool {
@@ -2946,7 +3256,7 @@ impl Entry {
 
     /// Whether it runs on this computer (a command), not at an address.
     pub fn runs_here(&self) -> bool {
-        !self.url.starts_with("https://")
+        !crate::settings::is_mcp_url(self.url)
     }
 
     /// Whether it's at an address of the user's own, which they give.
@@ -3565,6 +3875,92 @@ mod tests {
         let other =
             McpServerConfig::http("mine", "https://n8n.example.com/mcp-server/http", vec![]);
         assert_eq!(of(&other), None);
+    }
+
+    /// A server added under a command that has stopped working gets the one that works, and keeps
+    /// its keys; one the user wrote themselves is left as it is.
+    #[test]
+    fn a_command_that_stopped_working_is_replaced() {
+        for (id, old) in MOVED {
+            let entry = by_id(id).unwrap();
+            assert_ne!(entry.url, *old, "{id}");
+            let mut added = McpServerConfig::parse(id, old).unwrap();
+            added.env.push(crate::settings::McpEnvVar {
+                name: "KEPT".into(),
+                value: "yes".into(),
+                secret: true,
+            });
+            added.enabled = false;
+            let mut servers = [added];
+            bring_up_to_date(&mut servers);
+            assert_eq!(of(&servers[0]), Some(entry), "{id}");
+            assert_eq!(servers[0].env.len(), 1);
+            assert!(!servers[0].enabled);
+            let once = servers.clone();
+            bring_up_to_date(&mut servers);
+            assert_eq!(servers, once, "{id}");
+        }
+        let mut mine = [
+            McpServerConfig::parse("postgres", "uvx postgres-mcp --access-mode=unrestricted")
+                .unwrap(),
+            McpServerConfig::parse("my-search", "uvx kagimcp").unwrap(),
+        ];
+        let before = mine.clone();
+        bring_up_to_date(&mut mine);
+        assert_eq!(mine, before);
+    }
+
+    /// Postgres runs read-only, from the commit that was read. The ones a newer Python broke
+    /// name the Python they work with.
+    #[test]
+    fn repaired_commands_say_what_they_need() {
+        let postgres = by_id("postgres").unwrap().server();
+        assert!(postgres.args.contains(&"--access-mode=restricted".into()));
+        let from = postgres
+            .args
+            .iter()
+            .find(|a| a.starts_with("git+"))
+            .unwrap();
+        let (repo, commit) = from.rsplit_once('@').unwrap();
+        assert_eq!(repo, "git+https://github.com/crystaldba/postgres-mcp");
+        assert!(commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()));
+        for id in ["postgres", "kagi", "qdrant", "freshdesk"] {
+            let args = by_id(id).unwrap().server().args;
+            assert_eq!(args[..2], ["--python", "3.13"], "{id}");
+        }
+    }
+
+    /// Jupyter is at an address on this computer, not a command Trek starts.
+    #[test]
+    fn jupyter_is_found_at_its_own_address() {
+        let jupyter = by_id("jupyter").unwrap();
+        assert!(!jupyter.runs_here());
+        assert_eq!(jupyter.runtime(), None);
+        let server = jupyter.server();
+        assert!(server.is_http());
+        assert_eq!(of(&server), Some(jupyter));
+        assert!(jupyter.note.unwrap().contains("jupyter-ai"));
+    }
+
+    /// What people who code look for is found by its name and by what it does.
+    #[test]
+    fn the_ones_coders_look_for_are_found() {
+        for (asked, id) in [
+            ("gpu", "runpod"),
+            ("notebooks", "kaggle"),
+            ("notebooks", "jupyter"),
+            ("w&b", "wandb"),
+            ("training runs", "wandb"),
+            ("traces", "langsmith"),
+            ("maths", "wolfram"),
+            ("code reviews", "greptile"),
+            ("background runs", "triggerdev"),
+            ("sveltekit", "svelte"),
+            ("diagrams", "mermaid"),
+            ("on-call", "rootly"),
+        ] {
+            assert!(search(asked).iter().any(|e| e.id == id), "{asked}");
+        }
     }
 
     /// Every command says what runs it: Node.js for npx, uv for uvx, Docker, and so on.
