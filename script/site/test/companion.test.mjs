@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { sep } from 'node:path';
 import test from 'node:test';
 
 const site = new URL('../../../site/', import.meta.url);
@@ -9,11 +10,13 @@ test('one switch controls the sponsorship block and every footer', () => {
   const { sponsorsEnabled } = JSON.parse(readFileSync(new URL('../script/site/ask/data.json', site), 'utf8'));
   assert.equal(typeof sponsorsEnabled, 'boolean');
   const pages = readdirSync(site, { recursive: true })
-    .filter(path => path.endsWith('.html') && !path.startsWith('remote/'));
+    .filter(path => path.endsWith('.html'))
+    .map(path => path.split(sep).join('/'));
   assert.ok(pages.includes('index.html'));
   for (const path of pages) {
     const page = readFileSync(new URL(path, site), 'utf8');
-    if (sponsorsEnabled) {
+    // The web remote has no marketing footer on any platform.
+    if (sponsorsEnabled && !path.startsWith('remote/')) {
       assert.match(page, /<footer[^>]*>.*href="https:\/\/github\.com\/sponsors\/dokyit".*<\/footer>/s, path);
       assert.equal(page.includes('class="sponsorship"'), path === 'index.html', path);
       continue;
