@@ -231,16 +231,24 @@ fn powershell_quote(s: &str) -> String {
 /// The arguments that start a `flavor` shell, or that run `command` in one. A command's shell
 /// exits when it's done (Install / Sign in rescan agents when it does), after printing what ran
 /// and how it ended; the screen stays up.
-fn shell_args(flavor: Flavor, command: Option<&str>) -> Vec<String> {
+///
+/// `path` goes in front of the PATH a POSIX shell's profile left, for the command alone (what's
+/// printed is the command as given). Set in the environment it wouldn't last: the profile runs
+/// after, and `brew shellenv` in it puts Homebrew's folder first again.
+fn shell_args(flavor: Flavor, command: Option<&str>, path: Option<&str>) -> Vec<String> {
     match (flavor, command) {
         (Flavor::Posix, None) => vec!["-l".into()],
         (Flavor::Posix, Some(c)) => {
-            let quoted = format!("'{}'", c.replace('\'', "'\\''"));
+            let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+            let quoted = quote(c);
+            let path = path
+                .map(|p| format!("export PATH={}:\"$PATH\"; ", quote(p)))
+                .unwrap_or_default();
             vec![
                 "-l".into(),
                 "-c".into(),
                 format!(
-                    "printf '\\033[1m$ %s\\033[0m\\n\\n' {quoted}; {c}; code=$?; printf '\\n\\033[2m[finished with exit code %s]\\033[0m\\n' $code; exit $code"
+                    "{path}printf '\\033[1m$ %s\\033[0m\\n\\n' {quoted}; {c}; code=$?; printf '\\n\\033[2m[finished with exit code %s]\\033[0m\\n' $code; exit $code"
                 ),
             ]
         }
@@ -403,9 +411,21 @@ fn shell_command(setting: &str, cwd: Option<PathBuf>, job: Option<&Job>) -> Comm
     );
     let command = job.map(Job::command);
     let flavor = flavor(&shell, windows);
+    // An install finds npm where Trek found it (nvm's, which a login shell that doesn't read
+    // .zshrc lacks; Trek's own Node), and keeps what Trek's own npm installs beside it.
+    let setup_env = match job {
+        Some(Job::Setup(_)) => trek_core::node::setup_env(),
+        _ => Vec::new(),
+    };
+    // A sign-in runs the copy of the CLI that Trek runs, when the machine has two: the profile's
+    // order can differ from the interactive shell's, which `login_path` has.
+    let path = setup_env
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.as_str());
     let mut cmd = CommandBuilder::new(shell);
     cmd.args(execution_policy_args(flavor, job));
-    cmd.args(shell_args(flavor, command));
+    cmd.args(shell_args(flavor, command, path));
     // The capture build's shell for a live check reads no profile and runs no AutoRun.
     if trek_core::paths::isolated() {
         cmd.args(without_profile(flavor));
@@ -418,12 +438,8 @@ fn shell_command(setting: &str, cwd: Option<PathBuf>, job: Option<&Job>) -> Comm
         // has the one Windows would give a new session (and `login_path` adds agent CLIs' folders).
         cmd.env("PATH", trek_core::detect::login_path());
     }
-    if matches!(job, Some(Job::Setup(_))) {
-        // An install finds npm where Trek found it (nvm's, which a login shell that doesn't read
-        // .zshrc lacks; Trek's own Node), and keeps what Trek's own npm installs beside it.
-        for (name, value) in trek_core::node::setup_env() {
-            cmd.env(name, value);
-        }
+    for (name, value) in &setup_env {
+        cmd.env(name, value);
     }
     if let Some(dir) = shell_cwd(cwd, flavor, windows, trek_core::paths::home(), |dir| {
         dir.is_dir()
@@ -1917,6 +1933,76 @@ mod tests {
         }
     }
 
+    /// Two copies of one CLI: the profile puts the old one first (as `brew shellenv` does), and
+    /// Trek runs the other. A sign-in with the old one can fail on a config the new one wrote.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_runs_the_copy_trek_runs_whatever_the_profile_puts_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("trek-sign-in-path-{}", std::process::id()));
+        // A quote and a space in the folder: it's quoted into the script.
+        let home = tmp.join("it's home");
+        for (dir, says) in [("old", "the old copy"), ("new", "the new copy")] {
+            let cli = home.join(dir).join("trek-fake-cli");
+            std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+            std::fs::write(&cli, format!("#!/bin/sh\necho {says} $1\n")).unwrap();
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for profile in [".zprofile", ".bash_profile"] {
+            std::fs::write(home.join(profile), "export PATH=\"$HOME/old:$PATH\"\n").unwrap();
+        }
+        let path = format!("{}:/usr/bin:/bin", home.join("new").display());
+        let run = |shell: &str, path_after: Option<&str>| {
+            let out = std::process::Command::new(shell)
+                .args(shell_args(
+                    Flavor::Posix,
+                    Some("trek-fake-cli login"),
+                    path_after,
+                ))
+                .env("HOME", &home)
+                .env("ZDOTDIR", &home)
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let mut ran = 0;
+        for shell in ["/bin/zsh", "/bin/bash"] {
+            if !Path::new(shell).exists() {
+                continue;
+            }
+            ran += 1;
+            // The environment's PATH alone loses to the profile.
+            let before = run(shell, None);
+            assert!(before.contains("the old copy login"), "{shell}: {before}");
+            let after = run(shell, Some(&path));
+            assert!(after.contains("the new copy login"), "{shell}: {after}");
+            // What's shown is the command, and nothing about PATH.
+            assert!(after.contains("$ trek-fake-cli login"), "{shell}: {after}");
+            assert!(!after.contains("PATH"), "{shell}: {after}");
+        }
+        assert!(ran > 0, "no shell to try");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Trek's own command gets Trek's PATH after the profile; the user's action and an
+    /// interactive shell keep the one their profile makes.
+    #[cfg(unix)]
+    #[test]
+    fn only_trek_s_own_commands_get_trek_s_path() {
+        let script = |job: Option<Job>| {
+            super::shell_command("", None, job.as_ref())
+                .get_argv()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert!(script(Some(Job::Setup("codex login".into()))).contains("export PATH="));
+        assert!(!script(Some(Job::Action("npm run dev".into()))).contains("export PATH="));
+        assert!(!script(None).contains("export PATH="));
+    }
+
     #[test]
     fn windows_picks_pwsh_then_windows_powershell_then_comspec() {
         let pick = |names, comspec| choose_shell("", None, true, found(names), comspec);
@@ -1986,9 +2072,9 @@ mod tests {
     #[test]
     fn each_kind_of_shell_gets_its_own_arguments() {
         // macOS: exactly what it always was.
-        assert_eq!(shell_args(Flavor::Posix, None), ["-l"]);
+        assert_eq!(shell_args(Flavor::Posix, None, None), ["-l"]);
         assert_eq!(
-            shell_args(Flavor::Posix, Some("echo 'hi'")),
+            shell_args(Flavor::Posix, Some("echo 'hi'"), None),
             [
                 "-l",
                 "-c",
@@ -1996,8 +2082,8 @@ mod tests {
             ]
         );
         // PowerShell has no login flag.
-        assert_eq!(shell_args(Flavor::PowerShell, None), ["-NoLogo"]);
-        let ps = shell_args(Flavor::PowerShell, Some("winget install it's"));
+        assert_eq!(shell_args(Flavor::PowerShell, None, None), ["-NoLogo"]);
+        let ps = shell_args(Flavor::PowerShell, Some("winget install it's"), None);
         assert_eq!((ps[0].as_str(), ps[1].as_str()), ("-NoLogo", "-Command"));
         assert!(
             ps[2].starts_with("Write-Host '$ winget install it''s'; "),
@@ -2009,9 +2095,9 @@ mod tests {
             "{}",
             ps[2]
         );
-        assert!(shell_args(Flavor::Cmd, None).is_empty());
+        assert!(shell_args(Flavor::Cmd, None, None).is_empty());
         assert_eq!(
-            shell_args(Flavor::Cmd, Some("dir")),
+            shell_args(Flavor::Cmd, Some("dir"), None),
             [
                 "/c",
                 "dir & echo. & call echo [finished with exit code %^errorlevel%]"
