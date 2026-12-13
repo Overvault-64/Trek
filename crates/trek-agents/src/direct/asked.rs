@@ -113,6 +113,20 @@ pub fn hands_on(tool: &str, args: &str) -> bool {
         })
 }
 
+/// Whether a `bash` call leaves something running by the shell's own `&`, which may yet write the
+/// files. `&&`, `2>&1` and `&>` aren't that; a quoted `&` may be taken for it, and costs a look.
+pub fn leaves_running(args: &str) -> bool {
+    let Ok(call) = serde_json::from_str::<serde_json::Value>(args) else {
+        return false;
+    };
+    let command = call["command"].as_str().unwrap_or_default().as_bytes();
+    (0..command.len()).any(|i| {
+        command[i] == b'&'
+            && !(i > 0 && matches!(command[i - 1], b'&' | b'>' | b'<' | b'|' | b'\\'))
+            && !matches!(command.get(i + 1), Some(b'&' | b'>'))
+    })
+}
+
 /// What the model is told, once, when files it was asked for aren't there: `missing` with how each
 /// stands.
 pub fn note(missing: &[(Asked, Standing)], cwd: &Path) -> String {
@@ -2754,6 +2768,15 @@ mod tests {
         assert!(hands_on("mcp_call", &call("start_thread")));
         assert!(!hands_on("mcp_call", &call("list_models")));
         assert!(!hands_on("bash", &call("delegate_task")));
+        let runs =
+            |command: &str| leaves_running(&serde_json::json!({ "command": command }).to_string());
+        assert!(runs(
+            "(sleep 30; printf x > notes.md) >/dev/null 2>&1 & echo started"
+        ));
+        assert!(runs("npm start &"));
+        assert!(!runs("make && make test 2>&1 | tail"));
+        assert!(!runs("make &> log.txt"));
+        assert!(!runs("ls"));
         let echo = r#"{"server":"x","tool":"echo","arguments":{"text":"delegate_task"}}"#;
         assert!(!hands_on("mcp_call", echo));
     }

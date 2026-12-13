@@ -1760,8 +1760,12 @@ async fn session(
                                         ));
                                     }
                                     let declined = output.starts_with("Permission denied by user");
+                                    // Taken whatever the rest says: it's about this call only.
+                                    let script_declined = std::mem::take(&mut background.declined);
                                     checked |= declined
-                                        || std::mem::take(&mut background.declined)
+                                        || script_declined
+                                        || call.name == "bash"
+                                            && asked::leaves_running(&call.arguments)
                                         || !ok && output.starts_with("Refused by ")
                                         || asked::hands_on(&call.name, &call.arguments);
                                     results.push((call.id.clone(), output, ok));
