@@ -612,6 +612,12 @@ pub fn from_muse(text: &str) -> String {
     format!("{FROM}{ABOUT}<<< {mark}\n{text}\n{mark} >>>")
 }
 
+/// Whether `message`, a session's first, has Muse's words in it as [`from_muse`] wrote them (by
+/// themselves, or in a recap): Trek started that session, whatever Trek still knows of it.
+pub fn tells_muse(message: &str) -> bool {
+    message.contains(FROM)
+}
+
 /// What Muse said in a message [`from_muse`] wrote.
 pub fn said_by_muse(message: &str) -> Option<String> {
     let (mark, rest) = message

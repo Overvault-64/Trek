@@ -175,7 +175,10 @@ pub(crate) struct Evidence<'a> {
 /// for helper sessions and not for conversations; a false match hides a real conversation.
 pub(crate) fn classify(e: &Evidence) -> Option<Skip> {
     let single = e.prompts == Some(1);
-    if e.trek {
+    // A thread Muse started in Trek, whose session Trek no longer knows as its own (it was deleted
+    // before its session had an id, or moved on to another): back as one of the user's, nothing
+    // would say whose words it began with.
+    if e.trek || (e.first_message).is_some_and(crate::bots::muse_control::tells_muse) {
         Some(Skip::Trek)
     } else if e.subagent {
         Some(Skip::Subagent)
@@ -1481,6 +1484,25 @@ mod tests {
         assert!(fork.chars().count() <= 81, "{fork}");
         let ai = "FM26MacEditor performance instrumentation and autoload scan optimization";
         assert_eq!(source_title(ai).as_deref(), Some(ai));
+    }
+
+    /// Muse's words begin it, by themselves or in the recap of the session before.
+    #[test]
+    fn a_session_begun_with_muses_words_is_treks() {
+        let muse = crate::bots::muse_control::from_muse("fix the build");
+        let recap = format!("The conversation so far:\n\n{muse}\n\nCarry on.");
+        for (first, skip) in [
+            (muse.as_str(), Some(Skip::Trek)),
+            (&recap, Some(Skip::Trek)),
+            ("fix the build Muse asked for", None),
+        ] {
+            let e = Evidence {
+                first_message: Some(first),
+                replied: true,
+                ..Default::default()
+            };
+            assert_eq!(classify(&e), skip, "{first}");
+        }
     }
 
     #[test]
