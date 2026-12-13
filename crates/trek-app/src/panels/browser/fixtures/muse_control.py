@@ -342,7 +342,10 @@ def main():
             return hold()
         run(pid, pages, data)
     finally:
-        os.killpg(worker.pid, signal.SIGTERM)
+        try:
+            os.killpg(worker.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass  # It ended by itself: macOS refuses to signal a group with nobody left in it.
         worker.wait(20)
     if sys.platform == "darwin":
         deploys(data)
