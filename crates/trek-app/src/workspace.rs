@@ -9,6 +9,7 @@ pub mod bot_access;
 pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;
+mod bot_muse;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;

@@ -276,12 +276,12 @@ define_class!(
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_web_view(
             &self,
-            _webview: &WKWebView,
+            webview: &WKWebView,
             configuration: &WKWebViewConfiguration,
             action: &WKNavigationAction,
             features: &WKWindowFeatures,
         ) -> Option<Retained<WKWebView>> {
-            self.popup(configuration, action, features)
+            self.popup(webview, configuration, action, features)
         }
 
         #[unsafe(method(webViewDidClose:))]
@@ -360,6 +360,7 @@ impl TrekUiDelegate {
     /// for an address another app opens (the bar asks about that instead).
     fn popup(
         &self,
+        webview: &WKWebView,
         configuration: &WKWebViewConfiguration,
         action: &WKNavigationAction,
         features: &WKWindowFeatures,
@@ -382,6 +383,12 @@ impl TrekUiDelegate {
         }
         let size = unsafe { features.width().zip(features.height()) }
             .map(|(w, h)| (w.doubleValue(), h.doubleValue()));
+        // A link out of a site's page that its script opens (`window.open`) goes to the person's
+        // own browser; one that asks for a size is a sign-in window, and stays.
+        if size.is_none() && super::site::leaves(v.tab, &page_url(webview), &url) {
+            let _ = v.tx.try_send(Msg::Outside(url));
+            return None;
+        }
         let url = if url.is_empty() {
             "about:blank".into()
         } else {
@@ -454,6 +461,12 @@ define_class!(
             }
             // ⌘-click and middle-click open a link beside the page, as in Safari (no opener).
             let link = unsafe { action.navigationType() } == objc2_web_kit::WKNavigationType::LinkActivated;
+            // A link out of a site's page goes to the person's own browser (`site`).
+            if main && link && super::site::leaves(v.tab, &page_url(webview), &url) {
+                decide.call((POLICY_CANCEL,));
+                let _ = v.tx.try_send(Msg::Outside(url));
+                return;
+            }
             let command = unsafe { action.modifierFlags() }.contains(NSEventModifierFlags::Command);
             let middle = unsafe { action.buttonNumber() } == 2;
             if main && link && (command || middle) && url.starts_with("http") {
@@ -566,6 +579,14 @@ define_class!(
         }
     }
 );
+
+/// The address of the page `webview` shows (empty: none yet).
+fn page_url(webview: &WKWebView) -> String {
+    unsafe { webview.URL() }
+        .and_then(|u| u.absoluteString())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
 
 /// The address a load failed on, from its error (`NSURLErrorFailingURLErrorKey`, an NSURL; or
 /// the older string key).
@@ -781,16 +802,67 @@ pub fn profile_configuration(
     }
 }
 
-/// Forget Trek bot `bot`'s website data (it was removed). macOS 14 and later; before, there's
-/// none kept to forget.
-pub fn remove_profile(bot: &str) {
-    if objc2::available!(macos = 14.0) {
-        let id = trek_core::bots::browser_profile(bot);
-        use wry::WebViewExtDarwin as _;
-        wry::WebView::remove_data_store(&id, |r| {
-            if let Err(e) = r {
-                tracing::warn!("couldn't remove a bot's browser data: {e}");
-            }
-        });
+/// Forget bot `bot`'s website data (it was removed), and tell `done` whether it's gone. WebKit
+/// deletes a data store only once nothing has it open, which can be until Trek quits: till then
+/// it's emptied, so no sign-in is left in it. macOS 14 and later; before, none is kept.
+pub fn remove_profile(bot: &str, done: impl FnOnce(bool) + Send + 'static) {
+    use objc2_web_kit::WKWebsiteDataStore;
+    if !objc2::available!(macos = 14.0) {
+        return done(true);
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return done(false);
+    };
+    let id = trek_core::bots::browser_profile(bot);
+    let done = std::cell::Cell::new(Some(done));
+    let answer = RcBlock::new(move |error: *mut NSError| {
+        // SAFETY: WebKit's error, or null when the store is gone.
+        if let Some(error) = unsafe { error.as_ref() } {
+            let why = error.localizedDescription();
+            tracing::info!("a removed bot's browser data is still open: {why}");
+            empty_profile(&id);
+        }
+        if let Some(done) = done.take() {
+            done(error.is_null());
+        }
+    });
+    // WebKit answers only with its network process up, which no page may have started yet: asking
+    // which sites have cookies in the Browser's own data starts it.
+    let up = RcBlock::new(move |_| {
+        // SAFETY: on the main thread, where WebKit answers; macOS 14, checked above.
+        unsafe {
+            WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(
+                &objc2_foundation::NSUUID::from_bytes(id),
+                &answer,
+                mtm,
+            );
+        }
+    });
+    // SAFETY: on the main thread; the handler takes the records, which it leaves alone.
+    unsafe {
+        let store = WKWebsiteDataStore::defaultDataStore(mtm);
+        let cookies =
+            objc2_foundation::NSSet::setWithObject(objc2_web_kit::WKWebsiteDataTypeCookies);
+        store.fetchDataRecordsOfTypes_completionHandler(&cookies, &up);
+    }
+}
+
+/// Take everything out of data store `id`, which is open.
+fn empty_profile(id: &[u8; 16]) {
+    use objc2_web_kit::WKWebsiteDataStore;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let emptied = RcBlock::new(|| tracing::info!("a removed bot's browser data is emptied"));
+    // SAFETY: on the main thread, with an identifier that names a store (macOS 14, which the
+    // caller checked).
+    unsafe {
+        let id = objc2_foundation::NSUUID::from_bytes(*id);
+        WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm)
+            .removeDataOfTypes_modifiedSince_completionHandler(
+                &WKWebsiteDataStore::allWebsiteDataTypes(mtm),
+                &objc2_foundation::NSDate::distantPast(),
+                &emptied,
+            );
     }
 }

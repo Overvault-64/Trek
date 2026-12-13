@@ -137,7 +137,10 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
                 let result = match verb {
                     "wait" => wait(&workspace, arg, cx).await,
                     "shot" => shot(&workspace, &dir, arg, cx).await,
-                    "browser" => browser(&workspace, &dir, arg, cx).await,
+                    "browser" => browser(&workspace, &dir, arg, false, cx).await,
+                    // `muse <what>`: the same on Muse's page in Bots, which the tool panel (and so
+                    // `browser`, and the agents' tools) never holds.
+                    "muse" => browser(&workspace, &dir, arg, true, cx).await,
                     "artifacts" => artifacts(&workspace, &dir, arg, cx).await,
                     "editor" if arg.starts_with("snap ") => {
                         editor_snap(&workspace, &dir, arg["snap ".len()..].trim(), cx).await
@@ -1708,6 +1711,7 @@ async fn browser(
     ws: &Entity<Workspace>,
     dir: &Path,
     arg: &str,
+    muse: bool,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
     let (cmd, rest) = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1720,10 +1724,15 @@ async fn browser(
             .ok()
             .map(|r| r.read(cx).view().clone());
         view.and_then(|v| v.downcast::<crate::root::TrekWindow>().ok())
-            .and_then(|trek| trek.read(cx).right_panel.read(cx).browser())
+            .and_then(|trek| match muse {
+                true => trek.read(cx).bots.read(cx).muse_panel(),
+                false => trek.read(cx).right_panel.read(cx).browser(),
+            })
     })?;
-    let panel = panel
-        .ok_or_else(|| anyhow::anyhow!("browser: the Browser tool isn't open (tools browser)"))?;
+    let panel = panel.ok_or_else(|| match muse {
+        true => anyhow::anyhow!("muse: its page isn't open (bots muse <url>)"),
+        false => anyhow::anyhow!("browser: the Browser tool isn't open (tools browser)"),
+    })?;
     match cmd {
         "new-tab" | "tab-at" | "only" | "sweep" | "pressure" | "keep-awake" | "tab-menu" => main
             .update(cx, |_, window, cx| {
@@ -5251,6 +5260,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 ws.bots_demo(cx);
                 *TELEGRAM.lock().unwrap() = ws.gateway_demo(cx);
                 *GROK.lock().unwrap() = ws.grok_demo(cx);
+            }
+            // `bots muse [url]`: Muse, its page a fixture's at `url` (none: muse.ai itself).
+            ("bots", n) if n == "muse" || n.starts_with("muse ") => {
+                ws.muse_demo(&n["muse".len()..], cx)?;
+                ws.open_bots(cx);
             }
             // `bots accounts`: two sample Gmail sign-ins and a Google Calendar in Settings ›
             // Connections (none reachable), for a bot's Access by account and by kind.
