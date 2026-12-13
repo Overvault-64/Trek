@@ -726,7 +726,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["sign-in-demo start", "wait 600", "sign-in-demo done", "wait 2500", "count terminal-login-note 1"]
-how = { macos = "The same on both: while a login terminal is open for an agent that wasn't signed in, Trek asks that agent every few seconds; when its terminal ends, what Trek knows of the agent is read again at once.", windows = "The same on both." }
+how = { macos = "The same on both: while a login terminal is open for an agent that wasn't signed in, Trek asks that agent every few seconds; when its terminal ends, what Trek knows of the agent is read again at once. Its command runs in the login shell with Trek's own PATH put first once the profile has run (Linux too), so of two copies of a CLI it signs in with the one Trek runs.", windows = "The same on both. PowerShell starts with Trek's own PATH (`detect::login_path`)." }
 note = "A login that's the agent's whole TUI (droid, qwen, pi) never exits, and the one that does (claude auth login, codex login) was read again only when the usual spacing allowed (30 s, Claude Code's 120 s, or once a run for the others), so a user saw \"Not signed in\" until a restart. Now a toast, the terminal's tab, a strip beside it in the dock and the agent's row in Settings say \"Signed in to Droid. You can close the terminal.\""
 code = ["crates/trek-app/src/workspace/sign_in.rs", "crates/trek-app/src/workspace/usage.rs", "crates/trek-app/src/workspace/node_setup.rs", "crates/trek-app/src/terminal_dock.rs", "crates/trek-app/src/ide/panel.rs", "crates/trek-app/src/panels/terminal.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-core/src/catalog.rs"]
 tests = ["crates/trek-app/tests/sign_in.rs", "crates/trek-core/src/catalog.rs"]
@@ -1156,7 +1156,7 @@ linux = "yes"
 live = ["route project:{project}", "pace 0", "send Read the project, then run a command that needs permission", "wait permission 30000", "approve", "wait idle 30000", "wait 1000", "count tool-group* 1+"]
 how = { macos = "bash.", windows = "Git for Windows' bash (never WSL's), the script handed over whole; background tasks end with the session through a job object. cmd.exe where Git for Windows isn't installed." }
 code = ["crates/trek-agents/src/direct.rs", "crates/trek-agents/src/direct/executor.rs", "crates/trek-agents/src/direct/search.rs"]
-tests = ["crates/trek-agents/src/direct.rs", "crates/trek-agents/src/direct/search.rs", "crates/trek-agents/src/direct/script.rs", "crates/trek-script/examples/harness.rs", "crates/trek-bench/tests/bench.rs"]
+tests = ["crates/trek-agents/src/direct.rs", "crates/trek-agents/src/direct/asked.rs", "crates/trek-agents/src/direct/search.rs", "crates/trek-agents/src/direct/script.rs", "crates/trek-script/examples/harness.rs", "crates/trek-bench/tests/bench.rs"]
 
 [[feature.promise]]
 what = "An empty or reasoning-only answer gets more output room, then one step less effort, then a nudge, each with a note, before the answer stops"
@@ -1169,6 +1169,12 @@ what = "Output capped by OpenRouter credit goes straight to less effort, and the
 macos = "crates/trek-agents/src/direct.rs::output_capped_by_credit_goes_straight_to_less_effort_and_says_why"
 windows = "crates/trek-agents/src/direct.rs::output_capped_by_credit_goes_straight_to_less_effort_and_says_why"
 linux = "crates/trek-agents/src/direct.rs::output_capped_by_credit_goes_straight_to_less_effort_and_says_why"
+
+[[feature.promise]]
+what = "A file asked for by name that's missing or empty when the model says it's done is pointed out once, with a chance to put it right"
+macos = "crates/trek-agents/src/direct.rs::a_file_asked_for_that_isnt_there_is_said_once_and_put_right"
+windows = "crates/trek-agents/src/direct.rs::a_file_asked_for_that_isnt_there_is_said_once_and_put_right"
+linux = "crates/trek-agents/src/direct.rs::a_file_asked_for_that_isnt_there_is_said_once_and_put_right"
 
 [[feature]]
 id = "google-agents-user-driven"
@@ -1949,7 +1955,7 @@ tests = ["crates/trek-agents/src/lib.rs", "crates/trek-agents/src/tests_cmd_args
 [[feature]]
 id = "mcp-sign-in"
 area = "Agents"
-what = "Remote MCP servers: sign in from Settings › Connections (OAuth in the browser), add a well-known one in a click from the page or the integrations sheet (188 servers with their makers' logos, by category, searchable; a command names its runtime and asks for its keys first; Microsoft 365's servers sign in with a code), switch a server's tools on or off; a signed-in server reaches every agent through Trek, which keeps its token"
+what = "Remote MCP servers: sign in from Settings › Connections (OAuth in the browser), add a well-known one in a click from the page or the integrations sheet (189 servers with their makers' logos, by category, searchable; a command names its runtime and asks for its keys first; Microsoft 365's servers sign in with a code; Google Colab's works through a page in the user's browser, and an agent that doesn't look again for the tools that brings reaches them through `trek-mcp filter`), switch a server's tools on or off; a signed-in server reaches every agent through Trek, which keeps its token"
 macos = "yes"
 windows = "yes"
 linux = "yes"

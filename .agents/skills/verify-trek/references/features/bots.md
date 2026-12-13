@@ -11,7 +11,12 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 - What it's doing is said in words: **Working**, **Needs you** (ember), **Finished** (emerald), **On a timer** (the chip shows when, "weekdays 08:30"), and **Paused** only when the user paused it. An idle bot shows its role and newest line, no state word.
 - The sidebar's Bots row shows a count of the bots that need you.
 
-**Characters.** Trek ships eight characters, glazed ceramic figurines (`crates/trek-assets/assets/bots/pal-<n>-<64|128|256>.png`). A bot without one gets its own from its id. Any image of your own can be picked instead; it's copied into `bots/avatars/` in Trek's data folder.
+**Characters.** Eight, each a set of pictures: kitten, bunny, axolotl, yeti, frog, bear, dragon and fox, dressed in their own thing (a scarf, a bow, glasses, headphones, a bow tie, a beanie) or plain. New bot and Settings pick the character (`bot-avatar#<1..8>`), then plain or dressed (`bot-outfit#0` / `bot-outfit#1`), or **Shuffle** (`bot-shuffle`). A new bot gets a look no other bot has while one is left. Saved choices and uploaded images stay; a bot saved with the older drawn shapes and colours becomes the nearest character.
+
+- The picture says what the bot is doing: a hand on its chin (thinking), a laptop (working), a wave (needs you), arms up then back to itself (finished), sad (failed), asleep (paused, or nobody by for a couple of minutes). When a new message comes in it brings a letter, and a click on it is a pat.
+- It breathes, blinks and glances at times of its own, and looks toward a pointer near it. With motion off it holds its pose. Off screen or in a hidden window it stops.
+- The phone receives a still PNG of the same character through the existing icon request, by a key that changes with the picture.
+- `script/bots/pack.py <folder>` makes the app's pictures from full-size frames.
 
 **The chat** (right, `bot-chat`):
 
@@ -62,7 +67,7 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 
 **Settings** (`bot-settings`, a sheet over the chat; picking another bot closes it, from the list or from elsewhere: an alert, the palette, `bots pick`):
 
-- The character and picture picker (`bot-avatars`, `bot-avatar#<n>`, `bot-avatar-image`).
+- The character and picture picker (`bot-avatars`, `bot-avatar#<n>`, `bot-outfit#<n>`, `bot-shuffle`, `bot-avatar-image`).
 - Name, role and standing instructions, or the platform's own fields (Telegram's descriptions and commands, a model). Save is `bot-save`; read back is `bot-reload`.
 - A Trek bot's schedule and what it does then.
 - A Telegram bot's own section: how reading it goes (`bot-reading`), **Answered by** (`bot-answers`), **Approve from Telegram** (`bot-approve-chat`), the people paired (`bot-people`, `bot-person#<n>`, **Unpair** `bot-unpair#<n>`), and the pairing card (`bot-pair-card`; **Pair someone else** `bot-pair` opens it again).
@@ -79,7 +84,7 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 
 **Connect** (`hire-connect`, or `bots-empty-connect`; `bot-add-flow`) adds a bot from another platform: pick the platform, paste its credential, check it, pick what to add. MausBot takes no credential: **Connect to MausBot** (`add-check`), then the code MausBot shows beside Allow (`add-mausbot-allow`, `add-mausbot-code`) until the person presses Allow there, then its bots.
 
-**No bots yet** (`bots-empty`): seven of the characters in a row, "A bot is a thread with a standing job.", New bot and Connect a bot.
+**No bots yet** (`bots-empty`): all eight characters in a row that shrinks with the window, "A bot is a thread with a standing job.", New bot and Connect a bot.
 
 ### Platforms
 
@@ -231,7 +236,7 @@ Then in the isolated app: `control click hire-connect // click add-platform-maus
   - `memory.rs`: each bot's notes, `learned` (its `Remember:` lines) and `brief` (what a thread starts with).
   - `group.rs`: group chats' rules (mentions, routing, rounds, guardrails) and `bots/groups.json`.
   - `ROLES` and `PALS` (`mod.rs`): New bot's roles and the characters; `store.rs`: `Avatar`, unread counts.
-- **Characters:** `crates/trek-assets/assets/bots/pal-<1..8>-<64|128|256>.png`.
+- **Characters:** `crates/trek-assets/assets/bots/<character>-<dressed|plain>-<pose>.webp`; `crates/trek-app/src/bots/cast.rs` reads them and cuts them to size, `bots/portrait.rs` picks the pose and moves it.
   - `schedule.rs`, `store.rs`.
 - **App:**
   - `crates/trek-app/src/workspace/bots.rs`: state, sending, polling, schedules, alerts, and `bots_demo`.

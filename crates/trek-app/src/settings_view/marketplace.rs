@@ -1529,6 +1529,9 @@ impl IntegrationsSheet {
                 "{runs_with}It acts as you, with the sign-in of {}'s own command line: run {login} once in a terminal.",
                 entry.name
             ),
+            Access::Browser { account } => format!(
+                "{runs_with}It works through a page in your browser, as the {account} account you're signed in to there. Trek never has that sign-in."
+            ),
             Access::SignIn => format!(
                 "Trek opens {}'s sign-in in your browser, registers itself there, and keeps the sign-in in {store}. Agents reach the server through Trek, so none of them is handed the token.",
                 entry.name
