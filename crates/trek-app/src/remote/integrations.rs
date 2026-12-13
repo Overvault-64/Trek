@@ -11,6 +11,7 @@
 //! Sign-ins: a code to enter (Microsoft's) is left for the phone to show and open; a browser
 //! sign-in opens in this computer's browser, since its page comes back to this computer.
 
+use crate::bots::Character;
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
 use gpui_kit::{AssetSource as _, Context};
@@ -68,9 +69,28 @@ fn category_key(c: Category) -> String {
     format!("{c:?}").to_lowercase()
 }
 
+/// Phones, including older versions, already request these as PNGs.
+pub(super) enum Picture {
+    Character(Character),
+    File(String, Vec<u8>, bool),
+}
+
+/// What a bot without its key says on the phone.
+fn missing_key_words(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Telegram => "Needs its bot token from @BotFather",
+        Platform::Openai => "Needs its OpenAI API key",
+        Platform::Xai => "Needs its xAI API key",
+        Platform::Manus => "Needs its Manus API key",
+        Platform::GrokBot => "Needs the routine's webhook key",
+        Platform::Custom => "Needs its bearer token",
+        Platform::Trek | Platform::MausBot | Platform::Muse => "Needs its sign-in",
+    }
+}
+
 /// The hash a phone keeps one of Trek's characters by.
 fn pal_hash(n: u8) -> String {
-    super::icons::hash_of(&format!("pal:{n}"))
+    super::icons::hash_of(&Character::of(n).key())
 }
 
 pub(super) fn avatar_hash(a: &Avatar) -> String {
@@ -141,13 +161,7 @@ impl Workspace {
                 } else if missing {
                     (
                         tr::BotState::NeedsKey,
-                        format!(
-                            "Needs its {}",
-                            b.platform
-                                .credential()
-                                .unwrap_or("credential")
-                                .to_lowercase()
-                        ),
+                        missing_key_words(b.platform).to_string(),
                     )
                 } else if let Some(words) = conflict.clone() {
                     (tr::BotState::Error, words)
@@ -581,7 +595,14 @@ impl Workspace {
             effort: None,
             schedule,
             routine,
-            avatar: pal.map(Avatar::pal),
+            // The companion sends the role's suggestion even without a user choice.
+            avatar: pal.map(|n| {
+                if role.is_some_and(|r| r.pal == n) {
+                    Avatar::available(&self.bots.bots, n)
+                } else {
+                    Avatar::pal(n)
+                }
+            }),
             project,
             access: None,
         };
@@ -704,6 +725,11 @@ impl Workspace {
                     Access::DeviceCode => tr::CatalogAccess::DeviceCode,
                     Access::Cli { login } => tr::CatalogAccess::Cli {
                         login: login.to_string(),
+                    },
+                    // In the words every iPhone app already has: "It uses the sign-in of Google
+                    // in your browser on …".
+                    Access::Browser { account } => tr::CatalogAccess::Cli {
+                        login: format!("{account} in your browser"),
                     },
                 },
                 asks: e
@@ -852,16 +878,7 @@ impl Workspace {
     pub(super) fn remote_integration_icon(
         &self,
         req: &tr::IconRequest,
-    ) -> Option<tr::HostResult<(String, Vec<u8>, bool)>> {
-        let pal = |n: u8| -> tr::HostResult<(String, Vec<u8>, bool)> {
-            let n = n.clamp(1, bots::PALS);
-            let bytes = crate::assets::Assets
-                .load(&format!("bots/pal-{n}-128.png"))
-                .ok()
-                .flatten()
-                .ok_or_else(|| tr::HostError::not_found("No such character"))?;
-            Ok((format!("pal:{n}"), bytes.into_owned(), false))
-        };
+    ) -> Option<tr::HostResult<Picture>> {
         if let Some(id) = &req.integration {
             return Some((|| {
                 let path = crate::settings_view::marketplace::logo_path(id)
@@ -871,7 +888,7 @@ impl Workspace {
                     .ok()
                     .flatten()
                     .ok_or_else(|| tr::HostError::not_found("No logo for that"))?;
-                Ok((
+                Ok(Picture::File(
                     format!("integration:{id}"),
                     bytes.into_owned(),
                     path.ends_with(".svg"),
@@ -879,7 +896,9 @@ impl Workspace {
             })());
         }
         if let Some(n) = req.pal {
-            return Some(pal(n));
+            return Some(Ok(Picture::Character(Character::of(
+                n.clamp(1, bots::PALS),
+            ))));
         }
         let id = req.bot.as_ref()?;
         let Some(bot) = self.bot(id) else {
@@ -888,13 +907,13 @@ impl Workspace {
             )));
         };
         Some(match bot.avatar() {
-            Avatar::Pal(n) => pal(n),
+            Avatar::Pal(n) => Ok(Picture::Character(Character::of(n))),
             Avatar::Image(path) => std::fs::read(&path)
                 .map(|bytes| {
                     let svg = path
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-                    (format!("file:{}", path.display()), bytes, svg)
+                    Picture::File(format!("file:{}", path.display()), bytes, svg)
                 })
                 .map_err(|_| tr::HostError::not_found("Its picture isn't there any more.")),
         })

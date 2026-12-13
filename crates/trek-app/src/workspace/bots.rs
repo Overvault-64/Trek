@@ -131,6 +131,9 @@ impl Workspace {
         if !self.bots.loaded {
             self.bots.loaded = true;
             self.bots.bots = bots::store::load();
+            if Avatar::assign_missing(&mut self.bots.bots) {
+                self.bots_save();
+            }
             // A chat app's bot from before Trek's bots could answer for one: nobody is paired
             // and the user answers, as they did, until they pick a bot on its page.
             for b in self.bots.bots.iter_mut() {
@@ -553,6 +556,7 @@ impl Workspace {
         }
         let id = bot.id.clone();
         self.bots.bots.push(bot);
+        Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         self.bot_note(
             &id,
@@ -649,6 +653,7 @@ impl Workspace {
             .unwrap_or_default();
         let id = bot.id.clone();
         self.bots.bots.push(bot);
+        Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         self.bot_note(&id, "Made in Trek", false);
         self.bots.selected = Some(id.clone());
@@ -1889,8 +1894,10 @@ impl Workspace {
         echo.config.model = Some("gpt-5.5".into());
         echo.config.instructions = Some("Write short, plain answers.".into());
         let mut brief = Bot::new(Platform::GrokBot, "Lead: morning brief");
+        brief.avatar = Some(Avatar::dress(1, false));
         brief.endpoint = Some("https://api.x.ai/hooks/routine/demo".into());
         let mut gateway = Bot::new(Platform::Custom, "OpenClaw main");
+        gateway.avatar = Some(Avatar::dress(8, false));
         gateway.endpoint = Some("http://127.0.0.1:18789/v1".into());
         gateway.remote_id = Some("openclaw/main".into());
         gateway.detail = "openclaw/main".into();
@@ -2019,6 +2026,7 @@ impl Workspace {
         self.bots.bots = vec![
             maple, juniper, quill, bramble, scout, helper, cue, echo, brief, gateway,
         ];
+        Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         for b in self.bots.bots.clone() {
             self.bot_log_save(&b.id);

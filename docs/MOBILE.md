@@ -1350,7 +1350,8 @@ A browser sign-in (Google, Slack…) redirects to the Mac's loopback, which a ph
 it carries no code: the Mac's browser has the page and the phone says to finish there.
 `connection_catalog` is the catalog the Mac's Add sheet shows: `categories`, every `entry` with how
 it lets Trek in (`access.kind` `sign_in` · `open` · `token` · `own_client` · `device_code` · `cli`),
-what it `asks` for, whether it's `added`, and its `logo` (`icon` with `integration`). Search is the
+(a server that works through a page in the computer's browser, Google Colab's, is a `cli` whose
+`login` says so), what it `asks` for, whether it's `added`, and its `logo` (`icon` with `integration`). Search is the
 phone's own, over the same words as the Mac's. `connection_action` adds an entry with its values in
 order (secrets go to the Mac's Keychain, never settings.json), removes, turns on or off, signs in,
 cancels a sign-in, signs out, checks again, `set_values` a key again, or `set_client` keeps the
@@ -1388,6 +1389,9 @@ Mac's status line does (`"cached":"92% cached"`, and `cached_detail` in words).
 
 Codes: `bad_request` · `unauthorized` · `pairing_failed` · `rate_limited` · `unsupported_protocol` ·
 `not_found` · `conflict` (e.g. the request was already answered) · `host_error`.
+
+The Mac works on eight of a phone's reads at once; up to 64 more wait their turn (a list of bots asks
+for every portrait together), and one past that is `rate_limited`.
 
 ## Mac side: `crates/trek-remote`
 

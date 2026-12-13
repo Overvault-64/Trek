@@ -11,6 +11,13 @@
 //! nor called; and one that sends, submits, deletes, spends or shares goes on only once Trek
 //! says the owner allowed it on their card (`trek_ipc::remote::GUARD`, over the session's
 //! channel; without one it's refused). A line Trek can't read as a message never reaches it.
+//!
+//! `--late <tool> <note>`: the server's other tools come only once `<tool>` has connected it to
+//! something (`trek_core::mcp_catalog::LateTools`: Google Colab's, once its page is open). The
+//! note joins that tool's description. The server says when they come, but not every agent
+//! looks (Codex doesn't), so one that isn't known to is given two tools more: [`LIST_TOOL`],
+//! what the server has now, and [`CALL_TOOL`], any of it by name. Both become the request they
+//! stand for before anything is judged, so what's off or a bot's is held the same way.
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -24,7 +31,135 @@ fn off_words(tool: &str) -> String {
 
 /// The ids of `tools/list` requests on their way, as JSON text: their answers are the ones to
 /// trim.
-type Listing = Arc<Mutex<HashSet<String>>>;
+type Listing = Arc<Mutex<Asked>>;
+
+/// What the agent has asked that shapes what it's answered.
+#[derive(Debug, Default)]
+struct Asked {
+    /// `tools/list` requests of its own.
+    lists: HashSet<String>,
+    /// Calls of [`LIST_TOOL`], on their way as a `tools/list`.
+    as_text: HashSet<String>,
+    /// It's an agent that lists the tools again when the server says they changed
+    /// ([`LOOKS_AGAIN`]).
+    looks_again: bool,
+}
+
+/// The agents (as they name themselves in `initialize`) that list a server's tools again when it
+/// says they changed, so need no other way to the late ones. Tried with a server whose tools
+/// came late: Claude Code 2.1.346, OpenCode 1.19.6, and Trek's own agent.
+const LOOKS_AGAIN: [&str; 3] = ["claude-code", "opencode", "Trek"];
+
+/// The tool that says what a server whose tools come late has now.
+const LIST_TOOL: &str = "list_tools";
+/// The tool that calls one of them by name.
+const CALL_TOOL: &str = "call_tool";
+
+/// A server whose tools come late (`--late`).
+#[derive(Debug, Clone, PartialEq)]
+struct Late {
+    /// The tool that brings the rest.
+    opens: String,
+    /// What's added to its description.
+    note: String,
+}
+
+impl Late {
+    /// The two tools for an agent that doesn't look again.
+    fn tools(&self) -> [Value; 2] {
+        let opens = &self.opens;
+        [
+            json!({
+                "name": LIST_TOOL,
+                "description": format!("The tools this server has right now, with what each takes. More come once {opens} has answered true: call this then if they aren't among your own tools, and {CALL_TOOL} to use them."),
+                "inputSchema": { "type": "object", "properties": {} },
+            }),
+            json!({
+                "name": CALL_TOOL,
+                "description": format!("Call one of this server's tools by its name, as {LIST_TOOL} gives it."),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "The tool's name" },
+                        "arguments": { "type": "object", "description": "What it takes" },
+                    },
+                    "required": ["name"],
+                },
+            }),
+        ]
+    }
+
+    /// The server's list `tools` as text.
+    fn listed(&self, tools: &[Value]) -> String {
+        let mut out = String::new();
+        for tool in tools {
+            let mut schema = tool["inputSchema"].clone();
+            if let Some(s) = schema.as_object_mut() {
+                s.remove("$schema");
+            }
+            out.push_str(&format!(
+                "{}: {}\n  arguments: {schema}\n",
+                tool["name"].as_str().unwrap_or_default(),
+                tool["description"].as_str().unwrap_or_default(),
+            ));
+        }
+        if tools.iter().all(|t| t["name"] == *self.opens) {
+            out.push_str(&format!(
+                "That's all for now: the rest come once {} has answered true.\n",
+                self.opens
+            ));
+        }
+        out
+    }
+}
+
+/// A call of [`LIST_TOOL`] or [`CALL_TOOL`] as the request it stands for; anything else as it
+/// is. `Err`: what the agent is told instead.
+fn unwrapped(mut msg: Value, listing: &Listing) -> Result<Value, Value> {
+    if msg["method"] != "tools/call" {
+        return Ok(msg);
+    }
+    let id = msg.get("id").cloned().unwrap_or(Value::Null);
+    match msg["params"]["name"].as_str() {
+        Some(LIST_TOOL) if !id.is_null() => {
+            listing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_text
+                .insert(id.to_string());
+            Ok(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/list" }))
+        }
+        Some(CALL_TOOL) => {
+            let asked = msg["params"]["arguments"].take();
+            let name = asked["name"].as_str().unwrap_or_default().to_string();
+            if name.is_empty() || name == CALL_TOOL {
+                let why =
+                    format!("{CALL_TOOL} needs the name of one of the tools {LIST_TOOL} gives.");
+                return Err(tool_error(&id, &why));
+            }
+            // Some models write the arguments as text.
+            let arguments = match &asked["arguments"] {
+                Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
+                other => other.clone(),
+            };
+            let arguments = match arguments {
+                Value::Null => json!({}),
+                Value::Object(_) => arguments,
+                _ => {
+                    return Err(tool_error(&id, "arguments must be an object."));
+                }
+            };
+            msg["params"]["name"] = json!(name);
+            msg["params"]["arguments"] = arguments;
+            // The list, by this way round, is that list.
+            if name == LIST_TOOL {
+                return unwrapped(msg, listing);
+            }
+            Ok(msg)
+        }
+        _ => Ok(msg),
+    }
+}
 
 /// What's held back: tools switched off, and, for a bot's server, what Trek reads its calls as.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -32,6 +167,8 @@ struct Held {
     off: HashSet<String>,
     /// The server's name, when it's a bot's (`--guard`).
     guard: Option<String>,
+    /// When its tools come late (`--late`).
+    late: Option<Late>,
 }
 
 impl Held {
@@ -97,6 +234,15 @@ fn inbound(msg: Value, held: &Held, listing: &Listing) -> (Option<Value>, Vec<Va
             ((!on.is_empty()).then_some(Value::Array(on)), answers, asks)
         }
         msg => {
+            let msg = match held.late.is_some().then(|| unwrapped(msg.clone(), listing)) {
+                Some(Err(said)) => {
+                    // A call without an id has no one to tell.
+                    let said = (!said["id"].is_null()).then_some(said);
+                    return (None, said.into_iter().collect(), vec![]);
+                }
+                Some(Ok(msg)) => msg,
+                None => msg,
+            };
             let name = msg["params"]["name"].as_str().unwrap_or_default();
             let arguments = msg["params"]
                 .get("arguments")
@@ -118,11 +264,20 @@ fn inbound(msg: Value, held: &Held, listing: &Listing) -> (Option<Value>, Vec<Va
                     vec![],
                     vec![json!({ "call": msg, GUARD_KEY: held.guard })],
                 ),
-                (Some("tools/list"), Some(id)) => {
+                (Some("initialize"), _) => {
+                    let who = msg["params"]["clientInfo"]["name"].as_str();
                     listing
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(id.to_string());
+                        .looks_again = who.is_some_and(|w| LOOKS_AGAIN.contains(&w));
+                    (Some(msg), vec![], vec![])
+                }
+                (Some("tools/list"), Some(id)) => {
+                    let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+                    if !asked.as_text.contains(&id.to_string()) {
+                        asked.lists.insert(id.to_string());
+                    }
+                    drop(asked);
                     (Some(msg), vec![], vec![])
                 }
                 _ => (Some(msg), vec![], vec![]),
@@ -142,15 +297,38 @@ fn outbound(mut msg: Value, held: &Held, listing: &Listing) -> Value {
                 .collect(),
         );
     }
-    let ours = msg.get("method").is_none()
-        && msg.get("id").is_some_and(|id| {
-            listing
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id.to_string())
-        });
-    if ours && let Some(tools) = msg["result"]["tools"].as_array_mut() {
+    let (ours, as_text, looks_again) = match msg.get("id").filter(|_| msg.get("method").is_none()) {
+        Some(id) => {
+            let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+            let id = id.to_string();
+            (
+                asked.lists.remove(&id),
+                asked.as_text.remove(&id),
+                asked.looks_again,
+            )
+        }
+        None => (false, false, false),
+    };
+    if !ours && !as_text {
+        return msg;
+    }
+    let last_page = msg["result"]["nextCursor"]
+        .as_str()
+        .is_none_or(str::is_empty);
+    if let Some(tools) = msg["result"]["tools"].as_array_mut() {
         tools.retain(|t| t["name"].as_str().is_none_or(|n| held.listed(n)));
+        if let Some(late) = &held.late {
+            if let Some(opens) = tools.iter_mut().find(|t| t["name"] == *late.opens) {
+                let said = opens["description"].as_str().unwrap_or_default().trim();
+                opens["description"] = json!(format!("{said}\n\n{}", late.note).trim());
+            }
+            if as_text {
+                let text = late.listed(tools);
+                msg["result"] = json!({ "content": [{ "type": "text", "text": text }] });
+            } else if last_page && !looks_again {
+                tools.extend(late.tools());
+            }
+        }
     }
     msg
 }
@@ -296,7 +474,7 @@ fn program_for(command: &str) -> std::path::PathBuf {
     command.into()
 }
 
-/// `[--guard server] --off a --off b -- command args…` as what's held back and the command line.
+/// `[--guard server] --off a --off b [--late tool note] -- command args…` as what's held back and the command line.
 fn parse_args(args: &[String]) -> Result<(Held, &[String]), String> {
     let mut held = Held::default();
     let mut i = 0;
@@ -315,6 +493,16 @@ fn parse_args(args: &[String]) -> Result<(Held, &[String]), String> {
                     .insert(args.get(i + 1).ok_or("--off needs a tool's name")?.clone());
                 i += 2;
             }
+            "--late" => {
+                let (Some(opens), Some(note)) = (args.get(i + 1), args.get(i + 2)) else {
+                    return Err("--late needs a tool's name and a note".into());
+                };
+                held.late = Some(Late {
+                    opens: opens.clone(),
+                    note: note.clone(),
+                });
+                i += 3;
+            }
             "--guard" => {
                 held.guard = Some(
                     args.get(i + 1)
@@ -327,7 +515,7 @@ fn parse_args(args: &[String]) -> Result<(Held, &[String]), String> {
         }
     }
     Err(
-        "no command: trek-mcp filter [--guard <server>] [--off <tool>]… -- <command> [args…]"
+        "no command: trek-mcp filter [--guard <server>] [--off <tool>]… [--late <tool> <note>] -- <command> [args…]"
             .into(),
     )
 }
@@ -421,6 +609,7 @@ mod tests {
         Held {
             off: set(names),
             guard: None,
+            late: None,
         }
     }
 
@@ -429,6 +618,7 @@ mod tests {
         let held = Held {
             off: set(&[]),
             guard: Some("gmail".into()),
+            late: None,
         };
         let listing: Listing = Default::default();
         let call = |name: &str| json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": name, "arguments": { "to": "a@example.com" } } });
@@ -492,7 +682,7 @@ mod tests {
         let trimmed = outbound(tools("l1"), &off, &listing);
         assert_eq!(trimmed["result"]["tools"], json!([{ "name": "read" }]));
         assert_eq!(trimmed["result"]["nextCursor"], "2");
-        assert!(listing.lock().unwrap().is_empty());
+        assert!(listing.lock().unwrap().lists.is_empty());
         // A request of the server's own, and a notification, pass.
         let ask = json!({ "jsonrpc": "2.0", "id": "l1", "method": "roots/list" });
         assert_eq!(outbound(ask.clone(), &off, &listing), ask);
@@ -500,6 +690,139 @@ mod tests {
         let (on, said, _) = inbound(json!([call("write"), call("read")]), &off, &listing);
         assert_eq!(on, Some(json!([call("read")])));
         assert_eq!(said.len(), 1);
+    }
+
+    /// A server whose tools come late (`--late`): an agent that doesn't look again is given two
+    /// tools that reach them, each judged as the one it stands for; one that does look isn't.
+    #[test]
+    fn late_tools_are_reached_by_an_agent_that_doesnt_look_again() {
+        let args: Vec<String> = [
+            "--off",
+            "delete_cell",
+            "--late",
+            "open_page",
+            "Keep it open.",
+            "--",
+            "uvx",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (held, line) = parse_args(&args).unwrap();
+        assert_eq!(line, ["uvx"]);
+        assert!(parse_args(&args[2..4]).is_err(), "no note");
+        let hello = |who: &str| json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "clientInfo": { "name": who } } });
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let answer = |id: u64, names: &[&str]| {
+            let tools: Vec<Value> = names
+                .iter()
+                .map(|n| json!({ "name": n, "description": format!("Does {n}."), "inputSchema": { "$schema": "x", "type": "object" } }))
+                .collect();
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools } })
+        };
+        let names = |msg: &Value| -> Vec<String> {
+            msg["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // Every agent reads the note where it's about to call.
+        for (who, extra) in [
+            ("claude-code", 0),
+            ("opencode", 0),
+            ("codex-mcp-client", 2),
+            ("some-acp-agent", 2),
+        ] {
+            let listing: Listing = Default::default();
+            assert_eq!(
+                inbound(hello(who), &held, &listing).0,
+                Some(hello(who)),
+                "it passes as it came"
+            );
+            inbound(list.clone(), &held, &listing);
+            let seen = outbound(answer(1, &["open_page"]), &held, &listing);
+            assert_eq!(names(&seen).len(), 1 + extra, "{who}");
+            assert_eq!(
+                seen["result"]["tools"][0]["description"],
+                "Does open_page.\n\nKeep it open."
+            );
+        }
+
+        let listing: Listing = Default::default();
+        let call = |id: u64, name: &str, arguments: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
+        // What it has now: asked of the server as its list, answered as text, without what's off.
+        let (on, said, _) = inbound(call(2, LIST_TOOL, json!({})), &held, &listing);
+        assert_eq!(on.unwrap()["method"], "tools/list");
+        assert!(said.is_empty());
+        let text = |msg: &Value| {
+            msg["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let all = text(&outbound(
+            answer(2, &["open_page", "run_cell", "delete_cell"]),
+            &held,
+            &listing,
+        ));
+        assert!(all.contains("run_cell: Does run_cell."), "{all}");
+        assert!(all.contains(r#"arguments: {"type":"object"}"#), "{all}");
+        assert!(!all.contains("delete_cell") && !all.contains("That's all for now"));
+        inbound(call(3, LIST_TOOL, json!({})), &held, &listing);
+        let before = text(&outbound(answer(3, &["open_page"]), &held, &listing));
+        assert!(
+            before.contains("the rest come once open_page has answered true"),
+            "{before}"
+        );
+        // One called by name goes on as itself, its arguments read from text too.
+        for arguments in [json!({ "code": "1" }), json!(r#"{"code":"1"}"#)] {
+            let by_name = json!({ "name": "run_cell", "arguments": arguments });
+            assert_eq!(
+                inbound(call(4, CALL_TOOL, by_name), &held, &listing).0,
+                Some(call(4, "run_cell", json!({ "code": "1" })))
+            );
+        }
+        assert_eq!(
+            inbound(
+                call(5, CALL_TOOL, json!({ "name": "run_cell" })),
+                &held,
+                &listing
+            )
+            .0,
+            Some(call(5, "run_cell", json!({})))
+        );
+        // One that's off is off this way round too, and nonsense is answered here.
+        for (asked, word) in [
+            (json!({ "name": "delete_cell" }), "switched off"),
+            (json!({}), "needs the name"),
+            (json!({ "name": CALL_TOOL }), "needs the name"),
+            (json!({ "name": "run_cell", "arguments": [1] }), "an object"),
+        ] {
+            let (on, said, _) = inbound(call(6, CALL_TOOL, asked), &held, &listing);
+            assert_eq!(on, None);
+            assert_eq!(said[0]["id"], 6);
+            assert!(text(&said[0]).contains(word), "{said:?}");
+        }
+        // A bot's is read as the tool it names: a send waits on the card.
+        let guarded = Held {
+            guard: Some("gmail".into()),
+            ..held
+        };
+        let send = json!({ "name": "send_message", "arguments": { "to": "a@example.com" } });
+        let (on, said, asks) = inbound(call(7, CALL_TOOL, send), &guarded, &listing);
+        assert_eq!((on, said.len(), asks.len()), (None, 0, 1));
+        assert_eq!(asks[0]["call"]["params"]["name"], "send_message");
+        let (on, said, _) = inbound(
+            call(8, CALL_TOOL, json!({ "name": "frobnicate" })),
+            &guarded,
+            &listing,
+        );
+        assert_eq!((on, said.len()), (None, 1));
+        // Without --late, a server's own tool of that name is its own.
+        let plain = call(9, CALL_TOOL, json!({ "name": "run_cell" }));
+        assert_eq!(inbound(plain.clone(), &off(&[]), &listing).0, Some(plain));
     }
 
     /// The whole of it against a server that's a shell script: it echoes what reaches it, so
@@ -580,6 +903,7 @@ done"#;
         let held = Held {
             off: set(&[]),
             guard: Some("gmail".into()),
+            late: None,
         };
         let (mut reader, writer) = std::io::pipe().unwrap();
         relay(held, None, child, std::io::Cursor::new(input), writer);

@@ -1765,28 +1765,54 @@ async fn newer_requests_reach_the_host_over_the_wire() {
     }
 }
 
+/// A list of ten bots asks for ten portraits at once: every one is answered, eight at a time.
 #[tokio::test]
-async fn a_connection_can_have_only_eight_queries_in_flight() {
+async fn queries_past_the_first_eight_wait_their_turn() {
     let (handle, _) = start().await;
     let (mut c, _) = pair(&handle, "dev-1").await;
-    for n in 0..9 {
+    for n in 0..20 {
+        send(
+            &mut c,
+            json!({"type": "basecamp", "id": format!("q{n:02}"), "range": "all"}),
+        )
+        .await;
+    }
+    let mut replies = Vec::new();
+    for _ in 0..20 {
+        let reply = recv(&mut c).await;
+        assert_ne!(reply["type"], "error", "{reply}");
+        replies.push(reply["re"].as_str().unwrap().to_string());
+    }
+    replies.sort();
+    assert_eq!(
+        replies,
+        (0..20).map(|n| format!("q{n:02}")).collect::<Vec<_>>()
+    );
+}
+
+/// Eight at work and 64 waiting is the most one connection can have; the next is refused.
+#[tokio::test]
+async fn a_connection_can_have_only_so_many_queries_waiting() {
+    let (handle, _) = start().await;
+    let (mut c, _) = pair(&handle, "dev-1").await;
+    for n in 0..73 {
         send(
             &mut c,
             json!({"type": "basecamp", "id": format!("q{n}"), "range": "all"}),
         )
         .await;
     }
-    let limited = recv(&mut c).await;
-    assert_eq!(
-        (limited["re"].as_str(), limited["code"].as_str()),
-        (Some("q8"), Some("rate_limited"))
-    );
-    let mut replies = Vec::new();
-    for _ in 0..8 {
-        replies.push(recv(&mut c).await["re"].as_str().unwrap().to_string());
+    let mut refused = Vec::new();
+    for _ in 0..73 {
+        let reply = recv(&mut c).await;
+        if reply["type"] == "error" {
+            refused.push((
+                reply["re"].as_str().unwrap().to_string(),
+                reply["code"].as_str().unwrap().to_string(),
+            ));
+        }
     }
-    replies.sort();
-    assert_eq!(replies, (0..8).map(|n| format!("q{n}")).collect::<Vec<_>>());
+    assert_eq!(refused, [("q72".to_string(), "rate_limited".to_string())]);
 }
 
 /// A slow read (usage asks every agent) doesn't hold up what the phone does next.
