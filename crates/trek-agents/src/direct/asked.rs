@@ -354,6 +354,10 @@ pub fn asked_files(message: &str, cwd: &Path) -> Vec<Asked> {
         }
     }
 
+    // Where one file goes in a folder explained elsewhere, the others may well go there too.
+    if found.iter().any(|(f, _, _)| shorthand(f)) {
+        return vec![];
+    }
     // What a program the user asks for writes when it runs is there only once somebody runs it.
     program |= found.iter().any(|(f, _, _)| is_code(f));
     let runs = sentences
@@ -369,7 +373,6 @@ pub fn asked_files(message: &str, cwd: &Path) -> Vec<Asked> {
                 .any(|a| a.path.to_lowercase() == path.to_lowercase())
             || sentences.iter().any(|s| taken_back(s, &path))
             || stands_for(&text, &path)
-            || shorthand(&path)
         {
             continue;
         }
@@ -2188,6 +2191,7 @@ mod tests {
         for message in [
             // A folder that may be a short name for one elsewhere.
             "Write your findings to AUD/areas/pages.md",
+            "Write `AUD/areas/pages.md` and `pages.findings.json` after every finding",
             "Create OUT/report.md with the results",
             // Mentioned or read.
             "What does config.toml do?",
