@@ -448,6 +448,22 @@ mod tests {
     }
 
     #[test]
+    fn a_swaying_paw_stays_inside_its_picture() {
+        for c in everyone() {
+            let source = c.picture(Pose::NeedsYou).unwrap();
+            // The furthest a wave leans, either way.
+            for lean in [-5, 5] {
+                let cut = cut_out(&source, 96, 2, lean);
+                let last = cut.width() - 1;
+                let edge = (0..cut.height())
+                    .flat_map(|y| [cut.get_pixel(0, y)[3], cut.get_pixel(last, y)[3]])
+                    .max();
+                assert_eq!(edge, Some(0), "{} leaning {lean}", c.file(Pose::NeedsYou));
+            }
+        }
+    }
+
+    #[test]
     fn breathing_and_leaning_keep_the_feet_where_they_were() {
         let source = Character::of(1).picture(Pose::Open).unwrap();
         // The lowest solid row, and the middle of the solid pixels in it and in the head.

@@ -451,7 +451,7 @@ impl Render for Live {
             )
         };
         self.shown = look;
-        let (character, size) = (self.character, self.size);
+        let (character, size, fill) = (self.character, self.size, self.fill);
         let (place, waiting) = (self.place.clone(), self.waiting.clone());
         let view = cx.weak_entity();
         let outer = div().id("bot-portrait").test_support().flex_none();
@@ -478,6 +478,15 @@ impl Render for Live {
                         if !window.content_mask().bounds.intersects(&bounds) {
                             return;
                         }
+                        // A box smaller than its full size (a narrow window) gets a smaller cut, in
+                        // steps, so a squash on landing doesn't make a new one each frame.
+                        let size = if fill {
+                            let (w, h) = (bounds.size.width, bounds.size.height);
+                            let share = (w.as_f32() * h.as_f32()).sqrt() / size;
+                            size * ((share * 4.).ceil() / 4.).clamp(0.25, 1.)
+                        } else {
+                            size
+                        };
                         paint(character, size, look, tall, bounds, window, cx);
                         if moving && !waiting.replace(true) {
                             look_again(view, waiting, next, window, cx);

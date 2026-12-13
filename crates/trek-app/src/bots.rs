@@ -3482,23 +3482,28 @@ impl BotsView {
     /// No bots yet: the characters, and an invitation to hire one.
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        // They stand in a row on one floor, the cheerful one in the middle a head taller and
-        // the rest stepping down to the sides, each on a soft shadow of its own.
-        let row: [(u8, f32); 7] = [
-            (2, 66.),
-            (7, 74.),
+        // All eight stand in a row on one floor, the two in the middle the biggest and the rest
+        // stepping down to the sides, each on a soft shadow of its own. Their places are shares
+        // of the row, so a narrow window makes the whole row smaller instead of cutting it off.
+        let row: [(u8, f32); 8] = [
+            (2, 62.),
+            (7, 72.),
             (8, 82.),
-            (1, 106.),
+            (1, 102.),
+            (3, 102.),
             (4, 82.),
-            (6, 74.),
-            (5, 66.),
+            (6, 72.),
+            (5, 62.),
         ];
+        let across = row.iter().map(|(_, size)| size).sum::<f32>() + 8. * (row.len() - 1) as f32;
         let floor = black().opacity(if theme.mode.is_dark() { 0.55 } else { 0.16 });
         let lineup = h_flex()
             .id("bots-lineup")
             .test_support()
+            .w_full()
+            .max_w(px(across))
             .items_end()
-            .gap(px(10.))
+            .justify_between()
             .pb(px(14.))
             .children(row.into_iter().enumerate().map(|(i, (n, size))| {
                 let excited = self.pal_hover == Some(n);
@@ -3507,7 +3512,7 @@ impl BotsView {
                 // the floor.
                 let shadow = div()
                     .absolute()
-                    .bottom(px(size * 0.03))
+                    .bottom(relative(0.03))
                     .h(px(4.))
                     .rounded_full()
                     .shadow(vec![BoxShadow {
@@ -3518,20 +3523,19 @@ impl BotsView {
                         inset: false,
                     }]);
                 let shadow_at = move |el: Div, pose: Pose| {
-                    let w = size * 0.58 * (1. - 0.45 * pose.air);
-                    el.left(px((size - w) / 2.))
-                        .w(px(w))
+                    let w = 0.58 * (1. - 0.45 * pose.air);
+                    el.left(relative((1. - w) / 2.))
+                        .w(relative(w))
                         .opacity(1. - 0.5 * pose.air)
                 };
                 // The figure stands on its feet: squashing and stretching keep its bottom edge
                 // on the floor and its middle where it was.
                 let figure = div().absolute().child(portrait::in_box(n, size));
                 let figure_at = move |el: Div, pose: Pose| {
-                    let (w, h) = (size * pose.sx, size * pose.sy);
-                    el.left(px((size - w) / 2.))
-                        .bottom(px(pose.lift * size))
-                        .w(px(w))
-                        .h(px(h))
+                    el.left(relative((1. - pose.sx) / 2.))
+                        .bottom(relative(pose.lift))
+                        .w(relative(pose.sx))
+                        .h(relative(pose.sy))
                 };
                 let key = |part: &str| {
                     SharedString::from(format!(
@@ -3567,7 +3571,9 @@ impl BotsView {
                     .id(SharedString::from(format!("pal-{n}")))
                     .test_support()
                     .relative()
-                    .size(px(size))
+                    .flex_none()
+                    .w(relative(size / across))
+                    .aspect_square()
                     .child(shadow)
                     .child(figure)
                     .on_hover(cx.listener(move |this, on: &bool, _, cx| {
@@ -3584,6 +3590,7 @@ impl BotsView {
             .id("bots-empty")
             .test_support()
             .flex_1()
+            .min_w_0()
             .items_center()
             .justify_center()
             .gap(px(12.))
@@ -3593,6 +3600,7 @@ impl BotsView {
                 div()
                     .text_size(px(text::DISPLAY))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .text_center()
                     .child("A bot is a thread with a standing job."),
             )
             .child(
@@ -3935,7 +3943,7 @@ impl Dance {
             };
         }
         // Lengths that share no small beat, so the row keeps finding new moments.
-        const LOOPS: [(u64, (f32, f32, f32), (f32, f32, f32)); 7] = [
+        const LOOPS: [(u64, (f32, f32, f32), (f32, f32, f32)); 8] = [
             (3700, (0.10, 0.16, 0.20), (0.27, 0.16, 0.12)),
             (4300, (0.55, 0.15, 0.18), (0., 0., 0.)),
             (3100, (0.30, 0.18, 0.22), (0., 0., 0.)),
@@ -3943,6 +3951,7 @@ impl Dance {
             (3900, (0.70, 0.17, 0.20), (0., 0., 0.)),
             (4700, (0.38, 0.14, 0.16), (0.53, 0.14, 0.10)),
             (3400, (0.18, 0.20, 0.24), (0., 0., 0.)),
+            (4100, (0.80, 0.15, 0.20), (0., 0., 0.)),
         ];
         let (ms, a, b) = LOOPS[i % LOOPS.len()];
         Dance {
@@ -4790,7 +4799,7 @@ mod tests {
     #[test]
     fn the_lineups_characters_hop_and_come_back_to_standing() {
         for excited in [false, true] {
-            for i in 0..7 {
+            for i in 0..8 {
                 let dance = super::Dance::of(i, excited);
                 for t in [0., 1.] {
                     let p = dance.pose(t);

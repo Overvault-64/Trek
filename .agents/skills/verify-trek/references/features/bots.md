@@ -84,7 +84,7 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 
 **Connect** (`hire-connect`, or `bots-empty-connect`; `bot-add-flow`) adds a bot from another platform: pick the platform, paste its credential, check it, pick what to add. MausBot takes no credential: **Connect to MausBot** (`add-check`), then the code MausBot shows beside Allow (`add-mausbot-allow`, `add-mausbot-code`) until the person presses Allow there, then its bots.
 
-**No bots yet** (`bots-empty`): seven of the characters in a row, "A bot is a thread with a standing job.", New bot and Connect a bot.
+**No bots yet** (`bots-empty`): all eight characters in a row that shrinks with the window, "A bot is a thread with a standing job.", New bot and Connect a bot.
 
 ### Platforms
 
