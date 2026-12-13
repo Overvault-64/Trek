@@ -188,6 +188,9 @@ pub struct Thread {
     /// tabs and history), never with the threads of Agents mode (the sidebar, inbox, Basecamp,
     /// search, phones). Threads made before there were editor chats stay Agents threads.
     pub editor_chat: bool,
+    /// Muse started it, or it was made from one Muse did (`bots::muse_control`): outside text
+    /// is at work in it, so it keeps to the safest access for good, whatever becomes of Muse.
+    pub from_muse: bool,
     /// The account its agent runs on (`accounts::Account::id`). `None`: the user's normal login.
     /// Its session lives in that account's folder, so moving it to another starts a new one.
     pub account: Option<String>,
@@ -579,6 +582,7 @@ const THREAD_COLUMNS_ADDED: &[(&str, &str)] = &[
     ("notify_starter", "INTEGER NOT NULL DEFAULT 0"),
     ("editor_chat", "INTEGER NOT NULL DEFAULT 0"),
     ("account", "TEXT"),
+    ("from_muse", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Migrations; each is a no-op once applied. Run inside one transaction (`with_connection`), so
@@ -853,7 +857,7 @@ impl Store {
 
     // ---- threads ----
 
-    const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account";
+    const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account, from_muse";
 
     fn row_to_thread(r: &rusqlite::Row) -> rusqlite::Result<Thread> {
         Ok(Thread {
@@ -908,6 +912,7 @@ impl Store {
             notify_starter: r.get::<_, i64>(35)? != 0,
             editor_chat: r.get::<_, i64>(36)? != 0,
             account: r.get(37)?,
+            from_muse: r.get::<_, i64>(38)? != 0,
         })
     }
 
@@ -1008,6 +1013,7 @@ impl Store {
             notify_starter: false,
             editor_chat: false,
             account: None,
+            from_muse: false,
         };
         self.save_thread(&t)?;
         Ok(t)
@@ -1051,7 +1057,7 @@ impl Store {
             }
         }
         // Kept prepared: every change to a thread saves it (a run's state, its title, its time),
-        // and an import saves each thread it finds, so the 38-column upsert isn't parsed and
+        // and an import saves each thread it finds, so the 39-column upsert isn't parsed and
         // planned again for each.
         c.prepare_cached(&SQL)?.execute(params![
             t.id,
@@ -1095,7 +1101,8 @@ impl Store {
             t.continued_from,
             t.notify_starter as i64,
             t.editor_chat as i64,
-            t.account
+            t.account,
+            t.from_muse as i64
         ])?;
         Ok(())
     }
@@ -1468,6 +1475,7 @@ impl Store {
             notify_starter: false,
             editor_chat: false,
             account: None,
+            from_muse: false,
         })
     }
 

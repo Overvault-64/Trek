@@ -42,6 +42,24 @@ pub(super) struct CardKeys {
     pub(super) session: bool,
     /// It offers Always allow…, with this rule to start from.
     pub(super) always: Option<rules::PermissionRule>,
+    /// Muse's words, not all seen yet: they're read to the end before Allow takes them.
+    pub(super) unread: bool,
+}
+
+/// How much of an approval card's text has been in view.
+pub(super) struct CardRead {
+    request: String,
+    scroll: ScrollHandle,
+    to_the_end: bool,
+}
+
+/// What a card's text box is drawn from.
+pub(super) struct Shown {
+    pub(super) scroll: ScrollHandle,
+    /// There's more than the box shows at once.
+    pub(super) more: bool,
+    /// Its end has been in view.
+    pub(super) to_the_end: bool,
 }
 
 /// What the composer needs to Tab onto the approval card: the focus on its buttons, and whether
@@ -78,6 +96,37 @@ pub(super) fn key_cap(key: crate::keys::Id, _: &App) -> AnyElement {
 }
 
 impl ThreadView {
+    /// How much of card `request`'s text has been in view, as last drawn. (Measured, not counted
+    /// in lines: one line can wrap to fill the box many times over.)
+    pub(super) fn card_shown(
+        &mut self,
+        request: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Shown {
+        let card = match &mut self.card_read {
+            Some(card) if card.request == request => card,
+            other => other.insert(CardRead {
+                request: request.to_string(),
+                scroll: ScrollHandle::new(),
+                to_the_end: false,
+            }),
+        };
+        let drawn = card.scroll.bounds().size.height > px(0.);
+        let over = card.scroll.max_offset().y;
+        card.to_the_end |= drawn && over + card.scroll.offset().y <= px(2.);
+        if !drawn {
+            // Its size is known once it's been on screen.
+            let view = cx.entity();
+            window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
+        }
+        Shown {
+            scroll: card.scroll.clone(),
+            more: drawn && over > px(1.),
+            to_the_end: card.to_the_end,
+        }
+    }
+
     /// The composer's way onto this view's approval card.
     pub fn card_reach(&self) -> CardReach {
         CardReach {
@@ -131,6 +180,14 @@ impl ThreadView {
             crate::toast::push(
                 window,
                 "That card has only just come up. Read it, then press the key again.",
+                cx,
+            );
+            return true;
+        }
+        if card.unread && key == CardKey::Allow {
+            crate::toast::push(
+                window,
+                "Scroll to the end of it first, then press the key again.",
                 cx,
             );
             return true;

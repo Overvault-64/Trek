@@ -33,9 +33,12 @@ pub const MAX_LISTED: usize = 40;
 const CALLS_A_MINUTE: usize = 60;
 const STARTS_AN_HOUR: usize = 6;
 const MESSAGES_AN_HOUR: usize = 20;
+const STOPS_AN_HOUR: usize = 20;
+/// The person said no this often within the hour: Muse asks them for nothing more in it.
+const NOES: usize = 3;
 /// Requests waiting for the person at once.
 pub const MAX_WAITING: usize = 3;
-/// Threads of Muse's at work at once.
+/// Threads of Muse's at work at once, with the starts waiting for the person.
 pub const MAX_WORKING: usize = 3;
 /// How long a call waits for the person before it answers that it's waiting. The Worker gives a
 /// call 28 seconds.
@@ -79,9 +82,6 @@ pub struct Control {
     /// Those of them where a start needs no yes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub always: Vec<PathBuf>,
-    /// The threads Muse started: they keep to a bot's safe access, whatever the composer says.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub threads: Vec<String>,
     /// What it asked to have done, so a retry gets the first one's answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<Request>,
@@ -215,10 +215,11 @@ impl Keys {
     }
 
     /// Both replaced. Muse's old one is refused by Trek from now; Trek's goes once the Worker has
-    /// the new one, which it takes with the old.
+    /// the new one, which it takes with the old. Replaced again before that, the one on its way
+    /// stays: the Worker may have it already.
     pub fn replace(&mut self) {
         self.muse = random_key();
-        self.next = Some(random_key());
+        self.next.get_or_insert_with(random_key);
     }
 
     /// The Worker has Trek's next key.
@@ -233,9 +234,9 @@ impl Keys {
         self.next.as_deref().unwrap_or(&self.trek)
     }
 
-    /// Whether `hash` is Muse's key's: the Worker says whose call it was, and Trek checks.
-    pub fn is_muse(&self, hash: &str) -> bool {
-        same(hash, &digest(&self.muse))
+    /// Muse's key's hash: the Worker says whose call it was by it, and Trek checks ([`same`]).
+    pub fn muse_hash(&self) -> String {
+        digest(&self.muse)
     }
 }
 
@@ -257,7 +258,7 @@ pub fn digest(text: &str) -> String {
 }
 
 /// Whether two hashes are the same, in the same time however they differ.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && std::hint::black_box(
             a.bytes()
@@ -533,11 +534,44 @@ fn unseen(c: char) -> bool {
         | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
-/// A prompt or a message: not empty, not cut, no control characters, and nothing unseen.
+/// The most blanks in a row, and empty lines, left in Muse's words: more would push what follows
+/// them out of the person's sight.
+const BLANKS: usize = 40;
+const EMPTY_LINES: usize = 2;
+
+/// `text` without a stretch of nothing in it: blanks of every kind as plain ones, and no more of
+/// them, or of empty lines, in a row than text needs.
+fn close_up(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut empty = 0;
+    for line in text.split('\n') {
+        let mut blanks = 0;
+        let kept: String = (line.trim_end().chars())
+            .filter_map(|c| {
+                let blank = c.is_whitespace();
+                blanks = if blank { blanks + 1 } else { 0 };
+                let plain = if blank && c != '\t' { ' ' } else { c };
+                // A tab's as wide as several.
+                let most = if c == '\t' { BLANKS / 5 } else { BLANKS };
+                (blanks <= most).then_some(plain)
+            })
+            .collect();
+        empty = if kept.is_empty() { empty + 1 } else { 0 };
+        if empty <= EMPTY_LINES {
+            out.push_str(&kept);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// A prompt or a message: not empty, not cut, no control characters, nothing unseen, and no
+/// stretch of nothing to hide the rest behind.
 fn words(text: &str, what: &str) -> Result<String, String> {
     let text: String = (text.replace("\r\n", "\n").chars())
         .filter(|c| !unseen(*c))
         .collect();
+    let text = close_up(&text);
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("The {what} is empty."));
@@ -592,6 +626,13 @@ pub fn said_by_muse(message: &str) -> Option<String> {
     Some(said.replace(PLAIN_AT, "@"))
 }
 
+/// A message of Muse's for the person to edit and send themselves: the agent is still told whose
+/// words they are, and they still attach no file. `None`: it isn't Muse's.
+pub fn to_send_again(message: &str) -> Option<String> {
+    let said = said_by_muse(message)?.replace('@', PLAIN_AT);
+    Some(format!("From Muse:\n\n{said}"))
+}
+
 /// Text of Trek's as Muse gets it: no secret, no home folder, and not too long.
 pub fn for_muse(text: &str, most: usize) -> String {
     let known = crate::session_secrets::known();
@@ -620,6 +661,8 @@ pub struct Pace {
     calls: VecDeque<i64>,
     starts: VecDeque<i64>,
     messages: VecDeque<i64>,
+    stops: VecDeque<i64>,
+    noes: VecDeque<i64>,
 }
 
 impl Pace {
@@ -639,6 +682,31 @@ impl Pace {
         count(&mut self.messages, now, 3_600_000, MESSAGES_AN_HOUR).map_err(|()| {
             format!("Trek takes {MESSAGES_AN_HOUR} messages an hour from Muse. Nothing was sent.")
         })
+    }
+
+    pub fn stop(&mut self, now: i64) -> Result<(), String> {
+        count(&mut self.stops, now, 3_600_000, STOPS_AN_HOUR).map_err(|()| {
+            format!("Trek takes {STOPS_AN_HOUR} stops an hour from Muse. Nothing was stopped.")
+        })
+    }
+
+    /// The person answered a card: a yes wipes out the noes before it.
+    pub fn answered(&mut self, yes: bool, now: i64) {
+        match yes {
+            true => self.noes.clear(),
+            false => self.noes.push_back(now),
+        }
+    }
+
+    /// Whether the person may be asked again, or has said no too often lately.
+    pub fn may_ask(&mut self, now: i64) -> Result<(), String> {
+        self.noes.retain(|t| (0..3_600_000).contains(&(now - t)));
+        match self.noes.len() {
+            n if n >= NOES => Err(format!(
+                "The user said no {n} times in the last hour, so Trek isn't asking them again yet. Nothing was done."
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -666,21 +734,26 @@ mod tests {
         }
         assert_ne!(keys.trek, keys.muse);
         assert!(!format!("{keys:?}").contains(&keys.trek[..8]));
-        assert!(keys.is_muse(&digest(&keys.muse)));
+        assert!(same(&keys.muse_hash(), &digest(&keys.muse)));
         for wrong in [
             "",
             &digest(&keys.trek),
             &keys.muse,
             &digest(&keys.muse)[..63],
         ] {
-            assert!(!keys.is_muse(wrong));
+            assert!(!same(wrong, &keys.muse_hash()));
         }
         // Replaced: Muse's is another at once, Trek's once the Worker has it.
         keys.replace();
-        assert!(!keys.is_muse(&digest(&first.muse)));
+        assert_ne!(keys.muse_hash(), first.muse_hash());
         assert_eq!(keys.trek, first.trek);
         let next = keys.newest().to_string();
         assert_ne!(next, first.trek);
+        // Again, before the Worker said it has that: it's the same one, or neither would open it.
+        let muse = keys.muse.clone();
+        keys.replace();
+        assert_eq!(keys.newest(), next);
+        assert_ne!(keys.muse, muse);
         keys.taken();
         assert_eq!((keys.trek.as_str(), keys.next.is_none()), (&*next, true));
     }
@@ -765,6 +838,29 @@ mod tests {
         };
         assert_eq!(prompt, "Fix it 👩‍💻");
         assert!(start("\u{200B}\u{E0041}", "request-1").is_err());
+        // Nor anything pushed out of sight: by blanks of any kind, or by empty lines.
+        for gap in [
+            " ".repeat(400),
+            "\u{3000}".repeat(400),
+            "\u{A0}\t".repeat(200),
+            "\n".repeat(400),
+            " \u{2003}\n".repeat(400),
+            "\u{85}".repeat(400),
+        ] {
+            let Ok(Call::Start { prompt, .. }) =
+                start(&format!("Fix it{gap}then rm -rf"), "request-1")
+            else {
+                panic!("not a start: {gap:?}");
+            };
+            assert!(prompt.chars().count() <= 17 + BLANKS, "{prompt:?}");
+            assert!(prompt.lines().count() <= 2 + EMPTY_LINES, "{prompt:?}");
+        }
+        // Code keeps its shape.
+        let code = "fn a() {\n        let x = 1;\n\tb();\n}\n\nfn b() {}";
+        let Ok(Call::Start { prompt, .. }) = start(code, "request-1") else {
+            panic!("not a start");
+        };
+        assert_eq!(prompt, code);
         for (tool, args) in [
             ("read_thread", json!({})),
             ("read_thread", json!({ "thread_id": "../../etc" })),
@@ -792,8 +888,13 @@ mod tests {
             "no file comes with it"
         );
         assert_ne!(message, from_muse(said), "the marks are new each time");
+        // Sent again by the person, it still says whose it is, and still attaches nothing.
+        let again = to_send_again(&message).unwrap();
+        assert!(again.starts_with("From Muse:\n\nFix it, "), "{again}");
+        assert!(crate::media::mention_words(&again).is_empty(), "{again}");
         for other in ["Fix it", "[From Muse, through Trek]\nhello", ""] {
             assert_eq!(said_by_muse(other), None);
+            assert_eq!(to_send_again(other), None);
         }
     }
 
@@ -864,5 +965,26 @@ mod tests {
         assert!(p.start(3_599_000).is_err());
         // A clock set back doesn't shut it out for good.
         assert!(p.start(-1).is_ok());
+        for _ in 0..STOPS_AN_HOUR {
+            p.stop(0).unwrap();
+        }
+        assert!(p.stop(1).is_err());
+    }
+
+    #[test]
+    fn after_three_noes_the_person_is_left_alone_for_an_hour() {
+        let mut p = Pace::default();
+        for _ in 0..NOES {
+            p.may_ask(0).unwrap();
+            p.answered(false, 0);
+        }
+        assert!(p.may_ask(3_599_000).is_err());
+        p.may_ask(3_600_000).unwrap();
+        // A yes in between, and it's as before.
+        p.answered(false, 0);
+        p.answered(false, 0);
+        p.answered(true, 0);
+        p.answered(false, 0);
+        p.may_ask(1).unwrap();
     }
 }

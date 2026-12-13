@@ -3418,10 +3418,13 @@ async fn permitted(
 
 /// A read of `path` (`read_file`, or a search from it) that would reach the user's keys or
 /// tokens (`private_path`) asks below Full access: with `web_fetch` unasked, a read is all it
-/// takes to send them off. `Some`: what to tell the model, not permitted.
+/// takes to send them off. One `outside` text started (`BotSession::outside`) asks for anything
+/// beyond its project: what it reads may be told to whoever wrote that. `Some`: what to tell the
+/// model, not permitted.
 #[allow(clippy::too_many_arguments)]
 async fn private_read(
     rules: &[PermissionRule],
+    outside: bool,
     path: &str,
     cwd: &Path,
     hand_holding: HandHolding,
@@ -3431,7 +3434,9 @@ async fn private_read(
     kept: &mut VecDeque<Command>,
     shutdown: &mut bool,
 ) -> Result<Option<String>> {
-    if hand_holding == HandHolding::FullAccess || !private_path(&tool_path(path, cwd)) {
+    let place = tool_path(path.trim(), cwd);
+    let beyond = outside && !crate::acp::within(&place, cwd);
+    if !beyond && (hand_holding == HandHolding::FullAccess || !private_path(&place)) {
         return Ok(None);
     }
     Ok(
@@ -3473,6 +3478,7 @@ async fn execute_tool(
 ) -> Result<(String, bool, Option<(u32, u32)>)> {
     let exec = options.executor.as_ref();
     let rules = crate::rules_for(options.bot.as_ref());
+    let outside = options.bot.as_ref().is_some_and(|b| b.outside);
     // Valid JSON, and already fitted to the tool's schema (`prepare_calls`).
     let parsed: Value = serde_json::from_str(args_json).unwrap_or(Value::Null);
     let text_of = |key: &str| parsed.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -3537,6 +3543,7 @@ async fn execute_tool(
         "read_file" => {
             if let Some(why) = private_read(
                 &rules,
+                outside,
                 text_of("path"),
                 cwd,
                 hand_holding,
@@ -3655,6 +3662,7 @@ async fn execute_tool(
         "grep" | "glob" | "list_dir" => {
             if let Some(why) = private_read(
                 &rules,
+                outside,
                 parsed["path"].as_str().unwrap_or("."),
                 cwd,
                 hand_holding,
@@ -9089,6 +9097,77 @@ mod tests {
         assert!(!ok && !out.contains("ran make"), "{out}");
         let (out, ok, _) = bash("ls").await;
         assert!(ok, "{out}");
+    }
+
+    #[tokio::test]
+    async fn what_outside_text_started_asks_to_read_beyond_its_project() {
+        let top = std::env::temp_dir().join(format!("trek_outside_{}", next_id()));
+        let cwd = top.join("app");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("in.txt"), "in the project").unwrap();
+        std::fs::write(top.join("notes.txt"), "someone's notes").unwrap();
+        let read = |outside: bool, name: &'static str, path: String| {
+            let cwd = cwd.clone();
+            async move {
+                let options = DirectOptions {
+                    bot: Some(crate::BotSession {
+                        rules: vec![],
+                        outside,
+                    }),
+                    ..Default::default()
+                };
+                let (events, rx) = async_channel::unbounded();
+                let (tx, commands) = async_channel::unbounded();
+                // Whoever's asked says no.
+                let asked = tokio::spawn(async move {
+                    let mut asked = false;
+                    while let Ok(event) = rx.recv().await {
+                        if let AgentEvent::PermissionRequest { request_id, .. } = event {
+                            let decision = Decision::Deny;
+                            let answer = Command::Respond {
+                                request_id,
+                                decision,
+                            };
+                            tx.send(answer).await.unwrap();
+                            asked = true;
+                        }
+                    }
+                    asked
+                });
+                let (out, _, _) = execute_tool(
+                    name,
+                    &json!({ "path": path, "pattern": "notes" }).to_string(),
+                    &cwd,
+                    false,
+                    HandHolding::Supervised,
+                    &mut HashSet::new(),
+                    &options,
+                    false,
+                    &events,
+                    &commands,
+                    &mut VecDeque::new(),
+                    &mut false,
+                )
+                .await
+                .unwrap();
+                drop(events);
+                (asked.await.unwrap(), out)
+            }
+        };
+        let notes = top.join("notes.txt").display().to_string();
+        for path in [&notes, "../notes.txt"] {
+            let (asked, out) = read(true, "read_file", path.to_string()).await;
+            assert!(asked && !out.contains("someone's"), "{path}: {out}");
+        }
+        for (tool, path) in [("grep", " .. "), ("list_dir", ".."), ("glob", "..")] {
+            let (asked, out) = read(true, tool, path.into()).await;
+            assert!(asked && !out.contains("notes.txt"), "{tool}: {out}");
+        }
+        let (asked, out) = read(true, "read_file", "in.txt".into()).await;
+        assert!(!asked && out.contains("in the project"), "{out}");
+        let (asked, out) = read(false, "read_file", notes).await;
+        assert!(!asked && out.contains("someone's notes"), "{out}");
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[tokio::test]

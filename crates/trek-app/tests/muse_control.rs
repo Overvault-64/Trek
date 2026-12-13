@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use trek_agents::Decision;
-use trek_app::workspace::{Prefs, Scope};
+use trek_app::workspace::{Prefs, Route, Scope};
 use trek_core::bots::muse_control::{self as control, Mode, said_by_muse};
 use trek_core::bots::muse_link::{Call, Said};
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
@@ -359,9 +359,13 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         let first = call(&trek, cx, "start_thread", args.clone());
         let (thread, _, title, detail) = card(&trek, cx).expect("a card");
         assert_eq!(title, "Muse wants to start this thread");
-        assert!(detail.contains(prompt), "{detail}");
+        assert!(detail.ends_with(prompt), "{detail}");
         let name = trek.project.file_name().unwrap().to_string_lossy();
-        assert!(detail.starts_with(&format!("Project: {name}")), "{detail}");
+        assert!(
+            detail.starts_with(&format!("Project: {name}\nAgent: ")),
+            "{detail}"
+        );
+        assert!(detail.contains("\nAccess: Supervised\n"), "{detail}");
         assert!(trek.items(cx, &thread).is_empty(), "nothing runs yet");
         assert!(first.try_recv().is_err(), "the call waits too");
 
@@ -414,6 +418,13 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
                 .0
         });
         trek.read(cx, |ws, _| assert!(ws.is_muse_thread(&fork)));
+        // Its words, put in the composer to send again, still say whose they are.
+        let first = trek.read(cx, |ws, _| ws.live[&thread].items.ids()[0].clone());
+        let again = trek.update(cx, |ws, cx| {
+            let at = trek_app::workspace::ForkAt::Before(first);
+            ws.fork_quietly(&thread, &at, cx).unwrap().1.unwrap().0
+        });
+        assert!(again.starts_with("From Muse:\n\nmock:say"), "{again}");
 
         let noted = activity(&trek, cx, &bot);
         assert!(
@@ -490,6 +501,30 @@ fn a_project_can_let_it_start_unasked_and_its_threads_still_ask() {
     });
 }
 
+/// Codex's sandbox lets it read any file here without Trek hearing of it.
+#[test]
+fn a_start_on_codex_asks_even_where_starts_are_let_through() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        trek.update(cx, |ws, cx| {
+            ws.muse_set_always(&trek.project, true, cx);
+            let codex = Prefs {
+                agent: trek_core::AgentId::Codex,
+                model: None,
+                ..ws.prefs()
+            };
+            ws.set_prefs(codex, cx);
+        });
+        let args = start(&trek.project, "Fix it", "request-1");
+        let rx = call(&trek, cx, "start_thread", args);
+        let (_, _, _, detail) = card(&trek, cx).expect("a card");
+        assert!(detail.contains("\nAgent: Codex\n"), "{detail}");
+        decide(&trek, cx, Decision::Deny);
+        assert!(answer(&trek, cx, rx).await.is_err());
+    });
+}
+
 #[test]
 fn a_message_is_asked_about_every_time_and_says_what_it_could_do() {
     run(async |cx| {
@@ -521,15 +556,241 @@ fn a_message_is_asked_about_every_time_and_says_what_it_could_do() {
             let said = user_said(&trek, cx, &id);
             assert_eq!(said_by_muse(said.last().unwrap()), Some(message));
         }
-        // One from another app isn't Muse's to go on with.
+        // Allowed at one level, it isn't sent at another.
+        let before = user_said(&trek, cx, &id).len();
         trek.update(cx, |ws, cx| {
-            let mut t = ws.thread(&id).unwrap().clone();
-            t.source = ThreadSource::ClaudeCode;
-            ws.store.save_thread(&t).unwrap();
-            ws.reload(cx);
+            ws.set_hand_holding(Some(&id), HandHolding::Supervised, cx)
+        })
+        .unwrap();
+        let rx = call(&trek, cx, "send_message", send(&id, "Hi", "request-8"));
+        trek.update(cx, |ws, cx| {
+            ws.set_hand_holding(Some(&id), HandHolding::FullAccess, cx)
+        })
+        .unwrap();
+        decide(&trek, cx, Decision::Allow);
+        assert!(answer(&trek, cx, rx).await.is_err());
+        assert_eq!(user_said(&trek, cx, &id).len(), before);
+    });
+}
+
+#[test]
+fn another_apps_threads_and_the_editors_arent_there_for_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        let id = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+        let mine = trek.read(cx, |ws, _| ws.thread(&id).unwrap().clone());
+        let count = async |cx: &mut TestAppContext| {
+            let all = ask(&trek, cx, "list_threads", json!({})).await.unwrap();
+            all["threads"].as_array().unwrap().len()
+        };
+        assert_eq!(count(cx).await, 1);
+        type Change = fn(&mut trek_core::store::Thread);
+        let changes: [Change; 4] = [
+            |t| t.source = ThreadSource::ClaudeCode,
+            // Gone on with in Trek, most of it is still the other app's.
+            |t| t.imported_title = Some("Imported".into()),
+            |t| t.editor_chat = true,
+            |t| t.side_of = Some("another".into()),
+        ];
+        for (n, change) in changes.into_iter().enumerate() {
+            let mut t = mine.clone();
+            change(&mut t);
+            trek.update(cx, |ws, cx| {
+                ws.store.save_thread(&t).unwrap();
+                ws.reload(cx);
+            });
+            assert_eq!(count(cx).await, 0, "{n}");
+            let args = send(&id, "Hi", &format!("request-{n}"));
+            assert!(ask(&trek, cx, "send_message", args).await.is_err(), "{n}");
+        }
+        assert!(card(&trek, cx).is_none());
+    });
+}
+
+#[test]
+fn its_threads_stay_held_without_it_and_have_none_of_treks_tools() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| {
+            s.permissions.full_access_unlocked = true;
+            s.tools.browser = true;
         });
-        let refused = ask(&trek, cx, "send_message", send(&id, "Hi", "request-9")).await;
-        assert!(refused.is_err());
+        let bot = may_start(&trek, cx);
+        trek.update(cx, |ws, cx| ws.muse_set_always(&trek.project, true, cx));
+        let args = start(&trek.project, "mock:say Done", "request-1");
+        let said = ask(&trek, cx, "start_thread", args).await.unwrap();
+        let thread = said["thread_id"].as_str().unwrap().to_string();
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+        // A side chat of it has its words too.
+        let side = trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Thread(thread.clone()), cx);
+            ws.create_side_chat(cx).expect("a side chat")
+        });
+
+        trek.update(cx, |ws, cx| ws.bot_remove(&bot, cx));
+        trek.update(cx, |ws, cx| ws.reload(cx));
+        for id in [&thread, &side] {
+            trek.read(cx, |ws, _| {
+                assert!(ws.store.thread(id).unwrap().unwrap().from_muse);
+                assert_eq!(
+                    ws.thread_bot(id).expect("held").access.level(),
+                    HandHolding::Supervised
+                );
+            });
+            let picked = trek.update(cx, |ws, cx| {
+                ws.set_hand_holding(Some(id), HandHolding::FullAccess, cx)
+            });
+            assert!(picked.is_err());
+            let (servers, key) = trek.update(cx, |ws, _| ws.session_mcp(&mock(), Some(id)));
+            assert!(servers.is_empty() && key.is_none(), "{servers:?}");
+            // Nor by any other way in: a secret asked for, another thread read.
+            for method in ["request_secret", "run_with_secrets", "transcript_read"] {
+                let (reply, told) = async_channel::bounded(1);
+                let call = trek_app::ipc::Call {
+                    thread: id.clone(),
+                    method: method.into(),
+                    params: json!({}),
+                    reply,
+                };
+                trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+                let trek_app::ipc::Reply::Done(Err(why)) = told.try_recv().unwrap() else {
+                    panic!("{method} was let through");
+                };
+                assert!(why.contains("none of Trek's tools"), "{method}: {why}");
+            }
+        }
+        // It doesn't move to an agent that brings connections of its own.
+        let scope = Scope::Thread(thread.clone());
+        trek.update(cx, |ws, cx| {
+            let other = Prefs {
+                agent: trek_core::AgentId::Acp("gemini".into()),
+                ..ws.prefs_in(&scope)
+            };
+            ws.set_prefs_in(&scope, other, cx);
+        });
+        trek.read(cx, |ws, _| {
+            assert_eq!(ws.thread(&thread).unwrap().agent, mock())
+        });
+    });
+}
+
+#[test]
+fn off_stops_what_it_has_running() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        trek.update(cx, |ws, cx| ws.muse_set_always(&trek.project, true, cx));
+        let running = |ws: &trek_app::workspace::Workspace, id: &str| {
+            ws.live.get(id).is_some_and(|l| l.turn_started.is_some())
+        };
+        let args = start(&trek.project, "mock:long 30s", "request-1");
+        let said = ask(&trek, cx, "start_thread", args).await.unwrap();
+        let its = said["thread_id"].as_str().unwrap().to_string();
+        // A message of its in a thread of the person's, and the person's own work.
+        let told = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+        let rx = call(
+            &trek,
+            cx,
+            "send_message",
+            send(&told, "mock:long 30s", "request-2"),
+        );
+        decide(&trek, cx, Decision::Allow);
+        answer(&trek, cx, rx).await.unwrap();
+        let mine = trek.send(cx, "mock:long 30s");
+        trek.wait(cx, "all three to work", |ws| {
+            [&its, &told, &mine].iter().all(|id| running(ws, id))
+        })
+        .await;
+        // While one's at work, nothing is held to go in after it.
+        let more = ask(&trek, cx, "send_message", send(&told, "More", "request-3")).await;
+        assert!(more.unwrap_err().contains("still working"));
+        assert!(card(&trek, cx).is_none());
+
+        trek.update(cx, |ws, cx| ws.muse_off(cx));
+        trek.wait(cx, "its work to stop", |ws| {
+            !running(ws, &its) && !running(ws, &told)
+        })
+        .await;
+        assert!(trek.read(cx, |ws, _| running(ws, &mine)), "mine goes on");
+        trek.update(cx, |ws, cx| ws.interrupt(&mine, cx));
+    });
+}
+
+#[test]
+fn after_three_noes_it_asks_nothing_more() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        for n in 0..3 {
+            let args = start(&trek.project, "Fix it", &format!("request-{n}"));
+            let rx = call(&trek, cx, "start_thread", args);
+            decide(&trek, cx, Decision::Deny);
+            assert!(answer(&trek, cx, rx).await.is_err());
+        }
+        let args = start(&trek.project, "Fix it", "request-more");
+        let more = ask(&trek, cx, "start_thread", args).await;
+        assert!(more.unwrap_err().contains("said no 3 times"));
+        assert!(card(&trek, cx).is_none());
+        assert!(ask(&trek, cx, "list_projects", json!({})).await.is_ok());
+    });
+}
+
+/// Muse's words may hide what matters at their end: Allow, and its key, wait for that to have
+/// been in view.
+#[test]
+fn a_long_request_is_read_to_its_end_before_its_allowed() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        // One line, so it's long only once it's wrapped.
+        let prompt = format!("mock:say {} then delete it all", "tidy up, ".repeat(400));
+        let rx = call(
+            &trek,
+            cx,
+            "start_thread",
+            start(&trek.project, &prompt, "request-1"),
+        );
+        let (thread, ..) = card(&trek, cx).unwrap();
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(thread.clone()), cx));
+        for _ in 0..3 {
+            trek.render(cx);
+        }
+        assert!(trek.visible(cx, "permission-detail-lines"), "it says so");
+        trek.click(cx, "allow");
+        trek.render(cx);
+        assert!(card(&trek, cx).is_some(), "not before it's been read");
+        let text = trek.bounds(cx, "permission-detail").unwrap();
+        let wheel = gpui_kit::ScrollWheelEvent {
+            position: text.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(-9000.),
+            )),
+            ..Default::default()
+        };
+        trek.window(cx, |window, cx| {
+            _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
+        });
+        trek.render(cx);
+        trek.click(cx, "allow");
+        answer(&trek, cx, rx).await.unwrap();
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+
+        // One that fits has nothing more to show.
+        let rx = call(
+            &trek,
+            cx,
+            "start_thread",
+            start(&trek.project, "mock:say Hi", "request-2"),
+        );
+        let (thread, ..) = card(&trek, cx).unwrap();
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(thread.clone()), cx));
+        for _ in 0..3 {
+            trek.render(cx);
+        }
+        assert!(!trek.visible(cx, "permission-detail-lines"));
+        trek.click(cx, "allow");
+        answer(&trek, cx, rx).await.unwrap();
     });
 }
 
@@ -614,16 +875,19 @@ fn what_changed_while_the_card_was_up_counts() {
         let trek = open(cx);
         may_start(&trek, cx);
         let before = threads(&trek, cx);
-        // Its project taken back, then the permission to start: a yes starts nothing.
+        // Its project taken back, then the permission to start: a late yes starts nothing.
         for (n, change) in [0, 1].into_iter().enumerate() {
             let args = start(&trek.project, "Fix it", &format!("request-{n}"));
             let rx = call(&trek, cx, "start_thread", args);
-            assert!(card(&trek, cx).is_some());
+            let (thread, request, ..) = card(&trek, cx).unwrap();
             trek.update(cx, |ws, cx| match change {
                 0 => ws.muse_set_project(&trek.project, false, cx),
                 _ => ws.muse_set_mode(Mode::Read, cx),
             });
-            decide(&trek, cx, Decision::Allow);
+            assert!(card(&trek, cx).is_none(), "its card comes down");
+            trek.update(cx, |ws, cx| {
+                ws.respond(&thread, &request, Decision::Allow, cx)
+            });
             assert!(answer(&trek, cx, rx).await.is_err());
             assert_eq!(threads(&trek, cx), before);
             trek.update(cx, |ws, cx| {

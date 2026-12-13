@@ -34,6 +34,8 @@ const AGAIN: [u64; 6] = [1, 2, 5, 10, 30, 60];
 /// The Worker takes another Trek with these keys first (a copied data folder): this one waits.
 const REPLACED_WAIT: Duration = Duration::from_secs(300);
 const MAX_FRAME: usize = 256 * 1024;
+/// A `go` later than this is for a call Muse has been told about by now: this computer slept on it.
+const GO_WITHIN: Duration = Duration::from_secs(10);
 /// Calls taken and not yet begun: the Worker lets eight through at once.
 const MAX_HELD: usize = 32;
 
@@ -252,7 +254,7 @@ fn frame(text: &str) -> Option<Frame> {
 async fn serve(line: Line, events: &async_channel::Sender<Event>) -> State {
     let (mut out, mut inn) = line.split();
     let (tx, answers) = async_channel::bounded::<Said>(64);
-    let mut held: HashMap<String, (String, String, Value)> = HashMap::new();
+    let mut held: HashMap<String, (SystemTime, String, String, Value)> = HashMap::new();
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut clock = Clock::new();
@@ -267,11 +269,16 @@ async fn serve(line: Line, events: &async_channel::Sender<Event>) -> State {
                     Some(Ok(Message::Text(t))) => match frame(&t) {
                         Some(Frame::Call { id, key, tool, args }) if held.len() < MAX_HELD => {
                             let take = json!({ "type": "take", "id": id });
-                            held.insert(id, (key, tool, args));
+                            held.insert(id, (SystemTime::now(), key, tool, args));
                             Some(Message::text(take.to_string()))
                         }
                         Some(Frame::Go { id }) => {
-                            if let Some((key, tool, args)) = held.remove(&id) {
+                            let call = held.remove(&id);
+                            // By the wall clock, which goes on while this computer sleeps.
+                            let late = |at: &SystemTime| {
+                                at.elapsed().is_ok_and(|waited| waited > GO_WITHIN)
+                            };
+                            if let Some((_, key, tool, args)) = call.filter(|c| !late(&c.0)) {
                                 let answer = Answer { id, out: tx.clone() };
                                 let call = Event::Call(Call { key, tool, args, answer });
                                 if events.send(call).await.is_err() {
@@ -528,6 +535,8 @@ mod tests {
                     say(&mut ws, json!({ "type": "go", "id": "old" })).await;
                     say(&mut ws, json!({ "type": "go", "id": "new" })).await;
                     said.send(heard(&mut ws).await).await.unwrap();
+                    // The line stays open, so what's left on the channel could only be a call.
+                    heard(&mut ws).await;
                 }
             })
             .await;

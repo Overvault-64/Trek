@@ -2349,7 +2349,7 @@ impl BotsView {
                 ws.bots.busy.contains(&bot.id),
                 ws.bots
                     .log(&bot.id)
-                    .map(|l| l.activity.clone())
+                    .map(|l| l.recent_activity(40))
                     .unwrap_or_default(),
             )
         };
@@ -2666,7 +2666,7 @@ impl BotsView {
                 .when(entries.is_empty(), |el| {
                     el.child(caption("Nothing yet.", cx))
                 })
-                .children(entries.iter().rev().take(40).map(|e| {
+                .children(entries.iter().map(|e| {
                     h_flex()
                         .gap(px(10.))
                         .items_start()

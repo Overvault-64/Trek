@@ -653,6 +653,13 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
     if !config.claude_extra_tools {
         denied.extend(LEFT_OUT_TOOLS);
     }
+    // What outside text has it do, the user is asked about: an `ask` rule comes before any `allow`
+    // in the user's or the project's settings, and commands in a sandbox aren't let off asking.
+    if config.bot.as_ref().is_some_and(|b| b.outside) {
+        settings.insert("permissions".into(), json!({ "ask": ASKED_OUTSIDE }));
+        let sandbox = settings.entry("sandbox").or_insert_with(|| json!({}));
+        sandbox["autoAllowBashIfSandboxed"] = json!(false);
+    }
     // Handed Trek's computer use, the session lists no skill named `computer-use`: one another
     // agent app left in the user's folders sends the model to that app's CLI instead (and
     // Claude's own is for the desktop app's tools, which aren't here). For this session only;
@@ -691,6 +698,17 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
     }
     args
 }
+
+/// The tools a session outside text started (`BotSession::outside`) asks about every time.
+const ASKED_OUTSIDE: [&str; 7] = [
+    "Bash",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+];
 
 /// Claude Code's switch for the claude.ai connectors: off in a bot's session as well as
 /// `--strict-mcp-config`, in case a version loads them in spite of it.
@@ -3552,6 +3570,31 @@ mod tests {
         assert_eq!(bot.rules_before(&theirs), theirs);
         bot.outside = true;
         assert_eq!(bot.rules_before(&theirs), theirs[1..]);
+
+        // Nor what their own Claude Code settings allow: an ask there comes before an allow.
+        let settings = |c: &SessionConfig| -> Value {
+            let args = cli_args(c);
+            let at = args.iter().position(|a| a == "--settings");
+            at.map_or(Value::Null, |at| {
+                serde_json::from_str(&args[at + 1]).unwrap()
+            })
+        };
+        let mut c = config();
+        c.bot = Some(crate::BotSession::default());
+        assert!(settings(&c)["permissions"].is_null());
+        c.bot = Some(bot);
+        c.read_only = true;
+        let s = settings(&c);
+        for tool in ["Bash", "Edit", "Write", "WebFetch"] {
+            let asked = s["permissions"]["ask"].as_array().unwrap();
+            assert!(asked.contains(&json!(tool)), "{s}");
+        }
+        assert_eq!(s["sandbox"]["autoAllowBashIfSandboxed"], json!(false));
+        assert_eq!(
+            s["sandbox"]["enabled"],
+            json!(true),
+            "an advisor's stays shut in"
+        );
     }
 
     #[test]

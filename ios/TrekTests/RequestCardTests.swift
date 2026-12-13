@@ -69,6 +69,14 @@ struct ApprovalHeadingTests {
         ])
         #expect(ApprovalCard.heading("Codex", muse) == "Muse wants to start this thread")
     }
+
+    @Test func musesLongWordsAreOpenedBeforeAllow() throws {
+        let muse = try approval(["request_id": "trek-browser-ask-each-time-no-session-bot-send-muse-1"])
+        #expect(ApprovalCard.mustOpen(muse, isLong: true, expanded: false))
+        #expect(!ApprovalCard.mustOpen(muse, isLong: true, expanded: true))
+        #expect(!ApprovalCard.mustOpen(muse, isLong: false, expanded: false))
+        #expect(!ApprovalCard.mustOpen(try approval(), isLong: true, expanded: false))
+    }
 }
 
 struct DiffCommentsHeldBackTests {

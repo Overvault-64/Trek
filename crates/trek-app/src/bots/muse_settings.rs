@@ -13,8 +13,8 @@ use gpui_kit::*;
 use trek_core::bots::muse_control::{self as control, Control, Mode};
 use trek_core::bots::{Bot, muse_link::State, reply};
 
-/// Put Muse's key on the clipboard: kept from clipboard history, and cleared after a minute,
-/// where the system has a way to say so.
+/// Put Muse's key on the clipboard, and clear it after a minute if it's still there. On macOS it's
+/// kept from clipboard history too.
 fn copy_key(key: String, cx: &mut App) {
     #[cfg(target_os = "macos")]
     {
@@ -22,7 +22,21 @@ fn copy_key(key: String, cx: &mut App) {
         crate::settings_view::passwords::copy_concealed(&key);
     }
     #[cfg(not(target_os = "macos"))]
-    cx.write_to_clipboard(ClipboardItem::new_string(key));
+    {
+        cx.write_to_clipboard(ClipboardItem::new_string(key.clone()));
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(60))
+                .await;
+            cx.update(|cx| {
+                let now = cx.read_from_clipboard().and_then(|c| c.text());
+                if now.as_deref() == Some(key.as_str()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 /// Over a message Muse sent, where the user's have nothing.

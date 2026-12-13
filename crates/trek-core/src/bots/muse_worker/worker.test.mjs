@@ -124,6 +124,22 @@ test('replacing the keys stops both old ones, through a restart', async () => {
   assert.equal((await w.connect({ as: other, next: other, muse })).seen[0].type, 'ready');
 });
 
+test('a line opened with a key that was then replaced can\'t put the old keys back', async () => {
+  const w = setup();
+  assert.ok((await w.get('/trek', { headers: { upgrade: 'websocket', authorization: `Bearer ${w.trek}` } })).upgraded);
+  const early = w.sockets.at(-1);
+  const trek = key(), muse = key();
+  const kept = w.link();
+  // It says nothing until the keys have been replaced on another line.
+  early.readyState = 0;
+  await w.connect({ next: trek, muse });
+  early.readyState = 1;
+  await kept.webSocketMessage(early, JSON.stringify({ type: 'hello', v: 1, trek: hash(w.trek), muse: hash(w.muse) }));
+  assert.deepEqual(early.closed, { code: 4001, why: 'old key' });
+  assert.equal((await w.post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
+  assert.equal((await w.post({ jsonrpc: '2.0', id: 1, method: 'ping' }, muse)).status, 200);
+});
+
 test('turning it off ends Muse\'s key, the socket and what\'s waiting at once', async () => {
   const w = setup({ waits: { take: 1000, answer: 5000 } });
   const t = await w.connect({ answer: () => null });
@@ -221,6 +237,30 @@ test('a flood is refused before it reaches Trek', async () => {
   await u.connect({ answer: () => null });
   const all = await Promise.all(Array.from({ length: 12 }, () => u.call('needs_you')));
   assert.equal(all.filter(r => /Too many/.test(r.content[0].text)).length, 4, 'eight at once');
+  // Calls held back and let go together are counted as they're let go.
+  let go;
+  const gate = new Promise(r => { go = r; });
+  const held = Array.from({ length: 12 }, (_, id) => slowCall(u, gate, id));
+  await tick(10);
+  go();
+  const said = await Promise.all(held);
+  assert.equal(said.filter(r => /Too many/.test(r.result.content[0].text)).length, 4, 'eight at once, however slowly they come');
+});
+
+/** A call to `w` whose body comes once `gate` opens. */
+async function slowCall(w, gate, id) {
+  const text = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'needs_you', arguments: {} } });
+  const body = new ReadableStream({ async start(c) { c.enqueue(new TextEncoder().encode(text.slice(0, 5))); await gate; c.enqueue(new TextEncoder().encode(text.slice(5))); c.close(); } });
+  const r = await w.link().fetch(new Request('https://x.example/mcp', { method: 'POST', headers: { authorization: `Bearer ${w.muse}` }, body, duplex: 'half' }));
+  return r.json();
+}
+
+test('a call that never finishes arriving is given up on', async () => {
+  const w = setup({ waits: { body: 30, take: 40, answer: 80 } });
+  await w.connect();
+  const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{')); } });
+  const r = await w.link().fetch(new Request('https://x.example/mcp', { method: 'POST', headers: { authorization: `Bearer ${w.muse}` }, body, duplex: 'half' }));
+  assert.equal(r.status, 408);
 });
 
 test('the tools say what they are, and none answers for the person', () => {

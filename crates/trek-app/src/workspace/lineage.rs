@@ -464,6 +464,7 @@ impl Workspace {
         t.continued_from = Some(caller.to_string());
         // An editor chat's work goes on in another editor chat.
         t.editor_chat = parent.editor_chat;
+        t.from_muse = parent.from_muse;
         self.store
             .save_thread(&t)
             .map_err(|e| format!("Couldn't start the new thread: {e}"))?;

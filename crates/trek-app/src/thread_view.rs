@@ -543,6 +543,8 @@ pub struct ThreadView {
     /// The approval card last drawn here and when it first was: keys answer it only once it's
     /// been on screen a moment (`KEY_GUARD`).
     card_seen: Option<(String, std::time::Instant)>,
+    /// How much of its text has been in view (`card_shown`).
+    card_read: Option<permission_cards::CardRead>,
     /// On the approval card's buttons: Tab from the composer lands there (`card_reach`), and it
     /// says whether the card is in the frame on screen.
     card_focus: FocusHandle,
@@ -880,6 +882,7 @@ impl ThreadView {
             _scroller_sub: scroller_sub,
             card_keys: None,
             card_seen: None,
+            card_read: None,
             card_focus: cx.focus_handle(),
             card_up: Default::default(),
             _subscriptions: subscriptions,
@@ -4946,12 +4949,15 @@ impl ThreadView {
                     .into_any_element(),
             );
         }
+        let first = (self.workspace.read(cx).live.get(&id))
+            .and_then(|l| Some(l.permissions.first()?.request_id.clone()));
+        let shown = first.map(|request| self.card_shown(&request, window, cx));
         let ws = self.workspace.read(cx);
         let live = ws.live.get(&id)?;
         let thread = ws.thread(&id)?;
         let width = ws.column();
         let theme = cx.theme().clone();
-        if let Some(p) = live.permissions.first().cloned() {
+        if let Some((p, seen)) = live.permissions.first().cloned().zip(shown) {
             let agent = thread.agent.display_name();
             // More than one waiting: this is the first, the others come after it.
             let waiting = live.permissions.len();
@@ -4972,6 +4978,7 @@ impl ThreadView {
             let keyed = self.keys_reach_here(ws);
             let writing = self.always_allow_row(&p, cwd.as_deref(), cx);
             let open_id = p.request_id.clone();
+            let unread = crate::workspace::muse_control::is_card(&p.request_id) && !seen.to_the_end;
             let since = match &self.card_seen {
                 Some((rid, at)) if *rid == p.request_id => *at,
                 _ => {
@@ -4987,6 +4994,7 @@ impl ThreadView {
                     since,
                     session: asked_by.is_none(),
                     always: draft.clone().filter(|_| self.always_allow.is_none()),
+                    unread,
                 });
             }
             let hint = move |key: crate::keys::Id, cx: &App| keyed.then(|| key_cap(key, cx));
@@ -5061,6 +5069,7 @@ impl ThreadView {
                                         .test_support()
                                         .max_h(px(PERMISSION_DETAIL_MAX))
                                         .overflow_y_scroll()
+                                        .track_scroll(&seen.scroll)
                                         .px_2()
                                         .py_1()
                                         .rounded(px(fluent::control(theme.radius.as_f32())))
@@ -5070,7 +5079,7 @@ impl ThreadView {
                                         .child(shown),
                                 )
                                 .when(
-                                    lines > PERMISSION_DETAIL_LINES,
+                                    seen.more,
                                     |el| {
                                         el.child(
                                             div()
@@ -5078,9 +5087,13 @@ impl ThreadView {
                                                 .test_support()
                                                 .text_size(to_rems(text::META))
                                                 .text_color(theme.muted_foreground)
-                                                .child(format!(
-                                                    "{lines} lines: scroll to read them all"
-                                                )),
+                                                .child(match lines > PERMISSION_DETAIL_LINES {
+                                                    true => format!(
+                                                        "{lines} lines: scroll to read them all"
+                                                    ),
+                                                    false => "There's more: scroll to read it all"
+                                                        .to_string(),
+                                                }),
                                         )
                                     },
                                 )
@@ -5192,6 +5205,7 @@ impl ThreadView {
                                                 SharedString::from("Allow")
                                             })
                                             .children(hint(crate::keys::Id::AllowRequest, cx))
+                                            .disabled(unread)
                                             .on_click(respond(Decision::Allow)),
                                     )
                                     // Tab from the composer lands on the first of these.

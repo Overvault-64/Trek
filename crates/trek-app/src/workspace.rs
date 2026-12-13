@@ -4722,6 +4722,17 @@ impl Workspace {
     }
 
     pub fn set_prefs_in(&mut self, scope: &Scope, prefs: Prefs, cx: &mut Context<Self>) {
+        let mut prefs = prefs;
+        // A bot's thread stays on an agent that keeps to what the bot was given.
+        let held = self.thread_id_in(scope).map(str::to_string);
+        if let Some(id) = held
+            && let Some(message) = self.held_from(&id, &prefs.agent)
+            && let Some(t) = self.thread(&id)
+        {
+            (prefs.agent, prefs.model) = (t.agent.clone(), t.model.clone());
+            (prefs.account, prefs.effort) = (t.account.clone(), t.effort);
+            cx.emit(WorkspaceEvent::Failure { message });
+        }
         // An account belongs to one agent: another agent starts on its normal login.
         let prefs = Prefs {
             account: self.account_on(&prefs.agent, prefs.account.clone()),
@@ -5253,6 +5264,7 @@ impl Workspace {
         t.cwd = cwd;
         t.account = account;
         t.title = "Side chat".into();
+        t.from_muse = self.is_muse_thread(&parent);
         t.side_of = Some(parent);
         let _ = self.store.save_thread(&t);
         let id = t.id.clone();
@@ -9504,8 +9516,7 @@ impl Workspace {
                     pos,
                     Some(resume.clone()),
                     Some((
-                        // Muse's words go in the composer as the person's own to send.
-                        trek_core::bots::muse_control::said_by_muse(text)
+                        trek_core::bots::muse_control::to_send_again(text)
                             .unwrap_or_else(|| text.clone()),
                         images.iter().map(PathBuf::from).collect::<Vec<_>>(),
                     )),
@@ -9562,6 +9573,8 @@ impl Workspace {
         fork.account = thread.account.clone();
         // An editor chat's fork is one too.
         fork.editor_chat = thread.editor_chat;
+        // With Muse's words in it, it's held as the thread is.
+        fork.from_muse = thread.from_muse;
         // A thread in a worktree forks into the same one: its files are there, and so is the
         // agent's session (agents keep them per folder). The two share it from then on.
         fork.cwd = thread.cwd.clone();
@@ -9605,7 +9618,6 @@ impl Workspace {
             }
         }
         let fork_id = fork.id.clone();
-        self.muse_forked(id, &fork_id, cx);
         let live = self.live.entry(fork_id.clone()).or_default();
         live.items = transcript;
         live.lines = kept_lines;

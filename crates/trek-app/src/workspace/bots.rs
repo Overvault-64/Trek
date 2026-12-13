@@ -197,6 +197,12 @@ impl Workspace {
         self.bot_log_save(id);
     }
 
+    /// [`Self::bot_note`] of something minor: it goes first when there's too much to keep or show.
+    pub(super) fn bot_note_minor(&mut self, id: &str, text: impl Into<String>, failed: bool) {
+        self.bot_log_mut(id).note_minor(text, failed);
+        self.bot_log_save(id);
+    }
+
     /// Open Bots (what the sidebar's row does).
     pub fn open_bots(&mut self, cx: &mut Context<Self>) {
         self.bots_ensure(cx);

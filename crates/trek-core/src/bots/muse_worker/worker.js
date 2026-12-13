@@ -14,6 +14,7 @@ const MAX_FRAME = 64 * 1024;
 const CALLS_A_MINUTE = 60;
 const CALLS_AT_ONCE = 8;
 const WAITS = {
+  body: 10_000, // Muse sends the whole of its call
   take: 5_000, // Trek says it has the call
   answer: 28_000, // then answers it; a start waits for the person in Trek a while
 };
@@ -62,7 +63,7 @@ export const TOOLS = [
   {
     name: "start_thread",
     title: "Start a thread",
-    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek shows the user the prompt and project to allow or deny; until they answer, the result is waiting.",
+    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek may ask the user first, showing them the prompt and the project to allow or deny; until they answer, the result is waiting.",
     inputSchema: shape({
       project_id: { type: "string", maxLength: 80, description: "The project to work in. An id from list_projects." },
       prompt: { type: "string", minLength: 1, maxLength: 6000, description: "The task, as the agent will read it." },
@@ -84,7 +85,7 @@ export const TOOLS = [
   {
     name: "stop_thread",
     title: "Stop a thread",
-    description: "Write. Stops the turn a thread's agent is working on. The thread and its changes are kept. Trek asks the user first when the thread was not started by Muse.",
+    description: "Write. Stops the turn a thread's agent is working on. The thread and its changes are kept. Trek asks the user first when the work was not started by Muse.",
     inputSchema: shape({ thread_id: THREAD_ID, request_id: REQUEST_ID }, ["thread_id", "request_id"]),
     annotations: WRITE,
   },
@@ -108,7 +109,7 @@ export class Link {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.waits = env.WAITS || WAITS;
+    this.waits = { ...WAITS, ...env.WAITS };
     this.calls = new Map(); // id -> { socket, took, answer }
     this.recent = []; // when the last minute's calls came
     ctx.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair("ping", "pong"));
@@ -127,7 +128,7 @@ export class Link {
     const keys = await this.keys();
     if (pathname === "/trek") {
       if (!same(key, keys.trek)) return refused();
-      return this.trek(request);
+      return this.trek(request, key);
     }
     if (!same(key, keys.muse)) return refused();
     return this.mcp(request, key);
@@ -135,7 +136,7 @@ export class Link {
 
   // Trek's side.
 
-  async trek(request) {
+  async trek(request, key) {
     if (request.method === "DELETE") {
       // Turned off: Muse's key is taken no more, and neither socket nor waiting call is left.
       const keys = await this.keys();
@@ -148,6 +149,7 @@ export class Link {
     }
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ key });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -174,9 +176,12 @@ export class Link {
       if (m.v !== 1 || !HASH.test(m.trek || "") || !HASH.test(m.muse || "") || m.trek === m.muse) {
         return this.drop(socket, 1008, "bad hello");
       }
+      // Opened with a key that was replaced before it said hello: it has no say any more.
+      const { key } = socket.deserializeAttachment() || {};
+      if (!same(key, (await this.keys()).trek)) return this.drop(socket, 4001, "old key");
       await this.ctx.storage.put("keys", { owner: this.env.OWNER, trek: m.trek, muse: m.muse });
       const last = this.socket()?.deserializeAttachment().at || 0;
-      socket.serializeAttachment({ at: Math.max(Date.now(), last + 1) });
+      socket.serializeAttachment({ key: m.trek, at: Math.max(Date.now(), last + 1) });
       for (const s of this.ctx.getWebSockets()) if (s !== socket) this.drop(s, 4000, "replaced");
       return socket.send(JSON.stringify({ type: "ready", v: 1 }));
     }
@@ -251,11 +256,14 @@ export class Link {
     if (version && !PROTOCOLS.includes(version)) return plain(400, "unsupported protocol version");
     const now = Date.now();
     this.recent = this.recent.filter(t => now - t < 60_000);
-    const busy = this.recent.length >= CALLS_A_MINUTE || this.calls.size >= CALLS_AT_ONCE;
-    if (!busy) this.recent.push(now);
+    const often = this.recent.length >= CALLS_A_MINUTE;
+    if (!often) this.recent.push(now);
 
-    const body = await read(request);
+    const body = await read(request, this.waits.body);
     if (body === null) return plain(413, "too large");
+    if (body === undefined) return plain(408, "too slow");
+    // Counted now that the whole call is here: until it's handed over, nothing else comes between.
+    const busy = often || this.calls.size >= CALLS_AT_ONCE;
     let m;
     try {
       m = JSON.parse(body);
@@ -324,21 +332,26 @@ function refused() {
   return new Response("not allowed\n", { status: 401, headers: { "www-authenticate": "Bearer", "cache-control": "no-store" } });
 }
 
-/** The body as text, or null over the limit. */
-async function read(request) {
+/** The body as text: null over the limit, undefined when it isn't all there `within` so long. */
+async function read(request, within) {
   const reader = request.body?.getReader();
   if (!reader) return "";
   const decoder = new TextDecoder();
-  let size = 0, text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    size += value.byteLength;
-    if (size > MAX_BODY) {
-      await reader.cancel();
-      return null;
+  let size = 0, text = "", timer;
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve({ late: true }), within); });
+  try {
+    for (;;) {
+      const { done, value, late: over } = await Promise.race([reader.read(), late]);
+      if (done) return text + decoder.decode();
+      size += value?.byteLength || 0;
+      if (over || size > MAX_BODY) {
+        reader.cancel().catch(() => {});
+        return over ? undefined : null;
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -99,6 +99,12 @@ struct ApprovalCard: View {
             ? request.title : "\(agent) wants to \(phrase(request.title))"
     }
 
+    /// Muse's words are opened in full before Allow takes them, as on the Mac: they may be someone
+    /// else's, and what matters may be at the end.
+    static func mustOpen(_ request: ApprovalRequest, isLong: Bool, expanded: Bool) -> Bool {
+        isLong && !expanded && request.requestId.hasPrefix("trek-browser-ask-each-time-no-session-bot-send-muse-")
+    }
+
     private var warning: String? { CommandRisk.warning(for: request.detail) }
 
     /// "Allow for this session" is offered where the Mac takes it: its Settings › Phone allows it
@@ -168,6 +174,7 @@ struct ApprovalCard: View {
                     .buttonStyle(.glassProminent)
                     .tint(Trek.ember)
                     .controlSize(.large)
+                    .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 } else {
                     Button {
                         answer(.approval(.allow))
@@ -176,6 +183,7 @@ struct ApprovalCard: View {
                     }
                     .buttonStyle(.glass)
                     .controlSize(.large)
+                    .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 }
 
                 // Only where the Mac takes it (its Settings › Phone, the user's rules): it refuses

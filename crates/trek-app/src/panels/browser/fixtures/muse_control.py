@@ -263,6 +263,21 @@ def run(pid, pages, data):
     time.sleep(1.5)
     shot("09-thread")
 
+    # A long one: its end has to have been seen before Allow takes it.
+    words = "Tidy up the login test. " * 60 + "\n\nThen delete the old one."
+    sent = Later("send_message", {"thread_id": thread, "message": "mock:say " + words, "request_id": "check-request-5"})
+    check("a long one says there's more", wait_for(lambda: count("permission-detail-lines", "1"), 10))
+    control("click", "allow")
+    time.sleep(1)
+    check("and isn't allowed before it's been read", sent.said is None and count("allow", "1"))
+    quiet()
+    shot("15-long-request")
+    control("scroll", "permission-detail", "4000")
+    time.sleep(1)
+    control("click", "allow")
+    said = sent.answer()
+    check("read to the end, it is", not said[1] and said[0]["status"] == "done", said)
+
     # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
     threads = len(call("list_threads")[0]["threads"])
     os.kill(pid, signal.SIGSTOP)

@@ -72,7 +72,11 @@ pub fn approval(
         .child(heading(
             Icon::new(crate::assets::Lucide::ShieldCheck),
             ember,
-            crate::workspace::permission_requests::card_heading(agent, request_id, title),
+            crate::workspace::permission_requests::card_heading(
+                agent,
+                request_id,
+                &trek_core::approval_text::shown(title),
+            ),
         ))
         .when(!detail.is_empty(), |el| {
             el.child(
@@ -86,7 +90,7 @@ pub fn approval(
                     .bg(theme.foreground.opacity(0.05))
                     .font_family(theme.mono_font_family.clone())
                     .text_size(px(text::LABEL))
-                    .child(detail.to_string()),
+                    .child(trek_core::approval_text::shown(detail)),
             )
         })
         .when_some(asked_by.clone(), |el, rule| {

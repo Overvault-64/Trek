@@ -180,11 +180,13 @@ impl Workspace {
     /// The Trek bot thread `thread` works for: one of its own conversations (its chat, a run of
     /// its routine, a chat app's), or its part in a group.
     pub fn thread_bot(&self, thread: &str) -> Option<BotOfThread> {
-        // One Muse started (`super::muse_control`) keeps to the safe set, for good.
-        if let Some(muse) = self.muse_bot().filter(|_| self.is_muse_thread(thread)) {
+        // One Muse started (`super::muse_control`) keeps to the safe set for good: with Muse gone
+        // from Trek too.
+        if self.is_muse_thread(thread) {
+            let muse = self.muse_bot();
             return Some(BotOfThread {
-                id: muse.id.clone(),
-                name: muse.name.clone(),
+                id: muse.map(|b| b.id.clone()).unwrap_or_default(),
+                name: muse.map_or_else(|| "Muse".into(), |b| b.name.clone()),
                 access: Access::safe(),
             });
         }
