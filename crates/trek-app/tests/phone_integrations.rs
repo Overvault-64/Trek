@@ -246,7 +246,7 @@ fn a_bot_token_from_the_phone_is_checked_once_and_kept_only_in_the_keychain() {
             .find(|b| b.id == id)
             .unwrap();
         assert_eq!(row.state, tr::BotState::NeedsKey);
-        assert_eq!(row.words, "Needs its bot token from @botfather");
+        assert_eq!(row.words, "Needs its bot token from @BotFather");
         let fixed = ask(&trek, cx, |reply| tr::HostRequest::BotAction {
             req: tr::BotActionRequest::SetKey {
                 bot_id: id.clone(),
@@ -293,6 +293,26 @@ fn the_catalog_has_every_listed_server_with_its_categories_and_logos() {
             tr::CatalogAccess::OwnClient { vendor, has_client: false, steps, .. }
                 if vendor == "google" && !steps.is_empty()
         ));
+        // Colab's comes with the sign-in it uses, in words every iPhone app has, its logo and
+        // what the user has to do.
+        let colab = catalog
+            .entries
+            .iter()
+            .find(|e| e.id == "googlecolab")
+            .unwrap();
+        assert_eq!(
+            colab.access,
+            tr::CatalogAccess::Cli {
+                login: "Google in your browser".into()
+            }
+        );
+        assert!(colab.logo.is_some() && colab.runtime.as_deref() == Some("uv"));
+        assert!(
+            colab
+                .note
+                .as_ref()
+                .is_some_and(|n| n.contains("keep the page open"))
+        );
         let brave = catalog.entries.iter().find(|e| e.id == "brave").unwrap();
         assert!(brave.asks.first().is_some_and(|a| a.secret && !a.optional));
         // The same logo the Mac draws, as a picture in its own colours.

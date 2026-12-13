@@ -17,10 +17,13 @@ pub(crate) const MAX_PAGES: usize = 20;
 
 /// The names of the tools `server` offers, or why it couldn't be asked, in words for Settings.
 pub async fn list_tools(server: &McpServer) -> Result<Vec<String>, String> {
+    list_tools_within(server, STDIO_TIMEOUT).await
+}
+
+/// The same, with `limit` for a command whose first start fetches more than most.
+pub async fn list_tools_within(server: &McpServer, limit: Duration) -> Result<Vec<String>, String> {
     match &server.transport {
-        McpTransport::Stdio { command, args, env } => {
-            stdio(command, args, env, STDIO_TIMEOUT).await
-        }
+        McpTransport::Stdio { command, args, env } => stdio(command, args, env, limit).await,
         McpTransport::Http { url, headers } => http(url, headers).await,
     }
 }
