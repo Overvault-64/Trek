@@ -39,9 +39,15 @@ const MAX_MESSAGE: usize = 30_000;
 const MAX_ASKED: usize = 12;
 
 /// Messages that only pick up where the last one was cut off: what that one asked for still holds.
+/// One that goes on to say something new is a request of its own.
 pub fn picks_up(message: &str) -> bool {
-    let first = message.trim().lines().next().unwrap_or_default();
-    let plain: String = first
+    use trek_core::interrupted::note;
+    let message = message.trim();
+    let said = [note(true), note(false)]
+        .iter()
+        .find_map(|n| message.strip_suffix(n.trim()))
+        .unwrap_or(message);
+    let plain: String = said
         .to_lowercase()
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == ' ')
@@ -99,9 +105,12 @@ pub fn holds_back(text: &str) -> bool {
 /// in a worktree of its own).
 pub fn hands_on(tool: &str, args: &str) -> bool {
     tool == "mcp_call"
-        && ["delegate_task", "start_thread", "send_to_thread", "handoff"]
-            .iter()
-            .any(|t| args.contains(&format!("\"{t}\"")))
+        && serde_json::from_str::<serde_json::Value>(args).is_ok_and(|call| {
+            matches!(
+                call["tool"].as_str(),
+                Some("delegate_task" | "start_thread" | "send_to_thread" | "handoff")
+            )
+        })
 }
 
 /// What the model is told, once, when files it was asked for aren't there: `missing` with how each
@@ -123,14 +132,29 @@ pub fn note(missing: &[(Asked, Standing)], cwd: &Path) -> String {
 
 /// The user's line about the same.
 pub fn notice(missing: &[(Asked, Standing)]) -> String {
-    let names: Vec<&str> = missing.iter().map(|(a, _)| a.path.as_str()).collect();
-    let (names, are, them) = match names.as_slice() {
-        [one] => (one.to_string(), "isn't", "it"),
-        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "aren't", "them"),
-        [] => return String::new(),
+    let named = |empty: bool| {
+        let names: Vec<&str> = missing
+            .iter()
+            .filter(|(_, s)| (*s == Standing::Empty) == empty)
+            .map(|(a, _)| a.path.as_str())
+            .collect();
+        let (names, one) = match names.as_slice() {
+            [] => return None,
+            [one] => (one.to_string(), true),
+            [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), false),
+        };
+        Some(match (empty, one) {
+            (false, true) => format!("{names} isn't there yet"),
+            (false, false) => format!("{names} aren't there yet"),
+            (true, true) => format!("{names} is empty"),
+            (true, false) => format!("{names} are empty"),
+        })
     };
+    let stands: Vec<String> = [named(false), named(true)].into_iter().flatten().collect();
     format!(
-        "The model said it was done, but {names} {are} there yet, so it was asked to check {them}."
+        "The model said it was done, but {}, so it was asked to check {}.",
+        stands.join(" and "),
+        if missing.len() == 1 { "it" } else { "them" }
     )
 }
 
@@ -145,17 +169,43 @@ pub async fn look(exec: &dyn ToolExecutor, cwd: &Path, asked: &Asked) -> Standin
             .await
             .unwrap_or(Standing::Unsure);
     }
-    let name = asked.path.rsplit('/').next().unwrap_or(&asked.path);
     // What can't go in `find`'s pattern as itself.
-    if name.contains(['*', '?', '[', '\\']) {
+    if asked.path.contains(['*', '?', '[', '\\']) {
         return Standing::Unsure;
     }
     let path = search::quote(&format!("./{}", asked.path));
+    let folder = search::quote(&match asked.path.rsplit_once('/') {
+        Some((folder, _)) => format!("./{folder}"),
+        None => ".".to_string(),
+    });
+    // The same places `same_place` takes, in `find`'s words.
+    let (before, name) = match asked.path.rsplit_once('/') {
+        Some((folder, name)) => (format!("{folder}/"), name),
+        None => (String::new(), asked.path.as_str()),
+    };
+    let mut places = vec![format!("*/{before}{name}"), format!("*/{before}* {name}")];
+    if !name.contains('.') {
+        places.push(format!("*/{before}{name}.*"));
+    }
+    let places: Vec<String> = places
+        .iter()
+        .map(|p| format!("-ipath {}", search::quote(p)))
+        .collect();
+    let places = places.join(" -o ");
+    // A link on the way may lead out of the folder: nothing past one is looked at, and `find`
+    // follows none. A search that failed part way says nothing about what it didn't reach.
     let command = format!(
-        "if [ -d {path} ] || [ -s {path} ]; then echo there; elif [ -e {path} ]; then echo empty; \
-         elif [ -n \"$(find . -name .git -prune -o -iname {} -print 2>/dev/null | head -n 1)\" ]; then echo there; \
-         else echo missing; fi",
-        search::quote(&format!("*{name}"))
+        "here=$(pwd -P) || exit 1
+if there=$(cd {folder} 2>/dev/null && pwd -P); then
+  case \"$there/\" in \"${{here%/}}/\"*) ;; *) echo unsure; exit 0;; esac
+  if [ -h {path} ] || [ -d {path} ] || [ -s {path} ]; then echo there; exit 0; fi
+  if [ -e {path} ]; then echo empty; exit 0; fi
+elif [ -h {folder} ]; then echo unsure; exit 0; fi
+skip='-name .git -prune -o -name node_modules -prune -o'
+if [ -n \"$(find . $skip \\( {places} \\) \\( ! -type f -o -size +0 \\) -print 2>/dev/null)\" ]; then echo there
+elif found=$(find . $skip \\( {places} \\) -print 2>/dev/null); then
+  if [ -n \"$found\" ]; then echo empty; else echo missing; fi
+else echo unsure; fi"
     );
     match exec.exec(&command, cwd, Some(LOOK_FOR)).await {
         Ok(ran) if ran.success() => match ran.stdout.trim() {
@@ -209,16 +259,29 @@ fn look_here(cwd: &Path, asked: &Asked) -> Standing {
         .follow_links(false)
         .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
         .build();
+    // What else a whole look can come to: the name found with nothing in it, or somewhere that
+    // couldn't be looked in.
+    let (mut empty, mut unread) = (false, false);
     for (seen, entry) in walk.enumerate() {
         if seen >= LOOK_AT || started.elapsed() > LOOK_FOR {
             return Standing::Unsure;
         }
-        let Ok(entry) = entry else { continue };
+        let Ok(entry) = entry else {
+            unread = true;
+            continue;
+        };
         if same_place(entry.path(), &wanted) {
-            return Standing::There;
+            match entry.metadata() {
+                Ok(m) if m.is_file() && m.len() == 0 && !asked.may_be_empty => empty = true,
+                _ => return Standing::There,
+            }
         }
     }
-    Standing::Missing
+    match (unread, empty) {
+        (true, _) => Standing::Unsure,
+        (false, true) => Standing::Empty,
+        (false, false) => Standing::Missing,
+    }
 }
 
 /// Whether `path` ends in `wanted` (lowercase parts), whatever the case: the file systems of most
@@ -294,7 +357,7 @@ pub fn asked_files(message: &str, cwd: &Path) -> Vec<Asked> {
         text = text.replace(q, "\"");
     }
     if here.len() > 1 {
-        text = text.replace(&format!("{here}/"), "");
+        text = without_folder(&text, &format!("{here}/"));
     }
     let text = without_quotes(&text);
     if on_hold(&text) || elsewhere(&text) {
@@ -399,6 +462,27 @@ fn shorthand(path: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_uppercase() || "_-$".contains(c))
     })
+}
+
+/// `text` with `folder` (an absolute path, `/` at its end) left off the paths that start with it,
+/// and not off one that has the same names further in ("archive/work/app/report.md").
+fn without_folder(text: &str, folder: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(folder) {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let starts = !out
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || "_-./~".contains(c));
+        if !starts {
+            out.push_str(folder);
+        }
+        rest = &from[folder.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The part of a message that's a request in someone's own words: without the recap in front, and
@@ -797,6 +881,10 @@ fn split_sentences(toks: &[Tok]) -> Vec<&[Tok]> {
 /// `s` as a file's name or relative path, when it's surely one: an extension files have (or a
 /// name that needs none), and nothing that makes it a pattern, an address or a placeholder.
 fn file_name(s: &str, quoted: bool) -> Option<String> {
+    // Only Windows has `\\` between folders. Elsewhere it's part of a name nobody types on purpose.
+    if cfg!(not(windows)) && s.contains('\\') {
+        return None;
+    }
     let s = s.trim().replace('\\', "/");
     let s = s.strip_prefix("./").unwrap_or(&s);
     if s.is_empty() || s.len() > 200 || s.starts_with(['/', '~', '-']) || s.contains("//") {
@@ -1194,6 +1282,10 @@ fn named_from(s: &[Tok], mut i: usize, added: bool) -> Option<Vec<String>> {
         if next > i && matches!(s.get(next), Some(Tok::File(_))) {
             i = next;
             continue;
+        }
+        // "a.txt, or b.txt": either will do.
+        if s.get(next).is_some_and(|t| t.is("or")) {
+            return None;
         }
         break;
     }
@@ -2083,6 +2175,13 @@ mod tests {
     fn files_asked_for_by_name_are_found() {
         for (message, files) in [
             ("Create hello.txt", &["hello.txt"][..]),
+            ("Create a.txt, and b.txt.", &["a.txt", "b.txt"]),
+            // The session's folder is /work/app: left off a path in it, not out of another.
+            ("Create /work/app/report.md", &["report.md"]),
+            (
+                "Create archive/work/app/report.md",
+                &["archive/work/app/report.md"],
+            ),
             (
                 "create a file called hello.txt with the text hi",
                 &["hello.txt"],
@@ -2189,6 +2288,9 @@ mod tests {
     #[test]
     fn anything_less_than_a_plain_request_is_left_alone() {
         for message in [
+            // Either will do.
+            "Create a.txt, or b.txt.",
+            "Create a.txt or b.txt",
             // A folder that may be a short name for one elsewhere.
             "Write your findings to AUD/areas/pages.md",
             "Write `AUD/areas/pages.md` and `pages.findings.json` after every finding",
@@ -2435,10 +2537,18 @@ mod tests {
         assert!(!holds_back("Is it done? Yes.\nAll set."));
         assert!(!holds_back(""));
         assert!(picks_up("Continue"));
-        assert!(picks_up(
-            "Resume working\n\n(Trek closed before your last turn finished.)"
-        ));
+        for waiting in [true, false] {
+            assert!(picks_up(&trek_core::interrupted::prompt(
+                "Resume working",
+                waiting
+            )));
+            assert!(!picks_up(&trek_core::interrupted::prompt(
+                "Create new.md",
+                waiting
+            )));
+        }
         assert!(!picks_up("Continue with the docs"));
+        assert!(!picks_up("Continue\nCreate new.md instead."));
     }
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -2473,6 +2583,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("folder.d.md")).unwrap();
         let at = |p: &str| look_here(&dir, &file(p));
         assert_eq!(at("there.txt"), Standing::There);
+        write("docs/blank.md", "");
+        assert_eq!(at("blank.md"), Standing::Empty);
+        write("more/blank.md", "x");
+        assert_eq!(at("blank.md"), Standing::There);
         assert_eq!(at("empty.txt"), Standing::Empty);
         assert_eq!(
             look_here(
@@ -2519,6 +2633,25 @@ mod tests {
         std::fs::remove_dir_all(&outside).unwrap();
     }
 
+    /// What couldn't be looked in may be where it is.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_that_cant_be_read_leaves_it_open() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = folder("shut");
+        let shut = dir.join("shut");
+        std::fs::create_dir_all(&shut).unwrap();
+        std::fs::write(dir.join("here.txt"), "x").unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // An administrator reads it all the same.
+        if std::fs::read_dir(&shut).is_err() {
+            assert_eq!(look_here(&dir, &file("none.txt")), Standing::Unsure);
+            assert_eq!(look_here(&dir, &file("here.txt")), Standing::There);
+        }
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// In a sandbox the same is asked through its shell.
     #[cfg(unix)]
     #[tokio::test]
@@ -2553,15 +2686,34 @@ mod tests {
         std::fs::write(dir.join("it's.txt"), "x").unwrap();
         std::fs::write(dir.join("empty.txt"), "").unwrap();
         std::fs::write(dir.join("sub/deep.txt"), "x").unwrap();
+        std::fs::write(dir.join("sub/blank.txt"), "").unwrap();
+        std::fs::write(dir.join("sub/my list.txt"), "x").unwrap();
+        std::fs::write(dir.join("sub/notreport.md"), "x").unwrap();
+        std::fs::write(dir.join("Dockerfile.dev"), "x").unwrap();
+        let outside = folder("remote_out");
+        std::fs::write(outside.join("secret.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("linked")).unwrap();
         let exec = Remote(super::super::LocalExecutor);
         for (path, standing) in [
             ("it's.txt", Standing::There),
             ("empty.txt", Standing::Empty),
             ("deep.txt", Standing::There),
+            ("sub/deep.txt", Standing::There),
+            ("blank.txt", Standing::Empty),
+            ("list.txt", Standing::There),
+            ("Dockerfile", Standing::There),
             ("none.txt", Standing::Missing),
+            // Another file's name that ends the same isn't it.
+            ("docs/report.md", Standing::Missing),
+            ("report.md", Standing::Missing),
+            // Past a link out of the folder nothing is looked at.
+            ("linked/secret.txt", Standing::Unsure),
+            ("linked/none.txt", Standing::Unsure),
+            ("secret.txt", Standing::Missing),
         ] {
             assert_eq!(look(&exec, &dir, &file(path)).await, standing, "{path}");
         }
+        std::fs::remove_dir_all(&outside).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2578,11 +2730,20 @@ mod tests {
         );
         assert_eq!(
             notice(&missing),
-            "The model said it was done, but a.md and b.md aren't there yet, so it was asked to check them."
+            "The model said it was done, but a.md isn't there yet and b.md is empty, so it was asked to check them."
         );
         assert_eq!(
             notice(&missing[..1]),
             "The model said it was done, but a.md isn't there yet, so it was asked to check it."
+        );
+        assert_eq!(
+            notice(&missing[1..]),
+            "The model said it was done, but b.md is empty, so it was asked to check it."
+        );
+        let two = [missing[0].clone(), (file("c.md"), Standing::Missing)];
+        assert_eq!(
+            notice(&two),
+            "The model said it was done, but a.md and c.md aren't there yet, so it was asked to check them."
         );
     }
 
@@ -2593,5 +2754,7 @@ mod tests {
         assert!(hands_on("mcp_call", &call("start_thread")));
         assert!(!hands_on("mcp_call", &call("list_models")));
         assert!(!hands_on("bash", &call("delegate_task")));
+        let echo = r#"{"server":"x","tool":"echo","arguments":{"text":"delegate_task"}}"#;
+        assert!(!hands_on("mcp_call", echo));
     }
 }

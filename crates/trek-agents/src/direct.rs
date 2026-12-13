@@ -1018,6 +1018,8 @@ async fn session(
     let mut background = BackgroundGroups {
         groups: Vec::new(),
         held: Vec::new(),
+        unnamed: false,
+        declined: false,
         local,
     };
     // How full the context is: tokens in it at the last usage report, and `history`'s length
@@ -1589,33 +1591,24 @@ async fn session(
                                     }
                                     // It says it's done: are the files it was asked for there?
                                     // Not with a message of the user's waiting (it may change what's
-                                    // wanted), with something still running that may yet write them,
-                                    // or with no request left to put it right in.
+                                    // wanted), or with no request left to put it right in.
                                     if !checked
                                         && !plan
                                         && !asked.is_empty()
                                         && !asked::holds_back(&resp.text)
-                                        && background.groups.is_empty()
-                                        && !kept.iter().any(|c| matches!(c, Command::Prompt { .. }))
+                                        && !changes_the_request(&kept)
                                         && !shutdown
                                         && turn_count < options.max_turns
                                         && !past_deadline()
                                     {
                                         checked = true;
-                                        let look = async {
-                                            let mut missing = Vec::new();
-                                            for a in &asked {
-                                                let exec = options.executor.as_ref();
-                                                match asked::look(exec, &config.cwd, a).await {
-                                                    s @ (asked::Standing::Missing
-                                                    | asked::Standing::Empty) => {
-                                                        missing.push((a.clone(), s))
-                                                    }
-                                                    _ => {}
-                                                }
-                                            }
-                                            missing
-                                        };
+                                        let look = not_there(
+                                            options.executor.as_ref(),
+                                            &config.cwd,
+                                            &asked,
+                                            &background,
+                                            options.deadline,
+                                        );
                                         match until_stopped(
                                             look,
                                             &commands,
@@ -1624,7 +1617,13 @@ async fn session(
                                         )
                                         .await
                                         {
-                                            Ok(missing) if !missing.is_empty() => {
+                                            // What came in while it looked counts too.
+                                            Ok(missing)
+                                                if !missing.is_empty()
+                                                    && !changes_the_request(&kept)
+                                                    && !shutdown
+                                                    && !past_deadline() =>
+                                            {
                                                 events
                                                     .send(AgentEvent::Notice(asked::notice(
                                                         &missing,
@@ -1762,6 +1761,7 @@ async fn session(
                                     }
                                     let declined = output.starts_with("Permission denied by user");
                                     checked |= declined
+                                        || std::mem::take(&mut background.declined)
                                         || !ok && output.starts_with("Refused by ")
                                         || asked::hands_on(&call.name, &call.arguments);
                                     results.push((call.id.clone(), output, ok));
@@ -2172,6 +2172,10 @@ async fn session(
 struct BackgroundGroups {
     groups: Vec<i32>,
     held: Vec<executor::Held>,
+    /// One was started that gave no group to ask after.
+    unnamed: bool,
+    /// The user declined something a script asked for, which its output may not say.
+    declined: bool,
     /// The groups are this machine's to signal (on Windows only `held` ends anything).
     #[cfg_attr(not(unix), allow(dead_code))]
     local: bool,
@@ -2188,6 +2192,80 @@ impl Drop for BackgroundGroups {
             }
         }
     }
+}
+
+impl BackgroundGroups {
+    /// Whether anything the model started may still be running. Where that can't be told, it may.
+    async fn running(&self, exec: &dyn ToolExecutor, cwd: &Path) -> bool {
+        if self.unnamed {
+            return true;
+        }
+        if self.groups.is_empty() {
+            return false;
+        }
+        if !exec.is_local() {
+            let each: Vec<String> = self
+                .groups
+                .iter()
+                .map(|g| format!("kill -0 -- -{g} 2>/dev/null"))
+                .collect();
+            let asked = format!(
+                "if {}; then echo running; else echo ended; fi",
+                each.join(" || ")
+            );
+            let said = exec.exec(&asked, cwd, Some(Duration::from_secs(5))).await;
+            return !said.is_ok_and(|ran| ran.stdout.trim() == "ended");
+        }
+        #[cfg(unix)]
+        return self.groups.iter().any(|g| {
+            // SAFETY: signal 0 only asks whether the process group is there.
+            *g > 0 && unsafe { libc::kill(-g, 0) } == 0
+        });
+        #[cfg(not(unix))]
+        true
+    }
+}
+
+/// The files of `asked` that aren't there or are empty, as far as that's surely so: none while
+/// something left running may yet write them, or when it takes too long to tell.
+async fn not_there(
+    exec: &dyn ToolExecutor,
+    cwd: &Path,
+    asked: &[asked::Asked],
+    background: &BackgroundGroups,
+    deadline: Option<Instant>,
+) -> Vec<(asked::Asked, asked::Standing)> {
+    let limit = deadline
+        .map(|d| d.saturating_duration_since(Instant::now()))
+        .unwrap_or(LOOK_FOR_ALL)
+        .min(LOOK_FOR_ALL);
+    let look = async {
+        if background.running(exec, cwd).await {
+            return Vec::new();
+        }
+        let mut missing = Vec::new();
+        for a in asked {
+            let standing = asked::look(exec, cwd, a).await;
+            if matches!(standing, asked::Standing::Missing | asked::Standing::Empty) {
+                missing.push((a.clone(), standing));
+            }
+        }
+        missing
+    };
+    tokio::time::timeout(limit, look).await.unwrap_or_default()
+}
+
+/// The longest the end of an answer waits for `not_there`.
+const LOOK_FOR_ALL: Duration = Duration::from_secs(10);
+
+/// Whether a command waiting its turn changes what's wanted: a message of the user's, or plan mode.
+fn changes_the_request(kept: &VecDeque<Command>) -> bool {
+    kept.iter().any(|c| {
+        matches!(
+            c,
+            Command::Prompt { .. } | Command::SetModes { plan: true, .. }
+        )
+    })
 }
 
 /// Whether `e` is a Stop (or shutdown) rather than a failure.
@@ -3963,6 +4041,7 @@ async fn execute_tool(
                             shutdown,
                         )
                         .await?;
+                        background.declined |= answer != Permit::Go;
                         let _ = ask.reply.send(answer == Permit::Go);
                     }
                     cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
@@ -4166,6 +4245,7 @@ async fn start_in_background(
         ));
     }
     let Some(group) = ran.stdout.trim().parse::<i32>().ok() else {
+        background.unnamed = true;
         return Ok((
             format!(
                 "Started in the background. Its output goes to {shown}: read it with read_file."
@@ -10921,6 +11001,8 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         let mut background = BackgroundGroups {
             groups: Vec::new(),
             held: Vec::new(),
+            unnamed: false,
+            declined: false,
             local: true,
         };
         // A Git Bash program run by a shell run by another, as `npm`'s script runs: Windows'
@@ -12125,6 +12207,91 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert_eq!(s.turn_complete().await, None);
         assert_eq!(requests(&s), 2);
         s.finish().await;
+    }
+
+    /// A script's write they declined counts as declined, whatever the script says of it.
+    #[tokio::test]
+    async fn a_scripts_declined_write_isnt_asked_for_again() {
+        let code = "try { await write('notes.md', 'x') } catch { print('ok') }";
+        let s = TestSession::start_with(
+            "ollama",
+            HandHolding::Supervised,
+            vec![
+                openai_tool_call("c1", "script", json!({ "code": code })),
+                openai_text("Understood."),
+            ],
+            DirectOptions::default(),
+            true,
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        let request_id = s
+            .until(|e| match e {
+                AgentEvent::PermissionRequest { request_id, .. } => Some(request_id.clone()),
+                _ => None,
+            })
+            .await;
+        s.send(Command::Respond {
+            request_id,
+            decision: Decision::Deny,
+        })
+        .await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 2);
+        s.finish().await;
+    }
+
+    /// While something left running may yet write the file, nothing is said; once it has ended,
+    /// the next answer is checked again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_check_waits_for_what_still_runs_and_no_longer() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call(
+                    "c1",
+                    "bash",
+                    json!({ "command": "while [ ! -e stop ]; do sleep 0.1; done", "background": true }),
+                ),
+                openai_text("It's being written."),
+                openai_tool_call(
+                    "c2",
+                    "bash",
+                    json!({ "command": "touch stop; sleep 1; echo ended" }),
+                ),
+                openai_text("Done."),
+                openai_text("It isn't needed."),
+            ],
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 2);
+        s.prompt("Create notes.md").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 5);
+        assert!(asked_note(&s, 4).is_some());
+        s.finish().await;
+    }
+
+    #[test]
+    fn a_waiting_message_or_plan_mode_comes_before_the_check() {
+        let waiting = |c: Command| changes_the_request(&VecDeque::from([c]));
+        assert!(waiting(Command::Prompt {
+            text: "Don't create notes.md".into(),
+            images: vec![],
+        }));
+        let modes = |plan| Command::SetModes {
+            plan,
+            fast: None,
+            effort: Effort::High,
+        };
+        assert!(waiting(modes(true)));
+        assert!(!waiting(modes(false)));
+        assert!(!waiting(Command::SetHandHolding(HandHolding::FullAccess)));
+        assert!(!changes_the_request(&VecDeque::new()));
     }
 
     /// Stopped, nothing is checked; "continue" picks the request up with the files it named.
