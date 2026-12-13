@@ -2580,6 +2580,12 @@ windows = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_go
 linux = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
 
 [[feature.promise]]
+what = "Turned off, sub-agents and servers Muse's turns left out stop, though the person has written there since"
+macos = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+windows = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+linux = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+
+[[feature.promise]]
 what = "Turned off, nothing of Muse's goes on when a usage limit resets"
 macos = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
 windows = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"

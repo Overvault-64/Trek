@@ -40,9 +40,10 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
 
 **Turn off** stops every call at once and takes Muse's cards down. Whatever is running in a thread
 Muse started stops too, in the background as well: the agent's session there ends. In a thread of
-the person's, a turn one of its messages began stops, with any sub-agents it has out, whatever the
-person has added to it since. One paused at a usage limit doesn't go on when it resets, and one
-Trek's quitting cut off isn't offered to resume.
+the person's, a turn one of its messages began stops, whatever the person has added to it since, and
+so do the sub-agents and servers such a turn left running, whatever the thread has gone on to. One
+paused at a usage limit doesn't go on when it resets, and one Trek's quitting cut off isn't offered
+to resume.
 
 **Replace** does the same, since whoever had the old key may have asked for it, makes both keys new
 and connects again: the new one goes in Muse's secure prompt. Back to **Read only**, or with a
@@ -111,8 +112,8 @@ Not covered:
   `~/.claude/settings.json` or the project's `.claude/settings.json` lets it read (`Read(…)`,
   `additionalDirectories`), and runs their hooks; Codex runs what its own rules allow, and has its own sub-agents.
 - What a thread of the person's can do once they've allowed a message into it: it has that thread's
-  access, connections and tools. A server or a watcher it leaves running there, or a thread it
-  starts, goes on after **Turn off**, as the person's own would.
+  access, connections and tools. A thread it starts goes on after **Turn off**, as the person's own
+  would, and so does a command it leaves running that its agent doesn't tell Trek of.
 - Someone who can already run programs as the person on this computer.
 - Use of the Worker's daily limit. Anyone can send it requests. One without a key of the right
   form is refused at the door; one with a made-up key is looked at by the Durable Object first.

@@ -12,7 +12,7 @@ use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use trek_agents::Decision;
+use trek_agents::{Command, Decision};
 use trek_app::thread_view::CardRead;
 use trek_app::workspace::resume::{Offer, ResumeState};
 use trek_app::workspace::{PanelTool, Prefs, Route, Scope, Workspace};
@@ -825,42 +825,167 @@ fn off_stops_what_its_turn_set_going_and_not_what_the_person_did() {
             assert!(ws.interrupted_offer(&mine).is_some());
         });
 
-        // Trek going on with its turn, as after a limit, goes on with Muse's.
-        trek.update(cx, |ws, cx| ws.muse_on(WORKER, cx)).unwrap();
-        let ended = |ws: &Workspace, id: &str| {
-            let last = ws.live[id].items.last().cloned();
-            matches!(last, Some(Item::Notice { text }) if text == "Interrupted")
+        // Trek going on with its turn, as after a limit, goes on with Muse's. The person's own
+        // after one of its is theirs, also when its left no end to see.
+        let open = {
+            trek.update(cx, |ws, cx| ws.muse_on(WORKER, cx)).unwrap();
+            let id = tell(cx, "mock:say Done", "request-3").await;
+            trek.wait_done(cx, &id, RunState::Idle).await;
+            id
         };
-        trek.update(cx, |ws, cx| {
-            ws.send_to(&cut, CONTINUE.into(), vec![], cx);
-            assert!(ws.live[&cut].turn_started.is_some());
-            ws.muse_off(cx);
+        for (id, text, stops) in [(&cut, CONTINUE, true), (&open, "And the docs", false)] {
+            // What its session is sent from here on, and nobody to act on it before it's read.
+            let (tx, sent) = async_channel::unbounded();
+            let _real = trek.update(cx, |ws, cx| {
+                let l = ws.live.get_mut(id).unwrap();
+                assert!(matches!(l.items.last(), Some(Item::TurnEnd { .. })));
+                l.items.truncate(l.items.len() - 1);
+                let real = l.commands.replace(tx);
+                ws.send_to(id, text.into(), vec![], cx);
+                assert!(ws.live[id].turn_started.is_some());
+                if ws.muse_control().is_some_and(|c| !c.on) {
+                    ws.muse_on(WORKER, cx).unwrap();
+                }
+                ws.muse_off(cx);
+                real
+            });
+            let sent: Vec<Command> = std::iter::from_fn(|| sent.try_recv().ok()).collect();
+            let stopped = sent.iter().any(|c| matches!(c, Command::Interrupt));
+            assert_eq!(stopped, stops, "{text}: {sent:?}");
+        }
+        trek.update(cx, |ws, cx| ws.interrupt(&mine, cx));
+    });
+}
+
+/// What its turns sent out is Muse's wherever the thread has got to since: the person has written
+/// there, the turn after failed or met a limit, or the sub-agent is itself waiting one out.
+#[test]
+fn off_finds_what_its_turns_sent_out_wherever_the_thread_is_now() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| {
+            s.general.on_usage_limit = trek_core::settings::OnUsageLimit::Resume
         });
-        trek.wait(cx, "what goes on from its turn to stop", |ws| {
-            ended(ws, &cut)
+        may_start(&trek, cx);
+        let idle = |ws: &Workspace, id: &str| ws.live[id].turn_started.is_none();
+        let since = [
+            ("mock:delegate mock:long 60s", "mock:say Mine"),
+            ("mock:delegate mock:long 60s", "error"),
+            ("mock:delegate mock:long 60s", "mock:limit 30m"),
+            ("mock:subagents 60s", "mock:say Mine"),
+            ("mock:server", "mock:say Mine"),
+            // Last, as nothing more can be sent out to an agent at its limit.
+            ("mock:delegate mock:limit 30m", "mock:say Mine"),
+        ];
+        // Sub-agents of the person's, in a thread whose last turn failed: no message of Muse's
+        // joins them, so none of them is ever taken for Muse's.
+        let mine = trek.send(cx, "mock:delegate mock:long 60s");
+        trek.wait(cx, "mine to send one out", |ws| {
+            idle(ws, &mine) && ws.running_children(&mine).len() == 1
         })
         .await;
-        // The person's own turn after one of its is theirs, also when its left no end to see.
-        trek.update(cx, |ws, cx| ws.muse_on(WORKER, cx)).unwrap();
-        let open = tell(cx, "mock:say Done", "request-3").await;
-        trek.wait_done(cx, &open, RunState::Idle).await;
-        trek.update(cx, |ws, cx| {
-            let l = ws.live.get_mut(&open).unwrap();
-            assert!(matches!(l.items.last(), Some(Item::TurnEnd { .. })));
-            l.items.truncate(l.items.len() - 1);
-            ws.send_to(&open, "mock:long 30s".into(), vec![], cx);
-            ws.muse_off(cx);
-        });
-        trek.wait(cx, "mine to work", |ws| {
-            ws.live[&open].turn_started.is_some()
+        trek.update(cx, |ws, cx| ws.send_to(&mine, "error".into(), vec![], cx));
+        trek.wait(cx, "mine to fail", |ws| {
+            ws.thread(&mine).unwrap().run_state == RunState::Failed
         })
         .await;
-        cx.run_until_parked();
-        assert!(trek.read(cx, |ws, _| !ended(ws, &open)));
-        trek.update(cx, |ws, cx| {
-            ws.interrupt(&open, cx);
-            ws.interrupt(&mine, cx);
+        let more = ask(&trek, cx, "send_message", send(&mine, "Hi", "request-mine")).await;
+        assert!(more.unwrap_err().contains("still working"));
+
+        let mut told = vec![];
+        for (n, (words, _)) in since.iter().enumerate() {
+            let id = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+            let args = send(&id, words, &format!("request-{n}"));
+            let rx = call(&trek, cx, "send_message", args);
+            decide(&trek, cx, Decision::Allow);
+            answer(&trek, cx, rx).await.unwrap();
+            trek.wait(cx, words, |ws| {
+                let paused =
+                    |t: &&trek_core::store::Thread| ws.pause(&t.id).is_some_and(|p| p.resume);
+                idle(ws, &id)
+                    && (ws.running_children(&id).len() == 1
+                        || !ws.live[&id].background.is_empty()
+                        || ws.children(&id).iter().any(paused))
+            })
+            .await;
+            told.push(id);
+        }
+        for (id, (_, then)) in told.iter().zip(since) {
+            trek.update(cx, |ws, cx| ws.send_to(id, then.into(), vec![], cx));
+            trek.wait(cx, then, |ws| idle(ws, id)).await;
+        }
+
+        let words: Vec<usize> = (told.iter())
+            .map(|id| user_said(&trek, cx, id).len())
+            .collect();
+        trek.update(cx, |ws, cx| ws.muse_off(cx));
+        trek.wait(cx, "all it sent out to stop", |ws| {
+            told.iter().all(|id| {
+                ws.running_children(id).is_empty()
+                    && ws.live[id].background.is_empty()
+                    && idle(ws, id)
+            })
+        })
+        .await;
+        trek.read(cx, |ws, _| {
+            for id in &told {
+                assert!(!ws.wakes_held(id), "nothing to be told later");
+                for child in ws.children(id) {
+                    assert!(ws.pause(&child.id).is_none(), "nor to go on later");
+                }
+            }
+            assert!(ws.pause(&told[2]).is_some(), "the person's own pause stays");
+            assert_eq!(ws.running_children(&mine).len(), 1, "mine works on");
         });
+        // Nor is the thread told what came of it.
+        let after: Vec<usize> = (told.iter())
+            .map(|id| user_said(&trek, cx, id).len())
+            .collect();
+        assert_eq!(after, words);
+        trek.update(cx, |ws, cx| ws.interrupt(&mine, cx));
+    });
+}
+
+/// Told that its sub-agents were stopped, Claude Code takes a turn over it (the mock does as it
+/// does), and could go on there with what Muse asked.
+#[test]
+fn off_leaves_the_agent_no_turn_to_go_on_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        let id = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+        let args = send(&id, "mock:subagents 60s", "request-1");
+        let rx = call(&trek, cx, "send_message", args);
+        decide(&trek, cx, Decision::Allow);
+        answer(&trek, cx, rx).await.unwrap();
+        trek.wait(cx, "its turn to end with agents out", |ws| {
+            ws.live[&id].turn_started.is_none() && ws.live[&id].background.len() == 2
+        })
+        .await;
+        // At it until it's stopped, as fast as the mock is otherwise.
+        let session = trek.read(cx, |ws, _| {
+            ws.thread(&id).unwrap().native_id.clone().unwrap()
+        });
+        trek_agents::mock::hold_wake(&session);
+        trek.update(cx, |ws, cx| ws.muse_off(cx));
+        let stopped = |i: &&Item| matches!(i, Item::Notice { text } if text == "Interrupted");
+        trek.wait(cx, "a turn over each to be stopped", |ws| {
+            let l = &ws.live[&id];
+            l.items.iter().filter(stopped).count() == 2
+                && l.turn_started.is_none()
+                && l.background.is_empty()
+        })
+        .await;
+        assert!(!trek.answers(cx, &id).contains("Ready when you are"));
+        trek_agents::mock::release_wake(&session);
+        // The person's next turn goes as ever.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:say Mine".into(), vec![], cx)
+        });
+        trek.wait(cx, "mine to end", |ws| {
+            let said = |i: &Item| matches!(i, Item::Assistant { text } if text == "Mine");
+            ws.live[&id].turn_started.is_none() && ws.live[&id].items.iter().any(said)
+        })
+        .await;
     });
 }
 

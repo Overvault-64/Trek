@@ -176,7 +176,10 @@ impl Workspace {
         // A Google agent on a personal plan isn't resumed on a schedule: the user sends it
         // themselves once the limit has reset (`trek_core::google`).
         let held = self.held_from_schedules(id);
+        // Muse was turned off as this turn of its met the limit: only the person goes on with it.
+        let muse_stopped = self.live.get(id).is_some_and(|l| l.muse_stopped.is_some());
         let auto = !held
+            && !muse_stopped
             && (self.settings.general.on_usage_limit == OnUsageLimit::Resume || resuming.is_some());
         let mut fresh = Pause::new(hit.message, resets_at, hit.scope, now, auto);
         fresh.tries = tries;
@@ -194,6 +197,10 @@ impl Workspace {
                 .into_iter()
                 .map(|(text, images)| Queued { text, images }),
         );
+        if muse_stopped {
+            (pause.queued)
+                .retain(|q| trek_core::bots::muse_control::said_by_muse(&q.text).is_none());
+        }
         // Something the user typed waits for the reset: that's asking for the resume. Not for
         // one held from schedules: it goes back to the composer instead.
         let handed_back = if held {

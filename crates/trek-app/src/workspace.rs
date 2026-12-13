@@ -411,6 +411,9 @@ pub struct LiveThread {
     /// The turn running, or the last there was, began with Muse's words, or goes on from one that
     /// did. `None` until one starts here: the transcript says then (`muse_control::began`).
     muse_turn: Option<bool>,
+    /// When Muse was turned off with a turn of its here, or what that set going, still at work:
+    /// until the next message, nothing goes on from it.
+    muse_stopped: Option<Instant>,
     /// When a turn its agent took by itself last raised an alert as it ended.
     woke_alert: Option<Instant>,
     /// Last prompt or agent event (idle sessions are shut down; they resume on the next message).
@@ -778,6 +781,8 @@ pub struct Background {
     pub output_rev: u64,
     /// Asked to stop: it goes once the agent says it has.
     pub stopping: bool,
+    /// It began in a turn of Muse's (`LiveThread::muse_turn`).
+    pub muse: bool,
 }
 
 impl Background {
@@ -1304,6 +1309,7 @@ impl LiveThread {
                     output: None,
                     output_rev: 0,
                     stopping: false,
+                    muse: self.muse_turn == Some(true),
                 },
             })
             .collect();
@@ -6049,6 +6055,7 @@ impl Workspace {
             live.quiet_turn = false;
             live.self_started = false;
             live.muse_turn = muse_turn;
+            live.muse_stopped = None;
             // The agent's own sub-agents still out in the background carry on into this turn.
             live.tasks.retain(|t| t.done.is_none());
             // A new turn starts from a checkpoint of the files, so a rewind can put them back,
@@ -6654,6 +6661,7 @@ impl Workspace {
         // The turn ended cleanly: queued follow-ups may go out. After a stop or failure they go back
         // to the composer instead, so the user can rethink them.
         let mut continue_queue = false;
+        let mut muse_again = false;
         let mut notify_text: Option<String> = None;
         // What the agent did to a simulator, for the Simulator tool.
         let mut sim: Vec<crate::panels::simulator::SimActivity> = vec![];
@@ -6742,6 +6750,9 @@ impl Workspace {
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     live.self_started = true;
                     live.turn_started = Some(Instant::now());
+                    muse_again = live
+                        .muse_stopped
+                        .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     run_state = Some(RunState::Working);
                     transcript_only = false;
                 }
@@ -7650,6 +7661,11 @@ impl Workspace {
         // Whoever waits on a thread an agent started hears it's finished, or needs the user.
         if (finished && recovery.is_none()) || asked {
             self.lineage_turn_ended(id, interrupted, cx);
+        }
+        // Told that what Muse had it start was stopped, the agent took a turn over it: that stops
+        // too, or it might go on with what Muse asked.
+        if muse_again && self.turn_running(id) {
+            self.interrupt(id, cx);
         }
         if computer_used {
             self.ask_for(crate::setup::Feature::ComputerUse, true, cx);
@@ -8783,6 +8799,13 @@ impl Workspace {
             live.revision += 1;
         }
         self.retire_ipc_session(id);
+        // What it asked between turns (a plan's approval) went with it.
+        if self
+            .thread(id)
+            .is_some_and(|t| matches!(t.run_state, RunState::Working | RunState::NeedsYou))
+        {
+            self.mutate_thread(id, cx, |t| t.run_state = RunState::Idle);
+        }
         self.persist_items(id, cx);
         cx.notify();
     }

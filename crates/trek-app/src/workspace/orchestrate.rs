@@ -1380,6 +1380,27 @@ impl Workspace {
         }
     }
 
+    /// Give up on sub-agent `child`, whatever its parent has gone on to: at work it stops, paused
+    /// at a usage limit it doesn't resume, and a report of its not heard yet isn't.
+    pub(super) fn drop_task(&mut self, child: &str, cx: &mut Context<Self>) {
+        match self.task_state(child).live() {
+            true => self.stop_task(child, cx),
+            false => self.forget_limited(child, cx),
+        }
+        let Some(parent) = self.delegations.get(child).map(|d| d.parent.clone()) else {
+            return;
+        };
+        if let Some(held) = self.wakes.get_mut(&parent)
+            && held.iter().any(|r| r.id == child)
+        {
+            held.retain(|r| r.id != child);
+            if held.is_empty() {
+                self.wakes.remove(&parent);
+            }
+            let _ = self.store.drop_report(child);
+        }
+    }
+
     /// Stop every sub-agent of `parent` that's still at work (Stop on the parent), and those
     /// further down still working under one that's done.
     pub(super) fn stop_children(&mut self, parent: &str, cx: &mut Context<Self>) {

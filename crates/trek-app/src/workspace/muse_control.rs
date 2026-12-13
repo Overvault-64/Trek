@@ -212,46 +212,69 @@ impl Workspace {
         }
     }
 
-    /// Whether the turn `text` starts in `thread` is Muse's: its own words, or Trek's to go on
-    /// with a turn of its (a limit that reset, a sub-agent's answer, a quit that cut it off).
+    /// Whether the turn `text` starts in `thread` is Muse's: its own words, Trek's to go on with a
+    /// turn of its (a limit that reset, a sub-agent's answer, a quit that cut it off), or a task
+    /// such a turn gives a sub-agent.
     pub(super) fn muse_begins(&self, thread: &str, text: &str) -> bool {
         let resumed =
             (self.interrupted.get(thread)).is_some_and(|o| o.state == ResumeState::Resuming);
-        said_by_muse(text).is_some() || ((resumed || goes_on(text)) && self.muse_began(thread))
+        said_by_muse(text).is_some()
+            || ((resumed || goes_on(text)) && self.muse_began(thread))
+            || (self.live.get(thread)).is_some_and(|l| l.muse_turn.is_none())
+                && (self.delegations.get(thread)).is_some_and(|d| self.muse_began(&d.parent))
     }
 
     /// Everything Muse has at work stops, and nothing of it goes on later: whatever runs in a
     /// thread it started, and in the person's a turn its words began, with what that sent out.
     fn muse_halt(&mut self, cx: &mut Context<Self>) {
         self.muse_recall(None, cx);
-        let paused: Vec<String> = (self.threads.iter())
-            .filter(|t| t.paused.as_ref().is_some_and(|p| p.resume))
-            .map(|t| t.id.clone())
-            .collect();
-        for id in paused {
-            self.muse_unpause(&id, true, cx);
-        }
-        // Nor is one a quit cut off there to resume.
+        // One a quit cut off isn't there to resume.
         for id in self.interrupted.keys().cloned().collect::<Vec<_>>() {
             if self.is_muse_thread(&id) || self.muse_began(&id) {
                 self.forget_interrupted(&id);
             }
         }
-        let (its, told): (Vec<String>, Vec<String>) =
-            (self.live.keys().cloned()).partition(|id| self.is_muse_thread(id));
-        for id in told {
-            if !self.muse_busy(&id) || !self.muse_began(&id) {
+        // Sub-agents its turns sent out stop whatever the thread has gone on to since, and what
+        // they had to say isn't told there.
+        let sent: Vec<String> = (self.delegations.keys())
+            .filter(|id| self.muse_began(id))
+            .cloned()
+            .collect();
+        for id in &sent {
+            self.drop_task(id, cx);
+        }
+        let (its, told): (Vec<String>, Vec<String>) = (self.live.keys())
+            .filter(|id| !sent.contains(id))
+            .cloned()
+            .partition(|id| self.is_muse_thread(id));
+        let resume = self.resume_message();
+        for id in its.iter().chain(&told) {
+            let began = self.muse_began(id);
+            let Some(live) = self.live.get_mut(id).filter(|_| began) else {
                 continue;
-            }
-            // A server or a watcher running there may be from before Muse.
-            let agents: Vec<String> = (self.live.get(&id).iter())
-                .flat_map(|l| l.background_agents())
+            };
+            // Trek's own word to go on, held until the agent can take it.
+            (live.queued).retain(|(text, _)| !goes_on(text) && *text != resume);
+        }
+        for id in told {
+            let began = self.muse_began(&id);
+            let at_work = began && self.muse_busy(&id);
+            let left: Vec<String> = (self.live.get(&id).iter())
+                .flat_map(|l| l.background.iter().filter(|b| b.muse))
                 .map(|b| b.task.id.clone())
                 .collect();
-            for task in &agents {
+            if !at_work && left.is_empty() {
+                continue;
+            }
+            if let Some(live) = self.live.get_mut(&id).filter(|_| began) {
+                live.muse_stopped = Some(Instant::now());
+            }
+            for task in &left {
                 self.stop_background(&id, task, cx);
             }
-            self.interrupt(&id, cx);
+            if at_work {
+                self.interrupt(&id, cx);
+            }
         }
         // Its own threads' sessions end: an agent may have a command running that it never told
         // Trek of. The next message there opens one again.
@@ -260,6 +283,14 @@ impl Workspace {
                 self.interrupt(&id, cx);
                 self.stop_session(&id, cx);
             }
+        }
+        // Last, as a limit may have come with the stop.
+        let paused: Vec<String> = (self.threads.iter())
+            .filter(|t| t.paused.as_ref().is_some_and(|p| p.resume))
+            .map(|t| t.id.clone())
+            .collect();
+        for id in paused {
+            self.muse_unpause(&id, true, cx);
         }
     }
 
@@ -1094,10 +1125,11 @@ impl Workspace {
         Ok(Asked::Waiting)
     }
 
-    /// Whether `id` has a turn to stop.
+    /// Whether `id` has a turn to stop, or sub-agents out (as one that failed or paused may).
     fn muse_busy(&self, id: &str) -> bool {
         self.live.get(id).is_some_and(|l| l.turn_started.is_some())
             || self.thread_state(id) == ThreadState::Working
+            || !self.running_children(id).is_empty()
     }
 
     /// Room for one more on the person's plate.

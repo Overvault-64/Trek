@@ -1082,6 +1082,7 @@ pub fn background_of(
                 output,
                 output_rev,
                 stopping: t.stopping,
+                muse: false,
             }
         })
         .collect()

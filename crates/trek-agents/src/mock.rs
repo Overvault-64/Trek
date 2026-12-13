@@ -2065,6 +2065,12 @@ impl Session {
                     self.say(&format!("{what} The parser accepts a body that ends early; I'll make it return `ParseError::Truncated`.")).await?;
                 }
                 Note::Stopped(what) => {
+                    if HELD_WAKES.lock().unwrap().contains(&self.native_id) {
+                        self.think("A sub-agent of mine was stopped.").await?;
+                    }
+                    while HELD_WAKES.lock().unwrap().contains(&self.native_id) {
+                        self.pause(Duration::from_millis(10)).await?;
+                    }
                     self.say(&format!(
                         "The sub-agent \"{what}\" was stopped. Ready when you are."
                     ))
