@@ -927,3 +927,29 @@ html:not(.js) .detail button { display: none; }
 }
 
 .workspace a span { display: block; text-align: right; font-size: 14px; margin-top: 10px; color: var(--ink-2); }
+
+.mobile-download { display: inline-block; color: var(--ink-2); font-size: 14px; padding-block: 8px; text-underline-offset: 4px; }
+.mobile-download:hover { color: var(--ink); text-decoration: underline; }
+.intro + .explorer { margin-top: 6px; }
+#download .mobile-download { margin-top: 6px; }
+.companion, .sponsorship { border-top: 1px solid var(--bd); padding-block: 64px; }
+.companion { display: grid; grid-template-columns: 42fr 51fr; gap: 7%; align-items: center; }
+.companion h2 { text-wrap: balance; }
+.companion p, .sponsorship p { margin-top: 18px; }
+.companion p:not(:first-of-type) { font-size: 16px; margin-top: 12px; }
+.companion p a { display: inline; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.companion .store-badge { display: block; width: fit-content; margin: 8px -12px 0; padding: 12px; }
+.store-badge img { display: block; width: 143.6px; height: auto; }
+.handsets { display: flex; align-items: flex-start; justify-content: center; gap: 5%; }
+.handsets picture { width: min(47.5%, 240px); }
+.handsets picture + picture { margin-top: 8%; }
+.handsets img { border-radius: 17% / 8.1%; display: block; width: 100%; height: auto; }
+.apple-credit { padding: 0 24px 24px; font-size: 13px; color: var(--ink-2); }
+.sponsorship h2 { font-size: 36px; }
+.sponsorship p { max-width: 54ch; }
+@media (max-width: 800px) {
+  .companion, .sponsorship { padding-block: 38px; }
+  .companion { grid-template-columns: 1fr; gap: 28px; }
+  .companion h2 { font-size: 38px; }
+  .companion p { font-size: 17px; }
+}

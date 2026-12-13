@@ -11,6 +11,7 @@ Nothing here runs on the live site: the output is plain HTML that needs no build
 import html
 import json
 import re
+import shutil
 import urllib.request
 from pathlib import Path
 
@@ -182,7 +183,7 @@ def card(n, cid=None):
     <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
     {panes()}
     <p class="get-rel"><a class="text-link" href="https://github.com/dokyit/Trek/releases">Every release, on GitHub</a></p>
-    <p class="get-phone">Trek is a desktop app. Open this page on your computer to get it.</p>
+    <p class="get-phone">Open this page on your computer to download Trek for desktop.</p>
     <button type="button" class="btn-get get-share" data-share hidden>{SHARE}<span>Send this page to your computer</span></button>
     <p class="vh" aria-live="polite" data-copied></p>
     </div>
@@ -201,13 +202,17 @@ def mast(need="#download"):
 def closing(who="© 2026 Trek. Apache-2.0."):
     """The closing line, the download beside it, and the footer, across the whole width: no empty
     column beside it."""
+    sponsor_link = (f'<a class="text-link" href="{tour.SPONSORS_URL}">Sponsor Trek</a>'
+                    if DATA["sponsorsEnabled"] else "")
     return f"""<section class="close" id="install" aria-labelledby="install-h">
   <div class="close-in">
     <div class="close-say">
       <h2 class="close-h" id="install-h"><span class="w">Every agent.</span> <span class="w">One trail.</span></h2>
       <p class="close-lede">Free and open source for macOS, Windows and Linux (preview).</p>
     </div>
-    <div id="download">{card("c")}</div>
+    <div id="download">{card("c")}
+      <a class="mobile-download" href="{tour.APP_STORE}">Trek for iPhone and iPad on the App Store ↗</a>
+    </div>
   </div>
   <footer class="foot"><div class="foot-in">
     <a class="lockup" href="/" aria-label="Trek, home">{MARK}<span>trek</span></a>
@@ -220,11 +225,12 @@ def closing(who="© 2026 Trek. Apache-2.0."):
       <a class="text-link" href="/blog/">Blog</a>
       <a class="text-link" href="/privacy/">Privacy</a>
       <a class="text-link" href="/terms/">Terms</a>
-      <a class="text-link" href="/support/">Support</a>
+      <a class="text-link" href="/support/">Support</a>{sponsor_link}
       <!--email_off--><a class="text-link" href="mailto:support@trekdesktop.com">support@trekdesktop.com</a><!--/email_off-->
     </nav>
     <span class="who">{who}</span>
-  </div></footer>
+  </div>
+  <p class="apple-credit">Apple, the Apple logo, iPhone, iPad, Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries. App Store is a service mark of Apple Inc.</p></footer>
 </section>"""
 
 
@@ -293,7 +299,7 @@ def home():
          "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0", "targetProduct": {"@id": APP_ID}},
         faq_ld(tour.FAQ),
     ]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(capture(), DATA["rows"], card("hero", "get")))
+    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(capture(), DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"]))
 
 
 # ---- the compare pages, from content/*.md ----
@@ -566,6 +572,10 @@ def write(path, text):
 
 
 if __name__ == "__main__":
+    for screen in ("threads", "approval"):
+        for theme in ("light", "dark"):
+            name = f"{screen}-{theme}.png"
+            shutil.copyfile(ROOT / "docs/assets/screenshots/iphone" / name, IMG / f"iphone-{name}")
     write(SITE / "index.html", home())
     for slug, name, who, _ in COMPARE:
         write(SITE / "compare" / slug / "index.html", doc(HERE / "content" / f"compare-{slug}.md", slug, name, who))

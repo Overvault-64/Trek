@@ -13,6 +13,8 @@ Updated: 2026-12-12
 
 Run Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.
 
+[iPhone and iPad on the App Store ↗](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
+
 ## Bring your agents
 
 Keep the same logins and subscriptions you use in the terminal.
@@ -75,6 +77,16 @@ When a thread needs an answer, it moves to the top. Reply there while the rest k
 
 [Explore the inbox →](https://trekdesktop.com/features/inbox/)
 
+## Trek for iPhone and iPad
+
+Your agents keep running on your computer. Your phone is your inbox and remote. Read a thread, send a follow-up or answer a question away from your desk.
+
+(https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
+
+Free with one paired computer. [Trek Plus](https://trekdesktop.com/support/#trek-plus) lets you pair more computers and start new threads from your phone.
+
+On Android or another phone, open [Trek’s web remote](https://trekdesktop.com/remote/) in your browser.
+
 ### Study
 
 Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.
@@ -119,7 +131,7 @@ Trek runs on macOS 13 or later and Windows 11. Linux is available as a preview.
 
 ### Can I follow work from my phone?
 
-Trek for iPhone and iPad connects to your Mac so you can read threads and answer questions away from your desk.
+Use Trek for iPhone and iPad, or the web remote on Android. Your agents keep running on your computer.
 
 ### How does Trek compare?
 
