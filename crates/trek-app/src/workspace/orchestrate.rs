@@ -718,7 +718,7 @@ impl Workspace {
         let hand_holding = if mode == Mode::Advise {
             HandHolding::Supervised
         } else {
-            parent.hand_holding
+            self.level_for(Some(caller), parent.hand_holding)
         };
         // Its parent's project (none for a thread in a folder of its own: that folder isn't one).
         let project = self.project_dir(&parent);

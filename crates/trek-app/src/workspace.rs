@@ -5267,15 +5267,11 @@ impl Workspace {
             (p.agent, p.model, p.account) = (t.agent.clone(), t.model.clone(), t.account.clone());
         }
         let account = self.account_on(&p.agent, p.account.clone());
+        // Beside one of Muse's, it's Muse's too, and held as far.
+        let level = self.level_for(Some(&parent), p.hand_holding);
         let mut t = self
             .store
-            .create_thread(
-                project.as_deref(),
-                p.agent,
-                p.model,
-                p.effort,
-                p.hand_holding,
-            )
+            .create_thread(project.as_deref(), p.agent, p.model, p.effort, level)
             .ok()?;
         t.cwd = cwd;
         t.account = account;
@@ -6177,6 +6173,7 @@ impl Workspace {
         while !self.holds_messages(id)
             && self.live.get(id).is_some_and(|l| l.turn_started.is_none())
         {
+            self.muse_look_again(id, cx);
             let Some((text, images)) = self
                 .live
                 .get_mut(id)
@@ -7339,9 +7336,9 @@ impl Workspace {
         // sub-agent working for one, never stops for it. Questions, plans and secrets still need
         // the user, and so does what a rule of theirs says to ask about every time.
         if asked
-            && self
-                .thread(id)
-                .is_some_and(|t| t.hand_holding == HandHolding::FullAccess)
+            && self.thread(id).is_some_and(|t| {
+                self.level_for(Some(id), t.hand_holding) == HandHolding::FullAccess
+            })
         {
             let covered: Vec<String> = self
                 .live
@@ -9600,7 +9597,7 @@ impl Workspace {
             thread.agent.clone(),
             thread.model.clone(),
             thread.effort,
-            thread.hand_holding,
+            self.level_for(Some(id), thread.hand_holding),
         ) {
             Ok(t) => t,
             Err(e) => {
@@ -9615,8 +9612,10 @@ impl Workspace {
         fork.account = thread.account.clone();
         // An editor chat's fork is one too.
         fork.editor_chat = thread.editor_chat;
-        // With Muse's words in it, it's held as the thread is.
+        // With Muse's words in it, it's held as the thread is; with what Muse isn't to see in
+        // it, it's kept from Muse as the thread is.
         fork.from_muse = thread.from_muse;
+        fork.kept_from_muse = self.kept_from_muse(&thread);
         // A thread in a worktree forks into the same one: its files are there, and so is the
         // agent's session (agents keep them per folder). The two share it from then on.
         fork.cwd = thread.cwd.clone();

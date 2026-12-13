@@ -446,6 +446,7 @@ fn every_item_state_round_trips() {
             detail: "ls".into(),
             state,
             asked_by: None,
+            asked_by_trek: false,
             always_allow: None,
         });
     }
@@ -455,6 +456,7 @@ fn every_item_state_round_trips() {
         detail: "./deploy.sh".into(),
         state: ApprovalState::Pending,
         asked_by: Some("Ask before running ./deploy.sh".into()),
+        asked_by_trek: false,
         always_allow: None,
     });
     for state in [
@@ -552,6 +554,7 @@ fn every_item_state_round_trips() {
         detail: String::new(),
         state: ApprovalState::AllowedForSession,
         asked_by: None,
+        asked_by_trek: false,
         always_allow: None,
     }))
     .unwrap();
@@ -585,15 +588,36 @@ fn a_rule_that_always_asks_reaches_phones_old_and_new() {
             detail: "./deploy.sh".into(),
             state: ApprovalState::Pending,
             asked_by: Some("Ask before running ./deploy.sh".into()),
+            asked_by_trek: false,
             always_allow: None,
         },
     })
     .unwrap();
     assert_eq!(v["asked_by"], "Ask before running ./deploy.sh");
+    assert!(v.get("asked_by_trek").is_none(), "a rule of the user's");
     assert_eq!(
         (v["kind"].as_str(), v["state"].as_str()),
         (Some("approval"), Some("pending"))
     );
+}
+
+#[test]
+fn what_trek_always_asks_about_is_told_apart_from_a_rule() {
+    let item: Item = serde_json::from_str(
+        r#"{"id":"r1","seq":1,"kind":"approval","request_id":"r1","title":"Muse wants to start this thread","detail":"","state":"pending","asked_by":"what Muse does here","asked_by_trek":true}"#,
+    )
+    .unwrap();
+    let ItemBody::Approval {
+        asked_by,
+        asked_by_trek,
+        ..
+    } = &item.body
+    else {
+        panic!("{item:?}");
+    };
+    assert!(*asked_by_trek && asked_by.is_some());
+    let v = serde_json::to_value(&item).unwrap();
+    assert_eq!(v["asked_by_trek"], true);
 }
 
 #[test]

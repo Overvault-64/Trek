@@ -248,6 +248,7 @@ impl Workspace {
         // Set to carry on by itself, on another account with room. A sub-agent's limit is its
         // parent's to deal with, and a side chat has returned above.
         if self.settings.general.continue_on_other_account
+            && !muse_stopped
             && thread.parent_id.is_none()
             && let Some(next) = self.next_account(id)
         {

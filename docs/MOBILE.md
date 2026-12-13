@@ -1230,7 +1230,9 @@ decides a call and why, in the Mac's words, and what happens at each level, trie
 Mac's page tries it in. `rule_action` adds a rule (`bad_request` for a pattern the Mac wouldn't
 take, with why) or removes one, naming it as shown (`conflict` if the list changed meanwhile); both
 answer with the list. A pending `approval` carries `always_allow`, the rule its "Always allow…"
-would add (none where a rule of the user's asks about it every time, or no allow could cover it);
+would add (none where a rule of the user's asks about it every time, or no allow could cover it).
+`asked_by` names what asks every time, and `asked_by_trek` says that's Trek itself rather than a
+rule ("Trek always asks about what Muse does here.");
 `always_allow` takes the draft's pattern, maybe shortened, adds it as an allow rule and allows the
 card, and is refused (`bad_request`, with why) when the rule wouldn't let the card's call through
 with the rest of the list. Reading and trying the rules is always open. Writing one is not: a rule

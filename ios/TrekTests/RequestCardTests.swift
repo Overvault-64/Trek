@@ -39,6 +39,16 @@ struct SessionApprovalTests {
         #expect(!ApprovalCard.offersSession(ruled, macAllows: nil))
     }
 
+    /// Trek's own asking isn't put down to a rule the person never made.
+    @Test func theCardSaysWhoAlwaysAsks() throws {
+        let ruled = try approval(["asked_by": "Ask before running ./deploy.sh"])
+        #expect(ApprovalCard.everyTime(ruled) == "Your rule asks about this every time: Ask before running ./deploy.sh.")
+        let muse = try approval(["asked_by": "what Muse does here", "asked_by_trek": true])
+        #expect(ApprovalCard.everyTime(muse) == "Trek always asks about what Muse does here.")
+        #expect(!ApprovalCard.offersSession(muse, macAllows: true))
+        #expect(ApprovalCard.everyTime(try approval()) == nil)
+    }
+
     @Test func aMacFromBeforeTheRuleOffersItAsBefore() throws {
         let old = try approval()
         #expect(old.askedBy == nil)
@@ -49,7 +59,7 @@ struct SessionApprovalTests {
 
     @Test func theRuleSurvivesTheTranscriptCache() throws {
         let item = TItem(id: "rr1", seq: 4, body: .approval(ApprovalRequest(
-            requestId: "r1", title: "Run command", detail: "./deploy.sh", state: .pending, askedBy: "Ask before ./deploy.sh")))
+            requestId: "r1", title: "Run command", detail: "./deploy.sh", state: .pending, askedBy: "Ask before ./deploy.sh", askedByTrek: true)))
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
         let back = try decoder().decode(TItem.self, from: e.encode(item))

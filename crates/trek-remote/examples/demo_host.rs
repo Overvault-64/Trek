@@ -528,6 +528,7 @@ impl DemoHost {
                         detail: "pnpm add -D @testing-library/user-event".into(),
                         state: ApprovalState::Pending,
                         asked_by: None,
+                        asked_by_trek: false,
                         always_allow: None,
                     },
                 );
@@ -970,6 +971,7 @@ impl RemoteHost for DemoHost {
                     detail,
                     state,
                     asked_by,
+                    asked_by_trek,
                     always_allow,
                 },
                 AnswerResponse::Approval { decision, .. },
@@ -991,6 +993,7 @@ impl RemoteHost for DemoHost {
                         detail: detail.clone(),
                         state,
                         asked_by,
+                        asked_by_trek,
                         always_allow,
                     },
                 );
@@ -2057,6 +2060,7 @@ fn seed() -> (Vec<ProjectSummary>, Vec<Seed>) {
                 detail: "rm -rf target/".into(),
                 state: ApprovalState::Pending,
                 asked_by: None,
+                asked_by_trek: false,
                 always_allow: None,
             },
         ],

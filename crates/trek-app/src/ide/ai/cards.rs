@@ -8,6 +8,7 @@ use crate::palette;
 use crate::scale::{radius, text};
 use crate::ui::Tip as _;
 use crate::workspace::Workspace;
+use crate::workspace::permission_requests::EveryTime;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::text::TextViewState;
@@ -47,7 +48,7 @@ fn heading(icon: Icon, tint: Hsla, text: String) -> Div {
 }
 
 /// The agent wants to do something it needs a yes for: Deny, Allow for session, Allow. No
-/// "Allow for session" when `asked_by` (a rule of the user's that asks about it every time).
+/// "Allow for session" when `asked_by` (it's asked about every time, and why).
 /// `seen`: how much of its text has been in view, which Allow waits for when it's Muse's.
 #[allow(clippy::too_many_arguments)]
 pub fn approval(
@@ -57,7 +58,7 @@ pub fn approval(
     agent: &str,
     title: &str,
     detail: &str,
-    asked_by: Option<String>,
+    asked_by: Option<EveryTime>,
     seen: crate::thread_view::CardShown,
     cx: &App,
 ) -> AnyElement {
@@ -108,13 +109,13 @@ pub fn approval(
                     .child("There's more: scroll to read it all"),
             )
         })
-        .when_some(asked_by.clone(), |el, rule| {
+        .when_some(asked_by.clone(), |el, why| {
             el.child(
                 div()
                     .id("ai-approval-rule")
                     .text_size(px(text::LABEL))
                     .text_color(theme.muted_foreground)
-                    .child(format!("Your rule asks about this every time: {rule}.")),
+                    .child(why.line()),
             )
         })
         .child(

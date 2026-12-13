@@ -107,9 +107,17 @@ struct ApprovalCard: View {
 
     private var warning: String? { CommandRisk.warning(for: request.detail) }
 
+    /// The card's line when it's asked about every time: by a rule of the user's, or by Trek itself.
+    static func everyTime(_ request: ApprovalRequest) -> String? {
+        request.askedBy.map { what in
+            request.askedByTrek == true
+                ? "Trek always asks about \(what)."
+                : "Your rule asks about this every time: \(what)."
+        }
+    }
+
     /// "Allow for this session" is offered where the Mac takes it: its Settings › Phone allows it
-    /// (`macAllows`, nil from a Mac that doesn't say), and no rule of the user's asks about this
-    /// one every time.
+    /// (`macAllows`, nil from a Mac that doesn't say), and it isn't asked about every time.
     static func offersSession(_ request: ApprovalRequest, macAllows: Bool?) -> Bool {
         macAllows != false && request.askedBy == nil
     }
@@ -148,8 +156,8 @@ struct ApprovalCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let rule = request.askedBy {
-                Text("Your rule asks about this every time: \(rule).")
+            if let why = Self.everyTime(request) {
+                Text(why)
                     .font(.ui(.footnote))
                     .foregroundStyle(Trek.muted)
                     .fixedSize(horizontal: false, vertical: true)

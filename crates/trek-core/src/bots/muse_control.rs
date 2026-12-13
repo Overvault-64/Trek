@@ -10,11 +10,13 @@
 //! Any call may be someone else's doing: Muse reads email and web pages, and they can carry
 //! instructions. So Trek checks everything itself and trusts neither Muse nor the Worker.
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// The Worker, as it's deployed.
@@ -329,12 +331,50 @@ fn settings(keys: &Keys) -> String {
     WRANGLER.replace("\"OWNER\": \"\"", &owner)
 }
 
-/// The one command that deploys it to the person's Cloudflare account.
+/// The one command that deploys it to the person's Cloudflare account, for a terminal of theirs.
 pub fn deploy_command(dir: &Path) -> String {
     format!(
-        "npx wrangler deploy --config \"{}\"",
+        "npx wrangler@4 deploy --config \"{}\"",
         dir.join("wrangler.jsonc").display()
     )
+}
+
+/// The same for Trek's own terminal (PowerShell on Windows, `sh`'s kind elsewhere), with wrangler
+/// telling Trek where the Worker went (`deployed_to`) besides what it prints. npx fetches wrangler
+/// without asking first: the person asked for this by pressing Deploy.
+pub fn deploy_here(dir: &Path, windows: bool) -> String {
+    let quoted = |file: &str| {
+        let escape = if windows { "''" } else { r"'\''" };
+        let path = dir.join(file).display().to_string();
+        format!("'{}'", path.replace('\'', escape))
+    };
+    let (outcome, config) = (quoted(OUTCOME), quoted("wrangler.jsonc"));
+    let set = if windows {
+        format!("$env:WRANGLER_OUTPUT_FILE_PATH = {outcome};")
+    } else {
+        format!("WRANGLER_OUTPUT_FILE_PATH={outcome}")
+    };
+    format!("{set} npx --yes wrangler@4 deploy --config {config}")
+}
+
+/// What wrangler writes of a run, one JSON object a line, where `WRANGLER_OUTPUT_FILE_PATH` says.
+const OUTCOME: &str = "deployed.ndjson";
+
+/// Forget how the last deploy from `dir` went, before another.
+pub fn forget_deploy(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(OUTCOME));
+}
+
+/// Where the deploy from `dir` put the Worker, as wrangler reports it. None when it didn't.
+pub fn deployed_to(dir: &Path) -> Option<String> {
+    let said = std::fs::read_to_string(dir.join(OUTCOME)).ok()?;
+    let deploy = said
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .rfind(|l| l["type"] == "deploy")?;
+    (deploy["targets"].as_array()?.iter())
+        .filter_map(|t| super::reply::check_relay(t.as_str()?).ok())
+        .next()
 }
 
 /// What to send Muse in its chat. It holds no key: Muse asks for that in its own secure prompt.
@@ -525,14 +565,54 @@ fn request_id(id: String) -> Result<String, String> {
 }
 
 /// What draws nothing, or draws text out of its order: it could hide from the person what they're
-/// asked to allow. (The joiner inside an emoji stays.)
+/// asked to allow. Unicode's list of what's ignored unless a font knows better, with what macOS
+/// draws nothing for besides (a blank, an object's place, Apple's own marks in the private area).
+/// What's only part of an emoji is [`seen`]'s to say.
 fn unseen(c: char) -> bool {
     matches!(c,
         '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
         | '\u{180B}'..='\u{180F}' | '\u{200B}' | '\u{200C}' | '\u{200E}' | '\u{200F}'
         | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FEFF}'
-        | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{E0000}'..='\u{E0FFF}')
+        | '\u{F850}'..='\u{F87F}' | '\u{FE00}'..='\u{FE0D}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFC}'
+        | '\u{16FE4}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D159}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}')
 }
+
+/// An emoji, but for the digits and signs that are one in a keycap.
+fn is_emoji(c: char) -> bool {
+    static EMOJI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{Emoji}$").expect("a regex"));
+    !c.is_ascii() && EMOJI.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// `text` with only what's drawn. What picks an emoji's look, or joins two into one, draws nothing
+/// anywhere else, so it stays only where it does that.
+fn seen(text: &str) -> String {
+    let all: Vec<char> = text.chars().filter(|c| !unseen(*c)).collect();
+    let emoji = |at: Option<usize>| at.and_then(|i| all.get(i)).is_some_and(|c| is_emoji(*c));
+    let stays = |i: usize| match all[i] {
+        LOOK | TEXT_LOOK => {
+            let key = i.checked_sub(1).map(|b| all[b]);
+            emoji(i.checked_sub(1))
+                || key.is_some_and(|k| k.is_ascii_digit() || matches!(k, '#' | '*'))
+                    && all.get(i + 1) == Some(&KEYCAP)
+        }
+        JOINER => {
+            let before = i.checked_sub(1).filter(|b| all[*b] != LOOK);
+            emoji(Some(i + 1)) && emoji(before.or(i.checked_sub(2)))
+        }
+        _ => true,
+    };
+    (0..all.len())
+        .filter(|i| stays(*i))
+        .map(|i| all[i])
+        .collect()
+}
+
+/// Picks an emoji's look, in colour or as text; joins two; draws a key around a digit.
+const LOOK: char = '\u{FE0F}';
+const TEXT_LOOK: char = '\u{FE0E}';
+const JOINER: char = '\u{200D}';
+const KEYCAP: char = '\u{20E3}';
 
 /// The most blanks in a row, and empty lines, left in Muse's words: more would push what follows
 /// them out of the person's sight.
@@ -568,10 +648,7 @@ fn close_up(text: &str) -> String {
 /// A prompt or a message: not empty, not cut, no control characters, nothing unseen, and no
 /// stretch of nothing to hide the rest behind.
 fn words(text: &str, what: &str) -> Result<String, String> {
-    let text: String = (text.replace("\r\n", "\n").chars())
-        .filter(|c| !unseen(*c))
-        .collect();
-    let text = close_up(&text);
+    let text = close_up(&seen(&text.replace("\r\n", "\n")));
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("The {what} is empty."));
@@ -801,10 +878,47 @@ mod tests {
         let again = std::fs::read_to_string(dir.join("wrangler.jsonc")).unwrap();
         assert!(again.contains(&digest(keys.newest())));
         assert!(deploy_command(&dir).contains("wrangler.jsonc\""));
+
+        // For Trek's own terminal, whose shell takes the folder as it is.
+        let odd = Path::new("/Users/O'Neil/Application Support");
+        assert_eq!(
+            deploy_here(odd, false),
+            r"WRANGLER_OUTPUT_FILE_PATH='/Users/O'\''Neil/Application Support/deployed.ndjson' npx --yes wrangler@4 deploy --config '/Users/O'\''Neil/Application Support/wrangler.jsonc'"
+        );
+        let there = deploy_here(odd, true);
+        assert!(there.starts_with("$env:WRANGLER_OUTPUT_FILE_PATH = '/Users/O''Neil/"));
         let _ = std::fs::remove_dir_all(&dir);
         let message = message_for_muse("https://trek-muse.example.workers.dev");
         assert!(message.contains("https://trek-muse.example.workers.dev/mcp"));
         assert!(!message.contains(&keys.muse));
+    }
+
+    /// What wrangler 4.173 wrote of a deploy, of one that failed, and of one it stopped in.
+    #[test]
+    fn where_a_deploy_went_is_what_wrangler_reports() {
+        let dir = std::env::temp_dir().join(format!("trek-muse-{}", uuid::Uuid::new_v4()));
+        let dir = dir.as_path();
+        std::fs::create_dir_all(dir).unwrap();
+        assert_eq!(deployed_to(dir), None);
+        let session = r#"{"type":"wrangler-session","version":1,"wrangler_version":"4.173.1"}"#;
+        let deploy = r#"{"type":"deploy","version":1,"worker_name":"trek-muse","version_id":null,"targets":["https://trek-muse.acorn.workers.dev"]}"#;
+        let failed = r#"{"type":"command-failed","version":1,"message":"Not today"}"#;
+        let wrote = |lines: &[&str]| {
+            std::fs::write(dir.join("deployed.ndjson"), lines.join("\n") + "\n").unwrap();
+            deployed_to(dir)
+        };
+        let address = Some("https://trek-muse.acorn.workers.dev".to_string());
+        assert_eq!(wrote(&[session, deploy]), address);
+        assert_eq!(wrote(&[session, failed]), None);
+        assert_eq!(wrote(&[session]), None);
+        assert_eq!(wrote(&[session, &deploy[..60]]), None);
+        // Only an address Trek would connect to.
+        let elsewhere = deploy.replace("https://", "http://");
+        assert_eq!(wrote(&[session, &elsewhere]), None);
+        wrote(&[session, deploy]);
+        forget_deploy(dir);
+        assert_eq!(deployed_to(dir), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -866,6 +980,21 @@ mod tests {
         };
         assert_eq!(prompt, "Fix it 👩‍💻");
         assert!(start("\u{200B}\u{E0041}", "request-1").is_err());
+        // What's part of an emoji stays with it, and goes from anywhere else: a message could be
+        // written in nothing but these between two words.
+        let kept = "👩‍💻 ❤\u{FE0F}‍🔥 ☎\u{FE0E} 1\u{FE0F}\u{20E3} 👍🏽 🏳\u{FE0F}‍🌈 #\u{FE0F}\u{20E3}";
+        assert_eq!(seen(kept), kept);
+        for (text, shown) in [
+            ("Fix\u{FE0F}\u{FE0E}\u{FE00} it", "Fix it"),
+            ("1\u{FE0F}2", "12"),
+            ("\u{FE0F}a\u{200D}b\u{200D}", "ab"),
+            ("❤\u{FE0F}\u{FE0F}\u{200D}\u{200D}a", "❤\u{FE0F}a"),
+            ("👩\u{200D}\u{200D}💻", "👩💻"),
+            ("a\u{FE0F}\u{200D}💻", "a💻"),
+            ("\u{1BCA0}a\u{1BCA3}\u{1D173}b\u{FFFC}\u{F87F}c", "abc"),
+        ] {
+            assert_eq!(seen(text), shown, "{text:?}");
+        }
         // Nor anything pushed out of sight: by blanks of any kind, or by empty lines.
         for gap in [
             " ".repeat(400),

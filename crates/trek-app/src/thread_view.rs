@@ -5103,14 +5103,12 @@ impl ThreadView {
                                     },
                                 )
                             })
-                            .when_some(asked_by.clone(), |el, rule| {
+                            .when_some(asked_by.clone(), |el, why| {
                                 el.child(
                                     div()
                                         .text_size(to_rems(text::META))
                                         .text_color(theme.muted_foreground)
-                                        .child(format!(
-                                            "Your rule asks about this every time: {rule}."
-                                        )),
+                                        .child(why.line()),
                                 )
                             })
                             .children(writing)

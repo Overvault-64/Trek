@@ -92,8 +92,35 @@ fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::Permissio
     .rules_before(&ws.settings.permissions.rules)
 }
 
-/// What Trek asks about on every call, as the card's "asks about this every time" line names it.
+/// What Trek asks about on every call, as [`EveryTime::Trek`] names it.
 const EVERY_CALL_REASON: &str = "App Store Connect changes that publish or can't be undone";
+
+/// Why a card is asked every time, with no "Allow for session".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EveryTime {
+    /// The user's rule (or the bot's own), as Settings shows it.
+    Rule(String),
+    /// What Trek always asks about, whatever the user's settings.
+    Trek(&'static str),
+}
+
+impl EveryTime {
+    /// The card's line about it.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Rule(rule) => format!("Your rule asks about this every time: {rule}."),
+            Self::Trek(what) => format!("Trek always asks about {what}."),
+        }
+    }
+
+    /// The rule, or what Trek asks about.
+    pub fn what(&self) -> &str {
+        match self {
+            Self::Rule(rule) => rule,
+            Self::Trek(what) => what,
+        }
+    }
+}
 
 /// What sending from the composer would do to the request on screen, for its quiet note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,7 +246,7 @@ impl Workspace {
     pub fn session_approval_offered(&self, id: &str, request_id: &str) -> bool {
         // Nor what Trek asks about on every call (an App Store Connect release; a passkey may
         // still be allowed for the session).
-        if super::browser_use::never_for_session(request_id) {
+        if super::browser_use::never_for_session(request_id) || self.asks_always_for_muse(id) {
             return false;
         }
         self.live
@@ -228,9 +255,8 @@ impl Workspace {
             .is_none_or(|p| !a_rule_asks(self, id, p))
     }
 
-    /// The rule of the user's that asks about card `request_id` of `id` every time, as Settings
-    /// shows it; or what Trek itself asks about on every call.
-    pub fn rule_asking(&self, id: &str, request_id: &str) -> Option<String> {
+    /// Why card `request_id` of `id` is asked every time, if it is.
+    pub fn rule_asking(&self, id: &str, request_id: &str) -> Option<EveryTime> {
         let request = self
             .live
             .get(id)?
@@ -238,18 +264,21 @@ impl Workspace {
             .iter()
             .find(|p| p.request_id == request_id)?;
         if request_id.starts_with(super::browser_use::MUSE_PREFIX) {
-            return Some(super::muse_control::EVERY_TIME_REASON.to_string());
+            return Some(EveryTime::Trek(super::muse_control::EVERY_TIME_REASON));
         }
         if super::browser_use::is_bot_ask(request_id) {
-            return Some(super::bot_access::EVERY_CALL_REASON.to_string());
+            return Some(EveryTime::Trek(super::bot_access::EVERY_CALL_REASON));
         }
         if super::browser_use::never_for_session(request_id) {
-            return Some(EVERY_CALL_REASON.to_string());
+            return Some(EveryTime::Trek(EVERY_CALL_REASON));
+        }
+        if request.prompt.is_none() && self.asks_always_for_muse(id) {
+            return Some(EveryTime::Trek(super::muse_control::THREAD_REASON));
         }
         let cwd = self.thread(id).and_then(|t| t.cwd.clone());
         let rules = &thread_rules(self, id);
         let verdict = permission_rules::decide(rules, request.call.as_ref()?, cwd.as_deref())?;
-        (verdict.action == RuleAction::Ask).then(|| rules[verdict.rule].shown())
+        (verdict.action == RuleAction::Ask).then(|| EveryTime::Rule(rules[verdict.rule].shown()))
     }
 
     /// The user typed a reply while cards wait on `id`: they're declined, for the words to go

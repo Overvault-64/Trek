@@ -111,6 +111,7 @@ fn long_transcript() -> Transcript {
         detail: "make".into(),
         state: ApprovalState::Pending,
         asked_by: None,
+        asked_by_trek: false,
         always_allow: None,
     };
     items.push(Item {
