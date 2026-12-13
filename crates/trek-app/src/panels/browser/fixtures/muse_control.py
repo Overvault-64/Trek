@@ -174,7 +174,9 @@ def a_shell():
         "WRANGLER_AUTH_URL": f"{here}/oauth2/auth", "WRANGLER_TOKEN_URL": f"{here}/oauth2/token",
     }
     with open(shell, "w", encoding="utf-8") as f:
-        f.write("#!/bin/sh\nunset CLOUDFLARE_ACCOUNT_ID\n")
+        # As a person runs it: wrangler says other things to an agent.
+        agents = [k for k in os.environ if re.match("CLAUDE|CODEX|AI_AGENT|AGENT", k)]
+        f.write(f"#!/bin/sh\nunset CLOUDFLARE_ACCOUNT_ID {' '.join(agents)}\n")
         f.writelines(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
         # Trek runs `$SHELL -l -c <command>`: without the `-l`, it reads no profile.
         f.write('[ "$1" = -l ] && shift\nexec /bin/sh "$@"\n')
@@ -215,6 +217,8 @@ def deploys(data):
         check("in the account picked, with the hash of Trek's key", where == "a2" and re.search("[0-9a-f]{64}", owner))
         check("and nothing is on yet", count("muse-state", "0") and count("muse-deploy-error", "0"))
         shot("17-deployed")
+        if SHOTS:
+            narrow("19-deployed-narrow")
         Cloudflare.refuses = True
         press("muse-deploy")
         check("one that's refused says so", wait_for(lambda: count("muse-deploy-error", "1"), 60))
