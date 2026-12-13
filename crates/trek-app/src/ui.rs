@@ -830,7 +830,8 @@ pub fn divider(cx: &App) -> impl IntoElement {
 }
 
 /// Segmented control: the track is a well, the chosen option a raised key in it (`tactile`),
-/// never an accent colour. The others' words brighten under the pointer.
+/// never an accent colour. The others' words brighten under the pointer. As wide as its options;
+/// where there isn't room for them all, they wrap onto more rows of the same track.
 pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     id: &'static str,
     options: Vec<(T, L)>,
@@ -841,7 +842,11 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     let ring = focus_ring(cx);
     let well = tactile::well(cx).rest;
     h_flex()
-        .h(px(30.))
+        .id(id)
+        .test_support()
+        .flex_none()
+        .max_w_full()
+        .flex_wrap()
         .p(px(2.))
         .gap(px(2.))
         .rounded(px(fluent::control(radius::BUTTON)))
@@ -861,6 +866,8 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
                         selected: value == current,
                         radius: px(fluent::pick(fluent::THUMB_RADIUS, radius::CONTROL)),
                         text: text::BODY,
+                        // The track is 30 px: this, its padding and its edge.
+                        height: px(24.),
                         ring: Some(ring.clone()),
                         on_pick: std::rc::Rc::new(move |window, cx| on_pick(value, window, cx)),
                     }
@@ -879,6 +886,7 @@ pub(crate) struct Segment {
     pub radius: Pixels,
     /// The label's size, in px.
     pub text: f32,
+    pub height: Pixels,
     /// The keyboard focus ring: with one, the option is a Tab stop read as a radio button.
     pub ring: Option<Vec<BoxShadow>>,
     pub on_pick: std::rc::Rc<dyn Fn(&mut Window, &mut App)>,
@@ -911,7 +919,9 @@ impl RenderOnce for Segment {
                     .reachable_with(ring)
             })
             .test_support()
-            .h_full()
+            .h(self.height)
+            .flex_none()
+            .max_w_full()
             .px(px(11.))
             .flex()
             .items_center()
@@ -928,7 +938,14 @@ impl RenderOnce for Segment {
                 el.active(move |s| s.bg(pressed.background()))
             })
             .on_hover(move |hovered, _, cx| set_hover(*hovered, cx))
-            .child(self.label)
+            // A label longer than the whole track ends in an ellipsis.
+            .child(
+                div()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.label),
+            )
             .on_click(move |_, window, cx| on_pick(window, cx))
     }
 }

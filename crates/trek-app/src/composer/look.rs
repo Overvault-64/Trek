@@ -246,7 +246,11 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     // The track is a well and the chosen option a raised key in it, as `ui::segmented` has them.
     let well = gpui_kit::component::tactile::well(cx).rest;
     h_flex()
-        .h(px(CONTROL))
+        .id(id)
+        .test_support()
+        .flex_none()
+        .max_w_full()
+        .flex_wrap()
         .p(px(2.))
         .gap(px(2.))
         // One shape for every segmented control: `ui::segmented`'s.
@@ -265,6 +269,7 @@ pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
                         selected: value == current,
                         radius: px(fluent::pick(fluent::THUMB_RADIUS, radius::CONTROL)),
                         text: LABEL,
+                        height: px(CONTROL - 4.),
                         ring: None,
                         on_pick: std::rc::Rc::new(move |window, cx| on_pick(value, window, cx)),
                     }
