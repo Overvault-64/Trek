@@ -246,7 +246,7 @@ fn a_bot_token_from_the_phone_is_checked_once_and_kept_only_in_the_keychain() {
             .find(|b| b.id == id)
             .unwrap();
         assert_eq!(row.state, tr::BotState::NeedsKey);
-        assert_eq!(row.words, "Needs its bot token from @botfather");
+        assert_eq!(row.words, "Needs its bot token from @BotFather");
         let fixed = ask(&trek, cx, |reply| tr::HostRequest::BotAction {
             req: tr::BotActionRequest::SetKey {
                 bot_id: id.clone(),
