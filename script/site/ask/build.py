@@ -151,12 +151,12 @@ def panes():
       </div>
       <div class="get-pane" data-os="win">
         <div class="get-main">{main("win-setup", "Download for Windows")}
-          <p class="get-meta"><span><span class="get-chip">Installer, x64</span> · Windows 11 <span data-size></span></span><span>Other file: <a class="text-link" data-build="win-zip" href="{LATEST}">Zip, no installer</a></span></p></div>
+          <p class="get-meta"><span><span class="get-chip"><span class="get-extra">Installer, </span>x64</span> · Windows 11 <span data-size></span></span><span><span class="get-extra">Other file: </span><a class="text-link" data-build="win-zip" href="{LATEST}">Zip<span class="get-extra">, no installer</span></a></span></p></div>
         <p class="get-note">The first time, SmartScreen asks. Click More info, then Run anyway.</p>
       </div>
       <div class="get-pane" data-os="linux">
         <div class="get-main">{main("linux-appimage", "Download for Linux")}
-          <p class="get-meta"><span><span class="get-chip" data-chip data-a="x86_64 AppImage" data-b="Arm AppImage">x86_64 AppImage</span> · Preview <span data-size></span></span><span class="get-files">Other files: <a class="text-link" data-build="linux-deb" href="{LATEST}">.deb</a><a class="text-link" data-optional hidden data-build="linux-rpm" href="{LATEST}">.rpm</a><a class="text-link" data-build="linux-arm" data-alt data-label-a="Arm AppImage" data-label-b="x86_64 AppImage" href="{LATEST}"><span data-alt-label>Arm AppImage</span></a><a class="text-link" data-build="linux-deb-arm" href="{LATEST}">Arm .deb</a></span></p></div>
+          <p class="get-meta"><span><span class="get-chip" data-chip data-a="x86_64 AppImage" data-b="Arm AppImage">x86_64 AppImage</span> · Preview <span data-size></span></span><span class="get-files"><span class="get-extra">Other files: </span><a class="text-link" data-build="linux-deb" href="{LATEST}">.deb</a><a class="text-link" data-optional hidden data-build="linux-rpm" href="{LATEST}">.rpm</a><a class="text-link" data-build="linux-arm" data-alt data-label-a="Arm AppImage" data-label-b="x86_64 AppImage" href="{LATEST}"><span data-alt-label>Arm AppImage</span></a><a class="text-link" data-build="linux-deb-arm" href="{LATEST}">Arm .deb</a></span></p></div>
         <p class="get-note">Runs on Ubuntu 22.04, Debian 12, Fedora 36 or later. Make the AppImage executable, then run it.</p>
       </div>
       <div class="get-pane" data-os="cli">

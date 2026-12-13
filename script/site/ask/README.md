@@ -32,12 +32,16 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
 
 The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn or edited:
 
-- `w-a-*`, `w-b-*` (the explorable window, before and after Allow), `approval`, `review`,
-  `subagents`, `pr`, `terminal`: masters from `script/site/masters.sh`, taken for the round-2 site directions (December 2026),
-  cropped and saved at 2x with half-size `@1x` copies, Paper and Night.
-  Two were cut tighter from the same files with `dwebp`/`cwebp`: `approval` to 2520x424 from x 0,
-  y 34 (no line cut at the top or bottom edge, no empty right margin), `subagents` to 1788x604
-  from the top (drops the bottom row).
+- For the explorable window, stage the mock replies in the isolated shots build using
+  the projects from `script/site/make_repo.py`. Before capturing, give each mock thread
+  a title such as `site:claude:Add a verbose flag` or `site:codex:Review the verbose flag`
+  with `trek-dev control title`. Run `trek-dev control models-demo site` once after staging.
+  It converts tagged fixtures to Claude Code and Codex for native logo and model rendering.
+  Capture only after this step. Never send a turn under those identities.
+- The displayed desktop states use a 1360×850 window in Paper and Night, with half-size
+  `@1x` copies. Crop `approval` at (0,163) to 1260×212 and `subagents` at (364,84) to
+  894×302 points. For `phone-*`, resize Trek to 576×1000 and capture the 359×487 chat at
+  (209,35). The review, PR and terminal stills come from `script/site/masters.sh`.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty
@@ -46,8 +50,8 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
 
 - `detail-*` are lossless 2x crops of the isolated app in Paper and Night. Use
   `trek-dev start --size 1180x760`, a billing-api fixture made with `script/site/make_repo.py`,
-  and the demo dress from `masters.sh`. The Consult shots switch between Advise and Discuss
-  with Opus selected. The browser shows the fixture's local invoice reference, picker and
+  and the demo dress from `masters.sh`. For Consult, select Claude Code and add Codex in Advise mode.
+  Capture the unsent composer at 720×720 and the scripted Codex reply at 576×720. The browser shows the fixture's local invoice reference, picker and
   empty response, captured with `screenshot main --real` to include the native web view.
   The Local and New worktree menus use a 920×720 window, the migration before and after Allow
   uses 640×700 and Settings → Tools uses 646×720. Crop in points multiplied by two.

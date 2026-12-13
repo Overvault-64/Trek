@@ -124,6 +124,23 @@
     }
   }
 
+  // Keep all commands readable without script. With script the opening shows
+  // one at a time, in the space occupied by the native installer.
+  const commands = document.querySelector("#get .get-cmds");
+  if (commands) {
+    const methods = ["Homebrew", "npm", "Shell", "PowerShell"];
+    const rows = all("li", commands);
+    const menu = document.createElement("select");
+    menu.setAttribute("aria-label", "Install method");
+    methods.forEach((name, index) => menu.add(new Option(name, String(index))));
+    const display = () => rows.forEach((row, i) => { row.hidden = i !== menu.selectedIndex; });
+    menu.onchange = display;
+    const platform = navigator.userAgentData?.platform || navigator.platform || "";
+    menu.selectedIndex = /Win/i.test(platform) ? 3 : /Linux|X11/i.test(platform) ? 2 : 0;
+    commands.before(menu);
+    display();
+  }
+
   const sets = all("[data-get]");
   function thumb(set) {
     const strip = set.querySelector(".get-os");
@@ -198,6 +215,26 @@
     latest().then((rel) => { if (rel) paint(rel); });
   });
 
+  // Call attention to the control once, as it becomes visible. Never
+  // replace keyboard focus or leave a highlight on a selected thread.
+  const invited = new WeakSet();
+  const hints = !calm && "IntersectionObserver" in window && new IntersectionObserver(entries => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const button = e.target;
+      hints.unobserve(button);
+      const panel = button.closest(".stage, .explorer");
+      if (invited.has(panel)) continue;
+      invited.add(panel);
+      button.classList.add("invite");
+      button.onanimationend = () => button.classList.remove("invite");
+    }
+  }, {threshold: 0.6});
+  function invite(button) {
+    if (hints) hints.observe(button);
+  }
+  for (const button of all(".stage .detail:first-of-type button:first-of-type")) invite(button);
+
   const opening = document.querySelector(".summit");
   if (opening && !calm && matchMedia("(hover:hover)").matches) {
     opening.onpointermove = e => {
@@ -215,12 +252,13 @@
     const narrow = matchMedia("(max-width:640px)");
     function syncTheme(night) {
       theme.setAttribute("aria-pressed", night);
-      for (const source of all("source", screen)) source.media = night ? "all" : "not all";
+      for (const source of all("[data-night]", screen)) source.media = night ? "all" : "not all";
+      for (const source of all("[data-phone-night]", screen)) source.media = night ? "(max-width: 640px)" : "not all";
     }
     theme.onclick = () => syncTheme(theme.getAttribute("aria-pressed") !== "true");
     dark.addEventListener("change", () => syncTheme(dark.matches));
     syncTheme(dark.matches);
-    function nameView() { views[0].textContent = narrow.matches ? "Threads" : "Split view"; }
+    function nameView() { views[0].textContent = narrow.matches ? "Chat" : "Split view"; }
     narrow.addEventListener("change", nameView);
     nameView();
     // The two projects have different sets of tabs. Coordinates are in app points.
@@ -229,14 +267,17 @@
     const billing = {migrate:[277,181], working:[461,187]};
     const offsets = {split:0, tour:365, changes:365, working:365, migrate:895, applied:365};
     function frame(name) {
-      viewport.scrollLeft = viewport.clientWidth < 800 ? offsets[name] : 0;
+      viewport.scrollLeft = !narrow.matches && viewport.clientWidth < 800 ? offsets[name] : 0;
       viewport.scrollTop = 0;
     }
     function spot(name, x, y, width, height, label) {
       const button = document.createElement("button");
       button.type = "button";
       button.setAttribute("aria-label", label);
-      Object.assign(button.style, {left:x+"px", top:y+"px", width:width+"px", height:height+"px"});
+      const unit = (n, size) => narrow.matches ? 100 * n / size + "%" : n + "px";
+      Object.assign(button.style, {
+        left: unit(x, 359), top: unit(y, 487), width: unit(width, 359), height: unit(height, 487)
+      });
       button.onclick = () => select(name, button.matches(":focus-visible"));
       screen.append(button);
       return button;
@@ -245,8 +286,21 @@
       app.dataset.current = name;
       for (const shot of all("picture", screen)) shot.setAttribute("aria-hidden", shot.dataset.shot !== name);
       for (const key of views) key.setAttribute("aria-pressed", key.dataset.view === (name === "applied" ? "migrate" : name));
-      for (const b of all("button", screen)) b.remove();
+      for (const b of all("button", screen)) {
+        if (hints) hints.unobserve(b);
+        b.remove();
+      }
       const waiting = name === "migrate";
+      if (narrow.matches) {
+        if (name === "split") invite(spot("changes", 29, 274, 285, 28, "Show the two edited files"));
+        if (waiting) spot("applied", 241, 357, 86, 21, "Allow migration");
+      } else {
+        desktopControls(name, waiting);
+      }
+      frame(name);
+      if (keyboard) views.find(b => b.dataset.view === (name === "applied" ? "migrate" : name))?.focus({preventScroll:true});
+    }
+    function desktopControls(name, waiting) {
       const label = key => screen.querySelector('[data-shot="'+key+'"] img').alt;
       for (const picture of rows) {
         const key = picture.dataset.shot;
@@ -254,8 +308,7 @@
         if (name === key) continue;
         const row = spot(key, x, waiting ? (key === "working" ? 351 : y+66) : y, width, height, label(key));
         if (key === "changes" && name === "split") {
-          row.className = "hint";
-          row.onanimationend = () => row.classList.remove("hint");
+          invite(row);
         }
       }
       for (const [key, [x,w]] of Object.entries(name in billing || name === "applied" ? billing : tabs)) {
@@ -266,9 +319,8 @@
         spot("changes",300,291,248,32,"Show the two edited files");
         spot("changes",279,74,210,28,"Open Add a verbose flag");
       }
-      frame(name);
-      if (keyboard) views.find(b => b.dataset.view === (name === "applied" ? "migrate" : name))?.focus({preventScroll:true});
     }
+    narrow.addEventListener("change", () => select(app.dataset.current));
     for (const [index, key] of views.entries()) {
       key.onclick = () => select(key.dataset.view);
       key.onkeydown = event => {
@@ -288,7 +340,10 @@
       for (const button of all("button", state)) {
         if (button.dataset.rect) {
           const [x, y, w, h] = button.dataset.rect.split(",").map(Number);
-          Object.assign(button.style, {left:x+"px", top:y+"px", width:w+"px", height:h+"px"});
+          const image = state.querySelector("img");
+          const horizontal = n => `calc(var(--full-w, 100%) * ${n / Number(image.getAttribute("width"))})`;
+          const vertical = n => `calc(var(--full-h, 100%) * ${n / Number(image.getAttribute("height"))})`;
+          Object.assign(button.style, {left:horizontal(x), top:vertical(y), width:horizontal(w), height:vertical(h)});
         }
         button.onclick = () => {
           const keyboard = button.matches(":focus-visible");

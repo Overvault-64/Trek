@@ -31,7 +31,9 @@ def window():
         src = f"/assets/img/ask/w-{prefix}-{'migrate' if name == 'applied' else name}"
         load = 'fetchpriority="high"' if name == "split" else 'loading="lazy"'
         pictures.append(f'''<picture data-shot="{name}" data-row="{x},{y},{w},{h}" aria-hidden="{str(name != 'split').lower()}">
-          <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="{src}-night.webp">
+          <source width="359" height="487" media="(max-width: 640px) and (prefers-color-scheme: dark)" data-phone-night srcset="/assets/img/ask/phone-{name}-night.webp">
+          <source width="359" height="487" media="(max-width: 640px)" srcset="/assets/img/ask/phone-{name}-paper.webp">
+          <source width="1360" height="850" media="(prefers-color-scheme: dark)" data-night srcset="{src}-night.webp">
           <img src="{src}-paper.webp" width="1360" height="850" alt="Trek · {label}" {load}></picture>''')
     return f'''<section class="explorer" id="look" aria-label="Trek desktop" data-current="split">
       <div class="views" role="group" aria-label="Threads">{keys}
@@ -43,8 +45,8 @@ def window():
 # Each button overlays the corresponding control in the native 2x captures.
 DETAILS = {
     "delegation": [
-        ("consult", 330, 279, "Consult Opus 5.5 for advice", "Discuss", (76, 201, 69, 32)),
-        ("discuss", 330, 297, "Discuss the plan with Opus 5.5", "Advise", (11, 219, 64, 32)),
+        ("consult", 428, 194, "Claude Code with Codex selected to check the invoice query", "Ask Codex", (372, 118, 30, 30)),
+        ("advice", 359, 310, "Codex suggests summing refunds by invoice before the join so an invoice is counted only once.", "Replay", None),
     ],
     "worktrees": [
         ("local", 524, 224, "Check invoice totals in the project folder", "New worktree", (228, 99, 234, 29)),
@@ -76,12 +78,12 @@ def panel(kind):
             extra = '<button type="button" class="send-request" data-rect="15,261,122,37" data-next="2" aria-label="Send request"></button>'
         shots.append(f'''<div class="detail" data-detail="{key}"{" hidden" if i else ""}>
           <picture><source media="(prefers-color-scheme: dark)" srcset="{src}-night.webp" width="{w}" height="{h}">
-          <img src="{src}-paper.webp" width="{w}" height="{h}" alt="{alt}" loading="lazy"></picture>
+          <img src="{src}-paper.webp" width="{w}" height="{h}" alt="{alt}" loading="eager"></picture>
           <button type="button" {target} aria-label="{action}">{"↻ Replay" if not box else ""}</button>{extra}</div>''')
     return f'''<div class="stage scene-{kind}" data-state="0">
       <picture class="context" aria-hidden="true">
         <source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-b-working-night.webp" width="1360" height="850">
-        <img src="/assets/img/ask/w-b-working-paper.webp" width="1360" height="850" alt="" loading="lazy">
+        <img src="/assets/img/ask/w-b-working-paper.webp" width="1360" height="850" alt="" loading="eager">
       </picture>{"".join(shots)}<span class="vh" role="status"></span></div>'''
 
 
