@@ -157,7 +157,8 @@ impl Size {
     /// Returns the vertical input padding.
     ///
     /// Trek: a field's height is in rems and its line is 1.25 rem, so at Trek's 14 px rem the
-    /// padding upstream has (10 and 8) left less than a line and cut the tails off letters.
+    /// padding upstream has (10 and 8) left less than a line and cut the tails off letters
+    /// (tested in `trek-palette`'s `scale.rs`).
     pub fn input_py(&self) -> Pixels {
         match self {
             Size::Large => px(8.),
@@ -340,17 +341,6 @@ mod tests {
     use gpui::px;
 
     use crate::Size;
-
-    /// Trek: a one-line field at 14 px to the rem has room for its whole line (1.25 rem) between
-    /// its padding and borders, so letters keep their tails.
-    #[test]
-    fn a_field_has_room_for_its_line() {
-        let rem = px(14.);
-        for (size, height) in [(Size::Medium, 2.), (Size::Large, 2.75)] {
-            let room = rem * height - size.input_py() * 2. - px(2.);
-            assert!(room >= rem * 1.25, "{size:?}: {room:?}");
-        }
-    }
 
     #[test]
     fn test_size_max_min() {
