@@ -118,7 +118,7 @@ def locked(data):
 class Cloudflare(BaseHTTPRequestHandler):
     """As much of Cloudflare's API as `wrangler deploy` asks for, for a person with two accounts."""
 
-    port, refuses, deployed, asked = 47642, False, [], threading.Event()
+    port, refuses, deployed, asked, reached = 47642, False, [], threading.Event(), []
 
     def log_message(self, *_):
         pass
@@ -153,6 +153,11 @@ class Cloudflare(BaseHTTPRequestHandler):
 
     do_GET = do_POST = do_PUT = answer
 
+    def do_CONNECT(self):
+        """Trek's way out, as its proxy: where it would have gone, and no further."""
+        Cloudflare.reached.append(self.path)
+        self.send_error(502)
+
     def say(self, status, value):
         text = json.dumps(value).encode()
         self.send_response(status)
@@ -175,7 +180,7 @@ def a_shell():
     }
     with open(shell, "w", encoding="utf-8") as f:
         # As a person runs it: wrangler says other things to an agent.
-        agents = [k for k in os.environ if re.match("CLAUDE|CODEX|AI_AGENT|AGENT", k)]
+        agents = [k for k in os.environ if re.match("CLAUDE|CODEX|AI_AGENT|AGENT|https_proxy$", k, re.I)]
         f.write(f"#!/bin/sh\nunset CLOUDFLARE_ACCOUNT_ID {' '.join(agents)}\n")
         f.writelines(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
         # Trek runs `$SHELL -l -c <command>`: without the `-l`, it reads no profile.
@@ -195,6 +200,8 @@ def deploys(data):
         json.dump(kept, f)
     server = ThreadingHTTPServer(("127.0.0.1", Cloudflare.port), Cloudflare)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    # The address it finds is like a real one: Trek goes there by way of the stand-in, so no further.
+    os.environ["HTTPS_PROXY"] = f"http://127.0.0.1:{Cloudflare.port}"
     os.environ.update(TREK_VERIFY_COMMAND="1", SHELL=a_shell())
     try:
         dev("start", "--no-build")
@@ -227,6 +234,7 @@ def deploys(data):
         with open(bots, encoding="utf-8") as f:
             on = next(b["control"] for b in json.load(f)["bots"] if b.get("control"))
         check("turned on, it's at the address Deploy found", on["on"] and on["worker"] == "https://trek-muse.birch.workers.dev", on)
+        check("and that's where Trek connects", wait_for(lambda: "trek-muse.birch.workers.dev:443" in Cloudflare.reached, 20), Cloudflare.reached)
         dev("stop")
     finally:
         server.shutdown()

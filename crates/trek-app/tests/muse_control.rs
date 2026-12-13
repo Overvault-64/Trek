@@ -10,6 +10,7 @@ use common::{Trek, canonical, mock, new_project, open, open_with, run};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use trek_agents::{AgentEvent, Command, Decision};
@@ -1907,10 +1908,33 @@ fn wrangler_reports(address: Option<&str>) {
     std::fs::write(file, format!("{line}\n")).unwrap();
 }
 
+/// A Worker on this computer that has another Trek's key: its address.
+fn a_worker_with_another_key() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for line in listener.incoming().flatten() {
+            let (mut asked, mut line) = (vec![], line);
+            let mut some = [0; 1024];
+            while !asked.ends_with(b"\r\n\r\n") {
+                match line.read(&mut some) {
+                    Ok(n) if n > 0 => asked.extend_from_slice(&some[..n]),
+                    _ => break,
+                }
+            }
+            let _ = line.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            );
+        }
+    });
+    address
+}
+
 #[test]
 fn deploy_runs_in_trek_and_fills_in_the_address() {
     run(async |cx| {
         let trek = open(cx);
+        let here = a_worker_with_another_key();
         trek.update(cx, |ws, cx| {
             let id = ws.bot_add_muse(cx).unwrap();
             ws.open_bots(cx);
@@ -1966,40 +1990,31 @@ fn deploy_runs_in_trek_and_fills_in_the_address() {
 
         // It works: the address is there to check, and nothing is on until Turn on.
         trek.click(cx, "muse-deploy");
-        wrangler_reports(Some("https://trek-muse.acorn.workers.dev"));
+        wrangler_reports(Some(&here));
         ends(cx);
         assert!(!trek.visible(cx, "muse-deploy-error") && trek.visible(cx, "muse-terminal"));
         assert_eq!(on(cx), None);
         trek.click(cx, "muse-on");
         trek.render(cx);
-        assert_eq!(
-            on(cx).as_deref(),
-            Some("https://trek-muse.acorn.workers.dev")
-        );
+        assert_eq!(on(cx).as_ref(), Some(&here));
         assert!(!trek.visible(cx, "muse-terminal"));
 
         // Deployed again, as its key asks: on at the same address, or it says where it went.
-        let again = |cx: &mut TestAppContext, at: &str| {
-            trek.update(cx, |ws, cx| {
-                ws.bots.muse.state = Some(State::Refused);
-                cx.notify();
-            });
+        let again = async |cx: &mut TestAppContext, at: &str| {
+            trek.wait(cx, "the Worker to refuse Trek's key", |ws| {
+                ws.bots.muse.state == Some(State::Refused)
+            })
+            .await;
             trek.render(cx);
             trek.click(cx, "muse-deploy");
             wrangler_reports(Some(at));
             ends(cx);
         };
-        again(cx, "https://trek-muse.acorn.workers.dev");
-        assert!(!trek.visible(cx, "muse-terminal"));
-        trek.read(cx, |ws, _| {
-            assert_ne!(ws.bots.muse.state, Some(State::Refused))
-        });
-        again(cx, "https://trek-muse.birch.workers.dev");
+        again(cx, &here).await;
+        assert!(!trek.visible(cx, "muse-terminal"), "it connects again");
+        again(cx, "https://trek-muse.birch.workers.dev").await;
         assert!(trek.visible(cx, "muse-deploy-error"));
-        assert_eq!(
-            on(cx).as_deref(),
-            Some("https://trek-muse.acorn.workers.dev")
-        );
+        assert_eq!(on(cx).as_ref(), Some(&here));
 
         // Removed, its terminal goes too.
         let id = trek.read(cx, |ws, _| ws.muse_bot().unwrap().id.clone());

@@ -881,9 +881,12 @@ mod tests {
 
         // For Trek's own terminal, whose shell takes the folder as it is.
         let odd = Path::new("/Users/O'Neil/Application Support");
+        let sep = std::path::MAIN_SEPARATOR;
         assert_eq!(
             deploy_here(odd, false),
-            r"WRANGLER_OUTPUT_FILE_PATH='/Users/O'\''Neil/Application Support/deployed.ndjson' npx --yes wrangler@4 deploy --config '/Users/O'\''Neil/Application Support/wrangler.jsonc'"
+            format!(
+                r"WRANGLER_OUTPUT_FILE_PATH='/Users/O'\''Neil/Application Support{sep}deployed.ndjson' npx --yes wrangler@4 deploy --config '/Users/O'\''Neil/Application Support{sep}wrangler.jsonc'"
+            )
         );
         let there = deploy_here(odd, true);
         assert!(there.starts_with("$env:WRANGLER_OUTPUT_FILE_PATH = '/Users/O''Neil/"));
