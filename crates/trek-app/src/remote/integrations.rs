@@ -90,18 +90,12 @@ fn missing_key_words(platform: Platform) -> &'static str {
 
 /// The hash a phone keeps one of Trek's characters by.
 fn pal_hash(n: u8) -> String {
-    super::icons::hash_of(
-        &Character {
-            n,
-            features: Default::default(),
-        }
-        .key(),
-    )
+    super::icons::hash_of(&Character::of(n).key())
 }
 
-fn avatar_hash(a: &Avatar, features: bots::store::Features) -> String {
+fn avatar_hash(a: &Avatar) -> String {
     match a {
-        Avatar::Pal(n) => super::icons::hash_of(&Character { n: *n, features }.key()),
+        Avatar::Pal(n) => pal_hash(*n),
         Avatar::Image(path) => super::icons::hash_of(&format!("file:{}", path.display())),
     }
 }
@@ -200,7 +194,7 @@ impl Workspace {
                     can_pause: caps.pause.yes(),
                     can_take_over: conflict.is_some(),
                     busy: self.bots.busy.contains(&b.id),
-                    avatar: Some(avatar_hash(&b.avatar(), b.features)),
+                    avatar: Some(avatar_hash(&b.avatar())),
                     answer: (b.platform == Platform::GrokBot)
                         .then(|| {
                             self.bots.log(&b.id).and_then(|log| {
@@ -597,7 +591,6 @@ impl Workspace {
                     Avatar::pal(n)
                 }
             }),
-            features: Default::default(),
             project,
             access: None,
         };
@@ -886,10 +879,9 @@ impl Workspace {
             })());
         }
         if let Some(n) = req.pal {
-            return Some(Ok(Picture::Character(Character {
-                n: n.clamp(1, bots::PALS),
-                features: Default::default(),
-            })));
+            return Some(Ok(Picture::Character(Character::of(
+                n.clamp(1, bots::PALS),
+            ))));
         }
         let id = req.bot.as_ref()?;
         let Some(bot) = self.bot(id) else {
@@ -898,10 +890,7 @@ impl Workspace {
             )));
         };
         Some(match bot.avatar() {
-            Avatar::Pal(n) => Ok(Picture::Character(Character {
-                n,
-                features: bot.features,
-            })),
+            Avatar::Pal(n) => Ok(Picture::Character(Character::of(n))),
             Avatar::Image(path) => std::fs::read(&path)
                 .map(|bytes| {
                     let svg = path

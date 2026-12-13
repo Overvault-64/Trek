@@ -16,15 +16,13 @@
 //! as any thread's answer is.
 
 mod access;
+mod cast;
 mod chat_app;
-mod coat;
 mod group;
 mod memory;
-mod plush;
-mod scene;
-use plush::{Mood, portrait};
-pub(crate) use scene::Character;
-use trek_core::bots::store::Features;
+mod portrait;
+pub(crate) use cast::Character;
+use portrait::{Mood, portrait};
 
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
@@ -76,7 +74,6 @@ struct Adding {
 struct Hiring {
     role: Option<&'static Job>,
     avatar: Avatar,
-    features: Features,
     customized: bool,
     agent: Option<AgentId>,
     error: Option<String>,
@@ -357,7 +354,6 @@ impl BotsView {
         self.hiring = Some(Hiring {
             role: None,
             avatar: Avatar::Pal(1),
-            features: Default::default(),
             customized: false,
             agent: None,
             error: None,
@@ -605,24 +601,18 @@ impl BotsView {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.set_avatar(id.as_deref(), Avatar::Image(path), Features::default(), cx);
+                this.set_avatar(id.as_deref(), Avatar::Image(path), cx);
             });
         })
         .detach();
     }
 
-    fn set_avatar(
-        &mut self,
-        id: Option<&str>,
-        avatar: Avatar,
-        features: Features,
-        cx: &mut Context<Self>,
-    ) {
+    fn set_avatar(&mut self, id: Option<&str>, avatar: Avatar, cx: &mut Context<Self>) {
         match id {
             Some(id) => {
                 let result = self
                     .workspace
-                    .update(cx, |ws, cx| ws.bot_set_avatar(id, avatar, features, cx));
+                    .update(cx, |ws, cx| ws.bot_set_avatar(id, avatar, cx));
                 if let Err(e) = result {
                     self.note = Some((e, true));
                 }
@@ -630,7 +620,6 @@ impl BotsView {
             None => {
                 if let Some(h) = self.hiring.as_mut() {
                     h.avatar = avatar;
-                    h.features = features;
                     h.customized = true;
                 }
             }
@@ -901,12 +890,8 @@ impl BotsView {
             avatar: match hiring.avatar {
                 Avatar::Image(_) => None,
                 Avatar::Pal(n) if hiring.customized => Some(Avatar::Pal(n)),
-                Avatar::Pal(n) => Some(Avatar::available(
-                    &self.workspace.read(cx).bots.bots,
-                    Avatar::shape(n),
-                )),
+                Avatar::Pal(n) => Some(Avatar::available(&self.workspace.read(cx).bots.bots, n)),
             },
-            features: hiring.features,
             project: hiring.folder.clone(),
             access: None,
         };
@@ -916,7 +901,7 @@ impl BotsView {
             Ok(id) => {
                 // A picture from disk is copied in under the bot's id, so it's set once it has one.
                 if matches!(avatar, Avatar::Image(_)) {
-                    self.set_avatar(Some(&id), avatar, Features::default(), cx);
+                    self.set_avatar(Some(&id), avatar, cx);
                 }
                 self.hiring = None;
                 self.clear_fields(window, cx);
@@ -1099,16 +1084,16 @@ impl BotsView {
                             .rounded(px(radius::CARD))
                             .cursor_pointer()
                             .when(active, |el| {
-                                el.bg(plush::tint(bot, theme.foreground).opacity(0.15))
+                                el.bg(portrait::tint(bot, theme.foreground).opacity(0.15))
                             })
                             .when(!active, |el| {
                                 el.hover(|s| s.bg(theme.foreground.opacity(0.035)))
                             })
                             .child(portrait(
                                 &bot.avatar(),
-                                bot.features,
-                                46.,
-                                plush::mood(bot, status, ws),
+                                48.,
+                                portrait::mood(bot, status, ws),
+                                unread,
                             ))
                             .child(
                                 v_flex()
@@ -1265,7 +1250,7 @@ impl BotsView {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
         let status = ws.bot_status(bot, &ws.threads_calling());
-        let mood = plush::mood(bot, status, ws);
+        let mood = portrait::mood(bot, status, ws);
         let trek = bot.platform == Platform::Trek;
         let fresh = self.fresh.contains(&bot.id);
         let id = bot.id.clone();
@@ -1284,7 +1269,7 @@ impl BotsView {
         h_flex()
             .flex_none()
             .h(px(74.))
-            .bg(plush::tint(bot, theme.foreground).opacity(0.075))
+            .bg(portrait::tint(bot, theme.foreground).opacity(0.075))
             .px(px(20.))
             .gap(px(10.))
             .border_b_1()
@@ -1299,7 +1284,7 @@ impl BotsView {
                     .min_w_0()
                     .gap(px(11.))
                     .cursor_pointer()
-                    .child(portrait(&bot.avatar(), bot.features, 54., mood))
+                    .child(portrait(&bot.avatar(), 54., mood, 0))
                     .child(
                         v_flex()
                             .min_w_0()
@@ -1753,7 +1738,7 @@ impl BotsView {
             .pt(px(60.))
             .items_center()
             .gap(px(10.))
-            .child(portrait(&bot.avatar(), bot.features, 126., Mood::Idle))
+            .child(portrait(&bot.avatar(), 126., Mood::Idle, 0))
             .child(
                 div()
                     .text_size(px(text::HEADING))
@@ -2077,7 +2062,7 @@ impl BotsView {
         let mut columns: Vec<AnyElement> = vec![];
         for (i, bot) in bots.iter().enumerate() {
             let status = self.workspace.read(cx).bot_status(bot, &needing);
-            let mood = plush::mood(bot, status, self.workspace.read(cx));
+            let mood = portrait::mood(bot, status, self.workspace.read(cx));
             let messages = self.messages(bot, true, cx);
             let empty = messages.is_empty();
             let input = self.columns.get(&bot.id).cloned();
@@ -2107,7 +2092,7 @@ impl BotsView {
                             .cursor_pointer()
                             .border_b_1()
                             .border_color(theme.foreground.opacity(0.05))
-                            .child(portrait(&bot.avatar(), bot.features, 34., mood))
+                            .child(portrait(&bot.avatar(), 34., mood, 0))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -2386,14 +2371,14 @@ impl BotsView {
         };
         let mut body: Vec<AnyElement> = vec![];
         // Who it is: its picture, name and role.
-        let picker = self.avatar_picker(Some(bot.id.clone()), &bot.avatar(), bot.features, cx);
+        let picker = self.avatar_picker(Some(bot.id.clone()), &bot.avatar(), cx);
         body.push(
             v_flex()
                 .gap(px(10.))
                 .child(
                     h_flex()
                         .gap(px(14.))
-                        .child(portrait(&bot.avatar(), bot.features, 88., Mood::Idle))
+                        .child(portrait(&bot.avatar(), 88., Mood::Idle, 0))
                         .child(
                             v_flex()
                                 .min_w_0()
@@ -2795,7 +2780,6 @@ impl BotsView {
         &self,
         id: Option<String>,
         now: &Avatar,
-        features: Features,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
@@ -2804,175 +2788,114 @@ impl BotsView {
             .test_support()
             .gap(px(2.))
             .justify_between();
+        // Another character keeps the outfit of the one before: dressed, or plain.
+        let (current, dressed) = match now {
+            Avatar::Pal(n) => {
+                let (n, dressed) = Avatar::look(*n);
+                (Some(n), dressed)
+            }
+            Avatar::Image(_) => (None, true),
+        };
+        let ring = |on: bool| {
+            if on {
+                theme.foreground
+            } else {
+                transparent_black()
+            }
+        };
         for n in 1..=PALS {
-            let choice = match now {
-                Avatar::Pal(a) => Avatar::styled(n, Avatar::palette(*a)),
-                _ => Avatar::Pal(n),
-            };
-            let on = *now == choice;
+            let choice = Avatar::dress(n, dressed);
             let id = id.clone();
             row = row.child(
                 div()
                     .id(("bot-avatar", n as usize))
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(
-                        [
-                            "Bear", "Hare", "Spaniel", "Sprout", "Fox", "Puddle", "Moth",
-                            "Hedgehog",
-                        ][n as usize - 1],
-                    )
-                    .p(px(1.))
-                    .rounded_full()
+                    .aria_label(cast::CAST[n as usize - 1].name)
+                    .p(px(2.))
+                    .rounded(px(radius::CARD))
                     .cursor_pointer()
                     .border_2()
-                    .border_color(if on {
-                        theme.foreground.opacity(0.7)
-                    } else {
-                        transparent_black()
-                    })
+                    .border_color(ring(current == Some(n)))
                     .hover(|s| s.bg(theme.foreground.opacity(0.05)))
-                    .child(portrait(&choice, features, 38., Mood::Idle))
+                    .child(portrait(&choice, 38., Mood::Idle, 0))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_avatar(id.as_deref(), choice.clone(), features, cx)
+                        this.set_avatar(id.as_deref(), choice.clone(), cx)
                     })),
             );
         }
-        let own = matches!(now, Avatar::Image(_));
-        let mut colors = h_flex().gap(px(8.)).flex_wrap();
-        if let Avatar::Pal(n) = now {
-            for (i, (name, _, color)) in plush::COLORS.into_iter().enumerate() {
+        let mut below = h_flex().gap(px(6.)).flex_wrap();
+        if let Some(n) = current {
+            let who = &cast::CAST[n as usize - 1];
+            for (i, (label, on)) in [("Plain", false), (who.wears, true)]
+                .into_iter()
+                .enumerate()
+            {
                 let id = id.clone();
-                let choice = Avatar::styled(Avatar::shape(*n), i as u8);
-                colors = colors.child(
-                    div()
-                        .id(("bot-color", i))
+                let choice = Avatar::dress(n, on);
+                below = below.child(
+                    h_flex()
+                        .id(("bot-outfit", i))
                         .test_support()
                         .role(Role::Button)
-                        .aria_label(name)
+                        .aria_label(label)
+                        .pl(px(6.))
+                        .pr(px(10.))
+                        .py(px(3.))
+                        .gap(px(6.))
+                        .rounded(px(radius::CARD))
                         .cursor_pointer()
-                        .rounded_full()
-                        .p(px(3.))
                         .border_2()
-                        .border_color(if choice == *now {
-                            theme.foreground
-                        } else {
-                            transparent_black()
-                        })
-                        .hover(|s| s.bg(theme.foreground.opacity(0.1)))
-                        .child(div().size(px(20.)).rounded_full().bg(rgb(color)))
+                        .border_color(ring(on == dressed))
+                        .hover(|s| s.bg(theme.foreground.opacity(0.05)))
+                        .child(avatar_of(&choice, 30.))
+                        .child(div().text_size(px(text::LABEL)).child(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_avatar(id.as_deref(), choice.clone(), features, cx)
+                            this.set_avatar(id.as_deref(), choice.clone(), cx)
                         })),
-                );
-            }
-        }
-        let mut extras = h_flex().flex_wrap().gap(px(6.));
-        if let Avatar::Pal(n) = *now {
-            let selectors: [(&str, &str, u8, &[&str]); 3] = [
-                (
-                    "bot-eyes",
-                    "Eyes",
-                    features.eyes,
-                    &["Auto", "Button", "Tall", "Starry", "Sleepy"],
-                ),
-                (
-                    "bot-mouth",
-                    "Mouth",
-                    features.mouth,
-                    &["Auto", "Smile", "Cat", "Round", "None"],
-                ),
-                (
-                    "bot-wear",
-                    "Wear",
-                    features.accessory,
-                    &["None", "Glasses", "Bow", "Scarf"],
-                ),
-            ];
-            for (key, title, current, names) in selectors {
-                let id = id.clone();
-                let me = cx.weak_entity();
-                let label = names.get(current as usize).unwrap_or(&names[0]);
-                extras = extras.child(
-                    Button::new(key)
-                        .small()
-                        .outline()
-                        .label(format!("{title} · {label}"))
-                        .dropdown_menu(move |mut menu, _, _| {
-                            for (i, name) in names.iter().enumerate() {
-                                let (id, me) = (id.clone(), me.clone());
-                                let mut next = features;
-                                match key {
-                                    "bot-eyes" => next.eyes = i as u8,
-                                    "bot-mouth" => next.mouth = i as u8,
-                                    _ => next.accessory = i as u8,
-                                }
-                                menu = menu.item(
-                                    PopupMenuItem::new(*name)
-                                        .checked(i == current as usize)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = me.update(cx, |this, cx| {
-                                                this.set_avatar(
-                                                    id.as_deref(),
-                                                    Avatar::Pal(n),
-                                                    next,
-                                                    cx,
-                                                )
-                                            });
-                                        }),
-                                );
-                            }
-                            menu
-                        }),
                 );
             }
         }
         let target = id.clone();
         let old = now.clone();
-        extras = extras.child(
-            Button::new("bot-shuffle")
-                .small()
-                .ghost()
-                .label("Shuffle")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let random = *uuid::Uuid::new_v4().as_bytes();
-                    let bots = &this.workspace.read(cx).bots.bots;
-                    let candidates = (0..64)
-                        .map(|offset| {
-                            let v = random[0].wrapping_add(offset) % 64;
-                            Avatar::styled(v % 8 + 1, v / 8)
-                        })
-                        .filter(|a| *a != old);
-                    let choice = candidates
-                        .clone()
-                        .find(|a| !bots.iter().any(|b| b.avatar() == *a))
-                        .or_else(|| candidates.into_iter().next())
-                        .unwrap();
-                    let next = Features {
-                        eyes: random[1] % 5,
-                        mouth: random[2] % 5,
-                        accessory: random[3] % 4,
-                    };
-                    this.set_avatar(target.as_deref(), choice, next, cx)
-                })),
-        );
+        below = below
+            .child(
+                Button::new("bot-shuffle")
+                    .small()
+                    .ghost()
+                    .label("Shuffle")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let start = uuid::Uuid::new_v4().as_bytes()[0];
+                        let bots = &this.workspace.read(cx).bots.bots;
+                        let looks: Vec<Avatar> = (0..2 * PALS)
+                            .map(|i| (start % (2 * PALS) + i) % (2 * PALS))
+                            .map(|v| Avatar::dress(v % PALS + 1, v < PALS))
+                            .filter(|a| *a != old)
+                            .collect();
+                        // One no other bot has, while there is one.
+                        let choice = looks
+                            .iter()
+                            .find(|a| !bots.iter().any(|b| b.avatar() == **a))
+                            .unwrap_or(&looks[0])
+                            .clone();
+                        this.set_avatar(target.as_deref(), choice, cx)
+                    })),
+            )
+            .child(
+                Button::new("bot-avatar-image")
+                    .small()
+                    .ghost()
+                    .selected(matches!(now, Avatar::Image(_)))
+                    .icon(Icon::new(crate::assets::Lucide::ImagePlus))
+                    .label("Your picture")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_picture(id.clone(), window, cx)
+                    })),
+            );
         v_flex()
             .gap(px(8.))
             .child(row)
-            .child(
-                colors.child(
-                    Button::new("bot-avatar-image")
-                        .small()
-                        .ghost()
-                        .selected(own)
-                        .icon(Icon::new(crate::assets::Lucide::ImagePlus))
-                        .label("Your picture")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.pick_picture(id.clone(), window, cx)
-                        })),
-                ),
-            )
-            .child(extras)
+            .child(below)
             .into_any_element()
     }
 
@@ -3052,12 +2975,12 @@ impl BotsView {
                 .into_any_element(),
         );
         if let Some(role) = role {
-            let picker = self.avatar_picker(None, &now, hiring.features, cx);
+            let picker = self.avatar_picker(None, &now, cx);
             body.push(section("Character", cx));
             body.push(
                 h_flex()
                     .gap(px(14.))
-                    .child(portrait(&now, hiring.features, 88., Mood::Idle))
+                    .child(portrait(&now, 88., Mood::Idle, 0))
                     .child(div().flex_1().child(picker))
                     .into_any_element(),
             );
@@ -3564,8 +3487,8 @@ impl BotsView {
         let row: [(u8, f32); 7] = [
             (2, 66.),
             (7, 74.),
-            (1, 82.),
-            (3, 106.),
+            (8, 82.),
+            (1, 106.),
             (4, 82.),
             (6, 74.),
             (5, 66.),
@@ -3602,12 +3525,7 @@ impl BotsView {
                 };
                 // The figure stands on its feet: squashing and stretching keep its bottom edge
                 // on the floor and its middle where it was.
-                let figure = div().absolute().child(portrait(
-                    &Avatar::Pal(n),
-                    Features::default(),
-                    size,
-                    Mood::Idle,
-                ));
+                let figure = div().absolute().child(portrait::in_box(n, size));
                 let figure_at = move |el: Div, pose: Pose| {
                     let (w, h) = (size * pose.sx, size * pose.sy);
                     el.left(px((size - w) / 2.))
@@ -3960,12 +3878,12 @@ pub(crate) fn bot_avatar(bot: &Bot, size: f32) -> AnyElement {
 
 /// A bot's picture at `size`.
 fn avatar(bot: &Bot, size: f32) -> AnyElement {
-    avatar_of(&bot.avatar(), bot.features, size)
+    avatar_of(&bot.avatar(), size)
 }
 
-fn avatar_of(a: &Avatar, features: Features, size: f32) -> AnyElement {
+fn avatar_of(a: &Avatar, size: f32) -> AnyElement {
     match a {
-        Avatar::Pal(n) => plush::still(*n, features, size),
+        Avatar::Pal(n) => portrait::still(*n, size),
         Avatar::Image(path) => img(path.clone())
             .size(px(size))
             .flex_none()
@@ -4099,7 +4017,7 @@ fn hop(u: f32, height: f32) -> Pose {
 }
 
 fn pal_image(n: u8, size: f32) -> AnyElement {
-    plush::still(n, Features::default(), size)
+    portrait::still(n, size)
 }
 
 /// A count of what's new: ember when it needs the user, the ink otherwise.
@@ -4229,7 +4147,7 @@ fn reply(
                 .px(px(if compact { 10. } else { 14. }))
                 .py(px(if compact { 8. } else { 10. }))
                 .rounded(px(radius::CARD))
-                .bg(plush::tint(bot, theme.foreground).opacity(0.11))
+                .bg(portrait::tint(bot, theme.foreground).opacity(0.11))
                 .when(!compact, |el| {
                     el.child(
                         h_flex()
@@ -4383,13 +4301,13 @@ fn working_line(bot: &Bot, steps: &[(String, ToolStatus)], cx: &App) -> AnyEleme
         .pl(px(6.))
         .child(portrait(
             &bot.avatar(),
-            bot.features,
             38.,
             if steps.is_empty() {
                 Mood::Thinking
             } else {
                 Mood::Working
             },
+            0,
         ))
         .child(
             div()
@@ -4473,11 +4391,10 @@ fn result_card(
             .rounded(px(radius::CARD))
             .border_1()
             .border_color(theme.foreground.opacity(0.09))
-            .bg(plush::tint(bot, theme.foreground).opacity(0.08))
+            .bg(portrait::tint(bot, theme.foreground).opacity(0.08))
             .when(!compact, |el| {
                 el.child(portrait(
                     &bot.avatar(),
-                    bot.features,
                     44.,
                     match state {
                         ThreadState::Finished => Mood::Happy,
@@ -4485,6 +4402,7 @@ fn result_card(
                         ThreadState::NeedsApproval => Mood::Alert,
                         _ => Mood::Idle,
                     },
+                    0,
                 ))
             })
             .child(

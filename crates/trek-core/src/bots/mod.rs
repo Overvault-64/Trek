@@ -43,7 +43,8 @@ pub use group::Group;
 pub use schedule::Schedule;
 pub use store::{Avatar, Bot, Log, LogEntry, TrekBot};
 
-/// Number of base shapes. Desktop palettes do not change the phone's picture IDs.
+/// How many characters there are (`Avatar::look`): kitten, bunny, axolotl, yeti, frog, bear, dragon
+/// and fox, each dressed or plain (`bots/<character>-<outfit>-<pose>.webp` in Trek's assets).
 pub const PALS: u8 = 8;
 
 /// A standing job for a Trek bot: what New bot offers first, each with a name, a character and

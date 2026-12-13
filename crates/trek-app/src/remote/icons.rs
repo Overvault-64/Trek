@@ -102,7 +102,7 @@ impl Workspace {
                             hash_of(&character.key()),
                             character
                                 .png()
-                                .map_err(|e| tr::HostError::other(e.to_string())),
+                                .ok_or_else(|| tr::HostError::not_found("No such character")),
                         ),
                         Picture::File(spec, bytes, svg) => (
                             hash_of(&spec),

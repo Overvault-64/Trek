@@ -116,7 +116,6 @@ pub struct NewTrekBot {
     pub schedule: Option<bots::Schedule>,
     pub routine: String,
     pub avatar: Option<Avatar>,
-    pub features: bots::store::Features,
     /// The folder it works in (none: a folder of its own for each conversation). The study
     /// folder makes its conversations study sessions (a Study partner, `bots::partner`).
     pub project: Option<PathBuf>,
@@ -617,7 +616,6 @@ impl Workspace {
         }
         let mut bot = Bot::new(Platform::Trek, &new.name);
         bot.avatar = new.avatar;
-        bot.features = new.features;
         bot.trek = Some(TrekBot {
             role: new.role.trim().to_string(),
             instructions: new.instructions.trim().to_string(),
@@ -937,7 +935,6 @@ impl Workspace {
         &mut self,
         id: &str,
         avatar: Avatar,
-        features: bots::store::Features,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let avatar = match avatar {
@@ -960,7 +957,6 @@ impl Workspace {
             return Err("That bot is gone.".into());
         };
         b.avatar = Some(avatar);
-        b.features = features;
         self.bots_save();
         cx.notify();
         Ok(())
@@ -1877,16 +1873,14 @@ impl Workspace {
         echo.config.model = Some("gpt-5.5".into());
         echo.config.instructions = Some("Write short, plain answers.".into());
         let mut brief = Bot::new(Platform::GrokBot, "Lead: morning brief");
+        brief.avatar = Some(Avatar::dress(1, false));
         brief.endpoint = Some("https://api.x.ai/hooks/routine/demo".into());
         let mut gateway = Bot::new(Platform::Custom, "OpenClaw main");
+        gateway.avatar = Some(Avatar::dress(8, false));
         gateway.endpoint = Some("http://127.0.0.1:18789/v1".into());
         gateway.remote_id = Some("openclaw/main".into());
         gateway.detail = "openclaw/main".into();
         gateway.paused = true;
-        // Also exercise the companion's customized portrait path in the demo.
-        juniper.features.accessory = 2;
-        cue.features.accessory = 1;
-        maple.features.accessory = 3;
         let logs = [
             (
                 &helper.id,
