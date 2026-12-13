@@ -19,6 +19,7 @@ mod limits;
 mod lineage;
 mod mcp;
 mod media_setup;
+pub mod muse_control;
 mod node_setup;
 mod orchestrate;
 mod paper;
@@ -4724,6 +4725,7 @@ impl Workspace {
         // An account belongs to one agent: another agent starts on its normal login.
         let prefs = Prefs {
             account: self.account_on(&prefs.agent, prefs.account.clone()),
+            hand_holding: self.level_for(self.thread_id_in(scope), prefs.hand_holding),
             ..prefs
         };
         // A new draft on Grok has no turn to end, so nothing else would read its plan until
@@ -6309,6 +6311,7 @@ impl Workspace {
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
                 rules: b.access.rules.clone(),
+                outside: self.is_muse_thread(id),
             }),
         });
         self.attach(id, handle, cx);
@@ -8414,11 +8417,11 @@ impl Workspace {
             settled = live.settle_prompt(request_id);
             still_waiting = !live.permissions.is_empty();
             running = live.turn_started.is_some() && live.commands.is_some();
-            // The Browser's own approvals are answered in Trek; the rest go to the agent.
-            if let Some(tx) = live.commands.as_ref().filter(|_| {
-                !browser_use::answered(request_id, decision)
-                    && !permission_requests::answered(request_id, decision)
-            }) {
+            // Trek's own approvals are answered here, with or without an agent running (Muse's
+            // cards go up on threads that aren't at work); the rest go to the agent.
+            let ours = browser_use::answered(request_id, decision)
+                || permission_requests::answered(request_id, decision);
+            if let Some(tx) = live.commands.as_ref().filter(|_| !ours) {
                 let _ = tx.try_send(Command::Respond {
                     request_id: request_id.to_string(),
                     decision,
@@ -9501,7 +9504,9 @@ impl Workspace {
                     pos,
                     Some(resume.clone()),
                     Some((
-                        text.clone(),
+                        // Muse's words go in the composer as the person's own to send.
+                        trek_core::bots::muse_control::said_by_muse(text)
+                            .unwrap_or_else(|| text.clone()),
                         images.iter().map(PathBuf::from).collect::<Vec<_>>(),
                     )),
                 )
@@ -9600,6 +9605,7 @@ impl Workspace {
             }
         }
         let fork_id = fork.id.clone();
+        self.muse_forked(id, &fork_id, cx);
         let live = self.live.entry(fork_id.clone()).or_default();
         live.items = transcript;
         live.lines = kept_lines;
@@ -10065,9 +10071,10 @@ impl Workspace {
             None => self.store.items(id).unwrap_or_default(),
         };
         let request = items.iter().find_map(|i| match i {
-            Item::User { text, .. } if !text.trim().is_empty() => {
-                Some(trek_core::restate::as_written(text).to_string())
-            }
+            Item::User { text, .. } if !text.trim().is_empty() => Some(
+                trek_core::bots::muse_control::said_by_muse(text)
+                    .unwrap_or_else(|| trek_core::restate::as_written(text).to_string()),
+            ),
             _ => None,
         })?;
         let reply = items.iter().find_map(|i| match i {
@@ -11170,6 +11177,10 @@ impl Workspace {
                 "Full access is off. Turn on “Allow Full access” in Settings → Permissions first."
                     .into(),
             );
+        }
+        // One Muse started asks first, for good.
+        if id.is_some_and(|id| self.is_muse_thread(id)) && level != HandHolding::Supervised {
+            return Err("Muse started this thread, so it always asks first.".into());
         }
         // A bot's thread runs at the bot's level, which only its settings change.
         if let Some(bot) = id.and_then(|id| self.thread_bot(id))

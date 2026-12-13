@@ -32,8 +32,7 @@ pub(super) const ASK_WAIT: Duration = Duration::from_secs(15 * 60);
 pub(super) const TOOL_TIMEOUT_SECS: u64 = 20 * 60;
 
 /// What the card says about why it asks every time.
-pub const EVERY_CALL_REASON: &str =
-    "Bots ask you every time before they send, submit, delete, spend or share";
+pub const EVERY_CALL_REASON: &str = "what a bot sends, submits, deletes, buys or shares";
 
 /// Whether the card `request_id` sends something in the owner's name, so it's answered in Trek
 /// on the Mac or phone only, never from a bot's chat (docs/bot-staff-plan.md, D4).
@@ -181,6 +180,14 @@ impl Workspace {
     /// The Trek bot thread `thread` works for: one of its own conversations (its chat, a run of
     /// its routine, a chat app's), or its part in a group.
     pub fn thread_bot(&self, thread: &str) -> Option<BotOfThread> {
+        // One Muse started (`super::muse_control`) keeps to the safe set, for good.
+        if let Some(muse) = self.muse_bot().filter(|_| self.is_muse_thread(thread)) {
+            return Some(BotOfThread {
+                id: muse.id.clone(),
+                name: muse.name.clone(),
+                access: Access::safe(),
+            });
+        }
         let b = self.bot(&self.bot_of_thread(thread)?)?;
         let t = b.trek.as_ref()?;
         Some(BotOfThread {

@@ -5261,6 +5261,13 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 *TELEGRAM.lock().unwrap() = ws.gateway_demo(cx);
                 *GROK.lock().unwrap() = ws.grok_demo(cx);
             }
+            // `bots muse-key <file>`: the key Muse would be given, written where a check's MCP
+            // client reads it (only an isolated Trek gets here, and its keys open nothing else).
+            ("bots", n) if n.starts_with("muse-key ") => {
+                let key = ws.muse_key();
+                let key = key.ok_or_else(|| anyhow::anyhow!("muse-key: Muse has none yet"))?;
+                std::fs::write(n["muse-key ".len()..].trim(), key)?;
+            }
             // `bots muse [url]`: Muse, its page a fixture's at `url` (none: muse.ai itself).
             ("bots", n) if n == "muse" || n.starts_with("muse ") => {
                 ws.muse_demo(&n["muse".len()..], cx)?;

@@ -575,7 +575,7 @@ impl Workspace {
     }
 
     /// `id`'s last answer: what it said in its last turn, or why that failed.
-    fn thread_answer(&self, id: &str) -> Option<String> {
+    pub(super) fn thread_answer(&self, id: &str) -> Option<String> {
         let items = match self.live.get(id).filter(|l| l.loaded) {
             Some(l) => l.items.to_vec(),
             None => self.store.items(id).unwrap_or_default(),

@@ -92,6 +92,13 @@ struct ApprovalCard: View {
         return "use \(title)"
     }
 
+    /// Who wants to do what. A bot's request, and Muse's, already says whose it is: the agent in
+    /// the thread isn't the one asking (`card_heading` on the Mac, by the same ids).
+    static func heading(_ agent: String, _ request: ApprovalRequest) -> String {
+        request.requestId.hasPrefix("trek-browser-ask-each-time-no-session-bot-")
+            ? request.title : "\(agent) wants to \(phrase(request.title))"
+    }
+
     private var warning: String? { CommandRisk.warning(for: request.detail) }
 
     /// "Allow for this session" is offered where the Mac takes it: its Settings › Phone allows it
@@ -121,7 +128,7 @@ struct ApprovalCard: View {
     private var isLong: Bool { estimatedLines > 7 }
 
     var body: some View {
-        CardChrome(tint: Trek.ember, wash: true, symbol: "checkmark.shield", title: "\(agentName) wants to \(Self.phrase(request.title))") {
+        CardChrome(tint: Trek.ember, wash: true, symbol: "checkmark.shield", title: Self.heading(agentName, request)) {
             detail
 
             if let warning {

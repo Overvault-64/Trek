@@ -3531,12 +3531,27 @@ mod tests {
         );
         c.bot = Some(crate::BotSession {
             rules: vec![own.clone()],
+            outside: false,
         });
         assert_eq!(c.rules()[0], own);
         assert_eq!(
             c.rules().len(),
             trek_core::permission_rules::current().len() + 1
         );
+    }
+
+    #[test]
+    fn a_thread_outside_text_started_is_asked_about_what_the_users_rules_allow() {
+        use trek_core::permission_rules::{PermissionRule, RuleAction::*, RuleKind::*};
+        let theirs = [
+            PermissionRule::new(Command, "npm", Allow),
+            PermissionRule::new(Command, "git push", Ask),
+            PermissionRule::new(Edit, "*.lock", Deny),
+        ];
+        let mut bot = crate::BotSession::default();
+        assert_eq!(bot.rules_before(&theirs), theirs);
+        bot.outside = true;
+        assert_eq!(bot.rules_before(&theirs), theirs[1..]);
     }
 
     #[test]

@@ -3271,7 +3271,10 @@ fn item_body(
             aside,
             ..
         } => tr::ItemBody::User {
-            text: clip_text(text),
+            text: match trek_core::bots::muse_control::said_by_muse(text) {
+                Some(said) => clip_text(&format!("From Muse:\n\n{said}")),
+                None => clip_text(text),
+            },
             images: images.len() as u32,
             aside: *aside,
             // What the Mac plays under the message (`video::AttachedVideos`).

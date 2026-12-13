@@ -117,6 +117,21 @@ pub struct SessionConfig {
 pub struct BotSession {
     /// Permission rules for this bot alone, tried before the user's.
     pub rules: Vec<trek_core::permission_rules::PermissionRule>,
+    /// Outside text started it (Muse's): what the user's rules allow without asking is asked
+    /// about here. Those that ask or refuse still hold.
+    pub outside: bool,
+}
+
+impl BotSession {
+    /// The rules in force for it, with the user's and Trek's as `current` has them.
+    pub fn rules_before(
+        &self,
+        current: &[trek_core::permission_rules::PermissionRule],
+    ) -> Vec<trek_core::permission_rules::PermissionRule> {
+        let allow = trek_core::permission_rules::RuleAction::Allow;
+        let theirs = (current.iter()).filter(|r| !self.outside || r.action != allow);
+        self.rules.iter().chain(theirs).cloned().collect()
+    }
 }
 
 impl SessionConfig {
@@ -129,13 +144,20 @@ impl SessionConfig {
     /// The permission rules in force for this session: a bot's own first, then the user's and
     /// Trek's (`permission_rules::current`), read afresh each time.
     pub fn rules(&self) -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
-        let current = trek_core::permission_rules::current();
-        match &self.bot {
-            Some(b) if !b.rules.is_empty() => {
-                std::sync::Arc::new(b.rules.iter().chain(current.iter()).cloned().collect())
-            }
-            _ => current,
+        rules_for(self.bot.as_ref())
+    }
+}
+
+/// The permission rules in force for `bot`'s session, or for any other.
+pub(crate) fn rules_for(
+    bot: Option<&BotSession>,
+) -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
+    let current = trek_core::permission_rules::current();
+    match bot {
+        Some(b) if b.outside || !b.rules.is_empty() => {
+            std::sync::Arc::new(b.rules_before(&current))
         }
+        _ => current,
     }
 }
 

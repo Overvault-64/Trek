@@ -20,6 +20,7 @@ mod chat_app;
 mod group;
 mod memory;
 mod muse;
+mod muse_settings;
 
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
@@ -139,6 +140,8 @@ struct Fields {
     remote: Field,
     /// A Grok Bot routine's reply relay.
     relay: Field,
+    /// Where the person's Worker for Muse is.
+    worker: Field,
     message: Entity<TextareaState>,
     search: Entity<InputState>,
     group_name: Entity<InputState>,
@@ -245,6 +248,7 @@ impl BotsView {
             endpoint: line("https://…", window, cx),
             remote: line("Optional", window, cx),
             relay: line(trek_core::bots::reply::RELAY_HINT, window, cx),
+            worker: line(trek_core::bots::muse_control::ADDRESS_HINT, window, cx),
             message: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, 8)
@@ -482,6 +486,8 @@ impl BotsView {
         f.routine.set(&t.routine, window, cx);
         f.relay
             .set(bot.replies.as_deref().unwrap_or_default(), window, cx);
+        let worker = bot.control.as_ref().map(|c| c.worker.as_str());
+        f.worker.set(worker.unwrap_or_default(), window, cx);
         self.note = None;
         self.replies_error = None;
     }
@@ -1057,7 +1063,8 @@ impl BotsView {
                     && self.hiring.is_none()
                     && !showing_group;
                 let id = bot.id.clone();
-                let line = row_line(bot, status, last.as_ref().map(|l| l.1.as_str()), cx);
+                let said = ws.muse_trouble(bot).or(last.as_ref().map(|l| l.1.as_str()));
+                let line = row_line(bot, status, said, cx);
                 let row = v_flex()
                     .id(SharedString::from(format!("bot-row-{}", bot.id)))
                     .test_support()
@@ -2505,6 +2512,10 @@ impl BotsView {
             let replies = self.replies_section(bot, cx);
             body.extend(replies);
         }
+        if bot.platform == Platform::Muse {
+            let control = self.muse_control_section(bot, cx);
+            body.extend(control);
+        }
         // Controls.
         if trek {
             let access = self.access_section(bot, cx);
@@ -3782,7 +3793,7 @@ fn row_line(bot: &Bot, status: Status, last: Option<&str>, cx: &App) -> AnyEleme
                 .unwrap_or_else(|| "Scheduled".into()),
             theme.muted_foreground,
         ),
-        _ if bot.platform == Platform::Muse => {
+        _ if bot.platform == Platform::Muse && said.is_empty() => {
             ("Meta's assistant".to_string(), theme.muted_foreground)
         }
         _ if said.is_empty() => ("Nothing yet".to_string(), theme.muted_foreground),
@@ -3795,6 +3806,8 @@ fn row_line(bot: &Bot, status: Status, last: Option<&str>, cx: &App) -> AnyEleme
         .child(words)
         .into_any_element()
 }
+
+pub(crate) use muse_settings::from_muse;
 
 /// A bot's picture at `size`, for elsewhere in Trek (a bot's tabs in the Browser).
 pub(crate) fn bot_avatar(bot: &Bot, size: f32) -> AnyElement {

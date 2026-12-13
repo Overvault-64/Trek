@@ -93,6 +93,8 @@ pub struct BotsState {
     transcripts: std::cell::RefCell<HashMap<String, (i64, Arc<Vec<Item>>)>>,
     /// Chat apps as a way in to a Trek bot (`super::bot_gateway`).
     pub gateway: super::bot_gateway::GatewayState,
+    /// Muse using Trek (`super::muse_control`).
+    pub muse: super::muse_control::MuseState,
     /// Bots whose credential wasn't in the keychain when they were read (or given since): they
     /// need it again before Trek can reach them.
     pub missing_keys: HashSet<String>,
@@ -159,6 +161,7 @@ impl Workspace {
             // Bots made before access was their own get the safe set, and are told what changed.
             self.bots_move_to_own_access();
             self.bot_profiles_go(cx);
+            self.muse_begin(cx);
         }
         self.bots_ensure_ticker(cx);
     }
@@ -689,6 +692,7 @@ impl Workspace {
         let browses = self
             .bot(id)
             .is_some_and(|b| matches!(b.platform, Platform::Trek | Platform::Muse));
+        self.muse_forget(id, cx);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.

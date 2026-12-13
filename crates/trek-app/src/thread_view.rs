@@ -2416,11 +2416,24 @@ impl ThreadView {
                     ..
                 },
             ) => {
+                // Muse's message is only its words, said to be Muse's: nothing in it is read as
+                // what the composer adds to the user's.
+                let muse = trek_core::bots::muse_control::said_by_muse(&full);
+                let own = muse.is_none();
                 // A message sent with consultants shows as written, with who it consults under it.
-                let (said, consult) = orch::split_consult(&full);
-                let (said, restated) = trek_core::restate::split_restate(said);
+                let (said, consult) = match &muse {
+                    Some(said) => (said.as_str(), None),
+                    None => orch::split_consult(&full),
+                };
+                let (said, restated) = match own {
+                    true => trek_core::restate::split_restate(said),
+                    false => (said, false),
+                };
                 // What the editor's AI side bar added to it (its context chips, Ask mode) stays off.
-                let said = crate::ide::ai::context::split(said).said;
+                let said = match own {
+                    true => crate::ide::ai::context::split(said).said,
+                    false => said,
+                };
                 let consulting = consult.map(|c| {
                     let ws = at.workspace.read(cx);
                     let name = |k: &orch::Consultant| {
@@ -2472,9 +2485,13 @@ impl ThreadView {
                 // Videos attached to it (`@path`) play under it. Files sent with it (mentioned
                 // after its words, as the composer sends them) are chips under it rather than
                 // paths in it: the bubble has the words.
-                let videos = trek_core::media::mentioned_videos(said, at.cwd.as_deref());
-                let (words, sent_files) =
-                    trek_core::media::split_attached(said, std::path::Path::exists);
+                let (videos, (words, sent_files)) = match own {
+                    true => (
+                        trek_core::media::mentioned_videos(said, at.cwd.as_deref()),
+                        trek_core::media::split_attached(said, std::path::Path::exists),
+                    ),
+                    false => (vec![], (said, vec![])),
+                };
                 let sent_files: Vec<std::path::PathBuf> = sent_files
                     .into_iter()
                     .filter(|f| !videos.contains(f))
@@ -2494,11 +2511,10 @@ impl ThreadView {
                 let user_mark = look.user_mark.clone();
                 // A study session's first message shows what the learner asked for and what came
                 // with it, not the instructions Trek wrote the tutor.
-                let intro = trek_core::study::intro(said);
+                let intro = own.then(|| trek_core::study::intro(said)).flatten();
                 // What a question card sent reads as the card's answer, typeset (its options
                 // carry the tutor's maths).
-                let card_sent = intro
-                    .is_none()
+                let card_sent = (own && intro.is_none())
                     .then(|| trek_core::study::submission(&words))
                     .flatten();
                 let long = intro.is_none()
@@ -2523,7 +2539,7 @@ impl ThreadView {
                         thread.clone(),
                         scope.clone(),
                         item.clone(),
-                        full.clone(),
+                        muse.clone().unwrap_or_else(|| full.clone()),
                     );
                     let images: Vec<std::path::PathBuf> =
                         images.iter().map(std::path::PathBuf::from).collect();
@@ -2622,7 +2638,7 @@ impl ThreadView {
                             .id(("user-msg", ix))
                             // A screen reader reads each message as a group named for who sent it.
                             .role(Role::Group)
-                            .aria_label("You")
+                            .aria_label(if own { "You" } else { "Muse" })
                             .test_support()
                             .w_full()
                             .group("user-msg")
@@ -2635,6 +2651,9 @@ impl ThreadView {
                             })
                             .pt_4()
                             .gap(px(4.))
+                            .when(!own, |el| {
+                                el.child(crate::bots::from_muse(at.workspace.read(cx), ix, cx))
+                            })
                             .when(!images.is_empty(), |el| {
                                 // A click previews them here, from that one.
                                 let all: Vec<std::path::PathBuf> =
@@ -4941,12 +4960,8 @@ impl ThreadView {
             let ws_handle = self.workspace.clone();
             // What the user's rules have to do with this card, and the one it could add.
             let cwd = thread.cwd.clone();
-            let rules_now = &ws.settings.permissions.rules;
-            let asked_by = p.call.as_ref().and_then(|call| {
-                let verdict = trek_core::permission_rules::decide(rules_now, call, cwd.as_deref())?;
-                (verdict.action == trek_core::permission_rules::RuleAction::Ask)
-                    .then(|| rules_now[verdict.rule].shown())
-            });
+            // (A bot's own rules and what Trek asks about on every call count too.)
+            let asked_by = ws.rule_asking(&id, &p.request_id);
             let draft = p
                 .call
                 .as_ref()
@@ -4982,6 +4997,11 @@ impl ThreadView {
                 .flatten();
             let (ws_grant, id_grant, rid_grant) =
                 (ws_handle.clone(), id.clone(), p.request_id.clone());
+            let heading = crate::workspace::permission_requests::card_heading(
+                &agent,
+                &p.request_id,
+                &trek_core::approval_text::shown(&p.title),
+            );
             let respond = move |decision: Decision| {
                 let ws = ws_handle.clone();
                 let id = id.clone();
@@ -5018,10 +5038,7 @@ impl ThreadView {
                                             .small()
                                             .text_color(ink),
                                     )
-                                    .child(div().font_semibold().child(format!(
-                                        "{agent} wants to: {}",
-                                        trek_core::approval_text::shown(&p.title)
-                                    )))
+                                    .child(div().font_semibold().child(heading))
                                     .when(waiting > 1, |el| {
                                         el.child(
                                             div()

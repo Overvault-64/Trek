@@ -279,6 +279,8 @@ enum View {
         images: Vec<PathBuf>,
         at: Option<i64>,
         aside: bool,
+        /// Muse wrote it, through Trek.
+        muse: bool,
         open: bool,
     },
     Wake {
@@ -580,6 +582,19 @@ impl AiTranscript {
                         else {
                             return View::Notice(String::new());
                         };
+                        if let Some(said) = trek_core::bots::muse_control::said_by_muse(text) {
+                            return View::User {
+                                key,
+                                text: said,
+                                context: vec![],
+                                ask: false,
+                                images: vec![],
+                                at: *at,
+                                aside: *aside,
+                                muse: true,
+                                open: open(*ix),
+                            };
+                        }
                         let (said, _) = orch::split_consult(text);
                         let (said, _) = trek_core::restate::split_restate(said);
                         let sent = context::split(said);
@@ -591,6 +606,7 @@ impl AiTranscript {
                             images: images.iter().map(PathBuf::from).collect(),
                             at: *at,
                             aside: *aside,
+                            muse: false,
                             open: open(*ix),
                         }
                     }
@@ -1786,6 +1802,7 @@ impl Render for AiTranscript {
                     images,
                     at,
                     aside,
+                    muse,
                     open,
                 } => {
                     let long = text.lines().count() > 8 || text.len() > 600;
@@ -1820,10 +1837,14 @@ impl Render for AiTranscript {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .bg(if aside { muted.opacity(0.18) } else { accent.opacity(0.18) })
-                                        .child(Icon::new(crate::assets::Lucide::User).size(px(11.)).text_color(if aside { muted } else { accent })),
+                                        .bg(if aside || muse { muted.opacity(0.18) } else { accent.opacity(0.18) })
+                                        .child(Icon::new(if muse { crate::assets::Lucide::Bot } else { crate::assets::Lucide::User }).size(px(11.)).text_color(if aside || muse { muted } else { accent })),
                                 )
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(if aside { "You (aside)" } else { "You" }))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(match (muse, aside) {
+                                    (true, _) => "Muse",
+                                    (_, true) => "You (aside)",
+                                    _ => "You",
+                                }))
                                 .children(at.map(|at| div().text_size(px(text::META)).text_color(muted.opacity(0.7)).child(crate::time::clock(at)))),
                         )
                         // Cut by height, as the thread view cuts a long message (a line clamp left the
@@ -2383,9 +2404,14 @@ impl AiTranscript {
             .into_iter()
             .map(|v| match v {
                 View::User {
-                    text, context, ask, ..
+                    text,
+                    context,
+                    ask,
+                    muse,
+                    ..
                 } => format!(
-                    "user: {text}{}{}",
+                    "{}: {text}{}{}",
+                    if muse { "muse" } else { "user" },
                     if ask { " [ask]" } else { "" },
                     if context.is_empty() {
                         String::new()

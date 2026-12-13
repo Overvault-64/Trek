@@ -55,6 +55,10 @@ pub(super) const BOT_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-"
 /// never from a chat app's buttons (docs/bot-staff-plan.md, decision D4).
 pub(super) const BOT_SEND_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-send-";
 
+/// What Muse asks to have done in Trek (`super::muse_control`): as a bot's sending, with words
+/// of its own on the card.
+pub(super) const MUSE_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-send-muse-";
+
 /// Whether approval `request_id` may be answered only on the Mac or the phone.
 pub(crate) fn mac_and_phone_only(request_id: &str) -> bool {
     request_id.starts_with(BOT_SEND_PREFIX)
@@ -192,6 +196,20 @@ impl Workspace {
         detail: String,
         cx: &mut Context<Self>,
     ) -> (String, async_channel::Receiver<Decision>) {
+        self.browser_ask_card(prefix, thread, title, detail, false, cx)
+    }
+
+    /// `browser_ask_as`, for a card that may be up with no turn under it (`after_turn`): one
+    /// that ends leaves it.
+    pub(super) fn browser_ask_card(
+        &mut self,
+        prefix: &str,
+        thread: &str,
+        title: String,
+        detail: String,
+        after_turn: bool,
+        cx: &mut Context<Self>,
+    ) -> (String, async_channel::Receiver<Decision>) {
         static N: AtomicU64 = AtomicU64::new(0);
         let id = format!("{prefix}{}", N.fetch_add(1, Ordering::Relaxed) + 1);
         let (tx, rx) = async_channel::bounded(1);
@@ -206,7 +224,7 @@ impl Workspace {
             title,
             detail,
             prompt: None,
-            after_turn: false,
+            after_turn,
             call: None,
         });
         live.revision += 1;

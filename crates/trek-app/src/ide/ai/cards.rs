@@ -72,7 +72,7 @@ pub fn approval(
         .child(heading(
             Icon::new(crate::assets::Lucide::ShieldCheck),
             ember,
-            format!("{agent} wants to: {title}"),
+            crate::workspace::permission_requests::card_heading(agent, request_id, title),
         ))
         .when(!detail.is_empty(), |el| {
             el.child(

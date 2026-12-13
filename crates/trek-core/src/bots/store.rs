@@ -55,6 +55,9 @@ pub struct Bot {
     /// Runs sent with the current reply route. IDs only; no topic or token is persisted here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_events: Vec<String>,
+    /// Muse: what it may do in Trek (`super::muse_control`). Its keys are in the keychain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<super::muse_control::Control>,
 }
 
 /// A bot's picture.
@@ -101,6 +104,7 @@ impl Bot {
             link: None,
             replies: None,
             reply_events: vec![],
+            control: None,
         }
     }
 

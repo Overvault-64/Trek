@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Muse using Trek, the whole way (docs/muse.md): Trek's Worker in `wrangler dev` on this computer,
+isolated Trek connected to it, and an MCP client in Muse's place. Nothing is deployed, and nothing
+goes to muse.ai. Run from the checkout after `trek-dev start`, with wrangler where `npx` finds it:
+
+    python3 crates/trek-app/src/panels/browser/fixtures/muse_control.py [--shots <folder>]
+
+Ends "Muse using Trek: all N checks passed." or what failed (exit 1).
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
+sys.argv = sys.argv[:1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from muse_check import SITE, check, control, count, dev, results, serve, wait_for  # noqa: E402
+
+PORT = 47641
+WORKER = f"http://127.0.0.1:{PORT}"
+WORK = tempfile.mkdtemp(prefix="trek-muse-control-")
+PROMPT = "mock:say Looked at the login test.\n\nThen fix it & keep <b>the rest</b> as it is."
+
+
+def post(body, key, headers=()):
+    """One POST to /mcp: its status and its JSON."""
+    request = urllib.request.Request(f"{WORKER}/mcp", json.dumps(body).encode(), method="POST")
+    request.add_header("Content-Type", "application/json")
+    request.add_header("Accept", "application/json, text/event-stream")
+    request.add_header("MCP-Protocol-Version", "2025-11-25")
+    if key:
+        request.add_header("Authorization", f"Bearer {key}")
+    for k, v in headers:
+        request.add_header(k, v)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as r:
+            text = r.read()
+            return r.status, json.loads(text) if text else None
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def call(tool, args=None, key=None):
+    """A tool's answer: (its text, read as JSON where it is, and whether it's an error)."""
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args or {}}}
+    status, r = post(body, key or KEY[0])
+    if status != 200:
+        return status, True
+    text = r["result"]["content"][0]["text"]
+    try:
+        return json.loads(text), r["result"]["isError"]
+    except ValueError:
+        return text, r["result"]["isError"]
+
+
+class Later(threading.Thread):
+    """A call that waits for the person."""
+
+    def __init__(self, *args):
+        super().__init__(daemon=True)
+        self.args, self.said = args, None
+        self.start()
+
+    def run(self):
+        self.said = call(*self.args)
+
+    def answer(self):
+        self.join(60)
+        return self.said
+
+
+def shot(name):
+    if SHOTS:
+        time.sleep(1)
+        dev("screenshot", name, "--real", "--output", os.path.join(SHOTS, f"{name}.png"))
+
+
+def narrow(name):
+    """A shot of the same in the narrowest window, and back."""
+    control("resize", "720", "900")
+    shot(name)
+    control("resize", "1280", "900")
+
+
+def quiet():
+    """Wait for the toast over the composer to go."""
+    if SHOTS:
+        time.sleep(8)
+
+
+def locked(data):
+    """Trek opened again with its keys saved by another build, as after an update."""
+    with open(os.path.join(data, "bots", "bots.json"), encoding="utf-8") as f:
+        bot = next(b["id"] for b in json.load(f)["bots"] if b.get("control"))
+    os.environ["TREK_TEST_LOCKED_KEYS"] = f"bot-muse:{bot}"
+    dev("start", "--no-build")
+    control("resize", "1280", "900")
+    settings()
+    check("its keys locked: it asks to read them", wait_for(lambda: count("muse-unlock", "1"), 10))
+    shot("13-locked")
+    dev("stop")
+
+
+def new_key():
+    path = os.path.join(WORK, "key")
+    control("bots", "muse-key", path)
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def settings():
+    """Muse's settings, on screen."""
+    dev("open", "bots")
+    control("bots", "muse", SITE + "/")
+    if not count("bot-settings", "1"):
+        control("click", "bot-settings-open")
+
+
+def press(element):
+    control("reveal-in", "bot-settings", element)
+    control("click", element)
+
+
+def wrangler(folder):
+    env = dict(os.environ, WRANGLER_SEND_METRICS="false", CI="1")
+    log = open(os.path.join(WORK, "wrangler.log"), "w", encoding="utf-8")
+    return subprocess.Popen(
+        ["npx", "--no-install", "wrangler", "dev", "--config", os.path.join(folder, "wrangler.jsonc"),
+         "--ip", "127.0.0.1", "--port", str(PORT), "--persist-to", os.path.join(WORK, "state")],
+        cwd=WORK, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+    )
+
+
+def up():
+    try:
+        return post({}, None)[0] == 401
+    except OSError:
+        return False
+
+
+KEY = [None]
+
+
+def main():
+    status = json.loads(dev("status"))
+    pid, data = status["pid"], status["data_dir"]
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+    pages = serve()
+    project = os.path.join(WORK, "acorn")
+    os.makedirs(project)
+    subprocess.run(["git", "init", "-q", project], check=True)
+    dev("project", project)
+    control("resize", "1280", "900")
+    settings()
+    check("it's off at first", count("muse-on", "1") and count("muse-state", "0"))
+    press("muse-on")
+    check("no address: it says what one looks like", count("muse-error", "1"))
+    shot("01-set-up")
+    press("muse-worker")
+    control("type", WORKER)
+    press("muse-on")
+    check("turned on, it says it can't reach the Worker", count("muse-state", "1"))
+    shot("02-cant-reach")
+
+    folder = os.path.join(data, "bots", "muse-worker")
+    worker = wrangler(folder)
+    try:
+        check("the folder Trek wrote runs in wrangler", wait_for(up, 60))
+        KEY[0] = new_key()
+        with open(os.path.join(folder, "wrangler.jsonc"), encoding="utf-8") as f:
+            check("with no key in it", KEY[0] not in f.read())
+        check("Trek connects by itself", wait_for(lambda: call("list_projects")[1] is False, 90))
+        settings()
+        shot("03-connected")
+        run(pid, pages, data)
+    finally:
+        os.killpg(worker.pid, signal.SIGTERM)
+        worker.wait(20)
+    with open(os.path.join(WORK, "wrangler.log"), encoding="utf-8") as f:
+        log = f.read()
+    check("the Worker logged no key and no words", KEY[0] not in log and "login test" not in log)
+
+
+def run(pid, pages, data):
+    # As an MCP client says hello.
+    hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
+    status, r = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello}, KEY[0])
+    check("initialize", status == 200 and r["result"]["serverInfo"]["name"] == "trek", r)
+    status, _ = post({"jsonrpc": "2.0", "method": "notifications/initialized"}, KEY[0])
+    check("initialized", status == 202, status)
+    _, r = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, KEY[0])
+    tools = [t["name"] for t in r["result"]["tools"]]
+    check("seven tools", len(tools) == 7, tools)
+    for name, key in (("no key", None), ("another key", "0" * 64), ("not a key", "x")):
+        check(f"{name}: refused", post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, key)[0] == 401)
+    origin = post({"jsonrpc": "2.0", "id": 1, "method": "ping"}, KEY[0], [("Origin", "https://evil.example")])
+    check("from another site's page: refused", origin[0] == 403, origin)
+
+    press("muse-test")
+    time.sleep(2)
+    shot("04-tested")
+
+    check("no project to begin with", call("list_projects")[0]["projects"] == [])
+    press("muse-project#0")
+    said = wait_for(lambda: call("list_projects")[0]["projects"], 5)
+    check("the one switched on is there", said and len(said) == 1, said)
+    project = said[0]["id"]
+    start = {"project_id": project, "prompt": PROMPT, "request_id": "check-request-1"}
+    said, error = call("start_thread", start)
+    check("read only: it can't start", error and "read only" in said, said)
+    control("click", "muse-mode-pick#1")
+    control("reveal-in", "bot-settings", "muse-project#0")
+    shot("05-may-start")
+
+    # A start, asked about in Trek and allowed.
+    first = Later("start_thread", start)
+    check("a start shows in Trek", wait_for(lambda: call("needs_you")[0]["threads"], 10))
+    waiting = call("needs_you")[0]["threads"][0]
+    again = Later("start_thread", start)
+    dev("open", "thread:" + waiting["id"])
+    check("on its card", count("allow", "1"))
+    check("which is never allowed for the session", count("allow-session", "0"))
+    quiet()
+    shot("06-start-card")
+    control("click", "allow")
+    said = [first.answer(), again.answer()]
+    check("allowed, both calls hear it's done", all(not e and s["status"] == "done" for s, e in said), said)
+    check("and it's one thread", said[0][0]["thread_id"] == said[1][0]["thread_id"], said)
+    thread = said[0][0]["thread_id"]
+    read = wait_for(lambda: (lambda t: t if t["state"] == "finished" else None)(call("read_thread", {"thread_id": thread})[0]), 30)
+    check("its answer comes back", read and "Looked at the login test" in (read["answer"] or ""), read)
+    check("its words are marked as Muse's", count("from-muse*", "1"))
+    quiet()
+    shot("07-from-muse")
+
+    # A message, every time; a no.
+    message = {"thread_id": thread, "message": "mock:say And the signup test?", "request_id": "check-request-2"}
+    sent = Later("send_message", message)
+    check("a message is asked about", wait_for(lambda: count("allow", "1"), 10))
+    quiet()
+    shot("08-message-card")
+    control("click", "deny")
+    said = sent.answer()
+    check("a no is told", said[1] and "said no" in said[0], said)
+
+    # A card nobody answers: the call says it waits, and the next gets the result.
+    message["request_id"] = "check-request-3"
+    said, error = call("send_message", message)
+    check("unanswered, it says it's waiting", not error and said["status"] == "waiting_for_user", said)
+    control("click", "allow")
+    said = wait_for(lambda: (lambda r: r if r[0]["status"] == "done" else None)(call("send_message", message)), 10)
+    check("and done when asked again", said, said)
+    time.sleep(1.5)
+    shot("09-thread")
+
+    # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
+    threads = len(call("list_threads")[0]["threads"])
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        said, error = call("start_thread", dict(start, request_id="check-request-4"))
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    check("asleep: it says nothing was done", error and "Nothing was done" in said, said)
+    time.sleep(3)
+    check("and nothing was", wait_for(lambda: len(call("list_threads")[0]["threads"]) == threads, 40))
+
+    settings()
+    old = KEY[0]
+    press("muse-replace")
+    KEY[0] = new_key()
+    check("replaced, the old key is refused", KEY[0] != old and wait_for(lambda: call("list_projects", key=old)[0] == 401, 20))
+    check("and the new one works", wait_for(lambda: call("list_projects")[1] is False, 20))
+    control("reveal-in", "bot-settings", "muse-state")
+    shot("10-settings")
+    narrow("14-settings-narrow")
+    control("theme", "paper")
+    shot("11-settings-light")
+    control("theme", "night")
+    control("reveal-in", "bot-settings", "bot-activity")
+    shot("12-activity")
+
+    press("muse-off")
+    check("turned off, its key is refused", wait_for(lambda: call("list_projects")[0] == 401, 20))
+    check("and the steps are back", count("muse-on", "1"))
+    press("muse-on")
+    check("on again, it works as before", wait_for(lambda: call("list_projects")[1] is False, 30))
+    pages.stop()
+    dev("stop")
+    said = wait_for(lambda: (lambda r: r if "isn't connected" in str(r[0]) else None)(call("list_projects")), 20)
+    check("with Trek closed, Muse is told", said and "closed" in said[0], said)
+    locked(data)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+    failed = [r for r in results if not r[1]]
+    if failed:
+        print(f"Muse using Trek: {len(failed)} of {len(results)} checks failed.")
+        sys.exit(1)
+    print(f"Muse using Trek: all {len(results)} checks passed.")

@@ -29,6 +29,8 @@ pub mod manus;
 pub mod mausbot;
 pub mod memory;
 pub mod muse;
+pub mod muse_control;
+pub mod muse_link;
 pub mod partner;
 pub mod profiles;
 pub mod reply;

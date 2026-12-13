@@ -159,7 +159,7 @@ pub fn mention_of(path: &str) -> String {
 
 /// The `@` words of a message: what follows the `@` up to whitespace, or up to the closing
 /// quote after `@"`.
-fn mention_words(text: &str) -> Vec<&str> {
+pub(crate) fn mention_words(text: &str) -> Vec<&str> {
     let mut out = vec![];
     let mut at = 0;
     while let Some(i) = text[at..].find('@') {

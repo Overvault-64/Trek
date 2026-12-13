@@ -1,0 +1,147 @@
+# Muse and Trek
+
+[Muse](https://muse.ai) is Meta's AI agent. Trek's Bots section has two parts for it:
+
+- **Muse in Bots**: muse.ai itself, in the bot's page, signed in to by the person in a browser
+  profile of its own. Trek shows the page and does nothing in it. It's described in
+  `.agents/skills/verify-trek/references/features/bots.md`, "Muse".
+- **Muse using Trek**: a custom connector the person adds to their Muse, so it can say what their
+  agents are doing and, where they let it, start work. This page is about that.
+
+Code: `crates/trek-core/src/bots/muse_worker/` (the Worker), `muse_link.rs` (Trek's line to it),
+`muse_control.rs` (keys, permission, how a call is read), `crates/trek-app/src/workspace/muse_control.rs`
+(answering calls), `crates/trek-app/src/bots/muse_settings.rs` (its settings).
+
+## The way through
+
+```
+Muse (Meta's cloud) ──HTTPS, Muse's key──▶ the person's Worker ◀──WebSocket, Trek's key── Trek
+                        POST /mcp                                      GET /trek
+```
+
+Muse runs in Meta's cloud, so it can only call a public HTTPS address. Trek runs no server and
+nothing listens on the person's computer, so they meet at a small Cloudflare Worker in the
+person's own account, as a bot's replies do ([bot-replies.md](bot-replies.md)). Trek connects out
+to it and holds the line open. Trek deploys nothing by itself.
+
+## Setting it up
+
+In Bots, open Muse's settings, **Let Muse use Trek**:
+
+1. **Copy command**, and run it in a terminal. It deploys the folder Trek wrote
+   (`bots/muse-worker` in Trek's data folder) with `npx wrangler deploy`, which signs in to
+   Cloudflare the first time and prints the Worker's address.
+2. Paste the address and press **Turn on**. It says Connected.
+3. Under **Muse may**, keep **Read only** or pick **Read and start work**, and switch on the
+   projects it may see.
+4. **Copy** the message for Muse and send it in Muse's chat. Muse asks for the key in its secure
+   credentials prompt: **Copy** the key and paste it there, never in the chat.
+5. **Test** calls Trek as Muse would, with Muse's key, through the Worker and back.
+
+**Replace** makes both keys new: Muse's old one stops at once, and the new one goes in Muse's
+secure prompt again. **Turn off** stops every call at once. Removing Muse from Bots does that and
+deletes the keys and the folder. Trek doesn't delete the Worker: `npx wrangler delete --name
+trek-muse` does.
+
+## What Muse can do
+
+Meta's connector guidelines ([platform.muse.ai/docs](https://platform.muse.ai/docs)) class each
+tool as a read, a write or a sensitive write. The descriptions start with the class and state what
+the tool does; none tells Muse when to use it. The MCP annotations say the same.
+
+| Tool | Class | Gives or does |
+|---|---|---|
+| `list_projects` | Read | The shared projects: an id and a name |
+| `list_threads` | Read | Their most recent 40 threads: id, title, project, state, when last active |
+| `read_thread` | Read | One thread's state and its agent's latest answer, up to 8,000 characters |
+| `needs_you` | Read | The threads waiting for the person, and for what kind of answer |
+| `start_thread` | Sensitive write | A new thread in a shared project, after the person's yes |
+| `send_message` | Sensitive write | A message to a thread, after the person's yes, every time |
+| `stop_thread` | Write | Stops a thread's turn: one Muse started at once, any other after the person's yes |
+
+No tool gives a file, a path, a setting, an account, a secret, what an approval asks for, or how
+much access a thread has. None answers an approval, a question or a plan, and a message to a thread
+that's waiting for one is refused, since it could be taken for the answer. Threads of bots,
+sub-agents, side chats, other computers, other apps and no project aren't there for Muse.
+
+## Threat model
+
+Muse reads the person's email, web pages and whatever else is connected to it. **Any call may be
+the result of a prompt injection**, made with the right key and in perfect form. Starting a thread
+runs code on the person's computer. So the key says only where a call came from, not that the
+person wants it.
+
+| What could go wrong | What holds |
+|---|---|
+| Muse is talked into running something here | Off until turned on, and then read only with no project. Starting is another switch. Each start shows the whole prompt and the project on a card in Trek, or on the phone, and does nothing without a yes. |
+| The person allows starts in a project ahead of time, and an injected one comes | **Start threads without asking me** is per project, off by default, and only for starts. The thread asks before edits and commands, has none of the person's connections, Trek tools or sub-agents, and is asked even about commands the person's own rules allow. At most 3 of them work at once and 6 start in an hour. |
+| A thread of Muse's is given more access | It stays at asking first, however the level is picked (the composer, the palette, a shortcut, the phone), and so does a fork of it. |
+| A message steers a thread that has Full access | A message is asked about every time, with no "always" and no "for the session", and the card says what access the thread has. |
+| The agent takes Muse's words for the person's | The message says it's from Muse and is outside text, between random marks made for it, and the thread shows it under **From Muse**. An `@file` in it attaches nothing. |
+| The card hides what it's asking | The text is shown whole. Over 6,000 characters or with control characters in it, a call is refused; characters that draw nothing or turn text around are taken out, so what's shown is what's sent. |
+| Muse is used to read what's here | Only shared projects. An answer has Trek's known secrets, anything shaped like a secret, and the home folder's path cut out. But an agent's answer can quote the project: **sharing a project means Muse, and so Meta, may be told what its agents say about it.** |
+| A retry starts a second thread | Each action has a `request_id`, kept a week as a hash. The same one gets the first call's result; the same one with other arguments is refused. |
+| A call arrives while the computer sleeps, and is acted on hours later | Trek takes a call and begins only when the Worker still wants it. One given up on is dropped, and Muse was told that nothing was done. |
+| A flood of calls | 60 a minute at the Worker and again in Trek, 64 KB each, 8 at once, 3 cards waiting at most, 20 messages an hour. |
+| Muse's key leaks | It reads what the person shared, and its actions still wait for their yes. **Replace** ends it at once. |
+| Trek's key leaks | Whoever has it could stand in for Trek, and answer Muse's calls with anything. It never leaves the keychain but for the Worker; Trek says "Another Trek is connected" and **Replace** ends it. |
+| The Worker, or the Cloudflare account, is taken over | It can read the calls and answers passing through, and make calls up. Trek checks everything itself, so it gains what Muse's key gives and no more. |
+| A web page calls the Worker | It has no key, and gets no CORS header. A browser's request is refused unless it's from Meta's own sites. |
+
+Not covered: the person saying yes to something harmful they read on the card; an agent's own
+settings in the project that let it act unasked (a project's `.claude/settings.json`, say), as for
+every thread in Trek; and someone who can already run programs as the person on this computer.
+Anyone can send the Worker requests without a key: they're refused before anything is woken, but
+count against the account's daily limit.
+
+## Keys
+
+Two, each 64 random hex, made when the Worker's folder is. They're in the keychain under
+`bot-muse:<bot id>`, never in `bots.json`, and registered with the session scrubber.
+
+- **Muse's key** opens `POST /mcp`. It goes from Trek to Muse's secure prompt by the clipboard (on
+  a Mac marked concealed, kept off other devices and cleared after a minute).
+- **Trek's key** opens `GET /trek`. Only its SHA-256 is in the folder that's deployed (`OWNER`).
+
+The Worker keeps the two hashes and nothing else. Keys are compared by hash in constant time. Trek
+checks Muse's again itself. On **Replace**, the next hello carries both new hashes, and the Worker
+drops the old ones in the same write.
+
+## The Worker's protocol
+
+`POST /mcp` is MCP over Streamable HTTP without sessions: one JSON-RPC message in, one JSON answer
+out (`initialize`, `ping`, `tools/list`, `tools/call`; notifications get 202, `GET` gets 405). It
+speaks 2025-11-25, 2025-06-18 and 2025-03-26; a newer `MCP-Protocol-Version` gets a plain 400, the
+sign for such a client to fall back. A wrong key gets 401.
+
+`GET /trek` is a WebSocket of JSON frames (`v` 1), with `ping` and `pong` as text:
+
+| From | Frame | |
+|---|---|---|
+| Trek | `hello {v, trek, muse}` | The hashes of the keys to take from now on |
+| Worker | `ready {v}` | They're taken, and this line is the one |
+| Worker | `call {id, key, tool, args}` | Muse's call, with the hash of the key it came with |
+| Trek | `take {id}` | Trek is awake and has it |
+| Worker | `go {id}` or `gone {id}` | Begin, or it was given up on |
+| Trek | `answer {id, text, error}` | |
+
+Trek has 5 seconds to take a call and 28 to answer. A start, message or stop waits 20 seconds for
+the person, then answers `waiting_for_user`; the same `request_id` later gets the result. The card
+stays up an hour. With no line open, Muse hears that Trek is closed, asleep or offline and that
+nothing was done. The line closes with 4000 when another Trek takes over, 4001 when turned off.
+
+`DELETE /trek` forgets Muse's key and closes the line.
+
+The Worker logs nothing and stores no call, answer or text (observability is off, and nothing in
+it writes a log). Cloudflare itself sees what passes, as it ends the TLS.
+
+## Testing
+
+- `node --test crates/trek-core/src/bots/muse_worker/worker.test.mjs`: the Worker.
+- `cargo test -p trek-core --lib bots::muse`: keys, calls, marks, the line.
+- `cargo test -p trek-app --test muse_control`: every call, against what it did here.
+- `crates/trek-app/src/panels/browser/fixtures/muse_control.py`: the whole way, with the Worker in
+  `wrangler dev` on this computer, isolated Trek, and an MCP client in Muse's place.
+
+Nothing is tested on muse.ai: Meta has no way to message Muse but by hand, and its terms rule out
+automating it.

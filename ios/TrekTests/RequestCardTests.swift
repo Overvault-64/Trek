@@ -57,6 +57,20 @@ struct SessionApprovalTests {
     }
 }
 
+struct ApprovalHeadingTests {
+    @Test func anAgentsRequestNamesTheAgent() throws {
+        #expect(ApprovalCard.heading("Codex", try approval()) == "Codex wants to run a command")
+    }
+
+    @Test func aBotsOwnSaysWhoseItIs() throws {
+        let muse = try approval([
+            "request_id": "trek-browser-ask-each-time-no-session-bot-send-muse-1",
+            "title": "Muse wants to start this thread",
+        ])
+        #expect(ApprovalCard.heading("Codex", muse) == "Muse wants to start this thread")
+    }
+}
+
 struct DiffCommentsHeldBackTests {
     @Test func aQuestionOrASecretKeepsTheCommentsBack() throws {
         let asking = try row(["needs": ["kind": "question", "text": "Which database?"]])

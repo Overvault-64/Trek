@@ -25,6 +25,15 @@ const ASK_PREFIX: &str = "trek-secret-ask-";
 /// The most of an agent's reason a card shows.
 const MAX_WHY: usize = 400;
 
+/// An approval card's heading: who wants to do what. A bot's card, and Muse's, already says whose
+/// it is (`title`): the agent in the thread isn't the one asking.
+pub fn card_heading(agent: &str, request_id: &str, title: &str) -> String {
+    match super::browser_use::is_bot_ask(request_id) {
+        true => title.to_string(),
+        false => format!("{agent} wants to: {title}"),
+    }
+}
+
 /// What the composer says when it keeps a message back from a secret's card.
 pub const SECRET_IN_CARD: &str =
     "The secret goes in the card, not the chat. Decline the card to say something else.";
@@ -76,12 +85,11 @@ pub(super) fn a_rule_asks(ws: &Workspace, thread: &str, request: &PendingPermiss
 
 /// The rules for thread `thread`: a bot's own first (`super::bot_access`), then the user's.
 fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::PermissionRule> {
-    ws.thread_bot(thread)
-        .map(|b| b.access.rules)
-        .unwrap_or_default()
-        .into_iter()
-        .chain(ws.settings.permissions.rules.iter().cloned())
-        .collect()
+    trek_agents::BotSession {
+        rules: (ws.thread_bot(thread).map(|b| b.access.rules)).unwrap_or_default(),
+        outside: ws.is_muse_thread(thread),
+    }
+    .rules_before(&ws.settings.permissions.rules)
 }
 
 /// What Trek asks about on every call, as the card's "asks about this every time" line names it.
@@ -229,6 +237,9 @@ impl Workspace {
             .permissions
             .iter()
             .find(|p| p.request_id == request_id)?;
+        if request_id.starts_with(super::browser_use::MUSE_PREFIX) {
+            return Some(super::muse_control::EVERY_TIME_REASON.to_string());
+        }
         if super::browser_use::is_bot_ask(request_id) {
             return Some(super::bot_access::EVERY_CALL_REASON.to_string());
         }
@@ -499,6 +510,17 @@ mod tests {
             after_turn,
             call: None,
         }
+    }
+
+    #[test]
+    fn a_card_says_who_asks() {
+        let muse = format!("{}1", crate::workspace::browser_use::MUSE_PREFIX);
+        let title = "Muse wants to start this thread";
+        assert_eq!(card_heading("Codex", &muse, title), title);
+        assert_eq!(
+            card_heading("Codex", "toolu_1", "Run command"),
+            "Codex wants to: Run command"
+        );
     }
 
     #[test]
