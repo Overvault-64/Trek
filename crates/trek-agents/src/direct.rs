@@ -1093,8 +1093,7 @@ async fn session(
                     let mut empty_nudge: Option<usize> = None;
                     let mut cut_offs = 0u32;
                     let mut nudged = false;
-                    // The files named were looked for (once per answer), or aren't to be: the
-                    // user or a rule refused a call.
+                    // The files named were looked for, once per answer.
                     let mut checked = config.read_only;
                     let mut overflowed = false;
                     let mut force_fresh = compacting;
@@ -1765,10 +1764,13 @@ async fn session(
                                     let declined = output.starts_with("Permission denied by user");
                                     // Taken whatever the rest says: it's about this call only.
                                     let script_declined = std::mem::take(&mut background.declined);
-                                    checked |= declined
-                                        || script_declined
-                                        || !ok && output.starts_with("Refused by ");
+                                    let refused = !ok && output.starts_with("Refused by ");
                                     asked.saw(&call.name, &call.arguments, ok, &config.cwd);
+                                    // The user or a rule said no: not asked for again, nor after a
+                                    // Stop and "continue".
+                                    if declined || script_declined || refused {
+                                        asked = asked::Request::default();
+                                    }
                                     results.push((call.id.clone(), output, ok));
 
                                     if let Some(e) = stop {
@@ -12208,6 +12210,43 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         .await;
         assert_eq!(s.turn_complete().await, None);
         assert_eq!(requests(&s), 2);
+        s.finish().await;
+    }
+
+    /// Nor once the answer is stopped and picked up again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_declined_write_isnt_asked_for_after_a_stop_either() {
+        let write = json!({ "path": "notes.md", "content": "x" });
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::Supervised,
+            vec![
+                openai_tool_call("c1", "write_file", write),
+                openai_tool_call("c2", "bash", json!({ "command": "sleep 30" })),
+                openai_text("Done."),
+            ],
+        )
+        .await;
+        s.prompt("Create notes.md").await;
+        for decision in [Decision::Deny, Decision::Allow] {
+            let request_id = s
+                .until(|e| match e {
+                    AgentEvent::PermissionRequest { request_id, .. } => Some(request_id.clone()),
+                    _ => None,
+                })
+                .await;
+            s.send(Command::Respond {
+                request_id,
+                decision,
+            })
+            .await;
+        }
+        s.send(Command::Interrupt).await;
+        assert_eq!(s.turn_complete().await.as_deref(), Some("Interrupted"));
+        s.prompt("continue").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 3);
         s.finish().await;
     }
 

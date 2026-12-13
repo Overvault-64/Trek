@@ -2,13 +2,12 @@
 //! their work under another name, or describe it instead of writing it; the session tells them
 //! once (`note`). A wrong note costs more than a missed one, so in doubt there is none.
 //!
-//! It goes by what happened, not by what the message means. `Request::of` takes the files named
-//! that aren't in the folder as the message arrives, `saw` follows what the calls do about them,
-//! and `suspects` gives those with a sign that the work went astray:
+//! `Request::of` takes the files named that aren't in the folder as the message arrives, `saw`
+//! follows what the calls do about them, and `suspects` gives those with a sign of going astray:
 //! - a `write_file` at that very path failed;
 //! - the answer speaks of the file, and one the message didn't name was written instead;
-//! - a sentence of the message starts with "create", "write" or "save" (`asks`, the only part that
-//!   reads English), and the answer speaks of the file or of none at all ("Done.").
+//! - a sentence starts with "create", "write" or "save" (`asks`, the only part that reads English)
+//!   and the answer speaks of the file or of none at all ("Done.").
 
 use super::executor::ToolExecutor;
 use super::search;
@@ -34,9 +33,8 @@ struct Named {
     path: String,
     /// The message plainly asks for it (`asks`).
     asked: bool,
-    /// Writing it failed, and hasn't gone through since.
+    /// Writing it failed, or went through in the end: then it's only gone on purpose.
     failed: bool,
-    /// Writing it went through: if it's gone, it was taken away on purpose.
     written: bool,
     /// A command, or what was written to another file, names it: it may be a program's own.
     used: bool,
@@ -66,16 +64,18 @@ const LIBRARIES: &str = " node.js next.js vue.js three.js d3.js react.js ";
 impl Request {
     pub async fn of(message: &str, exec: &dyn ToolExecutor, cwd: &Path) -> Request {
         let mut request = Request::read(message, cwd);
-        let mut new = Vec::new();
-        for f in std::mem::take(&mut request.files) {
-            if match exec.is_local() {
-                true => cwd.join(&f.path).symlink_metadata().is_err(),
-                false => look(exec, cwd, &f.path).await == Standing::Missing,
-            } {
-                new.push(f);
-            }
+        if exec.is_local() {
+            let new = |f: &Named| cwd.join(&f.path).symlink_metadata().is_err();
+            request.files.retain(new);
+            return request;
         }
-        request.files = new;
+        // A slow sandbox doesn't hold the message up: what isn't known in time isn't followed.
+        let looks = request.files.iter().map(|f| look(exec, cwd, &f.path));
+        let looks = tokio::time::timeout(LOOK_FOR, futures::future::join_all(looks)).await;
+        let mut stands = looks.unwrap_or_default().into_iter();
+        request
+            .files
+            .retain(|_| stands.next() == Some(Standing::Missing));
         request
     }
 
@@ -103,12 +103,10 @@ impl Request {
         let call: Value = serde_json::from_str(args).unwrap_or_default();
         // Another agent, or a command left running by the shell's own `&`, may yet make them.
         let hands = ["delegate_task", "start_thread", "send_to_thread", "handoff"];
-        let handed_on = tool == "mcp_call" && hands.iter().any(|t| call["tool"] == **t);
-        let command = call["command"].as_str().unwrap_or_default().to_string();
-        let command = ["&&", ">&", "&>"]
-            .iter()
-            .fold(command, |c, s| c.replace(s, ""));
-        if handed_on || tool == "bash" && command.contains('&') {
+        let handed_on = ok && tool == "mcp_call" && hands.iter().any(|t| call["tool"] == **t);
+        let command = call["command"].as_str().unwrap_or_default();
+        let runs_on = command.replace("&&", "").replace(">&", "").contains('&');
+        if handed_on || tool == "bash" && runs_on {
             self.files.clear();
         }
         let at = within(call["path"].as_str().unwrap_or_default(), cwd).to_lowercase();
@@ -155,7 +153,7 @@ impl Request {
         let mut files = self.files.iter().filter(|f| f.path == path);
         match standing {
             Standing::Missing => files.any(|f| f.failed || !f.written && !f.used),
-            Standing::Empty => files.any(|f| !f.blank),
+            Standing::Empty => files.any(|f| !f.blank) && !self.said.contains("empty"),
             Standing::There | Standing::Unsure => false,
         }
     }
@@ -176,7 +174,12 @@ fn request_of(message: &str) -> &str {
 /// `text` with `/` in its paths, those in `cwd` relative to it.
 fn within(text: &str, cwd: &Path) -> String {
     let folder = format!("{}/", cwd.display()).replace('\\', "/");
-    text.replace('\\', "/").replace(&folder, "./")
+    // Not in the middle of another path: "old/work/app/a.md" isn't in "/work/app".
+    let mut text = format!(" {}", text.replace('\\', "/"));
+    for before in [' ', '\n', '`', '"', '\'', '('] {
+        text = text.replace(&format!("{before}{folder}"), &format!("{before}./"));
+    }
+    text.split_off(1)
 }
 
 fn is_elsewhere(path: &str) -> bool {
@@ -203,14 +206,14 @@ fn names(text: &str) -> (Vec<String>, bool) {
             words.push(part);
         }
         words.extend(part.split(|c: char| {
-            c.is_whitespace() || "'()[]{}<>,;|=\u{201c}\u{201d}\u{2019}".contains(c)
+            c.is_whitespace() || "()[]{}<>,;|=\u{201c}\u{201d}\u{2019}".contains(c)
         }));
     }
     let (mut found, mut elsewhere) = (Vec::<String>::new(), false);
     for word in words {
         let word = word
-            .trim_matches('*')
-            .trim_end_matches(['.', ':', '!', '?']);
+            .trim_start_matches(['*', '\''])
+            .trim_end_matches(['.', ':', '!', '?', '*', '\'']);
         let word = word.strip_prefix("./").unwrap_or(word);
         elsewhere |= is_elsewhere(word);
         // "my list.txt" isn't "list.txt" as well.
@@ -255,16 +258,12 @@ fn asks(text: &str, name: &str) -> bool {
             let words = words.map(|w| w.trim_matches('.').to_lowercase());
             words.filter(|w| !w.is_empty() && w != "please").collect()
         };
-        let has = |list: &str, w: &String| list.contains(&format!(" {w} "));
+        let any = |list: &str, of: &[String]| of.iter().any(|w| list.contains(&format!(" {w} ")));
         let before = words(sentence.split_once(name).unwrap_or_default().0);
-        before
-            .first()
-            .is_some_and(|w| has(" create write save ", w))
+        any(" create write save ", &before[..before.len().min(1)])
             && before.len() < 5
-            && !before.iter().any(|w| has(" for of mode ", w))
-            && !words(sentence)
-                .iter()
-                .any(|w| has(" or if unless each not ", w))
+            && !any(" for of mode ", &before)
+            && !any(" or if unless each not ", &words(sentence))
             && !sentence.trim_end().ends_with('?')
             && !sentence.contains(&format!("{name}:"))
     })
@@ -344,6 +343,7 @@ if [ -n \"$found\" ]; then echo there; else echo missing; fi",
         further = search::quote(&format!("*/{wanted}")),
     );
     let ran = exec.exec(&command, cwd, Some(LOOK_FOR)).await;
+    let ran = ran.ok().filter(|r| r.success());
     match ran.as_ref().map_or("", |r| r.stdout.trim()) {
         "there" => Standing::There,
         "missing" => Standing::Missing,
@@ -454,6 +454,10 @@ mod tests {
             ("Write the answer to \"my answer.txt\"", &["my answer.txt"]),
             ("Create /work/app/src/new.rs", &["src/new.rs"]),
             ("Create src\\new.rs", &["src/new.rs"]),
+            (
+                "Create old/work/app/new.rs and 'a.md'",
+                &["old/work/app/new.rs", "a.md"],
+            ),
             // Not files, or not one in particular.
             (
                 "Create a Next.js app like example.com, version 1.2.3, e.g. User.Profile",
@@ -557,6 +561,8 @@ mod tests {
             ] {
                 assert!(missing(message, &[(tool, args, true)], "Done.").is_empty());
             }
+            let refused = ("mcp_call", json!({ "tool": "delegate_task" }), false);
+            assert_eq!(missing(message, &[refused], "Done."), [file]);
             let runs = json!({ "command": "make && make test 2>&1 | tail" });
             assert_eq!(missing(message, &[("bash", runs, true)], "Done."), [file]);
         }
@@ -797,6 +803,8 @@ mod tests {
         assert!(write(json!({ "path": "notes.txt" })));
         let bash = |command: &str| empty("Create notes.txt", "bash", json!({ "command": command }));
         assert!(!bash("touch notes.txt"));
+        let printed = json!({ "command": "printf '' > notes.txt" });
+        assert!(!empty("Create an empty notes.txt", "bash", printed));
         assert!(bash("python gen.py > notes.txt"));
     }
 
@@ -805,10 +813,15 @@ mod tests {
     async fn files_already_there_are_left_out() {
         let dir = folder("there");
         std::fs::write(dir.join("old.txt"), "x").unwrap();
-        for exec in [&super::super::LocalExecutor as &dyn ToolExecutor, &Remote] {
+        // The sandbox's shell is a POSIX one, which not every Windows computer has.
+        let sandbox = cfg!(unix).then_some(&Remote as &dyn ToolExecutor);
+        for exec in [&super::super::LocalExecutor as &dyn ToolExecutor]
+            .into_iter()
+            .chain(sandbox)
+        {
             let request = Request::of("Create old.txt and it's.txt, new.txt", exec, &dir).await;
             let files: Vec<_> = request.files.iter().map(|f| f.path.as_str()).collect();
-            assert_eq!(files, ["s.txt", "new.txt"]);
+            assert_eq!(files, ["it's.txt", "new.txt"]);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
