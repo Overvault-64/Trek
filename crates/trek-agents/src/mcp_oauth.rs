@@ -1475,6 +1475,7 @@ mod tests {
                 }
                 Access::DeviceCode => Ok("runs on this computer and signs in itself".to_string()),
                 Access::Cli { .. } => Ok("runs on this computer as its command line's user".into()),
+                Access::Browser { .. } => Ok("runs on this computer through your browser".into()),
                 Access::Token { .. } => match discover(entry.url).await {
                     Ok(Door::SignIn(found)) if found.register.is_none() => {
                         Ok("has a sign-in clients can't register for: a token it is".to_string())
