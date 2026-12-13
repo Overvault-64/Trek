@@ -75,6 +75,19 @@ pub(super) enum Picture {
     File(String, Vec<u8>, bool),
 }
 
+/// What a bot without its key says on the phone.
+fn missing_key_words(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Telegram => "Needs its bot token from @BotFather",
+        Platform::Openai => "Needs its OpenAI API key",
+        Platform::Xai => "Needs its xAI API key",
+        Platform::Manus => "Needs its Manus API key",
+        Platform::GrokBot => "Needs the routine's webhook key",
+        Platform::Custom => "Needs its bearer token",
+        Platform::Trek | Platform::MausBot => "Needs its sign-in",
+    }
+}
+
 /// The hash a phone keeps one of Trek's characters by.
 fn pal_hash(n: u8) -> String {
     super::icons::hash_of(
@@ -152,13 +165,7 @@ impl Workspace {
                 } else if missing {
                     (
                         tr::BotState::NeedsKey,
-                        format!(
-                            "Needs its {}",
-                            b.platform
-                                .credential()
-                                .unwrap_or("credential")
-                                .to_lowercase()
-                        ),
+                        missing_key_words(b.platform).to_string(),
                     )
                 } else if let Some(words) = conflict.clone() {
                     (tr::BotState::Error, words)

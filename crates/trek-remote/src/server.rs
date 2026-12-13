@@ -2,7 +2,7 @@
 //! [`RemoteHost`] and fans [`HostEvent`]s out to them. Beside it, over WebTransport, the web remote
 //! ([`crate::web`]), whose one stream is read as a WebSocket by the same code.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -2061,6 +2061,11 @@ enum Sub {
     Active,
 }
 
+/// Queries the host works on at once for one connection.
+const MAX_QUERIES_IN_FLIGHT: usize = 8;
+/// More of them may wait behind those; one past that is refused.
+const MAX_QUERIES_WAITING: usize = 64;
+
 /// What one authenticated connection knows about its phone.
 #[derive(Default)]
 struct Session {
@@ -2068,7 +2073,9 @@ struct Session {
     next_generation: u64,
     /// Snapshots requested but not sent yet; thread events wait behind them.
     snapshots_pending: u32,
-    queries_in_flight: u8,
+    queries_in_flight: usize,
+    /// Queries past [`MAX_QUERIES_IN_FLIGHT`], oldest first: each goes as one before it is answered.
+    queries_waiting: VecDeque<(Option<String>, ClientMessage)>,
     held_events: Vec<HostEvent>,
     /// Files this phone has part-way up (`upload_part`), by upload id: at most
     /// [`MAX_UPLOADS_IN_FLIGHT`]. One leaves when its last piece is in or a piece is refused.
@@ -2163,12 +2170,18 @@ impl Session {
                 });
                 Vec::new()
             }
-            msg if msg.is_query() && self.queries_in_flight >= 8 => {
-                vec![error(
-                    re,
-                    ErrorCode::RateLimited,
-                    "Too many queries in flight",
-                )]
+            // A screen asks for all its pictures at once, and a phone doesn't ask again for one
+            // it was refused: the rest wait their turn.
+            msg if msg.is_query() && self.queries_in_flight >= MAX_QUERIES_IN_FLIGHT => {
+                if self.queries_waiting.len() >= MAX_QUERIES_WAITING {
+                    return vec![error(
+                        re,
+                        ErrorCode::RateLimited,
+                        "Too many queries in flight",
+                    )];
+                }
+                self.queries_waiting.push_back((re, msg));
+                Vec::new()
             }
             // Everything else is the host's to answer, in the order sent.
             msg => {
@@ -2193,11 +2206,20 @@ impl Session {
         }
     }
 
-    fn on_done(&mut self, done: Done, watchers: &Watchers) -> Vec<ServerEnvelope> {
+    fn on_done(
+        &mut self,
+        done: Done,
+        jobs: &mpsc::UnboundedSender<Job>,
+        watchers: &Watchers,
+    ) -> Vec<ServerEnvelope> {
         match done {
             Done::Reply { envelope, query } => {
                 if query {
                     self.queries_in_flight = self.queries_in_flight.saturating_sub(1);
+                    if let Some((re, msg)) = self.queries_waiting.pop_front() {
+                        self.queries_in_flight += 1;
+                        let _ = jobs.send(Job::Call { re, msg });
+                    }
                 }
                 // A file whose last piece is in, or whose piece was refused, is up no more.
                 if let Some(id) = envelope
@@ -2436,7 +2458,7 @@ async fn session_loop<H: RemoteHost>(
                     Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => Vec::new(),
                 }
             }
-            Some(finished) = done.recv() => session.on_done(finished, watchers),
+            Some(finished) = done.recv() => session.on_done(finished, &jobs, watchers),
             event = events.recv() => match event {
                 Ok(event) => session.on_event(event),
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
