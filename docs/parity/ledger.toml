@@ -726,7 +726,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["sign-in-demo start", "wait 600", "sign-in-demo done", "wait 2500", "count terminal-login-note 1"]
-how = { macos = "The same on both: while a login terminal is open for an agent that wasn't signed in, Trek asks that agent every few seconds; when its terminal ends, what Trek knows of the agent is read again at once.", windows = "The same on both." }
+how = { macos = "The same on both: while a login terminal is open for an agent that wasn't signed in, Trek asks that agent every few seconds; when its terminal ends, what Trek knows of the agent is read again at once. Its command runs in the login shell with Trek's own PATH put first once the profile has run (Linux too), so of two copies of a CLI it signs in with the one Trek runs.", windows = "The same on both. PowerShell starts with Trek's own PATH (`detect::login_path`)." }
 note = "A login that's the agent's whole TUI (droid, qwen, pi) never exits, and the one that does (claude auth login, codex login) was read again only when the usual spacing allowed (30 s, Claude Code's 120 s, or once a run for the others), so a user saw \"Not signed in\" until a restart. Now a toast, the terminal's tab, a strip beside it in the dock and the agent's row in Settings say \"Signed in to Droid. You can close the terminal.\""
 code = ["crates/trek-app/src/workspace/sign_in.rs", "crates/trek-app/src/workspace/usage.rs", "crates/trek-app/src/workspace/node_setup.rs", "crates/trek-app/src/terminal_dock.rs", "crates/trek-app/src/ide/panel.rs", "crates/trek-app/src/panels/terminal.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-core/src/catalog.rs"]
 tests = ["crates/trek-app/tests/sign_in.rs", "crates/trek-core/src/catalog.rs"]
