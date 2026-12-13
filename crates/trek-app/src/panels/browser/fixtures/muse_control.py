@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Muse using Trek, the whole way (docs/muse.md): Trek's Worker in `wrangler dev` on this computer,
-isolated Trek connected to it, and an MCP client in Muse's place. Nothing is deployed, and nothing
-goes to muse.ai. Run from the checkout after `trek-dev start`, with wrangler where `npx` finds it:
+isolated Trek connected to it, and an MCP client in Muse's place. On a Mac, Deploy is pressed too:
+the real wrangler, in Trek's terminal, against a stand-in for Cloudflare. Nothing is deployed
+anywhere, and nothing goes to muse.ai. Run from the checkout after `trek-dev start`, with wrangler where `npx` finds it:
 
     python3 crates/trek-app/src/panels/browser/fixtures/muse_control.py [--shots <folder>]
 
@@ -10,6 +11,8 @@ Ends "Muse using Trek: all N checks passed." or what failed (exit 1).
 
 import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -19,6 +22,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
 sys.argv = sys.argv[:1]
@@ -108,6 +112,120 @@ def locked(data):
     check("its keys locked: it asks to read them", wait_for(lambda: count("muse-unlock", "1"), 10))
     shot("13-locked")
     dev("stop")
+    del os.environ["TREK_TEST_LOCKED_KEYS"]
+
+
+class Cloudflare(BaseHTTPRequestHandler):
+    """As much of Cloudflare's API as `wrangler deploy` asks for, for a person with two accounts."""
+
+    port, refuses, deployed, asked = 47642, False, [], threading.Event()
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path, status, result = self.path.split("?")[0], 200, {}
+        accounts = [{"id": "a1", "name": "Acorn"}, {"id": "a2", "name": "Birch"}]
+        if path == "/accounts":
+            result = accounts
+        elif path == "/memberships":
+            result = [{"id": a["id"], "account": a} for a in accounts]
+            Cloudflare.asked.set()
+        elif path.endswith("/workers/subdomain"):
+            result = {"subdomain": "birch" if "/a2/" in path else "acorn"}
+        elif path.endswith("/workers/services/trek-muse"):
+            status = 404
+        elif path.endswith(("/workers/scripts", "/secrets")):
+            result = []
+        elif path.endswith("/deployments"):
+            result = {"deployments": []}
+        elif path.endswith("/workers/workers/trek-muse"):
+            result = {"id": "t1", "name": "trek-muse", "subdomain": {"enabled": True, "previews_enabled": False}}
+        elif path.endswith("/scripts/trek-muse") and self.command == "PUT":
+            if Cloudflare.refuses:
+                status = 400
+            else:
+                Cloudflare.deployed.append((path.split("/")[2], body.decode("utf-8", "replace")))
+                result = {"id": "trek-muse", "tag": "t1", "etag": "e1", "startup_time_ms": 3, "deployment_id": "d1"}
+        errors = [] if status == 200 else [{"code": 10090 if status == 404 else 10021, "message": "Not today"}]
+        self.say(status, {"success": not errors, "errors": errors, "messages": [], "result": None if errors else result})
+
+    do_GET = do_POST = do_PUT = answer
+
+    def say(self, status, value):
+        text = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+
+def a_shell():
+    """The shell Trek's terminal runs its command in: no profile, a home of its own, and the
+    stand-in in place of Cloudflare, signed in to already, so no browser opens."""
+    home, shell = os.path.join(WORK, "home"), os.path.join(WORK, "sh")
+    os.makedirs(home)
+    here = f"http://127.0.0.1:{Cloudflare.port}"
+    env = {
+        "HOME": home, "npm_config_cache": os.path.expanduser("~/.npm"), "WRANGLER_SEND_METRICS": "false",
+        "CLOUDFLARE_API_BASE_URL": here, "CLOUDFLARE_API_TOKEN": "stand-in",
+        "WRANGLER_AUTH_URL": f"{here}/oauth2/auth", "WRANGLER_TOKEN_URL": f"{here}/oauth2/token",
+    }
+    with open(shell, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\nunset CLOUDFLARE_ACCOUNT_ID\n")
+        f.writelines(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
+        # Trek runs `$SHELL -l -c <command>`: without the `-l`, it reads no profile.
+        f.write('[ "$1" = -l ] && shift\nexec /bin/sh "$@"\n')
+    os.chmod(shell, 0o755)
+    return shell
+
+
+def deploys(data):
+    """Deploy pressed in the settings of a Muse just added: the person picks an account there, checks
+    the address it found and turns it on."""
+    bots = os.path.join(data, "bots", "bots.json")
+    with open(bots, encoding="utf-8") as f:
+        kept = json.load(f)
+    kept["bots"] = [b for b in kept["bots"] if not b.get("control")]
+    with open(bots, "w", encoding="utf-8") as f:
+        json.dump(kept, f)
+    server = ThreadingHTTPServer(("127.0.0.1", Cloudflare.port), Cloudflare)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    os.environ.update(TREK_VERIFY_COMMAND="1", SHELL=a_shell())
+    try:
+        dev("start", "--no-build")
+        control("resize", "1280", "900")
+        settings()
+        said = os.path.join(data, "bots", "muse-worker", "deployed.ndjson")
+        ended = lambda: count("muse-deploy", "1")  # noqa: E731
+        press("muse-deploy")
+        check("Deploy runs in a terminal in the settings", count("muse-terminal", "1") and count("muse-deploy-stop", "1"))
+        check("wrangler runs there", Cloudflare.asked.wait(180))
+        time.sleep(5)
+        shot("16-deploy-asks")
+        control("key", "down")
+        control("key", "enter")
+        check("its question is answered there, and it's done", wait_for(ended, 60))
+        with open(said, encoding="utf-8") as f:
+            check("it says where the Worker is", "https://trek-muse.birch.workers.dev" in f.read())
+        where, worker = Cloudflare.deployed[-1]
+        owner = worker.split('"OWNER"')[1][:120] if '"OWNER"' in worker else ""
+        check("in the account picked, with the hash of Trek's key", where == "a2" and re.search("[0-9a-f]{64}", owner))
+        check("and nothing is on yet", count("muse-state", "0") and count("muse-deploy-error", "0"))
+        shot("17-deployed")
+        Cloudflare.refuses = True
+        press("muse-deploy")
+        check("one that's refused says so", wait_for(lambda: count("muse-deploy-error", "1"), 60))
+        shot("18-not-deployed")
+        press("muse-on")
+        with open(bots, encoding="utf-8") as f:
+            on = next(b["control"] for b in json.load(f)["bots"] if b.get("control"))
+        check("turned on, it's at the address Deploy found", on["on"] and on["worker"] == "https://trek-muse.birch.workers.dev", on)
+        dev("stop")
+    finally:
+        server.shutdown()
 
 
 def new_key():
@@ -186,6 +304,8 @@ def main():
     finally:
         os.killpg(worker.pid, signal.SIGTERM)
         worker.wait(20)
+    if sys.platform == "darwin":
+        deploys(data)
     with open(os.path.join(WORK, "wrangler.log"), encoding="utf-8") as f:
         log = f.read()
     check("the Worker logged no key and no words", KEY[0] not in log and "login test" not in log)

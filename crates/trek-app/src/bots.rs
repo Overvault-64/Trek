@@ -20,6 +20,7 @@ mod chat_app;
 mod group;
 mod memory;
 mod muse;
+mod muse_deploy;
 mod muse_settings;
 
 use crate::scale::{radius, text, to_rems};
@@ -203,6 +204,8 @@ pub struct BotsView {
     answers: std::cell::RefCell<HashMap<String, Entity<TextViewState>>>,
     /// Muse's own page, once its bot was opened.
     muse: Option<muse::Page>,
+    /// Its Worker's deploy, while there's one to show.
+    deploy: Option<muse_deploy::Deploy>,
     _subs: Vec<Subscription>,
 }
 
@@ -268,6 +271,7 @@ impl BotsView {
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);
+            this.sync_deploy(cx);
             cx.notify()
         })];
         subs.push(cx.subscribe_in(
@@ -312,6 +316,7 @@ impl BotsView {
             pal_hover: None,
             answers: Default::default(),
             muse: None,
+            deploy: None,
             _subs: subs,
         }
     }

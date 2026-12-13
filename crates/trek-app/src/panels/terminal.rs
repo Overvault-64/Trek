@@ -282,6 +282,13 @@ fn verify_shell() -> bool {
         && std::env::var_os("TREK_VERIFY_SHELL").is_some()
 }
 
+/// The capture build asked to run Trek's own commands for real in an isolated run, for a live check
+/// of one (`TREK_VERIFY_COMMAND`). The check brings the shell too (`SHELL`), so neither the user's
+/// profile nor their home is in it: fixtures/muse_control.py deploys to a stand-in this way.
+fn verify_command() -> bool {
+    cfg!(all(feature = "shots", unix)) && std::env::var_os("TREK_VERIFY_COMMAND").is_some()
+}
+
 /// The arguments that keep a `flavor` shell from running the user's start-up scripts: its
 /// profile (PowerShell) or the registry's AutoRun commands (cmd).
 fn without_profile(flavor: Flavor) -> &'static [&'static str] {
@@ -1020,8 +1027,8 @@ impl TerminalPanel {
 
     /// Start the shell (or the job's command in one). An isolated (test) process starts none: one
     /// would run the user's login profile, and the command (a project's tests, an agent's
-    /// sign-in) for real. Unless a live check asks the capture build for one (`verify_shell`): a
-    /// shell without a profile, never a command.
+    /// sign-in) for real. Unless a live check asks the capture build for one (`verify_shell`: a
+    /// shell without a profile) or for Trek's own commands (`verify_command`).
     fn start(
         &mut self,
         cwd: Option<PathBuf>,
@@ -1029,7 +1036,12 @@ impl TerminalPanel {
         shell: &str,
         cx: &mut Context<Self>,
     ) {
-        if trek_core::paths::isolated() && (job.is_some() || !verify_shell()) {
+        let for_real = match &job {
+            Some(Job::Setup(_)) => verify_command(),
+            Some(Job::Action(_)) => false,
+            None => verify_shell(),
+        };
+        if trek_core::paths::isolated() && !for_real {
             self.screen().process(
                 format!(
                     "$ {}\r\n(no shell in tests)\r\n",

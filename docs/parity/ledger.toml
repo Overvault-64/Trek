@@ -2515,14 +2515,14 @@ linux = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_onl
 [[feature]]
 id = "bots-muse-control"
 area = "Notes"
-what = "Muse can use Trek (a custom connector, through a small Worker in the person's own Cloudflare account that Trek connects out to): off until turned on, read only at first and in the projects switched on; with a yes on a card each time it starts a thread, sends one a message or stops one, under the agent's asking-first access, and every call is in its Activity (docs/muse.md)"
+what = "Muse can use Trek (a custom connector, through a small Worker in the person's own Cloudflare account that Trek connects out to): off until turned on, read only at first and in the projects switched on; set up by Deploy, which runs wrangler in a terminal in its settings and fills in the address; with a yes on a card each time it starts a thread, sends one a message or stops one, under the agent's asking-first access, and every call is in its Activity (docs/muse.md)"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 1000", "click bot-settings-open", "wait 400", "reveal-in bot-settings muse-on", "click muse-on", "wait 300", "count muse-error 1", "click muse-worker", "type http://127.0.0.1:9", "click muse-on", "wait 1500", "count muse-state 1", "reveal-in bot-settings muse-mode", "count muse-mode 1", "reveal-in bot-settings muse-off", "click muse-off", "wait 300", "count muse-on 1", "click bot-settings-close"]
+live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 1000", "click bot-settings-open", "wait 400", "reveal-in bot-settings muse-on", "click muse-on", "wait 300", "count muse-error 1", "click muse-deploy", "wait 300", "count muse-terminal 1", "click muse-deploy-stop", "wait 300", "count muse-terminal 0", "click muse-worker", "type http://127.0.0.1:9", "click muse-on", "wait 1500", "count muse-state 1", "reveal-in bot-settings muse-mode", "count muse-mode 1", "reveal-in bot-settings muse-off", "click muse-off", "wait 300", "count muse-on 1", "click bot-settings-close"]
 how = { macos = "The keys are in the keychain, tied to the build: after an update macOS asks once (Allow access). A copied key is kept out of clipboard history and cleared after a minute.", windows = "The keys are in Credential Manager. A copied key is cleared after a minute.", linux = "The keys are in the Secret Service. A copied key is cleared after a minute." }
-note = "Checked against the Worker in `wrangler dev` and an MCP client in Muse's place (`fixtures/muse_control.py`), never muse.ai."
-code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/bots/muse_settings.rs"]
+note = "Checked against the Worker in `wrangler dev` and an MCP client in Muse's place (`fixtures/muse_control.py`), never muse.ai. Deploy was run with the real wrangler against a stand-in for Cloudflare, on a Mac; Windows runs the same command in PowerShell."
+code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/bots/muse_settings.rs", "crates/trek-app/src/bots/muse_deploy.rs"]
 tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-app/tests/muse_control.rs"]
 
 [[feature.promise]]
@@ -2602,6 +2602,36 @@ what = "Turned off, or its key replaced, Muse is refused at once and its cards g
 macos = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
 windows = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
 linux = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+
+[[feature.promise]]
+what = "What's made from Muse's threads (a fork, a side chat, a handoff, a sub-agent) never has Full access"
+macos = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+windows = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+linux = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+
+[[feature.promise]]
+what = "What's made from a thread Muse can't see, it can't see either"
+macos = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+windows = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+linux = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+
+[[feature.promise]]
+what = "A turn that fails as Muse is turned off isn't gone on with"
+macos = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+windows = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+linux = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+
+[[feature.promise]]
+what = "What Muse was allowed while the agent was updating goes only as it was allowed"
+macos = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+windows = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+linux = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+
+[[feature.promise]]
+what = "Deploy runs wrangler in Trek and fills in the address it reports, and nothing is on before Turn on"
+macos = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+windows = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+linux = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
 
 [[feature]]
 id = "bot-access"

@@ -91,20 +91,25 @@ impl BotsView {
 
     /// What it takes to connect them.
     fn muse_steps(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            control_row(
-                "1. Deploy the Worker",
-                "It links Muse to Trek from your own Cloudflare account. Paste the command in a terminal.",
-                self.copy_command("Copy command", cx),
-                cx,
-            ),
+        let ready = self.muse_has_address(cx);
+        let mut out = vec![control_row(
+            "1. Deploy the Worker",
+            "It links Muse to Trek from your own Cloudflare account.",
+            self.deploy_buttons(!ready, cx),
+            cx,
+        )];
+        out.extend(self.deploy_view(cx));
+        out.extend([
             v_flex()
                 .gap(px(8.))
                 .child(
                     div()
                         .text_size(px(text::BODY))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("2. Paste the address it prints"),
+                        .child(match ready {
+                            true => "2. Check the address",
+                            false => "2. The address it prints",
+                        }),
                 )
                 .child(
                     div()
@@ -120,18 +125,17 @@ impl BotsView {
                 .child(
                     Button::new("muse-on")
                         .small()
-                        .primary()
+                        .map(|b| if ready { b.primary() } else { b.outline() })
                         .label("Turn on")
                         .on_click(cx.listener(|this, _, _, cx| {
                             let address = this.fields.worker.value(cx);
-                            let done = this.workspace.update(cx, |ws, cx| ws.muse_on(&address, cx));
-                            this.replies_error = done.err();
-                            cx.notify();
+                            this.muse_turn_on(&address, cx);
                         })),
                 )
                 .children(self.muse_error(cx))
                 .into_any_element(),
-        ]
+        ]);
+        out
     }
 
     /// What went wrong with the last press, beside the button (it wraps there).
@@ -147,24 +151,6 @@ impl BotsView {
             .text_color(crate::palette::failed(cx))
             .child(error);
         Some(error.into_any_element())
-    }
-
-    fn copy_command(&self, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        Button::new("muse-copy-command")
-            .small()
-            .outline()
-            .label(label)
-            .on_click(cx.listener(|this, _, _, cx| {
-                match this.workspace.update(cx, |ws, _| ws.muse_worker()) {
-                    Ok(command) => {
-                        this.replies_error = None;
-                        cx.write_to_clipboard(ClipboardItem::new_string(command));
-                    }
-                    Err(why) => this.replies_error = Some(why),
-                }
-                cx.notify();
-            }))
-            .into_any_element()
     }
 
     /// How the line stands, and what to give Muse.
@@ -208,7 +194,7 @@ impl BotsView {
                     ),
             )
             .when(state == State::Refused, |el| {
-                el.child(self.copy_command("Copy command", cx))
+                el.child(self.deploy_buttons(true, cx))
             })
             .when(state == State::Locked, |el| {
                 el.child(
@@ -228,6 +214,7 @@ impl BotsView {
                     .label("Turn off")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.replies_error = None;
+                        this.deploy = None;
                         this.workspace.update(cx, |ws, cx| ws.muse_off(cx));
                     })),
             )
@@ -303,6 +290,7 @@ impl BotsView {
             ),
         ];
         std::iter::once(status)
+            .chain(self.deploy_view(cx))
             .chain(give)
             .chain(self.muse_error(cx))
             .collect()
