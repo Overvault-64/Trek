@@ -2,6 +2,18 @@
 name: trekdesktop.com
 description: "A desktop-first product tour and reading guide for Trek."
 colors:
+  stop: "#ee6258"
+  minimize: "#efb642"
+  expand: "#56b858"
+  claude: "#cc6039"
+  sage: "#e7eae4"
+  dawn: "#fff9e8"
+  lavender: "#e4e5ee"
+  ivory: "#faf5ea"
+  peach: "#f4d2bc"
+  sand: "#fdf4e8"
+  mist: "#d6e4e3"
+  cloud: "#f6f4ed"
   bg: "#f3f1ea"
   win: "#fcfbf7"
   surface: "#eeede5"
@@ -44,14 +56,14 @@ typography:
     fontSize: "clamp(32px, 3.7vw, 54px)"
   answer:
     fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
-    fontSize: "clamp(54px, 7.8vw, 106px)"
+    fontSize: "clamp(64px, 6.5vw, 96px)"
     fontWeight: 700
     lineHeight: 0.97
     letterSpacing: "-0.0112em"
     fontFeature: "lnum"
   answer-stacked:
     fontFamily: "Bricolage Grotesque, system-ui, sans-serif"
-    fontSize: "min(14.7vw, 84px)"
+    fontSize: "clamp(44px, 10vw, 76px)"
     fontWeight: 700
     lineHeight: 0.97
     letterSpacing: "-0.0112em"
@@ -268,10 +280,10 @@ components:
 
 # Trek on the web
 
-Start with the desktop app. Set the first line of the tagline in Bricolage Grotesque and the second in Spectral, using burnt orange on warm paper. Use the system face for reading and JetBrains Mono for commands. Follow the system palette in dark mode, keeping the captures in their matching app theme.
+Frame the desktop app with an original mountain panorama. The sky stays quiet behind the headline. The valley frames the two example threads. Switch to moonlight with the system theme. On phones, place the skyline below the headline and stack the threads.
 
-Keep the five destinations visible. On phones they form a second row. The main action leads to a single installer with native radio buttons and copyable commands. Keep preview status and requirements beside the files.
+Use Bricolage Grotesque for the wordmark and display lines, the system face for reading and JetBrains Mono for code. Keep the tagline in a single weight and use the same tracking on both lines.
 
-Use the real split view as the first frame. The four buttons and the clickable regions share one state. A caption describes changes even when the desktop text is too small to read. Never require an animation to finish before showing the product.
+Show how work moves between agents with scripted HTML examples. Keep every action local and identify it as an example. Offer a real desktop capture below the demo. Each numbered section pairs one workflow with a hands-on example. Reverse the columns on alternate rows and keep text first on phones. Reuse the same panels at the top of feature pages.
 
-Use simple ruled lists for indexes. Give long articles a linked outline beside the reading column, stacked above it on smaller screens. Keep comparison sources, dates and underlying text with the charts. Keyboard focus must remain visible. Respect reduced motion throughout.
+The five destinations stay visible. Long articles get a linked outline. Keep comparison sources, dates and underlying text with the charts. The installer uses platform radio buttons and copyable commands. Preserve visible keyboard focus and skip all staged delays for reduced motion.

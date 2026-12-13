@@ -6,7 +6,7 @@ before serving; the folder is served as it is.
 
 ```
 site/
-  index.html            desktop introduction, interactive capture tour and platform installer
+  index.html            desktop introduction, scripted HTML examples and platform installer
   compare/<slug>/       Trek beside Claude desktop, the Codex app, Conductor and six more, with the
                         sources each fact came from: a matrix of marks, small charts and a card for
                         when to pick which (script/site/ask/viz.py, from compare_data.json), with
@@ -59,7 +59,7 @@ take effect on Cloudflare.
 
 Four views are worth a look before a change goes out:
 
-- **The tour.** Switch views, open threads in the real capture and try both themes.
+- **The tour.** Send both example prompts, open the proposed change and inspect the full capture. The examples are local and scripted. Try the four feature panels and both themes.
 - **Paper and Night.** The page follows the system's light or dark setting and has no switch of
   its own. Change the system setting, or the browser's emulation of it, to see the other theme.
 - **Without the script, and with Reduce Motion on.** Nothing is hidden waiting for the script:

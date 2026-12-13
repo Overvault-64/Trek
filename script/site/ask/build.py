@@ -10,12 +10,13 @@ Nothing here runs on the live site: the output is plain HTML that needs no build
 """
 import html
 import json
-import math
 import re
 import urllib.request
 from pathlib import Path
 
 import viz
+import tour
+import landscape
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -85,16 +86,6 @@ def app_ld():
         d["softwareVersion"] = VERSION
     return d
 
-# The feature rows, as the earlier home page grouped them (data.json). Desktop leads: the phone
-# group is left out, and so is the iPhone line in Tools.
-ROWS = []
-for r in DATA["rows"]:
-    if r["name"] == "Away from your desk":
-        continue
-    items = r["items"].replace('<em class="tag">', '<span class="tag">').replace("</em>", "</span>")
-    items = items.replace("<li>Your real iPhone, for you and your agents</li>", "")
-    ROWS.append((r["name"], len(re.findall("<li>", items)), items))
-
 MARK = ('<svg class="mark" viewBox="13 13 70 70" aria-hidden="true"><use href="/assets/img/mark.svg#post"/>'
         '<use href="/assets/img/mark.svg#board-a"/><use href="/assets/img/mark.svg#board-b"/></svg>')
 DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><g class="arr"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/></g><path class="tray" d="M5 20h14"/></svg>'
@@ -104,8 +95,6 @@ COPY = ('<svg viewBox="0 0 24 24" aria-hidden="true"><rect class="c1" x="8.5" y=
 SHARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>'
 INBOX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4 13h4l1.5 3h5L16 13h4M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/></svg>'
 
-AGENTS = "Claude Code, Codex, OpenCode, Cursor, GitHub Copilot, Droid, Kimi, Qwen Code, Grok, Devin, Antigravity CLI, Goose, Amp, Pi".split(", ")
-MODELS = "Anthropic, OpenAI, Gemini, OpenRouter, DeepSeek, xAI, Mistral, Groq, Ollama, LM Studio, llama.cpp or MLX (Mac)".split(", ")
 # slug, link name, the product as a question names it, one line: from each compare page's front
 # matter (content/compare-<slug>.md: link, who, line, order).
 def front(text):
@@ -119,47 +108,21 @@ def front(text):
 
 COMPARE = [(f.stem.removeprefix("compare-"), fm["link"], fm["who"], fm["line"]) for f, fm in sorted(
     ((f, front(f.read_text())) for f in (HERE / "content").glob("compare-*.md")), key=lambda x: int(x[1].get("order", 99)))]
-FACTS = [
-    ("Your agents, your providers", "Prompts and code go to the agents and providers you choose, through their own tools or your API keys, as they do in a terminal. Trek never copies or sends their logins."),
-    ("Usage data only with a yes", "Trek asks once. Say no and it sends nothing but feedback you choose to send."),
-    ("Never in usage data", "Prompts, code, file names, paths, transcripts, keys and account emails."),
-]
-
-
 # ---- pictures ----
 def has(name):
     return (IMG / f"{name}.webp").exists()
 
 
-def pic(name, w, h, alt, cls="", lazy=True, sizes=None, phone=None):
+def pic(name, w, h, alt):
     """A capture at its real size: 2x pixels drawn at half their count. Paper by day, Night when
     the system is dark. A capture with no half-size file is offered at 2x only."""
     def srcset(theme):
         src = f"/assets/img/ask/{name}-{theme}"
-        return f"{src}@1x.webp {w}w, {src}.webp {w * 2}w" if has(f"{name}-{theme}@1x") else f"{src}.webp {w * 2}w"
-    # On a phone a crop is drawn at a fixed height (phone), scrolled sideways: say its real width.
-    sz = sizes or ((f"(max-width: 720px) {math.ceil(w * phone / h)}px, " if phone else "") + f"(max-width: {w + 80}px) 100vw, {w}px")
-    load = ' loading="lazy" decoding="async"' if lazy else ' fetchpriority="high"'
-    return (f'<picture><source media="(prefers-color-scheme: dark)" srcset="{srcset("night")}" sizes="{sz}" width="{w}" height="{h}">'
-            f'<img class="{cls}" src="/assets/img/ask/{name}-paper.webp" srcset="{srcset("paper")}" sizes="{sz}" width="{w}" height="{h}" alt="{html.escape(alt)}"{load}></picture>')
+        return f"{src}@1x.webp 1x, {src}.webp 2x" if has(f"{name}-{theme}@1x") else f"{src}.webp 2x"
+    return (f'<picture><source media="(prefers-color-scheme: dark)" srcset="{srcset("night")}" width="{w}" height="{h}">'
+            f'<img src="/assets/img/ask/{name}-paper.webp" srcset="{srcset("paper")}" width="{w}" height="{h}" alt="{html.escape(alt)}" loading="lazy" decoding="async"></picture>')
 
 
-# The explorable window: one real capture per state, and the places in it that answer a click.
-# Coordinates are in the window's own 1360 by 850 points. Set "a" has a thread waiting for a yes;
-# set "b" is the same scene after Allow.
-SIDE_A = [("migrate", 8, 231, 257, 48, "Migrate the schema, waiting for approval"),
-          ("working", 8, 351, 257, 27, "Map the HTTP routes, at work"),
-          ("split", 8, 411, 257, 27, "Review the verbose flag"),
-          ("changes", 8, 439, 257, 27, "Add a verbose flag"),
-          ("tour", 8, 467, 257, 27, "Tour the startup code")]
-SAY = {
-    "split": "Two threads side by side. Claude Code on the left, Codex on the right.",
-    "migrate": "Migrate the schema waits for a yes. Press Allow.",
-    "changes": "One turn's edits, file by file. Undo sits under the answer.",
-    "working": "Codex has two sub-agents mapping the routes. It keeps going while you look elsewhere.",
-    "tour": "A finished thread. Read it when you want.",
-    "b-migrate": "Allowed. The thread goes on, and the Inbox is clear.",
-}
 ALT = {
     "split": "Trek on a Mac, with Claude Code and Codex threads side by side. Claude Code has added a verbose flag, Codex is reviewing the change, and the Inbox shows a thread waiting for approval on top.",
     "migrate": "Trek with the thread Migrate the schema open. Claude Code wants to run ./scripts/migrate.sh --apply, with Deny, Allow for session, Always allow and Allow.",
@@ -167,46 +130,6 @@ ALT = {
     "working": "Trek with the thread Map the HTTP routes open. Codex is waiting on two sub-agents.",
     "tour": "Trek with the finished thread Tour the startup code open.",
 }
-
-
-def tw_states():
-    """What the window can show, from the captures that exist."""
-    states = {}
-    side_b = json.loads((HERE / "spots-b.json").read_text())
-    allow = [1150, 318, 87, 23]
-    for sid in ("split", "migrate", "changes", "working", "tour"):
-        if has(f"w-a-{sid}-paper"):
-            states[sid] = {"img": f"w-a-{sid}", "say": SAY[sid], "alt": ALT[sid], "spots": []}
-    for sid in list(states):
-        states[sid]["spots"] = [{"to": to, "x": x, "y": y, "w": w, "h": h, "label": f"Open {label}"} for to, x, y, w, h, label in SIDE_A if to in states and to != sid]
-    states["migrate"]["spots"].append({"to": "b-migrate", "x": allow[0], "y": allow[1], "w": allow[2], "h": allow[3], "label": "Allow", "key": "allow"})
-    for sid in ("migrate", "split", "changes", "working", "tour"):
-        if has(f"w-b-{sid}-paper"):
-            states[f"b-{sid}"] = {"img": f"w-b-{sid}", "say": SAY["b-migrate"] if sid == "migrate" else SAY[sid], "alt": ALT[sid], "spots": [], "after": True}
-    for sid in [s for s in states if s.startswith("b-")]:
-        states[sid]["spots"] = [{"to": f"b-{to}", "x": x, "y": y, "w": w, "h": h, "label": f"Open {label}"} for to, x, y, w, h, label in side_b if f"b-{to}" in states and f"b-{to}" != sid]
-    return states
-
-
-def tw(first="split", lazy=True):
-    states = tw_states()
-    s = states[first]
-    img = pic(s["img"], 1360, 850, s["alt"], cls="tw-img is-on", lazy=lazy, sizes="(max-width: 720px) 1360px, (max-width: 1100px) 94vw, 1360px").replace("<img ", f'<img data-state="{first}" ')
-    return f"""<figure class="tw" data-tw data-first="{first}">
-    <div class="tour" role="group" aria-label="Explore Trek">
-      <button type="button" data-view="split">Split view</button>
-      <button type="button" data-view="changes">Edits</button>
-      <button type="button" data-view="working">Agents</button>
-      <button type="button" data-view="migrate">Inbox</button>
-    </div>
-    <div class="tw-frame">
-      {img}
-      <div class="tw-spots" data-tw-spots></div>
-      <span class="tw-ring" aria-hidden="true"></span>
-    </div>
-    <figcaption class="tw-cap"><span class="tw-say"><span data-tw-say aria-live="polite">Trek on a Mac, with demo threads.</span> <span class="tw-hint" data-tw-hint>Click a thread in its sidebar.</span></span><span class="tw-tools"><button type="button" class="tw-tool" data-tw-theme aria-pressed="false"><span class="tw-sw" aria-hidden="true"></span><span data-tw-theme-say>Night</span></button><button type="button" class="tw-tool" data-tw-reset hidden>Start again</button></span></figcaption>
-    <script type="application/json" data-tw-states>{json.dumps(states)}</script>
-  </figure>"""
 
 
 # ---- the download card ----
@@ -250,7 +173,7 @@ def card(n, cid=None):
         for v, icon, name in OS)
     idattr = f' id="{cid}"' if cid else ""
     return f"""<div class="ask-card"{idattr}>
-    <p class="ask-card-h"><i class="p-dot" aria-hidden="true"></i><b>Download Trek</b><span data-wait>Waiting on you</span></p>
+    <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
     <div class="get" data-get>
     <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
     {panes()}
@@ -260,139 +183,6 @@ def card(n, cid=None):
     <p class="vh" aria-live="polite" data-copied></p>
     </div>
   </div>"""
-
-
-# ---- the questions on the home page ----
-# Each: anchor, the visitor's question, the answer's first line, the answer's words (plain text,
-# also the FAQ markup), and the section's own layout. A question whose answer is a picture or a
-# list ("Show me.", the full list, the compare links) is left out of the FAQ markup.
-WT_BODY = ("On a new thread in a Git project, pick New worktree before you send. Trek makes the checkout on a trek/ branch "
-            "off the branch you're on. The thread runs there with whichever agent you "
-           "picked, so Claude Code in one thread and Codex in another don't edit each other's files. From the thread you can "
-           "commit, push, open a pull request or merge the branch back.")
-QA = [
-    ("top", "Can I run Claude Code and Codex side by side?", "Yes. In one window, with one inbox.",
-     "Trek is a free, open-source desktop app for Mac, Windows and Linux (a preview). Each thread has its own agent and model, and two threads can sit side by side."),
-    ("look", "Show me.", None, None),
-    ("features", "How does the Inbox work?", "One inbox. What needs you is on top.",
-     "Every thread from every agent sits in one sidebar. A thread that waits on an approval, a question or a plan goes to the top, with the reason in words."),
-    ("undo", "Can I undo what an agent did?", "Review every turn. Undo any of them.",
-     "Each turn shows the files it changed. Comment on a line and send it to the agent. Undo a turn and, in a git repository, its files go back too. Edit it, retry it or fork it."),
-    ("agents", "Which agents does it run?", "The agents you already use.",
-     "Trek drives each vendor's own CLI, so your subscriptions work as they do in the terminal. Trek never copies or sends those credentials. Ask one agent to check another's plan."),
-    ("worktrees", "Can each agent work in its own git worktree?", "Yes. Give each thread its own.", WT_BODY),
-    ("more", "What else is in the window?", "A terminal, a Browser and an editor.",
-     "A real terminal next to every thread. A Browser your agents can drive, with element picking and devtools. An editor beside the agent, where you keep or undo its hunks."),
-    ("every", "What is the full list?", None, None),
-    ("private", "Where does my code go?", "On your computer, and to the agents you choose.",
-     "Threads, keys and settings are kept on your computer. Prompts and code go to the agents and providers you choose, through their own tools or your API keys, as they do in a terminal. Trek never copies or sends their logins."),
-    ("compare", "How is it different from what I use now?", None, None),
-]
-Q = {k: (q, say, body) for k, q, say, body in QA}
-
-
-def ask(key, tag="p"):
-    """The visitor's question, as a prompt bubble. The answer under it is the section's heading,
-    so the page's headings are its largest type (the bubble is a heading only where no answer
-    follows it)."""
-    return f'<{tag} class="q" id="{key}-q">{Q[key][0]}</{tag}>'
-
-
-def say(key):
-    return f'<h2 class="say" id="{key}-h" data-rise>{Q[key][1]}</h2>'
-
-
-def body(key):
-    return f'<p class="body" data-rise>{Q[key][2]}</p>'
-
-
-def hero():
-    return f"""<section class="hero" id="top" aria-labelledby="top-h">
-  <h1 class="answer" id="top-h">Every agent. <br><em>One trail.</em></h1>
-  <div>
-    <p class="lede">Run Claude Code, Codex, OpenCode, Cursor and Copilot side by side in one desktop window. One inbox, with the logins you already use.</p>
-    <div class="actions"><a class="primary" href="#download">Download Trek ↓</a> <a href="{REPO}">GitHub ↗</a></div>
-    <p class="platforms">Free and open source for Mac, Windows and Linux (preview).</p>
-  </div>
-</section>"""
-
-
-def sections():
-    rows = "".join(f'<details class="row"{" open" if i < 1 else ""}><summary><h3>{n}</h3><span class="n">{c}</span><span class="pm" aria-hidden="true"></span></summary><ul class="run">{items}</ul></details>' for i, (n, c, items) in enumerate(ROWS))
-    agents = "".join(f"<li>{a}</li>" for a in AGENTS) + "<li>any agent that speaks ACP</li>"
-    models = "".join(f"<li>{a}</li>" for a in MODELS)
-    facts = "".join(f"<div data-rise><dt>{k}</dt><dd>{v}</dd></div>" for k, v in FACTS)
-    vs = "".join(f'<li><a href="/compare/{slug}/"><span class="vs-name">{name}</span><span class="vs-line">{line}</span>{ARROW}</a></li>' for slug, name, _, line in COMPARE)
-    return f"""
-<section class="sec look" id="look" aria-labelledby="look-q">
-  <h2 id="look-q" class="tour-title">Explore Trek</h2>
-  {tw("split", lazy=False)}
-</section>
-
-<section class="sec spot" id="features" aria-labelledby="features-h">
-  {ask("features")}
-  <div class="spot-text">{say("features")}{body("features")}</div>
-  <figure class="crop crop-wide" data-rise>{pic("approval", 1260, 212, "Trek's Inbox with Migrate the schema on top, waiting to run ./scripts/migrate.sh, beside Claude Code's approval card with Deny, Allow for session, Always allow and Allow.", phone=190)}</figure>
-</section>
-
-<section class="sec spot" id="undo" aria-labelledby="undo-h">
-  {ask("undo")}
-  <div class="spot-text">{say("undo")}{body("undo")}</div>
-  <figure class="crop crop-mid" data-rise>{pic("review", 930, 405, ALT["changes"], phone=300)}</figure>
-</section>
-
-<section class="sec agents" id="agents" aria-labelledby="agents-h">
-  {ask("agents")}
-  <div class="agents-text">{say("agents")}{body("agents")}</div>
-  <div class="agents-lists">
-    <div data-rise><h3>Agents</h3><ul class="names" data-names>{agents}</ul></div>
-    <div data-rise><h3>API keys and local models</h3><ul class="names" data-names>{models}</ul></div>
-  </div>
-  <div class="sub" data-rise>
-    <figure class="crop crop-sub">{pic("subagents", 894, 302, "A Codex thread in Trek. It has sent two sub-agents ahead, Map the HTTP routes and Audit error handling, and both show as running in the thread.", phone=250)}</figure>
-    <div class="sub-cap"><h3>Sub-agents, in their thread</h3><p>Here Codex has sent two ahead. Each has its own row and its own clock.</p></div>
-  </div>
-</section>
-
-<section class="sec wt" id="worktrees" aria-labelledby="worktrees-h">
-  {ask("worktrees")}
-  <div class="wt-text">{say("worktrees")}{body("worktrees")}
-    <p class="wt-more" data-rise><a class="text-link" href="/guides/parallel-coding-agents-git-worktrees/">Worktrees step by step, with the git commands</a></p></div>
-  <div class="wt-pics" data-rise>
-    <figure class="crop crop-menu">{pic("worktree", 253, 134, "Trek's menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own.")}<figcaption>Where a new thread runs.</figcaption></figure>
-    <figure class="crop crop-pr">{pic("pr", 611, 246, "A pull request card in a Trek thread: Refresh sessions in the auth middleware, number 128, its branch feat/session-refresh drawn beside main, ready to merge with no conflicts and three checks passed, with a Merge button.", phone=200)}<figcaption>The branch's pull request, live in its thread.</figcaption></figure>
-  </div>
-</section>
-
-<section class="sec spot spot-side" id="more" aria-labelledby="more-h">
-  {ask("more")}
-  <div class="spot-text">{say("more")}{body("more")}</div>
-  <figure class="crop crop-term" data-rise>{pic("terminal", 611, 240, "The terminal under a Trek thread after cargo test: 14 passed, 0 failed.", phone=200)}</figure>
-</section>
-
-<section class="sec every" id="every" aria-labelledby="every-h">
-  {ask("every")}
-  <header class="every-head">
-    <h2 class="say" id="every-h" data-rise>Everything Trek does.</h2>
-    <p class="body" data-rise>Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial, or a preview.</p>
-  </header>
-  <div class="rows">{rows}</div>
-</section>
-
-<section class="sec private" id="private" aria-labelledby="private-h">
-  {ask("private")}
-  {say("private")}
-  <dl class="facts">{facts}</dl>
-  <p class="private-more"><a class="text-link" href="/privacy/">Everything Trek and this site send</a></p>
-</section>
-
-<section class="sec vs" id="compare" aria-labelledby="compare-h">
-  {ask("compare")}
-  <h2 class="say" id="compare-h" data-rise>Trek beside the app you use now.</h2>
-  <ul class="vs-list">{vs}</ul>
-  <p class="doc-hub"><a class="text-link" href="/compare/">All of them in one table</a> · <a class="text-link" href="/guides/">Guides</a> · <a class="text-link" href="/features/">Features</a></p>
-</section>
-"""
 
 
 def mast(need="#download"):
@@ -487,20 +277,19 @@ def faq_ld(pairs):
             "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in pairs]}
 
 
+def capture():
+    return pic("w-a-split", 1360, 850, ALT["split"])
+
+
 def home():
-    # The FAQ markup says only what the page shows: the first answer's words are the hero's lede,
-    # and "Where does my code go?" is answered by its facts.
-    lede = html.unescape(re.sub(r"<[^>]+>", "", re.search(r'<p class="lede">(.*?)</p>', hero(), re.S).group(1)))
-    shown = {"top": lede, "private": " ".join(d for _, d in FACTS[:2])}
-    pairs = [(q, f"{s} {shown.get(k, b)}") for k, q, s, b in QA if s]
     ld = [
         {"@context": "https://schema.org", "@type": "WebSite", "@id": ORIGIN + "/#website", "name": "Trek",
          "alternateName": ["Trek for coding agents", "Trek Desktop"], "url": f"{ORIGIN}/", "publisher": {"@id": ORG_ID}},
         {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "Trek", "codeRepository": REPO,
          "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0", "targetProduct": {"@id": APP_ID}},
-        faq_ld(pairs),
+        faq_ld(tour.FAQ),
     ]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast(), hero() + sections())
+    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast(), tour.home(capture(), DATA["rows"]))
 
 
 # ---- the compare pages, from content/*.md ----
@@ -614,7 +403,7 @@ def doc(path, slug, name, who):
     <div class="doc-intro">{intro}<time class="read-date" datetime="{checked}">Checked against each product’s own pages on {long_date(checked)}, with Trek {fm.get("checked_version") or VERSION or "0.4"}</time></div>
   </header>
   <div class="doc-body">{"".join(top)}</div>
-  <div class="doc-window">{tw("split")}</div>
+  <div class="doc-window">{tour.demo(capture())}</div>
   <div class="doc-body">{"".join(out)}</div>
   <nav class="doc-also vs" aria-labelledby="also-h"><h2 id="also-h" data-rise>More comparisons</h2><ul class="vs-list">{also}</ul>
     <p class="doc-hub"><a class="text-link" href="/compare/">All comparisons in one table</a> · <a class="text-link" href="/guides/best-apps-to-run-coding-agents/">The best apps to run several coding agents at once</a></p></nav>
@@ -673,11 +462,17 @@ def read(*, path, title, desc, og_desc, ld, question, h1, lede, prose="", after=
         anchors = "".join(f'<a href="{href}">{html.escape(label)}</a>' for href, label in sections)
         contents = f'<nav class="contents" aria-label="On this page"><strong>On this page</strong>{anchors}</nav>'
     eyebrow = {"/features/": "Features", "/blog/": "Blog", "/guides/": "Guides", "/compare/": "Compare"}.get(path, question)
+    visual = ""
+    slug = path.rstrip("/").split("/")[-1]
+    if path.startswith("/features/") and slug in tour.FEATURES:
+        eyebrow = "Trek features"
+        h1, lede = tour.FEATURES[slug]
+        visual = tour.panel(slug)
     main_html = f"""<article class="doc read" id="top" aria-labelledby="doc-h">
   <p class="q q-first">{html.escape(eyebrow)}</p>
   <header class="doc-head">
     <h1 id="doc-h">{h1}</h1>
-    <div class="doc-intro"><p>{lede}</p>{when}</div>
+    <div class="doc-intro"><p>{lede}</p>{when}</div>{visual}
   </header>
   {f'<div class="reading">{contents}<div class="prose">{prose}</div></div>' if prose else ""}
   {after}
@@ -767,6 +562,8 @@ def write(path, text):
 
 
 if __name__ == "__main__":
+    for mode in ("paper", "night"):
+        write(IMG / f"range-{mode}.svg", landscape.draw(mode == "night"))
     write(SITE / "index.html", home())
     for slug, name, who, _ in COMPARE:
         write(SITE / "compare" / slug / "index.html", doc(HERE / "content" / f"compare-{slug}.md", slug, name, who))
@@ -777,4 +574,4 @@ if __name__ == "__main__":
     write(SITE / "404.html", lost())
     import pages  # guides, features, the hubs, sitemap.xml, llms.txt and llms-full.txt
     pages.main()
-    print("index.html", (SITE / "index.html").stat().st_size // 1024, "KB; window states:", ", ".join(tw_states()))
+    print("index.html", (SITE / "index.html").stat().st_size // 1024, "KB")

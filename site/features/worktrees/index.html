@@ -32,9 +32,9 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=093fefbd">
+<link rel="stylesheet" href="/assets/ask/ask.css?v=7da861d9">
 <script src="/assets/ask/pre.js?v=61c7021e"></script>
-<script src="/assets/ask/ask.js?v=738cb717" defer></script>
+<script src="/assets/ask/ask.js?v=6763565e" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -226,10 +226,11 @@
 <div class="thread">
 <main id="main">
 <article class="doc read" id="top" aria-labelledby="doc-h">
-  <p class="q q-first">Can each agent work in its own git worktree?</p>
+  <p class="q q-first">Trek features</p>
   <header class="doc-head">
-    <h1 id="doc-h">A git worktree for each thread</h1>
-    <div class="doc-intro"><p>Yes. Pick New worktree when you start a thread, and Trek makes a checkout of its own for it on a new branch. Threads in worktrees of their own don’t edit each other’s files. Everything after that, from review to merge, happens in the same thread.</p><time class="read-date" datetime="2026-12-05">Updated 5 December 2026</time></div>
+    <h1 id="doc-h">A Git worktree for each thread</h1>
+    <div class="doc-intro"><p>Start a thread in its own checkout. Each agent can edit files on a separate branch without disturbing your other work.</p><time class="read-date" datetime="2026-12-05">Updated 5 December 2026</time></div><div class="stage scene-worktrees" data-panel><div class="piece"><strong>New thread runs in</strong><div class="choices"><button type="button" aria-pressed="true" data-place="Local">Local</button><button type="button" aria-pressed="false" data-place="New worktree">New worktree</button></div>
+        <p>Fix the login redirect</p><p class="feedback" aria-live="polite">Current folder · main</p></div><div class="outcome" data-result role="status" hidden><strong></strong><span></span></div><small>Interactive example</small></div>
   </header>
   <div class="reading"><nav class="contents" aria-label="On this page"><strong>On this page</strong><a href="#start-a-thread-in-a-worktree">Start a thread in a worktree</a><a href="#where-it-goes">Where it goes, and its branch</a><a href="#your-env-files-come-along">Your .env files come along</a><a href="#review-commit-and-merge">Review, commit and merge</a><a href="#removing-a-worktree">Removing a worktree</a><a href="#worktrees-from-other-apps">Worktrees from other apps</a><a href="#platforms">Platforms</a><a href="#faq">Questions</a><a href="#sources">Sources</a></nav><div class="prose"><h2 id="start-a-thread-in-a-worktree">Start a thread in a worktree</h2>
 <p>On a new thread in a Git project, the composer has a chip that reads Local. Click it, and the menu New thread runs in offers two places.</p>
@@ -237,7 +238,7 @@
 <li>Local, the project folder.</li>
 <li>New worktree, a branch of its own.</li>
 </ul>
-<figure class="crop fig crop-menu"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/worktree-night@1x.webp 253w, /assets/img/ask/worktree-night.webp?v=66a8677a 506w" sizes="(max-width: 333px) 100vw, 253px" width="253" height="134"><img class="" src="/assets/img/ask/worktree-paper.webp?v=1ae591df" srcset="/assets/img/ask/worktree-paper@1x.webp 253w, /assets/img/ask/worktree-paper.webp?v=1ae591df 506w" sizes="(max-width: 333px) 100vw, 253px" width="253" height="134" alt="Trek&#x27;s menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own." loading="lazy" decoding="async"></picture><figcaption>Where a new thread runs.</figcaption></figure>
+<figure class="crop fig crop-menu"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/worktree-night@1x.webp?v=91c579a6 1x, /assets/img/ask/worktree-night.webp?v=66a8677a 2x" width="253" height="134"><img src="/assets/img/ask/worktree-paper.webp?v=1ae591df" srcset="/assets/img/ask/worktree-paper@1x.webp?v=264779e0 1x, /assets/img/ask/worktree-paper.webp?v=1ae591df 2x" width="253" height="134" alt="Trek&#x27;s menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own." loading="lazy" decoding="async"></picture><figcaption>Where a new thread runs.</figcaption></figure>
 <p>Pick New worktree and send. Beside the chip, Trek shows which branch the worktree will start from. The choice is fixed once the thread starts.</p>
 <p>To make worktrees the default for a project, open Project Settings and set Runs in, under New threads, to New worktree. If another thread is already editing the folder you’re in, the composer says Another thread is also editing this folder, with Use a worktree next time. That opens a new thread set to New worktree.</p>
 
@@ -261,7 +262,7 @@
 <li>Merge into main, or whatever your base branch is called. It merges on your computer, in the project folder. Trek refuses, with the reason, unless the project folder is on the base branch and clean and the worktree has nothing uncommitted. A merge with conflicts is stopped and the files are listed.</li>
 </ul>
 <p>When the agent in a thread runs <code>gh pr create</code>, <code>gh pr checks</code> or <code>gh pr merge</code>, Trek shows a card that follows that pull request: its merge state, checks and conflicts, refreshed from the GitHub CLI while the card is open. The card’s Merge merges the pull request on GitHub. Merge into main in the Git tool merges on your computer.</p>
-<figure class="crop fig crop-pr"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/pr-night@1x.webp 611w, /assets/img/ask/pr-night.webp?v=fe9dbb40 1222w" sizes="(max-width: 720px) 497px, (max-width: 691px) 100vw, 611px" width="611" height="246"><img class="" src="/assets/img/ask/pr-paper.webp?v=19d80832" srcset="/assets/img/ask/pr-paper@1x.webp 611w, /assets/img/ask/pr-paper.webp?v=19d80832 1222w" sizes="(max-width: 720px) 497px, (max-width: 691px) 100vw, 611px" width="611" height="246" alt="A pull request card in a Trek thread: Refresh sessions in the auth middleware, number 128, its branch feat/session-refresh drawn beside main, ready to merge with no conflicts and three checks passed, with a Merge button." loading="lazy" decoding="async"></picture><figcaption>A pull request card in a thread, with its checks and a Merge button.</figcaption></figure>
+<figure class="crop fig crop-pr"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/pr-night@1x.webp?v=26b2fca7 1x, /assets/img/ask/pr-night.webp?v=fe9dbb40 2x" width="611" height="246"><img src="/assets/img/ask/pr-paper.webp?v=19d80832" srcset="/assets/img/ask/pr-paper@1x.webp?v=a64adb19 1x, /assets/img/ask/pr-paper.webp?v=19d80832 2x" width="611" height="246" alt="A pull request card in a Trek thread: Refresh sessions in the auth middleware, number 128, its branch feat/session-refresh drawn beside main, ready to merge with no conflicts and three checks passed, with a Merge button." loading="lazy" decoding="async"></picture><figcaption>A pull request card in a thread, with its checks and a Merge button.</figcaption></figure>
 
 <h2 id="removing-a-worktree">Removing a worktree</h2>
 <p>Trek never removes a worktree by itself, not on merge and not when a pull request closes. You remove one in one of three ways, and each asks first.</p>
@@ -289,7 +290,7 @@
       <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
     </div>
     <div id="download"><div class="ask-card">
-    <p class="ask-card-h"><i class="p-dot" aria-hidden="true"></i><b>Download Trek</b><span data-wait>Waiting on you</span></p>
+    <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
     <div class="get" data-get>
     <fieldset class="get-os"><legend class="vh">Your system</legend><label class="os-k"><input type="radio" name="os-c" value="mac" checked><svg class="os" aria-hidden="true"><use href="#os-apple"/></svg><span>macOS</span></label><label class="os-k"><input type="radio" name="os-c" value="win"><svg class="os" aria-hidden="true"><use href="#os-windows"/></svg><span>Windows</span></label><label class="os-k"><input type="radio" name="os-c" value="linux"><svg class="os" aria-hidden="true"><use href="#os-linux"/></svg><span>Linux</span></label><label class="os-k"><input type="radio" name="os-c" value="cli"><svg class="os" aria-hidden="true"><use href="#os-cli"/></svg><span>Terminal</span></label></fieldset>
     <div class="get-panes">

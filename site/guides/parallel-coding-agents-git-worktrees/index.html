@@ -32,9 +32,9 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=093fefbd">
+<link rel="stylesheet" href="/assets/ask/ask.css?v=7da861d9">
 <script src="/assets/ask/pre.js?v=61c7021e"></script>
-<script src="/assets/ask/ask.js?v=738cb717" defer></script>
+<script src="/assets/ask/ask.js?v=6763565e" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -419,7 +419,7 @@ wt run fix-login -i -- claude</code></pre>
 
 <h2 id="with-trek">With Trek</h2>
 <p>In Trek, a worktree is a choice you make when a thread starts. On a new thread in a git project, click the Local chip in the composer. The menu New thread runs in offers Local, the project folder, and New worktree, a branch of its own. To make New worktree the default for a project, set Project Settings › New threads › Runs in.</p>
-<figure class="crop fig crop-menu"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/worktree-night@1x.webp 253w, /assets/img/ask/worktree-night.webp?v=66a8677a 506w" sizes="(max-width: 333px) 100vw, 253px" width="253" height="134"><img class="" src="/assets/img/ask/worktree-paper.webp?v=1ae591df" srcset="/assets/img/ask/worktree-paper@1x.webp 253w, /assets/img/ask/worktree-paper.webp?v=1ae591df 506w" sizes="(max-width: 333px) 100vw, 253px" width="253" height="134" alt="Trek&#x27;s menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own." loading="lazy" decoding="async"></picture><figcaption>Where a new thread runs.</figcaption></figure>
+<figure class="crop fig crop-menu"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/worktree-night@1x.webp?v=91c579a6 1x, /assets/img/ask/worktree-night.webp?v=66a8677a 2x" width="253" height="134"><img src="/assets/img/ask/worktree-paper.webp?v=1ae591df" srcset="/assets/img/ask/worktree-paper@1x.webp?v=264779e0 1x, /assets/img/ask/worktree-paper.webp?v=1ae591df 2x" width="253" height="134" alt="Trek&#x27;s menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own." loading="lazy" decoding="async"></picture><figcaption>Where a new thread runs.</figcaption></figure>
 <p>Trek runs <code>git worktree add</code> on a new <code>trek/</code> branch named from the first words of your first message. The branch starts from the branch your project folder is on, and the worktree goes in Trek’s own data folder, not in your repository.</p>
 <ul>
 <li><code>.env</code> and <code>.env.local</code> are copied in, if they exist and git ignores them. Change the list for each project under Copy into new worktrees. A folder works, globs don’t.</li>
@@ -442,7 +442,7 @@ wt run fix-login -i -- claude</code></pre>
       <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
     </div>
     <div id="download"><div class="ask-card">
-    <p class="ask-card-h"><i class="p-dot" aria-hidden="true"></i><b>Download Trek</b><span data-wait>Waiting on you</span></p>
+    <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
     <div class="get" data-get>
     <fieldset class="get-os"><legend class="vh">Your system</legend><label class="os-k"><input type="radio" name="os-c" value="mac" checked><svg class="os" aria-hidden="true"><use href="#os-apple"/></svg><span>macOS</span></label><label class="os-k"><input type="radio" name="os-c" value="win"><svg class="os" aria-hidden="true"><use href="#os-windows"/></svg><span>Windows</span></label><label class="os-k"><input type="radio" name="os-c" value="linux"><svg class="os" aria-hidden="true"><use href="#os-linux"/></svg><span>Linux</span></label><label class="os-k"><input type="radio" name="os-c" value="cli"><svg class="os" aria-hidden="true"><use href="#os-cli"/></svg><span>Terminal</span></label></fieldset>
     <div class="get-panes">

@@ -30,22 +30,22 @@ import viz
 CONTENT = b.HERE / "content"
 UPDATED = "2026-12-12"  # the home page and the hubs, when their words last changed
 
-# The captures a body may place: width, height, phone height, class, alt.
+# The captures a body may place: width, height, class, alt.
 PICS = {
-    "approval": (1260, 212, 190, "crop-wide", "Trek's Inbox with Migrate the schema on top, waiting to run ./scripts/migrate.sh --apply, beside Claude Code's approval card with Deny, Allow for session, Always allow and Allow."),
-    "review": (930, 405, 300, "crop-mid", b.ALT["changes"]),
-    "subagents": (894, 302, 250, "crop-sub", "A Codex thread in Trek. It has sent two sub-agents ahead, Map the HTTP routes and Audit error handling, and both show as running in the thread."),
-    "worktree": (253, 134, None, "crop-menu", "Trek's menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own."),
-    "pr": (611, 246, 200, "crop-pr", "A pull request card in a Trek thread: Refresh sessions in the auth middleware, number 128, its branch feat/session-refresh drawn beside main, ready to merge with no conflicts and three checks passed, with a Merge button."),
-    "w-a-split": (1360, 850, 300, "crop-win", b.ALT["split"]),
-    "terminal": (611, 240, 200, "crop-term", "The terminal under a Trek thread after cargo test: 14 passed, 0 failed."),
+    "approval": (1260, 212, "crop-wide", "Trek's Inbox with Migrate the schema on top, waiting to run ./scripts/migrate.sh --apply, beside Claude Code's approval card with Deny, Allow for session, Always allow and Allow."),
+    "review": (930, 405, "crop-mid", b.ALT["changes"]),
+    "subagents": (894, 302, "crop-sub", "A Codex thread in Trek. It has sent two sub-agents ahead, Map the HTTP routes and Audit error handling, and both show as running in the thread."),
+    "worktree": (253, 134, "crop-menu", "Trek's menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own."),
+    "pr": (611, 246, "crop-pr", "A pull request card in a Trek thread: Refresh sessions in the auth middleware, number 128, its branch feat/session-refresh drawn beside main, ready to merge with no conflicts and three checks passed, with a Merge button."),
+    "w-a-split": (1360, 850, "crop-win", b.ALT["split"]),
+    "terminal": (611, 240, "crop-term", "The terminal under a Trek thread after cargo test: 14 passed, 0 failed."),
 }
 
 
 def figure(name, caption=""):
-    w, h, phone, cls, alt = PICS[name]
+    w, h, cls, alt = PICS[name]
     cap = f"<figcaption>{caption}</figcaption>" if caption else ""
-    return f'<figure class="crop fig {cls}">{b.pic(name, w, h, alt, phone=phone)}{cap}</figure>'
+    return f'<figure class="crop fig {cls}">{b.pic(name, w, h, alt)}{cap}</figure>'
 
 
 def label_cells(body):
@@ -285,7 +285,7 @@ class Text(HTMLParser):
     """A page's <main> as plain Markdown-like text: headings, paragraphs, lists, tables and code.
     The download card, the explorable window and anything hidden from screen readers are left out.
     A matrix cell's word and note stay, though they're hidden from sight: they are its facts."""
-    SKIP = {"ask-card", "tw", "op-comp", "op-work", "vh", "pm", "go"}
+    SKIP = {"ask-card", "workspace", "stage", "vh", "pm", "go"}
     BLOCK = {"p", "li", "h1", "h2", "h3", "tr", "pre", "figcaption", "time", "summary"}
 
     def __init__(self):

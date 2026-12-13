@@ -11,33 +11,13 @@ Updated: 2026-12-12
 
 # Every agent. One trail.
 
-Run Claude Code, Codex, OpenCode, Cursor and Copilot side by side in one desktop window. One inbox, with the logins you already use.
+Run Claude Code, Codex and more side by side in one desktop app. One inbox, with the logins you already use.
 
-[Download Trek ↓](https://trekdesktop.com#download) [GitHub ↗](https://github.com/dokyit/Trek)
+[Download Trek ↓](https://trekdesktop.com#download) [View on GitHub ↗](https://github.com/dokyit/Trek) Free and open source · Mac, Windows and Linux (preview)
 
-Free and open source for Mac, Windows and Linux (preview).
+## Bring your agents.
 
-## Explore Trek
-
-How does the Inbox work?
-
-## One inbox. What needs you is on top.
-
-Every thread from every agent sits in one sidebar. A thread that waits on an approval, a question or a plan goes to the top, with the reason in words.
-
-Can I undo what an agent did?
-
-## Review every turn. Undo any of them.
-
-Each turn shows the files it changed. Comment on a line and send it to the agent. Undo a turn and, in a git repository, its files go back too. Edit it, retry it or fork it.
-
-Which agents does it run?
-
-## The agents you already use.
-
-Trek drives each vendor's own CLI, so your subscriptions work as they do in the terminal. Trek never copies or sends those credentials. Ask one agent to check another's plan.
-
-### Agents
+Trek runs each agent’s own CLI. Your subscriptions work just as they do in the terminal.
 
 - Claude Code
 
@@ -49,8 +29,6 @@ Trek drives each vendor's own CLI, so your subscriptions work as they do in the 
 
 - GitHub Copilot
 
-- Droid
-
 - Kimi
 
 - Qwen Code
@@ -59,71 +37,75 @@ Trek drives each vendor's own CLI, so your subscriptions work as they do in the 
 
 - Devin
 
-- Antigravity CLI
-
 - Goose
 
 - Amp
 
 - Pi
 
-- any agent that speaks ACP
+Also supports Droid, Antigravity CLI and other agents that speak ACP.
 
-### API keys and local models
+01
 
-- Anthropic
+## A second opinion, right in the thread
 
-- OpenAI
+Ask another agent to check a plan before the first one edits a file. Its advice comes back to the same conversation.
 
-- Gemini
+[Explore delegation →](https://trekdesktop.com/features/delegation/)
 
-- OpenRouter
+02
 
-- DeepSeek
+## A separate checkout for each task
 
-- xAI
+Give a new thread its own Git worktree. Two agents can change the same project without writing over each other’s files.
 
-- Mistral
+[Explore worktrees →](https://trekdesktop.com/features/worktrees/)
 
-- Groq
+03
 
-- Ollama
+## Show the agent exactly what you mean
 
-- LM Studio
+Open a page beside the chat. Pick an element to send it to the agent, then watch the agent check the result.
 
-- llama.cpp or MLX (Mac)
+[Explore the browser →](https://trekdesktop.com/features/browser/)
 
-### Sub-agents, in their thread
+04
 
-Here Codex has sent two ahead. Each has its own row and its own clock.
+## One inbox across every project
 
-Can each agent work in its own git worktree?
+When a thread needs an answer, it moves to the top. Reply there while the rest keep working.
 
-## Yes. Give each thread its own.
+[Explore the inbox →](https://trekdesktop.com/features/inbox/)
 
-On a new thread in a Git project, pick New worktree before you send. Trek makes the checkout on a trek/ branch off the branch you're on. The thread runs there with whichever agent you picked, so Claude Code in one thread and Codex in another don't edit each other's files. From the thread you can commit, push, open a pull request or merge the branch back.
+## How does Trek compare?
 
-[Worktrees step by step, with the git commands](https://trekdesktop.com/guides/parallel-coding-agents-git-worktrees/)
+[Compare desktop apps →](https://trekdesktop.com/compare/)
 
-Where a new thread runs.
+## Common questions
 
-The branch's pull request, live in its thread.
+### What does Trek cost?
 
-What else is in the window?
+Trek is free and open source under Apache 2.0. Your agents’ subscriptions and API usage are separate.
 
-## A terminal, a Browser and an editor.
+### Can I use my existing logins?
 
-A real terminal next to every thread. A Browser your agents can drive, with element picking and devtools. An editor beside the agent, where you keep or undo its hunks.
+Yes. Trek runs each agent’s own CLI. Sign in as you would in a terminal. You don’t need a Trek account.
 
-What is the full list?
+### Where does my code go?
 
-## Everything Trek does.
+Threads, keys and settings stay on your computer. Prompts and code go to the agents and providers you choose, just as they do in a terminal.
 
-Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial, or a preview.
+### Which computers can run Trek?
+
+Trek runs on macOS 13 or later and Windows 11. Linux is available as a preview.
+
+### Can I follow work from my phone?
+
+Trek for iPhone and iPad connects to your Mac so you can read threads and answer questions away from your desk.
+
+### What else can Trek do?
 
 ### Agents
-
-### 14
 
 - Your CLI agents, with the logins you have
 
@@ -154,8 +136,6 @@ Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial,
 - Agent CLI updates, one click away
 
 ### Inbox and threads
-
-### 15
 
 - One inbox, with what needs you on top
 
@@ -189,8 +169,6 @@ Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial,
 
 ### Code and review
 
-### 9
-
 - Each turn’s changes, to review or undo
 
 - Comment on lines and send them to the agent
@@ -210,8 +188,6 @@ Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial,
 - A file explorer and a real terminal
 
 ### Tools
-
-### 12
 
 - A browser your agents can drive
 
@@ -239,8 +215,6 @@ Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial,
 
 ### Make it yours
 
-### 7
-
 - Four themes, Paper or Night
 
 - Glass, and painted or ASCII backgrounds
@@ -256,8 +230,6 @@ Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial,
 - Study, with an agent as your tutor
 
 ### Native
-
-### 8
 
 - A menu bar or tray icon: idle, working, needs you
 
@@ -275,37 +247,7 @@ Grouped the way the app is. A tag marks what is Mac only, not on Linux, partial,
 
 - Delete all Trek data in one step
 
-Where does my code go?
-
-## On your computer, and to the agents you choose.
-
-Your agents, your providersPrompts and code go to the agents and providers you choose, through their own tools or your API keys, as they do in a terminal. Trek never copies or sends their logins.Usage data only with a yesTrek asks once. Say no and it sends nothing but feedback you choose to send.Never in usage dataPrompts, code, file names, paths, transcripts, keys and account emails.
-
-[Everything Trek and this site send](https://trekdesktop.com/privacy/)
-
-How is it different from what I use now?
-
-## Trek beside the app you use now.
-
-- [Trek vs the Claude desktop app and agent viewClaude Code in Anthropic’s desktop app and agent view. Trek runs it beside other agents.](https://trekdesktop.com/compare/claude-code/)
-
-- [Trek vs the Codex appCodex in OpenAI’s ChatGPT desktop app. Trek runs Codex in the same inbox as Claude Code.](https://trekdesktop.com/compare/codex-app/)
-
-- [Trek vs ConductorA Mac app from Meta with a workspace per task. Trek runs on Mac and Windows, with Linux in preview.](https://trekdesktop.com/compare/conductor/)
-
-- [Trek vs Paradev (formerly Superset)Superset is now Paradev, an open-source Mac app with a worktree for every task. Trek runs on Windows too.](https://trekdesktop.com/compare/superset/)
-
-- [Trek vs NimbalystA visual workspace for agents, docs and mockups. Trek puts many agents in one inbox.](https://trekdesktop.com/compare/nimbalyst/)
-
-- [Trek vs T3 CodeOne server with desktop, web and phone clients. Trek is one desktop app built in Rust.](https://trekdesktop.com/compare/t3-code/)
-
-- [Trek vs OrcaAn open-source agent IDE that can also run agents over SSH and in cloud VMs. Trek keeps agents on computers you own.](https://trekdesktop.com/compare/orca/)
-
-- [Trek vs cmux and tmuxTerminals that run any agent in panes. Trek shows each agent’s work as a thread.](https://trekdesktop.com/compare/cmux-tmux/)
-
-- [Trek vs Vibe KanbanA local web app with a worktree per workspace. Trek is a desktop app with an inbox.](https://trekdesktop.com/compare/vibe-kanban/)
-
-[All of them in one table](https://trekdesktop.com/compare/) · [Guides](https://trekdesktop.com/guides/) · [Features](https://trekdesktop.com/features/)
+[Get support →](https://trekdesktop.com/support/)
 
 ---
 
@@ -638,11 +580,11 @@ Settings › Connections gives your agents other services, more than 180 of them
 URL: https://trekdesktop.com/features/inbox/
 Updated: 2026-12-04
 
-How do I see which of my coding agents is waiting on me?
+Trek features
 
-# One inbox for every agent that needs you
+# One inbox for every agent
 
-Trek lists every thread waiting on you in an Inbox above your projects, with the reason on each row, for Claude Code, Codex and every other agent it runs. You answer in the same card, whichever agent asked.
+Open a question, review a plan or grant a permission. Threads waiting for you rise above your projects.
 
 Updated 4 December 2026
 
@@ -759,11 +701,11 @@ Yes. Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP a
 URL: https://trekdesktop.com/features/worktrees/
 Updated: 2026-12-05
 
-Can each agent work in its own git worktree?
+Trek features
 
-# A git worktree for each thread
+# A Git worktree for each thread
 
-Yes. Pick New worktree when you start a thread, and Trek makes a checkout of its own for it on a new branch. Threads in worktrees of their own don’t edit each other’s files. Everything after that, from review to merge, happens in the same thread.
+Start a thread in its own checkout. Each agent can edit files on a separate branch without disturbing your other work.
 
 Updated 5 December 2026
 
@@ -868,11 +810,11 @@ Only if the branch has nothing its base branch doesn’t, or if you choose Remov
 URL: https://trekdesktop.com/features/browser/
 Updated: 2026-12-04
 
-Can my coding agent use a browser inside the app?
+Trek features
 
-# A browser beside the chat that your agents can use
+# Browse beside your agent
 
-Yes. Open the Browser from the right panel and you get a web view next to the chat. You can pick an element on the page and send it to the agent. The agent can open, read and use the same page through Trek’s browser tools, and you see each step.
+Pick an element and send it to the chat. Your agent can click, type and check the result while you watch.
 
 Updated 4 December 2026
 
@@ -983,11 +925,11 @@ Yes. On a Wayland desktop Trek runs through Xwayland, where the Browser works. I
 URL: https://trekdesktop.com/features/computer-use/
 Updated: 2026-12-12
 
-Can a coding agent use other apps on my Mac without taking over my screen?
+Trek features
 
-# Background computer use on a Mac for coding agents
+# Share a Mac window with an agent
 
-Yes. Trek, the ChatGPT desktop app and the Claude desktop app each let an agent work in the background on a Mac. Trek does it for every agent it runs. The agent works in one app window behind yours, reading its controls, clicking and typing, while you keep the pointer and keyboard. On Windows, and on Linux in an X11 session, it works in front.
+Let your agent click and type in one window in the background while you keep working in another.
 
 Updated 12 December 2026
 
@@ -1080,11 +1022,11 @@ Every agent Trek runs, once the setting is on. That means Claude Code, Codex, Op
 URL: https://trekdesktop.com/features/delegation/
 Updated: 2026-12-04
 
-Can Claude Code ask Codex for a second opinion before it changes my code?
+Trek features
 
-# Get a second opinion from another coding agent
+# Get a second opinion
 
-Yes. In Trek, Claude Code can ask Codex, or another agent or model you have set up, for a read-only review before it changes anything, then decide what to do. It can also hand a scoped task to a sub-agent, or start a thread of your own for longer work. Without Trek, Claude Code can run codex exec, which is read-only by default, or use OpenAI’s Codex plugin, whose review commands check changes Claude has already made.
+Ask Codex to review Claude Code’s plan before it edits a file. Choose which models to consult and how they work together.
 
 Updated 4 December 2026
 

@@ -6,8 +6,6 @@
       slides the thumb, copies commands, points each file at the latest release once GitHub's API
       answers (version and sizes come from there, never from the page), and on a phone offers to
       send the page to a computer. Saying yes to it clears the Inbox: "You said yes".
-   2. The explorable Trek window: one real capture per state, and the places in it that answer a
-      click. It opens in Night when the system is dark.
    3. Optional transitions respect reduced motion. */
 (() => {
   "use strict";
@@ -145,7 +143,7 @@
 
   // Saying yes: a download, a copied command or a sent link clears the one thing that waited.
   function yes() {
-    for (const el of all("[data-wait]")) el.textContent = "You said yes";
+    for (const el of all("[data-wait]")) el.textContent = "Ready to install";
     for (const el of all(".ask-card")) el.classList.add("is-done");
     for (const el of all("[data-inbox-n]")) el.textContent = "0";
   }
@@ -199,164 +197,95 @@
     latest().then((rel) => { if (rel) paint(rel); });
   });
 
-  /* ---- 2. the explorable window ---- */
-  function windowOf(el) {
-    const states = JSON.parse(el.querySelector("[data-tw-states]").textContent);
-    const frame = el.querySelector(".tw-frame");
-    const spots = el.querySelector("[data-tw-spots]");
-    const say = el.querySelector("[data-tw-say]");
-    const sayBox = el.querySelector(".tw-say");
-    const hint = el.querySelector("[data-tw-hint]");
-    const ring = el.querySelector(".tw-ring");
-    const themeBtn = el.querySelector("[data-tw-theme]");
-    const themeSay = el.querySelector("[data-tw-theme-say]");
-    const resetBtn = el.querySelector("[data-tw-reset]");
-    const first = el.dataset.first;
-    const sys = () => (dark.matches ? "night" : "paper");
-    let theme = sys();
-    let now = first;
-    const imgs = new Map();
-    const src = (id, th, half) => `/assets/img/ask/${states[id].img}-${th}${half ? "@1x" : ""}.webp`;
-
-    // The first capture came as a <picture> that follows the system. From here this script picks
-    // the theme, so it becomes a plain picture of the theme it already shows (the same file).
-    const firstImg = el.querySelector(".tw-img");
-    const pictureEl = firstImg.closest("picture");
-    if (pictureEl) {
-      firstImg.srcset = `${src(first, theme, true)} 1360w, ${src(first, theme, false)} 2720w`;
-      firstImg.src = src(first, theme, false);
-      pictureEl.replaceWith(firstImg);
-    }
-    imgs.set(`${first}|${theme}`, firstImg);
-    el.dataset.shot = theme;
-
-    function image(id, th) {
-      const k = `${id}|${th}`;
-      if (imgs.has(k)) return imgs.get(k);
-      const im = new Image(1360, 850);
-      im.className = "tw-img";
-      im.dataset.state = id;
-      im.alt = states[id].alt;
-      im.decoding = "async";
-      im.sizes = firstImg.sizes;
-      im.srcset = `${src(id, th, true)} 1360w, ${src(id, th, false)} 2720w`;
-      im.src = src(id, th, false);
-      frame.prepend(im);
-      imgs.set(k, im);
-      return im;
-    }
-    function warm(id) { for (const s of states[id].spots) if (states[s.to]) image(s.to, theme); }
-
-    // On a phone the rows in the capture are too small to tap: the same places as named buttons under it.
-    const list = document.createElement("div");
-    list.className = "tw-list";
-    list.setAttribute("role", "group");
-    list.setAttribute("aria-label", "Open in the window");
-    el.querySelector(".tw-cap").before(list);
-    list.addEventListener("click", (e) => {
-      const b = e.target.closest("button");
-      if (!b) return;
-      el.classList.remove("is-fresh");
-      show(b.dataset.to, { by: b.dataset.key || "row" });
+  // A local, scripted version of the two example threads in the product captures.
+  for (const desk of all("[data-workspace]")) {
+    const find = selector => desk.querySelector(selector);
+    const run = find("[data-run]");
+    const note = find("[data-note]");
+    const change = find("[data-diff]");
+    const patches = all(".patch", desk);
+    const edits = find("[data-edit]");
+    const review = find("[data-review]");
+    const originals = [edits, review].map(el => el.innerHTML);
+    const pause = ms => calm ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms));
+    change.addEventListener("click", () => {
+      patches[1].open = true;
+      patches[1].querySelector("summary").focus({ preventScroll: true });
+      patches[1].scrollIntoView({ block: "center", behavior: calm ? "instant" : "smooth" });
     });
-    const views = all("[data-view]", el);
-    for (const button of views) {
-      button.addEventListener("click", () => show((states[now].after ? "b-" : "") + button.dataset.view));
-    }
-    function draw(id) {
-      for (const button of views) button.setAttribute("aria-pressed", String(button.dataset.view === id.replace(/^b-/, "")));
-      spots.textContent = "";
-      list.textContent = "";
-      for (const s of states[id].spots) {
-        if (!states[s.to]) continue;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "tw-spot";
-        b.setAttribute("aria-label", s.label);
-        b.dataset.to = s.to;
-        if (s.key) b.dataset.key = s.key;
-        if (s.to === "migrate" || s.key === "allow") b.dataset.nudge = "";
-        for (const k of ["x", "y", "w", "h"]) b.style.setProperty(`--${k}`, s[k]);
-        spots.append(b);
-        const c = document.createElement("button");
-        c.type = "button";
-        c.className = "tw-chip";
-        c.dataset.to = s.to;
-        if (s.key) { c.dataset.key = s.key; c.classList.add("is-allow"); }
-        c.textContent = s.label.replace(/^Open /, "").split(",")[0];
-        if (s.key) list.prepend(c); else list.append(c);
-      }
-    }
-
-    async function show(id, opts = {}) {
-      if (!states[id] || (id === now && !opts.force)) return;
-      const next = image(id, theme);
-      try { await next.decode(); } catch (_) { /* shown when it arrives */ }
-      for (const im of imgs.values()) { im.classList.toggle("is-under", im.classList.contains("is-on") && im !== next); im.classList.remove("is-on"); }
-      next.classList.add("is-on");
-      setTimeout(() => { for (const im of imgs.values()) im.classList.remove("is-under"); }, 320);
-      now = id;
-      draw(id);
-      if (!opts.quiet) {
-        say.textContent = states[id].say;
-        if (hint) hint.hidden = true;
-        sayBox.classList.remove("is-new");
-        if (!calm) { void sayBox.offsetWidth; sayBox.classList.add("is-new"); }
-      }
-      if (resetBtn) resetBtn.hidden = !states[id].after;
-      el.classList.toggle("is-after", Boolean(states[id].after));
-      warm(id);
-    }
-
-    function press(e) {
-      const r = frame.getBoundingClientRect();
-      ring.style.setProperty("--rx", `${e.clientX - r.left + frame.scrollLeft}px`);
-      ring.style.setProperty("--ry", `${e.clientY - r.top + frame.scrollTop}px`);
-      ring.classList.remove("is-go");
-      if (!calm) { void ring.offsetWidth; ring.classList.add("is-go"); }
-    }
-    spots.addEventListener("click", (e) => {
-      const b = e.target.closest(".tw-spot");
-      if (!b) return;
-      if (e.clientX || e.clientY) press(e);
-      el.classList.remove("is-fresh");
-      show(b.dataset.to, { by: b.dataset.key || "row" });
+    run.addEventListener("click", async () => {
+      if (run.getAttribute("aria-disabled") === "true") return;
+      run.setAttribute("aria-disabled", "true");
+      run.textContent = "Working…";
+      change.hidden = true;
+      for (const patch of patches) patch.hidden = true;
+      note.textContent = "Two threads running";
+      find("[data-incoming]").textContent = "No questions";
+      edits.textContent = "Reading the argument parser in cli.rs…";
+      review.textContent = "Checking how the CLI writes output…";
+      await pause(950);
+      edits.textContent = "Adding --verbose to Config…";
+      review.textContent = "Reading the sync command…";
+      await pause(1000);
+      edits.innerHTML = originals[0];
+      patches[0].hidden = false;
+      patches[0].open = true;
+      note.textContent = "Claude Code finished. Reviewing…";
+      await pause(950);
+      review.innerHTML = originals[1];
+      patches[1].hidden = false;
+      patches[1].open = false;
+      find("[data-incoming]").textContent = "Review the verbose flag";
+      note.textContent = "One suggestion in sync.rs";
+      change.hidden = false;
+      run.textContent = "Replay example ↻";
+      run.removeAttribute("aria-disabled");
     });
-
-    const label = () => { themeSay.textContent = theme === "night" ? "Paper" : "Night"; themeBtn.setAttribute("aria-pressed", String(theme !== sys())); };
-    async function setTheme(th) {
-      if (th === theme) return;
-      const ready = image(now, th);
-      try { await ready.decode(); } catch (_) { /* shown when it arrives */ }
-      theme = th;
-      el.dataset.shot = th;
-      if (themeBtn) label();
-      el.classList.add("is-swap");
-      await show(now, { force: true, quiet: true });
-      requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("is-swap", "is-swapping")));
-    }
-    if (themeBtn) {
-      label();
-      themeBtn.addEventListener("click", () => setTheme(theme === "night" ? "paper" : "night"));
-    }
-    // The system turning dark or light takes the window with it.
-    dark.addEventListener("change", () => setTheme(sys()));
-    if (resetBtn) resetBtn.addEventListener("click", () => show(first, { by: "reset" }));
-
-    el.classList.add("is-live", "is-fresh");
-    draw(first);
-    // Fetch the neighbours once the window is near the screen, not before.
-    new IntersectionObserver((es, io) => { if (es.some((x) => x.isIntersecting)) { warm(first); io.disconnect(); } }, { rootMargin: "400px" }).observe(el);
-    // On a computer, the other theme's first picture too, once the page is idle, so a change of
-    // system theme swaps it at once.
-    if (matchMedia("(min-width: 721px)").matches) {
-      addEventListener("load", () => (window.requestIdleCallback || setTimeout)(() => {
-        const other = image(first, theme === "night" ? "paper" : "night");
-        if (other.decode) other.decode().catch(() => {});
-      }), { once: true });
-    }
   }
-  for (const el of all("[data-tw]")) windowOf(el);
+
+  for (const panel of all("[data-panel]")) {
+    const feedback = panel.querySelector(".feedback");
+    const result = panel.querySelector("[data-result]");
+    function show(title, message) {
+      result.querySelector("strong").textContent = title;
+      result.querySelector("span").textContent = message;
+      result.hidden = false;
+    }
+    panel.addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      const data = button.dataset;
+      if ("place" in data || "answer" in data) {
+        for (const choice of all("button", panel)) choice.setAttribute("aria-pressed", String(choice === button));
+      }
+      if ("place" in data) {
+        const separate = data.place !== "Local";
+        feedback.textContent = separate ? "New branch from main" : "Current folder · main";
+        show(separate ? "trek/fix-the-login-redirect" : "main", separate ? "This thread gets a separate checkout." : "Edits go into the project folder.");
+      } else if ("answer" in data) {
+        feedback.textContent = "Answered · Inbox clear";
+        show("Claude Code", "I’ll send verbose logs to " + data.answer + ".");
+      } else if ("pick" in data) {
+        const picked = button.getAttribute("aria-pressed") !== "true";
+        button.setAttribute("aria-pressed", String(picked));
+        if (picked) show("Attached to chat", '<button>Subscribe</button>');
+        else result.hidden = true;
+        feedback.textContent = picked ? "Pick again to remove the element." : "Pick the Subscribe button to attach it to the chat.";
+      } else if ("access" in data) {
+        const on = button.getAttribute("aria-checked") !== "true";
+        button.setAttribute("aria-checked", String(on));
+        button.textContent = on ? "On" : "Off";
+        if (on) show("Mac permissions", "Allow Accessibility to click and type in the chosen window.");
+        else result.hidden = true;
+      } else if ("consult" in data) {
+        const expanded = button.getAttribute("aria-expanded") !== "true";
+        button.setAttribute("aria-expanded", String(expanded));
+        if (expanded) show("Codex · Advice", "Keep stdout clean for scripts. Write verbose logs to stderr and test both streams.");
+        else result.hidden = true;
+        button.lastChild.textContent = expanded ? " Hide advice" : " Consult Codex";
+      }
+    });
+  }
 
   /* ---- 3. the page ---- */
   // A change of system theme repaints at once: nothing fades through a mix of both. Turning

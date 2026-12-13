@@ -32,9 +32,9 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=093fefbd">
+<link rel="stylesheet" href="/assets/ask/ask.css?v=7da861d9">
 <script src="/assets/ask/pre.js?v=61c7021e"></script>
-<script src="/assets/ask/ask.js?v=738cb717" defer></script>
+<script src="/assets/ask/ask.js?v=6763565e" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -323,7 +323,7 @@
   <div class="reading"><nav class="contents" aria-label="On this page"><strong>On this page</strong><a href="#steps">Run agents in parallel worktrees with Trek</a><a href="#what-trek-does">What Trek does when it makes a worktree</a><a href="#env-and-setup">Copy .env files and run a setup script in each worktree</a><a href="#compared">Trek, Conductor, Pane and claude --worktree compared</a><a href="#which">Which one to pick</a><a href="#from-conductor">Moving from Conductor to Trek</a><a href="#faq">Questions</a><a href="#sources">Sources</a></nav><div class="prose"><h2 id="steps">Run agents in parallel worktrees with Trek</h2>
 <p>Each thread in Trek has its own agent and model. Give each one a worktree, and Claude Code on one bug and Codex on another never touch each other’s files.</p>
 <ol class="steps"><li id="steps-1">Install Trek, choose Add project in the sidebar and pick your repository’s folder. It needs at least one commit, and the folder must be on a branch.</li><li id="steps-2">Start a new thread and pick its agent, such as Claude Code, and the model.</li><li id="steps-3">In the composer, click the chip that reads Local and choose New worktree. Beside it, Trek shows the branch the worktree will start from.</li><li id="steps-4">Type the task and send. Trek runs <code>git worktree add</code> on a new <code>trek/</code> branch named from your first words, copies your ignored <code>.env</code> files in and starts the agent in that folder.</li><li id="steps-5">Start another thread, pick Codex or any other agent, choose New worktree again and send. Each thread now edits its own folder on its own branch.</li><li id="steps-6">When a thread is done, open Git in the right panel. It lists what the branch changed against its base. Commit, push, create a pull request, or merge into the base branch on your computer.</li></ol>
-<figure class="crop fig crop-menu"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/worktree-night@1x.webp 253w, /assets/img/ask/worktree-night.webp?v=66a8677a 506w" sizes="(max-width: 333px) 100vw, 253px" width="253" height="134"><img class="" src="/assets/img/ask/worktree-paper.webp?v=1ae591df" srcset="/assets/img/ask/worktree-paper@1x.webp 253w, /assets/img/ask/worktree-paper.webp?v=1ae591df 506w" sizes="(max-width: 333px) 100vw, 253px" width="253" height="134" alt="Trek&#x27;s menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own." loading="lazy" decoding="async"></picture><figcaption>Where a new thread runs, in Trek’s composer.</figcaption></figure>
+<figure class="crop fig crop-menu"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/worktree-night@1x.webp?v=91c579a6 1x, /assets/img/ask/worktree-night.webp?v=66a8677a 2x" width="253" height="134"><img src="/assets/img/ask/worktree-paper.webp?v=1ae591df" srcset="/assets/img/ask/worktree-paper@1x.webp?v=264779e0 1x, /assets/img/ask/worktree-paper.webp?v=1ae591df 2x" width="253" height="134" alt="Trek&#x27;s menu for where a new thread runs: Local, the project folder, or New worktree, a branch of its own." loading="lazy" decoding="async"></picture><figcaption>Where a new thread runs, in Trek’s composer.</figcaption></figure>
 <p>To make New worktree the default for a project, open Project Settings and set Runs in, under New threads, to New worktree. Every thread sits in one sidebar with its branch name. A thread that stops for an approval or a question goes to the top of the Inbox, whichever agent it runs.</p>
 
 <h2 id="what-trek-does">What Trek does when it makes a worktree</h2>
@@ -418,7 +418,7 @@ npm install</code></pre>
       <p class="close-lede">Free and open source, for macOS, Windows and Linux (a preview). No Trek account.</p>
     </div>
     <div id="download"><div class="ask-card">
-    <p class="ask-card-h"><i class="p-dot" aria-hidden="true"></i><b>Download Trek</b><span data-wait>Waiting on you</span></p>
+    <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
     <div class="get" data-get>
     <fieldset class="get-os"><legend class="vh">Your system</legend><label class="os-k"><input type="radio" name="os-c" value="mac" checked><svg class="os" aria-hidden="true"><use href="#os-apple"/></svg><span>macOS</span></label><label class="os-k"><input type="radio" name="os-c" value="win"><svg class="os" aria-hidden="true"><use href="#os-windows"/></svg><span>Windows</span></label><label class="os-k"><input type="radio" name="os-c" value="linux"><svg class="os" aria-hidden="true"><use href="#os-linux"/></svg><span>Linux</span></label><label class="os-k"><input type="radio" name="os-c" value="cli"><svg class="os" aria-hidden="true"><use href="#os-cli"/></svg><span>Terminal</span></label></fieldset>
     <div class="get-panes">
