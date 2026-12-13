@@ -11,6 +11,7 @@
 //! Sign-ins: a code to enter (Microsoft's) is left for the phone to show and open; a browser
 //! sign-in opens in this computer's browser, since its page comes back to this computer.
 
+use crate::bots::Character;
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
 use gpui_kit::{AssetSource as _, Context};
@@ -68,14 +69,26 @@ fn category_key(c: Category) -> String {
     format!("{c:?}").to_lowercase()
 }
 
-/// The hash a phone keeps one of Trek's characters by.
-fn pal_hash(n: u8) -> String {
-    super::icons::hash_of(&format!("pal:{n}"))
+/// Phones, including older versions, already request these as PNGs.
+pub(super) enum Picture {
+    Character(Character),
+    File(String, Vec<u8>, bool),
 }
 
-fn avatar_hash(a: &Avatar) -> String {
+/// The hash a phone keeps one of Trek's characters by.
+fn pal_hash(n: u8) -> String {
+    super::icons::hash_of(
+        &Character {
+            n,
+            features: Default::default(),
+        }
+        .key(),
+    )
+}
+
+fn avatar_hash(a: &Avatar, features: bots::store::Features) -> String {
     match a {
-        Avatar::Pal(n) => pal_hash(Avatar::shape(*n)),
+        Avatar::Pal(n) => super::icons::hash_of(&Character { n: *n, features }.key()),
         Avatar::Image(path) => super::icons::hash_of(&format!("file:{}", path.display())),
     }
 }
@@ -180,7 +193,7 @@ impl Workspace {
                     can_pause: caps.pause.yes(),
                     can_take_over: conflict.is_some(),
                     busy: self.bots.busy.contains(&b.id),
-                    avatar: Some(avatar_hash(&b.avatar())),
+                    avatar: Some(avatar_hash(&b.avatar(), b.features)),
                     answer: (b.platform == Platform::GrokBot)
                         .then(|| {
                             self.bots.log(&b.id).and_then(|log| {
@@ -569,7 +582,15 @@ impl Workspace {
             effort: None,
             schedule,
             routine,
-            avatar: pal.map(Avatar::pal),
+            // The companion sends the role's suggestion even without a user choice.
+            avatar: pal.map(|n| {
+                if role.is_some_and(|r| r.pal == n) {
+                    Avatar::available(&self.bots.bots, n)
+                } else {
+                    Avatar::pal(n)
+                }
+            }),
+            features: Default::default(),
             project,
             access: None,
         };
@@ -840,16 +861,7 @@ impl Workspace {
     pub(super) fn remote_integration_icon(
         &self,
         req: &tr::IconRequest,
-    ) -> Option<tr::HostResult<(String, Vec<u8>, bool)>> {
-        let pal = |n: u8| -> tr::HostResult<(String, Vec<u8>, bool)> {
-            let n = n.clamp(1, bots::PALS);
-            let bytes = crate::assets::Assets
-                .load(&format!("bots/pal-{n}-128.png"))
-                .ok()
-                .flatten()
-                .ok_or_else(|| tr::HostError::not_found("No such character"))?;
-            Ok((format!("pal:{n}"), bytes.into_owned(), false))
-        };
+    ) -> Option<tr::HostResult<Picture>> {
         if let Some(id) = &req.integration {
             return Some((|| {
                 let path = crate::settings_view::marketplace::logo_path(id)
@@ -859,7 +871,7 @@ impl Workspace {
                     .ok()
                     .flatten()
                     .ok_or_else(|| tr::HostError::not_found("No logo for that"))?;
-                Ok((
+                Ok(Picture::File(
                     format!("integration:{id}"),
                     bytes.into_owned(),
                     path.ends_with(".svg"),
@@ -867,7 +879,10 @@ impl Workspace {
             })());
         }
         if let Some(n) = req.pal {
-            return Some(pal(n));
+            return Some(Ok(Picture::Character(Character {
+                n: n.clamp(1, bots::PALS),
+                features: Default::default(),
+            })));
         }
         let id = req.bot.as_ref()?;
         let Some(bot) = self.bot(id) else {
@@ -876,13 +891,16 @@ impl Workspace {
             )));
         };
         Some(match bot.avatar() {
-            Avatar::Pal(n) => pal(Avatar::shape(n)),
+            Avatar::Pal(n) => Ok(Picture::Character(Character {
+                n,
+                features: bot.features,
+            })),
             Avatar::Image(path) => std::fs::read(&path)
                 .map(|bytes| {
                     let svg = path
                         .extension()
                         .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-                    (format!("file:{}", path.display()), bytes, svg)
+                    Picture::File(format!("file:{}", path.display()), bytes, svg)
                 })
                 .map_err(|_| tr::HostError::not_found("Its picture isn't there any more.")),
         })

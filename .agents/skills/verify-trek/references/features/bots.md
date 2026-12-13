@@ -11,7 +11,7 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 - What it's doing is said in words: **Working**, **Needs you** (ember), **Finished** (emerald), **On a timer** (the chip shows when, "weekdays 08:30"), and **Paused** only when the user paused it. An idle bot shows its role and newest line, no state word.
 - The sidebar's Bots row shows a count of the bots that need you.
 
-**Characters.** Desktop draws eight soft characters in eight colors. In New bot, choose a role, then a shape and a swatch. Settings has the same picker. Existing characters keep their numbers and a bot without one gets its own from its id. In the list and chat they breathe, blink, follow the pointer and hop on press. Reduce Motion holds the pose. The phone still uses the original picture for each shape. Any image of your own can be picked instead; it's copied into `bots/avatars/` in Trek's data folder.
+**Characters.** New bot and Settings offer eight shapes and eight colors, eyes, mouths, accessories and Shuffle. Automatic choices use an unused shape and color while one remains. Saved choices and uploaded images stay in place. The list and chat portraits blink, look around, nap and react to pats and task changes. Reduce Motion holds the pose. The companion receives a still PNG of the same character through the existing icon request.
 
 **The chat** (right, `bot-chat`):
 

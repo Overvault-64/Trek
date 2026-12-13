@@ -45,6 +45,9 @@ pub struct Bot {
     /// Its picture (none: one of Trek's characters, picked by its id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<Avatar>,
+    /// Separate from the original tagged avatar so older desktops can still read the list.
+    #[serde(default, skip_serializing_if = "Features::is_default")]
+    pub features: Features,
     /// A chat app's bot: who may reach it and which Trek bot answers them (`super::gateway`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<super::gateway::Link>,
@@ -55,6 +58,21 @@ pub struct Bot {
     /// Runs sent with the current reply route. IDs only; no topic or token is persisted here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_events: Vec<String>,
+}
+
+/// Zero inherits the character's own expression. Unknown values render as defaults.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Features {
+    pub eyes: u8,
+    pub mouth: u8,
+    pub accessory: u8,
+}
+
+impl Features {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A bot's picture.
@@ -68,6 +86,42 @@ pub enum Avatar {
 }
 
 impl Avatar {
+    /// Prefer the role's shape and the original matching colors. Walk every
+    /// shape before repeating one and only reuse a pair after all 64 are taken.
+    pub fn available(bots: &[Bot], preferred: u8) -> Self {
+        let mut taken = [[false; 8]; 8];
+        for bot in bots {
+            if let Some(Avatar::Pal(n)) = bot.avatar {
+                taken[(Self::shape(n) - 1) as usize][Self::palette(n) as usize] = true;
+            }
+        }
+        for shift in 0..8 {
+            for offset in 0..8 {
+                let shape = (Self::shape(preferred) - 1 + offset) % 8;
+                let color = (shape + shift) % 8;
+                if !taken[shape as usize][color as usize] {
+                    return Self::styled(shape + 1, color);
+                }
+            }
+        }
+        Self::pal(preferred)
+    }
+
+    /// Resolve old missing avatars once, reserving all existing choices first.
+    pub fn assign_missing(bots: &mut [Bot]) -> bool {
+        let mut changed = false;
+        for i in 0..bots.len() {
+            if bots[i].avatar.is_none() {
+                let Self::Pal(seed) = Self::for_id(&bots[i].id) else {
+                    unreachable!()
+                };
+                bots[i].avatar = Some(Self::available(bots, seed));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The character a bot without a picture gets: the same one every time, from its id.
     pub fn for_id(id: &str) -> Avatar {
         let n = id
@@ -127,6 +181,7 @@ impl Bot {
             cursor: None,
             created: crate::store::now_ms(),
             avatar: None,
+            features: Features::default(),
             link: None,
             replies: None,
             reply_events: vec![],
@@ -533,6 +588,31 @@ mod tests {
         assert_eq!(TrekBot::asked("And shorter"), "And shorter");
         // Someone typing the words is shown as typed.
         assert_eq!(TrekBot::asked("Now: hi"), "Now: hi");
+    }
+
+    #[test]
+    fn defaults_fill_all_pairs_once_and_survive_reloading() {
+        let mut bots: Vec<_> = (0..64).map(|_| Bot::new(Platform::Trek, "Test")).collect();
+        bots[63].avatar = Some(Avatar::styled(1, 5));
+        bots[63].features = Features {
+            eyes: 2,
+            mouth: 1,
+            accessory: 3,
+        };
+        let mut photo = Bot::new(Platform::Trek, "Photo");
+        photo.avatar = Some(Avatar::Image("photo.png".into()));
+        bots.push(photo.clone());
+        assert!(Avatar::assign_missing(&mut bots));
+        assert_eq!(bots[63].avatar, Some(Avatar::styled(1, 5)));
+        assert_eq!(bots[64], photo);
+        for (i, b) in bots.iter().enumerate() {
+            assert!(!bots[..i].iter().any(|a| a.avatar == b.avatar));
+        }
+        let mut loaded: Vec<Bot> =
+            serde_json::from_slice(&serde_json::to_vec(&bots).unwrap()).unwrap();
+        assert!(!Avatar::assign_missing(&mut loaded));
+        assert_eq!(loaded, bots);
+        assert_eq!(Avatar::available(&loaded, 4), Avatar::Pal(4));
     }
 
     #[test]

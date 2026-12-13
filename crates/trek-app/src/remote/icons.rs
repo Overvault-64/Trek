@@ -87,19 +87,31 @@ impl Workspace {
         // A listed server's logo, a bot's character or picture (`integrations.rs`): pictures as
         // they are, in their own colours.
         if let Some(found) = self.remote_integration_icon(&req) {
-            let (spec, bytes, svg) = match found {
+            use super::integrations::Picture;
+            let source = match found {
                 Ok(found) => found,
                 Err(e) => {
                     let _ = reply.send(Err(e));
                     return;
                 }
             };
-            let hash = hash_of(&spec);
             cx.background_executor()
                 .spawn(async move {
-                    let png = match svg {
-                        true => svg_png(&bytes),
-                        false => bytes_png(&bytes),
+                    let (hash, png) = match source {
+                        Picture::Character(character) => (
+                            hash_of(&character.key()),
+                            character
+                                .png()
+                                .map_err(|e| tr::HostError::other(e.to_string())),
+                        ),
+                        Picture::File(spec, bytes, svg) => (
+                            hash_of(&spec),
+                            if svg {
+                                svg_png(&bytes)
+                            } else {
+                                bytes_png(&bytes)
+                            },
+                        ),
                     };
                     let _ = reply.send(png.map(|png| tr::Icon {
                         agent: None,

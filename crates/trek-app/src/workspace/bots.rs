@@ -116,6 +116,7 @@ pub struct NewTrekBot {
     pub schedule: Option<bots::Schedule>,
     pub routine: String,
     pub avatar: Option<Avatar>,
+    pub features: bots::store::Features,
     /// The folder it works in (none: a folder of its own for each conversation). The study
     /// folder makes its conversations study sessions (a Study partner, `bots::partner`).
     pub project: Option<PathBuf>,
@@ -129,6 +130,9 @@ impl Workspace {
         if !self.bots.loaded {
             self.bots.loaded = true;
             self.bots.bots = bots::store::load();
+            if Avatar::assign_missing(&mut self.bots.bots) {
+                self.bots_save();
+            }
             // A chat app's bot from before Trek's bots could answer for one: nobody is paired
             // and the user answers, as they did, until they pick a bot on its page.
             for b in self.bots.bots.iter_mut() {
@@ -543,6 +547,7 @@ impl Workspace {
         }
         let id = bot.id.clone();
         self.bots.bots.push(bot);
+        Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         self.bot_note(&id, format!("Added from {}", platform.label()), false);
         self.bots.selected = Some(id.clone());
@@ -612,6 +617,7 @@ impl Workspace {
         }
         let mut bot = Bot::new(Platform::Trek, &new.name);
         bot.avatar = new.avatar;
+        bot.features = new.features;
         bot.trek = Some(TrekBot {
             role: new.role.trim().to_string(),
             instructions: new.instructions.trim().to_string(),
@@ -632,6 +638,7 @@ impl Workspace {
             .unwrap_or_default();
         let id = bot.id.clone();
         self.bots.bots.push(bot);
+        Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         self.bot_note(&id, "Made in Trek", false);
         self.bots.selected = Some(id.clone());
@@ -930,6 +937,7 @@ impl Workspace {
         &mut self,
         id: &str,
         avatar: Avatar,
+        features: bots::store::Features,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let avatar = match avatar {
@@ -952,6 +960,7 @@ impl Workspace {
             return Err("That bot is gone.".into());
         };
         b.avatar = Some(avatar);
+        b.features = features;
         self.bots_save();
         cx.notify();
         Ok(())
@@ -1874,6 +1883,10 @@ impl Workspace {
         gateway.remote_id = Some("openclaw/main".into());
         gateway.detail = "openclaw/main".into();
         gateway.paused = true;
+        // Also exercise the companion's customized portrait path in the demo.
+        juniper.features.accessory = 2;
+        cue.features.accessory = 1;
+        maple.features.accessory = 3;
         let logs = [
             (
                 &helper.id,
@@ -1998,6 +2011,7 @@ impl Workspace {
         self.bots.bots = vec![
             maple, juniper, quill, bramble, scout, helper, cue, echo, brief, gateway,
         ];
+        Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         for b in self.bots.bots.clone() {
             self.bot_log_save(&b.id);
