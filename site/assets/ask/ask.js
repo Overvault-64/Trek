@@ -237,58 +237,142 @@
 
   const opening = document.querySelector(".summit");
   if (opening) {
-    const motion = matchMedia("(min-width:801px) and (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)");
+    const motion = matchMedia("(prefers-reduced-motion: no-preference)");
     const canvas = document.createElement("canvas");
+    canvas.className = "dot-trail";
     canvas.setAttribute("aria-hidden", "true");
-    canvas.width = canvas.height = 640;
     const ctx = canvas.getContext("2d");
-    const layer = document.createElement("div");
-    layer.className = "dot-trail";
-    layer.append(canvas);
-    opening.prepend(layer);
-    ctx.scale(2, 2);
-    let x, y, last, frame, color;
-    // A small patch follows the same centered 16px grid as the static dots.
-    // Each sample fades out on its own clock, even if the pointer stays put.
-    const trail = [];
-    function draw(now) {
-      frame = 0;
-      ctx.clearRect(0, 0, 320, 320);
-      while (trail.length && now - trail[0].time >= 460) trail.shift();
-      if (!trail.length || !motion.matches) return;
-      canvas.style.transform = 'translate(' + (x - 160) + 'px,' + (y - 160) + 'px)';
-      ctx.fillStyle = color;
-      for (let i = -144; i <= 144; i += 16) {
-        for (let j = -144; j <= 144; j += 16) {
-          let strength = 0;
-          for (const point of trail) {
-            const d = ((x+i-point.x)**2 + (y+j-point.y)**2) / 16384;
-            if (d < 1) strength = Math.max(strength, (1-d)**2 * (1-(now-point.time)/460)**2);
-          }
-          if (strength < .01) continue;
-          ctx.globalAlpha = strength * .55;
-          ctx.beginPath();
-          ctx.arc(160+i, 160+j, 1 + strength * .85, 0, Math.PI*2);
-          ctx.fill();
+    opening.prepend(canvas);
+
+    // Only dots reached by a pointer or wave need to be drawn. Each has its
+    // own expiry so a quick sweep leaves a continuous, gently fading trail.
+    const dots = new Map();
+    const step = 16, fade = 1050;
+    let frame, pending, touch, width, height, color, intro;
+    // Keep the dots subdued behind the actual lines of text, including
+    // wrapped copy on phones. Measure once per gesture, never per frame.
+    let lines;
+    function measureText() {
+      const rect = opening.getBoundingClientRect();
+      const range = document.createRange();
+      lines = [];
+      for (const el of all(".intro h1, .intro > p, .get-meta, .get-os, .mobile-download, .views", opening)) {
+        range.selectNodeContents(el);
+        for (const box of range.getClientRects()) {
+          lines.push({ left: box.left - rect.left, right: box.right - rect.left,
+            top: box.top - rect.top, bottom: box.bottom - rect.top });
         }
       }
+    }
+    function light(cx, cy, wave = false) {
+      if (!motion.matches) return;
+      const w = opening.clientWidth, h = opening.clientHeight;
+      if (w !== width || h !== height) {
+        dots.clear();
+        lines = null;
+        width = w;
+        height = h;
+        const scale = Math.min(devicePixelRatio, 2);
+        canvas.width = Math.round(w * scale);
+        canvas.height = Math.round(h * scale);
+        ctx.scale(scale, scale);
+      }
+      if (!lines) measureText();
+      const now = performance.now();
+      const radius = wave ? Math.min(800, width * .8) : Math.min(270, width * .44);
+      const left = width / 2 + step * Math.ceil((Math.max(0, cx-radius) - width / 2) / step);
+      for (let y = 6 + step * Math.max(0, Math.ceil((cy-radius-6)/step)); y < Math.min(height, cy+radius); y += step) {
+        for (let x = left; x < Math.min(width, cx+radius); x += step) {
+          const distance = Math.hypot(x-cx, y-cy) / radius;
+          if (distance >= 1) continue;
+          const key = y * width + x;
+          let dot = dots.get(key);
+          if (!dot) {
+            const behindText = lines.some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom);
+            dot = { x, y, until: 0, crest: 0, opacity: behindText ? .22 : .68 };
+            dots.set(key, dot);
+          }
+          if (wave) {
+            dot.crest = now + 100 + distance * 850;
+            dot.amplitude = .85 * (1 - distance ** 2);
+          } else {
+            dot.until = Math.max(dot.until, now + fade * (1 - distance ** 2));
+          }
+        }
+      }
+    }
+    function draw(now) {
+      if (pending) {
+        const rect = opening.getBoundingClientRect();
+        light(pending.clientX - rect.left, pending.clientY - rect.top);
+        pending = null;
+      }
+      ctx.fillStyle = color;
+      for (const [key, dot] of dots) {
+        const { x, y, until, crest } = dot;
+        ctx.clearRect(x-4, y-4, 8, 8);
+        const age = now - crest;
+        const ripple = crest ? dot.amplitude * Math.max(0, 1 - Math.abs(age) / (age < 0 ? 130 : 530)) : 0;
+        const power = Math.min(1, Math.max(ripple, (until-now)/fade, 0));
+        if (power === 0) {
+          if (age >= 0) dots.delete(key);
+          continue;
+        }
+        ctx.globalAlpha = dot.opacity * power;
+        ctx.beginPath();
+        ctx.arc(x, y, 1 + 1.75 * power, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (!dots.size) lines = null;
+      frame = dots.size ? requestAnimationFrame(draw) : null;
+    }
+    function schedule() {
+      if (frame || !motion.matches) return;
+      color = getComputedStyle(opening).getPropertyValue("--work");
       frame = requestAnimationFrame(draw);
     }
+    function follow(point) {
+      if (!motion.matches) return;
+      pending = point;
+      schedule();
+    }
+    const passive = { passive: true };
+    opening.addEventListener("pointerdown", e => {
+      if (!motion.matches || !e.isPrimary) return;
+      if (e.pointerType === "touch") touch = e;
+      follow(e);
+    }, passive);
     opening.addEventListener("pointermove", e => {
-      if (!motion.matches || navigator.maxTouchPoints || e.pointerType !== "mouse") return;
-      const rect = opening.getBoundingClientRect();
-      const px = e.clientX - rect.left, py = e.clientY - rect.top;
-      if (py > 620) return;
-      x = rect.width/2 + 16*Math.round((px-rect.width/2)/16);
-      y = 310 + 16*Math.round((py-310)/16);
-      const time = performance.now();
-      if (trail.length && time - last < 24) trail.pop();
-      else last = time;
-      trail.push({x:px, y:py, time});
-      if (!frame) {
-        color = getComputedStyle(opening).getPropertyValue("--work");
-        frame = requestAnimationFrame(draw);
+      if (e.isPrimary) follow(e);
+    }, passive);
+    // Native scrolling cancels pointer events. Keep tracking the finger
+    // without capturing it, changing touch-action or delaying the scroll.
+    opening.addEventListener("touchmove", e => {
+      if (e.touches.length === 1) follow(e.touches[0]);
+    }, passive);
+    opening.addEventListener("pointercancel", () => { touch = null; }, passive);
+    opening.addEventListener("pointerup", e => {
+      if (!touch || e.pointerId !== touch.pointerId) return;
+      if (Math.hypot(e.clientX-touch.clientX, e.clientY-touch.clientY) < 12 && e.timeStamp-touch.timeStamp < 500) {
+        const rect = opening.getBoundingClientRect();
+        light(e.clientX-rect.left, e.clientY-rect.top, true);
+        schedule();
       }
+      touch = null;
+    }, passive);
+    if (motion.matches) {
+      intro = setTimeout(() => {
+        if (opening.getBoundingClientRect().top < 0 || document.hidden) return;
+        light(opening.clientWidth * .32, 125, true);
+        schedule();
+      }, 450);
+    }
+    motion.addEventListener("change", () => {
+      clearTimeout(intro);
+      cancelAnimationFrame(frame);
+      frame = pending = touch = lines = null;
+      dots.clear();
+      if (width) ctx.clearRect(0, 0, width, height);
     });
   }
 

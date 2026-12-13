@@ -901,15 +901,14 @@ html:not(.js) .detail button { display: none; }
 .summit::before { content: ""; position: absolute; inset: 0 0 auto; height: 620px; z-index: -1; pointer-events: none;
   background: radial-gradient(circle, var(--bd-2) .85px, transparent 1px) center / 16px 16px;
   mask-image: radial-gradient(ellipse 62% 75% at 50% 32%, transparent 35%, #0007 83%, transparent); }
-@media (max-width:800px) { .summit::before { display: none; } }
+
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   .views button { transition: background .18s, color .18s, transform .2s var(--out); }
   .views button:hover { transform: translateY(-2px); }
   .views button:active { transform: scale(.96); }
 }
 
-.dot-trail { position: absolute; inset: 0 0 auto; height: 620px; overflow: clip; pointer-events: none; z-index: -1; }
-.dot-trail canvas { display: block; width: 320px; height: 320px; }
+.dot-trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
 .workspace { position: relative; border-top: 1px solid var(--bd); padding-block: 56px; min-height: min(43vw, 550px); display: flex; flex-direction: column; justify-content: center; }
 .workspace details { width: 38%; border-bottom: 1px solid var(--bd); }
 .workspace summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; font: 560 clamp(22px,2vw,30px)/1.2 var(--display); padding: 16px 0; }
