@@ -54,6 +54,13 @@ fn room(width: Pixels, settings: bool) -> bool {
     !settings || width <= px(0.) || width >= px(SETTINGS_W + PAGE_LEAST)
 }
 
+/// Whether a page measured at `before` and now at `width` is to be drawn again: room for its
+/// settings came or went, or they're in its place and as wide as it is.
+fn resized(before: Pixels, width: Pixels, settings: bool) -> bool {
+    let fits = room(width, settings);
+    room(before, settings) != fits || (!fits && before != width)
+}
+
 impl BotsView {
     /// `bot`'s page under its header.
     pub(super) fn muse_page(
@@ -109,10 +116,8 @@ impl BotsView {
                         let before = area.replace(bounds).size.width;
                         let all = width + if listed { px(LIST_W) } else { px(0.) };
                         let all_before = whole.replace(all);
-                        // Room for the settings or the list came or went: drawn again.
-                        if room(before, settings) != room(width, settings)
-                            || crowded(all_before) != crowded(all)
-                        {
+                        // Or room for the list came or went.
+                        if resized(before, width, settings) || crowded(all_before) != crowded(all) {
                             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
                         }
                     },
@@ -227,7 +232,7 @@ impl BotsView {
 
 #[cfg(test)]
 mod tests {
-    use super::{crowded, px, room};
+    use super::{crowded, px, resized, room};
 
     #[test]
     fn muses_page_makes_way_for_its_settings_only_where_theres_no_room() {
@@ -235,6 +240,16 @@ mod tests {
         assert!(room(px(0.), true), "nothing measured yet");
         assert!(room(px(1200.), true));
         assert!(!room(px(700.), true));
+    }
+
+    #[test]
+    fn settings_in_the_pages_place_stay_as_wide_as_it_is() {
+        // The list of bots left, and the settings have its room too.
+        assert!(resized(px(132.), px(432.), true));
+        assert!(!resized(px(432.), px(432.), true));
+        assert!(resized(px(1000.), px(700.), true), "no room beside it now");
+        assert!(!resized(px(1000.), px(900.), true), "beside it as before");
+        assert!(!resized(px(700.), px(600.), false), "no settings up");
     }
 
     #[test]
