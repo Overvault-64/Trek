@@ -64,6 +64,20 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
+    /// A one-line field (2 rem high, or 2.75) has room between its padding and borders for its
+    /// whole line (1.25 rem) at Trek's 14 px rem, so letters keep their tails. The vendored
+    /// library's own tests aren't in the workspace, so its one check of Trek's is here.
+    #[test]
+    fn a_field_has_room_for_its_line() {
+        use gpui_kit::component::Size;
+        use gpui_kit::px;
+        let rem = px(14.);
+        for (size, height) in [(Size::Medium, 2.), (Size::Large, 2.75)] {
+            let room = rem * height - size.input_py() * 2. - px(2.);
+            assert!(room >= rem * 1.25, "{size:?}: {room:?}");
+        }
+    }
+
     #[test]
     fn seven_sizes_on_whole_points_and_five_radii() {
         assert!(text::ALL.windows(2).all(|w| w[0] < w[1]));
