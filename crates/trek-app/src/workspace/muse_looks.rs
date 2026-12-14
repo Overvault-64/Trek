@@ -355,7 +355,7 @@ impl Workspace {
                 show: Show::Answer,
                 ..
             } => self.muse_read(thread),
-            Call::NeedsYou => Ok(says::needs(&self.muse_threads(None), now_ms())),
+            Call::NeedsYou => Ok(self.muse_needs()),
             Call::WhatsNew { since } => self.muse_news(since.as_deref()),
             Call::LookAt {
                 what: Topic::Requests,
@@ -368,6 +368,20 @@ impl Workspace {
             } if let Err(why) = self.muse_may_see_notes() => Err(why),
             _ => return self.muse_look_into(call.clone(), label.to_string(), cx),
         })
+    }
+
+    /// What waits for the person: the threads that are there for Muse, and how much of the
+    /// staff's is, whose threads aren't.
+    fn muse_needs(&self) -> String {
+        let threads = says::needs(&self.muse_threads(None), now_ms());
+        match self.staff_needs_you() {
+            0 => threads,
+            n => format!(
+                "{threads}\n\nThe user's staff waits for {}, in Trek on the {}: Bots, Staff. look_at staff says for what.",
+                says::count(n, "answer", "answers"),
+                self.muse_place(false).computer
+            ),
+        }
     }
 
     fn muse_look_into(&mut self, call: Call, label: String, cx: &mut Context<Self>) -> Said {
@@ -633,6 +647,7 @@ async fn look(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, call: &Call) -> A
             Topic::Recap => recap(this, cx, find.as_deref()).await,
             Topic::Notes => notes(this, cx, find.as_deref(), id.as_deref()).await,
             Topic::Bots => bots(this, cx, id.as_deref()).await,
+            Topic::Staff => staff(this, cx, id.as_deref()).await,
             Topic::Settings => settings(this, cx).await,
             Topic::Models => models(this, cx, find.as_deref()).await,
             Topic::Connections => connections(this, cx).await,
@@ -1593,6 +1608,143 @@ async fn bots(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, id: Option<&str>)
         "{have}\n\nRoles one can be hired for: {}. Agents it can run on: {}.",
         roles.join("; "),
         agents.join(", ")
+    ))
+}
+
+/// The staff: who's on it, what they spent, and what they were asked. The words of its requests
+/// are the person's and its bots', which are in no project, so they go where everything does;
+/// Muse's own are its to see.
+async fn staff(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, id: Option<&str>) -> Answer {
+    use tr::{PartState, StaffState};
+    let staff = ask(this, cx, |reply| tr::HostRequest::Staff { reply }).await?;
+    let all = this
+        .read_with(cx, |ws, _| {
+            ws.muse_control().is_some_and(|c| c.all_projects)
+        })
+        .map_err(|_| CLOSING.to_string())?;
+    let name = |id: &str| {
+        (staff.members.iter().find(|m| m.bot_id == id))
+            .map_or_else(|| "a bot".to_string(), |m| quoted(&m.name, NAME))
+    };
+    let stands = |r: &tr::StaffWork| match r.state {
+        StaffState::Working if staff.paused => "held while the staff is paused",
+        StaffState::Working => "under way",
+        StaffState::CutOff => "cut off when Trek quit, and goes on when the user says so",
+        StaffState::Reported => "done: its lead has reported back",
+        // Why may be in a service's words, and name the person's account there.
+        StaffState::Ended => "over, without a report (Trek says why)",
+    };
+    let part = |p: &tr::StaffPart, words: bool| {
+        let state = match p.state {
+            PartState::Waiting => "waits its turn",
+            PartState::NeedsYes => "needs the user's yes before it leaves the computer",
+            PartState::Working => "is being worked on",
+            PartState::Asks => "waits for the user to answer its bot",
+            PartState::Answered => "was answered",
+            PartState::Failed => "wasn't answered (Trek says why)",
+        };
+        let text = match words {
+            true => format!(": {}", quoted(&p.text, 300)),
+            false => String::new(),
+        };
+        format!(
+            "A part for {} {state}{text} [id {}]",
+            quoted(&p.to, NAME),
+            p.id
+        )
+    };
+    if let Some(id) = id {
+        let r =
+            (staff.requests.iter().find(|r| r.id == id)).ok_or("The staff has no such request.")?;
+        let mut out = vec![format!("This request to the staff is {}.", stands(r))];
+        out.extend(r.parts.iter().map(|p| format!("- {}", part(p, all))));
+        match (all, r.report.trim().is_empty()) {
+            (true, false) => out.push(format!(
+                "\nIts lead's report.\n{WHOSE}\n\n{}",
+                passage(&r.report, PAGE, false)
+            )),
+            (false, false) => out.push(
+                "What bots say is shared with Muse along with all projects, so Trek has the report."
+                    .into(),
+            ),
+            (_, true) => {}
+        }
+        return Ok(out.join("\n"));
+    }
+    let others = || {
+        let names: Vec<String> = staff.others.iter().map(|n| quoted(n, NAME)).collect();
+        match names.is_empty() {
+            true => String::new(),
+            false => format!(
+                "\n\nBots that aren't on it and can be: {}.",
+                names.join(", ")
+            ),
+        }
+    };
+    let Some(lead) = staff.lead.as_ref().filter(|_| staff.members.len() > 1) else {
+        return Ok(format!(
+            "The user has no staff: none of their bots work together yet. One of Trek's own bots leads it, with at least one more.{}",
+            others()
+        ));
+    };
+    let money = |(spent, most): (f64, f64)| {
+        let d = super::bot_staff::dollars;
+        format!("spent {} of {} today", d(spent), d(most))
+    };
+    let who: Vec<String> = (staff.members.iter())
+        .map(|m| {
+            let role = match m.bot_id == *lead {
+                true => "leads it".to_string(),
+                false => one_line(&m.role, NAME),
+            };
+            let what = [
+                Some(role),
+                m.money.map(money),
+                m.over.then(|| "at today's limit".into()),
+                m.paused.then(|| "paused".into()),
+            ];
+            let what: Vec<String> = what.into_iter().flatten().collect();
+            format!("- {}: {}", quoted(&m.name, NAME), what.join(", "))
+        })
+        .collect();
+    // All that's under way, and the latest of the rest.
+    let over = |r: &&tr::StaffWork| matches!(r.state, StaffState::Reported | StaffState::Ended);
+    let shown = (staff.requests.iter().filter(|r| !over(r)))
+        .chain(staff.requests.iter().filter(over).take(5));
+    let asked: Vec<String> = shown
+        .flat_map(|r| {
+            let text = match (r.muse, all) {
+                (true, _) => format!("Muse asked {}", quoted(&r.text, 300)),
+                (false, true) => format!("The user asked {}", quoted(&r.text, 300)),
+                (false, false) => "A request of the user's".into(),
+            };
+            let waits = (r.parts.iter())
+                .filter(|p| p.state == PartState::NeedsYes)
+                .map(|p| format!("  {}", part(p, all)));
+            let line = format!(
+                "- {text}, {}: {} [id {}]",
+                says::ago(now_ms() - r.at),
+                stands(r),
+                r.id
+            );
+            std::iter::once(line).chain(waits).collect::<Vec<_>>()
+        })
+        .collect();
+    let asked = match asked.is_empty() {
+        true => "Nothing has been asked of it.".to_string(),
+        false => format!("What it was asked:\n{}", asked.join("\n")),
+    };
+    let paused = match staff.paused {
+        true => "It's paused. ",
+        false => "",
+    };
+    Ok(format!(
+        "{paused}{} leads the user's staff, the bots of theirs that work together. Together they've {}.\n{}\n\n{asked}{}\n\nRoles: {}, or a bot's own.",
+        name(lead),
+        money(staff.money),
+        who.join("\n"),
+        others(),
+        staff.roles.join(", "),
     ))
 }
 

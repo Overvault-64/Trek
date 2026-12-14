@@ -76,6 +76,7 @@ pub enum Topic {
     Recap,
     Notes,
     Bots,
+    Staff,
     Settings,
     Models,
     Connections,
@@ -138,6 +139,7 @@ pub enum Want {
         act: ConnectAct,
     },
     Bot(BotAct),
+    Staff(StaffAct),
     Trek(TrekAct),
 }
 
@@ -204,6 +206,8 @@ pub enum Setting {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Off {
     Bot(String),
+    /// The bots that work together, all of them.
+    Staff,
     Connection(String),
 }
 
@@ -286,6 +290,39 @@ pub struct Hire {
     pub agent: Option<String>,
     pub schedule: Option<String>,
     pub routine: Option<String>,
+}
+
+/// What the person's staff (their bots that work together) is to do, or who's on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum StaffAct {
+    Ask(String),
+    /// Who is on it, all of them by name, the lead too: whoever isn't leaves.
+    Set {
+        lead: String,
+        members: Vec<OnStaff>,
+    },
+    Resume,
+    /// More money today, for one of them or for all.
+    AllowMore(Option<String>),
+    Stop(String),
+    GoOn(String),
+    /// Whether a part leaves the computer.
+    Part {
+        request: String,
+        part: String,
+        allow: bool,
+    },
+    Skip {
+        request: String,
+        part: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OnStaff {
+    pub bot: String,
+    /// The one it has, if left out.
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -429,6 +466,7 @@ struct NoteArgs {
 #[serde(deny_unknown_fields)]
 struct OffArgs {
     bot: Option<String>,
+    staff: Option<bool>,
     connection: Option<String>,
     request_id: String,
 }
@@ -499,6 +537,26 @@ struct BotArgs {
     schedule: Option<String>,
     routine: Option<String>,
     request_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StaffArgs {
+    action: String,
+    text: Option<String>,
+    lead: Option<String>,
+    members: Option<Vec<MemberArgs>>,
+    bot: Option<String>,
+    staff_request: Option<String>,
+    part: Option<String>,
+    request_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberArgs {
+    bot: String,
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -606,6 +664,7 @@ impl Call {
                 Topic::Recap => "Look at Basecamp",
                 Topic::Notes => "Read notes",
                 Topic::Bots => "Look at bots",
+                Topic::Staff => "Look at staff",
                 Topic::Settings => "Look at settings",
                 Topic::Models => "List models",
                 Topic::Connections => "Look at connections",
@@ -697,10 +756,12 @@ impl Want {
             }
             "turn_off" => {
                 let a: OffArgs = read(args)?;
-                let off = match (named(a.bot, "bot")?, named(a.connection, "connection")?) {
-                    (Some(bot), None) => Off::Bot(bot),
-                    (None, Some(name)) => Off::Connection(name),
-                    _ => return Err("Give a bot or a connection, one of them.".into()),
+                let (bot, connection) = (named(a.bot, "bot")?, named(a.connection, "connection")?);
+                let off = match (bot, connection, a.staff.unwrap_or_default()) {
+                    (Some(bot), None, false) => Off::Bot(bot),
+                    (None, Some(name), false) => Off::Connection(name),
+                    (None, None, true) => Off::Staff,
+                    _ => return Err("Give a bot, a connection or staff, one of them.".into()),
                 };
                 (Want::TurnOff(off), a.request_id)
             }
@@ -820,6 +881,11 @@ impl Want {
                 };
                 (Want::Bot(act), a.request_id)
             }
+            "manage_staff" => {
+                let a: StaffArgs = read(args)?;
+                let request = a.request_id.clone();
+                (Want::Staff(staff(a)?), request)
+            }
             "manage_trek" => {
                 let a: TrekArgs = read(args)?;
                 let rule = || -> Result<Rule, String> {
@@ -871,6 +937,7 @@ impl Want {
             Want::Note { of: None, .. } => "Write a note",
             Want::Note { of: Some(_), .. } => "Change a note",
             Want::TurnOff(Off::Bot(_)) => "Pause a bot",
+            Want::TurnOff(Off::Staff) => "Pause the staff",
             Want::TurnOff(Off::Connection(_)) => "Turn off a connection",
             Want::Answer { .. } => "Answer an agent",
             Want::Access { .. } => "Change access",
@@ -879,6 +946,9 @@ impl Want {
             Want::Connection { .. } => "Change a connection",
             Want::Bot(BotAct::Hire(_)) => "Hire a bot",
             Want::Bot(_) => "Change a bot",
+            Want::Staff(StaffAct::Ask(_)) => "Ask the staff",
+            Want::Staff(StaffAct::Part { .. }) => "Answer for a bot",
+            Want::Staff(_) => "Change the staff",
             Want::Trek(_) => "Change Trek",
         }
     }
@@ -951,6 +1021,67 @@ fn line(v: Option<String>, what: &str) -> Result<Option<String>, String> {
         return Err(format!("Bad {what}: it's one line of plain characters."));
     }
     Ok(Some(text.to_string()))
+}
+
+fn staff(a: StaffArgs) -> Result<StaffAct, String> {
+    let members = a.members.filter(|m| !m.is_empty());
+    let given = [
+        ("text", some(a.text.clone()).is_some()),
+        ("lead", some(a.lead.clone()).is_some()),
+        ("members", members.is_some()),
+        ("bot", some(a.bot.clone()).is_some()),
+        ("staff_request", some(a.staff_request.clone()).is_some()),
+        ("part", some(a.part.clone()).is_some()),
+    ];
+    let takes: &[&str] = match a.action.as_str() {
+        "ask" => &["text"],
+        "set" => &["lead", "members"],
+        "resume" => &[],
+        "allow_more" => &["bot"],
+        "stop" | "go_on" => &["staff_request"],
+        "send_part" | "decline_part" | "skip_part" => &["staff_request", "part"],
+        _ => return Err("action is ask, set, resume, allow_more, stop, go_on, send_part, decline_part or skip_part.".into()),
+    };
+    if let Some((extra, _)) = (given.iter()).find(|(what, is)| *is && !takes.contains(what)) {
+        return Err(format!("{} takes no {extra}.", a.action));
+    }
+    let of = |v: Option<String>, what: &str| {
+        id(needed(some(v), what)?)
+            .map_err(|_| format!("Bad {what}. look_at staff gives it in brackets."))
+    };
+    let request = |v| of(v, "staff_request");
+    Ok(match a.action.as_str() {
+        "ask" => StaffAct::Ask(words(&a.text.unwrap_or_default(), "text")?),
+        "set" => StaffAct::Set {
+            lead: needed(named(a.lead, "lead")?, "lead")?,
+            members: match members.unwrap_or_default() {
+                all if all.len() > MAX_LIST => {
+                    return Err(format!("A staff is at most {MAX_LIST} bots."));
+                }
+                all => (all.into_iter())
+                    .map(|m| {
+                        Ok(OnStaff {
+                            bot: needed(named(Some(m.bot), "bot")?, "bot")?,
+                            role: named(m.role, "role")?,
+                        })
+                    })
+                    .collect::<Result<_, String>>()?,
+            },
+        },
+        "resume" => StaffAct::Resume,
+        "allow_more" => StaffAct::AllowMore(named(a.bot, "bot")?),
+        "stop" => StaffAct::Stop(request(a.staff_request)?),
+        "go_on" => StaffAct::GoOn(request(a.staff_request)?),
+        "skip_part" => StaffAct::Skip {
+            request: request(a.staff_request)?,
+            part: of(a.part, "part")?,
+        },
+        act => StaffAct::Part {
+            request: request(a.staff_request)?,
+            part: of(a.part, "part")?,
+            allow: act == "send_part",
+        },
+    })
 }
 
 /// A connection's values, with nothing of one in an error.
@@ -1172,6 +1303,23 @@ mod tests {
             ("send_message", json!({ "message": "hi" })),
             ("turn_off", json!({})),
             ("turn_off", json!({ "bot": "a", "connection": "b" })),
+            ("turn_off", json!({ "bot": "a", "staff": true })),
+            ("turn_off", json!({ "staff": false })),
+            ("manage_staff", json!({ "action": "pause" })),
+            ("manage_staff", json!({ "action": "ask" })),
+            ("manage_staff", json!({ "action": "resume", "bot": "a" })),
+            (
+                "manage_staff",
+                json!({ "action": "set", "members": [{ "bot": "a" }] }),
+            ),
+            (
+                "manage_staff",
+                json!({ "action": "send_part", "staff_request": "r-1" }),
+            ),
+            (
+                "manage_staff",
+                json!({ "action": "stop", "staff_request": "r 1" }),
+            ),
             ("git_action", json!({ "action": "push" })),
             (
                 "git_action",
@@ -1216,6 +1364,51 @@ mod tests {
         assert!(want("write_note", json!({ "text": "x".repeat(MAX_NOTE) })).is_ok());
         let diff = json!({ "thread_id": "t", "show": "diff" });
         assert!(Call::parse("read_thread", &diff).is_err());
+    }
+
+    #[test]
+    fn what_the_staff_is_to_do_is_one_thing() {
+        let staff = |args: Value| match want("manage_staff", args) {
+            Ok(Want::Staff(act)) => act,
+            w => panic!("{w:?}"),
+        };
+        // What a caller fills in and leaves empty isn't there.
+        let empty = json!({ "action": "allow_more", "bot": "", "text": " ", "members": [] });
+        assert_eq!(staff(empty), StaffAct::AllowMore(None));
+        assert_eq!(
+            staff(json!({
+                "action": "set",
+                "lead": "Maple",
+                "members": [{ "bot": "Maple" }, { "bot": "Wren", "role": "PR" }],
+            })),
+            StaffAct::Set {
+                lead: "Maple".into(),
+                members: vec![
+                    OnStaff {
+                        bot: "Maple".into(),
+                        role: None
+                    },
+                    OnStaff {
+                        bot: "Wren".into(),
+                        role: Some("PR".into())
+                    }
+                ]
+            }
+        );
+        for (action, allow) in [("send_part", true), ("decline_part", false)] {
+            assert_eq!(
+                staff(json!({ "action": action, "staff_request": "r-1", "part": "t-1" })),
+                StaffAct::Part {
+                    request: "r-1".into(),
+                    part: "t-1".into(),
+                    allow
+                }
+            );
+        }
+        assert_eq!(
+            want("turn_off", json!({ "staff": true, "bot": "" })),
+            Ok(Want::TurnOff(Off::Staff))
+        );
     }
 
     /// A password sent where a reference belongs is in nothing Trek says or prints.

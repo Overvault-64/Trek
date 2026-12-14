@@ -776,3 +776,53 @@ fn bots_and_connections_are_turned_off_freely_and_on_by_the_person() {
         assert_eq!(class(ask!(ConnectionAction { req: req }), HELD), want);
     }
 }
+
+#[test]
+fn the_staff_is_paused_freely_and_let_do_more_by_the_person() {
+    use StaffActionRequest as S;
+    let id = || "r-1".to_string();
+    let staff = |req: S, facts| class(ask!(StaffAction { req: req }), facts);
+    let set = || S::Set {
+        lead: "b1".into(),
+        members: vec![StaffRole {
+            bot_id: "b1".into(),
+            role: "PR".into(),
+        }],
+    };
+    assert_eq!(ruling(&ask!(Staff {}), HELD).class, Class::Look);
+    assert_eq!(staff(S::Pause, HELD), Class::Everyday);
+    for req in [
+        set(),
+        S::Resume,
+        S::AllowMore { bot_id: None },
+        S::AllowMore {
+            bot_id: Some("b1".into()),
+        },
+        S::Ask { text: "Go".into() },
+        S::Stop { request_id: id() },
+        S::GoOn { request_id: id() },
+        S::Answer {
+            request_id: id(),
+            part_id: id(),
+            allow: true,
+        },
+        // A no as well: it's the person's answer.
+        S::Answer {
+            request_id: id(),
+            part_id: id(),
+            allow: false,
+        },
+        S::Skip {
+            request_id: id(),
+            part_id: id(),
+        },
+    ] {
+        assert_eq!(staff(req.clone(), HELD), Class::Tap, "{req:?}");
+    }
+    // Muse itself on it, or leading it.
+    assert_eq!(staff(set(), MUSE), Class::Never);
+    let more = S::AllowMore {
+        bot_id: Some("muse".into()),
+    };
+    assert_eq!(staff(more, MUSE), Class::Never);
+}

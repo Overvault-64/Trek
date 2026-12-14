@@ -563,6 +563,30 @@ pub fn one_line(text: &str, most: usize) -> String {
     }
 }
 
+/// The same for a card, where nothing may be left out: what `plain_preview` drops (a line of
+/// backticks, a heading's marks) would be hidden from who's asked, and done all the same.
+pub mod whole {
+    use super::{TITLE, scrubbed};
+
+    pub fn one_line(text: &str, most: usize) -> String {
+        let some: String = text.chars().take(most * 20).collect();
+        let line = scrubbed(&some).replace(['“', '”'], "\"");
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        match line.char_indices().nth(most) {
+            Some((at, _)) => format!("{}…", line[..at].trim_end()),
+            None => line,
+        }
+    }
+
+    pub fn quoted(text: &str, most: usize) -> String {
+        format!("“{}”", one_line(text, most))
+    }
+
+    pub fn named(title: &str, project: &str) -> String {
+        format!("{} in {}", quoted(title, TITLE), one_line(project, TITLE))
+    }
+}
+
 pub fn count(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }

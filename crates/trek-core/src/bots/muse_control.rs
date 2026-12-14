@@ -492,6 +492,8 @@ pub enum Undo {
     Bot {
         id: String,
     },
+    /// The staff paused.
+    Staff,
     /// A connection turned off.
     Connection {
         name: String,
@@ -1181,7 +1183,7 @@ mod tests {
             .lines()
             .filter_map(|l| l.strip_prefix("    name: \"")?.strip_suffix("\","))
             .collect();
-        assert_eq!(names.len(), 21, "{names:?}");
+        assert_eq!(names.len(), 22, "{names:?}");
         let all = json!({});
         for name in names {
             let said = Call::parse(name, &all).err().unwrap_or_default();
@@ -1398,6 +1400,7 @@ mod tests {
                 modified: 3,
             },
             Undo::Bot { id: "b".into() },
+            Undo::Staff,
             Undo::Connection { name: "c".into() },
         ] {
             let kept = serde_json::to_string(&undo).unwrap();

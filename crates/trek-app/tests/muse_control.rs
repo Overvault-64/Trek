@@ -12,6 +12,8 @@ mod common;
 mod deeds;
 #[path = "muse_control/hostile.rs"]
 mod hostile;
+#[path = "muse_control/staff.rs"]
+mod staff;
 
 use common::{Trek, canonical, mock, new_project, open, open_with, run};
 use gpui_kit::test::TestWindowExt as _;

@@ -25,7 +25,7 @@ mod muse;
 mod muse_deploy;
 mod muse_settings;
 mod portrait;
-mod staff;
+pub(crate) mod staff;
 pub(crate) use cast::Character;
 use portrait::{Mood, portrait};
 

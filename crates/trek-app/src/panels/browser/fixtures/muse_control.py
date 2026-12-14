@@ -511,9 +511,43 @@ def runs_trek(project, thread):
     shot("29-answer-card")
     control("click", "allow")
     check("and answered with a yes", wait_for(lambda: " finished " in call("read_thread", {"thread_id": asks})[0], 20))
+    the_staff(look)
     settings()
     control("reveal-in", "bot-settings", "bot-activity")
     shot("30-activity")
+
+
+def the_staff(look):
+    """The person's bots that work together, made by Muse with a yes to each step: paused at once,
+    gone on with and asked by a card."""
+    check("there's no staff to begin with", "has no staff" in look("staff"), look("staff"))
+    for name in ("Maple", "Wren"):
+        asked("manage_bot", action="hire", role="Sources and facts", name=name)
+        control("click", "allow")
+        check(f"{name} is hired with a yes", came(f"hire the bot “{name}”: done"), look("requests"))
+    asked("manage_staff", action="set", lead="Maple", members=[{"bot": "Maple"}, {"bot": "Wren", "role": "Ground worker"}])
+    shot("31-staff-card")
+    control("click", "allow")
+    stands = wait_for(lambda: (lambda t: t if "“Maple” leads" in t else None)(look("staff")), 15)
+    check("who's on the staff is set with a yes", stands and "“Wren”: Ground worker" in stands, look("staff"))
+    at_once("turn_off", staff=True)
+    check("the staff is paused", look("staff").startswith("It's paused."), look("staff"))
+    asked("manage_staff", action="resume")
+    control("click", "allow")
+    check("and goes on with a yes", wait_for(lambda: not look("staff").startswith("It's paused."), 15), look("staff"))
+    asked("manage_staff", action="ask", text="mock:staff Wren=mock:say The tests pass.")
+    shot("32-staff-ask-card")
+    control("click", "allow")
+    made = wait_for(lambda: re.search(r"\[id (r-[\w-]+)\]", look("staff")), 15)
+    check("a request of Muse's is there to follow", made, look("staff"))
+    said = wait_for(lambda: (lambda t: t if "has reported back" in t else None)(look("staff", id=made[1])), 60)
+    check("it hears when the staff is done", said and "A part for “Wren” was answered" in said, look("staff", id=made[1]))
+    check("and, without all projects, not what its bots said", said and "The tests pass" not in said, said)
+    dev("open", "bots")
+    control("bots", "staff")
+    quiet()
+    check("Staff shows it's from Muse", count("from-muse*", "1"))
+    shot("33-staff-from-muse")
 
 
 def allowed(later):
@@ -565,7 +599,7 @@ def run(pid, pages, data):
     check("initialized", status == 202, status)
     _, r = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, KEY[0])
     tools = [t["name"] for t in r["result"]["tools"]]
-    check("every tool is there", len(tools) == 21, tools)
+    check("every tool is there", len(tools) == 22, tools)
     for name, key in (("no key", None), ("another key", "0" * 64), ("not a key", "x")):
         check(f"{name}: refused", post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, key)[0] == 401)
     origin = post({"jsonrpc": "2.0", "id": 1, "method": "ping"}, KEY[0], [("Origin", "https://evil.example")])

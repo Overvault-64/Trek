@@ -198,7 +198,8 @@ answer.
 ## What Muse can do
 
 What the iPhone app can, near enough: Muse is a second caller of the phone link's own functions
-(`HostRequest`, `crates/trek-remote/src/host.rs`), and none is written twice. Between the two is one
+(`HostRequest`, `crates/trek-remote/src/host.rs`), and none is written twice. The staff has no page on
+the phone, so its two requests are only Muse's, and run what its page in Trek runs. Between the two is one
 table, `muse_policy::ruling`, with a class for each request and each of its variants:
 
 - **Look**: it only reads.
@@ -231,12 +232,12 @@ say the same.
 | `list_projects` | Read | The shared projects, by name |
 | `whats_new` | Read | What's changed since the last call, by the value that one ended with |
 | `search` | Read | Threads with some words, and a line around them |
-| `look_at` | Read | Usage, the recap, notes, bots, settings, models, connections, the catalogue of those that can be added, the computers Trek reaches, or Muse's own requests and what came of them |
+| `look_at` | Read | Usage, the recap, notes, bots, the staff or one of its requests, settings, models, connections, the catalogue of those that can be added, the computers Trek reaches, or Muse's own requests and what came of them |
 | `change_thread` | Write | Rename, pin, settle, snooze, wake, archive, resume, compact, take a message out of the queue, or another agent, model, effort or plan mode |
 | `stop_thread` | Write | Stops a thread's turn. On **Ask me first**, Muse's own words at work in a thread it started stop at once |
 | `change_settings` | Write | The theme, notifications, and the model and effort new threads start with |
 | `write_note` | Write | A new note, or one's whole text by the version it read |
-| `turn_off` | Write | Pauses a bot, or turns a connection off |
+| `turn_off` | Write | Pauses a bot or the whole staff, or turns a connection off |
 | `start_thread` | Sensitive write | A new thread in a shared project |
 | `send_message` | Sensitive write | A message to a thread, or to a bot |
 | `answer_agent` | Sensitive write | An answer to an agent's questions, or its plan approved or sent back |
@@ -245,6 +246,7 @@ say the same.
 | `git_action` | Sensitive write | Commit, push, switch branch, merge or remove the worktree, merge the pull request, resolve its conflicts, run its checks again |
 | `connect` | Sensitive write | Add a connection from the catalogue, sign in, turn on, fill in, sign out, remove |
 | `manage_bot` | Sensitive write | Hire one, let a paused one go on, remove one |
+| `manage_staff` | Sensitive write | Ask the staff for something, say who's on it and who leads, resume it, allow $5 more today, stop or go on with a request, send or decline a part that leaves the computer, or go on without one |
 | `manage_trek` | Sensitive write | Clone a project, delete a note, a permission rule, spend a limit's reset, and the settings that decide what agents do by themselves or where notifications go |
 
 A thread Muse starts is titled as any other: by its first line, then by a short title once its agent
@@ -252,7 +254,7 @@ has answered. **From Muse** in the thread says where it came from.
 
 ### What needs a yes
 
-Everything the last eight of those tools do, but for three things on **Run Trek for me**: starting a
+Everything the sensitive writes do, but for three things on **Run Trek for me**: starting a
 thread that asks before it acts, messaging one, and messaging a bot that does. "Asks before it acts" is
 **Supervised** on an agent Trek holds to the project. A start on Codex always has a card, since its
 sandbox lets it read any file on the computer unasked, and so has a message to a thread or a bot there.
@@ -272,12 +274,41 @@ A thread that waits for an answer is the person's: nothing Muse sends, changes o
 done until it's answered, as any of it could be taken for the answer. `answer_agent` is the one way,
 with its card.
 
+### The staff
+
+The bots that work together ([bot-staff-plan.md](bot-staff-plan.md)). Pausing them all is everyday, with
+an Undo. Everything else about them needs a yes each time, on any level: who's on it, who leads and each
+one's role, resuming, $5 more for today, a request, and what's done with one. There's no way to change
+the daily limits themselves, from here or in Trek.
+
+- **A request Muse makes** goes to the lead, with the whole text on the card and, of each bot that may
+  work on it, its agent and what it can use. The lead is told the person allowed it, and reads Muse's
+  words between marks, as a thread's agent does. Every bot that works on it is at **Supervised** from the
+  start, whatever its own access or the person's rules say, as one that has heard from outside is. On
+  Claude Code that asks before each edit, command that isn't only reading, and web page. Codex's sandbox
+  runs commands that change nothing, which can read any file on the computer, and its searches go to
+  OpenAI's index and to no site. A bot's connections read and change what's the person's there, and ask
+  before anything is sent, deleted or paid. The Staff page shows the request under **From Muse**, and
+  **Turn off** and **Replace** stop it and end its bots' sessions there.
+- **A role** is one the Staff page has, or the bot's own. The lead reads roles as Trek's words, in the
+  person's requests too, so Muse words none. Nor does it give a bot a name of over 40 characters.
+- **A part for a Grok Bot routine** leaves the computer, so it waits for a yes to its exact words, from
+  Muse's card or on the Staff page. Muse asking for the request isn't one.
+- **A staff Trek paused by itself**, because its file was changed outside Trek, is the person's to resume,
+  on its page, however often Trek has been opened since. Muse can't, and nor can Undo. Undo lifts a pause
+  of Muse's only.
+- **The trail** says whose word it was: "Muse" for a pause made at once, "You, asked by Muse" after a yes.
+- **What Muse reads of it** is who's on it, their roles, how each stands, what they spent today, and how
+  each request stands. What it asked itself is there. What the person asked, the parts the lead handed
+  out and what came back are there only with **All projects**.
+
 ### The card, and after
 
-It says which agent goes on and with what access, wherever one does. Of a thread Muse renamed, it says
-what it was called before. A merge names the pull request's latest commit, and is of that commit only;
-that its branch goes with it is said too. A push says where to, and whether the branch is new there. A
-commit lists its files before its message, so nothing in the message passes for one of them.
+Nothing Muse worded is left out of a card, marks and all. It says which agent goes on and with what
+access, wherever one does. Of a thread Muse renamed, it says what it was called before. A merge names
+the pull request's latest commit, and is of that commit only; that its branch goes with it is said too.
+A push says where to, and whether the branch is new there. A commit lists its files before its message,
+so nothing in the message passes for one of them.
 
 While it's up, the answer to Muse says what it waits for and gives a `trek://thread/…` link to it.
 It goes ahead by itself after the yes, and `look_at` with `requests` says later what came of it.
@@ -348,6 +379,7 @@ person wants it.
 | Muse is talked into running something here | Off until turned on, and then it only looks, at no project. Doing anything is another level. A start shows the whole prompt, the project, the agent, the model and its access on a card in Trek, or on the phone, and does nothing without a yes, but for one on **Run Trek for me** that asks before it acts. |
 | It's talked into raising access first, then starting or messaging | Each is a tap of its own. A start that names no access gets **Supervised**, whatever new threads get. A message has a card by what the thread may do now, and when that changed by the yes it isn't sent. |
 | It's talked into a way round: a bot, a rule, a connection, the settings, a thread it started | A bot that does more than ask, has rules or connections, or runs on an agent Trek doesn't hold is messaged with a card, and hired at asking first; the card says what it can use. Rules, connections and the settings that matter are taps. A thread it started has none of Trek's tools. Nothing of Muse's own is among the settings, the bots or the threads it can name, and it can't answer a card of its own. |
+| The staff is talked into something, given more to spend, or made to send something out | Each is a tap of its own, with the whole text, the bots or the amount on the card. A request of Muse's has every bot on it at asking first, and a part for a routine waits for its own yes. A role is never in Muse's words. The lead only reads, as ever. The limits can't be changed, and $5 more is for today. Pausing is the one thing done at once, and it only stops work. |
 | A connection is added with somebody else's address, or a key sent there | Only what's in the catalogue, at its own address. Where the address is the person's to give, the card says it, and "The key is sent to …". |
 | A change lets through what an agent waits to do | Nothing is changed in, sent to or set going in a thread that waits for an answer, nor a bot whose chat does. In Trek itself, only a new level answers what it covers: another model or effort never does. |
 | A thread is given a harmless name, then deleted or messaged | The card says what Muse renamed it from. A card that's up when the name changes is no longer good. |

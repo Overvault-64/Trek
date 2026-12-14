@@ -15,6 +15,7 @@ use trek_core::bots::access::Access;
 use trek_core::bots::{Platform, fake};
 use trek_core::staff::bus::{ALL, LEAD_ROLE, LeadStage, Member, Request, Stage};
 use trek_core::staff::trail::{self, Kind};
+use trek_core::store::Item;
 use trek_core::{HandHolding, RunState};
 
 const HOOK: &str = "https://api2.cursor.sh/automations/webhook/abc";
@@ -341,6 +342,63 @@ fn pause_staff_stops_everyone_and_resume_picks_it_up() {
             .map(|e| e.kind)
             .collect();
         assert!(all.contains(&Kind::Paused) && all.contains(&Kind::Resumed));
+    });
+}
+
+/// A bot that waits for the connection to come back isn't in a turn, and would go on by itself
+/// when it does: not while the staff is paused.
+#[test]
+fn pause_staff_holds_what_waits_for_the_connection() {
+    run(async |cx| {
+        let trek = open(cx);
+        let up = std::rc::Rc::new(std::cell::Cell::new(false));
+        let looks = up.clone();
+        let exec = cx.executor();
+        let (start, base) = (exec.now(), trek_core::store::now_ms());
+        trek.update(cx, |ws, _| {
+            ws.clock = trek_app::workspace::Clock::new(move || {
+                base + (exec.now() - start).as_millis() as i64
+            });
+            ws.online_probe = Some(std::rc::Rc::new(move |_| {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(looks.get());
+                rx
+            }))
+        });
+        staff(&trek, cx, &["Maple", "Wren"]);
+        let r = ask(&trek, cx, "mock:offline look into the tests");
+        let waits = |ws: &trek_app::workspace::Workspace| {
+            (ws.staff().requests.last().unwrap().threads.values())
+                .find(|t| ws.pause(t).is_some_and(|p| p.resume) && !ws.turn_running(t))
+                .cloned()
+        };
+        trek.wait(cx, "it to wait for the connection", |ws| {
+            waits(ws).is_some()
+        })
+        .await;
+        let t = trek.read(cx, |ws, _| waits(ws)).unwrap();
+        let asked = |cx: &TestAppContext| {
+            (trek.items(cx, &t).iter())
+                .filter(|i| matches!(i, Item::User { .. }))
+                .count()
+        };
+        let before = asked(cx);
+        trek.update(cx, |ws, cx| ws.staff_pause(true, cx));
+        up.set(true);
+        for _ in 0..60 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(5));
+            cx.run_until_parked();
+        }
+        assert!(!trek.read(cx, |ws, _| ws.turn_running(&t)));
+        assert_eq!(asked(cx), before);
+        // It waits for the owner, and is sent anew then.
+        assert_eq!(request(&trek, cx, &r).stage, LeadStage::Waiting);
+        trek.update(cx, |ws, cx| ws.staff_pause(false, cx));
+        wait(&trek, cx, &r, "the lead at work again", |r| {
+            r.stage == LeadStage::Sent
+        })
+        .await;
     });
 }
 
@@ -797,6 +855,15 @@ fn the_trail_keeps_saying_it_was_changed() {
         let text = std::fs::read_to_string(&state).unwrap();
         std::fs::write(&state, text.replace("Ground worker", "Boss")).unwrap();
         let (kept, ok) = trek_core::staff::bus::load();
-        assert!(!ok && kept.paused);
+        assert!(!ok && kept.paused && kept.altered);
+        // Written again as Trek's, the next launch still says so, until the owner resumes it.
+        trek_core::staff::bus::save(&kept).unwrap();
+        let (kept, ok) = trek_core::staff::bus::load();
+        assert!(ok && kept.paused && kept.altered);
+        trek.update(cx, |ws, cx| {
+            ws.bots.staff.staff = kept;
+            ws.staff_pause(false, cx);
+            assert!(!ws.staff().altered);
+        });
     });
 }

@@ -264,7 +264,7 @@ test('a call that never finishes arriving is given up on', async () => {
 });
 
 test('the tools say what they are, and none answers for the person', () => {
-  assert.deepEqual(TOOLS.map(t => t.name), ['list_threads', 'read_thread', 'needs_you', 'list_projects', 'whats_new', 'search', 'look_at', 'change_thread', 'stop_thread', 'change_settings', 'write_note', 'turn_off', 'start_thread', 'send_message', 'answer_agent', 'change_access', 'act_on_thread', 'git_action', 'connect', 'manage_bot', 'manage_trek']);
+  assert.deepEqual(TOOLS.map(t => t.name), ['list_threads', 'read_thread', 'needs_you', 'list_projects', 'whats_new', 'search', 'look_at', 'change_thread', 'stop_thread', 'change_settings', 'write_note', 'turn_off', 'start_thread', 'send_message', 'answer_agent', 'change_access', 'act_on_thread', 'git_action', 'connect', 'manage_bot', 'manage_staff', 'manage_trek']);
   for (const t of TOOLS) {
     const kind = t.description.split('.')[0];
     assert.ok(['Read', 'Write', 'Sensitive write'].includes(kind), t.name);

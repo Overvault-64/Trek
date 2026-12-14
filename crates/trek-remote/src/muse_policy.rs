@@ -12,6 +12,7 @@
 
 use crate::host::HostRequest;
 use crate::protocol::*;
+use crate::staff::*;
 
 /// How a request of Muse's is let through. Ordered: the most any part of it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,7 +47,7 @@ pub struct Facts {
     pub unasked: bool,
     /// The thread runs above asking first.
     pub above: bool,
-    /// The bot is Muse itself.
+    /// The bot, or one of them, is Muse itself.
     pub muse: bool,
 }
 
@@ -166,6 +167,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
         | HostRequest::Search { req: _, reply: _ }
         | HostRequest::MachineInfo { reply: _ }
         | HostRequest::Bots { reply: _ }
+        | HostRequest::Staff { reply: _ }
         | HostRequest::Connections { reply: _ }
         | HostRequest::ConnectionCatalog { reply: _ } => trek(Look),
         HostRequest::Notes { reply: _ }
@@ -507,6 +509,34 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
         HostRequest::BotCheck { req: _, reply: _ }
         | HostRequest::BotAdd { req: _, reply: _ }
         | HostRequest::BotHire { req: _, reply: _ } => trek(Tap),
+        HostRequest::StaffAction { req, reply: _ } => {
+            let class = match req {
+                // What was under way waits, and goes on when the person resumes it.
+                StaffActionRequest::Pause => Everyday,
+                // Who works for whom, what that may cost, what they're set to do and what leaves
+                // this computer for it.
+                StaffActionRequest::Set {
+                    lead: _,
+                    members: _,
+                }
+                | StaffActionRequest::Resume
+                | StaffActionRequest::AllowMore { bot_id: _ }
+                | StaffActionRequest::Ask { text: _ }
+                | StaffActionRequest::GoOn { request_id: _ }
+                | StaffActionRequest::Answer {
+                    request_id: _,
+                    part_id: _,
+                    allow: _,
+                }
+                // Neither can be taken back.
+                | StaffActionRequest::Stop { request_id: _ }
+                | StaffActionRequest::Skip {
+                    request_id: _,
+                    part_id: _,
+                } => Tap,
+            };
+            trek(class.max(when(facts.muse, Never)))
+        }
         HostRequest::ConnectionAction { req, reply: _ } => trek(match req {
             ConnectionActionRequest::SetOn { name: _, on } => {
                 if *on {

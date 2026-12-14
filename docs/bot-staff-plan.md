@@ -26,7 +26,8 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 >
 > **Phase 2 as built** is stricter than section 3 in two places. Only the lead hands out work, so a
 > chain is one step long (the plan allowed three). And nothing starts a request but the owner (the
-> plan allowed the lead two a day). MausBot's bots can't be on the staff.
+> plan allowed the lead two a day), or since 2026-12-14 Meta's Muse with the owner's yes to the whole
+> of it each time ([muse.md](muse.md), "The staff"). MausBot's bots can't be on the staff.
 > A fresh reviewer's attacks (2026-12-13) tightened four more: the lead has no connections at all,
 > the calendar and reminders of section 2 included, so text from outside reaches it only as a
 > quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can

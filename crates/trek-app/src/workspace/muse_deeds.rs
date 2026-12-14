@@ -25,16 +25,18 @@ use trek_core::bots::muse_control::{
     self as control, ASK_WAIT, About, Control, MAX_WAITING, MAX_WORKING, MESSAGES_FOR,
     State as Asked, Undo, said_by_muse,
 };
-use trek_core::bots::muse_says::{Kind, Wait, count, named, one_line, quoted};
+use trek_core::bots::muse_says::whole::{named, one_line, quoted};
+use trek_core::bots::muse_says::{Kind, Wait, count};
 use trek_core::bots::muse_tools::{
-    BotAct, Change, ConnectAct, GitAct, Given, MAX_NOTE, Off, Place, Reply, Rule, Runs, Setting,
-    Snooze, ThreadAct, TrekAct, Want,
+    BotAct, Change, ConnectAct, GitAct, Given, MAX_NOTE, Off, OnStaff, Place, Reply, Rule, Runs,
+    Setting, Snooze, StaffAct, ThreadAct, TrekAct, Want,
 };
 use trek_core::bots::{self, Bot, Platform, reply};
 use trek_core::google::{self, Driver};
 use trek_core::mcp_catalog;
 use trek_core::rewind::ends_turn;
 use trek_core::secrets::{Reference, audit, providers};
+use trek_core::staff::bus::{self, ALL, LEAD_ROLE, Stage};
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{AgentId, Effort, HandHolding};
 use trek_remote as tr;
@@ -44,6 +46,8 @@ use zeroize::Zeroizing;
 const CLOSING: &str = "Trek is closing.";
 /// The most characters of a name on a card.
 const NAME: usize = 200;
+/// The longest name Muse may give a bot.
+const BOT_NAME: usize = 40;
 /// The files a commit's card lists.
 const FILES: usize = 40;
 
@@ -115,6 +119,7 @@ enum Step {
     Clone(tr::CloneProjectRequest),
     Bot(tr::BotActionRequest),
     Hire(tr::BotHireRequest),
+    Staff(tr::StaffActionRequest),
     Connection(tr::ConnectionActionRequest),
     /// A connection added (by its id in the catalogue) or filled in again (by its name).
     Fill {
@@ -313,6 +318,15 @@ impl Step {
                 let (reply, came) = plain();
                 (R::BotHire { req, reply }, came)
             }
+            Step::Staff(req) => {
+                let asked = matches!(req, tr::StaffActionRequest::Ask { .. });
+                let (reply, came) = reply(move |staff: tr::StaffInfo| Came {
+                    text: (staff.requests.first().filter(|_| asked))
+                        .map(|r| format!("Asked the staff [id {}].", r.id)),
+                    undo: None,
+                });
+                (R::StaffAction { req, reply }, came)
+            }
             Step::Connection(req) => {
                 let (reply, came) = plain();
                 (R::ConnectionAction { req, reply }, came)
@@ -502,6 +516,7 @@ fn floor(want: &Want) -> Class {
         | Want::Git { .. }
         | Want::Connection { .. }
         | Want::Bot(_)
+        | Want::Staff(_)
         | Want::Trek(_) => Class::Tap,
         Want::Start { .. }
         | Want::Send { .. }
@@ -1609,6 +1624,8 @@ impl Workspace {
                 self.muse_bot_deed(name, want)
             }
             Want::Bot(BotAct::Hire(h)) => self.muse_hire_deed(h),
+            Want::TurnOff(Off::Staff) => self.muse_pause_staff_deed(),
+            Want::Staff(act) => self.muse_staff_deed(act),
             Want::Tell { bot, message } => self.muse_tell_deed(bot, message),
             Want::TurnOff(Off::Connection(name)) => {
                 let (name, title) = self.muse_connection(name)?;
@@ -2695,6 +2712,12 @@ impl Workspace {
         if name.trim().is_empty() {
             return Err("Give the bot a name.".into());
         }
+        // Bots that work with it read it as Trek's own words.
+        if name.chars().count() > BOT_NAME {
+            return Err(format!(
+                "Give the bot a name of at most {BOT_NAME} characters."
+            ));
+        }
         let instructions =
             (h.instructions.clone()).unwrap_or_else(|| role.instructions.to_string());
         let (schedule, routine) = (
@@ -2764,23 +2787,8 @@ impl Workspace {
                 self.muse_free(t, &name)?;
             }
         }
-        let place = match (&bot.trek, bot.platform) {
-            (Some(b), Platform::Trek) => {
-                let access = bot_access(bot);
-                let has: Vec<String> = access.connections.iter().map(given_name).collect();
-                lines(&[
-                    format!("Agent: {}", self.muse_bot_runs(b).display_name()),
-                    format!("Access: {}", access.level().label()),
-                    match has.is_empty() {
-                        true => String::new(),
-                        false => format!("It can use: {}", has.join(", ")),
-                    },
-                ])
-            }
-            (_, p) => format!("On: {}", p.label()),
-        };
         Ok(Deed {
-            card: format!("{place}\n\n{message}"),
+            card: format!("{}\n\n{message}", self.muse_bot_can(bot).join("\n")),
             ..Deed::of_trek(
                 Step::Tell {
                     bot: bot.id.clone(),
@@ -2788,6 +2796,327 @@ impl Workspace {
                 },
                 format!("send a message to the bot {name}"),
                 format!("Sent a message to the bot {name}."),
+            )
+        })
+    }
+
+    /// What runs `bot`, and what it may do.
+    fn muse_bot_can(&self, bot: &Bot) -> Vec<String> {
+        self.muse_bot_at(bot, bot_access(bot).level())
+    }
+
+    /// The same, where it has `level` whatever its own.
+    fn muse_bot_at(&self, bot: &Bot, level: HandHolding) -> Vec<String> {
+        let (Some(b), Platform::Trek) = (&bot.trek, bot.platform) else {
+            return vec![format!("On: {}", bot.platform.label())];
+        };
+        let access = bot_access(bot);
+        let has: Vec<String> = access.connections.iter().map(given_name).collect();
+        let mut can = vec![
+            format!("Agent: {}", self.muse_bot_runs(b).display_name()),
+            format!("Access: {}", level.label()),
+        ];
+        if !has.is_empty() {
+            can.push(format!("It can use: {}", has.join(", ")));
+        }
+        can
+    }
+
+    // ---------- the staff ----------
+
+    fn muse_has_staff(&self) -> Result<(), String> {
+        match self.staff().set_up() {
+            true => Ok(()),
+            false => Err("The user has no staff: none of their bots work together yet.".into()),
+        }
+    }
+
+    fn muse_bot_name(&self, id: &str) -> String {
+        (self.bot(id)).map_or_else(|| "a bot".into(), |b| quoted(&b.name, NAME))
+    }
+
+    fn muse_pause_staff_deed(&self) -> Result<Deed, String> {
+        self.muse_has_staff()?;
+        if self.staff().paused {
+            return Err("The staff is paused already.".into());
+        }
+        Ok(Deed {
+            card: "Every bot on it stops, and starts nothing until you resume it.".into(),
+            undo: Some(Undo::Staff),
+            ..Deed::of_trek(
+                Step::Staff(tr::StaffActionRequest::Pause),
+                "pause the staff".into(),
+                "Paused the staff.".into(),
+            )
+        })
+    }
+
+    /// What's on the card may be a bot's words, or the person's. What Muse is told of it is
+    /// neither.
+    fn muse_staff_deed(&self, act: &StaffAct) -> Result<Deed, String> {
+        use tr::StaffActionRequest as S;
+        if !matches!(act, StaffAct::Set { .. }) {
+            self.muse_has_staff()?;
+        }
+        let staff = self.staff();
+        let open = |id: &str| {
+            (staff.request(id).filter(|r| r.open()))
+                .ok_or("No such request is under way. look_at staff lists them.")
+        };
+        let asked = |r: &bus::Request| {
+            let whose = if r.muse {
+                "Muse's request"
+            } else {
+                "The request"
+            };
+            format!("{whose}: {}", quoted(&r.text, 400))
+        };
+        let deed = |req: S, what: &str, done: &str, card: &[String]| Deed {
+            card: lines(card),
+            ..Deed::of_trek(Step::Staff(req), what.into(), done.into())
+        };
+        Ok(match act {
+            StaffAct::Set { lead, members } => return self.muse_set_staff_deed(lead, members),
+            StaffAct::Ask(text) => {
+                if staff.paused {
+                    return Err("The staff is paused.".into());
+                }
+                if staff.requests.iter().filter(|r| r.open()).count() >= bus::OPEN_MAX {
+                    return Err(format!(
+                        "The staff has {} requests under way, the most it takes at once.",
+                        bus::OPEN_MAX
+                    ));
+                }
+                let lead = staff.lead.as_deref().unwrap_or_default();
+                let mut card = vec![format!(
+                    "Goes to: {}, who leads it and can hand parts to:",
+                    self.muse_bot_name(lead)
+                )];
+                // Each asks first on it, whatever it does elsewhere (`Request::care`).
+                let others = (staff.members.iter())
+                    .filter(|m| m.bot != lead)
+                    .filter_map(|m| Some((m, self.bot(&m.bot)?)));
+                card.extend(others.map(|(m, b)| {
+                    format!(
+                        "{} as {}. {}",
+                        quoted(&b.name, NAME),
+                        quoted(&m.role, NAME),
+                        self.muse_bot_at(b, HandHolding::Supervised).join(", ")
+                    )
+                }));
+                card.push(format!("\n{text}"));
+                let req = S::Ask { text: text.clone() };
+                deed(
+                    req,
+                    "ask the staff for something",
+                    "Asked the staff.",
+                    &card,
+                )
+            }
+            StaffAct::Resume => {
+                if !staff.paused {
+                    return Err("The staff isn't paused.".into());
+                }
+                // What was found isn't Muse's to wave through.
+                if staff.altered {
+                    return Err("Something else changed the staff's file, so it stays paused until the user has looked at it: in Trek, Bots, Staff.".into());
+                }
+                let card = ["Its bots go on with what was under way, and take messages and run their schedules again.".to_string()];
+                deed(S::Resume, "resume the staff", "Resumed the staff.", &card)
+            }
+            StaffAct::AllowMore(name) => {
+                let bot = name.as_ref().map(|n| self.muse_find_bot(n)).transpose()?;
+                if let Some(b) = bot.filter(|b| b.platform != Platform::Muse) {
+                    let name = quoted(&b.name, NAME);
+                    if !staff.has(&b.id) {
+                        return Err(format!("{name} isn't on the staff."));
+                    }
+                    if b.trek.is_none() {
+                        return Err(format!("Trek sets no limit for {name}."));
+                    }
+                }
+                let who = bot.map_or_else(|| "the staff".into(), |b| quoted(&b.name, NAME));
+                let (_, now) = self.staff_money(bot.map_or(ALL, |b| &b.id));
+                let more = super::bot_staff::dollars;
+                let card = [
+                    format!("Today's limit now: {}", more(now)),
+                    format!("Then: {}", more(now + bus::RAISE)),
+                ];
+                let what = format!("let {who} spend {} more today", more(bus::RAISE));
+                let done = format!("Let {who} spend {} more today.", more(bus::RAISE));
+                let bot_id = bot.map(|b| b.id.clone());
+                deed(S::AllowMore { bot_id }, &what, &done, &card)
+            }
+            StaffAct::Stop(id) => {
+                let card = [
+                    asked(open(id)?),
+                    "Its bots stop, and it can't be gone on with.".into(),
+                ];
+                let req = S::Stop {
+                    request_id: id.clone(),
+                };
+                let what = "stop a request the staff is working on";
+                deed(req, what, "Stopped the staff's request.", &card)
+            }
+            StaffAct::GoOn(id) => {
+                let r = open(id)?;
+                if !r.cut_off {
+                    return Err("That request is under way already.".into());
+                }
+                let req = S::GoOn {
+                    request_id: id.clone(),
+                };
+                let what = "have the staff go on with a request that was cut off";
+                deed(req, what, "The staff goes on with it.", &[asked(r)])
+            }
+            StaffAct::Part {
+                request,
+                part,
+                allow,
+            } => {
+                let r = open(request)?;
+                let asks = |t: &&bus::Task| {
+                    t.stage == Stage::Waiting && Self::staff_asks(t.held.as_deref())
+                };
+                let t = (r.task(part).filter(asks))
+                    .ok_or("That part waits for no answer. look_at staff says which do.")?;
+                let to = self.muse_bot_name(&t.to);
+                let card = [
+                    match self.bot(&t.to) {
+                        Some(b) => format!("{}. It leaves this computer.", self.muse_bot_can(b)[0]),
+                        None => String::new(),
+                    },
+                    asked(r),
+                    format!("\n{}", t.text),
+                ];
+                let (what, done) = match allow {
+                    true => (
+                        format!("send {to} its part"),
+                        format!("Sent {to} its part."),
+                    ),
+                    false => (
+                        format!("say no to a part for {to}"),
+                        format!("Said no to the part for {to}."),
+                    ),
+                };
+                let req = S::Answer {
+                    request_id: request.clone(),
+                    part_id: part.clone(),
+                    allow: *allow,
+                };
+                deed(req, &what, &done, &card)
+            }
+            StaffAct::Skip { request, part } => {
+                let r = open(request)?;
+                let t = (r.task(part).filter(|t| t.stage == Stage::Sent))
+                    .ok_or("Nobody is working on that part.")?;
+                let to = self.muse_bot_name(&t.to);
+                let card = [asked(r), format!("\n{}", t.text)];
+                let req = S::Skip {
+                    request_id: request.clone(),
+                    part_id: part.clone(),
+                };
+                let what = format!("have the staff go on without {to}");
+                let done = format!("The staff goes on without {to}.");
+                deed(req, &what, &done, &card)
+            }
+        })
+    }
+
+    fn muse_set_staff_deed(&self, lead: &str, members: &[OnStaff]) -> Result<Deed, String> {
+        let staff = self.staff();
+        let lead = self.muse_find_bot(lead)?;
+        let mut all: Vec<(&Bot, String)> = vec![];
+        for m in members {
+            let bot = self.muse_find_bot(&m.bot)?;
+            if all.iter().any(|(b, _)| b.id == bot.id) {
+                return Err(format!("{} is there twice.", quoted(&bot.name, NAME)));
+            }
+            let role = match &m.role {
+                _ if bot.id == lead.id => LEAD_ROLE.into(),
+                Some(role) => {
+                    // As on the page. The lead reads them as Trek's own words, in every request
+                    // from then on, so none is Muse's to word.
+                    let own = crate::bots::staff::first_role(bot);
+                    (bus::ROLES.iter().copied())
+                        .chain([own.as_str()])
+                        .chain(staff.role(&bot.id).filter(|r| *r != LEAD_ROLE))
+                        .find(|r| r.eq_ignore_ascii_case(role.trim()))
+                        .map(str::to_string)
+                        .ok_or_else(|| {
+                            format!(
+                                "No such role for {}. There are: {}; or its own.",
+                                quoted(&bot.name, NAME),
+                                bus::ROLES.join("; ")
+                            )
+                        })?
+                }
+                None => (staff.role(&bot.id).filter(|r| *r != LEAD_ROLE))
+                    .map_or_else(|| crate::bots::staff::first_role(bot), str::to_string),
+            };
+            all.push((bot, role));
+        }
+        if !all.iter().any(|(b, _)| b.id == lead.id) || all.len() < 2 {
+            return Err("Give the lead and at least one other bot as members.".into());
+        }
+        // Muse itself is the policy's to refuse, whatever it's called.
+        if !all.iter().any(|(b, _)| b.platform == Platform::Muse) {
+            if let Some(why) = self.staff_cant_lead(lead) {
+                return Err(why);
+            }
+            for (b, _) in &all {
+                if let Some(why) = self.staff_cant_join(b) {
+                    return Err(format!("{}: {why}", quoted(&b.name, NAME)));
+                }
+            }
+        }
+        let same = staff.lead.as_ref() == Some(&lead.id)
+            && staff.members.len() == all.len()
+            && (staff.members.iter().zip(&all))
+                .all(|(m, (b, role))| m.bot == b.id && m.role == *role);
+        if same {
+            return Err("That's who is on the staff already.".into());
+        }
+        let mut card: Vec<String> = (all.iter())
+            .map(|(b, role)| {
+                let as_what = match b.id == lead.id {
+                    true => format!("{} leads it", quoted(&b.name, NAME)),
+                    false => format!("{} as {}", quoted(&b.name, NAME), quoted(role, NAME)),
+                };
+                match staff.has(&b.id) {
+                    true => as_what,
+                    false => format!("{as_what}. New: {}", self.muse_bot_can(b).join(", ")),
+                }
+            })
+            .collect();
+        let gone: Vec<String> = (staff.members.iter())
+            .filter(|m| !all.iter().any(|(b, _)| b.id == m.bot))
+            .map(|m| self.muse_bot_name(&m.bot))
+            .collect();
+        if !gone.is_empty() {
+            card.push(format!(
+                "Off the staff, and stops what it does there: {}",
+                gone.join(", ")
+            ));
+        }
+        let (what, done) = match staff.set_up() {
+            true => ("change who is on the staff", "Changed who is on the staff."),
+            false => ("set up the staff", "Set up the staff."),
+        };
+        Ok(Deed {
+            card: lines(&card),
+            ..Deed::of_trek(
+                Step::Staff(tr::StaffActionRequest::Set {
+                    lead: lead.id.clone(),
+                    members: (all.into_iter())
+                        .map(|(b, role)| tr::StaffRole {
+                            bot_id: b.id.clone(),
+                            role,
+                        })
+                        .collect(),
+                }),
+                what.into(),
+                done.into(),
             )
         })
     }
@@ -3634,6 +3963,15 @@ impl Workspace {
                 if paused.ok_or("That bot isn't there any more.")? {
                     self.bot_control(&id, bots::Control::Resume, cx);
                 }
+            }
+            Undo::Staff => {
+                if self.staff().altered {
+                    return Err("Look at it in Staff first.".into());
+                }
+                if !self.staff().muse_paused {
+                    return Err("The staff was resumed since, so it stays as it is.".into());
+                }
+                self.staff_pause(false, cx);
             }
             Undo::Connection { name } => {
                 let all = &self.settings.tools.mcp_servers;

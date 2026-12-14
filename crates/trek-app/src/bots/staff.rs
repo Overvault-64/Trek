@@ -472,7 +472,10 @@ impl BotsView {
             .and_then(|l| ws.bot(l))
             .map(|b| b.name.clone());
         let sub = match lead {
-            Some(l) if set_up => format!("{l} leads {} bots", bots.len() - 1),
+            Some(l) if set_up => match bots.len() - 1 {
+                1 => format!("{l} leads one bot"),
+                n => format!("{l} leads {n} bots"),
+            },
             _ => "No lead".to_string(),
         };
         h_flex()
@@ -518,6 +521,8 @@ impl BotsView {
             .child(
                 h_flex()
                     .flex_none()
+                    .max_w_full()
+                    .flex_wrap()
                     .gap(px(6.))
                     .child(ui::segmented(
                         "staff-tab",
@@ -571,7 +576,7 @@ impl BotsView {
     /// Lines over the page: the pause, a day's limit reached, a message that didn't go.
     fn staff_notices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
-        let altered = self.workspace.read(cx).bots.staff.altered;
+        let altered = self.workspace.read(cx).staff().altered;
         let (paused, over) = {
             let ws = self.workspace.read(cx);
             let staff = ws.staff();
@@ -717,7 +722,15 @@ impl BotsView {
             .rounded(px(radius::CARD))
             .border_1()
             .border_color(theme.foreground.opacity(0.09))
-            .child(top);
+            .child(match r.muse {
+                true => v_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .child(super::from_muse(ws, i, cx))
+                    .child(top)
+                    .into_any_element(),
+                false => top.into_any_element(),
+            });
         if !open {
             return card
                 .gap(px(3.))
@@ -1750,7 +1763,7 @@ impl BotsView {
 }
 
 /// The role a bot has on the staff until another is picked: its own, or hands.
-fn first_role(b: &Bot) -> String {
+pub(crate) fn first_role(b: &Bot) -> String {
     match b.role().trim() {
         "" | LEAD_ROLE => ROLES[ROLES.len() - 1].to_string(),
         r => r.to_string(),
@@ -1991,7 +2004,9 @@ fn person_row(
     let muted = cx.theme().muted_foreground;
     h_flex()
         .flex_1()
-        .min_w(px(190.))
+        // Room before its buttons go under it, and less where the whole card has less.
+        .flex_basis(px(190.))
+        .min_w_0()
         .items_start()
         .gap(px(11.))
         .child(match bot {
