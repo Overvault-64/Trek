@@ -56,6 +56,7 @@ pub struct BotsState {
     pub(super) memories: std::cell::RefCell<HashMap<String, bots::memory::Memory>>,
     pub(super) logs: HashMap<String, Log>,
     /// The threads `bots demo` made up, put away when it runs again.
+    #[cfg(feature = "shots")]
     demo_threads: Vec<String>,
     /// The bot the page shows.
     pub selected: Option<String>,

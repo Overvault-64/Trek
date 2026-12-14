@@ -1736,6 +1736,7 @@ impl Workspace {
 
     /// For the isolated app: no staff, with what an earlier run left working or waiting stopped
     /// and put away, so nothing after it waits on it.
+    #[cfg(feature = "shots")]
     pub fn staff_demo_clear(&mut self, cx: &mut Context<Self>) {
         let staff = self.staff();
         let threads: HashSet<String> = staff
