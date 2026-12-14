@@ -89,6 +89,19 @@ impl Workspace {
                 Some(_) if self.staff().whose(other).is_some() => {
                     return fail("That thread is a bot's, working with the owner's others: only the owner reads it.".into());
                 }
+                // Muse's threads are outside text's, and no bot's to read; nor is one kept from
+                // Muse, but its own.
+                Some(t)
+                    if self.bot_of_thread(&caller.id).is_some_and(|bot| {
+                        t.from_muse
+                            || (t.kept_from_muse
+                                && self.bot_of_thread(&t.id).as_ref() != Some(&bot))
+                    }) =>
+                {
+                    return fail(
+                        "That thread isn't this bot's to read: only the owner reads it.".into(),
+                    );
+                }
                 Some(t) if !Self::may_read_transcript(&caller, &t) => {
                     return fail(
                         "That thread is in another project: only this project's threads (and ones linked to this one) can be read.".into(),

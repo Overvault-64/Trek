@@ -343,11 +343,39 @@ impl Workspace {
                 .iter()
                 .filter_map(|b| b.link.as_ref())
                 .filter(|l| l.answers.as_deref() == Some(id))
-                .flat_map(|l| l.threads.values().cloned()),
+                .flat_map(|l| l.threads.values().chain(&l.past).cloned()),
         );
         threads.sort();
         threads.dedup();
         threads
+    }
+
+    /// Muse is kept from every thread of the bots' by a mark on the thread itself, so it holds once
+    /// the bot, its group or its chat is gone. One starts with it; these are from before that.
+    pub(super) fn bots_keep_from_muse(&mut self) {
+        let bots = self.bots.bots.iter();
+        let threads: HashSet<String> = bots.flat_map(|b| self.bot_every_thread(&b.id)).collect();
+        for t in threads {
+            let live = self.threads.iter_mut().find(|x| x.id == t);
+            let stored = match live {
+                Some(x) if x.kept_from_muse => continue,
+                Some(x) => {
+                    x.kept_from_muse = true;
+                    x.clone()
+                }
+                // Archived: it may come back.
+                None => match self.store.thread(&t).ok().flatten() {
+                    Some(x) if !x.kept_from_muse => trek_core::store::Thread {
+                        kept_from_muse: true,
+                        ..x
+                    },
+                    _ => continue,
+                },
+            };
+            if let Err(e) = self.store.save_thread(&stored) {
+                tracing::warn!("couldn't keep a bot's thread from Muse: {e}");
+            }
+        }
     }
 
     /// Bot `id` is about to be removed: what it's doing stops, and its sessions can ask nothing
@@ -1155,7 +1183,10 @@ impl Workspace {
                 prefs,
                 &first,
                 false,
-                move |t| t.title = title,
+                move |t| {
+                    t.title = title;
+                    t.kept_from_muse = true;
+                },
                 cx,
             )
             .map_err(|e| format!("Its thread didn't start: {e}"))?;

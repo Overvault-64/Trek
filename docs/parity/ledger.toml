@@ -2553,6 +2553,24 @@ windows = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing
 linux = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
 
 [[feature.promise]]
+what = "No bot reads, starts or messages a thread Muse started, or one made from it"
+macos = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+windows = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+linux = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+
+[[feature.promise]]
+what = "Muse hears nothing of the staff's threads"
+macos = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+windows = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+linux = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+
+[[feature.promise]]
+what = "Muse hears nothing of a bot's threads once the bot or its group is removed"
+macos = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+windows = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+linux = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+
+[[feature.promise]]
 what = "A trail or a staff file changed outside Trek says so, and loosens nothing"
 macos = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
 windows = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"

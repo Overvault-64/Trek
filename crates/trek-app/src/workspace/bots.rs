@@ -169,6 +169,7 @@ impl Workspace {
             // Bots made before access was their own get the safe set, and are told what changed.
             self.bots_move_to_own_access();
             self.staff_load();
+            self.bots_keep_from_muse();
             self.bot_profiles_go(cx);
             self.muse_begin(cx);
         }
@@ -1121,13 +1122,17 @@ impl Workspace {
             .as_deref()
             .is_some_and(crate::study_partner::is_study_folder);
         let made = match study {
-            true => crate::study_partner::start_thread(self, prefs, &first, title, ask, cx),
+            true => crate::study_partner::start_thread(self, prefs, &first, title, ask, cx)
+                .inspect(|t| self.mutate_thread(t, cx, |t| t.kept_from_muse = true)),
             false => self.make_thread(
                 trek.project.clone(),
                 prefs,
                 &first,
                 false,
-                move |t| t.title = title,
+                move |t| {
+                    t.title = title;
+                    t.kept_from_muse = true;
+                },
                 cx,
             ),
         };
@@ -2141,7 +2146,17 @@ impl Workspace {
         prefs.worktree = false;
         prefs.plan = false;
         let thread = self
-            .make_thread(None, prefs, &first, false, move |t| t.title = title, cx)
+            .make_thread(
+                None,
+                prefs,
+                &first,
+                false,
+                move |t| {
+                    t.title = title;
+                    t.kept_from_muse = true;
+                },
+                cx,
+            )
             .ok()?;
         let mut items = vec![Item::User {
             text: first,

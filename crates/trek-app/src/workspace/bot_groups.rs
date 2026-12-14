@@ -252,7 +252,10 @@ impl Workspace {
                         prefs,
                         &first,
                         false,
-                        move |t| t.title = title,
+                        move |t| {
+                            t.title = title;
+                            t.kept_from_muse = true;
+                        },
                         cx,
                     );
                     match made {
