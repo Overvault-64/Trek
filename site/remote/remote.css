@@ -464,14 +464,13 @@ textarea.input {
   background: color-mix(in srgb, var(--working) 14%, transparent);
 }
 
-/* Working says so in blue, and with motion. */
+/* Working says so in blue, with the word and the time beside a still dot. */
 .badge.working::before {
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  animation: pulse 1.4s ease-in-out infinite;
 }
 
 .badge.sky {
@@ -558,8 +557,7 @@ textarea.input {
 @media (prefers-reduced-motion: reduce) {
   .spinner,
   .dot.connecting,
-  .dot.working,
-  .badge.working::before {
+  .dot.working {
     animation: none;
   }
 }
@@ -890,8 +888,8 @@ textarea.input {
 }
 
 .md blockquote {
-  padding-left: 12px;
-  border-left: 3px solid var(--border);
+  padding-left: 13px;
+  border-left: 2px solid var(--border);
   color: var(--muted);
 }
 
