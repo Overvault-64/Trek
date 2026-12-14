@@ -5741,7 +5741,7 @@ Trek never answers for you.
 ---
 
 URL: https://trekdesktop.com/privacy/
-Updated: 2026-12-12
+Updated: 2026-12-14
 
 What does Trek send, and where?
 
@@ -5885,11 +5885,13 @@ Requests Trek makes itself name the app and its version, and nothing else about 
 
 - Things you ask for. Add agent reads a public list of agents from `cdn.agentclientprotocol.com` when you open it. Setting up Node.js downloads it from nodejs.org, yt-dlp from its GitHub releases, and ffmpeg from a third-party build. Installing a browser extension downloads it from the Chrome or Edge store. Asking an agent to watch a video fetches it from the site it is on. The Windows dictation model comes from Hugging Face. The Android tool’s SDK comes from Google (`dl.google.com`). Each of these starts when you click.
 
-- Connections. A service you add in Settings, Connections receives what your agents send it, from your computer, under the sign-in or key you gave it. Trek keeps the sign-ins it makes itself in your system’s secret store. A service that runs as a program of its own on your computer, as Microsoft 365’s does, keeps its own there, or in files in Trek’s data folder for a second account. If you connect Link, on a Mac, Trek downloads Stripe’s command-line tool from GitHub, or from npm on an Intel Mac. That tool then talks to Link and Stripe about your wallet and each purchase you approve.
+- Connections. A service you add in Settings, Connections receives what your agents send it, from your computer, under the sign-in or key you gave it. Trek keeps the sign-ins it makes itself in your system’s secret store. A service that runs as a program of its own on your computer, as Microsoft 365’s does, keeps its own there, or in files in Trek’s data folder for a second account. If you connect Link, on a Mac, Trek downloads Stripe’s command-line tool from GitHub, or from npm on an Intel Mac. That tool then talks to Link and Stripe about your wallet and each purchase you approve. Shop is off until you turn it on. Shopify then gets what your agents search for and put in a cart, with a country and postcode if the agent gives them. You type your name, address and card on the shop’s own page. With Google Colab, what an agent writes in a notebook goes to Google from a Colab page in your browser.
 
-- Password managers. Trek asks 1Password, Bitwarden or Bitwarden Secrets Manager for a secret through that maker’s own command-line tool on your computer, and only once you allow it. Trek puts the secret in place itself and takes it out of what the command prints before the agent reads it. It can’t recognise a secret the command has changed first.
+- Password managers. Trek asks 1Password, Bitwarden, Bitwarden Secrets Manager, Doppler or Infisical for a secret through that maker’s own command-line tool on your computer, and only once you allow it. Trek puts the secret in place itself and takes it out of what the command prints before the agent reads it. It can’t recognise a secret the command has changed first.
 
 - Bots. If you reach a bot from Telegram, your messages and its answers pass through Telegram.
+
+- Muse. If you add Meta’s Muse in Bots, its page opens in Trek as it would in a browser, and what you type there goes to Meta. Letting Muse use Trek is a separate switch, off until you turn it on. Muse then asks Trek its questions through a small program in your own Cloudflare account, which keeps none of them. What Trek answers goes to Meta: the threads in the projects you share, with their messages, steps and changed files, and Trek’s settings, usage, bots and connections. Your notes go only if you share them too. Trek takes out the secrets it recognises first. It can’t recognise every one, so share only projects you would show Meta.
 
 - In the background. Installed browser extensions are checked with their store once a day. On a Mac, the browser’s ad blocker fetches its filter lists.
 
