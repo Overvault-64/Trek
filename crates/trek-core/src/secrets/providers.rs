@@ -716,8 +716,22 @@ pub(super) fn held(account: &str, provider: Provider) -> Result<Zeroizing<String
 
 // ---- Fetching ----
 
-/// Run `op` with `args`, signed in as Trek is.
-fn one_password_cli(args: &[&str], account: Option<&str>) -> Result<Zeroizing<String>, String> {
+/// `op item get` for `item` in `vault`. The item comes last, after a `--`: one whose name begins
+/// with `-` is an item all the same, never an option.
+fn item_args<'a>(vault: &'a str, item: &'a str, account: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = vec!["item", "get", "--vault", vault, "--format", "json"];
+    if let Some(account) = account {
+        args.extend(["--account", account]);
+    }
+    args.extend(["--", item]);
+    args
+}
+
+/// Run `op` with the arguments `args` makes for the account to name, if any: signed in as Trek is.
+fn one_password_cli<'a>(
+    args: impl FnOnce(Option<&'a str>) -> Vec<&'a str>,
+    account: Option<&'a str>,
+) -> Result<Zeroizing<String>, String> {
     let op = program(Provider::OnePassword)
         .ok_or("1Password's CLI (op) isn't installed on this computer.")?;
     let token = crate::keychain::read(OP_TOKEN).found().map(Zeroizing::new);
@@ -726,10 +740,7 @@ fn one_password_cli(args: &[&str], account: Option<&str>) -> Result<Zeroizing<St
         super::remember_value("OP_SERVICE_ACCOUNT_TOKEN", t);
         env.push(("OP_SERVICE_ACCOUNT_TOKEN", t.as_str()));
     }
-    let mut args = args.to_vec();
-    if let Some(account) = account.filter(|_| token.is_none()) {
-        args.extend(["--account", account]);
-    }
+    let args = args(account.filter(|_| token.is_none()));
     cli(&op, &args, &env, FETCH_TIMEOUT).map_err(|e| format!("1Password: {e}"))
 }
 
@@ -766,10 +777,7 @@ pub fn websites(reference: &Reference, account: Option<&str>) -> Result<Vec<Stri
                 parts.next().unwrap_or_default(),
                 parts.next().unwrap_or_default(),
             );
-            one_password_cli(
-                &["item", "get", item, "--vault", vault, "--format", "json"],
-                account,
-            )?
+            one_password_cli(|account| item_args(vault, item, account), account)?
         }
         Provider::Bitwarden => {
             bitwarden_get("item", reference.bitwarden_parts().unwrap_or_default().0)?
@@ -836,7 +844,13 @@ pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<S
             }
         }
         Provider::OnePassword => one_password_cli(
-            &["read", "--no-newline", &reference.text],
+            |account| {
+                let mut args = vec!["read", "--no-newline", reference.text.as_str()];
+                if let Some(account) = account {
+                    args.extend(["--account", account]);
+                }
+                args
+            },
             account,
         )
         .map(value_of),
@@ -897,6 +911,21 @@ mod tests {
         // What it couldn't read is said without it.
         let why = websites_in(Provider::OnePassword, "made-up").unwrap_err();
         assert!(!why.contains("made-up"), "{why}");
+    }
+
+    #[test]
+    fn an_item_named_like_an_option_is_still_an_item() {
+        let r = Reference::parse("op://Vault/--account=x/password").unwrap();
+        let mut parts = r.rest().split('/');
+        let (vault, item) = (parts.next().unwrap(), parts.next().unwrap());
+        for account in [None, Some("my.1password.com")] {
+            let args = item_args(vault, item, account);
+            let end = args.iter().position(|a| *a == "--").expect("a --");
+            assert_eq!(args[end + 1..], ["--account=x"], "{args:?}");
+            // The account the user chose is an option still, ahead of it.
+            let chosen = args[..end].windows(2).find(|w| w[0] == "--account");
+            assert_eq!(chosen.map(|w| w[1]), account, "{args:?}");
+        }
     }
 
     #[test]

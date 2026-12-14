@@ -18,7 +18,8 @@
 //! connection can be handed one.
 //!
 //! Every part that becomes an argument of a provider's CLI is checked here: none may start with
-//! `-`, which the CLI would read as an option of its own.
+//! `-`, which the CLI would read as an option of its own. 1Password's are the exception: `op read`
+//! gets the whole `op://…`, and `providers::websites` puts its item after a `--`.
 //!
 //! A grant may name a pattern: a reference, or one ending in `/*` for everything under it (a
 //! whole vault or item).
@@ -489,7 +490,9 @@ impl Pattern {
             return same(&self.text, &r.text);
         }
         let prefix = format!("{}/", self.text);
-        r.text.len() > prefix.len() && same(&r.text[..prefix.len()], &prefix)
+        // `get`: the prefix's length may fall inside one of the reference's letters.
+        r.text.len() > prefix.len()
+            && (r.text.get(..prefix.len())).is_some_and(|start| same(start, &prefix))
     }
 }
 
@@ -637,6 +640,11 @@ mod tests {
             !r("bw://GitHub/password").matches("op://GitHub/*"),
             "another provider"
         );
+        // A vault's name in any letters: the prefix may end inside one of them.
+        assert!(!r("op://Daté/Item/password").matches("op://Dev/*"));
+        assert!(r("op://Daté/Item/password").matches("op://daté/*"));
+        assert!(r("op://Daté/Clé/password").matches("op://Daté/Clé/*"));
+        assert!(!r("op://Daté/Clé/password").matches("op://Dat/*"));
         assert!(Pattern::parse("op://*").is_none(), "never everything");
         assert!(Pattern::parse("keychain://*").is_none());
         assert!(Pattern::parse("bws://*").is_none());
