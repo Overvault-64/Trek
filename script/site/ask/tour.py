@@ -102,7 +102,7 @@ SPONSORS_URL = "https://github.com/sponsors/dokyit"
 def sponsorship():
     return f'''<section class="sponsorship" aria-labelledby="sponsor-title">
       <h2 id="sponsor-title">Support Trek</h2>
-      <p>Sponsoring Trek helps pay for the time and costs of building it. Trek stays free and open source either way.</p>
+      <p>Sponsoring Trek helps pay for the time and costs of building it. The desktop app stays free and open source either way.</p>
       <a href="{SPONSORS_URL}">Sponsor Trek on GitHub →</a>
     </section>'''
 

@@ -285,7 +285,7 @@ Compare agents, platforms and pricing side by side. [See the comparison →](htt
 
 ## Support Trek
 
-Sponsoring Trek helps pay for the time and costs of building it. Trek stays free and open source either way.
+Sponsoring Trek helps pay for the time and costs of building it. The desktop app stays free and open source either way.
 
 [Sponsor Trek on GitHub →](https://github.com/sponsors/dokyit)
 
