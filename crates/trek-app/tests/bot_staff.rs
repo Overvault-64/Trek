@@ -514,6 +514,84 @@ fn the_lead_only_reads_and_nobody_gains_by_being_asked() {
     });
 }
 
+/// A bot never shops, on the staff's work or off it, whatever it was given. The lead, which reads
+/// what came from outside, can't reach a secret either: not by Trek's tools for them, and not by
+/// having the Browser fill one, since it has no Browser while it leads.
+#[test]
+fn nobody_on_the_staff_shops_and_the_lead_reaches_no_secret() {
+    run(async |cx| {
+        let trek = open(cx);
+        let ids = staff(&trek, cx, &["Maple", "Wren"]);
+        let shop = trek_core::payments::shop::SERVER;
+        let link = trek_core::payments::link::SERVER;
+        trek.update(cx, |ws, cx| {
+            ws.settings.tools.browser = true;
+            ws.settings.payments.shop = true;
+            let mut access = Access::safe();
+            for c in ["trek-browser", shop, link] {
+                access.set(c, true);
+            }
+            for id in &ids {
+                ws.bot_set_access(id, access.clone(), cx);
+            }
+        });
+        let r = ask(&trek, cx, "mock:staff Wren=mock:say done");
+        wait(&trek, cx, &r, "Wren's answer", |r| r.done() == (1, 1)).await;
+        let req = request(&trek, cx, &r);
+        let (lead, wren) = (req.threads[&ids[0]].clone(), req.threads[&ids[1]].clone());
+        let refused = |trek: &Trek, cx: &mut TestAppContext, t: &str, method: &str, params| {
+            let (reply, told) = async_channel::bounded(1);
+            let call = trek_app::ipc::Call {
+                thread: t.to_string(),
+                method: method.into(),
+                params,
+                reply,
+            };
+            trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+            match told.try_recv() {
+                Ok(trek_app::ipc::Reply::Done(Err(why))) => why,
+                other => panic!("{method} was let through: {other:?}"),
+            }
+        };
+        for (who, t) in [("the lead", &lead), ("a bot", &wren)] {
+            let (servers, _) = trek.update(cx, |ws, _| {
+                ws.session_mcp(&common::mock(), Some(t.as_str()))
+            });
+            let has = |name: &str| servers.iter().any(|s| s.name == name);
+            assert!(!has(shop) && !has(link), "{who}: {servers:?}");
+            // Wren was given the Browser and has it; the lead was too, and doesn't.
+            assert_eq!(has("trek-browser"), who == "a bot", "{who}");
+            // Nor by calling one anyway.
+            for (server, tool) in [(shop, "search_catalog"), (shop, "create_checkout")] {
+                let params = json!({ "server": server, "name": tool, "arguments": {} });
+                let why = refused(&trek, cx, t, trek_ipc::remote::CALL, params);
+                assert!(why.contains("can't shop"), "{who}, {tool}: {why}");
+            }
+        }
+        let secret = json!({ "reference": "op://Dev/Site/password", "why": "To sign in" });
+        for method in [trek_ipc::SECRET_TOOL]
+            .into_iter()
+            .chain(trek_ipc::REFERENCE_TOOLS)
+        {
+            let why = refused(&trek, cx, &lead, method, secret.clone());
+            assert!(why.contains("lead uses no secrets"), "{method}: {why}");
+        }
+        // The fill is one of the Browser's tools, refused with the rest of them.
+        for method in [trek_ipc::browser::FILL_SECRET, "browser_open"] {
+            let why = refused(&trek, cx, &lead, method, secret.clone());
+            if trek_ipc::browser::is_method(method) {
+                assert!(why.contains("wasn't given Browser"), "{method}: {why}");
+            }
+        }
+        trek.read(cx, |ws, _| {
+            for t in [&lead, &wren] {
+                let cards = ws.live.get(t).map_or(0, |l| l.permissions.len());
+                assert_eq!(cards, 0, "no card went up");
+            }
+        });
+    });
+}
+
 #[test]
 fn another_bots_words_never_go_on_to_a_bot() {
     run(async |cx| {
