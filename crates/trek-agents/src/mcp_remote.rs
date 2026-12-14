@@ -79,7 +79,7 @@ async fn headers(target: &Target, renew: bool) -> Result<Vec<(String, String)>, 
 }
 
 async fn open(target: &Target, headers: &[(String, String)]) -> Result<Arc<Conn>, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::mcp_check::client()
         .connect_timeout(HTTP_TIMEOUT)
         .timeout(CALL_TIMEOUT)
         .build()

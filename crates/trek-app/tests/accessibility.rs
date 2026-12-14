@@ -265,6 +265,42 @@ fn appearance_slider_is_reached_by_tab_and_reports_keyboard_changes() {
     });
 }
 
+/// Study's kinds wrap onto a second row in a narrow window: Tab still reaches the last of them,
+/// and Return picks it.
+#[test]
+fn tab_reaches_the_study_kinds_on_the_second_row() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Study, cx));
+        cx.simulate_window_resize(trek.window, size(px(760.), px(800.)));
+        trek.render(cx);
+        let (first, last) = (
+            trek.bounds(cx, ("study-kind", 0usize)).unwrap(),
+            trek.bounds(cx, ("study-kind", 7usize)).unwrap(),
+        );
+        assert!(last.top() >= first.bottom(), "Lesson is on a second row");
+        // From the top of the window: in the composer Tab is the composer's.
+        trek.window(cx, |window, cx| window.blur(cx));
+        let current = tree(&trek, cx);
+        let lesson = find(&current, |n| {
+            n.role() == Role::RadioButton && name(n).as_deref() == Some("Lesson")
+        })
+        .expect("Lesson");
+        let target = node_id(&lesson);
+        let reached = (0..=read(&current).controls).any(|_| {
+            trek.press(cx, "tab");
+            tree(&trek, cx);
+            trek.window(cx, |window, _| window.last_a11y_tree().unwrap().focus) == target
+        });
+        assert!(reached, "Tab reaches Lesson");
+        trek.press(cx, "enter");
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.study.kind),
+            trek_core::study::Kind::Lesson
+        );
+    });
+}
+
 #[test]
 fn disabled_appearance_slider_is_skipped_and_cannot_be_stepped() {
     run(async |cx| {

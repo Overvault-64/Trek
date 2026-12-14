@@ -101,7 +101,7 @@ impl Conn {
                 Ok(conn)
             }
             McpTransport::Http { url, headers } => {
-                let client = reqwest::Client::builder()
+                let client = crate::mcp_check::client()
                     .timeout(
                         config
                             .tool_timeout_secs
