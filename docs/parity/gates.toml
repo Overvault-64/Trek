@@ -165,7 +165,6 @@ unclaimed = [
 "crates/trek-core/src/android.rs" = 8
 "crates/trek-core/src/app_store_connect.rs" = 1
 "crates/trek-core/src/artifact.rs" = 3
-"crates/trek-core/src/basecamp.rs" = 3
 "crates/trek-core/src/bots/gateway.rs" = 1
 "crates/trek-core/src/bots/mausbot.rs" = 1
 "crates/trek-core/src/browser_tabs.rs" = 1
