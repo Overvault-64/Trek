@@ -364,7 +364,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .thread main { padding-bottom: clamp(56px, 6vw, 96px); }
 /* Its two rows (.close-in, .foot-in) are inset 24px themselves, all a phone needs; the band adds what
    is left of the thread's own inset (5vw, up to 72px). */
-.close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); background: var(--bg); box-shadow: inset 0 1px 0 var(--bd); }
+.close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); padding-bottom: 24px; background: var(--bg); box-shadow: inset 0 1px 0 var(--bd); }
 /* Its right edge is the thread's: past 1440 the thread centres its content, so the band follows it. */
 @media (min-width: 1101px) {
   .close { --side: 0px; --centre: max(0px, (100vw - var(--side) - 1440px) / 2); padding-left: calc(var(--side) + var(--centre) + var(--pad)); padding-right: calc(var(--centre) + var(--pad)); }
@@ -943,7 +943,7 @@ html:not(.js) .detail button { display: none; }
 .handsets picture { width: min(47.5%, 240px); }
 .handsets picture + picture { margin-top: 8%; }
 .handsets img { border-radius: 17% / 8.1%; display: block; width: 100%; height: auto; }
-.apple-credit { padding: 0 24px 24px; font-size: 13px; color: var(--ink-2); }
+.apple-credit { padding: 0 24px; font-size: 13px; color: var(--ink-2); }
 .sponsorship h2 { font-size: 36px; }
 .sponsorship p { max-width: 54ch; }
 @media (max-width: 800px) {

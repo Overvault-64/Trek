@@ -27,8 +27,8 @@ SPRITE = DATA["sprite"]
 LATEST = "https://github.com/dokyit/Trek/releases/latest"
 ORIGIN = "https://trekdesktop.com"
 
-TITLE = "Trek: run Claude Code, Codex and more side by side"
-DESC = ("Trek is a free, open-source desktop app for Mac, Windows and Linux that runs Claude Code, Codex "
+TITLE = "Trek ADE: run Claude Code, Codex and more side by side"
+DESC = ("Trek ADE is a free, open-source desktop app for Mac, Windows and Linux that runs Claude Code, Codex "
         "and your other coding agents side by side, with one inbox.")
 OG_DESC = "A free, open-source desktop app that runs Claude Code, Codex and your other coding agents side by side, in one window with one inbox."
 OG_ALT = "Can I run Claude Code and Codex side by side? Yes. In one window, with one inbox. Beside it, Trek on a Mac with Claude Code and Codex threads."
@@ -60,7 +60,7 @@ VERSION = release_version()
 
 def org_ld():
     return {"@context": "https://schema.org", "@type": "Organization", "@id": ORG_ID, "name": "Trek",
-            "alternateName": ["Trek Desktop", "trekdesktop.com"], "url": ORIGIN + "/",
+            "alternateName": ["Trek ADE", "Trek Desktop", "trekdesktop.com"], "url": ORIGIN + "/",
             "logo": {"@type": "ImageObject", "url": ORIGIN + "/assets/img/icon-512.png", "width": 512, "height": 512},
             "description": "Makers of Trek, a free, open-source desktop app that runs coding agents side by side.",
             "sameAs": [REPO, "https://x.com/trekdesktop"]}
@@ -68,7 +68,7 @@ def org_ld():
 
 def app_ld():
     d = {"@context": "https://schema.org", "@type": "SoftwareApplication", "@id": APP_ID, "name": "Trek",
-         "alternateName": ["Trek Desktop", "Trek for coding agents"],
+         "alternateName": ["Trek ADE", "Trek Desktop", "Trek for coding agents"],
          "description": ("A free, open-source desktop app that runs coding agents side by side, from one inbox. It runs Claude Code, "
                          "Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models. Each thread "
                          "can run in its own git worktree."),
@@ -294,7 +294,7 @@ def capture():
 def home():
     ld = [
         {"@context": "https://schema.org", "@type": "WebSite", "@id": ORIGIN + "/#website", "name": "Trek",
-         "alternateName": ["Trek for coding agents", "Trek Desktop"], "url": f"{ORIGIN}/", "publisher": {"@id": ORG_ID}},
+         "alternateName": ["Trek ADE", "Trek for coding agents", "Trek Desktop"], "url": f"{ORIGIN}/", "publisher": {"@id": ORG_ID}},
         {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "Trek", "codeRepository": REPO,
          "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0", "targetProduct": {"@id": APP_ID}},
         faq_ld(tour.FAQ),

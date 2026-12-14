@@ -1,17 +1,17 @@
-# Trek: the text of every page on trekdesktop.com
+# Trek ADE: the text of every page on trekdesktop.com
 
-> Trek is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
+> Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
 
-Each page below starts with its address and the date it was last changed. Built 2026-12-12.
+Each page below starts with its address and the date it was last changed. Built 2026-12-14.
 
 ---
 
 URL: https://trekdesktop.com/
-Updated: 2026-12-12
+Updated: 2026-12-14
 
 # Every agent. One trail.
 
-Run Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.
+Trek ADE runs Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.
 
 [iPhone and iPad on the App Store ↗](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
 
@@ -112,6 +112,10 @@ Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable a
 [     Enlarge Connections screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-connections-paper.webp)
 
 ## Common questions
+
+### What does ADE mean?
+
+ADE is short for agentic development environment, an app where you direct coding agents and review their work. Trek ADE is the app’s full name, Trek for short.
 
 ### What does Trek cost?
 
@@ -2607,6 +2611,10 @@ Through Grok Build, which [runs locally on the Cursor SDK bundled with T3 Code](
 
 Yes. Settings › Import Threads lists the worktrees T3 Code left in ~/.t3/worktrees, and bringing them over makes each one a project and thread in Trek, with its agent session. The worktrees stay put ([details](https://trekdesktop.com/features/worktrees/)).
 
+### Are there other apps like these two?
+
+Yes. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/) says who should stay with T3 Code and which app suits which need, and [a ranking](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) scores 15 apps on seven criteria.
+
 ## Sources
 
 - [Trek](https://github.com/dokyit/Trek)
@@ -3303,7 +3311,7 @@ No. [Since release 0.1.46](https://github.com/BloopAI/vibe-kanban/releases/tag/v
 ---
 
 URL: https://trekdesktop.com/guides/
-Updated: 2026-12-04
+Updated: 2026-12-14
 
 Guides
 
@@ -3311,7 +3319,7 @@ Guides
 
 Install each agent’s CLI, run each in its own terminal or app, and give each its own git worktree so their edits stay apart. Most guides below show the manual way first and then Trek, and [one ranks the apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) that run several agents at once.
 
-Updated 4 December 2026, for Trek 0.4.81
+Updated 14 December 2026, for Trek 0.4.81
 
 [Features](https://trekdesktop.com/features/) · [Trek compared](https://trekdesktop.com/compare/) · [Blog](https://trekdesktop.com/blog/)
 
@@ -3352,7 +3360,7 @@ Ties are listed in alphabetical order. The scale counts what each app does, not 
 
 An app is in if it has a window of its own and its main job is running several coding agents, judged from its public docs on 4 December 2026. That takes in terminals built around agents, such as cmux and Warp, and the Claude and ChatGPT desktop apps, which each run several sessions of their maker’s agent.
 
-Three were left out. [Claude Squad is a terminal app that manages several agents in separate workspaces](https://github.com/smtg-ai/claude-squad), so it has no window of its own. [CodeAgentSwarm](https://www.codeagentswarm.com/llms.txt) is out because its own pages don’t state enough to score it, such as how review works or whether it needs an account. Cursor’s docs at [cursor.com/docs](https://cursor.com/docs) now redirect to [docs.grok.com/build](https://docs.grok.com/build), so Cursor’s desktop app isn’t scored yet.
+Four were left out. [Claude Squad is a terminal app that manages several agents in separate workspaces](https://github.com/smtg-ai/claude-squad), so it has no window of its own. [CodeAgentSwarm](https://www.codeagentswarm.com/llms.txt) is out because its own pages don’t state enough to score it, such as how review works or whether it needs an account. Cursor’s docs at [cursor.com/docs](https://cursor.com/docs) now redirect to [docs.grok.com/build](https://docs.grok.com/build), so Cursor’s desktop app isn’t scored yet. [Paseo](https://paseo.sh/) fits the rule but isn’t scored yet either. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/#paseo) covers it.
 
 ## The scores
 
@@ -3414,7 +3422,7 @@ Best for worktree setup with ports.
 
 It lost one point, on review, as [its diff viewer](https://runpane.com/) has no line comments or undo stated. [Each pane gets its own worktree and branch, with setup scripts run](https://runpane.com/), [.env files copied in](https://github.com/greenfield-inc/Pane#:~:text=Auto%20Secrets%20Copy) and [its own port range](https://github.com/greenfield-inc/Pane#:~:text=Isolated%20Ports). [An Approvals view lists everything waiting on you, by project](https://github.com/greenfield-inc/Pane), each as a card with the agent’s question. It is [AGPL-3.0 with an attribution term](https://github.com/greenfield-inc/Pane/blob/main/LICENSE), and [says it needs no account](https://runpane.com/).
 
-Best for Windows, with ARM64 and WSL builds, and for working from the keyboard.
+Best for Windows, with an ARM64 build and WSL support, and for working from the keyboard.
 
 ### 4. T3 Code, 13 points
 
@@ -3422,7 +3430,7 @@ Best for Windows, with ARM64 and WSL builds, and for working from the keyboard.
 
 It lost one point, on waiting. [A thread returns to the top of Active when it finishes, fails or needs input](https://t3.codes/docs/thread-sidebar), without saying which. [It runs Claude Code, Codex, OpenCode and any ACP agent](https://t3.codes/docs). [A project can make worktrees the default, with scripts on create](https://t3.codes/docs/t3-json). [Line comments go to the agent](https://t3.codes/docs/diffs), and [Edit from here reverts files in a worktree thread](https://t3.codes/docs/composer). It runs on [macOS, Windows and Linux](https://t3.codes/download), under [MIT](https://github.com/pingdotgg/t3code/blob/main/LICENSE). [A local install needs only one ready agent to start, and the hosted web app asks for sign-in](https://t3.codes/docs/welcome-page).
 
-Best for agents on one machine, followed from another.
+Best for agents on one machine, followed from another. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/) says which app suits which need.
 
 ### 5. Trek, 13 points
 
@@ -3520,7 +3528,7 @@ Best for a terminal on a Mac, if you set up worktrees yourself.
 
 - If you only use Codex, [Codex in the ChatGPT app](https://trekdesktop.com#codex).
 
-- On Windows, every app above except Conductor, cmux, Paradev and Parallel Code. [Pane](https://trekdesktop.com#pane) also names ARM64 and WSL builds.
+- On Windows, every app above except Conductor, cmux, Paradev and Parallel Code. [Pane](https://trekdesktop.com#pane) also has an ARM64 build and opens repositories inside WSL.
 
 - For worktree setup with ports, [Emdash Classic](https://trekdesktop.com#emdash), [Pane](https://trekdesktop.com#pane), [Parallel Code](https://trekdesktop.com#parallel-code), or [Conductor](https://trekdesktop.com#conductor) on a Mac. Each runs a setup script, copies ignored files and gives a task a block of ports.
 
@@ -3831,6 +3839,219 @@ Orca, Emdash Classic, Pane, T3 Code, Trek, AgentsRoom, Vibe Kanban, Nimbalyst, W
 - [Conductor 0.19.0 checkpoints](https://www.conductor.build/changelog/0.19.0-checkpoints)
 
 - [tmux on GitHub](https://github.com/tmux/tmux)
+
+- [Paseo](https://paseo.sh/)
+
+---
+
+URL: https://trekdesktop.com/guides/t3-code-alternatives/
+Updated: 2026-12-14
+
+What can I use instead of T3 Code?
+
+# T3 Code alternatives
+
+Stay with T3 Code if it already runs your agents on a server and you follow them from a browser or phone. Look at Orca for a cloud machine per task, Pane for real terminals, Paseo for talking to your agents, and Trek for local models. Trek is ours, so check what we say about it.
+
+Updated 14 December 2026
+
+## Who should stay with T3 Code
+
+T3 Code is free and [MIT-licensed](https://github.com/pingdotgg/t3code). If you need most of this list, stay.
+
+- Your agents run [on a server or a VPS](https://t3.codes/docs/faq), [on an SSH host](https://t3.codes/docs/remote-access) or [inside WSL](https://t3.codes/docs/install), and you follow them from somewhere else.
+
+- You want the same threads on your desktop, in a browser and on an iPhone or Android phone.
+
+- Your code is on [GitLab, Forgejo, Gitea, Bitbucket or Azure DevOps](https://t3.codes/docs/source-control) and you want pull requests from the app.
+
+- You like to [send one prompt to several models](https://t3.codes/docs/thread-sidebar), each in its own worktree.
+
+[Orca](https://orca.dev/docs/ways-to-run), [Pane](https://github.com/greenfield-inc/Pane) and [Paseo](https://github.com/getpaseo/paseo) can also run agents on a server and show them in a browser or on a phone. If that is your only reason to stay, compare all four.
+
+## Which app suits which need
+
+What you want | Look at | Runs on
+
+A cloud machine for each task | [Orca](https://trekdesktop.com#orca), or [Conductor](https://trekdesktop.com#conductor) on a Mac | macOS, Windows, Linux
+
+Each agent in its real terminal | [Pane](https://trekdesktop.com#pane) | macOS, Windows, Linux
+
+To talk with your agents | [Paseo](https://trekdesktop.com#paseo) | macOS, Windows, Linux
+
+Local models beside your agents | [Trek](https://trekdesktop.com#trek) | macOS, Windows, Linux (preview)
+
+Teammates in the same workspace | [Conductor](https://trekdesktop.com#conductor) | macOS
+
+Claude and nothing else | [Claude’s desktop app](https://trekdesktop.com#one-agent) | macOS, Windows, Linux (beta)
+
+Codex and nothing else | [The ChatGPT desktop app](https://trekdesktop.com#one-agent) | macOS, Windows, Linux (preview)
+
+To stay in a terminal | [cmux or Claude Squad](https://trekdesktop.com#terminal) | macOS for cmux, any terminal with tmux for Claude Squad
+
+The facts here come from each maker’s own pages, read on 14 December 2026. Nothing is scored on this page. For scores, see [our ranking of 15 apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) on seven stated criteria. Paseo isn’t in it.
+
+## Orca, for a cloud machine per task
+
+[Orca](https://github.com/stablyai/orca) is free, MIT-licensed and works with any command-line agent, as a chat or as the agent’s own terminal. It can run a worktree on your computer, an SSH host or a server of yours. It can also [start a cloud VM for one worktree](https://orca.dev/docs/ways-to-run) and remove it afterwards. That part is experimental, and you bring and pay for the cloud provider.
+
+Orca’s bots take work from Slack, Linear or GitHub and answer with a pull request.
+
+Check one setting first. Orca [starts agents with their permission prompts bypassed](https://orca.dev/docs/agents/supported), and its docs say to choose Manual under Settings, Agents, Agent Permissions unless you trust the agent and the task.
+
+## Pane, for real terminals
+
+[Pane](https://runpane.com/) shows each agent in its own terminal, or as a chat if you prefer. Every pane gets a worktree, a branch and a block of ports. When an agent has a question, a card with the choices waits in Approvals, on your desktop or your phone.
+
+It has [an ARM64 build for Windows and opens repositories inside WSL](https://github.com/greenfield-inc/Pane). Orca and Paseo have ARM64 builds too.
+
+Pane is free with no account. The licence is AGPL-3.0. If you change Pane and offer it to others, even over a network, [you have to share your source](https://www.gnu.org/licenses/why-affero-gpl.html).
+
+## Paseo, for talking to your agents
+
+[Paseo](https://github.com/getpaseo/paseo) is built most like T3 Code. A server runs on your computer, and desktop, web, iPhone and Android apps connect to it. You arrange chats, terminals and diffs in split panes.
+
+T3 Code has [dictation](https://t3.codes/docs/voice-input). Paseo adds [a voice mode](https://paseo.sh/docs/voice) for a spoken conversation, off until you turn it on, and the speech can run on your own device. It comes as [an RPM as well as a .deb and an AppImage](https://paseo.sh/download), which suits Fedora. It is free under [Apache-2.0](https://github.com/getpaseo/paseo/blob/main/LICENSE).
+
+## Trek, for local models
+
+We make Trek. It runs Claude Code, Codex and other agent CLIs, and it also gives models from Ollama, LM Studio or llama.cpp the tools to work as agents in your project. T3 Code’s FAQ [says no to local models](https://t3.codes/docs/faq).
+
+[Orca](https://orca.dev/docs/agents/supported), Pane and [Paseo](https://paseo.sh/docs/supported-providers) can also run OpenCode, and [OpenCode works with Ollama and LM Studio](https://opencode.ai/docs/providers/). Trek does it without another agent.
+
+Threads that wait on you go to the top of [one inbox](https://trekdesktop.com/features/inbox/), and each row says what it needs, such as the command an agent wants to run. Trek is free, under Apache-2.0.
+
+You would give some things up.
+
+- Trek is a desktop app with no server of its own for a VPS. A second computer needs Trek installed too.
+
+- There is an iPhone and iPad app but no Android app. An Android phone uses its browser.
+
+- Trek opens pull requests through the GitHub CLI, so only on GitHub.
+
+- The Linux build is a preview, and dictation isn’t in it.
+
+[Trek and T3 Code, fact by fact](https://trekdesktop.com/compare/t3-code/), has the rest with sources.
+
+## Conductor, for a team on Macs
+
+[Conductor’s cloud workspaces are shared](https://www.conductor.build/docs/cloud), so a teammate can open yours, follow the work and prompt the same agent. Each one is its own sandbox, and you don’t bring a cloud provider. Workspaces can stay on your Mac instead.
+
+Conductor is Meta’s. It is [free to use](https://www.conductor.build/docs/reference/harnesses) on your own Mac, but [cloud workspaces need its Pro, Teams or Enterprise plan](https://www.conductor.build/docs/cloud/faq). Pro users can share workspaces with each other. Working in one live with teammates comes with the Team plan, which is by invitation for now. It is [not available for Windows or Linux](https://www.conductor.build/docs/installation).
+
+## If you only use one agent
+
+Its maker’s app may be enough. [Claude’s desktop app](https://code.claude.com/docs/en/desktop) runs Claude Code sessions in parallel, with worktrees, and [needs a paid Claude plan](https://code.claude.com/docs/en/desktop-quickstart). [The ChatGPT desktop app](https://learn.chatgpt.com/docs/app) does the same for Codex, [worktrees included](https://learn.chatgpt.com/docs/environments/git-worktrees). Codex is [part of every ChatGPT plan, even the free one](https://learn.chatgpt.com/docs/pricing).
+
+## If you would rather stay in a terminal
+
+[cmux](https://github.com/manaflow-ai/cmux) is a Mac terminal with tabs down the side and a notification when an agent needs you. [Claude Squad](https://github.com/smtg-ai/claude-squad) works inside the terminal you have. It manages several agents, each in its own workspace, and needs tmux and the GitHub CLI.
+
+## Before you switch
+
+You keep the agents you have. T3 Code runs the ones installed on your computer, and so do Pane, Paseo and Trek. Orca does too in its terminals, but [its Claude and Codex chats use a copy it downloads](https://orca.dev/docs/agents/native-chat).
+
+Work can be sitting in worktrees, though. Run this in each project to list them with their branches, then commit or push what you want to keep.
+
+```
+git worktree list
+```
+
+Trek can pick up the ones T3 Code made. Settings › Import Threads lists them, and bringing one over adds its project and agent session while the worktree stays where it is.
+
+You don’t have to remove T3 Code to try another app. Give each app its own worktree, so two agents never edit the same files.
+
+## Questions
+
+### What is the closest app to T3 Code?
+
+Paseo. It also runs a local server that desktop, web, iPhone and Android clients connect to, and it is open source too.
+
+### Is T3 Code free?
+
+Yes. You pay only the makers of the agents you run. Its relay, T3 Connect, is free for up to three host machines, and your own network or Tailscale works without it.
+
+### Can T3 Code use Ollama or LM Studio?
+
+T3 Code’s FAQ says it doesn’t support local models. It can use a local model server for small jobs such as thread titles.
+
+### Which of these run on Windows and Linux?
+
+T3 Code, Orca, Pane, Paseo and Trek run on both, with Trek’s Linux build a preview. The Claude and ChatGPT desktop apps do too, with Linux in beta and in preview. Conductor and cmux need a Mac.
+
+## Sources
+
+- [T3 Code README](https://github.com/pingdotgg/t3code)
+
+- [FAQ, T3 Code docs](https://t3.codes/docs/faq)
+
+- [Install, T3 Code docs](https://t3.codes/docs/install)
+
+- [Remote access, T3 Code docs](https://t3.codes/docs/remote-access)
+
+- [Source control, T3 Code docs](https://t3.codes/docs/source-control)
+
+- [Thread sidebar, T3 Code docs](https://t3.codes/docs/thread-sidebar)
+
+- [Text generation models, T3 Code docs](https://t3.codes/docs/text-generation)
+
+- [Voice input, T3 Code docs](https://t3.codes/docs/voice-input)
+
+- [Orca README](https://github.com/stablyai/orca)
+
+- [Ways to run, Orca docs](https://orca.dev/docs/ways-to-run)
+
+- [Supported agents, Orca docs](https://orca.dev/docs/agents/supported)
+
+- [Chat, Orca docs](https://orca.dev/docs/agents/native-chat)
+
+- [Download Orca](https://orca.dev/download)
+
+- [Pane](https://runpane.com/)
+
+- [Pane README](https://github.com/greenfield-inc/Pane)
+
+- [Paseo README](https://github.com/getpaseo/paseo)
+
+- [Voice, Paseo docs](https://paseo.sh/docs/voice)
+
+- [Supported providers, Paseo docs](https://paseo.sh/docs/supported-providers)
+
+- [Download Paseo](https://paseo.sh/download)
+
+- [Paseo licence](https://github.com/getpaseo/paseo/blob/main/LICENSE)
+
+- [Providers, OpenCode docs](https://opencode.ai/docs/providers/)
+
+- [Why the Affero GPL, GNU](https://www.gnu.org/licenses/why-affero-gpl.html)
+
+- [Trek README](https://github.com/dokyit/Trek)
+
+- [Use Claude Code Desktop](https://code.claude.com/docs/en/desktop)
+
+- [Desktop quickstart, Claude Code docs](https://code.claude.com/docs/en/desktop-quickstart)
+
+- [ChatGPT desktop app, OpenAI docs](https://learn.chatgpt.com/docs/app)
+
+- [Worktrees, Codex docs](https://learn.chatgpt.com/docs/environments/git-worktrees)
+
+- [Pricing, Codex docs](https://learn.chatgpt.com/docs/pricing)
+
+- [Linux app, Codex docs](https://learn.chatgpt.com/docs/linux/linux-app)
+
+- [Conductor Cloud, Conductor docs](https://www.conductor.build/docs/cloud)
+
+- [Cloud FAQ, Conductor docs](https://www.conductor.build/docs/cloud/faq)
+
+- [Harnesses, Conductor docs](https://www.conductor.build/docs/reference/harnesses)
+
+- [Install, Conductor docs](https://www.conductor.build/docs/installation)
+
+- [cmux README](https://github.com/manaflow-ai/cmux)
+
+- [Claude Squad README](https://github.com/smtg-ai/claude-squad)
+
+- [git worktree](https://git-scm.com/docs/git-worktree)
 
 ---
 
@@ -5031,38 +5252,89 @@ No. The Claude app’s Browser pane uses a clean profile with none of your saved
 ---
 
 URL: https://trekdesktop.com/guides/claude-code-desktop-app-windows/
-Updated: 2026-12-04
+Updated: 2026-12-14
 
-Is there a desktop app for Claude Code on Windows?
+Does Claude Code work on Windows?
 
-# A desktop app for Claude Code on Windows
+# Claude Code on Windows
 
-Yes. Anthropic’s Claude app has Claude Code in its Code tab. Apps such as Orca, Pane, T3 Code and Trek run Claude Code beside other agents, and [the ranking of those apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) compares them. Claude Code itself runs natively on Windows now, with no WSL needed. Here is how to install it, what changes with Git for Windows and WSL, and what Anthropic’s app and Trek add.
+Yes. Claude Code works on Windows without WSL. It runs on Windows 10 version 1809 or later and on Windows 11. Install it with one command in PowerShell. If you would rather not use a terminal, Anthropic’s Claude desktop app has Claude Code built in.
 
-Updated 4 December 2026
+Updated 14 December 2026
 
-## Install Claude Code
+## Install Claude Code on Windows
 
-Claude Code supports Windows 10 version 1809 or later and Windows Server 2019 or later, on x64 or ARM64. Open PowerShell and run Anthropic’s installer. You don’t need to run it as Administrator.
+Open PowerShell, not as Administrator, and run Anthropic’s installer. It shows no progress while it downloads.
 
 ```
 irm https://claude.ai/install.ps1 | iex
 ```
 
-From CMD, or with WinGet, it is one of these:
+Open a new terminal and check the version. Then run `claude` in your project folder and sign in.
+
+```
+claude --version
+claude
+```
+
+You need a paid Claude plan or a Console account. Claude’s free plan doesn’t include Claude Code.
+
+In Command Prompt, the command is different.
 
 ```
 curl -fsSL https://claude.ai/install.cmd -o install.cmd && install.cmd && del install.cmd
+```
+
+WinGet works too. A copy from WinGet doesn’t update itself, so run `winget upgrade Anthropic.ClaudeCode` now and then.
+
+```
 winget install Anthropic.ClaudeCode
 ```
 
-Open a new terminal, run `claude --version`, then `claude` in your project folder and sign in. Claude Code needs a paid Claude plan (Pro, Max, Ultra, Team or Enterprise) or a Console account. The free plan doesn’t include it.
+## If the install fails
 
-## Git Bash or PowerShell
+What you see | What it means | What to do
 
-Git for Windows is optional, but it changes how Claude Code runs commands. With it installed, Claude Code uses Git Bash for its Bash tool. Without it, it runs commands through PowerShell. Anthropic recommends Git for Windows on native Windows.
+`'irm' is not recognized` | You are in Command Prompt | Open PowerShell, or use the Command Prompt command
 
-If Claude Code can’t find Git Bash, point it there in `settings.json`:
+`The token '&&' is not a valid statement separator` | You are in PowerShell | Use the PowerShell command
+
+`'claude' is not recognized` | Its folder isn’t on your PATH | Open a new terminal, then try the fix below
+
+`Claude Code does not support 32-bit Windows` | You may be in the x86 PowerShell | Open the Windows PowerShell entry without x86 in its name
+
+To put Claude Code on your PATH, run these two lines in PowerShell and open a new terminal.
+
+```
+$currentPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+[Environment]::SetEnvironmentVariable('PATH', "$currentPath;$env:USERPROFILE\.local\bin", 'User')
+```
+
+For any other message, [Anthropic’s list of install errors](https://code.claude.com/docs/en/troubleshoot-install) matches it to a fix.
+
+## Native Windows or WSL
+
+Choose by where your project lives. Stay native for Windows projects and tools. Use WSL 2 for Linux tools, or if you want Claude Code’s sandbox.
+
+Where it runs | Best for | Sandbox
+
+Native Windows | Windows projects and tools | Not supported
+
+WSL 2 | Linux tools, or commands run in a sandbox | Supported
+
+WSL 1 | When WSL 2 isn’t available | Not supported
+
+For WSL, open your distribution’s own terminal and use the Linux installer there. Start `claude` there too, not from PowerShell.
+
+```
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+## Git for Windows
+
+It is optional, and Anthropic recommends it on native Windows. Claude Code’s Bash tool runs commands through the Git Bash that comes with it. Without it, Claude Code runs them in PowerShell.
+
+If Claude Code can’t find Git Bash, give it the path in `settings.json`.
 
 ```
 {
@@ -5072,118 +5344,169 @@ If Claude Code can’t find Git Bash, point it there in `settings.json`:
 }
 ```
 
-## Native or WSL
+## The Claude Code desktop app for Windows
 
-You can also run Claude Code inside WSL. Install it from the Linux installer inside your WSL distribution and start it there, not from PowerShell.
+Claude Code is the Code tab of Anthropic’s Claude app. [Download the installer](https://code.claude.com/docs/en/desktop-quickstart), run it and open Claude from the Start menu. The app comes with Claude Code, so you don’t have to install anything from the sections above.
 
-- Native Windows needs nothing else. Anthropic lists sandboxing as not supported there.
+You can run several sessions at once, turn on a git worktree for each, and review the changes beside the chat. A session can also run inside WSL 2, if the distribution has git. The app runs Claude only.
 
-- WSL 2 supports sandboxing and suits Linux toolchains.
+## Other desktop apps that run Claude Code
 
-- WSL 1 works, without sandboxing, if WSL 2 isn’t available.
+These run Claude Code next to Codex and other agents.
 
-Pick native for Windows projects and tools, and WSL 2 when your project builds on Linux.
+- [Pane](https://github.com/greenfield-inc/Pane), [Orca](https://orca.dev/download) and [Paseo](https://paseo.sh/download) have x64 and ARM64 builds. Pane opens repositories inside WSL.
 
-## Anthropic’s Claude desktop app
+- [T3 Code](https://t3.codes/docs/install) can run its agents inside WSL.
 
-Anthropic’s Claude app for Windows has Claude Code in its Code tab. It comes with its own copy of Claude Code, so you don’t need the CLI for it, and it has installers for x64 and ARM64. On Windows a session can run on Windows itself or inside a WSL 2 distribution.
+- Trek, which we make, is below.
 
-It runs Claude only. It is the right pick if Claude Code is the one agent you use, and it adds things Anthropic runs for you, such as cloud sessions that keep going with your computer off.
-
-## If you also use Codex
-
-The Codex CLI installs natively on Windows too.
-
-```
-powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
-```
+[Our ranking](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) scores most of these on seven criteria. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/) says which app suits which need.
 
 ## With Trek
 
-Trek is a desktop app for coding agents, built for Windows 11 on x64. Windows 10 22H2 runs it on a best-effort basis, without the translucent window. It runs Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models in one window, each in its own thread. The CLIs keep the logins they already have. Install it from PowerShell:
+Trek is a free desktop app that runs Claude Code, Codex, OpenCode and other agents in threads side by side. One inbox holds the approvals and questions that wait on you. It is built for Windows 11 on x64, and works on Windows 10 22H2 on a best-effort basis.
 
 ```
 irm https://trekdesktop.com/install.ps1 | iex
 ```
 
-Or download [`Trek-Setup-x86_64.exe`](https://github.com/dokyit/Trek/releases/latest/download/Trek-Setup-x86_64.exe). It installs for your user only, without administrator rights, into `%LOCALAPPDATA%\Programs\Trek`. The installer isn’t signed with a Windows certificate yet, so SmartScreen asks once.
+Or run [`Trek-Setup-x86_64.exe`](https://github.com/dokyit/Trek/releases/latest/download/Trek-Setup-x86_64.exe). The installer isn’t signed with a Windows certificate, so SmartScreen asks once. Click More info, then Run anyway.
 
-- Trek runs Claude Code natively, not through WSL. It runs the `claude` your terminal would, and in one folder it takes `claude.exe` before `claude.cmd`.
+- Trek runs the same `claude` as your terminal, with the login you already have.
 
-- If no agent is signed in yet, the new-thread screen can install Claude Code and sign you in without a terminal.
+- If you have no agent yet, the new-thread screen can install Claude Code and sign you in.
 
-- Codex runs natively too. Its [Windows sandbox](https://learn.chatgpt.com/docs/windows/windows-sandbox) needs a one-time setup. If it hasn’t had it, the thread says so and offers Set up in Terminal.
+- Computer use is off until you turn it on. On Windows it uses the real pointer, in front of your other windows.
 
-- Approvals from every agent land in one Inbox. Alt+Shift+Y allows and Alt+Shift+N denies.
+Trek doesn’t run sessions inside WSL. If your project lives there, use the Claude app, [Orca](https://orca.dev/docs/wsl-hosts), Pane, T3 Code or Claude Code in a WSL terminal.
 
-- Threads can run in git worktrees. The Git tool commits and pushes with git, and in a worktree thread it opens pull requests through the GitHub CLI.
+## If you also use Codex
 
-- Agents get the built-in browser, and computer use if you turn it on. On Windows, computer use works in front, with the real pointer.
+The Codex CLI installs natively too.
 
-Mac only: computer use in the background and the iOS Simulator. In Trek’s Browser on Windows, extensions run without toolbar buttons or popups.
+```
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+```
 
-Trek doesn’t start sessions inside WSL. If your project lives in WSL, Anthropic’s Claude app, [Pane](https://runpane.com/) or Claude Code in a WSL terminal fits better. Pane opens repositories inside WSL and runs agents in the distribution.
+It can run commands in [a sandbox on Windows itself](https://learn.chatgpt.com/docs/windows/windows-sandbox), which needs an administrator’s approval to set up on some PCs.
 
 ## Questions
 
 ### Does Claude Code need WSL on Windows?
 
-No. Use WSL when your repository lives in the Linux file system. Anthropic notes that working on those files from Windows goes through a network file system, which is slow and breaks file watching.
+No. It runs on Windows itself. Use WSL 2 when your project lives in the Linux file system or needs Linux tools.
 
 ### Do I need Git for Windows?
 
-Not to install Claude Code, and WSL setups don’t need it. On native Windows, Claude Code’s Monitor tool needs Git Bash, as its Bash tool does. With Git for Windows installed, the PowerShell tool is there beside Bash, on by default for claude.ai and Console accounts.
+No, though Anthropic recommends it. With it, Claude Code can run commands in Git Bash. Without it, Claude Code uses PowerShell.
 
-### Does Trek run on Windows on Arm?
+### Is there a Claude Code desktop app for Windows?
 
-Trek ships an x64 build only. On an Arm PC with Windows 11 it runs through Windows’ x64 emulation, which its install script points out.
+Yes. It is the Code tab in Anthropic’s Claude app, for x64 and ARM64 PCs. It needs a paid Claude plan.
+
+### Does Claude Code run on Windows on Arm?
+
+Yes. Claude Code and the Claude desktop app both support ARM64. Trek has an x64 build only, which runs on Windows 11 on Arm through emulation.
 
 ## Sources
 
 - [Set up Claude Code](https://code.claude.com/docs/en/setup)
 
-- [Claude Code desktop](https://code.claude.com/docs/en/desktop)
+- [Fix a Claude Code install](https://code.claude.com/docs/en/troubleshoot-install)
 
-- [Claude Code desktop quickstart](https://code.claude.com/docs/en/desktop-quickstart)
+- [Use Claude Code Desktop](https://code.claude.com/docs/en/desktop)
 
-- [Claude Code desktop and WSL](https://code.claude.com/docs/en/desktop-wsl)
+- [Claude Code Desktop quickstart](https://code.claude.com/docs/en/desktop-quickstart)
+
+- [Claude Code Desktop in WSL](https://code.claude.com/docs/en/desktop-wsl)
 
 - [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)
 
-- [Codex on Windows with WSL](https://learn.chatgpt.com/docs/windows/wsl)
-
 - [Windows sandbox, Codex docs](https://learn.chatgpt.com/docs/windows/windows-sandbox)
 
-- [Pane](https://runpane.com/)
+- [Pane README](https://github.com/greenfield-inc/Pane)
+
+- [WSL hosts, Orca docs](https://orca.dev/docs/wsl-hosts)
 
 - [Download Orca](https://orca.dev/download)
 
-- [Download T3 Code](https://t3.codes/download)
+- [Download Paseo](https://paseo.sh/download)
+
+- [Install T3 Code](https://t3.codes/docs/install)
+
+- [Trek README](https://github.com/dokyit/Trek)
 
 ---
 
 URL: https://trekdesktop.com/guides/claude-code-desktop-app-linux/
-Updated: 2026-12-04
+Updated: 2026-12-14
 
-Is there a desktop app for Claude Code on Linux?
+Is there Claude Code or a Claude desktop app for Linux?
 
-# A desktop app for Claude Code on Linux
+# Claude Code and Claude Desktop on Linux
 
-Yes. Anthropic’s Claude desktop app runs on Ubuntu and Debian, in beta, and Trek runs where glibc is 2.35 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36, as a preview. Other apps that run Claude Code beside other agents work on Linux too, such as Orca, T3 Code, Pane and Vibe Kanban, and [the ranking of those apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) compares them. Claude Code’s CLI supports Ubuntu 20.04, Debian 10 and Alpine 3.19 or later, with dnf packages for Fedora and RHEL. Here is how to install Claude Code and the two apps, and what each app doesn’t do on Linux yet.
+Yes, Claude runs on Linux. Claude Code installs with one command on Ubuntu, Debian, Fedora, Arch and others. Anthropic’s Claude desktop app is an official beta for Ubuntu 22.04 or later and Debian 12 or later. Claude Cowork is part of that app. There is no official desktop package for Fedora, RHEL or Arch, where Anthropic says to use Claude Code in the terminal.
 
-Updated 4 December 2026
+Updated 14 December 2026
 
-## Install Claude Code
+## What exists today
 
-Claude Code supports Ubuntu 20.04 or later, Debian 10 or later and Alpine Linux 3.19 or later, on x64 or ARM64, with 4 GB of memory or more. The install script works on all of them.
+System | Claude Code in the terminal | Claude desktop app
+
+Ubuntu 22.04 or later, Debian 12 or later | Script or apt | Official beta, through apt
+
+Ubuntu 20.04, Debian 10 and 11 | Script or apt | None
+
+Fedora, RHEL | Script or dnf | None from Anthropic
+
+Arch | Script | None from Anthropic
+
+Alpine 3.19 or later | Script or apk | None
+
+Checked against [Anthropic’s setup page](https://code.claude.com/docs/en/setup) and [its Linux desktop page](https://code.claude.com/docs/en/desktop-linux) on 14 December 2026. Both need an x64 or ARM64 computer.
+
+## Install Claude Code on any distribution
+
+Anthropic recommends its own script. This copy of Claude Code keeps itself up to date. On Alpine, run `apk add bash curl` first.
 
 ```
 curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-On Alpine and other musl systems, install `bash` and `curl` first with `apk add bash curl`.
+Open a new terminal, check the version, then run `claude` in your project folder and sign in.
 
-Anthropic also publishes signed apt, dnf and apk repositories for Debian, Fedora, RHEL and Alpine. On Debian or Ubuntu:
+```
+claude --version
+claude
+```
+
+If the shell can’t find `claude`, add its folder to your `PATH`. In Bash on Linux:
+
+```
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+```
+
+## Ubuntu and Debian
+
+### The Claude desktop app
+
+The app has Chat, Cowork and Claude Code in one window. Add Anthropic’s key and repository, then install it.
+
+```
+sudo apt install curl gnupg
+sudo curl -fsSLo /usr/share/keyrings/claude-desktop-archive-keyring.asc https://downloads.claude.ai/claude-desktop/key.asc
+echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" | sudo tee /etc/apt/sources.list.d/claude-desktop.list
+sudo apt update && sudo apt install claude-desktop
+```
+
+Open Claude from your app launcher, or run `claude-desktop`. Before you trust the key, you can compare its fingerprint with the one on [Anthropic’s page](https://code.claude.com/docs/en/desktop-linux).
+
+Computer use and dictation aren’t in the Linux beta.
+
+### Claude Code from apt
+
+Use this instead of the script if you want Claude Code to update with the rest of your system. Anthropic’s apt and dnf commands use its stable channel, which is usually about a week behind. If `curl` is missing, run `sudo apt install curl` first.
 
 ```
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -5195,7 +5518,9 @@ sudo apt update
 sudo apt install claude-code
 ```
 
-On Fedora or RHEL, add the dnf repository instead:
+## Fedora and RHEL
+
+Claude Code has an official dnf repository.
 
 ```
 sudo tee /etc/yum.repos.d/claude-code.repo <<'EOF'
@@ -5209,104 +5534,127 @@ EOF
 sudo dnf install claude-code
 ```
 
-A package manager install doesn’t update itself through Claude Code. It updates with your system’s packages.
+The first time, dnf asks you to confirm Anthropic’s key. Compare its fingerprint with the one on [Anthropic’s setup page](https://code.claude.com/docs/en/setup) before you accept.
 
-## Anthropic’s Claude desktop app, in beta
+Update it later with `sudo dnf upgrade claude-code`.
 
-Anthropic’s Claude desktop app runs on Linux in beta, with Chat, Cowork and Claude Code. Cowork is its part for longer agentic work, and on Linux it runs those tasks in a virtual machine that needs hardware virtualization (KVM). The app needs Ubuntu 22.04 or later or Debian 12 or later, on x86_64 or arm64. Add Anthropic’s signing key and repository, then install it with apt:
+The Claude desktop app has no official RPM. Fedora Magazine describes [a community script that installs Anthropic’s .deb on Fedora](https://fedoramagazine.org/installing-the-official-claude-desktop-linux-beta-on-fedora-linux/). The article is by the script’s author, who tested it on Fedora 44. Anthropic doesn’t make or support it, so problems go to the script’s author. The other way to get a window is [an app that runs Claude Code for you](https://trekdesktop.com#a-window-on-fedora-or-arch).
 
-```
-sudo apt install curl gnupg
-sudo curl -fsSLo /usr/share/keyrings/claude-desktop-archive-keyring.asc \
-  https://downloads.claude.ai/claude-desktop/key.asc
-echo "deb [arch=amd64,arm64 signed-by=/usr/share/keyrings/claude-desktop-archive-keyring.asc] https://downloads.claude.ai/claude-desktop/apt/stable stable main" \
-  | sudo tee /etc/apt/sources.list.d/claude-desktop.list
-sudo apt update && sudo apt install claude-desktop
-```
+## Arch
 
-Anthropic’s Linux page also shows how to check the key’s fingerprint before you trust it.
-
-On Fedora, Arch and other distributions that aren’t Debian-based, Anthropic says to use the CLI instead. Computer use isn’t available on Linux.
-
-## If you also use Codex
-
-The Codex CLI has its own install script. Codex uses bubblewrap for its sandbox, and without it falls back to a bundled helper that needs unprivileged user namespaces. Install it with `sudo apt install bubblewrap` on Debian or Ubuntu, or `sudo dnf install bubblewrap` on Fedora.
+Use Anthropic’s script. Arch isn’t on its list of supported systems, but its Linux page sends Arch users to Claude Code in the terminal.
 
 ```
-curl -fsSL https://chatgpt.com/codex/install.sh | sh
+curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-On Ubuntu 24.04, Codex may still warn that it can’t create a user namespace. OpenAI’s sandboxing page gives the fix, which loads AppArmor’s `bwrap-userns-restrict` profile.
+Anthropic has no pacman repository. The Arch User Repository has [claude-code](https://aur.archlinux.org/packages/claude-code), and [claude-desktop](https://aur.archlinux.org/packages/claude-desktop), which repackages Anthropic’s .deb. Community members maintain both, so read the build files before you install one.
 
-OpenAI’s ChatGPT desktop app, where Codex now lives, is in preview on Linux, on Ubuntu 24.04 and 26.04, Debian 13, Fedora 43 and 44, and Arch.
+## Claude Cowork on Linux
+
+Cowork is the part of the desktop app for longer tasks. It works in the Ubuntu and Debian beta, inside a virtual machine on your computer. Turn on hardware virtualization in your firmware settings, then add yourself to the `kvm` group.
+
+```
+sudo usermod -aG kvm $USER
+```
+
+Log out and back in, and start Claude again. The other packages it needs come with `claude-desktop` unless you turned off apt’s recommended packages. If something is missing, Cowork names it.
+
+## Claude Code in a window on Fedora or Arch
+
+Several desktop apps run the official Claude Code for you, in their own window. These have Linux builds that aren’t tied to Debian.
+
+- [Paseo](https://paseo.sh/download) has an RPM and an AppImage.
+
+- [Orca](https://orca.dev/download) and [Pane](https://github.com/greenfield-inc/Pane) have an AppImage.
+
+- [T3 Code](https://t3.codes/docs/install) has an AppImage, and its docs give `yay -S t3code-bin` for Arch.
+
+- Trek, which we make, has an AppImage. Its Linux build is a preview.
+
+[Our ranking](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) compares most of them, and [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/) says which app suits which need.
 
 ## With Trek
 
-Trek runs on Linux as a preview, on x86_64 and arm64, with glibc 2.35 or later: Ubuntu 22.04, Debian 12, Fedora 36 or newer. It comes as an AppImage, a .deb or a .tar.gz. The install script picks the AppImage:
+Trek runs Claude Code beside Codex, OpenCode and other agents, with one inbox for whatever waits on you. On Linux it is a preview. It needs glibc 2.35 or later, which Ubuntu 22.04, Debian 12 and Fedora 36 have, on x86_64 or Arm.
 
 ```
 curl -fsSL https://trekdesktop.com/install.sh | sh
 ```
 
-It puts Trek in `~/.local/bin/trek` and adds it to your app menu. To install the .deb through apt instead:
+That installs the AppImage, which updates itself. It needs GTK 3 and WebKitGTK 4.1 from your package manager, and names them if they’re missing. On Ubuntu or Debian, this installs the .deb instead:
 
 ```
 curl -fsSL https://trekdesktop.com/install.sh | sh -s -- --deb
 ```
 
-The AppImage updates itself. A .deb or tarball install tells you when a new version is out, for you to download. If GTK or WebKitGTK is missing, the AppImage names the library and the command that installs it.
+With the .deb, Trek tells you when there is a new version to download.
 
-On Linux, Trek runs Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models in threads side by side, with the Inbox for approvals, git worktrees, each turn’s changes, line comments, the terminal and desktop notifications. [KDE Plasma 6](https://kde.org/announcements/megarelease/6/) starts a Wayland session by default, and [GNOME 49](https://release.gnome.org/49/developers/) turns its X11 session off by default. On a Wayland desktop Trek runs through Xwayland, where the Browser works. Computer use needs an X11 session, and there it works in front.
+Some parts are missing or limited on Linux.
 
-Not on Linux yet: dictation, and browser extensions and ad blocking. Mac only: the iOS Simulator and computer use in the background.
+- Dictation, browser extensions and the ad blocker aren’t there. The iOS Simulator needs a Mac.
 
-## Which fits
+- Computer use works only in an X11 session, and in front of your other windows.
 
-Anthropic’s app suits you on Ubuntu or Debian if Claude is your one agent and you want Cowork. Trek suits you if you run Claude Code beside Codex or other agents, or your distribution isn’t Debian-based. Other apps run on Linux too, such as [Orca](https://orca.dev/download), [T3 Code](https://t3.codes/download), [Pane](https://runpane.com/) and [Vibe Kanban](https://github.com/BloopAI/vibe-kanban/releases/tag/v0.1.47.1795936102), and [the ranking](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) compares them. The CLIs on their own work everywhere listed above.
+- Trek saves API keys in GNOME Keyring or KWallet. Without a keyring running it can’t save them, and it says so.
+
+## If you also use Codex
+
+[Codex’s CLI](https://learn.chatgpt.com/docs/codex/cli) has its own script.
+
+```
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+OpenAI’s [ChatGPT desktop app](https://learn.chatgpt.com/docs/linux/linux-app), which has Codex in it, is in preview for Ubuntu 24.04 and 26.04, Debian 13, Fedora 43 and 44, and Arch.
 
 ## Questions
 
-### Does Anthropic’s Claude desktop app update itself on Linux?
+### Is there an official Claude RPM for Fedora or RHEL?
 
-No. Anthropic says it doesn’t update itself on Linux. New versions come with your system’s package updates, through `apt` or your graphical software updater.
+For Claude Code, yes. Anthropic has a dnf repository for it. For the Claude desktop app, no. Anthropic publishes that as a .deb for Ubuntu and Debian only.
 
-### Can I dictate prompts on Linux?
+### Does Claude Cowork work on Linux?
 
-Not in Anthropic’s desktop app, where dictation isn’t in the Linux beta yet. Anthropic points to voice dictation in the Claude Code CLI instead.
+Yes, in the Claude desktop app’s beta on Ubuntu and Debian. Your computer also needs hardware virtualization turned on, because Cowork runs its tasks in a virtual machine.
 
-### Is Trek finished on Linux?
+### Is Claude free on Linux?
 
-No. Trek on Linux is a preview, and one part depends on your desktop. Trek keeps API keys in your desktop’s keyring, GNOME Keyring or KWallet, through the Secret Service. In a session with no keyring running, such as a bare window manager, it can’t save keys and says so rather than write them to a file. Keys exported in the shell Trek starts from still work.
+The desktop app’s Chat works on every plan, the free one included. Claude Code and Cowork need a paid plan. Claude Code in the terminal also works with a Console account.
+
+### Does the Claude desktop app update itself on Linux?
+
+No. New versions arrive with your system’s updates, through apt or your software updater.
 
 ## Sources
 
 - [Set up Claude Code](https://code.claude.com/docs/en/setup)
 
-- [Claude desktop on Linux](https://code.claude.com/docs/en/desktop-linux)
+- [Claude Desktop on Linux](https://code.claude.com/docs/en/desktop-linux)
+
+- [Fix a Claude Code install](https://code.claude.com/docs/en/troubleshoot-install)
+
+- [Download Claude](https://claude.com/download)
+
+- [Claude Desktop on Fedora, Fedora Magazine](https://fedoramagazine.org/installing-the-official-claude-desktop-linux-beta-on-fedora-linux/)
+
+- [claude-code, Arch User Repository](https://aur.archlinux.org/packages/claude-code)
+
+- [claude-desktop, Arch User Repository](https://aur.archlinux.org/packages/claude-desktop)
 
 - [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)
-
-- [Codex sandboxing](https://learn.chatgpt.com/docs/sandboxing)
-
-- [Claude Code’s Linux package repositories](https://code.claude.com/docs/en/setup#install-with-linux-package-managers)
 
 - [ChatGPT desktop app for Linux](https://learn.chatgpt.com/docs/linux/linux-app)
 
 - [Download Orca](https://orca.dev/download)
 
-- [Download T3 Code](https://t3.codes/download)
+- [Pane README](https://github.com/greenfield-inc/Pane)
 
-- [Pane](https://runpane.com/)
+- [Download Paseo](https://paseo.sh/download)
 
-- [Vibe Kanban release 0.1.47](https://github.com/BloopAI/vibe-kanban/releases/tag/v0.1.47.1795936102)
+- [Install T3 Code](https://t3.codes/docs/install)
 
-- [Getting started, Vibe Kanban docs](https://vibekanban.com/docs/getting-started)
-
-- [KDE Plasma 6 announcement](https://kde.org/announcements/megarelease/6/)
-
-- [GNOME 49 release notes for developers](https://release.gnome.org/49/developers/)
-
-- [Where Trek keeps keys (crates/trek-core/src/keychain.rs)](https://github.com/dokyit/Trek/blob/main/crates/trek-core/src/keychain.rs)
+- [Trek README](https://github.com/dokyit/Trek)
 
 ---
 

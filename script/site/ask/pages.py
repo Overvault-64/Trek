@@ -28,7 +28,7 @@ import build as b
 import viz
 
 CONTENT = b.HERE / "content"
-UPDATED = "2026-12-12"  # the home page and the hubs, when their words last changed
+UPDATED = "2026-12-14"  # the home page and the hubs, when their words last changed
 
 # The captures a body may place: width, height, class, alt.
 PICS = {
@@ -186,7 +186,7 @@ def hub(kind, reg):
         lede = ("Install each agent’s CLI, run each in its own terminal or app, and give each its own git worktree so their edits stay apart. "
                 "Most guides below show the manual way first and then Trek, and <a href=\"/guides/best-apps-to-run-coding-agents/\">one ranks the apps</a> that run several agents at once.")
         desc = ("Guides to running Claude Code, Codex and other coding agents, with the apps ranked, two agents side by side, "
-                "worktrees, approvals, browser checks, Windows and Linux.")
+                "T3 Code alternatives, worktrees, approvals, browser checks, Windows and Linux.")
     else:
         question, h1 = "What does Trek do?", "What Trek does"
         lede = ("Trek runs coding agents side by side in one desktop window, with one inbox for the threads waiting on you. "
@@ -378,7 +378,7 @@ def page_text(path):
 def all_pages():
     """(path, file, lastmod, title, one line), the order the sitemap and llms.txt list them."""
     reg = registry()
-    out = [("/", b.SITE / "index.html", UPDATED, "Trek: run Claude Code, Codex and more side by side", b.DESC)]
+    out = [("/", b.SITE / "index.html", UPDATED, b.TITLE, b.DESC)]
     out += [(m["path"], b.SITE / m["path"].strip("/") / "index.html", m.get("modified", m["date"]), m["h1"], m["description"]) for m in TOP]
     out.append(("/features/", b.SITE / "features/index.html", max(m.get("modified", m["date"]) for m in FEATURES), "Features", reg["/features/"][1]))
     out += [(m["path"], b.SITE / m["path"].strip("/") / "index.html", m.get("modified", m["date"]), m["h1"], m["description"]) for m in FEATURES]
@@ -403,9 +403,9 @@ def sitemap(pages):
     return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}\n</urlset>\n'
 
 
-LLMS_HEAD = """# Trek
+LLMS_HEAD = """# Trek ADE
 
-> Trek is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs your coding agents side by side, in one window with one inbox: Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and any agent from the ACP Registry, such as Gemini CLI, plus API keys and local models. Each thread can run in its own git worktree.
+> Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs your coding agents side by side, in one window with one inbox: Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and any agent from the ACP Registry, such as Gemini CLI, plus API keys and local models. Each thread can run in its own git worktree.
 
 Trek is built in Rust on GPUI. Its site is trekdesktop.com and its source is github.com/dokyit/Trek. There is no Trek account. Threads, keys and settings stay on your computer, each agent uses its own login, and prompts and code never pass through a server of Trek's.
 
@@ -435,8 +435,8 @@ def llms(pages):
 
 
 def llms_full(pages):
-    head = ("# Trek: the text of every page on trekdesktop.com\n\n"
-            "> Trek is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding "
+    head = ("# Trek ADE: the text of every page on trekdesktop.com\n\n"
+            "> Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding "
             "agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek\n\n"
             f"Each page below starts with its address and the date it was last changed. Built {UPDATED}.\n")
     parts = [head]
