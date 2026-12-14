@@ -444,7 +444,7 @@ def run(pid, pages, data):
     named = wait_for(lambda: "“Say something” in " in call("read_thread", {"thread_id": thread})[0], 10)
     check("and it's named, as any thread is", named, call("read_thread", {"thread_id": thread})[0])
     all_of_it = call("list_threads")[0]
-    check("what the agents are doing is one answer", all_of_it.startswith("No agent is working, and none waits") and "Its answer begins: “Looked at the login test" in all_of_it, all_of_it)
+    check("what the agents are doing is one answer", all_of_it.startswith("No agent is working, and none waits") and "Its agent's answer begins: “Looked at the login test" in all_of_it, all_of_it)
     check("its words are marked as Muse's", count("from-muse*", "1"))
     quiet()
     shot("07-from-muse")
@@ -497,6 +497,14 @@ def run(pid, pages, data):
     quiet()
     shot("20-agents-own-card")
     control("click", "deny")
+
+    # One at work: for how long, and the last its agent said of it.
+    started, _ = allowed(Later("start_thread", dict(start, prompt="mock:stream 60s", request_id="check-request-7")))
+    started = ids(started)[0]
+    line = lambda: next((l for l in call("list_threads")[0].splitlines() if started in l), "")
+    working = wait_for(lambda: (lambda l: l if " Its agent's latest note: “" in l else None)(line()), 20)
+    check("one at work says its agent's latest note", working and (" has just started working." in working or " has been working for " in working), line())
+    check("and stopped by Muse, it stops", call("stop_thread", {"thread_id": started, "request_id": "check-request-8"})[0].startswith("Stopped: "))
 
     # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
     threads = len(ids(call("list_threads")[0]))

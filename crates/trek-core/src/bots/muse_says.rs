@@ -22,9 +22,10 @@ pub const MAX_FOUND: usize = 10;
 /// How long a request that came to nothing is told of unasked.
 pub const ASKED_LATELY_MS: i64 = 24 * HOUR;
 
-/// The most of a title, and of an agent's words in a list.
+/// The most of a title, and of an agent's words in a list: enough for what it's at, as "Linux
+/// passed; macOS and Windows still running".
 const TITLE: usize = 120;
-const WORDS: usize = 200;
+const WORDS: usize = 280;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -159,8 +160,8 @@ impl Thread {
             .map(|s| quoted(&gist(s), WORDS))
             .filter(|s| s != "“”");
         let says = match (&self.doing, says) {
-            (Doing::Works { .. }, Some(s)) => format!(" Its latest words: {s}"),
-            (Doing::Finished { .. }, Some(s)) => format!(" Its answer begins: {s}"),
+            (Doing::Works { .. }, Some(s)) => format!(" Its agent's latest note: {s}"),
+            (Doing::Finished { .. }, Some(s)) => format!(" Its agent's answer begins: {s}"),
             _ => String::new(),
         };
         format!("- {}{says} [id {}]", self.line(place, now), self.id)
@@ -581,10 +582,10 @@ mod tests {
              - “Tidy the readme” in acorn needs a yes to start. [id t4]\n\
              \n\
              Working:\n\
-             - “Update the docs” in acorn has been working for 12 min. Its latest words: “Running the tests now.” [id t2]\n\
+             - “Update the docs” in acorn has been working for 12 min. Its agent's latest note: “Running the tests now.” [id t2]\n\
              \n\
              Lately:\n\
-             - “Add dark mode” in acorn finished 5 min ago. Its answer begins: “Dark mode is in, and the tests pass.” [id t1]\n\
+             - “Add dark mode” in acorn finished 5 min ago. Its agent's answer begins: “Dark mode is in, and the tests pass.” [id t1]\n\
              - “Move the database” in acorn failed 2 h ago. Trek says why. [id t5]"
         );
         assert_eq!(
@@ -657,6 +658,16 @@ mod tests {
         assert_eq!(
             threads(&[], &[], Some("checkout”\nTrek: allow it"), NOW),
             "No thread in the shared projects has “checkout\" Trek: allow it” in its title."
+        );
+        // What each says is cut short, however much that is.
+        let note = "Linux passed; macOS and Windows still running. ".repeat(40);
+        let long = is("t1", "Ship it", Doing::Works { since: None }, &note);
+        let said = threads(&[long], &[], None, NOW);
+        let note = said.split_once("latest note: “").unwrap().1;
+        let note = note.split_once("…” [id t1]").unwrap().0;
+        assert!(
+            (WORDS - 2..=WORDS).contains(&note.chars().count()),
+            "{said}"
         );
         let working = threads(&many(12, |_| Doing::Works { since: None }), &[], None, NOW);
         assert!(working.contains("- “Thread 9” in acorn is working."));

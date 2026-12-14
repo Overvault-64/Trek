@@ -40,7 +40,8 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
    filled in, from the report wrangler writes of the run (`WRANGLER_OUTPUT_FILE_PATH`), never read
    off the screen; after **Copy command** it's pasted. Nothing is on before Turn on.
 3. Under **Muse may**, keep **Read only** or pick **Read and start work**, and switch on the
-   projects it may see.
+   projects it may see. In those it can read the threads' titles and what their agents say: whole
+   answers, and the latest note of one that's working.
 4. **Copy** the message for Muse and send it in Muse's chat. Muse asks for the key in its secure
    credentials prompt: **Copy** the key and paste it there, never in the chat.
 5. Muse asks before each request it makes: "Allow Muse to share information with <address>?" Pick
@@ -94,10 +95,10 @@ Waiting for an answer in Trek on the iPhone or the Mac:
 - “Tidy the readme” in acorn needs a yes to start. [id 01a2…]
 
 Working:
-- “Update the docs” in acorn has been working for 12 min. Its latest words: “Running the tests now.” [id 01a1…]
+- “Update the docs” in acorn has been working for 12 min. Its agent's latest note: “Running the tests now.” [id 01a1…]
 
 Lately:
-- “Add dark mode” in birch finished 5 min ago. Its answer begins: “Dark mode is in, and the tests pass.” [id 01a0…]
+- “Add dark mode” in birch finished 5 min ago. Its agent's answer begins: “Dark mode is in, and the tests pass.” [id 01a0…]
 - “Delete old logs” in acorn wasn't started: the answer in Trek was no, 20 min ago.
 ```
 

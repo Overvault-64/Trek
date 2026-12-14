@@ -29,7 +29,7 @@ use trek_core::limit::CONTINUE;
 use trek_core::orchestrate::split_consult;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
 use trek_core::settings::FollowUp;
-use trek_core::store::Item;
+use trek_core::store::{Item, ToolStatus};
 use trek_core::types::{Effort, ThreadSource};
 use trek_core::{HandHolding, RunState};
 use trek_remote as tr;
@@ -331,7 +331,7 @@ fn it_sees_the_shared_projects_own_threads_and_no_others() {
             (mine.clone(), 1)
         );
         assert!(
-            listed.contains(" finished just now. Its answer begins: “All done” [id "),
+            listed.contains(" finished just now. Its agent's answer begins: “All done” [id "),
             "{listed}"
         );
         // Neither a folder nor a level is Muse's to know.
@@ -620,7 +620,7 @@ fn what_became_of_a_start_is_there_to_ask_after() {
         );
         assert!(all.contains(&format!("\n- {no}")), "{all}");
         assert!(
-            all.contains("Its answer begins: “The readme is tidy"),
+            all.contains("Its agent's answer begins: “The readme is tidy"),
             "{all}"
         );
         // So is a message that didn't go, with the thread it was for.
@@ -651,6 +651,53 @@ fn what_became_of_a_start_is_there_to_ask_after() {
         assert!(!list(cx).await.contains("Delete the logs"));
         let gone = json!({ "thread_id": gone });
         assert!(ask(&trek, cx, "read_thread", gone).await.is_err());
+    });
+}
+
+/// "What is Trek doing?" while an agent works: for how long, and the last it said of it, however
+/// many steps ago that was (187 in one turn, in real use).
+#[test]
+fn a_working_thread_says_how_long_and_its_agents_latest_note() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        let said = |text: &str| Item::Assistant { text: text.into() };
+        let step = |n: usize| Item::Tool {
+            id: format!("step-{n}"),
+            title: "Run command".into(),
+            detail: "gh pr checks".into(),
+            output: "pending".into(),
+            status: ToolStatus::Done,
+        };
+        let home = trek_core::paths::home().display().to_string();
+        let note = format!("Linux passed; macOS still running. Its log is in {home}/checks.");
+        trek.update(cx, |ws, _| {
+            let live = ws.live.entry(id.clone()).or_default();
+            live.loaded = true;
+            let began = std::time::Duration::from_secs(12 * 60 + 5);
+            live.turn_started = std::time::Instant::now().checked_sub(began);
+            live.items.push(Item::User {
+                text: "Get it merged".into(),
+                images: vec![],
+                at: None,
+                resume: None,
+                aside: false,
+            });
+            live.items.push(said("On it."));
+            live.items.push(said(&note));
+            for n in 0..187 {
+                live.items.push(step(n));
+            }
+        });
+        let all = ask(&trek, cx, "list_threads", json!({})).await.unwrap();
+        assert!(
+            all.starts_with("1 agent is working, and none waits for an answer.\n\nWorking:\n"),
+            "{all}"
+        );
+        // Whose words they are, and not where anything is on this computer.
+        let told = " has been working for 12 min. Its agent's latest note: “Linux passed; macOS still running. Its log is in ~/checks.” [id ";
+        assert!(all.contains(told), "{all}");
     });
 }
 
