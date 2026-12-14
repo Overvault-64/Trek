@@ -55,6 +55,8 @@ pub struct BotsState {
     /// What each bot remembers, read once (`super::bot_memory`).
     pub(super) memories: std::cell::RefCell<HashMap<String, bots::memory::Memory>>,
     pub(super) logs: HashMap<String, Log>,
+    /// The threads `bots demo` made up, put away when it runs again.
+    demo_threads: Vec<String>,
     /// The bot the page shows.
     pub selected: Option<String>,
     /// Counts picks from anywhere (a row, an alert, the shot driver): the page leaves Add bot
@@ -1804,6 +1806,9 @@ impl Workspace {
         self.bots_ensure(cx);
         // On its bots, with no staff yet, whatever an earlier run left.
         self.staff_demo_clear(cx);
+        for t in std::mem::take(&mut self.bots.demo_threads) {
+            self.archive_quietly(&t, cx);
+        }
         let now = now_ms();
         let min = 60_000;
         let msg = |id: &str, conv: &str, author: Author, text: &str, at: i64| Message {
@@ -2168,6 +2173,7 @@ impl Workspace {
                 _ => at - 1,
             };
         });
+        self.bots.demo_threads.push(thread.clone());
         Some(thread)
     }
 

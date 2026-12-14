@@ -1748,7 +1748,7 @@ impl Workspace {
         self.bots.staff = StaffState::default();
         self.staff_save();
         for t in threads {
-            self.archive(&t, cx);
+            self.archive_quietly(&t, cx);
         }
         cx.notify();
     }

@@ -9721,6 +9721,15 @@ impl Workspace {
         if crate::machines::is_remote(id) {
             return self.machine_thread_action(id, trek_remote::ThreadAction::Archive, cx);
         }
+        self.archive_quietly(id, cx);
+        cx.emit(WorkspaceEvent::Toast {
+            message: "Archived".into(),
+            undo: Some(UndoAction::Unarchive(id.into())),
+        });
+    }
+
+    /// [`Self::archive`] for a thread of this machine's, with no word of it on screen.
+    pub(crate) fn archive_quietly(&mut self, id: &str, cx: &mut Context<Self>) {
         self.split_lost(id, cx);
         let sub_agents = self.archive_children(id, cx);
         // Closed on purpose: it isn't offered back.
@@ -9781,10 +9790,6 @@ impl Workspace {
         if matches!(&self.route, Route::Thread(open) if sub_agents.contains(open)) {
             self.new_thread(cx);
         }
-        cx.emit(WorkspaceEvent::Toast {
-            message: "Archived".into(),
-            undo: Some(UndoAction::Unarchive(id.into())),
-        });
     }
 
     /// Bring an archived thread back into the lists (with its sub-agents), and its project when
