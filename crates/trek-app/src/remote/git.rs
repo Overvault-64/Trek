@@ -109,6 +109,10 @@ pub(crate) fn ready(cwd: &std::path::Path, worktree: bool) -> Ready {
 
 /// A remote's address without its scheme, its sign-in and git's ending: "github.com/o/r".
 fn remote_place(url: &str) -> String {
+    // A folder on a Windows drive ("C:\r") names no host before its colon.
+    if matches!(url.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic()) {
+        return url.strip_suffix(".git").unwrap_or(url).to_string();
+    }
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     let end = rest.find('/').unwrap_or(rest.len());
     let rest = match rest[..end].rfind('@') {
@@ -714,6 +718,8 @@ mod tests {
             ("git@github.com:o/r.git", "github.com/o/r"),
             ("ssh://git@github.com:22/o/r.git", "github.com:22/o/r"),
             ("/Volumes/disk/r.git", "/Volumes/disk/r"),
+            (r"C:\Users\me@work\r.git", r"C:\Users\me@work\r"),
+            ("D:/r", "D:/r"),
         ] {
             assert_eq!(remote_place(url), place, "{url}");
         }
