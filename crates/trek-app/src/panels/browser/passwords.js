@@ -32,6 +32,9 @@
   const post = (m) => { try { handler.postMessage(JSON.stringify(m)); } catch (_) {} };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  // A page of the site itself: a `blob:` page a script made has the site's origin too, and is
+  // whatever that script wrote.
+  const web = /^https?:$/.test(location.protocol);
   const USER_HINT = /user|login|email|e-mail|account|identifier|phone/i;
 
   function visible(el) {
@@ -42,7 +45,7 @@
     return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05;
   }
   const passwordFields = () =>
-    [...document.querySelectorAll('input[type=password]')].filter(visible);
+    web ? [...document.querySelectorAll('input[type=password]')].filter(visible) : [];
   function isUserField(el) {
     if (!el || el.tagName !== 'INPUT') return false;
     const t = (el.type || 'text').toLowerCase();
@@ -63,6 +66,7 @@
       ['text', 'email', 'tel'].includes((el.type || 'text').toLowerCase())) || null;
   }
   function loneUserField() {
+    if (!web) return null;
     return [...document.querySelectorAll('input')].filter(visible).find(isUserField) || null;
   }
 
@@ -73,7 +77,9 @@
   let filledHere = false;
   // What an agent had Trek fill: never offered to be saved as the user's.
   const given = new Set();
-  globalThis.__trekScripted = () => { scripted = true; said = ''; report(); return 'ok'; };
+  // Its answer says whether the page holds what Trek filled: the panel may not have heard yet.
+  globalThis.__trekScripted = () => { scripted = true; said = ''; report(); return globalThis.__trekHolds(); };
+  globalThis.__trekHolds = () => (filledHere ? 'filled' : 'ok');
   let said = '';
   function report() {
     const pw = passwordFields();
@@ -133,7 +139,7 @@
   }
   // Fill the account Trek's user picked: `expected` is the origin Trek offered it for.
   globalThis.__trekFill = (expected, username, password) => {
-    if (location.origin !== expected || window.top !== window) return 'moved';
+    if (!web || location.origin !== expected || window.top !== window) return 'moved';
     if (scripted) return 'scripted';
     const pw = passwordFields()[0] || null;
     const user = pw ? userFieldFor(pw) : loneUserField();
@@ -174,9 +180,30 @@
     look(document);
     return out;
   }
-  // `value` null: say whether Trek could (`ok`), before the user is asked.
-  globalThis.__trekFillRef = (expected, ref, kind, value) => {
-    if (location.origin !== expected || window.top !== window) return 'moved';
+  // The other origins `el`'s form can be sent to, sorted: its own address, and those its buttons
+  // give. Read as attributes, resolved here: a field called `action` hides the form's property.
+  const controlsOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
+  function sends(el) {
+    const form = el.form;
+    if (!form) return '';
+    const given = [form.getAttribute('action')];
+    const buttons = [...controlsOf.call(form), ...document.querySelectorAll('input[type=image]')];
+    for (const b of buttons) if (b.form === form) given.push(b.getAttribute('formaction'));
+    const out = new Set();
+    for (const a of given) {
+      if (a === null || !a.trim()) continue;
+      let to = '';
+      try { to = new URL(a, document.baseURI); } catch (_) { continue; }
+      if (to.protocol !== 'javascript:' && to.origin !== location.origin) {
+        out.add(to.origin === 'null' ? to.protocol : to.origin);
+      }
+    }
+    return [...out].sort().join(' ');
+  }
+  // `value` null: say whether Trek could (`ok`, with where else the form is sent), before the user
+  // is asked. `asked`: what that was then, which the user said yes to.
+  globalThis.__trekFillRef = (expected, ref, kind, value, asked) => {
+    if (!web || location.origin !== expected || window.top !== window) return 'moved';
     if (scripted) return 'scripted';
     const hits = named(ref);
     // The page can copy a ref onto another element: one that names two names neither.
@@ -184,7 +211,9 @@
     const el = hits[0];
     if (!(el instanceof HTMLInputElement) || !isKind(el, kind)) return 'kind';
     if (!visible(el)) return 'hidden';
-    if (value === null) return 'ok';
+    const to = sends(el);
+    if (value === null) return to ? `ok ${to}` : 'ok';
+    if (to !== asked) return 'sends';
     given.add(value);
     filledHere = true;
     put(el, value);

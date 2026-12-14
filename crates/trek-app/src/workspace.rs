@@ -39,6 +39,7 @@ pub mod relocate;
 pub mod resume;
 mod review;
 pub mod secret_use;
+pub use secret_use::FillPage;
 pub mod shop;
 pub mod split;
 pub(crate) mod study;

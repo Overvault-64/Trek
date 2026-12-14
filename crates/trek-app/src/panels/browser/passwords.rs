@@ -23,7 +23,10 @@
 //! A script an agent ran in a page could leave a listener for what Trek fills in later, or reach
 //! from its tab into a window of the same site that the page opened (or was opened by). So a page
 //! is filled only when no agent's script has run in it, nor in another tab of its site since it
-//! loaded ([`State::reached_by_script`]).
+//! loaded ([`State::reached_by_script`]). A window the page opened is reached through it for as
+//! long as it's open, so while a script has run in any of them, only one left alone and loaded
+//! afresh is filled ([`Taint`]). What a script left in the site's own storage Trek can't see: the
+//! card for an agent's fill says that one ran there ([`script_ran_at`]), and no grant covers it.
 //!
 //! After the user sends a password Trek doesn't keep (or keeps another for that account), the
 //! bar offers to save or update it. Not while an agent is driving the Browser: what it types is
@@ -178,19 +181,22 @@ fn fill(
     )
 }
 
-/// Fill the field `r` names with `value` for an agent, or (with none) ask whether Trek could: the
-/// script's answer (`passwords.js`, `__trekFillRef`).
+/// Fill the field `r` names for an agent with `value` (and where else the form may be sent, as the
+/// user was told), or (with none) ask whether Trek could: the script's answer (`passwords.js`,
+/// `__trekFillRef`).
 fn fill_ref(
     wv: &wry::WebView,
     origin: &str,
     r: &str,
     field: &str,
-    value: Option<&str>,
+    value: Option<(&str, &str)>,
 ) -> async_channel::Receiver<String> {
+    let (value, sends) = value.unzip();
     in_world(
         wv,
-        "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null) : 'none';",
+        "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null, s) : 'none';",
         &[
+            ("s", sends.unwrap_or_default()),
             ("o", origin),
             ("r", r),
             ("k", field),
@@ -200,13 +206,24 @@ fn fill_ref(
     )
 }
 
-/// Tell tab `wv`'s page script that an agent ran a script in this document.
-fn mark_scripted(wv: &wry::WebView) {
-    let _ = in_world(
+/// Tell tab `wv`'s page script that an agent ran a script in this document. Its answer is `filled`
+/// when the document holds something Trek filled in.
+fn mark_scripted(wv: &wry::WebView) -> async_channel::Receiver<String> {
+    in_world(
         wv,
         "return globalThis.__trekScripted ? globalThis.__trekScripted() : 'none';",
         &[],
-    );
+    )
+}
+
+/// Whether the document `wv` shows holds something Trek filled in (`filled`), by its own account: a
+/// page the back/forward cache brings back says so before the panel has heard.
+fn holds(wv: &wry::WebView) -> async_channel::Receiver<String> {
+    in_world(
+        wv,
+        "return globalThis.__trekHolds ? globalThis.__trekHolds() : 'none';",
+        &[],
+    )
 }
 
 /// Run `script` (with `args` as its named arguments) in Trek's passwords world, top frame;
@@ -291,10 +308,34 @@ impl Script {
     fn reached(&self, tab: u64, t: &TabPasswords) -> bool {
         self.tab != tab
             && self.until.is_none_or(|u| t.born <= u)
-            && (self.origin.is_empty()
-                || self.origin == t.origin
-                || trek_passkeys::vault::fills(&self.origin, &t.origin).is_some())
+            && (self.origin.is_empty() || same_site(&self.origin, &t.origin))
     }
+}
+
+/// A script ran in a window of `group`: a window that opened another can reach into it whatever
+/// either loads since, if they're of the same site by then. So what it left may be in any of them.
+struct Taint {
+    group: u64,
+    /// The origin it ran at ("": unknown, so any).
+    origin: String,
+}
+
+/// The sites an agent ran a script at since Trek opened, by origin.
+static SCRIPT_SITES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether an agent ran a script at `origin`, or another of its site, since Trek opened: it could
+/// have left something in what the site keeps in the browser, which a reload doesn't clear.
+fn script_ran_at(origin: &str) -> bool {
+    SCRIPT_SITES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|o| same_site(o, origin))
+}
+
+fn same_site(a: &str, b: &str) -> bool {
+    a == b || trek_passkeys::vault::fills(a, b).is_some()
 }
 
 /// The most pages with a script Trek remembers after they went.
@@ -324,8 +365,13 @@ pub(super) enum BarAsk {
     },
     /// The user said yes: Touch ID is up (filling), or the save is under way.
     Busy { tab: u64, origin: String },
-    /// An agent ran a script in the page: fill after a reload.
-    Reload { tab: u64, origin: String },
+    /// An agent ran a script in the page: fill after a reload. `windows`: or in one that it opened,
+    /// or that opened it, still open; those have to close first.
+    Reload {
+        tab: u64,
+        origin: String,
+        windows: bool,
+    },
 }
 
 impl BarAsk {
@@ -361,6 +407,12 @@ pub(super) struct State {
     filled_secrets: Filled,
     /// The pages agents ran scripts in.
     scripts: Vec<Script>,
+    /// The windows that can reach each other: each open tab a page opened, and the one it did it
+    /// from, by the number of the first of them.
+    groups: HashMap<u64, u64>,
+    /// When a window of each group last closed (ms since 1970).
+    closed: HashMap<u64, u64>,
+    taints: Vec<Taint>,
 }
 
 impl State {
@@ -385,6 +437,23 @@ impl State {
         let entry = self.tabs.entry(tab).or_default();
         entry.scripted = true;
         let origin = entry.origin.clone();
+        if !origin.is_empty() {
+            SCRIPT_SITES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(origin.clone());
+        }
+        let group = self.group(tab);
+        if !self
+            .taints
+            .iter()
+            .any(|t| t.group == group && t.origin == origin)
+        {
+            self.taints.push(Taint {
+                group,
+                origin: origin.clone(),
+            });
+        }
         match self
             .scripts
             .iter_mut()
@@ -408,6 +477,67 @@ impl State {
         }
     }
 
+    fn group(&self, tab: u64) -> u64 {
+        self.groups.get(&tab).copied().unwrap_or(tab)
+    }
+
+    /// A page in tab `opener` opened tab `tab`.
+    fn opened(&mut self, opener: u64, tab: u64) {
+        let group = self.group(opener);
+        self.groups.insert(opener, group);
+        self.groups.insert(tab, group);
+    }
+
+    /// Tab `tab` closed.
+    fn tab_closed(&mut self, tab: u64, now: u64) {
+        let group = self.group(tab);
+        self.groups.remove(&tab);
+        if self.groups.values().any(|g| *g == group) {
+            self.closed.insert(group, now);
+        } else {
+            self.closed.remove(&group);
+            self.taints.retain(|t| t.group != group);
+        }
+    }
+
+    /// Whether the other windows of tab `tab`'s group have to close before Trek fills it.
+    fn shares_a_script(&self, tab: u64) -> bool {
+        !self.windows_beside(tab).is_empty()
+            && self.tabs.get(&tab).is_some_and(|t| self.tainted(tab, t))
+    }
+
+    /// The other open windows of tab `tab`'s group.
+    fn windows_beside(&self, tab: u64) -> Vec<u64> {
+        let group = self.group(tab);
+        let mut out: Vec<u64> = self
+            .groups
+            .iter()
+            .filter(|(t, g)| **g == group && **t != tab)
+            .map(|(t, _)| *t)
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Whether a script that ran in one of tab `tab`'s group could be in its page now.
+    fn tainted(&self, tab: u64, t: &TabPasswords) -> bool {
+        let group = self.group(tab);
+        self.taints
+            .iter()
+            .any(|s| s.group == group && (s.origin.is_empty() || same_site(&s.origin, &t.origin)))
+            && (!self.windows_beside(tab).is_empty()
+                || self.closed.get(&group).is_some_and(|at| t.born <= *at))
+    }
+
+    /// Tab `tab`'s page said its first word. Alone in its group, with no script in it and begun
+    /// after the last of the others closed, it starts the group afresh.
+    fn page_began(&mut self, tab: u64) {
+        let group = self.group(tab);
+        if self.windows_beside(tab).is_empty() && !self.reached_by_script(tab) {
+            self.taints.retain(|t| t.group != group);
+        }
+    }
+
     /// Tab `tab`'s page is going.
     fn page_went(&mut self, tab: u64, now: u64) {
         self.tabs.remove(&tab);
@@ -425,7 +555,7 @@ impl State {
         let Some(t) = self.tabs.get(&tab) else {
             return false;
         };
-        t.scripted || self.scripts.iter().any(|s| s.reached(tab, t))
+        t.scripted || self.tainted(tab, t) || self.scripts.iter().any(|s| s.reached(tab, t))
     }
 
     /// The other tabs whose open page could reach into tab `tab`'s.
@@ -439,9 +569,7 @@ impl State {
             .filter(|s| {
                 s.tab != tab
                     && s.until.is_none()
-                    && (s.origin.is_empty()
-                        || s.origin == t.origin
-                        || trek_passkeys::vault::fills(&s.origin, &t.origin).is_some())
+                    && (s.origin.is_empty() || same_site(&s.origin, &t.origin))
             })
             .map(|s| s.tab)
             .collect();
@@ -532,6 +660,16 @@ fn words(ask: &BarAsk) -> BarWords {
             no: Some("Not Now"),
             yes: vec![if *update { "Update" } else { "Save" }.into()],
         },
+        BarAsk::Reload {
+            origin,
+            windows: true,
+            ..
+        } => BarWords {
+            headline: format!("On {}: close its other windows first", shown(origin)),
+            note: "An agent ran a script in this page or in a window it shares with another tab, and that could read a password Trek fills in. Close the other window, reload this page, and the key fills it.".into(),
+            no: Some("OK"),
+            yes: vec![],
+        },
         BarAsk::Reload { origin, .. } => BarWords {
             headline: format!("On {}: reload the page, then fill", shown(origin)),
             note: "An agent ran a script on this page or another tab of this site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.".into(),
@@ -581,6 +719,7 @@ impl BrowserPanel {
                 if entry.scripted || msg["scripted"].as_bool() == Some(true) {
                     self.passwords.script_ran(tab);
                 }
+                self.passwords.page_began(tab);
                 self.password_offers_refresh(tab, cx);
             }
             // Off since the page opened: nothing of what the user sends is kept.
@@ -683,6 +822,9 @@ impl BrowserPanel {
     /// tab itself `closed`.
     pub(super) fn passwords_gone(&mut self, tab: u64, closed: bool, cx: &mut Context<Self>) {
         self.passwords.page_went(tab, now_ms());
+        if closed {
+            self.passwords.tab_closed(tab, now_ms());
+        }
         if self
             .passwords
             .bar
@@ -692,6 +834,11 @@ impl BrowserPanel {
             self.passwords.bar = None;
         }
         cx.notify();
+    }
+
+    /// A page in tab `opener` opened tab `tab`: each can reach into the other.
+    pub(super) fn password_popup(&mut self, opener: u64, tab: u64) {
+        self.passwords.opened(opener, tab);
     }
 
     /// Whether a password Trek filled is in tab `tab`'s page.
@@ -719,15 +866,20 @@ impl BrowserPanel {
     /// Whether `url` has a password Trek filled in it, or tab `tab` has had one: its address and
     /// its history aren't kept on disk then.
     pub(super) fn password_in_address(&self, url: &str) -> bool {
+        // As a form (`+` for a space) or a script writes it, whatever it left alone.
+        let read = |url: &str| crate::note_images::percent_decode(url);
+        let (plain, form) = (read(url), read(&url.replace('+', " ")));
         self.passwords
             .filled()
             .values()
             .flatten()
             .filter(|s| s.chars().count() >= 4)
             .any(|s| {
-                trek_core::secrets::encodings(s)
-                    .iter()
-                    .any(|form| url.contains(form.as_str()))
+                plain.contains(s.as_str())
+                    || form.contains(s.as_str())
+                    || trek_core::secrets::encodings(s)
+                        .iter()
+                        .any(|form| url.contains(form.as_str()))
             })
     }
 
@@ -738,17 +890,43 @@ impl BrowserPanel {
     /// An agent is about to run a script in tab `tab`'s page: Trek won't fill that page until
     /// it reloads (the script could leave a listener for the password, or point the form
     /// elsewhere).
-    pub(super) fn password_agent_script(&mut self, tab: u64, cx: &mut Context<Self>) {
+    /// What its page says to that: `filled` when it holds something Trek filled in.
+    pub(super) fn password_agent_script(
+        &mut self,
+        tab: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<String>> {
         self.passwords.script_ran(tab);
-        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
-            mark_scripted(t.view.read(cx).raw());
-        }
+        let t = self.tabs.iter().find(|t| t.id == tab)?;
+        Some(mark_scripted(t.view.read(cx).raw()))
+    }
+
+    /// Ask tab `tab`'s page whether it holds something Trek filled in (`holds`).
+    pub(super) fn password_held(
+        &self,
+        tab: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<String>> {
+        let t = self.tabs.iter().find(|t| t.id == tab)?;
+        Some(holds(t.view.read(cx).raw()))
     }
 
     /// What tab `tab` needs before Trek fills it, said to an agent, when a script could be in it.
     pub(super) fn password_script_refusal(&self, tab: u64, what: &str) -> Option<String> {
         if !self.passwords.reached_by_script(tab) {
             return None;
+        }
+        // The windows one of which opened the others first: those have to close.
+        if self.passwords.shares_a_script(tab) {
+            let windows = self.passwords.windows_beside(tab);
+            return Some(format!(
+                "An agent ran a script in this page or a window it shares with another (tab {}), and each can reach into the other, so Trek won't fill {what} here yet. Close the other, then reload this one (browser_reload) and ask again.",
+                windows
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", tab ")
+            ));
         }
         let beside = self.passwords.scripted_beside(tab);
         Some(if beside.is_empty() {
@@ -767,8 +945,9 @@ impl BrowserPanel {
         })
     }
 
-    /// The front tab and its page's origin (WebKit's word), for an agent's fill.
-    pub(super) fn agent_fill_page(&self) -> Result<(u64, String), String> {
+    /// The front tab, its page's origin (WebKit's word) and which document it is, for an agent's
+    /// fill.
+    pub(super) fn agent_fill_page(&self) -> Result<(u64, String, u64), String> {
         let tab = self.active;
         let origin = self
             .passwords
@@ -777,24 +956,30 @@ impl BrowserPanel {
             .map(|t| t.origin.clone())
             .filter(|o| trek_passkeys::text::web_origin(o).as_deref() == Some(o.as_str()))
             .ok_or("This page isn't a site Trek can fill a sign-in on (or it's still loading).")?;
-        Ok((tab, origin))
+        Ok((tab, origin, self.document_of(tab).unwrap_or_default()))
     }
 
-    /// Whether Trek could fill field `r` of tab `tab` at `origin` (`value` none), or fill it. The
-    /// page is checked again each time, and once more by the script in it.
+    /// Whether an agent ran a script at `origin`'s site since Trek opened.
+    pub(super) fn script_ran_at(&self, origin: &str) -> bool {
+        script_ran_at(origin)
+    }
+
+    /// Whether Trek could fill field `r` of `page` (tab, origin and document) (`value` none), or
+    /// fill it with `value`, its form sent nowhere else than the user was told. The page is checked
+    /// again each time, and once more by the script in it.
     pub(super) fn agent_fill(
         &mut self,
-        tab: u64,
-        origin: &str,
+        page: &(u64, String, u64),
         r: &str,
         field: &str,
-        value: Option<&Zeroizing<String>>,
+        value: Option<(&Zeroizing<String>, &str)>,
         cx: &mut Context<Self>,
     ) -> Result<async_channel::Receiver<String>, String> {
+        let (tab, origin) = (page.0, page.1.as_str());
         if let Some(why) = self.password_script_refusal(tab, "a sign-in") {
             return Err(why);
         }
-        if self.active != tab || self.agent_fill_page()? != (tab, origin.to_string()) {
+        if self.active != tab || self.agent_fill_page()? != *page {
             return Err(format!(
                 "The page in front isn't the one at {origin} any more, so nothing was filled."
             ));
@@ -802,7 +987,7 @@ impl BrowserPanel {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
             return Err("The tab was closed, so nothing was filled.".into());
         };
-        if let Some(value) = value {
+        if let Some((value, _)) = value {
             // Before it goes in: whatever the page does with it, no answer carries it.
             if field != "username" {
                 self.passwords.keep_out(tab, value.clone());
@@ -819,7 +1004,7 @@ impl BrowserPanel {
             origin,
             r,
             field,
-            value.map(|v| v.as_str()),
+            value.map(|(v, sends)| (v.as_str(), sends)),
         ))
     }
 
@@ -925,6 +1110,7 @@ impl BrowserPanel {
             BarAsk::Reload {
                 tab,
                 origin: t.origin.clone(),
+                windows: self.passwords.shares_a_script(tab),
             }
         } else {
             BarAsk::Fill {
@@ -1069,6 +1255,7 @@ impl BrowserPanel {
                                 BarAsk::Reload {
                                     tab,
                                     origin: origin.clone(),
+                                    windows: p.passwords.shares_a_script(tab),
                                 },
                                 Instant::now(),
                             ));
@@ -1294,13 +1481,53 @@ impl BrowserPanel {
     }
 }
 
-/// `text` with each of `secrets` in it put as dots.
+const DOTS: &str = "••••••••";
+
+/// `text` with each of `secrets` in it put as dots, and the start of one that a cut (`…`) left at
+/// the end of what's before it: the page's side cuts long names and texts before they come here.
 fn redact_text(text: &mut String, secrets: &[&str]) {
     for s in secrets {
         if text.contains(s) {
-            *text = text.replace(s, "••••••••");
+            *text = text.replace(s, DOTS);
         }
     }
+    if !text.contains('…') {
+        return;
+    }
+    let parts: Vec<&str> = text.split('…').collect();
+    let last = parts.len() - 1;
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push('…');
+        }
+        let end = part.trim_end();
+        let cut = (i < last)
+            .then(|| secrets.iter().filter_map(|s| start_at_end(end, s)).max())
+            .flatten();
+        match cut {
+            Some(n) => {
+                out.push_str(&end[..end.len() - n]);
+                out.push_str(DOTS);
+            }
+            None => out.push_str(part),
+        }
+    }
+    *text = out;
+}
+
+/// The shortest start of a secret Trek takes out of the end of a cut text: shorter ones are in half
+/// of all words.
+const MIN_START: usize = 3;
+
+/// How many bytes at the end of `text` are the start of `secret` (the most there are).
+fn start_at_end(text: &str, secret: &str) -> Option<usize> {
+    secret
+        .char_indices()
+        .map(|(i, _)| i)
+        .skip(MIN_START)
+        .filter(|i| text.ends_with(&secret[..*i]))
+        .last()
 }
 
 fn redact_value(v: &mut Value, secrets: &[&str]) {
@@ -1445,5 +1672,278 @@ mod tests {
         assert!(!s.filled_within_reach(1, "https://login.example.com"));
         s.tabs.get_mut(&1).unwrap().filled = false;
         assert!(!s.filled_within_reach(2, "https://login.example.com"));
+    }
+    /// Run `script` in a page at `address` (`fixtures/fill_page.js`); `None` without node.
+    fn in_a_sign_in(script: &str, address: &str, markup: Value, steps: &str) -> Option<Value> {
+        use std::io::Write as _;
+        let mut child = std::process::Command::new("node")
+            .args(["-e", include_str!("fixtures/fill_page.js")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .ok()?;
+        let input = serde_json::json!([script, address, markup, steps]).to_string();
+        child.stdin.take()?.write_all(input.as_bytes()).ok()?;
+        let output = child.wait_with_output().ok()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).ok()
+    }
+
+    const SITE: &str = "https://login.example.com";
+
+    /// A sign-in whose form goes to `action`, with `more` in it.
+    fn sign_in(action: &str, more: &[Value]) -> Value {
+        let mut out = vec![
+            serde_json::json!(["form", { "id": "f", "action": action }, null]),
+            serde_json::json!(["input", { "id": "user", "type": "email", "data-trek-ref": "e1" }, "f"]),
+            serde_json::json!(["input", { "id": "pw", "type": "password", "data-trek-ref": "e2" }, "f"]),
+        ];
+        out.extend(more.iter().cloned());
+        Value::Array(out)
+    }
+
+    #[test]
+    fn a_fill_goes_into_the_sites_own_page_and_the_field_it_was_allowed_for() {
+        let fill = format!(
+            "const fill = (ref, kind, v, sends) => __trekFillRef('{SITE}', ref, kind, v, sends); "
+        );
+        let run = |address: &str, markup: Value, steps: &str| {
+            in_a_sign_in(JS, address, markup, &format!("{fill}{steps}"))
+        };
+        let at = format!("{SITE}/signin");
+        let Some(v) = run(
+            &at,
+            sign_in("/session", &[]),
+            "[fill('e2', 'password', null), fill('e2', 'password', 'made-up', ''), el('pw').value, __trekHolds()]",
+        ) else {
+            return; // no node here (CI on Windows)
+        };
+        assert_eq!(v, serde_json::json!(["ok", "filled", "made-up", "filled"]));
+        let refused = |address: &str, markup: Value, before: &str, r: &str, kind: &str| {
+            run(
+                address,
+                markup,
+                &format!(
+                    "{before} const said = [fill('{r}', '{kind}', null), fill('{r}', '{kind}', 'made-up', '')]; [...said, [el('pw').value, el('user').value].join('')]"
+                ),
+            )
+            .unwrap()
+        };
+        let no = |why: &str| serde_json::json!([why, why, ""]);
+        // A page a script made has its site's origin, and whatever the script wrote in it.
+        let made = format!("blob:{SITE}/0d1e2f30-1111-4222-8333-444455556666");
+        assert_eq!(
+            refused(&made, sign_in("", &[]), "", "e2", "password"),
+            no("moved")
+        );
+        let offered = run(&made, sign_in("", &[]), "sent").unwrap();
+        assert!(
+            offered
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m["password"] == false),
+            "nor is the user's own fill offered there: {offered}"
+        );
+        let own = run(
+            &made,
+            sign_in("", &[]),
+            &format!("[__trekFill('{SITE}', 'ada', 'made-up'), el('pw').value]"),
+        );
+        assert_eq!(own.unwrap(), serde_json::json!(["moved", ""]));
+        // Another origin, look-alike or not.
+        for other in [
+            "https://login.examp1e.com/signin",
+            "http://login.example.com/signin",
+        ] {
+            assert_eq!(
+                refused(other, sign_in("", &[]), "", "e2", "password"),
+                no("moved")
+            );
+        }
+        // A page in a frame, one an agent's script was in, and a ref the page copied.
+        let top = "globalThis.top = {}; window.top = {};";
+        assert_eq!(
+            refused(&at, sign_in("", &[]), top, "e2", "password"),
+            no("moved")
+        );
+        assert_eq!(
+            refused(&at, sign_in("", &[]), "__trekScripted();", "e2", "password"),
+            no("scripted")
+        );
+        let copy =
+            serde_json::json!(["input", { "type": "password", "data-trek-ref": "e2" }, null]);
+        assert_eq!(
+            refused(&at, sign_in("", &[copy]), "", "e2", "password"),
+            no("copied")
+        );
+        // A field that shows what's in it, and one that can't be seen.
+        assert_eq!(
+            refused(&at, sign_in("", &[]), "", "e1", "password"),
+            no("kind")
+        );
+        let hide = "el('pw').attrs.gone = 1;";
+        assert_eq!(
+            refused(&at, sign_in("", &[]), hide, "e2", "password"),
+            no("hidden")
+        );
+        // One the page empties as it's filled.
+        let cleared = run(
+            &at,
+            sign_in("", &[]),
+            "el('pw').addEventListener('input', () => { el('pw').value = ''; }); fill('e2', 'password', 'made-up', '')",
+        );
+        assert_eq!(cleared.unwrap(), "cleared");
+    }
+
+    #[test]
+    fn a_form_that_goes_to_another_site_is_named_and_filled_only_as_it_was_asked() {
+        let ask = format!("const ask = __trekFillRef('{SITE}', 'e2', 'password', null); ");
+        let run = |markup: Value, steps: &str| {
+            in_a_sign_in(
+                JS,
+                &format!("{SITE}/signin"),
+                markup,
+                &format!("{ask}{steps}"),
+            )
+        };
+        let Some(own) = run(sign_in("/session", &[]), "ask") else {
+            return;
+        };
+        assert_eq!(own, "ok");
+        let away = "https://collect.example.net";
+        assert_eq!(
+            run(sign_in(&format!("{away}/x"), &[]), "ask").unwrap(),
+            format!("ok {away}")
+        );
+        // A field called `action` hides the form's own property, not its address.
+        let hides = serde_json::json!(["input", { "name": "action" }, "f"]);
+        assert_eq!(
+            run(sign_in(&format!("{away}/x"), &[hides]), "ask").unwrap(),
+            format!("ok {away}")
+        );
+        // A button's own address, in the form or outside it.
+        for button in [
+            serde_json::json!(["button", { "formaction": "//collect.example.net/y" }, "f"]),
+            serde_json::json!(["button", { "form": "f", "formaction": format!("{away}/y") }, null]),
+        ] {
+            assert_eq!(
+                run(sign_in("", &[button]), "ask").unwrap(),
+                format!("ok {away}")
+            );
+        }
+        // Moved while the user was asked.
+        let moved = format!(
+            "el('f').attrs.action = '{away}/x'; [__trekFillRef('{SITE}', 'e2', 'password', 'made-up', ''), el('pw').value, __trekFillRef('{SITE}', 'e2', 'password', 'made-up', '{away}')]"
+        );
+        assert_eq!(
+            run(sign_in("/session", &[]), &moved).unwrap(),
+            serde_json::json!(["sends", "", "filled"])
+        );
+    }
+
+    #[test]
+    fn a_card_goes_into_no_page_a_script_made() {
+        let markup = serde_json::json!([["input", { "id": "n", "autocomplete": "cc-number", "data-trek-ref": "e1" }, null]]);
+        let steps = "[__trekPayFill(true, { number: 'e1' }, { number: 'made-up' }), el('n').value]";
+        let pay = include_str!("payments.js");
+        let blob = format!("blob:{SITE}/0d1e2f30-1111-4222-8333-444455556666");
+        let Some(v) = in_a_sign_in(pay, &blob, markup.clone(), steps) else {
+            return;
+        };
+        assert_eq!(v, serde_json::json!(["[]", ""]));
+    }
+
+    #[test]
+    fn a_window_a_page_opened_can_bring_its_script_back() {
+        let site = |s: &mut State, tab: u64, origin: &str, born: u64| {
+            s.tabs.insert(
+                tab,
+                TabPasswords {
+                    origin: origin.into(),
+                    born,
+                    ..Default::default()
+                },
+            );
+            s.page_began(tab);
+        };
+        let a = "https://login.example.com";
+        let mut s = State::default();
+        site(&mut s, 1, a, 10);
+        s.opened(1, 2);
+        site(&mut s, 2, "", 11);
+        s.script_ran(1);
+        // Reloaded, with the window it opened still there: the script may be in that one.
+        s.page_went(1, 20);
+        site(&mut s, 1, a, 21);
+        assert!(s.reached_by_script(1) && s.shares_a_script(1));
+        // That one opens a third, and the first closes.
+        s.opened(2, 3);
+        site(&mut s, 3, a, 22);
+        s.page_went(1, 30);
+        s.tab_closed(1, 30);
+        assert!(s.reached_by_script(3));
+        // Another site's window isn't in reach, and neither is a tab of the user's own.
+        site(&mut s, 4, a, 40);
+        assert!(!s.reached_by_script(4));
+        s.opened(2, 5);
+        site(&mut s, 5, "https://accounts.example.org", 41);
+        assert!(!s.reached_by_script(5));
+        // Left alone it's still the page that was there with them, until it loads again.
+        for tab in [2, 5] {
+            s.page_went(tab, 50);
+            s.tab_closed(tab, 50);
+        }
+        assert!(s.reached_by_script(3) && !s.shares_a_script(3));
+        s.page_went(3, 60);
+        site(&mut s, 3, a, 61);
+        assert!(!s.reached_by_script(3));
+        // And a window it opens from then on starts clean.
+        s.opened(3, 6);
+        site(&mut s, 6, a, 70);
+        assert!(!s.reached_by_script(3) && !s.reached_by_script(6));
+    }
+
+    #[test]
+    fn the_start_of_a_password_a_cut_left_goes_too() {
+        let pw = format!("made-up-{}", std::process::id());
+        let cut = |text: &str| {
+            let mut t = text.to_string();
+            redact_text(&mut t, &[pw.as_str()]);
+            t
+        };
+        for n in 3..pw.len() {
+            let said = cut(&format!("Copied {}… and more", &pw[..n]));
+            assert_eq!(said, "Copied ••••••••… and more", "{n}");
+        }
+        assert_eq!(cut("A long name…"), "A long name…");
+        assert_eq!(cut("one… two …"), "one… two …");
+        assert_eq!(
+            cut(&format!("{} alone", &pw[..4])),
+            format!("{} alone", &pw[..4])
+        );
+    }
+
+    #[test]
+    fn a_site_an_agents_script_was_at_is_remembered() {
+        let mut s = State::default();
+        s.tabs.insert(
+            1,
+            TabPasswords {
+                origin: "https://www.script-was-here.example".into(),
+                ..Default::default()
+            },
+        );
+        s.script_ran(1);
+        s.page_went(1, 5);
+        assert!(super::script_ran_at(
+            "https://login.script-was-here.example"
+        ));
+        assert!(!super::script_ran_at("https://never-was.example"));
     }
 }

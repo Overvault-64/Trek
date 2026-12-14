@@ -186,7 +186,7 @@ async fn card(trek: &Trek, cx: &mut TestAppContext, id: &str) -> (String, String
 }
 
 fn fresh_books() {
-    let _ = trek_core::keychain::delete(audit::HEAD_ACCOUNT);
+    let _ = trek_core::keychain::delete(&audit::head_account());
 }
 
 #[test]

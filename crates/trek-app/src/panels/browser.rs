@@ -2423,15 +2423,22 @@ impl BrowserPanel {
     }
 
     /// An agent is about to run a script in tab `tab` (`passwords.rs`: no fill there until a
-    /// reload).
-    fn agent_script_mark(&mut self, tab: u64, cx: &mut Context<Self>) {
+    /// reload). Its page answers `filled` when it holds something Trek filled in.
+    fn agent_script_mark(
+        &mut self,
+        tab: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<String>> {
         if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
             self.checkouts.script_ran(&t.page.url);
         }
         #[cfg(target_os = "macos")]
-        self.password_agent_script(tab, cx);
+        return self.password_agent_script(tab, cx);
         #[cfg(not(target_os = "macos"))]
-        let _ = cx;
+        {
+            let _ = cx;
+            None
+        }
     }
 
     /// The fields in front that Trek filled for an agent: each ref, and the reference it came from.
@@ -2970,6 +2977,10 @@ impl BrowserPanel {
         }
         if popup.is_some_and(|(opener, _)| self.agent_unseen.contains(&opener)) {
             self.agent_unseen.insert(id);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((opener, _)) = popup {
+            self.password_popup(opener, id);
         }
         // What a checkout opens (Shop Pay's window) is the user's alone too.
         if popup.is_some_and(|(opener, _)| self.checkouts.holds(opener)) {

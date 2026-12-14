@@ -133,7 +133,7 @@
     if (!n.trim()) {
       const t = tag(el);
       if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') {
-        const type = (el.getAttribute('type') || '').toLowerCase();
+        const type = (el.type || '').toLowerCase();
         if (t === 'INPUT' && ['button', 'submit', 'reset'].includes(type)) n = el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '');
         else if (t === 'INPUT' && type === 'image') n = el.alt || 'Submit';
         if (!n && el.labels && el.labels.length) n = Array.from(el.labels).map((l) => textOf(l)).join(' ');
@@ -375,7 +375,8 @@
   const valueOf = (el, role, hide) => {
     const t = tag(el);
     if (t === 'INPUT') {
-      const type = (el.getAttribute('type') || 'text').toLowerCase();
+      // What the browser makes of it: a `type` it doesn't know is a text field.
+      const type = (el.type || 'text').toLowerCase();
       if (['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'hidden'].includes(type)) return undefined;
       if (type === 'password') return el.value ? '•'.repeat(Math.min(el.value.length, 12)) : '';
       if (type === 'file') return el.files && el.files.length ? Array.from(el.files).map((f) => f.name).join(', ') : '';

@@ -262,6 +262,60 @@ def agent(password):
     check("…and nothing the agent got has it", said and password not in said, "")
     check("…and Trek marks the tab filled", (front_tab() or {}).get("filled") is True, front_tab())
 
+    # 11. A page a script made has the site's own origin (`blob:`): nobody fills it, the agent by
+    # reference or the user by the key.
+    def ask_to_fill(card=False):
+        dev("send", "--no-wait", f"mock:browser fill={reference}")
+        if card:
+            wait("the card", lambda: _try(lambda: dev("control", "click", "allow")), 90)
+        dev("control", "--timeout", "120", "wait", "idle", "60000")
+        return wait("answer", lambda: last_answer("The page now:"), 30) or ""
+
+    load(f"{SITE}/passwords.html?made")
+    made = ("<title>made</title><input id=password type=password aria-label=Password>"
+            "<script>password.oninput = () => { document.title = password.value; }</script>")
+    js(f"setTimeout(() => {{ location = URL.createObjectURL(new Blob([{json.dumps(made)}], "
+       "{ type: 'text/html' })); }, 0), true")
+    there = wait("the made page", lambda: js("location.protocol === 'blob:' && location.origin + ' ' + !!document.getElementById('password')"))
+    check("a page a script made has the site's origin, and a password field", there == f"{SITE} true", there)
+    time.sleep(1)
+    t = front_tab() or {}
+    check("the user isn't offered a password for it", not t.get("password_field") and not t.get("offers"), t)
+    said = ask_to_fill()
+    check("…and an agent's fill there is refused", "Fill refused" in said and js("document.title") == "made", said[:300])
+
+    # 12. A window the page opened, with an agent's script in it, reaches back into the page
+    # however often that reloads: the page is filled once that window is closed.
+    load(f"{SITE}/passwords.html?opens")
+    home = state()["active"]
+    js(f"setTimeout(() => {{ window.__w = window.open('{SITE}/passwords.html?opened', 'w'); }}, 0), true")
+    other = wait("the window", lambda: (lambda a: a if a != home else None)(state()["active"]))
+    wait("fields", lambda: (front_tab() or {}).get("offers"))
+    check("the window can read the page that opened it", js("opener.document.title") == "Passwords check", "")
+    dev("send", "--no-wait", "mock:browser eval")
+    wait("the card", lambda: _try(lambda: dev("control", "click", "allow")), 90)
+    dev("control", "--timeout", "120", "wait", "idle", "60000")
+    control("tab", str(home))
+    control("reload")
+    wait("fields", lambda: state()["active"] == home and (front_tab() or {}).get("offers"))
+    said = ask_to_fill()
+    check("a page is not filled while a window it opened has had an agent's script",
+          "Fill refused" in said and "reach into" in said and js(value) == "", said[:400])
+    control("password", "offer")
+    b = bar("reload")
+    check("…nor by the key, which says to close that window", b and "other windows" in b.get("headline", "") and not b.get("yes"), b)
+    control("password", "no")
+    control("tab", str(other))
+    js("setTimeout(() => window.close(), 0), true")
+    wait("closed", lambda: state()["active"] == home)
+    said = ask_to_fill()
+    check("…and still not as it stands once that's closed", "Fill refused" in said and js(value) == "", said[:400])
+    control("reload")
+    wait("fields", lambda: (front_tab() or {}).get("offers"))
+    said = ask_to_fill(card=True)
+    check("…but after a reload it is", "Fill done" in said and js(f"{value} === {json.dumps(password)}"), said[:300])
+    check("…and the agent still hasn't seen it", said and password not in said, "")
+
 
 def _try(f):
     try:

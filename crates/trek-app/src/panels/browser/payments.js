@@ -52,6 +52,8 @@
   // Fill what this frame has. `refs`: the agent's field refs, for the top page only.
   globalThis.__trekPayFill = (top, refs, v) => {
     const filled = [];
+    // A `blob:` page has the site's origin, and is whatever the script that made it wrote.
+    if (!/^https?:$/.test(location.protocol)) return '[]';
     if (v.token) {
       const el = steering();
       if (el) { set(el, v.token); if (el.isConnected && el.value) filled.push('token'); }

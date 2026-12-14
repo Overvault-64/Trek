@@ -716,6 +716,106 @@ pub(super) fn held(account: &str, provider: Provider) -> Result<Zeroizing<String
 
 // ---- Fetching ----
 
+/// Run `op` with `args`, signed in as Trek is.
+fn one_password_cli(args: &[&str], account: Option<&str>) -> Result<Zeroizing<String>, String> {
+    let op = program(Provider::OnePassword)
+        .ok_or("1Password's CLI (op) isn't installed on this computer.")?;
+    let token = crate::keychain::read(OP_TOKEN).found().map(Zeroizing::new);
+    let mut env: Vec<(&str, &str)> = vec![];
+    if let Some(t) = &token {
+        super::remember_value("OP_SERVICE_ACCOUNT_TOKEN", t);
+        env.push(("OP_SERVICE_ACCOUNT_TOKEN", t.as_str()));
+    }
+    let mut args = args.to_vec();
+    if let Some(account) = account.filter(|_| token.is_none()) {
+        args.extend(["--account", account]);
+    }
+    cli(&op, &args, &env, FETCH_TIMEOUT).map_err(|e| format!("1Password: {e}"))
+}
+
+/// `bw get <what> <item>`, in Trek's unlocked session.
+fn bitwarden_get(what: &str, item: &str) -> Result<Zeroizing<String>, String> {
+    let bw = program(Provider::Bitwarden)
+        .ok_or("Bitwarden's CLI (bw) isn't installed on this computer.")?;
+    let session = BW_SESSION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .ok_or("Bitwarden is locked in Trek. The user unlocks it in Settings › Connections › Bitwarden.")?;
+    cli(
+        &bw,
+        &["get", what, item, "--nointeraction"],
+        &[("BW_SESSION", session.as_str())],
+        FETCH_TIMEOUT,
+    )
+    .map_err(|e| format!("Bitwarden: {e}"))
+}
+
+/// Whether `provider`'s items say which websites they're for ([`websites`]).
+pub fn keeps_websites(provider: Provider) -> bool {
+    matches!(provider, Provider::OnePassword | Provider::Bitwarden)
+}
+
+/// The websites `reference`'s item is saved for, as the manager has them (an address or a bare
+/// host; none when it lists none, or keeps none for anything: [`keeps_websites`]). Blocking.
+pub fn websites(reference: &Reference, account: Option<&str>) -> Result<Vec<String>, String> {
+    let out = match reference.provider {
+        Provider::OnePassword => {
+            let mut parts = reference.rest().split('/');
+            let (vault, item) = (
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+            );
+            one_password_cli(
+                &["item", "get", item, "--vault", vault, "--format", "json"],
+                account,
+            )?
+        }
+        Provider::Bitwarden => {
+            bitwarden_get("item", reference.bitwarden_parts().unwrap_or_default().0)?
+        }
+        _ => return Ok(vec![]),
+    };
+    websites_in(reference.provider, &out)
+}
+
+/// The websites an item's JSON lists. Nothing else of it is read.
+fn websites_in(provider: Provider, json: &str) -> Result<Vec<String>, String> {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Item {
+        urls: Vec<OpUrl>,
+        login: Option<Login>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct OpUrl {
+        href: String,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Login {
+        uris: Option<Vec<BwUri>>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct BwUri {
+        uri: Option<String>,
+    }
+    let item: Item = serde_json::from_str(json)
+        .map_err(|_| format!("{}'s answer wasn't an item.", provider.name()))?;
+    let mut out: Vec<String> = item.urls.into_iter().map(|u| u.href).collect();
+    out.extend(
+        item.login
+            .and_then(|l| l.uris)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|u| u.uri),
+    );
+    out.retain(|u| !u.trim().is_empty());
+    Ok(out)
+}
+
 /// The value `reference` names, fetched from its provider. Blocking: 1Password may wait on the
 /// user's Touch ID. `account`: the 1Password account to use, if the user chose one.
 pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<String>, String> {
@@ -735,51 +835,17 @@ pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<S
                 )),
             }
         }
-        Provider::OnePassword => {
-            let op = program(Provider::OnePassword)
-                .ok_or("1Password's CLI (op) isn't installed on this computer.")?;
-            let token = crate::keychain::read(OP_TOKEN).found().map(Zeroizing::new);
-            let mut env: Vec<(&str, &str)> = vec![];
-            if let Some(t) = &token {
-                super::remember_value("OP_SERVICE_ACCOUNT_TOKEN", t);
-                env.push(("OP_SERVICE_ACCOUNT_TOKEN", t.as_str()));
-            }
-            let mut args = vec!["read", "--no-newline"];
-            if let Some(account) = account.filter(|_| token.is_none()) {
-                args.extend(["--account", account]);
-            }
-            args.push(&reference.text);
-            cli(&op, &args, &env, FETCH_TIMEOUT)
-                .map(value_of)
-                .map_err(|e| format!("1Password: {e}"))
-        }
+        Provider::OnePassword => one_password_cli(
+            &["read", "--no-newline", &reference.text],
+            account,
+        )
+        .map(value_of),
         Provider::Bitwarden => {
-            let bw = program(Provider::Bitwarden)
-                .ok_or("Bitwarden's CLI (bw) isn't installed on this computer.")?;
-            let session = BW_SESSION
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-                .ok_or("Bitwarden is locked in Trek. The user unlocks it in Settings › Connections › Bitwarden.")?;
             let (item, field) = reference.bitwarden_parts().unwrap_or_default();
-            let env = [("BW_SESSION", session.as_str())];
             if super::reference::BW_FIELDS.contains(&field) {
-                return cli(
-                    &bw,
-                    &["get", field, item, "--nointeraction"],
-                    &env,
-                    FETCH_TIMEOUT,
-                )
-                .map(value_of)
-                .map_err(|e| format!("Bitwarden: {e}"));
+                return bitwarden_get(field, item).map(value_of);
             }
-            let out = cli(
-                &bw,
-                &["get", "item", item, "--nointeraction"],
-                &env,
-                FETCH_TIMEOUT,
-            )
-            .map_err(|e| format!("Bitwarden: {e}"))?;
+            let out = bitwarden_get("item", item)?;
             let item_json: serde_json::Value = serde_json::from_str(&out)
                 .map_err(|_| "Bitwarden's answer wasn't JSON.".to_string())?;
             let value = item_json["fields"]
@@ -808,6 +874,30 @@ pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_items_websites_are_read_and_nothing_else() {
+        let op = r#"{"id":"x","title":"GitHub","urls":[{"label":"website","primary":true,"href":"https://github.com/login"},{"href":""}],"fields":[{"id":"password","value":"made-up"}]}"#;
+        assert_eq!(
+            websites_in(Provider::OnePassword, op).unwrap(),
+            ["https://github.com/login"]
+        );
+        let bw = r#"{"name":"GitHub","login":{"username":"a","password":"made-up","uris":[{"match":null,"uri":"github.com"},{"uri":null}]}}"#;
+        assert_eq!(
+            websites_in(Provider::Bitwarden, bw).unwrap(),
+            ["github.com"]
+        );
+        for none in [
+            r#"{"title":"x"}"#,
+            r#"{"login":null}"#,
+            r#"{"login":{"uris":null}}"#,
+        ] {
+            assert!(websites_in(Provider::Bitwarden, none).unwrap().is_empty());
+        }
+        // What it couldn't read is said without it.
+        let why = websites_in(Provider::OnePassword, "made-up").unwrap_err();
+        assert!(!why.contains("made-up"), "{why}");
+    }
 
     #[test]
     fn the_clis_a_package_manager_installs_without_a_question() {

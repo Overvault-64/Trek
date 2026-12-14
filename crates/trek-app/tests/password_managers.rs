@@ -51,7 +51,7 @@ fn stand_in_op(value: &str) -> PathBuf {
         std::fs::write(
             &op,
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  account) echo '[{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]' ;;\n  read) printf '%s' '{value}' ;;\n  *) echo \"[ERROR] 2026/12/10 10:00:00 unknown command\" >&2; exit 1 ;;\nesac\n"
+                "#!/bin/sh\ncase \"$1\" in\n  account) echo '[{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]' ;;\n  read) printf '%s' '{value}' ;;\n  item) echo '{{\"urls\":[{{\"href\":\"https://example.com/login\"}}]}}' ;;\n  *) echo \"[ERROR] 2026/12/10 10:00:00 unknown command\" >&2; exit 1 ;;\nesac\n"
             ),
         )
         .unwrap();
@@ -485,7 +485,12 @@ fn a_sign_in_is_filled_after_the_card_for_the_page_it_names() {
         let fill =
             |trek: &Trek, cx: &mut TestAppContext, reference: &str, page: &str, field: &str| {
                 trek.update(cx, |ws, cx| {
-                    ws.secret_fill(&id, reference, page, field, "sign in to read it", cx)
+                    let into = trek_app::workspace::FillPage {
+                        origin: page.into(),
+                        field: field.into(),
+                        ..Default::default()
+                    };
+                    ws.secret_fill(&id, reference, into, "sign in to read it", cx)
                 })
             };
         let page = "https://login.example.com";
@@ -570,6 +575,49 @@ fn a_sign_in_is_filled_after_the_card_for_the_page_it_names() {
         let rx = fill(&trek, cx, REFERENCE, page, "password");
         assert!(fill_answer(cx, &rx).await.is_ok());
         assert!(no_card(&trek, cx, &id), "the grant answered it");
+        // Not when the page's form goes elsewhere, or an agent's script was at the site.
+        for (sends, scripted, says) in [
+            (
+                "https://collect.example.net",
+                false,
+                "to another site: https://collect.example.net",
+            ),
+            ("", true, "An agent ran a script at this site"),
+        ] {
+            let rx = trek.update(cx, |ws, cx| {
+                let into = trek_app::workspace::FillPage {
+                    origin: page.into(),
+                    field: "password".into(),
+                    sends: sends.into(),
+                    scripted,
+                };
+                ws.secret_fill(&id, REFERENCE, into, "sign in to read it", cx)
+            });
+            let (request, _, detail) = card(&trek, cx, &id).await;
+            assert!(detail.contains(says), "{detail}");
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
+            assert!(fill_answer(cx, &rx).await.is_err());
+        }
+        // A look-alike the user says yes to: 1Password's item is for another site.
+        let rx = fill(
+            &trek,
+            cx,
+            REFERENCE,
+            "https://login.examp1e.com",
+            "password",
+        );
+        let (request, _, detail) = card(&trek, cx, &id).await;
+        assert!(
+            detail.contains("New for this project on this page."),
+            "{detail}"
+        );
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+        let no = fill_answer(cx, &rx).await.map(|_| ()).unwrap_err();
+        assert!(
+            no.contains("is for https://example.com/login, not https://login.examp1e.com"),
+            "{no}"
+        );
+        assert!(!no.contains(&value));
         for (at, field) in [
             ("https://login.example.net", "password"),
             ("https://example.com", "password"),

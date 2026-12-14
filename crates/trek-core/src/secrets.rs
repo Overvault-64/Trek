@@ -97,7 +97,22 @@ pub fn encodings(value: &str) -> Vec<String> {
         out.push(hex::encode(b));
         out.push(hex::encode_upper(b));
     }
-    out.push(percent_encode(value));
+    // As a URL or a form's body carries it, which depends on who wrote it: by RFC 3986, by
+    // `encodeURIComponent`, by a form (`+` for a space), and what a browser leaves of one put in an
+    // address as it is (its query, its path, its user name and password).
+    for (kept, plus) in [
+        ("-_.~", false),
+        ("-_.!~*'()", false),
+        ("*-._", true),
+        ("!$%&()*+,-./:;=?@[\\]^_`{|}~", false),
+        ("!$%&'()*+,-./:;=?@[\\]^_`{|}~", false),
+        ("!$%&'()*+,-./:;=@[\\]^_|~", false),
+        ("!$%&'()*+,-.~_", false),
+    ] {
+        let encoded = percent_encode(value, kept, plus);
+        out.push(lower_escapes(&encoded));
+        out.push(encoded);
+    }
     if let Ok(json) = serde_json::to_string(value) {
         out.push(json.trim_matches('"').to_string());
     }
@@ -107,12 +122,32 @@ pub fn encodings(value: &str) -> Vec<String> {
     out
 }
 
-/// Every byte outside `A-Z a-z 0-9 - _ . ~` as `%XX`, as a URL's query would carry it.
-fn percent_encode(value: &str) -> String {
+/// `text`'s `%XX` escapes in lower case.
+fn lower_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut escape = 0;
+    for c in text.chars() {
+        if escape > 0 {
+            escape -= 1;
+            out.push(c.to_ascii_lowercase());
+            continue;
+        }
+        if c == '%' {
+            escape = 2;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Every byte outside letters, digits and `kept` as `%XX` (a space as `+`, with `plus`).
+fn percent_encode(value: &str, kept: &str, plus: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+        if b.is_ascii_alphanumeric() || b.is_ascii() && kept.contains(b as char) {
             out.push(b as char);
+        } else if plus && b == b' ' {
+            out.push('+');
         } else {
             out.push_str(&format!("%{b:02X}"));
         }
@@ -162,6 +197,17 @@ mod tests {
             "{forms:?}"
         );
         assert!(forms.contains(&"a+b/c?d=é'\\''x".to_string()), "{forms:?}");
+        // The ways a browser writes one into an address.
+        let forms = encodings("a b*c~d!e'f");
+        for form in [
+            "a%20b%2Ac~d%21e%27f",
+            "a%20b*c~d!e'f",
+            "a+b*c%7Ed%21e%27f",
+            "a+b*c%7ed%21e%27f",
+            "a%20b*c~d!e%27f",
+        ] {
+            assert!(forms.contains(&form.to_string()), "{form}: {forms:?}");
+        }
         let plain = encodings("token123");
         assert_eq!(
             plain.iter().filter(|f| f.as_str() == "token123").count(),

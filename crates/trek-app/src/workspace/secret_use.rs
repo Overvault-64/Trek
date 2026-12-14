@@ -120,6 +120,23 @@ struct FillInto {
     field: String,
     /// The login of the Browser's vault it is (`vault://`).
     saved: Option<SavedLogin>,
+    /// The other origins the field's form can be sent to, with spaces between.
+    sends: String,
+    /// An agent ran a script at this site since Trek opened.
+    scripted: bool,
+}
+
+/// Where a fill goes, as the Browser found it.
+#[derive(Debug, Clone, Default)]
+pub struct FillPage {
+    /// The page's origin, as WebKit gave it.
+    pub origin: String,
+    /// `password`, `username` or `otp`.
+    pub field: String,
+    /// The other origins the field's form can be sent to, with spaces between.
+    pub sends: String,
+    /// An agent ran a script at this site since Trek opened.
+    pub scripted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -188,11 +205,12 @@ impl To {
 }
 
 impl Ask {
-    /// Whether it may be allowed for longer than once: a fill only on a public https site.
+    /// Whether it may be allowed for longer than once, or is already: a fill only on a public https
+    /// site, when its form goes nowhere else and no agent's script was there.
     fn grantable(&self) -> bool {
         self.fill
             .as_ref()
-            .is_none_or(|f| grants::fill_grantable(&f.origin))
+            .is_none_or(|f| grants::fill_grantable(&f.origin) && f.sends.is_empty() && !f.scripted)
     }
     fn references(&self) -> Vec<String> {
         self.secrets.iter().map(|(_, r)| r.text.clone()).collect()
@@ -265,6 +283,24 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
                 if let Some(s) = f.saved.as_ref().filter(|s| s.origin != f.origin) {
                     detail.push_str(&format!("Saved for {}\n", s.origin));
                 }
+                if f.saved.is_none()
+                    && let Some((_, r)) = ask.secrets.first()
+                {
+                    detail.push_str(&if providers::keeps_websites(r.provider) {
+                        format!("If {} lists other websites for this item and not this one, Trek won't fill it.\n", r.provider.name())
+                    } else {
+                        format!("{} doesn't say which site this is for, so check the address.\n", r.provider.name())
+                    });
+                }
+                if !f.sends.is_empty() {
+                    detail.push_str(&format!(
+                        "Its form can send it to another site: {}\n",
+                        f.sends.replace(' ', ", ")
+                    ));
+                }
+                if f.scripted {
+                    detail.push_str("An agent ran a script at this site since Trek opened. What that script left in the site's storage could read what's filled in.\n");
+                }
                 if !grants::fill_grantable(&f.origin) {
                     detail.push_str("This isn't a public https site. If the agent runs the page, it can read what's filled in.\n");
                 }
@@ -286,7 +322,11 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
     }
     detail.push_str(&format!("Why: {}", ask.why));
     if new_here {
-        detail.push_str("\nNew for this project.");
+        detail.push_str(if ask.mode == Mode::Fill {
+            "\nNew for this project on this page."
+        } else {
+            "\nNew for this project."
+        });
     }
     (title, detail)
 }
@@ -537,21 +577,21 @@ impl Workspace {
     }
 
     /// `browser_fill_secret` from `thread`'s agent: ask the user, then fetch what `reference`
-    /// names for the `field` of the page at `origin`. The Browser fills it and says how it went
+    /// names for the field of the page `into` says. The Browser fills it and says how it went
     /// (`secret_filled`). Dropping the receiver takes the question back.
     #[cfg(target_os = "macos")]
     pub fn secret_fill(
         &mut self,
         thread: &str,
         reference: &str,
-        origin: &str,
-        field: &str,
+        into: FillPage,
         why: &str,
         cx: &mut Context<Self>,
     ) -> async_channel::Receiver<Result<FillReady, String>> {
         let (tx, rx) = async_channel::bounded(1);
         let to = To::Browser(tx);
-        let ask = match self.secret_fill_ask(thread, reference, origin, field, why) {
+        let page = into.origin.clone();
+        let ask = match self.secret_fill_ask(thread, reference, into, why) {
             Ok(ask) => ask,
             Err(why) => {
                 to.fail(why);
@@ -567,7 +607,6 @@ impl Workspace {
             return rx;
         };
         // Which of the saved logins it is: the card names it.
-        let page = origin.to_string();
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move { saved_login(&site, username.as_deref(), &page) })
@@ -594,10 +633,10 @@ impl Workspace {
         &self,
         thread: &str,
         reference: &str,
-        origin: &str,
-        field: &str,
+        into: FillPage,
         why: &str,
     ) -> Result<Ask, String> {
+        let (origin, field) = (into.origin.as_str(), into.field.as_str());
         let t = self
             .thread(thread)
             .ok_or("This thread isn't in Trek any more.")?;
@@ -645,6 +684,8 @@ impl Workspace {
                 origin: origin.to_string(),
                 field: field.to_string(),
                 saved: None,
+                sends: into.sends.clone(),
+                scripted: into.scripted,
             }),
         })
     }
@@ -682,6 +723,10 @@ impl Workspace {
 
     /// Whether the user's grants cover all of `ask` without a card, and which grant if so.
     fn secret_granted(&self, ask: &Ask) -> Option<String> {
+        // A grant doesn't know that the form goes elsewhere, or that a script was there.
+        if !ask.grantable() {
+            return None;
+        }
         let thread = self.thread(&ask.thread)?;
         // Below Auto, typing a password asks, and so does having Trek type one.
         if ask.mode == Mode::Fill
@@ -743,7 +788,17 @@ impl Workspace {
         let saved = &self.settings.secrets.grants;
         let key = (!saved.is_empty()).then(grants::key).flatten();
         let references: Vec<&Reference> = ask.secrets.iter().map(|(_, r)| r).collect();
-        !grants::names_any(ask.project.as_deref(), &references, saved, key.as_ref())
+        let to = ask
+            .fill
+            .as_ref()
+            .map(|f| grants::fill_target(&f.origin, &f.field));
+        !grants::names_any(
+            ask.project.as_deref(),
+            &references,
+            to.as_deref(),
+            saved,
+            key.as_ref(),
+        )
     }
 
     fn secret_use(&mut self, ask: Ask, to: To, cx: &mut Context<Self>) {
@@ -1096,7 +1151,18 @@ fn fetch_for_fill(
     let fill = fill.ok_or("There's no field to fill.")?;
     let value = match &fill.saved {
         Some(saved) => fetch_saved(saved, fill)?,
-        None => providers::fetch(r, account)?,
+        None => {
+            let sites = providers::websites(r, account)?;
+            if !lists_site(&sites, &fill.origin) {
+                return Err(format!(
+                    "In {} that item is for {}, not {}, so Trek didn't fill it. If the user does sign in here with it, they add this website to the item.",
+                    r.provider.name(),
+                    sites_said(&sites),
+                    fill.origin
+                ));
+            }
+            providers::fetch(r, account)?
+        }
     };
     if value.is_empty() || value.len() > MAX_FILLED || value.chars().any(char::is_control) {
         return Err(format!(
@@ -1119,6 +1185,43 @@ fn fetch_for_fill(
         trek_core::secrets::remember_value("FILLED_PASSWORD", &value);
     }
     Ok(value)
+}
+
+/// Whether an item saved for `sites` (addresses or bare hosts) may be filled at `origin`: one of
+/// them is of its site, or none is named. `http` in one is how it was typed long ago, not a wish.
+fn lists_site(sites: &[String], origin: &str) -> bool {
+    let host = |url: &str| {
+        let origin = trek_passkeys::text::web_origin(url)?;
+        let at = origin.split_once("://")?.1;
+        Some(match at.rsplit_once(':') {
+            Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h.to_string(),
+            _ => at.to_string(),
+        })
+    };
+    let named: Vec<String> = sites.iter().filter_map(|s| host(s)).collect();
+    let Some(page) = host(origin) else {
+        return false;
+    };
+    let site = trek_passkeys::rp::site(&page);
+    // An app's address (`androidapp://…`) names no website.
+    named.is_empty()
+        || named
+            .iter()
+            .any(|h| *h == page || site.is_some() && trek_passkeys::rp::site(h) == site)
+}
+
+/// `sites` as a refusal names them: the manager's words, short and with nothing invisible.
+fn sites_said(sites: &[String]) -> String {
+    let mut out: Vec<String> = sites.iter().take(3).map(|s| reason(s)).collect();
+    out.iter_mut().for_each(|s| {
+        if s.chars().count() > 60 {
+            *s = format!("{}…", s.chars().take(60).collect::<String>());
+        }
+    });
+    if sites.len() > 3 {
+        out.push(format!("{} more", sites.len() - 3));
+    }
+    out.join(", ")
 }
 
 /// A login of the Browser's vault: the user confirms it's them each time, as for a fill of theirs.
@@ -1406,6 +1509,8 @@ mod tests {
                 origin: "https://login.example.com".into(),
                 field: "password".into(),
                 saved: Some(login("https://example.com", "alice")),
+                sends: String::new(),
+                scripted: false,
             }),
         };
         let (title, detail) = card_text(&ask, false);
@@ -1435,6 +1540,77 @@ mod tests {
         let (_, detail) = card_text(&ask, false);
         assert!(detail.contains("isn't a public https site"), "{detail}");
         assert!(!ask.grantable());
+        // A form that goes elsewhere, and a site an agent's script was at, are on the card, and
+        // asked about every time.
+        ask.fill.as_mut().unwrap().origin = "https://login.example.com".into();
+        ask.fill.as_mut().unwrap().sends = "https://a.example.net https://b.example.org".into();
+        let (_, detail) = card_text(&ask, false);
+        assert!(
+            detail.contains("to another site: https://a.example.net, https://b.example.org"),
+            "{detail}"
+        );
+        assert!(!ask.grantable());
+        ask.fill.as_mut().unwrap().sends = String::new();
+        ask.fill.as_mut().unwrap().scripted = true;
+        assert!(card_text(&ask, false).1.contains("An agent ran a script"));
+        assert!(!ask.grantable());
+        ask.fill.as_mut().unwrap().scripted = false;
+        // What the manager knows of the site, and that this page is new for it.
+        ask.fill.as_mut().unwrap().saved = None;
+        ask.secrets[0].1 = Reference::parse("op://Dev/GitHub/password").unwrap();
+        let (_, detail) = card_text(&ask, true);
+        assert!(
+            detail.contains("If 1Password lists other websites"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains("New for this project on this page."),
+            "{detail}"
+        );
+        ask.secrets[0].1 = Reference::parse("keychain://LOGIN").unwrap();
+        assert!(card_text(&ask, true).1.contains("check the address"));
+        assert!(ask.grantable());
+    }
+
+    #[test]
+    fn a_managers_login_goes_only_to_a_site_its_item_lists() {
+        let sites = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let github = sites(&["http://github.com/login", "https://example.org"]);
+        for yes in [
+            "https://github.com",
+            "https://gist.github.com",
+            "https://www.example.org",
+        ] {
+            assert!(lists_site(&github, yes), "{yes}");
+        }
+        for no in [
+            "https://githuh.com",
+            "https://github.com.example.net",
+            "https://xn--gthub-cta.com",
+            "http://localhost:3000",
+            "https://github.io",
+        ] {
+            assert!(!lists_site(&github, no), "{no}");
+        }
+        // A bare host, hosts that share a public suffix, this computer's own, and none at all.
+        assert!(lists_site(&sites(&["github.com"]), "https://github.com"));
+        assert!(!lists_site(
+            &sites(&["https://ada.github.io"]),
+            "https://eve.github.io"
+        ));
+        assert!(lists_site(
+            &sites(&["http://localhost:8080"]),
+            "http://localhost:3000"
+        ));
+        assert!(lists_site(&[], "https://github.com"));
+        assert!(lists_site(
+            &sites(&["androidapp://com.github"]),
+            "https://github.com"
+        ));
+        assert_eq!(
+            sites_said(&sites(&["a.example", "b", "c", "d", "e"])),
+            "a.example, b, c, 2 more"
+        );
     }
 
     #[test]

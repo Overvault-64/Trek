@@ -199,11 +199,13 @@ pub fn verified(saved: &[Grant], key: Option<&[u8; 32]>) -> Vec<Grant> {
         .collect()
 }
 
-/// Whether a grant for `project` names any of `references`: one in memory, or a saved one with
-/// its seal (`verified`), so one an agent writes into the settings file names nothing.
+/// Whether a grant for `project` names any of `references` (and, for a fill, where it goes: `to`,
+/// its [`fill_target`]): one in memory, or a saved one with its seal (`verified`), so one an agent
+/// writes into the settings file names nothing.
 pub fn names_any(
     project: Option<&str>,
     references: &[&Reference],
+    to: Option<&str>,
     saved: &[Grant],
     key: Option<&[u8; 32]>,
 ) -> bool {
@@ -213,8 +215,11 @@ pub fn names_any(
     let mut all = in_memory();
     all.extend(verified(saved, key));
     references.iter().any(|r| {
-        all.iter()
-            .any(|g| g.project == project && r.matches(&g.pattern))
+        all.iter().any(|g| {
+            g.project == project
+                && r.matches(&g.pattern)
+                && to.is_none_or(|to| g.hosts.as_ref().is_some_and(|h| h.iter().any(|h| h == to)))
+        })
     })
 }
 
@@ -448,6 +453,7 @@ mod tests {
             !names_any(
                 Some("p-names-any"),
                 &[&r],
+                None,
                 std::slice::from_ref(&forged),
                 Some(&key)
             ),
@@ -458,16 +464,32 @@ mod tests {
         assert!(names_any(
             Some("p-names-any"),
             &[&r],
+            None,
             &[sealed.clone()],
             Some(&key)
         ));
+        // A fill somewhere else than it was allowed for is new.
+        for (to, known) in [("bank.example", true), ("bamk.example", false)] {
+            assert_eq!(
+                names_any(
+                    Some("p-names-any"),
+                    &[&r],
+                    Some(to),
+                    &[sealed.clone()],
+                    Some(&key)
+                ),
+                known,
+                "{to}"
+            );
+        }
         assert!(!names_any(
             Some("p-other"),
             &[&r],
+            None,
             &[sealed.clone()],
             Some(&key)
         ));
-        assert!(!names_any(None, &[&r], &[sealed], Some(&key)));
+        assert!(!names_any(None, &[&r], None, &[sealed], Some(&key)));
     }
 
     #[test]

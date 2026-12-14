@@ -461,8 +461,9 @@ A **grant** is the user's yes, ahead of time, for one project. Its fields:
   - for payments: the merchant, its URL, the amount and currency, the provider's request id, and
     the issued card's brand and last four digits. Never the number, the CVC or the expiry.
 - **Making changes show.** Each line carries the SHA-256 of the line before it, and the latest hash
-  is kept in the Keychain. An edit breaks the chain, and a truncation no longer matches the stored
-  hash. Neither can stop a program running as the user from deleting the file, but Trek then says
+  is kept in the Keychain. An edit breaks the chain, and a truncation, or an edit to the newest
+  line, no longer matches the stored hash. Before Trek goes on from a log like that it writes a
+  line saying the log was changed, so it reads as changed from then on. None of this can stop a program running as the user from deleting the file, but Trek then says
   the log was tampered with instead of showing a clean slate.
 - **Where it shows:** Settings › Connections › Activity, which can filter by project, connection
   and thread, and export to CSV. The thread itself has a quiet line for each use: "Used
@@ -940,6 +941,21 @@ A review that set out to get a value, or a purchase, past Trek changed these too
 - **The reference has to suit the field.** A field that shows what's in it takes only a reference
   that says it's for one: a code from `?attribute=otp` or `bw://…/totp`, a user name from a field
   named as one (or a saved login). Anything else goes into password fields alone.
+- **Only the site's own pages are filled.** A `blob:` page a script made has its site's origin and
+  holds whatever that script wrote, so nothing is filled there: no sign-in, saved password or card.
+- **Windows that opened each other count as one.** Once an agent's script ran in any of them, a
+  page of that site among them is filled only when the others are closed and it has loaded again.
+  A script is marked again in the page it ends up in, and asks again if that one was filled.
+- **A password manager's login goes to its own site.** 1Password's and Bitwarden's items list
+  websites: one that lists others and not the page's site is refused after the yes. The other
+  managers don't say, and the card tells the user to check the address.
+- **A form that sends elsewhere is named.** When the field's form (or a button of it) goes to
+  another origin, the card says which, no grant covers it, and it has to be the same at the fill.
+- **What these can't see:** what an agent's script left in the site's own storage, which a later
+  page may read: the card says a script ran at the site since Trek opened, and no grant covers it.
+  And a page that shows a password changed (backwards, a letter at a time): what's taken out of
+  answers is the value as it is, in the encodings addresses and commands use, or its start where
+  a long text was cut.
 - **A filled password is watched beyond its page.** While a tab holds one, scripts in any tab that
   can reach it (same site) ask every time; a password or a code is taken out of agents' answers
   until Trek quits, a user name until its page goes.
