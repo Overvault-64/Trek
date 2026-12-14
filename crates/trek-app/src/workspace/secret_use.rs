@@ -1189,6 +1189,7 @@ fn fetch_for_fill(
 
 /// Whether an item saved for `sites` (addresses or bare hosts) may be filled at `origin`: one of
 /// them is of its site, or none is named. `http` in one is how it was typed long ago, not a wish.
+#[cfg(target_os = "macos")]
 fn lists_site(sites: &[String], origin: &str) -> bool {
     let host = |url: &str| {
         let origin = trek_passkeys::text::web_origin(url)?;
@@ -1208,6 +1209,12 @@ fn lists_site(sites: &[String], origin: &str) -> bool {
         || named
             .iter()
             .any(|h| *h == page || site.is_some() && trek_passkeys::rp::site(h) == site)
+}
+
+/// Trek fills nothing elsewhere.
+#[cfg(not(target_os = "macos"))]
+fn lists_site(_: &[String], _: &str) -> bool {
+    false
 }
 
 /// `sites` as a refusal names them: the manager's words, short and with nothing invisible.
@@ -1572,6 +1579,7 @@ mod tests {
         assert!(ask.grantable());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_managers_login_goes_only_to_a_site_its_item_lists() {
         let sites = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
