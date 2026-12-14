@@ -737,6 +737,7 @@ fn a_paired_phone_is_a_device_that_opens_its_settings() {
                 last_seen_at: None,
                 app_version: None,
                 platform: Some("ios".into()),
+                can: vec![],
             });
             // A machine paired the other way round isn't a phone.
             remote.devices.push(trek_remote::DeviceInfo {
@@ -746,6 +747,7 @@ fn a_paired_phone_is_a_device_that_opens_its_settings() {
                 last_seen_at: None,
                 app_version: None,
                 platform: Some("macos".into()),
+                can: vec![],
             });
             cx.notify();
         });
@@ -1209,6 +1211,7 @@ fn counts_times_and_devices_end_on_one_right_hand_column() {
                 last_seen_at: Some(now_ms() - 120_000),
                 app_version: None,
                 platform: Some("ios".into()),
+                can: vec![],
             });
             cx.notify();
         });

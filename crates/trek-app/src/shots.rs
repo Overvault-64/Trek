@@ -3308,6 +3308,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             },
             trek_remote::client::ClientOptions {
                 platform: Some("ios".into()),
+                can: vec![trek_remote::can::ALLOW_MUSE.into()],
                 ..Default::default()
             },
         )

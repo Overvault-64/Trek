@@ -10,6 +10,7 @@
 //! Any call may be someone else's doing: Muse reads email and web pages, and they can carry
 //! instructions. So Trek checks everything itself and trusts neither Muse nor the Worker.
 
+use super::muse_says::Kind;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,8 +31,8 @@ pub const ADDRESS_HINT: &str = "https://trek-muse.<you>.workers.dev";
 pub const MAX_TEXT: usize = 6_000;
 /// The most characters of a thread's answer given to Muse.
 pub const MAX_ANSWER: usize = 8_000;
-/// The most threads listed.
-pub const MAX_LISTED: usize = 40;
+/// The most characters of a project's name.
+const MAX_NAME: usize = 200;
 const CALLS_A_MINUTE: usize = 60;
 const STARTS_AN_HOUR: usize = 6;
 const MESSAGES_AN_HOUR: usize = 20;
@@ -134,7 +135,7 @@ impl Control {
     }
 
     /// Keep request `id`, and forget those too old to be retried.
-    pub fn keep(&mut self, id: &str, what: String, thread: Option<String>, state: State, now: i64) {
+    pub fn keep(&mut self, id: &str, what: String, about: About, state: State, now: i64) {
         self.requests.retain(|r| now - r.at < REQUESTS_KEPT_MS);
         // The oldest go first, but never one the person hasn't answered.
         while self.requests.len() >= REQUESTS_KEPT {
@@ -146,10 +147,15 @@ impl Control {
         self.requests.push(Request {
             id: digest(id),
             what,
-            thread,
+            about,
             state,
             at: now,
         });
+    }
+
+    /// The last thing Muse asked of `thread`, a start of it included.
+    pub fn last_of(&self, thread: &str) -> Option<&Request> {
+        (self.requests.iter()).rfind(|r| r.about.thread == thread)
     }
 
     pub fn waiting(&self) -> usize {
@@ -165,11 +171,26 @@ pub struct Request {
     id: String,
     /// The call's hash ([`Call::what`]).
     what: String,
-    /// The thread it made or went to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
+    #[serde(flatten)]
+    pub about: About,
     pub state: State,
+    /// When it was asked, then when that was settled.
     pub at: i64,
+}
+
+/// What a request is for: enough to say what became of it, after a thread made for it is gone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct About {
+    #[serde(default)]
+    pub kind: Kind,
+    /// The thread it made or went to, and its title then.
+    #[serde(default)]
+    pub thread: String,
+    #[serde(default)]
+    pub title: String,
+    /// The folder of its project: what became of it is only told while that's shared.
+    #[serde(default)]
+    pub project: PathBuf,
 }
 
 impl Request {
@@ -188,6 +209,8 @@ pub enum State {
     Denied,
     /// Nobody answered, or the thread moved on first.
     Dropped,
+    /// Allowed, and no longer what was allowed by then: nothing was done.
+    Changed,
 }
 
 /// The two keys, each 64 random hex. Muse's opens the Worker's `/mcp`, Trek's its `/trek`.
@@ -396,7 +419,10 @@ pub fn message_for_muse(worker: &str) -> String {
 pub enum Call {
     ListProjects,
     ListThreads {
+        /// A project's name, or its id.
         project: Option<String>,
+        /// Words of a title.
+        find: Option<String>,
     },
     ReadThread {
         thread: String,
@@ -424,8 +450,9 @@ struct Nothing {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct InProject {
-    project_id: Option<String>,
+struct Which {
+    project: Option<String>,
+    find: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -437,7 +464,7 @@ struct OfThread {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StartArgs {
-    project_id: String,
+    project: String,
     prompt: String,
     request_id: String,
 }
@@ -473,9 +500,15 @@ impl Call {
                 read::<Nothing>(args)?;
                 Call::ListProjects
             }
-            "list_threads" => Call::ListThreads {
-                project: read::<InProject>(args)?.project_id.map(id).transpose()?,
-            },
+            "list_threads" => {
+                let a: Which = read(args)?;
+                // Left empty, as some callers fill in what they don't use, it's not there.
+                let some = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
+                Call::ListThreads {
+                    project: some(a.project).map(|p| name(&p, "project")).transpose()?,
+                    find: some(a.find).map(|f| name(&f, "find")).transpose()?,
+                }
+            }
             "read_thread" => Call::ReadThread {
                 thread: id(read::<OfThread>(args)?.thread_id)?,
             },
@@ -486,7 +519,7 @@ impl Call {
             "start_thread" => {
                 let a: StartArgs = read(args)?;
                 Call::Start {
-                    project: id(a.project_id)?,
+                    project: name(&a.project, "project")?,
                     prompt: words(&a.prompt, "prompt")?,
                     request: request_id(a.request_id)?,
                 }
@@ -548,13 +581,24 @@ impl Call {
     }
 }
 
-/// A project's or a thread's id: Trek's own are short and plain.
+/// A thread's id: Trek's own are short and plain.
 fn id(id: String) -> Result<String, String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
     if id.is_empty() || id.len() > 80 || !id.chars().all(plain) {
-        return Err("Bad id. Use one from list_projects or list_threads.".into());
+        return Err("Bad thread_id. list_threads gives each thread's id in brackets.".into());
     }
     Ok(id)
+}
+
+/// A project's name or id, or words of a title: only compared with Trek's own.
+fn name(name: &str, what: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+        return Err(format!(
+            "Bad {what}: it's 1 to {MAX_NAME} plain characters."
+        ));
+    }
+    Ok(name.to_string())
 }
 
 fn request_id(id: String) -> Result<String, String> {
@@ -740,21 +784,24 @@ pub fn shortened(message: &str, most: usize) -> Option<String> {
 
 /// Text of Trek's as Muse gets it: no secret, no home folder, and not too long.
 pub fn for_muse(text: &str, most: usize) -> String {
-    let known = crate::session_secrets::known();
-    let text = crate::session_secrets::scrub(text, &known);
-    let text = crate::scrub::redact_secrets(&text);
-    let home = crate::paths::home().display().to_string();
-    let text = if home.len() > 1 {
-        text.replace(&home, "~")
-    } else {
-        text
-    };
+    let text = scrubbed(text);
     match text.char_indices().nth(most) {
         Some((at, _)) => format!(
             "{}\n[cut: open the thread in Trek for the rest]",
             &text[..at]
         ),
         None => text,
+    }
+}
+
+/// `text` with no secret and no home folder in it.
+pub(super) fn scrubbed(text: &str) -> String {
+    let known = crate::session_secrets::known();
+    let text = crate::session_secrets::scrub(text, &known);
+    let text = crate::scrub::redact_secrets(&text);
+    match crate::paths::home().display().to_string() {
+        home if home.len() > 1 => text.replace(&home, "~"),
+        _ => text,
     }
 }
 
@@ -808,7 +855,7 @@ impl Pace {
         self.noes.retain(|t| (0..3_600_000).contains(&(now - t)));
         match self.noes.len() {
             n if n >= NOES => Err(format!(
-                "The user said no {n} times in the last hour, so Trek isn't asking them again yet. Nothing was done."
+                "Nothing was done: the answer in Trek was no {n} times in the last hour, so Trek isn't asking again yet."
             )),
             _ => Ok(()),
         }
@@ -945,7 +992,7 @@ mod tests {
         let start = |p: &str, r: &str| {
             Call::parse(
                 "start_thread",
-                &json!({ "project_id": "ab12", "prompt": p, "request_id": r }),
+                &json!({ "project": " ab12 ", "prompt": p, "request_id": r }),
             )
         };
         let call = start("  Fix the login test\r\nthen stop ", "request-1").unwrap();
@@ -1026,6 +1073,8 @@ mod tests {
             ("read_thread", json!({ "thread_id": "../../etc" })),
             ("read_thread", json!({ "thread_id": 4 })),
             ("list_projects", json!({ "path": "/" })),
+            ("list_threads", json!({ "project": "a\nb" })),
+            ("list_threads", json!({ "find": "x".repeat(MAX_NAME + 1) })),
             (
                 "stop_thread",
                 json!({ "thread_id": "a", "request_id": "request-1", "access": "full" }),
@@ -1035,6 +1084,13 @@ mod tests {
             assert!(Call::parse(tool, &args).is_err(), "{tool} {args}");
         }
         assert_eq!(Call::parse("needs_you", &Value::Null), Ok(Call::NeedsYou));
+        assert_eq!(
+            Call::parse("list_threads", &json!({ "project": "", "find": " login " })),
+            Ok(Call::ListThreads {
+                project: None,
+                find: Some("login".into())
+            })
+        );
     }
 
     #[test]
@@ -1077,11 +1133,18 @@ mod tests {
         assert!(cut.starts_with(&"é".repeat(10)) && !cut.contains(&"é".repeat(11)));
     }
 
+    fn about(thread: &str) -> About {
+        About {
+            thread: thread.into(),
+            ..About::default()
+        }
+    }
+
     #[test]
     fn a_retry_is_known_and_a_borrowed_id_refused() {
         let mut c = Control::default();
         assert!(!c.on && c.mode == Mode::Read && c.projects.is_empty());
-        c.keep("request-1", "a".into(), None, State::Waiting, 0);
+        c.keep("request-1", "a".into(), about("t1"), State::Waiting, 0);
         assert_eq!(c.waiting(), 1);
         assert!(c.earlier("request-1", "a").unwrap().is_some());
         assert!(c.earlier("request-1", "b").is_err());
@@ -1089,17 +1152,17 @@ mod tests {
         c.request_mut("request-1").unwrap().state = State::Done;
         // Kept a week, and never more than its share.
         for n in 0..REQUESTS_KEPT + 10 {
-            c.keep(&format!("other-{n}"), "x".into(), None, State::Done, 1);
+            let id = format!("other-{n}");
+            c.keep(&id, "x".into(), about("t2"), State::Done, 1);
         }
         assert!(c.requests.len() <= REQUESTS_KEPT);
-        c.keep(
-            "last-one",
-            "x".into(),
-            None,
-            State::Done,
-            REQUESTS_KEPT_MS + 2,
-        );
+        assert_eq!(c.last_of("t2").unwrap().at, 1);
+        let later = REQUESTS_KEPT_MS + 2;
+        c.keep("last-one", "x".into(), about("t3"), State::Done, later);
         assert_eq!(c.requests.len(), 1);
+        // Read back as it was saved.
+        let saved = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<Control>(&saved).unwrap(), c);
     }
 
     #[test]

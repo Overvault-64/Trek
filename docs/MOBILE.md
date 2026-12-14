@@ -217,6 +217,11 @@ Phone → Mac, first message, either:
 `connected` while the device is connected; the phone updater (`ios/scripts/phone-update.sh`) reads
 them to tell the iPhone's install apart and to wait while Trek is open on it.
 
+`can` (optional, a list) says what this app does that an older one couldn't, where the Mac has to
+know. `allow_muse`: it shows one of Muse's requests whole and can allow it, so Muse tells the person
+to say yes there as well as on the Mac ([muse.md](muse.md), "What Muse hears"). It's kept with the
+device, and replaced each time one connects.
+
 Mac → phone:
 
 ```json

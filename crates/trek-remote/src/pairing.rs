@@ -355,6 +355,9 @@ pub struct DeviceRecord {
     /// `windows` for a machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// What its app can do that an older one couldn't (`protocol::can`), as it last said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<String>,
     /// Connected now. The iPhone app holds its connection only while it's open, so the phone
     /// updater (`ios/scripts/phone-update.sh`) waits for this to clear before it reinstalls.
     /// Cleared when the registry loads: a server starting has no connections.
@@ -379,9 +382,17 @@ pub struct DeviceInfo {
     /// `ios` for the iPhone app, `web` for the web remote, `macos` or `windows` for a machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// What its app can do that an older one couldn't (`protocol::can`), as it last said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can: Vec<String>,
 }
 
 impl DeviceInfo {
+    /// Whether its app said it can do `what` (`protocol::can`).
+    pub fn can(&self, what: &str) -> bool {
+        self.can.iter().any(|c| c == what)
+    }
+
     /// A phone: Trek on iPhone (`ios`, or one from before devices said what they are) or the web
     /// remote (`web`). A machine that paired with this one to start threads here isn't one.
     pub fn is_phone(&self) -> bool {
@@ -405,6 +416,7 @@ impl From<&DeviceRecord> for DeviceInfo {
             last_seen_at: r.last_seen_at,
             app_version: r.app_version.clone(),
             platform: r.platform.clone(),
+            can: r.can.clone(),
         }
     }
 }
@@ -475,6 +487,7 @@ impl DeviceRegistry {
             last_seen_at: Some(now),
             app_version: None,
             platform: None,
+            can: vec![],
             connected: false,
             push: None,
         };
@@ -506,13 +519,15 @@ impl DeviceRegistry {
         }
     }
 
-    /// The device connected at `now`, saying it runs `app_version` on `platform`.
+    /// The device connected at `now`, saying it runs `app_version` on `platform` and what that
+    /// `can` do.
     pub fn connected(
         &mut self,
         device_id: &str,
         now: i64,
         app_version: Option<&str>,
         platform: Option<&str>,
+        can: &[String],
     ) {
         if let Some(d) = self.devices.iter_mut().find(|d| d.device_id == device_id) {
             d.last_seen_at = Some(now);
@@ -523,6 +538,8 @@ impl DeviceRegistry {
             if let Some(p) = platform.filter(|p| !p.is_empty() && p.len() <= 32) {
                 d.platform = Some(p.to_string());
             }
+            // As this app says, whatever the one before it did.
+            d.can = (can.iter().filter(|c| c.len() <= 32).take(16).cloned()).collect();
             self.save_logged();
         }
     }
@@ -851,13 +868,21 @@ mod tests {
         assert_eq!(r.list().len(), 1);
         r.touch("dev-1", 5);
         assert_eq!(r.get("dev-1").unwrap().last_seen_at, Some(5));
-        r.connected("dev-1", 6, Some("0.4.20"), Some("ios"));
+        r.connected(
+            "dev-1",
+            6,
+            Some("0.4.20"),
+            Some("ios"),
+            &["allow_muse".into()],
+        );
+        assert!(r.list()[0].can("allow_muse"));
         let d = r.devices.iter().find(|d| d.device_id == "dev-1").unwrap();
         assert_eq!(
             (d.app_version.as_deref(), d.platform.as_deref(), d.connected),
             (Some("0.4.20"), Some("ios"), true)
         );
-        r.connected("dev-1", 7, None, None);
+        r.connected("dev-1", 7, None, None, &[]);
+        assert!(!r.list()[0].can("allow_muse"), "an older app put back");
         let d = r.devices.iter().find(|d| d.device_id == "dev-1").unwrap();
         assert_eq!(
             d.app_version.as_deref(),

@@ -53,6 +53,7 @@ fn spec_handshake_messages() {
             device_name: "Tobias's iPhone".into(),
             app_version: Some("0.1.0".into()),
             platform: None,
+            can: vec![],
         }
     );
     let hello = client_round_trip(
@@ -60,6 +61,14 @@ fn spec_handshake_messages() {
     );
     assert!(
         matches!(hello.msg, ClientMessage::Hello { protocol: 1, ref token, .. } if token == "q3t…")
+    );
+
+    // What the app can do that an older one couldn't.
+    let hello = client_round_trip(
+        r#"{"type":"hello","id":"1","protocol":1,"device_id":"6F1C…","token":"q3t…","app_version":"0.1.0","can":["allow_muse"]}"#,
+    );
+    assert!(
+        matches!(hello.msg, ClientMessage::Hello { ref can, .. } if can == &[trek_remote::can::ALLOW_MUSE])
     );
 
     let paired = server_round_trip(

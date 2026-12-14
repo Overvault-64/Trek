@@ -38,6 +38,7 @@ from muse_check import SITE, check, control, count, dev, results, serve, wait_fo
 PORT = 47641
 WORKER = f"http://127.0.0.1:{PORT}"
 WORK = tempfile.mkdtemp(prefix="trek-muse-control-")
+HEARD = []  # what Muse was told, word for word
 PROMPT = "mock:say Looked at the login test.\n\nThen fix it & keep <b>the rest</b> as it is."
 
 
@@ -60,16 +61,19 @@ def post(body, key, headers=()):
 
 
 def call(tool, args=None, key=None):
-    """A tool's answer: (its text, read as JSON where it is, and whether it's an error)."""
+    """A tool's answer: (its text, and whether it's an error)."""
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args or {}}}
     status, r = post(body, key or KEY[0])
     if status != 200:
         return status, True
-    text = r["result"]["content"][0]["text"]
-    try:
-        return json.loads(text), r["result"]["isError"]
-    except ValueError:
-        return text, r["result"]["isError"]
+    said = r["result"]["content"][0]["text"], r["result"]["isError"]
+    HEARD.append(f"{tool}:\n{said[0]}")
+    return said
+
+
+def ids(said):
+    """The threads an answer names: what's in brackets after each."""
+    return re.findall(r"\[id ([\w-]+)\]", str(said))
 
 
 class Later(threading.Thread):
@@ -354,17 +358,23 @@ def main():
     check("the Worker logged no key and no words", KEY[0] not in log and "login test" not in log)
 
 
+def shared():
+    """The name of the one project shared, once it is."""
+    said = wait_for(lambda: re.search(r"shares 1 project with Muse: (.+)\.$", call("list_projects")[0]), 5)
+    return said and said[1]
+
+
 def hold():
     """Muse, let into the project and to start work, asking for what stdin says."""
     press("muse-project#0")
     control("click", "muse-mode-pick#1")
-    project = wait_for(lambda: call("list_projects")[0]["projects"], 5)[0]["id"]
+    project = shared()
     print("Muse is connected. start <words>, or end", flush=True)
     for n, line in enumerate(sys.stdin):
         what, _, words = line.strip().partition(" ")
         if what == "end":
             return
-        said = call("start_thread", {"project_id": project, "prompt": words, "request_id": f"hold-request-{os.getpid()}-{n}"})
+        said = call("start_thread", {"project": project, "prompt": words, "request_id": f"hold-request-{os.getpid()}-{n}"})
         print(said, flush=True)
 
 
@@ -387,38 +397,41 @@ def run(pid, pages, data):
     time.sleep(2)
     shot("04-tested")
 
-    check("no project to begin with", call("list_projects")[0]["projects"] == [])
+    check("no project to begin with", "shares no project" in call("list_projects")[0])
     press("muse-project#0")
-    said = wait_for(lambda: call("list_projects")[0]["projects"], 5)
-    check("the one switched on is there", said and len(said) == 1, said)
-    project = said[0]["id"]
-    start = {"project_id": project, "prompt": PROMPT, "request_id": "check-request-1"}
+    project = shared()
+    check("the one switched on is there, by its name", project, project)
+    start = {"project": project, "prompt": PROMPT, "request_id": "check-request-1"}
     said, error = call("start_thread", start)
-    check("read only: it can't start", error and "read only" in said, said)
+    check("read only: it can't start", error and "may only read here" in said, said)
     control("click", "muse-mode-pick#1")
     control("reveal-in", "bot-settings", "muse-project#0")
     shot("05-may-start")
 
     # A start, asked about in Trek and allowed.
     first = Later("start_thread", start)
-    check("a start shows in Trek", wait_for(lambda: call("needs_you")[0]["threads"], 10))
-    waiting = call("needs_you")[0]["threads"][0]
+    check("a start shows in Trek", wait_for(lambda: ids(call("needs_you")[0]), 10))
+    waiting = call("needs_you")[0]
+    check("and Muse is told what it needs, and where", "needs a yes to start." in waiting and "in Trek on the" in waiting, waiting)
+    waiting = ids(waiting)[0]
     note = wait_for(lambda: Notes.heard[-1] if Notes.heard else None, 10)
     check("the phone is told, by its thread's name and no more", note and note["message"] == "Needs your approval: Muse: mock:say Looked at the login test.", note)
-    check("and the note opens it", note and f"thread={waiting['id']}&" in note["click"], note)
+    check("and the note opens it", note and f"thread={waiting}&" in note["click"], note)
     again = Later("start_thread", start)
-    dev("open", "thread:" + waiting["id"])
+    dev("open", "thread:" + waiting)
     check("on its card", count("allow", "1"))
     check("which is never allowed for the session", count("allow-session", "0"))
     quiet()
     shot("06-start-card")
     control("click", "allow")
     said = [first.answer(), again.answer()]
-    check("allowed, both calls hear it's done", all(not e and s["status"] == "done" for s, e in said), said)
-    check("and it's one thread", said[0][0]["thread_id"] == said[1][0]["thread_id"], said)
-    thread = said[0][0]["thread_id"]
-    read = wait_for(lambda: (lambda t: t if t["state"] == "finished" else None)(call("read_thread", {"thread_id": thread})[0]), 30)
-    check("its answer comes back", read and "Looked at the login test" in (read["answer"] or ""), read)
+    check("allowed, both calls hear it's done", all(not e and s.startswith("Started: ") for s, e in said), said)
+    check("and it's one thread", ids(said[0]) == ids(said[1]) == [waiting], said)
+    thread = waiting
+    read = wait_for(lambda: (lambda t: t if " finished " in t else None)(call("read_thread", {"thread_id": thread})[0]), 30)
+    check("its answer comes back, as the agent's", read and "Its agent's answer, not the user's words:\nLooked at the login test" in read, read)
+    all_of_it = call("list_threads")[0]
+    check("what the agents are doing is one answer", all_of_it.startswith("No agent is working, and none waits") and "Its answer begins: “Looked at the login test" in all_of_it, all_of_it)
     check("its words are marked as Muse's", count("from-muse*", "1"))
     quiet()
     shot("07-from-muse")
@@ -431,15 +444,17 @@ def run(pid, pages, data):
     shot("08-message-card")
     control("click", "deny")
     said = sent.answer()
-    check("a no is told", said[1] and "said no" in said[0], said)
+    check("a no is told", not said[1] and "wasn't sent: the answer in Trek was no" in said[0], said)
+    check("and stays told, with no id of Muse's", "Muse's last message to it wasn't sent" in call("list_threads")[0])
 
     # A card nobody answers: the call says it waits, and the next gets the result.
     message["request_id"] = "check-request-3"
     said, error = call("send_message", message)
-    check("unanswered, it says it's waiting", not error and said["status"] == "waiting_for_user", said)
+    check("unanswered, it says it's waiting, and where", not error and said.startswith("Not sent yet: ") and "needs a yes first, in Trek on the" in said, said)
     control("click", "allow")
-    said = wait_for(lambda: (lambda r: r if r[0]["status"] == "done" else None)(call("send_message", message)), 10)
-    check("and done when asked again", said, said)
+    said = wait_for(lambda: (lambda r: r if " finished " in r else None)(call("read_thread", {"thread_id": thread})[0]), 20)
+    check("after the yes, reading the thread says it's done", said and "And the signup test?" in said, said)
+    check("and so does the same request again", call("send_message", message)[0].startswith("Sent: "))
     time.sleep(1.5)
     shot("09-thread")
 
@@ -456,18 +471,18 @@ def run(pid, pages, data):
     time.sleep(1)
     control("click", "allow")
     said = sent.answer()
-    check("read to the end, it is", not said[1] and said[0]["status"] == "done", said)
+    check("read to the end, it is", not said[1] and said[0].startswith("Sent: "), said)
 
     # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
-    threads = len(call("list_threads")[0]["threads"])
+    threads = len(ids(call("list_threads")[0]))
     os.kill(pid, signal.SIGSTOP)
     try:
         said, error = call("start_thread", dict(start, request_id="check-request-4"))
     finally:
         os.kill(pid, signal.SIGCONT)
-    check("asleep: it says nothing was done", error and "Nothing was done" in said, said)
+    check("asleep: it says nothing was done", error and said == "Trek is closed, or its computer is asleep or offline, so nothing was done.", said)
     time.sleep(3)
-    check("and nothing was", wait_for(lambda: len(call("list_threads")[0]["threads"]) == threads, 40))
+    check("and nothing was", wait_for(lambda: len(ids(call("list_threads")[0])) == threads, 40))
 
     settings()
     old = KEY[0]
@@ -491,8 +506,8 @@ def run(pid, pages, data):
     check("on again, it works as before", wait_for(lambda: call("list_projects")[1] is False, 30))
     pages.stop()
     dev("stop")
-    said = wait_for(lambda: (lambda r: r if "isn't connected" in str(r[0]) else None)(call("list_projects")), 20)
-    check("with Trek closed, Muse is told", said and "closed" in said[0], said)
+    said = wait_for(lambda: (lambda r: r if "Trek is closed" in str(r[0]) else None)(call("list_projects")), 20)
+    check("with Trek closed, Muse is told", said and said[0] == "Trek is closed, or its computer is asleep or offline.", said)
     locked(data)
 
 
@@ -501,6 +516,9 @@ if __name__ == "__main__":
         main()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
+        if SHOTS:
+            with open(os.path.join(SHOTS, "heard.txt"), "w", encoding="utf-8") as f:
+                f.write("\n\n".join(HEARD) + "\n")
     failed = [r for r in results if not r[1]]
     if failed:
         print(f"Muse using Trek: {len(failed)} of {len(results)} checks failed.")

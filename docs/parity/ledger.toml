@@ -2521,15 +2521,15 @@ linux = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_onl
 [[feature]]
 id = "bots-muse-control"
 area = "Notes"
-what = "Muse can use Trek (a custom connector, through a small Worker in the person's own Cloudflare account that Trek connects out to): off until turned on, read only at first and in the projects switched on; set up by Deploy, which runs wrangler in a terminal in its settings and fills in the address; with a yes on a card each time it starts a thread, sends one a message or stops one, under the agent's asking-first access, and every call is in its Activity; the iPhone's Bots shows how it stands and turns it off (docs/muse.md)"
+what = "Muse can use Trek (a custom connector, through a small Worker in the person's own Cloudflare account that Trek connects out to): off until turned on, read only at first and in the projects switched on; set up by Deploy, which runs wrangler in a terminal in its settings and fills in the address; with a yes on a card each time it starts a thread, sends one a message or stops one, under the agent's asking-first access, and every call is in its Activity; it's answered in plain sentences that say who waits for the person and where to answer, for a chat on a phone; the iPhone's Bots shows how it stands and turns it off (docs/muse.md)"
 macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 1000", "click bot-settings-open", "wait 400", "reveal-in bot-settings muse-on", "click muse-on", "wait 300", "count muse-error 1", "click muse-deploy", "wait 300", "count muse-terminal 1", "click muse-deploy-stop", "wait 300", "count muse-terminal 0", "click muse-worker", "type http://127.0.0.1:9", "click muse-on", "wait 1500", "count muse-state 1", "reveal-in bot-settings muse-mode", "count muse-mode 1", "reveal-in bot-settings muse-off", "click muse-off", "wait 300", "count muse-on 1", "click bot-settings-close"]
 how = { macos = "The keys are in the keychain, tied to the build: after an update macOS asks once (Allow access). A copied key is kept out of clipboard history and cleared after a minute.", windows = "The keys are in Credential Manager. A copied key is cleared after a minute.", linux = "The keys are in the Secret Service. A copied key is cleared after a minute." }
 note = "Checked against the Worker in `wrangler dev` and an MCP client in Muse's place (`fixtures/muse_control.py`), never muse.ai. Deploy was run with the real wrangler against a stand-in for Cloudflare, on a Mac; Windows runs the same command in PowerShell."
-code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/bots/muse_settings.rs", "crates/trek-app/src/bots/muse_deploy.rs", "crates/trek-app/src/remote/muse.rs"]
-tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-app/tests/muse_control.rs", "crates/trek-agents/tests/rules_live.rs"]
+code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_says.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/bots/muse_settings.rs", "crates/trek-app/src/bots/muse_deploy.rs", "crates/trek-app/src/remote/muse.rs"]
+tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_says.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-app/tests/muse_control.rs", "crates/trek-agents/tests/rules_live.rs"]
 
 [[feature.promise]]
 what = "Muse can do nothing until it's turned on, and then only read, in no project until one is switched on"
@@ -2566,6 +2566,24 @@ what = "A phone or another computer that doesn't say it showed all of Muse's req
 macos = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
 windows = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
 linux = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+
+[[feature.promise]]
+what = "A question from Muse puts no card up, a message one, and a start one, then one for each thing its agent asks"
+macos = "crates/trek-app/tests/muse_control.rs::how_many_yeses_each_thing_takes"
+windows = "crates/trek-app/tests/muse_control.rs::how_many_yeses_each_thing_takes"
+linux = "crates/trek-app/tests/muse_control.rs::how_many_yeses_each_thing_takes"
+
+[[feature.promise]]
+what = "Muse is told to send the person only where the yes can be given: the Mac, and a phone whose Trek can give it"
+macos = "crates/trek-app/tests/muse_control.rs::where_to_say_yes_is_where_it_can_be_said"
+windows = "crates/trek-app/tests/muse_control.rs::where_to_say_yes_is_where_it_can_be_said"
+linux = "crates/trek-app/tests/muse_control.rs::where_to_say_yes_is_where_it_can_be_said"
+
+[[feature.promise]]
+what = "What became of a start is there to ask after, the ones turned down and unanswered too"
+macos = "crates/trek-app/tests/muse_control.rs::what_became_of_a_start_is_there_to_ask_after"
+windows = "crates/trek-app/tests/muse_control.rs::what_became_of_a_start_is_there_to_ask_after"
+linux = "crates/trek-app/tests/muse_control.rs::what_became_of_a_start_is_there_to_ask_after"
 
 [[feature.promise]]
 what = "Muse's threads have none of Trek's tools and stay at asking first, with Muse removed too"

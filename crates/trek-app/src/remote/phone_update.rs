@@ -504,6 +504,7 @@ mod tests {
                 last_seen_at: Some(seen),
                 app_version: version.map(str::to_string),
                 platform: Some(platform.into()),
+                can: vec![],
             };
         let devices = [
             device("Old iPhone", "ios", Some("0.4.20 (800)"), 1),

@@ -93,6 +93,8 @@ pub struct ClientOptions {
     /// `windows`), so the machine lists it as a machine; `ios` is the iPhone app's, which a
     /// stand-in phone says (Trek's capture harness, `pair-phone`).
     pub platform: Option<String>,
+    /// What it says it can do, with `pair` and `hello` (`protocol::can`).
+    pub can: Vec<String>,
 }
 
 impl Default for ClientOptions {
@@ -107,6 +109,7 @@ impl Default for ClientOptions {
             probe: Duration::from_secs(5),
             app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             platform: Some(std::env::consts::OS.to_string()),
+            can: vec![],
         }
     }
 }
@@ -1397,6 +1400,7 @@ async fn authenticate(ws: &mut Ws, auth: &Auth, options: &ClientOptions) -> Auth
             device_name,
             app_version: options.app_version.clone(),
             platform: options.platform.clone(),
+            can: options.can.clone(),
         },
         Auth::Hello { device_id, token } => ClientMessage::Hello {
             protocol: PROTOCOL_VERSION,
@@ -1404,6 +1408,7 @@ async fn authenticate(ws: &mut Ws, auth: &Auth, options: &ClientOptions) -> Auth
             token,
             app_version: options.app_version.clone(),
             platform: options.platform.clone(),
+            can: options.can.clone(),
         },
     };
     let text = serde_json::to_string(&ClientEnvelope {
