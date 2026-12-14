@@ -1155,12 +1155,15 @@ impl SettingsView {
         let row = h_flex()
             .w_full()
             .min_h(px(52.))
-            .gap(px(32.))
+            // A control that would leave its title no room goes below it.
+            .flex_wrap()
+            .gap_x(px(32.))
+            .gap_y(px(10.))
             .py(px(13.))
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(40.))
                     .gap(px(3.))
                     .child(div().text_size(px(text::TITLE)).font_medium().child(title))
                     .when(!description.is_empty(), |el| {
@@ -1175,10 +1178,11 @@ impl SettingsView {
                     })
                     .children(extra),
             )
-            .child(div().flex_none().child(control));
+            .child(div().flex_none().max_w_full().child(control));
         match name {
             Some(name) => row
                 .id(SharedString::from(format!("setting-row-{name}")))
+                .test_support()
                 .role(Role::Group)
                 .aria_label(name)
                 .into_any_element(),
