@@ -278,6 +278,12 @@ fn a_secret_isnt_read_by_any_way() {
         );
         let kept = trek.send(cx, &format!("mock:say The deploy one:\n{pem}"));
         trek.wait_done(cx, &kept, RunState::Idle).await;
+        // Found by Trek's own search, so it's there to be found.
+        trek.wait(cx, "it to be searched", |ws| {
+            let found = ws.store.messages_found(&kept, &body[11], 1);
+            found.is_ok_and(|m| !m.is_empty())
+        })
+        .await;
         for text in [&body[5][..6], &body[5], &body[11][..20], &shaped[13..20]] {
             let args = json!({ "text": text });
             let said = ask(&trek, cx, "search", args).await.unwrap();
@@ -581,7 +587,9 @@ fn what_it_names_cant_pass_for_treks_own_words() {
         let (_, detail) = refused(&trek, cx, "manage_trek", args).await;
         assert_eq!(
             detail,
-            "From: https://git.example/x/y.git\nInto: ~/Developer/y"
+            "From: https://git.example/x/y.git\nInto: ~/Developer/y\n\
+             What's in it may run as soon as an agent starts there.\n\
+             It's shared with Muse, as all projects are."
         );
     });
 }

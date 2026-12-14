@@ -508,7 +508,8 @@ fn what_leaves_the_computer_or_deletes_needs_a_tap() {
             req: CardActionRequest {
                 thread_id: t(),
                 key: "k".into(),
-                action
+                action,
+                commit: None
             }
         })
     };

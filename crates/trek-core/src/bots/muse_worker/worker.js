@@ -104,7 +104,7 @@ export const TOOLS = [
   {
     name: "change_thread",
     title: "Change a thread",
-    description: "Write. Makes one change to a thread that the user can undo in Trek: its title, place, snooze, agent, model, effort or plan mode, or going on after a limit or a quit. Another agent takes over with the thread's next message. Where the user hasn't let Muse run Trek, they're asked first." + IDS,
+    description: "Write. Makes one change to a thread. The user can undo a new title, place, snooze, agent, model, effort or plan mode in Trek, but not resume, try_again or compact. Another agent takes over with the thread's next message. Where the user hasn't let Muse run Trek, they're asked first." + IDS,
     inputSchema: shape({
       thread_id: THREAD_ID,
       change: one(["rename", "pin", "unpin", "settle", "unsettle", "archive", "snooze", "wake", "resume", "resume_at_reset", "cancel_resume", "try_again", "compact", "remove_queued", "agent", "model", "effort", "plan_mode"], "settle takes it out of the inbox as done. resume goes on with a turn that was cut off; resume_at_reset, cancel_resume and try_again are for a thread paused at its plan's limit. compact shortens what its agent carries along."),

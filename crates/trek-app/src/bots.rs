@@ -16,6 +16,7 @@
 //! as any thread's answer is.
 
 mod access;
+mod activity;
 mod cast;
 mod chat_app;
 mod group;
@@ -202,6 +203,8 @@ pub struct BotsView {
     picks: u64,
     /// The bot whose Remove was pressed once (the second press removes it).
     confirm_remove: Option<String>,
+    /// Runs of looks opened in its Activity, by when each began.
+    looks_open: HashSet<i64>,
     /// The character in the empty page's lineup under the pointer (it bounces, excited).
     pal_hover: Option<u8>,
     /// Trek bots' answers as markdown, by their text (theirs come from Trek's own agents, as any
@@ -318,6 +321,7 @@ impl BotsView {
             replies_error: None,
             picks: 0,
             confirm_remove: None,
+            looks_open: HashSet::new(),
             pal_hover: None,
             answers: Default::default(),
             muse: None,
@@ -2389,7 +2393,7 @@ impl BotsView {
                 ws.bots.busy.contains(&bot.id),
                 ws.bots
                     .log(&bot.id)
-                    .map(|l| l.recent_activity(40))
+                    .map(|l| l.recent_activity(activity::MOST))
                     .unwrap_or_default(),
             )
         };
@@ -2700,67 +2704,7 @@ impl BotsView {
             cx,
         ));
         // What it did.
-        body.push(section("Activity", cx));
-        body.push(
-            v_flex()
-                .id("bot-activity")
-                .test_support()
-                .gap(px(5.))
-                .when(entries.is_empty(), |el| {
-                    el.child(caption("Nothing yet.", cx))
-                })
-                .children(entries.iter().enumerate().map(|(n, e)| {
-                    h_flex()
-                        .gap(px(10.))
-                        .items_start()
-                        .child(
-                            div()
-                                .w(px(70.))
-                                .flex_none()
-                                .text_size(to_rems(text::META))
-                                .text_color(theme.muted_foreground)
-                                .child(crate::time::relative(e.at)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(text::LABEL))
-                                .when(e.failed, |el| el.text_color(crate::palette::failed(cx)))
-                                .child(e.text.clone()),
-                        )
-                        .when(e.undone, |el| {
-                            el.child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(text::LABEL))
-                                    .text_color(theme.muted_foreground)
-                                    .child("Undone"),
-                            )
-                        })
-                        .when(e.undo.is_some() && !e.undone, |el| {
-                            let entry = e.clone();
-                            el.child(
-                                Button::new(("activity-undo", n))
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Undo")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.workspace.update(cx, |ws, cx| {
-                                            if let Err(message) = ws.muse_undo(&entry, cx) {
-                                                cx.emit(
-                                                    crate::workspace::WorkspaceEvent::Failure {
-                                                        message,
-                                                    },
-                                                );
-                                            }
-                                        });
-                                    })),
-                            )
-                        })
-                }))
-                .into_any_element(),
-        );
+        body.extend(self.activity(&entries, cx));
         div()
             .id("bot-settings-layer")
             .absolute()

@@ -454,6 +454,23 @@ impl Ask {
         }
     }
 
+    /// Whether it says which computer the server talks to, and so where a key given along with it
+    /// goes.
+    pub fn names_host(&self) -> bool {
+        match self.goes {
+            Goes::Address => true,
+            Goes::Env(var) => ["_URL", "_URI", "_ADDR", "_HOST", "_DOMAIN"]
+                .iter()
+                .any(|end| var.ends_with(end)),
+            Goes::Arg(_) | Goes::Header { .. } => false,
+        }
+    }
+
+    /// Whether it says which program on this computer is run.
+    pub fn names_program(&self) -> bool {
+        self.goes == Goes::Env("DBT_PATH")
+    }
+
     /// The same, but it may be left empty.
     pub const fn or_not(self) -> Ask {
         Ask {
@@ -3513,6 +3530,41 @@ pub fn search(query: &str) -> Vec<&'static Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where a key goes and what runs are the person's to say or to see. A setting that comes to
+    /// the catalogue is looked at here once: none of these says either.
+    #[test]
+    fn a_setting_that_says_where_to_or_what_to_run_is_known() {
+        let rest: std::collections::BTreeSet<String> = (ENTRIES.iter())
+            .flat_map(|e| e.asks)
+            .filter(|a| !a.secret && !a.names_host() && !a.names_program())
+            .map(|a| match a.goes {
+                Goes::Env(name) => name.to_string(),
+                _ => format!("{}: {:?}", a.label, a.goes),
+            })
+            .collect();
+        let known = [
+            "COLLECTION_NAME",
+            "DBT_PROJECT_DIR",
+            "DEFAULT_MESSAGE_STREAM",
+            "DEFAULT_SENDER_EMAIL",
+            "DISCORD_GUILD_ID",
+            "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID",
+            "MAILGUN_API_REGION",
+            "MEMORY_FILE_PATH",
+            "MYSQL_DB",
+            "MYSQL_PORT",
+            "MYSQL_USER",
+            "NEO4J_USERNAME",
+            "Organization: Arg(\"\")",
+            "REDIS_PORT",
+            "REDIS_USERNAME",
+            "SONARQUBE_ORG",
+            "Workspace folder: Arg(\"\")",
+            "XERO_CLIENT_ID",
+        ];
+        assert_eq!(rest.iter().map(String::as_str).collect::<Vec<_>>(), known);
+    }
 
     #[test]
     fn another_account_is_the_same_kind_under_the_next_free_name() {

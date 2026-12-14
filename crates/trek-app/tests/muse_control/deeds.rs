@@ -9,7 +9,7 @@ use trek_core::mcp_catalog;
 use trek_core::settings::{NotifyMode, ThemeChoice};
 use trek_core::worktree::git;
 
-fn relay() -> trek_core::AgentId {
+pub fn relay() -> trek_core::AgentId {
     trek_core::AgentId::Direct(trek_core::catalog::MOCK_RELAY_PROVIDER.into())
 }
 
@@ -67,7 +67,7 @@ fn newest(trek: &Trek, cx: &TestAppContext) -> LogEntry {
 }
 
 /// Undo the newest change, which can be done once.
-fn undo(trek: &Trek, cx: &mut TestAppContext) {
+pub fn undo(trek: &Trek, cx: &mut TestAppContext) {
     let entry = newest(trek, cx);
     trek.update(cx, |ws, cx| ws.muse_undo(&entry, cx)).unwrap();
     assert!(newest(trek, cx).undone, "{}", entry.text);
@@ -533,7 +533,10 @@ fn access_asks_every_time_whichever_way_it_goes() {
         });
         let (title, detail) = refused(&trek, cx, "change_access", give("full_access")).await;
         assert!(title.ends_with("“Full access”"), "{title}");
-        assert_eq!(detail, "Now: Auto-accept edits\nThen: Full access");
+        assert_eq!(
+            detail,
+            "Agent: Mock agent\nNow: Auto-accept edits\nThen: Full access"
+        );
         assert_eq!(level(cx), HandHolding::AutoAcceptEdits);
         refused(&trek, cx, "change_access", give("supervised")).await;
         allowed(&trek, cx, "change_access", give("full_access"))
@@ -752,7 +755,7 @@ fn an_agents_question_and_plan_are_answered_with_a_yes() {
         let (at, request, detail) = up(&trek, cx).unwrap();
         assert_eq!(
             detail,
-            "Which database should the service use?\nSQLite\n\nWhat should ship with it?\nBackups"
+            "Agent: Mock agent\nAccess: Supervised\n\nWhich database should the service use?\nSQLite\n\nWhat should ship with it?\nBackups"
         );
         trek.update(cx, |ws, cx| ws.respond(&at, &request, Decision::Allow, cx));
         answer(&trek, cx, rx).await.unwrap();
@@ -785,7 +788,7 @@ fn work_in_git_and_what_deletes_ask_every_time() {
         );
         assert_eq!(
             detail,
-            "Branch: main\n\nSay hello again\n\n- “README.md”, changed, +1 −1"
+            "Branch: main\n- “README.md”, changed, +1 −1\n\nSay hello again"
         );
         assert_eq!(commits(), before);
         // What the card said is what's done: more was changed while it was up.
@@ -808,6 +811,10 @@ fn work_in_git_and_what_deletes_ask_every_time() {
         allowed(&trek, cx, "git_action", switch).await.1.unwrap();
         let on = git(&dir, &["branch", "--show-current"]).unwrap();
         assert_eq!(on.trim(), "next");
+        let remote = new_project("remote");
+        git(&remote, &["init", "-q", "--bare"]).unwrap();
+        let remote = remote.display().to_string();
+        git(&dir, &["remote", "add", "origin", &remote]).unwrap();
         refused(&trek, cx, "git_action", act("push")).await;
         let why = want(&trek, cx, "git_action", act("merge_worktree")).await;
         assert!(why.unwrap_err().contains("no worktree"));

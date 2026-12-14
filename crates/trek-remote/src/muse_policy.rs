@@ -311,6 +311,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 }
                 | ThreadAction::SnoozeUntilReset
                 | ThreadAction::Wake
+                // The agent goes on with what the person had it at, where a limit or a quit cut it
+                // off: at any access, as nothing it's told is Muse's.
                 | ThreadAction::ResumeAtReset
                 | ThreadAction::CancelResume
                 | ThreadAction::TryAgain
@@ -418,6 +420,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 thread_id,
                 key: _,
                 action,
+                commit: _,
             } = req;
             let class = match action {
                 CardActionKind::Merge | CardActionKind::Resolve | CardActionKind::Rerun => Tap,

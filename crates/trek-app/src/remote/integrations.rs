@@ -613,7 +613,6 @@ impl Workspace {
     // ---------- Connections ----------
 
     pub(super) fn remote_connections(&mut self, cx: &mut Context<Self>) -> tr::ConnectionsList {
-        use crate::settings_view::mcp_servers::{NextStep, next_step, server_status};
         // As the page does: each server that's on and not known yet is checked, so its row says
         // what the check finds rather than that nobody asked.
         let unchecked: Vec<String> = self
@@ -631,6 +630,12 @@ impl Workspace {
         for name in &unchecked {
             self.check_mcp_server(name, cx);
         }
+        self.remote_connections_known()
+    }
+
+    /// The connections as Trek knows them now, with nothing checked for it.
+    pub(crate) fn remote_connections_known(&self) -> tr::ConnectionsList {
+        use crate::settings_view::mcp_servers::{NextStep, next_step, server_status};
         let servers = self
             .settings
             .tools

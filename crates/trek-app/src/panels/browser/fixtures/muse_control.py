@@ -6,6 +6,9 @@ anywhere, and nothing goes to muse.ai. Run from the checkout after `trek-dev sta
 
     python3 crates/trek-app/src/panels/browser/fixtures/muse_control.py [--shots <folder>]
 
+With `--through <https address>`, Trek and Muse's side both go by that address to the same Worker:
+a tunnel to port 47641 of this computer, for the way a deployed one is reached.
+
 Ends "Muse using Trek: all N checks passed." or what failed (exit 1).
 
 With --hold it stops once Muse is connected and may start work in a project, and is Muse for as long
@@ -31,12 +34,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
 HOLD = "--hold" in sys.argv
+THROUGH = sys.argv[sys.argv.index("--through") + 1].rstrip("/") if "--through" in sys.argv else None
 sys.argv = sys.argv[:1]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from muse_check import SITE, check, control, count, dev, results, serve, wait_for  # noqa: E402
 
 PORT = 47641
-WORKER = f"http://127.0.0.1:{PORT}"
+WORKER = THROUGH or f"http://127.0.0.1:{PORT}"
 WORK = tempfile.mkdtemp(prefix="trek-muse-control-")
 HEARD = []  # what Muse was told, word for word
 PROMPT = "mock:say Looked at the login test.\n\nThen fix it & keep <b>the rest</b> as it is."
@@ -48,6 +52,7 @@ def post(body, key, headers=()):
     request.add_header("Content-Type", "application/json")
     request.add_header("Accept", "application/json, text/event-stream")
     request.add_header("MCP-Protocol-Version", "2025-11-25")
+    request.add_header("User-Agent", "muse-check")
     if key:
         request.add_header("Authorization", f"Bearer {key}")
     for k, v in headers:
@@ -378,6 +383,129 @@ def hold():
         print(said, flush=True)
 
 
+def asked(tool, **args):
+    """What's put to the person, left there till the call gives up on them: the thread its card is
+    on, which is open then, by the link Muse is given."""
+    args["request_id"] = f"check-{tool}-{len(HEARD)}"
+    said, error = call(tool, args)
+    link = re.search(r"trek://thread/([\w-]+)", str(said))
+    check(f"{tool}: Muse hears where the yes is", not error and link, said)
+    dev("open", "thread:" + link[1])
+    quiet()
+    return link[1]
+
+
+def came(words):
+    """What Muse hears later of what it asked for last."""
+    said = lambda: (lambda t: t if words in t else None)(call("look_at", {"what": "requests"})[0])  # noqa: E731
+    return wait_for(said, 15)
+
+
+def at_once(tool, **args):
+    args["request_id"] = f"check-{tool}-{len(HEARD)}"
+    said, error = call(tool, args)
+    check(f"{tool}: at once", not error and "trek://" not in said, said)
+    return said
+
+
+def runs_trek(project, thread):
+    """Muse running Trek: what can be undone done at once, and undone; the rest on a card."""
+    settings()
+    control("reveal-in", "bot-settings", "muse-mode")
+    control("click", "muse-mode-pick#2")
+    control("reveal-in", "bot-settings", "muse-mode")
+    shot("21-runs-trek")
+    look = lambda what, **more: call("look_at", dict(more, what=what))[0]  # noqa: E731
+    was = re.search("theme: (\\w+)", look("settings"))[1]
+    at_once("change_settings", setting="theme", to="paper")
+    check("the theme is changed", "theme: paper" in look("settings"))
+    control("reveal-in", "bot-settings", "bot-activity")
+    undo = next((f"activity-undo#{n}" for n in range(6) if count(f"activity-undo#{n}", "1")), None)
+    check("and has an Undo", undo)
+    shot("22-undo")
+    control("click", undo)
+    check("which puts it back", wait_for(lambda: f"theme: {was}" in look("settings"), 5), look("settings"))
+    at_once("change_thread", thread_id=thread, change="rename", to="Look over the tests")
+    check("a thread is renamed", "“Look over the tests”" in call("list_threads")[0])
+
+    # Looking round, as Muse would to tell the person what's going on.
+    said = call("read_thread", {"thread_id": thread, "show": "transcript"})[0]
+    check("a transcript has its steps", "The agent:" in said and "Muse:" in said, said)
+    check("a search finds it", thread in ids(call("search", {"text": "signup"})[0]))
+    new = call("whats_new")[0]
+    since = re.search(r"since[^0-9]*([0-9]+-[0-9a-f]+)", new)
+    check("what's new ends with where to go on from", since, new)
+    said, error = call("whats_new", {"since": since[1]}) if since else ("", True)
+    check("and then has nothing new", not error and thread not in ids(said), said)
+    for what in ("usage", "recap", "bots", "models", "connections", "computers"):
+        said, error = call("look_at", {"what": what})
+        check(f"look_at {what}", not error and said, said)
+    said = look("catalog", find="kaggle")
+    check("the catalogue says what a connection needs", "a key: give a reference" in said, said)
+
+    # More than asking first: a card, then an hour of messages.
+    asked("change_access", thread_id=thread, access="auto")
+    shot("23-access-card")
+    control("click", "allow")
+    check("access changes with a yes", came("“Auto”: done"), look("requests"))
+    asked("send_message", thread_id=thread, message="mock:say The signup test passes too.")
+    check("a message there can be allowed for an hour", count("allow-session", "1"))
+    shot("24-hour-card")
+    control("click", "allow-session")
+    check("which the thread says", wait_for(lambda: count("muse-hour", "1"), 10))
+    wait_for(lambda: " finished " in call("read_thread", {"thread_id": thread})[0], 20)
+    at_once("send_message", thread_id=thread, message="mock:say And the logout test.")
+    quiet()
+    shot("25-hour")
+    control("click", "muse-hour-end")
+    check("and is ended there", wait_for(lambda: count("muse-hour", "0"), 5))
+
+    # A start with more: one card that says all of it.
+    asked("start_thread", project=project, prompt=PROMPT, access="auto", model="mock-deep", effort="high")
+    shot("26-start-with-more")
+    control("click", "deny")
+
+    # A connection by a reference to its key, and never by the key.
+    said, error = call("connect", {
+        "action": "add", "connection": "Kaggle", "request_id": "check-connect-key",
+        "values": [{"name": "API token", "value": "not-a-reference"}],
+    })
+    check("a key itself is refused", error and "Send the reference" in said and "not-a-reference" not in said, said)
+    asked("connect", action="add", connection="Kaggle", values=[{"name": "API token", "value": "keychain://KAGGLE"}])
+    shot("27-connection-card")
+    control("click", "deny")
+    check("and a no is told later", came("the answer in Trek was no"), look("requests"))
+    # Two noes by now: a yes to the next, so it may go on asking.
+
+    # Git.
+    folder = os.path.join(WORK, "acorn")
+    for k, v in (("user.name", "Check"), ("user.email", "check@example.com"), ("commit.gpgsign", "false")):
+        subprocess.run(["git", "-C", folder, "config", k, v], check=True)
+    with open(os.path.join(folder, "README.md"), "w", encoding="utf-8") as f:
+        f.write("# Acorn\n")
+    said = call("read_thread", {"thread_id": thread, "show": "changes"})[0]
+    check("the files changed are there to see", "README.md" in said, said)
+    asked("git_action", project=project, action="commit", message="Say what this is")
+    shot("28-commit-card")
+    control("click", "allow")
+    check("a commit is made with a yes", came("Committed"), look("requests"))
+    log = subprocess.run(["git", "-C", folder, "log", "--format=%s"], capture_output=True, text=True).stdout
+    check("and is the one on the card", log.strip() == "Say what this is", log)
+
+    # An agent's question, read and answered from Muse's chat.
+    said = at_once("start_thread", project=project, prompt="question")
+    asks = ids(said)[0]
+    said = wait_for(lambda: (lambda t: t if "Question 1:" in t else None)(call("read_thread", {"thread_id": asks})[0]), 20)
+    check("its agent's questions are told", said and "Its options: “SQLite”, “Postgres”" in said, said)
+    asked("answer_agent", thread_id=asks, answers=["SQLite", "Backups"])
+    shot("29-answer-card")
+    control("click", "allow")
+    check("and answered with a yes", wait_for(lambda: " finished " in call("read_thread", {"thread_id": asks})[0], 20))
+    settings()
+    control("reveal-in", "bot-settings", "bot-activity")
+    shot("30-activity")
+
+
 def allowed(later):
     """What `later`'s call says, once its card is found and allowed."""
     waiting = wait_for(lambda: ids(call("needs_you")[0]), 10)
@@ -396,7 +524,7 @@ def run(pid, pages, data):
     check("initialized", status == 202, status)
     _, r = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, KEY[0])
     tools = [t["name"] for t in r["result"]["tools"]]
-    check("seven tools", len(tools) == 7, tools)
+    check("every tool is there", len(tools) == 21, tools)
     for name, key in (("no key", None), ("another key", "0" * 64), ("not a key", "x")):
         check(f"{name}: refused", post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, key)[0] == 401)
     origin = post({"jsonrpc": "2.0", "id": 1, "method": "ping"}, KEY[0], [("Origin", "https://evil.example")])
@@ -412,7 +540,7 @@ def run(pid, pages, data):
     check("the one switched on is there, by its name", project, project)
     start = {"project": project, "prompt": PROMPT, "request_id": "check-request-1"}
     said, error = call("start_thread", start)
-    check("read only: it can't start", error and "may only read here" in said, said)
+    check("look only: it can't start", error and "may only look here" in said, said)
     control("click", "muse-mode-pick#1")
     control("reveal-in", "bot-settings", "muse-project#0")
     shot("05-may-start")
@@ -517,6 +645,7 @@ def run(pid, pages, data):
     time.sleep(3)
     check("and nothing was", wait_for(lambda: len(ids(call("list_threads")[0])) == threads, 40))
 
+    runs_trek(project, thread)
     settings()
     old = KEY[0]
     press("muse-replace")

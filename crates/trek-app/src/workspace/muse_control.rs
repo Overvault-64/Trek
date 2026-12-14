@@ -739,6 +739,20 @@ impl Workspace {
         }
     }
 
+    /// Whether `project` is one Muse had cloned and the person has started nothing in: a start runs
+    /// what somebody else put there, hooks and all.
+    fn muse_strange(&self, project: &str) -> bool {
+        let Some(p) = self.project(project) else {
+            return true;
+        };
+        let at = |c: &std::path::PathBuf| {
+            *c == p.path || crate::system::canonical(c).as_ref() == Some(&p.path)
+        };
+        let theirs = |t: &Thread| t.project_id.as_deref() == Some(project) && !t.from_muse;
+        self.muse_control().is_some_and(|c| c.cloned.iter().any(at))
+            && !self.threads.iter().any(theirs)
+    }
+
     /// What the policy says of `req`, going by what's in it and what Trek knows of what it names:
     /// nothing whoever made it says.
     fn muse_ruling(&self, req: &tr::HostRequest) -> (Class, MuseAbout) {
@@ -748,7 +762,9 @@ impl Workspace {
             tr::HostRequest::NewThread { req, .. } => {
                 facts.above = req.access != Some(tr::Access::Supervised);
                 let agent = AgentId::from_key(&req.agent);
-                facts.unasked = facts.above || !Self::muse_reads_held(&agent);
+                facts.unasked = facts.above
+                    || !Self::muse_reads_held(&agent)
+                    || self.muse_strange(&req.project_id);
             }
             tr::HostRequest::BotAction { req, .. } => {
                 use tr::BotActionRequest as B;

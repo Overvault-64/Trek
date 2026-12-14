@@ -4772,6 +4772,8 @@ impl Workspace {
                 let was = before
                     .as_ref()
                     .map(|b| (b.agent.clone(), b.model.clone(), b.account.clone()));
+                let leveled =
+                    (before.as_ref()).is_some_and(|b| b.hand_holding != prefs.hand_holding);
                 self.mutate_thread(&id, cx, |t| {
                     t.model = prefs.model.clone();
                     t.effort = prefs.effort;
@@ -4882,7 +4884,11 @@ impl Workspace {
                 if switched {
                     self.hand_back_queued(&id, cx);
                 }
-                self.approve_covered_prompts(&id, prefs.hand_holding, cx);
+                // Only a level that's new covers what waits: a change of model or effort says
+                // nothing about a request asked for under the one it has.
+                if leveled {
+                    self.approve_covered_prompts(&id, prefs.hand_holding, cx);
+                }
                 self.muse_look_at_hour(&id, cx);
                 if let Some((agent, model, account)) = was {
                     // Another agent (or another account of it) picks the conversation up from a
@@ -8089,8 +8095,14 @@ impl Workspace {
     /// The card's Merge button: `gh pr merge --merge --delete-branch` off the main thread, the
     /// card showing Merging meanwhile (the next fetch sees it merged, or the call fails it).
     /// It asks the `gh` the card's own looks ask: a made-up one in tests and the isolated app
-    /// (`shots`' `checks-demo`), which has no other.
-    pub fn pr_merge(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+    /// (`shots`' `checks-demo`), which has no other. `commit`: only if that's still its latest.
+    pub fn pr_merge(
+        &mut self,
+        id: &str,
+        row: &str,
+        commit: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
@@ -8138,6 +8150,7 @@ impl Workspace {
                 .spawn(async move {
                     crate::pr_card::gh_with(gh_path.as_deref(), &dir)?
                         .args(["pr", "merge", &pr, "--merge", "--delete-branch"])
+                        .args(commit.iter().flat_map(|c| ["--match-head-commit", c]))
                         .output()
                         .ok()
                 })

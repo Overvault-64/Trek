@@ -133,7 +133,7 @@ impl Workspace {
 /// Where a clone goes: `~/…` under the home folder, else the absolute path as given; none when
 /// the folder, as the disk resolves it, is one a clone mayn't go into (`clone_folder_ok`): a link
 /// in a parent (`~/code/cfg` → `~/.config`) leads where the words don't say.
-fn clone_folder(folder: &str) -> Option<PathBuf> {
+pub(crate) fn clone_folder(folder: &str) -> Option<PathBuf> {
     let path = match folder.strip_prefix("~/") {
         Some(rest) => trek_core::paths::home().join(rest),
         None => PathBuf::from(folder),

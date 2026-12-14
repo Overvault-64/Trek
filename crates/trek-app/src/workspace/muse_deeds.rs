@@ -12,6 +12,7 @@ use super::lineage::ThreadState;
 use super::muse_control::{CHANGED, PREPARING, RunsOn, Said, is_card};
 use super::muse_looks::{ask, file_lines, sentence};
 use super::{Prefs, Scope, Workspace};
+use crate::remote::git::{Ready, ready};
 use gpui_kit::{AsyncApp, Context, WeakEntity};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use trek_agents::{Command, Decision, Prompt};
-use trek_core::bots::access::Access;
+use trek_core::bots::access::{Access, Grant, shown_name};
 use trek_core::bots::muse_control::{
     self as control, ASK_WAIT, About, Control, MAX_WAITING, MAX_WORKING, MESSAGES_FOR,
     State as Asked, Undo, said_by_muse,
@@ -54,6 +55,8 @@ pub(super) enum Act {
         /// The agent it's on and the access it gets, which it hasn't while the card's up.
         on: RunsOn,
         worktree: bool,
+        /// How its thread was set while the card went up.
+        set: Prefs,
     },
     Send {
         message: String,
@@ -356,6 +359,8 @@ impl Step {
 #[derive(Default)]
 struct Found {
     git: Option<tr::GitStatus>,
+    /// What a commit or a push there would take.
+    ready: Ready,
     note: Option<tr::Note>,
     /// What deleting it loses, in Trek's own words.
     loses: Option<String>,
@@ -396,6 +401,13 @@ async fn find_out(
                         reply,
                     });
                     found.git = Some(status.await?);
+                    let place = place.clone();
+                    let at = this
+                        .update(cx, |ws, _| ws.muse_folder(&place))
+                        .map_err(|_| CLOSING.to_string())??;
+                    found.ready = (cx.background_executor())
+                        .spawn(async move { ready(&at.0, at.1) })
+                        .await;
                 }
             }
         }
@@ -499,6 +511,16 @@ fn floor(want: &Want) -> Class {
         | Want::Setting(_)
         | Want::Note { .. }
         | Want::TurnOff(_) => Class::Everyday,
+    }
+}
+
+/// A connection a bot was given, as the person knows it.
+fn given_name(grant: &Grant) -> String {
+    let kind = |id: &str| mcp_catalog::by_id(id).map_or_else(|| shown_name(id), |e| e.name.into());
+    match grant {
+        Grant::Connection(name) => kind(name),
+        Grant::Kind { kind: of } => kind(of),
+        Grant::Accounts { connection, .. } => kind(connection),
     }
 }
 
@@ -696,6 +718,8 @@ impl Workspace {
         }
         // On its agent's own login: the composer's may be one the person picked for something else.
         prefs.account = None;
+        // Nor at the composer's speed, which costs more and isn't among what Muse asks for.
+        prefs.fast = false;
         if let Some(model) = &asked.model {
             let (id, efforts) = self.muse_model(&prefs.agent, model)?;
             prefs.model = Some(id);
@@ -861,6 +885,7 @@ impl Workspace {
                 prompt: prompt.into(),
                 on,
                 worktree,
+                set: self.chosen_prefs_in(&Scope::Thread(thread.clone())),
             };
             self.muse_ask(
                 &thread,
@@ -952,11 +977,13 @@ impl Workspace {
         }
         self.bots.muse.pace.ask(now_ms())?;
         let detail = format!(
-            "Thread: {}\nProject: {}\nAgent: {}\nAccess: {}\n\n{message}",
-            t.title,
-            project,
-            on.0.display_name(),
-            on.1.label(),
+            "{}\n\n{message}",
+            lines(&[
+                format!("Thread: {}", one_line(&t.title, NAME)),
+                self.muse_was_called(&t),
+                format!("Project: {project}"),
+                self.muse_goes_on(&t),
+            ])
         );
         self.muse_keep(request, what, about, Asked::Waiting, cx);
         let act = Act::Send {
@@ -1013,6 +1040,35 @@ impl Workspace {
         Ok(())
     }
 
+    /// Why nothing may be put to `t`'s agent, nor let it do more, while it waits for the person:
+    /// it could be taken for their answer. `who`: how it's called.
+    fn muse_waits(&self, t: &Thread, who: &str) -> Result<(), String> {
+        let up = (self.live.get(&t.id)).is_some_and(|l| !l.permissions.is_empty());
+        if !up && self.thread_state(&t.id) != ThreadState::NeedsApproval {
+            return Ok(());
+        }
+        let its = matches!(self.muse_waits_for(&t.id), Wait::Muse(_));
+        let place = self.muse_place(its);
+        Err(format!("{who} waits for an answer first, {place}."))
+    }
+
+    /// Why `t` takes no message now: what it was sent would answer something, or run later.
+    fn muse_free(&self, t: &Thread, who: &str) -> Result<(), String> {
+        self.muse_waits(t, who)?;
+        // Held till it's done, it would run later, on a thread the person sees doing something
+        // else by then.
+        if self.muse_busy(&t.id) {
+            return Err(format!(
+                "{who} is still working. It takes a message once it has finished."
+            ));
+        }
+        // So it would on one that's paused: hours later, when the limit resets.
+        if t.paused.is_some() {
+            return Err(format!("{who} is paused at its usage limit."));
+        }
+        Ok(())
+    }
+
     /// Why `t` can't be sent a message now.
     fn muse_can_message(&self, t: &Thread) -> Result<(), String> {
         let agent = self.muse_runs_on(t).0;
@@ -1025,23 +1081,39 @@ impl Workspace {
         if super::worktree_missing(t) {
             return Err("That thread's folder is gone, so it can't go on.".into());
         }
-        if self.thread_state(&t.id) == ThreadState::NeedsApproval {
-            let its = matches!(self.muse_waits_for(&t.id), Wait::Muse(_));
-            let place = self.muse_place(its);
-            return Err(format!("That thread waits for an answer first, {place}."));
+        self.muse_free(t, "That thread").map_err(|why| {
+            match t.paused.is_some() && why.ends_with("usage limit.") {
+                true => {
+                    format!("{why} change_thread can have it try again or go on when that resets.")
+                }
+                false => why,
+            }
+        })
+    }
+
+    /// The agent and access `t` goes on with, as a card says it.
+    fn muse_goes_on(&self, t: &Thread) -> String {
+        let (agent, level) = self.muse_runs_on(t);
+        format!("Agent: {}\nAccess: {}", agent.display_name(), level.label())
+    }
+
+    /// What `t` was called before Muse changed that, so a card about it says which thread it is
+    /// by a name the person gave it or saw it get.
+    fn muse_was_called(&self, t: &Thread) -> String {
+        let log = self.muse_bot().and_then(|b| self.bots.log(&b.id));
+        let mut name = t.title.as_str();
+        for l in log.iter().flat_map(|l| l.activity.iter().rev()) {
+            if let (false, Some(Undo::Title { thread, was, to })) = (l.undone, &l.undo)
+                && *thread == t.id
+                && to == name
+            {
+                name = was;
+            }
         }
-        // Held till it's done, it would run later, on a thread the person sees doing something
-        // else by then.
-        if self.muse_busy(&t.id) {
-            return Err(
-                "That thread is still working. It takes a message once it has finished.".into(),
-            );
+        match name == t.title {
+            true => String::new(),
+            false => format!("Muse renamed it from {}.", quoted(name, NAME)),
         }
-        // So it would on one that's paused: hours later, when the limit resets.
-        if t.paused.is_some() {
-            return Err("That thread is paused at its usage limit. change_thread can have it try again or go on when that resets.".into());
-        }
-        Ok(())
     }
 
     /// Stop a thread's turn: Muse's own at once, the person's when they say so or let Muse run
@@ -1055,7 +1127,10 @@ impl Workspace {
     ) -> Result<Asked, String> {
         let (t, project) = self.muse_thread(id)?;
         let name = named(&t.title, &project);
-        let title = t.title.clone();
+        let detail = lines(&[
+            format!("Thread: {}", one_line(&t.title, NAME)),
+            self.muse_was_called(t),
+        ]);
         let about = self.muse_concerning(Kind::Stop, t);
         if !self.muse_busy(id) {
             return Err("That thread isn't working, so there's nothing to stop.".into());
@@ -1074,7 +1149,6 @@ impl Workspace {
         self.bots.muse.pace.ask(now_ms())?;
         self.muse_keep(request, what, about, Asked::Waiting, cx);
         let turn = self.live.get(id).and_then(|l| l.turn_started);
-        let detail = format!("Thread: {title}");
         let act = Act::Stop { turn };
         self.muse_ask(
             id,
@@ -1225,13 +1299,18 @@ impl Workspace {
 
     /// What the policy has to know of a bot before a message to it.
     fn muse_bot_facts(&self, bot: &Bot) -> Facts {
+        use trek_core::permission_rules::RuleAction;
         let access = bot_access(bot);
         let above = access.level() != HandHolding::Supervised;
         // One on another service takes what it's told out of this computer.
         let held =
             (bot.trek.as_ref()).is_some_and(|t| Self::muse_reads_held(&self.muse_bot_runs(t)));
+        // It reads what it's connected to, and does what the person always allows, unasked.
+        let given = !access.connections.is_empty() || !access.rules.is_empty();
+        let allows =
+            (self.settings.permissions.rules.iter()).any(|r| r.action == RuleAction::Allow);
         Facts {
-            unasked: above || !held || !access.rules.is_empty(),
+            unasked: above || !held || given || allows,
             above,
             muse: bot.platform == Platform::Muse,
         }
@@ -1299,7 +1378,10 @@ impl Workspace {
                     .and(found)
                     .and_then(|f| ws.muse_deed(&want, &f));
                 let why = match again {
-                    Ok(again) if again.step == deed.step && again.card == deed.card => {
+                    Ok(again)
+                        if (&again.step, &again.card, &again.what)
+                            == (&deed.step, &deed.card, &deed.what) =>
+                    {
                         return ws.muse_go(again, Some(card), &request, Class::Tap, cx);
                     }
                     Ok(_) => "What the card said had changed by then.".to_string(),
@@ -1340,6 +1422,12 @@ impl Workspace {
         {
             super::mcp::sign_in_for_muse(name);
         }
+        // Known for whose it is before it's a project anything can start in.
+        let cloned = match &deed.step {
+            Step::Clone(req) => crate::remote::machines::clone_folder(&req.folder),
+            _ => None,
+        };
+        let cloned = cloned.filter(|at| self.muse_cloned(at, cx));
         let references = deed.step.references();
         let account = self.settings.secrets.one_password_account.clone();
         let event = audit::Event {
@@ -1379,10 +1467,25 @@ impl Workspace {
                 }
             };
             let _ = this.update(cx, |ws, cx| {
+                if let Some(at) = cloned.filter(|_| came.is_err()) {
+                    ws.muse_change(|c| c.cloned.retain(|p| *p != at), cx);
+                }
                 ws.muse_went(&deed, card, &request, Asked::Failed, came, cx)
             });
         })
         .detach();
+    }
+
+    /// `at` is about to be cloned for Muse. Whether that's news.
+    pub fn muse_cloned(&mut self, at: &Path, cx: &mut Context<Self>) -> bool {
+        if self
+            .muse_control()
+            .is_some_and(|c| c.cloned.iter().any(|p| p == at))
+        {
+            return false;
+        }
+        self.muse_change(|c| c.cloned.push(at.to_path_buf()), cx);
+        true
     }
 
     /// `deed` is done, or (`Err`) it isn't: kept, noted with what puts it back, and told to
@@ -1466,8 +1569,29 @@ impl Workspace {
         })
     }
 
+    /// The folder of `place`, and whether it's a thread's own worktree.
+    fn muse_folder(&self, place: &Place) -> Result<(PathBuf, bool), String> {
+        match place {
+            Place::Thread(id) => {
+                let t = self.muse_thread(id)?.0;
+                let at = t.cwd.clone().ok_or("That thread has no folder.")?;
+                Ok((at, t.worktree.is_some()))
+            }
+            Place::Project(name) => Ok((self.muse_project(name)?.1, false)),
+        }
+    }
+
     /// What `want` comes to here and now. Why it can't be done, for Muse.
     fn muse_deed(&self, want: &Want, found: &Found) -> Result<Deed, String> {
+        let mut deed = self.muse_deed_itself(want, found)?;
+        // A thread renamed by Muse is one the person may know by the name it had.
+        if let Some(t) = deed.thread.as_deref().and_then(|id| self.thread(id)) {
+            deed.card = lines(&[self.muse_was_called(t), deed.card]);
+        }
+        Ok(deed)
+    }
+
+    fn muse_deed_itself(&self, want: &Want, found: &Found) -> Result<Deed, String> {
         match want {
             Want::Change { thread, change } => self.muse_change_deed(thread, change),
             Want::Thread { thread, act } => self.muse_thread_deed(thread, act, found),
@@ -1532,6 +1656,8 @@ impl Workspace {
                 thread: thread.clone(),
                 settled_at: t.settled_at,
                 snoozed_until: t.snoozed_until,
+                pinned_at: t.pinned_at,
+                branch: t.branch.clone(),
             })
         };
         let pause = || {
@@ -1550,6 +1676,7 @@ impl Workspace {
                 Some(Undo::Title {
                     thread: thread.clone(),
                     was: t.title.clone(),
+                    to: title.clone(),
                 }),
             ),
             Change::Pin if pinned => return already("pinned"),
@@ -1588,6 +1715,13 @@ impl Workspace {
             // Its agent would stop and what waits in it go, which no Undo brings back.
             Change::Archive if self.muse_busy(id) => {
                 return Err(format!("{name} is still working. Stop it first."));
+            }
+            Change::Archive
+                if !self.remote_queued(t).is_empty() || !self.remote_background(t).is_empty() =>
+            {
+                return Err(format!(
+                    "{name} has messages waiting or work in its background, which would go. It's archived in Trek."
+                ));
             }
             Change::Archive => (
                 A::Archive,
@@ -1637,8 +1771,15 @@ impl Workspace {
                 shelf(),
             ),
             Change::ResumeAtReset | Change::CancelResume => {
-                let was = pause()?.resume;
+                let p = pause()?;
+                let was = p.resume;
                 let on = matches!(change, Change::ResumeAtReset);
+                // They'd go back to the composer, and Undo wouldn't send them again.
+                if !on && !p.queued.is_empty() {
+                    return Err(format!(
+                        "Messages wait for {name}'s limit to reset, so it's changed only in Trek."
+                    ));
+                }
                 if was == on {
                     return already(match on {
                         true => "set to go on when its limit resets",
@@ -1649,6 +1790,9 @@ impl Workspace {
                     thread: thread.clone(),
                     was,
                 });
+                if on {
+                    self.muse_waits(t, &name)?;
+                }
                 match on {
                     true => (
                         A::ResumeAtReset,
@@ -1666,6 +1810,7 @@ impl Workspace {
             }
             Change::TryAgain => {
                 pause()?;
+                self.muse_waits(t, &name)?;
                 (
                     A::TryAgain,
                     format!("have {name} try again now"),
@@ -1678,18 +1823,24 @@ impl Workspace {
                     "{name} wasn't cut off, so there's nothing to resume. send_message gives it more to do."
                 ));
             }
-            Change::Resume => (
-                A::ResumeInterrupted,
-                format!("resume {name}"),
-                format!("Resumed {name}."),
-                None,
-            ),
-            Change::Compact => (
-                A::Compact,
-                format!("compact {name}"),
-                format!("Asked the agent of {name} to compact it."),
-                None,
-            ),
+            Change::Resume => {
+                self.muse_waits(t, &name)?;
+                (
+                    A::ResumeInterrupted,
+                    format!("resume {name}"),
+                    format!("Resumed {name}."),
+                    None,
+                )
+            }
+            Change::Compact => {
+                self.muse_free(t, &name)?;
+                (
+                    A::Compact,
+                    format!("compact {name}"),
+                    format!("Asked the agent of {name} to compact it."),
+                    None,
+                )
+            }
             Change::Unqueue(n) => return self.muse_unqueue_deed(t, &name, *n),
             Change::Agent(_) | Change::Model(_) | Change::Effort(_) | Change::Plan(_) => {
                 return self.muse_runs_deed(t, &name, change);
@@ -1757,6 +1908,16 @@ impl Workspace {
     }
 
     fn muse_runs_deed(&self, t: &Thread, name: &str, change: &Change) -> Result<Deed, String> {
+        self.muse_waits(t, name)?;
+        // What it would be switched on has no account in it: the one they picked would be lost.
+        let other_account = |p: &super::switching::PendingSwitch| {
+            p.account != t.account && (p.account.is_some() || p.agent == t.agent)
+        };
+        if self.pending_switch(&t.id).is_some_and(other_account) {
+            return Err(format!(
+                "The user has picked another account for {name}'s next message, so it's changed only in Trek."
+            ));
+        }
         let (agent, model, effort) = self.muse_runs_next(t);
         let plan = self.live.get(&t.id).is_some_and(|l| l.plan);
         let mut req = self.muse_picks(t);
@@ -1874,6 +2035,8 @@ impl Workspace {
             true => Err(format!("{name} is still working. Stop it first.")),
             false => Ok(()),
         };
+        // Where its agent goes on, what it's on and may do is part of what's allowed.
+        let on = self.muse_goes_on(t);
         let (step, what, done, card) = match act {
             ThreadAct::Delete => {
                 busy()?;
@@ -1890,6 +2053,7 @@ impl Workspace {
             }
             ThreadAct::UndoTurn => {
                 busy()?;
+                self.muse_waits(t, &name)?;
                 (
                     turn(tr::TurnAction::Undo)?,
                     format!("undo the last turn of {name}"),
@@ -1903,11 +2067,12 @@ impl Workspace {
             }
             ThreadAct::RetryTurn => {
                 busy()?;
+                self.muse_waits(t, &name)?;
                 (
                     turn(tr::TurnAction::Retry)?,
                     format!("retry the last turn of {name}"),
                     format!("Retried the last turn of {name}."),
-                    lines(&[asked(), "Its files go back to how they were before it, where Trek kept them, and the agent starts again.".into()]),
+                    lines(&[on, asked(), "Its files go back to how they were before it, where Trek kept them, and the agent starts again.".into()]),
                 )
             }
             ThreadAct::Fork => (
@@ -1957,6 +2122,7 @@ impl Workspace {
                 )
             }
             ThreadAct::SendFailedChecks => {
+                self.muse_can_message(t)?;
                 let failing = row()
                     .checks
                     .ok_or("No check of its pull request is failing now.")?;
@@ -1964,10 +2130,14 @@ impl Workspace {
                     action(A::SendFailedChecks),
                     format!("send the failing checks to {name}"),
                     format!("Sent the failing checks to {name}."),
-                    format!("Failing: {}", failing.failing.join(", ")),
+                    lines(&[
+                        on,
+                        format!("Failing: {}", one_line(&failing.failing.join(", "), 400)),
+                    ]),
                 )
             }
             ThreadAct::ContinueOnOtherAccount => {
+                self.muse_waits(t, &name)?;
                 let next = (self.next_account(id))
                     .filter(|_| t.paused.is_some())
                     .ok_or("It isn't paused, or no other account of its agent has room now.")?;
@@ -1975,7 +2145,7 @@ impl Workspace {
                     action(A::ContinueOnAccount { account: next.id }),
                     format!("go on with {name} on another account"),
                     format!("{name} goes on with another account."),
-                    format!("Account: {}", next.label),
+                    lines(&[on, format!("Account: {}", next.label)]),
                 )
             }
         };
@@ -2016,6 +2186,8 @@ impl Workspace {
         if now == level {
             return Err(format!("{name} has “{}” already.", level.label()));
         }
+        // A yes to more would be one to what it waits with as well.
+        self.muse_waits(t, &name)?;
         let mut req = self.muse_picks(t);
         req.access = Some(access_of(level));
         let more = match self.held_for_muse(id) {
@@ -2024,6 +2196,7 @@ impl Workspace {
         };
         Ok(Deed {
             card: lines(&[
+                format!("Agent: {}", self.muse_runs_on(t).0.display_name()),
                 format!("Now: {}", now.label()),
                 format!("Then: {}", level.label()),
                 more.into(),
@@ -2110,7 +2283,7 @@ impl Workspace {
             response,
         });
         Ok(Deed {
-            card: shown,
+            card: format!("{}\n\n{shown}", self.muse_goes_on(t)),
             ..self.muse_deed_of(t, step, what, done)
         })
     }
@@ -2138,16 +2311,32 @@ impl Workspace {
             project: project.clone(),
         };
         let id = thread.clone().unwrap_or_default();
-        // A pull request's button, as its card in the thread has it.
-        let pressed = |action, does: &str, did: &str| {
+        // A pull request's button, as its card in the thread has it. `more`: what else it does.
+        let pressed = |action, does: &str, did: &str, more: &str| {
             let c = (found.card.as_ref())
                 .ok_or_else(|| format!("No pull request in {name} can have that done now."))?;
             let number = c.number.map(|n| format!(" #{n}")).unwrap_or_default();
             let title = quoted(&c.title, NAME);
+            // The commit the person is shown is the one that's merged, and no later one.
+            let head = match action {
+                tr::CardActionKind::Merge => Some(
+                    (self.remote_card_head(&id, &c.key))
+                        .ok_or("Trek doesn't know that pull request's latest commit yet.")?,
+                ),
+                _ => None,
+            };
+            let commit = (head.as_ref()).map(|h| {
+                let newest =
+                    (c.history.iter()).find(|c| !c.oid.is_empty() && h.starts_with(&c.oid));
+                let said = newest.map(|c| format!(" {}", quoted(&c.title, NAME)));
+                let short: String = h.chars().take(10).collect();
+                format!("Latest commit: {short}{}", said.unwrap_or_default())
+            });
             let step = Step::Card(tr::CardActionRequest {
                 thread_id: id.clone(),
                 key: c.key.clone(),
                 action,
+                commit: head,
             });
             let what = if c.kind == tr::CardKind::Pr {
                 "pull request"
@@ -2160,6 +2349,8 @@ impl Workspace {
                     tr::CardKind::Pr => format!("{} into {}", c.head, c.base),
                     _ => String::new(),
                 },
+                commit.unwrap_or_default(),
+                more.to_string(),
                 format!("Thread: {name}"),
             ]);
             Ok::<Deed, String>(deed(
@@ -2171,13 +2362,22 @@ impl Workspace {
         };
         match act {
             GitAct::MergePullRequest => {
-                return pressed(tr::CardActionKind::Merge, "merge", "Began to merge");
+                return pressed(
+                    tr::CardActionKind::Merge,
+                    "merge",
+                    "Began to merge",
+                    "Its branch is deleted once it's merged.",
+                );
             }
             GitAct::FixConflicts => {
+                // Its thread's agent is asked to, by a message.
+                let t = self.muse_thread(&id)?.0;
+                self.muse_can_message(t)?;
                 return pressed(
                     tr::CardActionKind::Resolve,
-                    "have an agent fix the conflicts of",
-                    "An agent fixes the conflicts of",
+                    "have an agent fix the conflicts and push, for",
+                    "An agent fixes the conflicts and pushes, for",
+                    &self.muse_goes_on(t),
                 );
             }
             GitAct::RerunChecks => {
@@ -2185,6 +2385,7 @@ impl Workspace {
                     tr::CardActionKind::Rerun,
                     "rerun the failed checks of",
                     "Reran the failed checks of",
+                    "",
                 );
             }
             _ => {}
@@ -2197,7 +2398,9 @@ impl Workspace {
             return Err("That folder isn't in git.".into());
         }
         let branch = s.branch.clone().unwrap_or_else(|| "no branch".into());
-        let n = s.files.len();
+        // A worktree's status has all that's changed since it left its base, committed or not.
+        let Ready { files, to, commits } = &found.ready;
+        let n = files.len();
         Ok(match act {
             GitAct::Commit(_) if n == 0 => return Err("Nothing is changed there to commit.".into()),
             GitAct::Commit(message) => deed(
@@ -2207,12 +2410,16 @@ impl Workspace {
                 }),
                 format!("commit {} in {name}", count(n, "file", "files")),
                 format!("Committed {} in {name}.", count(n, "file", "files")),
+                // The message is Muse's, so nothing of Trek's comes after it.
                 format!(
-                    "Branch: {branch}\n\n{message}\n\n{}",
-                    file_lines(&s.files, FILES)
+                    "Branch: {branch}\n{}\n\n{message}",
+                    file_lines(files, FILES)
                 ),
             ),
-            GitAct::Push if s.has_upstream && s.ahead == 0 => {
+            GitAct::Push if to.is_none() => {
+                return Err("There's nowhere to push that to: it has no remote.".into());
+            }
+            GitAct::Push if to.as_ref().is_some_and(|t| !t.new) && *commits == 0 => {
                 return Err("There's nothing there to push.".into());
             }
             GitAct::Push => deed(
@@ -2221,7 +2428,12 @@ impl Workspace {
                 format!("Pushed {name}."),
                 lines(&[
                     format!("Branch: {branch}"),
-                    match s.ahead {
+                    (to.as_ref()).map_or(String::new(), |t| format!("To: {}", t.place)),
+                    match to.as_ref().is_some_and(|t| t.new) {
+                        true => "The branch is new there.".into(),
+                        false => String::new(),
+                    },
+                    match commits {
                         0 => String::new(),
                         n => format!("Commits: {n}"),
                     },
@@ -2490,21 +2702,23 @@ impl Workspace {
         Ok(Deed {
             card: lines(&[
                 format!("Role: {}", role.title),
-                format!(
-                    "Agent: {}",
-                    agent
-                        .as_ref()
-                        .map_or("your default".into(), |a| a.display_name())
-                ),
+                match &agent {
+                    Some(a) => format!("Agent: {}", a.display_name()),
+                    None => format!(
+                        "Agent: the one you pick for new threads, {} now",
+                        self.draft_prefs.agent.display_name()
+                    ),
+                },
                 format!("Access: {}", Access::safe().level().label()),
                 schedule_said,
-                match routine.is_empty() {
+                // Trek's own lines are over at the first empty one: what's Muse's comes after.
+                match routine.trim().is_empty() {
                     true => String::new(),
-                    false => format!("Each time: {routine}"),
+                    false => format!("\nWhat it does each time:\n{routine}"),
                 },
                 match instructions.trim().is_empty() {
                     true => String::new(),
-                    false => format!("\n{instructions}"),
+                    false => format!("\nIts instructions:\n{instructions}"),
                 },
             ]),
             ..Deed::of_trek(
@@ -2531,10 +2745,25 @@ impl Workspace {
             if bot.paused {
                 return Err(format!("{name} is paused."));
             }
+            // Its chat goes on in a thread like any other, where a message can be an answer.
+            if let Some(t) = (bot.trek.as_ref()).and_then(|b| self.muse_bot_thread(b)) {
+                self.muse_free(t, &name)?;
+            }
         }
-        let place = match bot.platform {
-            Platform::Trek => format!("Access: {}", bot_access(bot).level().label()),
-            p => format!("On: {}", p.label()),
+        let place = match (&bot.trek, bot.platform) {
+            (Some(b), Platform::Trek) => {
+                let access = bot_access(bot);
+                let has: Vec<String> = access.connections.iter().map(given_name).collect();
+                lines(&[
+                    format!("Agent: {}", self.muse_bot_runs(b).display_name()),
+                    format!("Access: {}", access.level().label()),
+                    match has.is_empty() {
+                        true => String::new(),
+                        false => format!("It can use: {}", has.join(", ")),
+                    },
+                ])
+            }
+            (_, p) => format!("On: {}", p.label()),
         };
         Ok(Deed {
             card: format!("{place}\n\n{message}"),
@@ -2585,7 +2814,7 @@ impl Workspace {
         // A connection goes to whoever answers there: said each time it gets something.
         let at = match &server.url {
             Some(url) => format!("Address: {url}"),
-            None => format!("Runs: {}", server.summary()),
+            None => format!("Runs on this computer: {}", server.summary()),
         };
         let of = |step, does: &str, did: &str, card: String| {
             let what = format!("{does} {title}");
@@ -2700,9 +2929,11 @@ impl Workspace {
             _ => "",
         };
         // One of the user's own has its shape there, and its address among what's filled in.
-        let at = match entry.url.is_empty() || entry.asks_address() {
-            true => String::new(),
-            false => format!("Address: {}", entry.url),
+        let at = match entry.url {
+            _ if entry.asks_address() => String::new(),
+            "" => String::new(),
+            run if entry.runs_here() => format!("Runs on this computer: {run}"),
+            url => format!("Address: {url}"),
         };
         Ok(Deed {
             card: lines(&[
@@ -2766,6 +2997,16 @@ impl Workspace {
                 (false, None) if control::scrubbed(value) != *value => {
                     return Err(send_a_reference(ask.label));
                 }
+                // Its other lines would pass for Trek's on the card.
+                (false, None) if value.trim().contains(['\n', '\r']) => {
+                    return Err(format!("“{}” is one line.", ask.label));
+                }
+                (false, None) if ask.names_program() => {
+                    return Err(format!(
+                        "“{}” is a program on the user's computer, which only they say: {} is added in Trek, Settings, Connections.",
+                        ask.label, entry.name
+                    ));
+                }
                 // It's put after a command's own words: another flag would change what runs.
                 (false, None)
                     if matches!(ask.goes, mcp_catalog::Goes::Arg(_))
@@ -2804,12 +3045,21 @@ impl Workspace {
                     return Err("name is letters, digits, dots, dashes and underscores.".into());
                 }
                 let folder = format!("~/Developer/{name}");
-                let shared = match self.muse_control().is_some_and(|c| c.all_projects) {
+                let all = self.muse_control().is_some_and(|c| c.all_projects);
+                let shared = match all {
                     true => " It's shared with Muse, as all projects are.",
                     false => " It isn't shared with Muse till the user does that.",
                 };
                 with(
-                    format!("From: {url}\nInto: {folder}"),
+                    lines(&[
+                        format!("From: {url}"),
+                        format!("Into: {folder}"),
+                        "What's in it may run as soon as an agent starts there.".into(),
+                        match all {
+                            true => "It's shared with Muse, as all projects are.".into(),
+                            false => String::new(),
+                        },
+                    ]),
                     Deed::of_trek(
                         Step::Clone(tr::CloneProjectRequest {
                             url: url.clone(),
@@ -3156,9 +3406,12 @@ impl Workspace {
                 prompt,
                 on,
                 worktree,
+                set,
             } => {
                 // What the card said, but for the access it gets only now.
-                if self.muse_runs_on(&t) != (on.0.clone(), Access::safe().level()) {
+                if self.chosen_prefs_in(&Scope::Thread(thread.to_string())) != set
+                    || self.muse_runs_on(&t) != (on.0.clone(), Access::safe().level())
+                {
                     return Err(CHANGED.into());
                 }
                 if !self.muse_control().is_some_and(|c| c.allows(&project)) {
@@ -3274,7 +3527,7 @@ impl Workspace {
         let gone = "That thread isn't there any more.";
         let there = |ws: &Self, id: &str| ws.thread(id).map(|_| ()).ok_or(gone.to_string());
         match undo {
-            Undo::Title { thread, was } => {
+            Undo::Title { thread, was, .. } => {
                 there(self, &thread)?;
                 self.rename(&thread, was, cx);
             }
@@ -3291,10 +3544,14 @@ impl Workspace {
                 thread,
                 settled_at,
                 snoozed_until,
+                pinned_at,
+                branch,
             } => {
                 there(self, &thread)?;
                 self.mutate_thread(&thread, cx, |t| {
                     (t.settled_at, t.snoozed_until) = (settled_at, snoozed_until);
+                    (t.pinned_at, t.branch) =
+                        (pinned_at.or(t.pinned_at), branch.or(t.branch.take()));
                 });
             }
             Undo::Unarchive { thread } => self.unarchive(&thread, cx),
@@ -3420,12 +3677,12 @@ fn when(at: i64) -> Result<String, String> {
         .to_string())
 }
 
-/// What goes in each of `entry`'s fields, as a card shows it, and where a key is sent when that's
-/// an address Muse gave.
+/// What goes in each of `entry`'s fields, as a card shows it, and where a key is sent when Muse
+/// gave that.
 fn filled_lines(entry: &mcp_catalog::Entry, values: &[Value]) -> String {
     let filled = || entry.asks.iter().zip(values);
     let to = filled().find_map(|(a, v)| match v {
-        Value::Plain(url) if a.goes == mcp_catalog::Goes::Address => Some(reply::host(url)),
+        Value::Plain(url) if a.names_host() => Some(reply::host(url)),
         _ => None,
     });
     let key = filled().any(|(_, v)| matches!(v, Value::Key(_)));

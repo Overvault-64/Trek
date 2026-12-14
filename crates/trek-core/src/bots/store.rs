@@ -504,13 +504,36 @@ struct File {
     bots: Vec<Bot>,
 }
 
-/// Every bot Trek knows, in the order they were added.
+/// Every bot Trek knows, in the order they were added. Where one can't be read (a newer Trek wrote
+/// it, or the file is damaged), the others are here all the same, and the file as it was is kept
+/// beside this one, as the next save writes over it.
 pub fn load() -> Vec<Bot> {
-    std::fs::read(list_path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<File>(&b).ok())
-        .map(|f| f.bots)
-        .unwrap_or_default()
+    let path = list_path();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return vec![];
+    };
+    let (bots, whole) = read(&bytes);
+    if !whole {
+        let kept = path.with_extension("unread.json");
+        let copied = std::fs::copy(&path, &kept);
+        tracing::warn!(
+            "bots: not all could be read, and the file is kept as {} ({})",
+            kept.display(),
+            copied.map_or_else(|e| e.to_string(), |n| format!("{n} bytes"))
+        );
+    }
+    bots
+}
+
+/// The bots in `bytes`, and whether that's all of them.
+fn read(bytes: &[u8]) -> (Vec<Bot>, bool) {
+    if let Ok(file) = serde_json::from_slice::<File>(bytes) {
+        return (file.bots, true);
+    }
+    let file: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let each = file["bots"].as_array().into_iter().flatten();
+    let bots = each.filter_map(|b| Bot::deserialize(b).ok()).collect();
+    (bots, false)
 }
 
 pub fn save(bots: &[Bot]) -> std::io::Result<()> {
@@ -577,6 +600,27 @@ mod tests {
             at,
             attachments: vec![],
         }
+    }
+
+    /// One that can't be read isn't the end of the others.
+    #[test]
+    fn a_bot_that_cant_be_read_leaves_the_others() {
+        let bot = |id: &str, platform: &str| serde_json::json!({ "id": id, "platform": platform, "name": id, "created": 1 });
+        let file = |bots: &[serde_json::Value]| {
+            serde_json::to_vec(&serde_json::json!({ "bots": bots })).unwrap()
+        };
+        let ids = |(bots, whole): (Vec<Bot>, bool)| {
+            let ids: Vec<String> = bots.into_iter().map(|b| b.id).collect();
+            (ids.join(" "), whole)
+        };
+        let (a, b) = (bot("a", "muse"), bot("b", "trek"));
+        assert_eq!(
+            ids(read(&file(&[a.clone(), b.clone()]))),
+            ("a b".into(), true)
+        );
+        let new = bot("c", "made-up-later");
+        assert_eq!(ids(read(&file(&[a, new, b]))), ("a b".into(), false));
+        assert_eq!(ids(read(b"{\"bots\": [")), (String::new(), false));
     }
 
     #[test]

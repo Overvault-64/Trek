@@ -126,6 +126,16 @@ fn actions(card: &Card) -> Vec<tr::CardActionKind> {
 }
 
 impl Workspace {
+    /// The latest commit of card `key`'s pull request, as Trek last saw it.
+    pub(crate) fn remote_card_head(&self, thread: &str, key: &str) -> Option<String> {
+        let row = pr_card::row_id(key);
+        let card = self.live.get(thread)?.items.iter().find_map(|i| match i {
+            Item::Tool { id, detail, .. } if *id == row => pr_card::read(id, detail),
+            _ => None,
+        })?;
+        Some(card.head_oid).filter(|h| !h.is_empty())
+    }
+
     /// A card's button pressed on the phone: what the Mac's own button does, once the card still
     /// offers it.
     pub(super) fn remote_card_action(
@@ -153,7 +163,7 @@ impl Workspace {
             }));
         }
         match req.action {
-            tr::CardActionKind::Merge => self.pr_merge(&req.thread_id, &row, cx),
+            tr::CardActionKind::Merge => self.pr_merge(&req.thread_id, &row, req.commit, cx),
             tr::CardActionKind::Resolve => self.pr_resolve(&req.thread_id, &row, cx),
             tr::CardActionKind::Rerun => self.pr_rerun(&req.thread_id, &row, cx),
         }

@@ -423,7 +423,8 @@ impl Workspace {
             })
             .chain(undone.iter().map(|r| format!("{r:?}")))
             .collect();
-        let stands = control::digest(&stands.join("\n"))[..12].to_string();
+        // By what Muse may know: a hash of what's hidden from it would let that be guessed.
+        let stands = control::digest(&control::scrubbed(&stands.join("\n")))[..12].to_string();
         let next = format!("Next time, ask with since: {now}-{stands}");
         if seen.as_deref() == Some(&stands) {
             return Ok(format!("Nothing has changed since then.\n\n{next}"));
@@ -1271,7 +1272,8 @@ async fn search(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, text: &str) -> 
             let found: Vec<(String, String, bool)> = (got.results.iter())
                 .filter_map(|r| {
                     let (t, project) = ws.muse_thread(&r.thread.id).ok()?;
-                    let title = has_words(&t.title, text).is_some();
+                    // Trek found it by anything in it, what's hidden from Muse too.
+                    let title = has_all_words(&control::scrubbed(&t.title), text);
                     Some((t.id.clone(), named(&t.title, &project), title))
                 })
                 .collect();
@@ -1313,21 +1315,33 @@ async fn search(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, text: &str) -> 
     })
 }
 
+/// The words of `query`, each as the search looks for it: a word may go on after it.
+fn words_of(query: &str) -> Vec<String> {
+    (query.to_lowercase().split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether every word of `query` is in `text`.
+fn has_all_words(text: &str, query: &str) -> bool {
+    let (text, words) = (text.to_lowercase(), words_of(query));
+    !words.is_empty() && words.iter().all(|w| text.contains(w))
+}
+
 /// The part of `text` around the words of `query`, where they're in it once its secrets are out.
 fn has_words(text: &str, query: &str) -> Option<String> {
     let clean = control::scrubbed(text);
     let lower = clean.to_lowercase();
-    let query = query.to_lowercase();
-    let words = || {
-        query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-    };
     // With none hidden, the search found them, accents and all.
-    if clean != text && !words().all(|w| lower.contains(w)) {
+    if clean != text && !has_all_words(&clean, query) {
         return None;
     }
-    let at = words().filter_map(|w| lower.find(w)).min().unwrap_or(0);
+    let found = words_of(query)
+        .iter()
+        .filter_map(|w| lower.find(w.as_str()))
+        .min();
+    let at = found.unwrap_or(0);
     let before = lower[..at].chars().count().saturating_sub(60);
     let part: String = clean.chars().skip(before).take(240).collect();
     Some(match before {
@@ -1392,12 +1406,12 @@ async fn recap(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, find: Option<&st
             let seen: Vec<bool> = (got.review.iter())
                 .map(|r| ws.muse_thread(&r.thread_id).is_ok())
                 .collect();
-            let names: Vec<String> = ws.muse_projects().into_iter().map(|(n, _)| n).collect();
-            (
-                ws.muse_control().is_some_and(|c| c.all_projects),
-                names,
-                seen,
-            )
+            // By id: two can have one name, and only one of them be shared.
+            let ids: Vec<String> = (ws.workspace_projects().into_iter())
+                .filter(|p| ws.muse_control().is_some_and(|c| c.allows(&p.path)))
+                .map(|p| p.id.clone())
+                .collect();
+            (ws.muse_control().is_some_and(|c| c.all_projects), ids, seen)
         })
         .map_err(|_| CLOSING.to_string())?;
     let mut out = format!("Basecamp, {}.", one_line(&got.title, NAME));
@@ -1412,7 +1426,7 @@ async fn recap(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, find: Option<&st
         ));
     }
     let rows: Vec<String> = (got.projects.iter())
-        .filter(|r| r.project.as_ref().is_some_and(|p| shared.contains(&p.name)))
+        .filter(|r| r.project.as_ref().is_some_and(|p| shared.contains(&p.id)))
         .map(|r| {
             format!(
                 "- {}: {}, {}, {} tokens",
@@ -1547,7 +1561,12 @@ async fn bots(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, id: Option<&str>)
     }
     let lines: Vec<String> = (got.bots.iter())
         .map(|b| {
-            let what = [b.platform.clone(), b.words.clone()];
+            // What a service says went wrong may name the person's account there.
+            let state = match b.state {
+                tr::BotState::Error => "isn't working now (Trek says why)".to_string(),
+                _ => b.words.clone(),
+            };
+            let what = [b.platform.clone(), state];
             format!(
                 "- {}: {}",
                 quoted(&b.name, NAME),
@@ -1678,13 +1697,22 @@ async fn models(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, find: Option<&s
 }
 
 async fn connections(this: &WeakEntity<Workspace>, cx: &mut AsyncApp) -> Answer {
-    let got = ask(this, cx, |reply| tr::HostRequest::Connections { reply }).await?;
+    // What Trek knows now. A phone's request would check each it hasn't looked at, which runs the
+    // person's commands and calls their servers: that's more than looking.
+    let got = this
+        .update(cx, |ws, _| {
+            let (reply, _) = oneshot::channel();
+            let class = ws.muse_class(&tr::HostRequest::Connections { reply });
+            (class == Class::Look).then(|| ws.remote_connections_known())
+        })
+        .map_err(|_| CLOSING.to_string())?
+        .ok_or("Trek couldn't look at that.")?;
     let lines: Vec<String> = (got.servers.iter())
         .map(|c| {
             let is = match c.state {
                 tr::ConnectionState::Connected => "connected",
                 tr::ConnectionState::Off => "off",
-                tr::ConnectionState::Checking => "being checked",
+                tr::ConnectionState::Checking => "on, not checked yet",
                 tr::ConnectionState::SigningIn => "signing in",
                 tr::ConnectionState::NeedsSignIn => "needs a sign-in",
                 tr::ConnectionState::NeedsKey => "needs its key",
@@ -1775,24 +1803,24 @@ async fn catalog(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, find: Option<&
     })
 }
 
+/// A computer's own name is often its person's, so none is given.
 async fn computers(this: &WeakEntity<Workspace>, cx: &mut AsyncApp) -> Answer {
     let here = ask(this, cx, |reply| tr::HostRequest::MachineInfo { reply }).await?;
     let others: Vec<String> = this
         .update(cx, |ws, _| {
-            (ws.machines.list.iter())
-                .map(|m| {
+            (ws.machines.list.iter().enumerate())
+                .map(|(n, m)| {
                     let is = match m.reachable() {
                         true => "connected",
                         false => "not reached now",
                     };
-                    format!("- {}: {is}", quoted(&m.entry.name, NAME))
+                    format!("- Another computer ({}): {is}", n + 1)
                 })
                 .collect()
         })
         .map_err(|_| CLOSING.to_string())?;
     let mut out = format!(
-        "- {}: where Trek runs ({}, Trek {})",
-        quoted(&here.name, NAME),
+        "- The one Trek runs on ({}, Trek {})",
         one_line(&here.platform, NAME),
         one_line(&here.trek_version, NAME)
     );

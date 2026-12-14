@@ -103,6 +103,10 @@ pub struct Control {
     /// The person's notes as well, which are in no project.
     #[serde(default)]
     pub notes: bool,
+    /// The projects it had cloned, by folder: their files are somebody else's, and what's in them
+    /// may run as soon as an agent starts there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cloned: Vec<PathBuf>,
     /// What it asked to have done, so a retry gets the first one's answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<Request>,
@@ -196,8 +200,9 @@ pub struct About {
     /// The folder of its project: what became of it is only told while that's shared.
     #[serde(default)]
     pub project: PathBuf,
-    /// For a change: what it is, as "pin “Fix the login”".
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// For a change: what it is, as "pin “Fix the login”". Kept beside [`Request`]'s own `what`,
+    /// so under another name.
+    #[serde(default, rename = "deed", skip_serializing_if = "String::is_empty")]
     pub what: String,
     /// And what came of it, or why nothing did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -436,6 +441,9 @@ pub enum Undo {
     Title {
         thread: String,
         was: String,
+        /// What it became, so a card about it can say both.
+        #[serde(default)]
+        to: String,
     },
     Pin {
         thread: String,
@@ -446,6 +454,11 @@ pub enum Undo {
         thread: String,
         settled_at: Option<i64>,
         snoozed_until: Option<i64>,
+        /// Settling and snoozing take these off it.
+        #[serde(default)]
+        pinned_at: Option<i64>,
+        #[serde(default)]
+        branch: Option<String>,
     },
     Unarchive {
         thread: String,
@@ -748,11 +761,29 @@ pub fn names_secret_file(text: &str) -> bool {
     .any(is_secret_file)
 }
 
+/// A line of nothing but base64, as long as a private key's are, in a diff or not.
+static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^([+\- ]?[ \t]*)([A-Za-z0-9+/]{60,}={0,2})([ \t]*\r?)$").unwrap()
+});
+
 /// `text` with no secret and no home folder in it.
 pub fn scrubbed(text: &str) -> String {
     let known = crate::session_secrets::known();
     let text = crate::session_secrets::scrub(text, &known);
     let text = crate::scrub::redact_secrets(&text);
+    // A private key without its first line, or a line of one by itself: nothing names it. A hash
+    // has no capitals.
+    let text = KEY_LINE.replace_all(&text, |c: &regex::Captures| {
+        let line = &c[2];
+        let mixed = line.contains(|c: char| c.is_ascii_uppercase())
+            && line.contains(|c: char| c.is_ascii_lowercase())
+            && line.contains(|c: char| c.is_ascii_digit());
+        match mixed {
+            true => format!("{}[redacted]{}", &c[1], &c[3]),
+            false => c[0].to_string(),
+        }
+    });
+    let text = text.into_owned();
     match crate::paths::home().display().to_string() {
         home if home.len() > 1 => text.replace(&home, "~"),
         _ => text,
@@ -1293,6 +1324,104 @@ mod tests {
         for other in ["Fix it", "[From Muse, through Trek]\nhello", ""] {
             assert_eq!(said_by_muse(other), None);
             assert_eq!(to_send_again(other), None);
+        }
+    }
+
+    /// What's written is what's read: one field that isn't loses every bot there is.
+    #[test]
+    fn whats_kept_is_read_back_whole() {
+        let mut c = Control {
+            worker: "https://trek-muse.example.workers.dev".into(),
+            on: true,
+            mode: Mode::Run,
+            projects: vec!["/a".into()],
+            all_projects: true,
+            notes: true,
+            cloned: vec!["/b".into()],
+            requests: vec![],
+        };
+        for (n, state) in [State::Waiting, State::Done, State::Changed]
+            .into_iter()
+            .enumerate()
+        {
+            let about = About {
+                kind: Kind::Change,
+                thread: "t".into(),
+                title: "Fix the login".into(),
+                project: "/a".into(),
+                what: "pin “Fix the login”".into(),
+                came: "Pinned “Fix the login”.".into(),
+            };
+            c.keep(&format!("r{n}"), format!("hash {n}"), about, state, 1);
+        }
+        let kept = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<Control>(&kept).unwrap(), c);
+
+        let t = || "t".to_string();
+        for undo in [
+            Undo::Title {
+                thread: t(),
+                was: "a".into(),
+                to: "b".into(),
+            },
+            Undo::Pin {
+                thread: t(),
+                was: true,
+            },
+            Undo::Shelf {
+                thread: t(),
+                settled_at: Some(1),
+                snoozed_until: None,
+                pinned_at: Some(2),
+                branch: Some("main".into()),
+            },
+            Undo::Unarchive { thread: t() },
+            Undo::Runs {
+                thread: t(),
+                agent: "claude".into(),
+                model: None,
+                effort: crate::Effort::High,
+                plan: true,
+            },
+            Undo::AtReset {
+                thread: t(),
+                was: false,
+            },
+            Undo::Queue {
+                thread: t(),
+                text: "and then".into(),
+            },
+            Undo::Setting(super::super::muse_tools::Setting::Theme("night".into())),
+            Undo::Note {
+                id: "n".into(),
+                was: None,
+                modified: 3,
+            },
+            Undo::Bot { id: "b".into() },
+            Undo::Connection { name: "c".into() },
+        ] {
+            let kept = serde_json::to_string(&undo).unwrap();
+            assert_eq!(serde_json::from_str::<Undo>(&kept).unwrap(), undo, "{kept}");
+        }
+    }
+
+    /// A private key says what it is on its first line only, and Muse can be shown the others.
+    #[test]
+    fn a_line_of_a_private_key_is_known_by_itself() {
+        let key = "Ab3/".repeat(16);
+        for (line, left) in [
+            (key.clone(), "[redacted]".to_string()),
+            (format!("+{key}"), "+[redacted]".into()),
+            (format!("  {key}=="), "  [redacted]".into()),
+            (format!("a\n-{key}\r\nb"), "a\n-[redacted]\r\nb".into()),
+        ] {
+            assert_eq!(scrubbed(&line), left);
+        }
+        // A checksum, a path and what else is long.
+        let sum = digest("x");
+        assert_eq!(sum.len(), 64);
+        for line in [sum.clone(), format!("{sum}  a.txt"), "/usr/lib".repeat(9)] {
+            assert_eq!(scrubbed(&line), line);
         }
     }
 

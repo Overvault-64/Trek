@@ -5,12 +5,14 @@
 - **Muse in Bots**: muse.ai itself, in the bot's page, signed in to by the person in a browser
   profile of its own. Trek shows the page and does nothing in it. It's described in
   `.agents/skills/verify-trek/references/features/bots.md`, "Muse".
-- **Muse using Trek**: a custom connector the person adds to their Muse, so it can say what their
-  agents are doing and, where they let it, start work. This page is about that.
+- **Muse using Trek**: a custom connector the person adds to their Muse, so it can see what's going
+  on in Trek and, as far as they let it, run it. This page is about that.
 
 Code: `crates/trek-core/src/bots/muse_worker/` (the Worker), `muse_link.rs` (Trek's line to it),
-`muse_control.rs` (keys, permission, how a call is read), `muse_says.rs` (every answer, word for
-word), `crates/trek-app/src/workspace/muse_control.rs` (answering calls),
+`muse_control.rs` (keys, levels, pace), `muse_tools.rs` (the tools, and how a call is read),
+`muse_says.rs` (the answers about threads), `crates/trek-remote/src/muse_policy.rs` (what each request
+needs), `crates/trek-app/src/workspace/muse_control.rs` (calls in, and what Muse is held to),
+`muse_looks.rs` (what it reads), `muse_deeds.rs` (what it does, the cards, Undo),
 `crates/trek-app/src/bots/muse_settings.rs` and `muse_deploy.rs` (its settings),
 `crates/trek-app/src/remote/muse.rs` and `ios/Trek/Views/Integrations/MuseView.swift` (the iPhone's).
 
@@ -39,9 +41,10 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
 2. Check the address and press **Turn on**. It says Connected. After **Deploy** the address is
    filled in, from the report wrangler writes of the run (`WRANGLER_OUTPUT_FILE_PATH`), never read
    off the screen; after **Copy command** it's pasted. Nothing is on before Turn on.
-3. Under **Muse may**, keep **Read only** or pick **Read and start work**, and switch on the
-   projects it may see. In those it can read the threads' titles and what their agents say: whole
-   answers, and the latest note of one that's working.
+3. Under **Muse may**, keep **Look only** or pick **Ask me first** or **Run Trek for me** (below), and
+   switch on the projects it may see, or **All projects**, those added later too. **Notes** is a
+   switch of its own. What Muse reads goes to Meta: in those projects that's what the agents say,
+   their steps, and the files they changed.
 4. **Copy** the message for Muse and send it in Muse's chat. Muse asks for the key in its secure
    credentials prompt: **Copy** the key and paste it there, never in the chat.
 5. Muse asks before each request it makes: "Allow Muse to share information with <address>?" Pick
@@ -59,7 +62,7 @@ to resume.
 
 **Replace** does the same, since whoever had the old key may have asked for it, makes both keys new
 and connects again: the new one goes in Muse's secure prompt. When the Worker doesn't know the new
-key (it was deployed with another), **Deploy** is there again, and Trek connects when it's done. Back to **Read only**, or with a
+key (it was deployed with another), **Deploy** is there again, and Trek connects when it's done. Back to **Look only**, or with a
 project switched off, its cards and unsent messages there go, and what's running goes on. Removing
 Muse from Bots turns it off and deletes the keys and the folder. Trek doesn't delete the Worker:
 `npx wrangler delete --name trek-muse` does.
@@ -72,7 +75,7 @@ and the answer comes back in that chat. The Mac has to be awake with Trek open.
 
 Tried by hand on 2026-12-13, with the real Muse and a stand-in Trek behind a temporary address. On
 muse.ai it made the connector from Trek's message the first time, took the key in its secure prompt
-and listed all seven tools. It asked about the address three times before it had finished connecting,
+and listed the seven tools there were. It asked about the address three times before it had finished connecting,
 and never again after **Always allow this site**. It started a thread, read its answer back, and told
 of a no and of Trek being closed. It showed the new thread's id, which the tools have said not to
 since. In the Muse app on an iPhone it answered questions, and the same approvals were in its Mac app.
@@ -122,17 +125,21 @@ computer is asleep or offline."; the Worker can't tell which.
 
 ### How many times the person is asked
 
-| | Muse | Trek |
-|---|---|---|
-| A question | Before it reaches the Worker's address, until the person picks **Always allow this site**. **Allow once** is one network request, and a question takes several. | Nothing |
-| Starting a thread | The same. It may also ask in the chat before it goes ahead. | Once, with the whole prompt. Then for each edit, command or web page its agent wants, as it works. |
-| Sending a message | The same. | Once, every time. Then whatever that thread asks at the access it has. |
-| Stopping a thread | The same. | Nothing for work Muse's own words began in its thread. Once for any other. |
+| | Muse | Trek, on **Ask me first** | Trek, on **Run Trek for me** |
+|---|---|---|---|
+| A question | Before it reaches the Worker's address, until the person picks **Always allow this site**. **Allow once** is one network request, and a question takes several. | Nothing | Nothing |
+| A change that can be undone | The same. It may also ask in the chat before it goes ahead. | Once | Nothing. It's in the Activity with **Undo**. |
+| Starting a thread that asks before it acts, or messaging one | The same. | Once | Nothing |
+| Starting one with more access | The same. | Once: the card has the whole prompt, the project, agent, model and access, and it runs at that | The same card |
+| Messaging one with more access | The same. | Each time, or once an hour: **Allow messages to this thread for an hour** | The same card |
+| Anything else (below, "What needs a yes") | The same. | Every time | Every time |
 
-So a start is one yes in Trek before anything runs, and more only if its agent wants to change
-something. **Start threads without asking me** takes away that first one, in one project, and no other;
-it's off until the person turns it on. What Muse asks is Meta's: for connectors it lists, its
-guidelines have a sensitive write asked about on every use. Trek counts none of that as a yes.
+What Muse asks is Meta's: for connectors it lists, its guidelines have a sensitive write asked about on
+every use. Trek counts none of that as a yes.
+
+The hour is a chip over the thread's composer, with how long is left and a ✕ that ends it. It's for that thread as it was: it's over when
+the thread's access, agent or account changes, when Muse is turned off or held to looking, when the
+project isn't shared any more, and when Trek quits.
 
 ### Trying it by hand
 
@@ -144,8 +151,7 @@ On the Mac, once:
 1. In Trek, open **Bots**, **Connect**, **Muse**, and sign in on its page.
 2. In its settings, under **Let Muse use Trek**, press **Deploy** and sign in to Cloudflare if it asks.
    The address fills itself in. Press **Turn on**: it says **Connected**.
-3. Under **Muse may**, pick **Read and start work**, and switch on one project. Leave **Start threads
-   without asking me** off.
+3. Under **Muse may**, pick **Ask me first**, and switch on one project.
 4. **Copy** the message for Muse and send it in Muse's chat. If Muse has a Trek connector already, ask
    it to delete that one first. When Muse asks for the token in its private box, **Copy** the key in
    Trek and paste it there. When it asks to reach the address, pick **Always allow this site**.
@@ -159,6 +165,8 @@ On the phone, type these in the Muse app, in any chat (put the project's name fo
 | **Start a thread in acorn: say what this project is, and change nothing.** | It hasn't started, and needs a yes in Trek, on the Mac (or the iPhone, if its Trek is new enough to give one). The card there has your words, whole. Press **Allow**. |
 | **Did it start, and what did it say?** | That it's working, or finished, and then what its agent said. |
 | **Tell it to say that again in one sentence.** | It isn't sent yet, and needs a yes in Trek. This time press **Deny**. Ask **Did it go?**: the answer in Trek was no, and nothing was sent. |
+| In Trek, pick **Run Trek for me**. Then: **Make Trek dark, and rename that thread to Tour.** | Both are done, with nothing to allow. They're in Muse's Activity, and **Undo** puts each back. |
+| **Push acorn.** | A card in Trek, as for anything that leaves the computer. Press **Deny**. |
 | Quit Trek on the Mac, then: **What are my agents doing now?** | Trek is closed, or its computer is asleep or offline. Open Trek again, and it answers again. |
 
 Worth writing down: how often Muse itself asked, and whether it showed an id. If it says it can't
@@ -176,43 +184,150 @@ address). Its page has what Muse may do and where, its Activity, and two buttons
   shows none of Muse itself.
 - **Turn off** is the one on the computer, done there at once.
 
-Everything that gives Muse more stays on the computer: turning it on, starting work, a project,
-starts without asking, the keys. There's no request for any of them, so a phone that's been taken
+Everything that gives Muse more stays on the computer: turning it on, its level, a project, the notes,
+the keys. There's no request for any of them, so a phone that's been taken
 over can't make one up. The page never gets the Worker's address or a key.
 
 A card is on its thread on the phone as on the computer, with **Allow** and **Deny**. One longer than
-fits is opened in full before Allow takes it. It's news like any approval: with notifications on,
+fits is opened in full before Allow takes it. For a message to a thread that does more than ask, there's
+**Allow messages for an hour** as well. It's news like any approval: with notifications on,
 "Needs your approval: Muse wants to start “…”" comes when the app is closed, and tapping it opens the
 thread with the card. Deny leads back to the threads, as a thread Muse asked to start goes with the
 answer.
 
 ## What Muse can do
 
+What the iPhone app can, near enough: Muse is a second caller of the phone link's own functions
+(`HostRequest`, `crates/trek-remote/src/host.rs`), and none is written twice. Between the two is one
+table, `muse_policy::ruling`, with a class for each request and each of its variants:
+
+- **Look**: it only reads.
+- **Everyday**: it can be put back, or (a stop, a message to what asks first) does nothing by itself.
+- **Tap**: it needs a yes in Trek, every time, whatever the level.
+- **Never**: not with a yes either. Muse itself (its level, projects, notes and keys have no request at
+  all, and nor has the phone server), an agent's request for permission, a secret an agent asks for,
+  files and pictures, and what would lose work.
+
+The match has no arm for "anything else": a request added to the phone link doesn't compile until
+it's in there. What the table can't see, a caller says in `Facts` (what the thread may do unasked, and
+whose it is), which start out as the careful answer. Every request Muse makes goes through
+`Workspace::muse_through`, which looks it up again as it's made.
+
+The person picks one of three levels under **Muse may**: **Look only**, **Ask me first** (a card for
+everyday things and for taps) and **Run Trek for me** (everyday things at once, a card for taps).
+
+### The tools
+
 Meta's connector guidelines ([platform.muse.ai/docs](https://platform.muse.ai/docs)) class each
-tool as a read, a write or a sensitive write. The descriptions start with the class and state what
-the tool does; none tells Muse when to use it. The MCP annotations say the same.
+tool as a read, a write or a sensitive write, so no tool here has two classes in it. The descriptions
+start with the class and state what the tool does; none tells Muse when to use it. The MCP annotations
+say the same.
 
 | Tool | Class | Says or does |
 |---|---|---|
 | `list_threads` | Read | What the agents are doing: up to 10 waiting for the person, 10 working, and the latest 5 that finished, failed or are paused, with the start of their agents' words. In one `project`, or those with the words of `find` in the title |
-| `read_thread` | Read | How one thread stands, and its agent's latest answer, up to 8,000 characters |
+| `read_thread` | Read | How one thread stands and what it runs on, and one part of it: its agent's latest answer, its transcript a page at a time, the files changed, one file's diff, its sub-agents, or its work in the background |
 | `needs_you` | Read | The threads waiting for the person, for what kind of answer, and where it's given. Of an approval, here and in the other two, a few words of what it's for (below) |
 | `list_projects` | Read | The shared projects, by name |
-| `start_thread` | Sensitive write | A new thread in a shared project, after the person's yes |
-| `send_message` | Sensitive write | A message to a thread, after the person's yes, every time |
-| `stop_thread` | Write | Stops a thread's turn: at once when it's Muse's own words at work in a thread Muse started, any other after the person's yes |
+| `whats_new` | Read | What's changed since the last call, by the value that one ended with |
+| `search` | Read | Threads with some words, and a line around them |
+| `look_at` | Read | Usage, the recap, notes, bots, settings, models, connections, the catalogue of those that can be added, the computers Trek reaches, or Muse's own requests and what came of them |
+| `change_thread` | Write | Rename, pin, settle, snooze, wake, archive, resume, compact, take a message out of the queue, or another agent, model, effort or plan mode |
+| `stop_thread` | Write | Stops a thread's turn. On **Ask me first**, Muse's own words at work in a thread it started stop at once |
+| `change_settings` | Write | The theme, notifications, and the model and effort new threads start with |
+| `write_note` | Write | A new note, or one's whole text by the version it read |
+| `turn_off` | Write | Pauses a bot, or turns a connection off |
+| `start_thread` | Sensitive write | A new thread in a shared project |
+| `send_message` | Sensitive write | A message to a thread, or to a bot |
+| `answer_agent` | Sensitive write | An answer to an agent's questions, or its plan approved or sent back |
+| `change_access` | Sensitive write | What a thread may do unasked, or what new ones get |
+| `act_on_thread` | Sensitive write | Delete it, take back or repeat its last turn, copy it, stop a sub-agent or background work, send its failing checks, go on with the other account |
+| `git_action` | Sensitive write | Commit, push, switch branch, merge or remove the worktree, merge the pull request, resolve its conflicts, run its checks again |
+| `connect` | Sensitive write | Add a connection from the catalogue, sign in, turn on, fill in, sign out, remove |
+| `manage_bot` | Sensitive write | Hire one, let a paused one go on, remove one |
+| `manage_trek` | Sensitive write | Clone a project, delete a note, a permission rule, spend a limit's reset, and the settings that decide what agents do by themselves or where notifications go |
 
 A thread Muse starts is titled as any other: by its first line, then by a short title once its agent
 has answered. **From Muse** in the thread says where it came from.
 
-No tool gives a file, where one is, a setting, an account, a secret, or how much access a thread has,
-and one that failed says only that it did. None answers an approval, a question or a plan, and a
-message to a thread that's waiting for one is refused, since it could be taken for the answer. So is
-one to a thread that's still working or paused at a usage limit, since it would run later. Threads of
-bots, sub-agents, side chats, Editor mode, other computers, other apps (gone on with in Trek or not)
-and no project aren't there for Muse. Nor is what's made from one of them: its forks, what it's handed off to, and the threads its
-agent starts. Trek kept no record of that before, so the first time it opens its threads with this,
-every fork made until then (a thread named "… (fork)") is hidden from Muse as well, and stays so.
+### What needs a yes
+
+Everything the last eight of those tools do, but for three things on **Run Trek for me**: starting a
+thread that asks before it acts, messaging one, and messaging a bot that does. "Asks before it acts" is
+**Supervised** on an agent Trek holds to the project. A start on Codex always has a card, since its
+sandbox lets it read any file on the computer unasked, and so has a message to a thread or a bot there.
+So has one to a thread of the person's where Trek's Browser, a connection or a rule of theirs acts
+without asking, and one to a bot that's connected to something, or that a rule of its own or of the
+person's lets act.
+
+A start in a project Muse had cloned has a card until the person has started a thread there: what's in
+it may run as soon as an agent starts, and somebody else wrote it.
+
+A changed access has a card both ways. In a thread above asking first, so has plan mode off, and another
+agent that would take over at once. Resume, try again, go on at the reset and compact don't, whatever
+the thread's access: nothing in them is Muse's to word, and the agent goes on with what the person
+gave it.
+
+A thread that waits for an answer is the person's: nothing Muse sends, changes or sets going there is
+done until it's answered, as any of it could be taken for the answer. `answer_agent` is the one way,
+with its card.
+
+### The card, and after
+
+It says which agent goes on and with what access, wherever one does. Of a thread Muse renamed, it says
+what it was called before. A merge names the pull request's latest commit, and is of that commit only;
+that its branch goes with it is said too. A push says where to, and whether the branch is new there. A
+commit lists its files before its message, so nothing in the message passes for one of them.
+
+While it's up, the answer to Muse says what it waits for and gives a `trek://thread/…` link to it.
+It goes ahead by itself after the yes, and `look_at` with `requests` says later what came of it.
+Before it's done Trek works the whole thing out again: when what the card said isn't so any more, or
+Muse may do less, nothing is done and Muse is told. Permission rules also need **Let a paired phone
+change these rules**, and Full access needs to have been unlocked in Trek.
+
+### Undo
+
+Each everyday change is in Muse's Activity with what it was before, and **Undo** puts it back, once, all
+of it: a settled thread gets its pin again. A stop, a message, a resume, a try again and a compact can't
+be, and say what happened instead. What Undo couldn't bring back isn't done: a thread with messages
+waiting or work in its background isn't archived by Muse, nor a message with pictures taken from the
+queue. Keys the person gave a thread's agent for its session are forgotten when it's archived, by anyone,
+and Undo doesn't bring those back. Muse has no tool that undoes.
+
+In the Activity, two or more calls in a row that only looked are one line, "12 calls that changed
+nothing", which opens.
+
+### Connections and keys
+
+Muse adds only what's in Trek's catalogue, by name, at the address it has there. Where the person's own
+server has one, the card shows it, and where the key would go. The card of one that runs on the computer
+says so, with its command. A value of more than one line is refused, and so is one that would name the
+program to run (dbt's). One that signs in opens its sign-in in Trek's Browser after the yes. Looking at
+the connections starts none of them: one Trek hasn't checked is "not checked yet".
+
+A key is given as a reference to where it's kept (`op://vault/item/field`, `bw://`, `bws://` or
+`keychain://NAME`), which the card shows. After the yes Trek reads it through the layer that fills in
+secrets for agents (`crates/trek-core/src/secrets`), which logs it (Settings, Connections, Activity),
+and puts it in the connection. Muse is told only that it was added, or that the key couldn't be read. A
+value that isn't a reference is refused, with words that ask for one: it isn't in the answer, the
+Activity, the log or any file. A connection's new address doesn't get the key it has: that has to be
+given again.
+
+### What isn't there
+
+A file but for its diff, and no diff of one that's there to hold keys (`.env` and the like); where
+anything is on the disk; an account's email or plan; a key; the names of the person's computers; why a
+thread failed or a bot doesn't work, which can name any of those. Known secrets, text shaped like one and the home folder's path are cut from everything, and
+something found only by what was cut isn't found. Threads of bots, side chats, Editor mode, other
+computers, other apps (gone on with in Trek or not) and no project aren't there for Muse. Nor is what's
+made from one of them: its forks, what it's handed off to, and the threads its agent starts. Trek kept
+no record of that before, so the first time it opens its threads with this, every fork made until then
+(a thread named "… (fork)") is hidden from Muse as well, and stays so. What a bot last said is there
+with **All projects**.
+
+A message to a thread that waits for an answer is refused, since it could be taken for one
+(`answer_agent` gives those). So is one to a thread that's still working or paused at a usage limit,
+since it would run later.
 
 Every call is in the bot's Activity: when, which tool, what it was about, and what came of it. So is
 being turned on or off, and each request that went unanswered because of it.
@@ -229,19 +344,27 @@ person wants it.
 
 | What could go wrong | What holds |
 |---|---|
-| Muse is talked into running something here | Off until turned on, and then read only with no project. Starting is another switch. Each start shows the whole prompt, the project, the agent and its access on a card in Trek, or on the phone, and does nothing without a yes. |
-| The person allows starts in a project ahead of time, and an injected one comes | **Start threads without asking me** is per project, off by default, and only for starts. A thread on Claude Code asks before every edit, command and web page, whatever the person's own rules in Trek or Claude Code's settings allow, and before it reads, searches or lists anything outside the project. That goes for Claude Code's own folder too, where old transcripts are, and its memory of the project is off. It has no connections and none of Trek's tools (its Browser, secrets, other threads' transcripts). Claude Code has only its tools for working in a folder there, by name: none that messages the person's other sessions, publishes a page, starts a cloud agent or a schedule, runs a skill, or starts sub-agents. Codex runs commands in its read-only sandbox without asking: they change nothing and reach no network, but they can read any file on the computer, and Trek hears of them only as they run. So a start on Codex always asks. At most 3 threads work, wait for the person or wait out a usage limit at once, and 6 start in an hour. |
-| An injected start reads the project and reports it | A thread reads its own project without asking, and Muse can read its answer. **Allowing starts without asking in a project lets Muse learn whatever is in that folder**, `.env` files included but for what's cut out of every answer (below). |
-| A thread of Muse's is given more access | It stays at asking first, however the level is picked (the composer, the palette, a shortcut, the phone), and on an agent that keeps to what it's given. So do its forks, side chats, sub-agents and the threads that carry on from it, and one kept with more than that is read back with the least. That's kept on the thread, so it holds with Muse turned off or removed. |
-| A message steers a thread that has Full access | A message is asked about every time, with no "always" and no "for the session". The card says the thread's agent and access, and when either has changed by the yes, nothing is sent. Another agent the person has picked there waits for their own next message. One that waits for the agent's update to finish is held to the same, and dropped if either changed in the meantime. The same goes for a start, and a yes to a stop is for the turn that was running when Muse asked. |
+| Muse is talked into running something here | Off until turned on, and then it only looks, at no project. Doing anything is another level. A start shows the whole prompt, the project, the agent, the model and its access on a card in Trek, or on the phone, and does nothing without a yes, but for one on **Run Trek for me** that asks before it acts. |
+| It's talked into raising access first, then starting or messaging | Each is a tap of its own. A start that names no access gets **Supervised**, whatever new threads get. A message has a card by what the thread may do now, and when that changed by the yes it isn't sent. |
+| It's talked into a way round: a bot, a rule, a connection, the settings, a thread it started | A bot that does more than ask, has rules or connections, or runs on an agent Trek doesn't hold is messaged with a card, and hired at asking first; the card says what it can use. Rules, connections and the settings that matter are taps. A thread it started has none of Trek's tools. Nothing of Muse's own is among the settings, the bots or the threads it can name, and it can't answer a card of its own. |
+| A connection is added with somebody else's address, or a key sent there | Only what's in the catalogue, at its own address. Where the address is the person's to give, the card says it, and "The key is sent to …". |
+| A change lets through what an agent waits to do | Nothing is changed in, sent to or set going in a thread that waits for an answer, nor a bot whose chat does. In Trek itself, only a new level answers what it covers: another model or effort never does. |
+| A thread is given a harmless name, then deleted or messaged | The card says what Muse renamed it from. A card that's up when the name changes is no longer good. |
+| The pull request, the files or the start change between the card and the yes | What the card said is worked out again and has to be the same. GitHub is asked to merge the commit on the card and no other. |
+| It has somebody's project cloned, then starts a thread there | A clone is a tap, with the address. The first start there is one as well, until the person has started a thread in it themselves. |
+| Notifications are sent to somebody else's server | A tap, with both addresses on the card: they say what the agents are doing. |
+| Muse runs Trek, and an injected start comes | It runs unasked only at asking first. A thread on Claude Code asks before every edit, command and web page, whatever the person's own rules in Trek or Claude Code's settings allow, and before it reads, searches or lists anything outside the project. That goes for Claude Code's own folder too, where old transcripts are, and its memory of the project is off. It has no connections and none of Trek's tools (its Browser, secrets, other threads' transcripts). Claude Code has only its tools for working in a folder there, by name: none that messages the person's other sessions, publishes a page, starts a cloud agent or a schedule, runs a skill, or starts sub-agents. Codex runs commands in its read-only sandbox without asking: they change nothing and reach no network, but they can read any file on the computer, and Trek hears of them only as they run. So a start on Codex always asks. At most 6 threads of its work, wait for the person or wait out a usage limit at once, and 12 start in an hour. |
+| An injected start reads the project and reports it | A thread reads its own project without asking, and Muse can read its answer. **Letting Muse run Trek lets it learn whatever is in a shared project's folder**, `.env` files included but for what's cut out of every answer. |
+| A thread of Muse's is given more access | It's held to asking first until the person picks another level for it, or says yes to a card that does, and that lets go of that thread only: its forks, side chats, sub-agents and the threads that carry on from it stay held. It's kept on the thread, so it holds with Muse turned off or removed. |
+| A message steers a thread that has Full access | A message is asked about, each time or once an hour for that thread. The card says the thread's agent and access, and when either has changed by the yes, nothing is sent. Another agent the person has picked there waits for their own next message. One that waits for the agent's update to finish is held to the same, and dropped if either changed in the meantime. The same goes for a start, and a yes to a stop is for the turn that was running when Muse asked. |
 | The agent takes Muse's words for the person's | The message says it's from Muse and is outside text, between random marks made for it, and the thread shows it under **From Muse**. Put back in the composer to edit, it still begins "From Muse:" and picks no one to consult, and shortened for another agent to carry on from, it's still between its marks. An `@file` in it attaches nothing. |
 | The card hides what it's asking | Over 6,000 characters or with control characters in it, a call is refused. Characters that draw nothing or turn text around are taken out (what picks an emoji's look or joins two stays only in an emoji), and long stretches of blanks and empty lines closed up, before it's shown: what's shown is what's sent. When it's more than fits, Allow waits until its end has been scrolled to, in a side pane too (on the phone, until it's opened in full). An Allow from a device that doesn't say the whole of it was there to read is refused, so an iPhone app from before this can only say no, and Muse isn't told to send the person there. |
-| The person is asked until they give in | 3 cards at most at once. After 3 noes in an hour with no yes between, Muse asks for nothing more in that hour. The noes are counted in memory too. |
-| Muse is used to read what's here | Only shared projects. An answer has Trek's known secrets, anything shaped like a secret, and the home folder's path cut out. But an agent's answer can quote the project: **sharing a project means Muse, and so Meta, may be told what its agents say about it.** |
+| The person is asked until they give in | 3 cards at most at once and 20 an hour, whichever tool they're from. After 3 noes in an hour with no yes between, Muse asks for nothing more in that hour. The noes are counted in memory too. |
+| Muse is used to read what's here | Only shared projects, and the notes by a switch of their own. An answer has Trek's known secrets, anything shaped like a secret, and the home folder's path cut out, from the whole of a text before a part of it is taken. A diff follows no link out of the project. But **sharing a project means Muse, and so Meta, may be told what its agents say and do there, and what's in the files they change.** |
 | What an approval is for says too much, or is there to talk Muse or the person into a yes | It's there so the person can tell whether it's worth going to look. Of a command there are its first four plain words at most, up to the first option's value, quote, address or anything shaped like a key, with "…" where there's more: "run “git push --force …”". Of an edit there's the file's name, of a web page its site, of a tool its name, and of anything else only that it's an approval. It's in quotes it can't close, said to be the agent's words. No tool takes the yes: that's on the card, under all of it. A password written as a plain word right after a command would get through. |
 | A retry starts a second thread | Each action has a `request_id`, kept a week as a hash. The same one gets what became of the first; the same one with other arguments is refused. |
 | A call arrives while the computer sleeps, and is acted on hours later | Trek takes a call and begins only when the Worker still wants it, and says so within 10 seconds by the clock. One given up on is dropped. |
-| A flood of calls | 60 a minute at the Worker and again in Trek, 64 KB each and sent within 10 seconds, 8 at once, 20 messages and 20 stops an hour. Trek keeps the hourly counts in memory, so they start again when Trek does and on **Turn off**; what asks first still asks. |
+| A flood of calls | 60 a minute at the Worker and again in Trek, 64 KB each and sent within 10 seconds, 8 at once, 40 messages, 60 changes and 20 stops an hour. Trek keeps the hourly counts in memory, so they start again when Trek does and on **Turn off**; what asks first still asks. |
 | Muse's key leaks | It reads what the person shared, and its actions still wait for their yes. **Replace** ends it at once. |
 | Trek's key leaks | Whoever has it could stand in for Trek, and answer Muse's calls with anything. It never leaves the keychain but for the Worker; Trek says "Another Trek is connected" and **Replace** ends it. |
 | The Worker, or the Cloudflare account, is taken over | It can read the calls and answers passing through, and make calls up. Trek checks everything itself, so it gains what Muse's key gives and no more. |
@@ -296,12 +419,12 @@ sign for such a client to fall back. A wrong key gets 401.
 | Worker | `go {id}` or `gone {id}` | Begin, or it was given up on |
 | Trek | `answer {id, text, error}` | |
 
-Trek has 5 seconds to take a call and 28 to answer. A start, message or stop waits 20 seconds for
-the person, then says it waits and where; `read_thread`, or the same `request_id`, says later what
-became of it. The card stays up an hour at most. While a Mac sleeps that hour stops, so by the clock
+Trek has 5 seconds to take a call and 28 to answer. One that needs a yes waits 20 seconds for the
+person, then says it waits and where; `look_at` `requests`, `read_thread`, or the same `request_id`,
+says later what became of it. The card stays up an hour at most. While a Mac sleeps that hour stops, so by the clock
 it can be there longer; nothing is done with it without the person either way. A message of the
 person's in that thread takes it down, as it does any other. With no line open, Muse hears that Trek
-is closed or its computer asleep or offline, and for a start, message or stop that nothing was done.
+is closed or its computer asleep or offline, and for anything but a read that nothing was done.
 The line closes with 4000 when another Trek takes over, 4001 when turned off.
 
 `DELETE /trek` forgets Muse's key and closes the line.
@@ -325,7 +448,10 @@ sign-in, two accounts, a new workers.dev name, and a deploy that's refused.
 - `cargo test -p trek-agents --test rules_live -- --ignored --test-threads=1 claude`: the real Claude
   Code, as above.
 - `cargo test -p trek-core --lib bots::muse`: keys, calls, marks, the line.
-- `cargo test -p trek-app --test muse_control`: every call, against what it did here.
+- `cargo test -p trek-remote --lib muse_policy`: the class of every request and variant.
+- `cargo test -p trek-app --test muse_control`: every call, against what it did here. `deeds` has what
+  Muse does and its Undo, `hostile` what a planted call tries, `cards` what a card says and that a yes
+  is to that alone.
 - `crates/trek-app/src/panels/browser/fixtures/muse_control.py`: the whole way, with the Worker in
   `wrangler dev` on this computer, isolated Trek, and an MCP client in Muse's place. Deploy is
   pressed for real too: wrangler runs in Trek's terminal and deploys to a stand-in for Cloudflare.

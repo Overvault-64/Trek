@@ -4021,7 +4021,7 @@ impl ThreadView {
                 let merge = (card.url.is_some() || card.number.is_some()).then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-                        ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, cx));
+                        ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, None, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
                 let resolve = {

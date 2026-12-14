@@ -5,6 +5,8 @@
 //! about every time. How each call is classed is `trek-remote`'s `muse_policy`. The line itself is `trek-core`'s `bots::muse_link` and the Worker's
 //! own tests; the whole way through a real Worker is `panels/browser/fixtures/muse_control.py`.
 
+#[path = "muse_control/cards.rs"]
+mod cards;
 mod common;
 #[path = "muse_control/deeds.rs"]
 mod deeds;
