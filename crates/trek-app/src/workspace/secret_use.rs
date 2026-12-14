@@ -84,13 +84,26 @@ pub struct CardInfo {
     pub references: Vec<String>,
     /// Whether it may be allowed for longer than once.
     pub grants: bool,
+    /// Why it's asked every time in this thread, as `EveryTime::Trek` names it
+    /// ([`Workspace::secret_each_time`]).
+    pub each_time: Option<&'static str>,
 }
+
+/// What a card for a secret says Trek always asks about, when Muse's words are behind it.
+const MUSE_REASON: &str = "a secret in work Muse asked for";
+/// And when a bot asks.
+const BOT_REASON: &str = "a secret a bot uses";
 
 /// The references on each open card, by request id.
 static CARDS: LazyLock<Mutex<HashMap<String, CardInfo>>> = LazyLock::new(Default::default);
 
 pub fn card_info(request_id: &str) -> Option<CardInfo> {
     CARDS.lock().unwrap().get(request_id).cloned()
+}
+
+/// Why the secret's card `request_id` is asked every time, if it is.
+pub(super) fn each_time(request_id: &str) -> Option<&'static str> {
+    CARDS.lock().unwrap().get(request_id)?.each_time
 }
 
 /// A use being asked about.
@@ -109,6 +122,8 @@ struct Ask {
     why: String,
     /// What it fills (`Mode::Fill`).
     fill: Option<FillInto>,
+    /// Why the user's grants don't count for it ([`Workspace::secret_each_time`]).
+    each_time: Option<&'static str>,
 }
 
 /// The field of the page a fill goes into.
@@ -205,12 +220,14 @@ impl To {
 }
 
 impl Ask {
-    /// Whether it may be allowed for longer than once, or is already: a fill only on a public https
-    /// site, when its form goes nowhere else and no agent's script was there.
+    /// Whether it may be allowed for longer than once, or is already: never where each use is asked
+    /// about, and a fill only on a public https site, when its form goes nowhere else and no
+    /// agent's script was there.
     fn grantable(&self) -> bool {
-        self.fill
-            .as_ref()
-            .is_none_or(|f| grants::fill_grantable(&f.origin) && f.sends.is_empty() && !f.scripted)
+        self.each_time.is_none()
+            && self.fill.as_ref().is_none_or(|f| {
+                grants::fill_grantable(&f.origin) && f.sends.is_empty() && !f.scripted
+            })
     }
     fn references(&self) -> Vec<String> {
         self.secrets.iter().map(|(_, r)| r.text.clone()).collect()
@@ -462,7 +479,10 @@ impl Workspace {
             if trek_ipc::browser::FILLS {
                 out.push_str(", or browser_fill_secret to sign in on a page in the Browser");
             }
-            out.push_str(". Each use asks the user unless they granted it for this project.");
+            out.push_str(match self.secret_each_time(thread) {
+                Some(_) => ". Each use asks the user in this thread, whatever they granted.",
+                None => ". Each use asks the user unless they granted it for this project.",
+            });
         }
         out
     }
@@ -573,6 +593,7 @@ impl Workspace {
             hosts,
             why,
             fill: None,
+            each_time: self.secret_each_time(&call.thread),
         })
     }
 
@@ -687,6 +708,7 @@ impl Workspace {
                 sends: into.sends.clone(),
                 scripted: into.scripted,
             }),
+            each_time: self.secret_each_time(thread),
         })
     }
 
@@ -719,6 +741,41 @@ impl Workspace {
                 self.secret_note(&ask.thread, format!("Couldn't fill {refs}"), cx);
             }
         }
+    }
+
+    /// Why each use of a secret is asked about in `thread`, whatever the user granted its
+    /// project, if it is. "Allow in this project" is their word for their own work: it doesn't
+    /// answer a bot, nor what Muse's words set going. That's a turn they began, and any thread
+    /// started or carried on from one Muse has written in (its agent's words are all that one has,
+    /// and it can be sent more of them).
+    fn secret_each_time(&self, thread: &str) -> Option<&'static str> {
+        if self.thread_bot(thread).is_some() {
+            return Some(match self.is_muse_thread(thread) {
+                true => MUSE_REASON,
+                false => BOT_REASON,
+            });
+        }
+        let mut seen: Vec<String> = vec![];
+        let mut next = vec![thread.to_string()];
+        while let Some(id) = next.pop() {
+            if seen.contains(&id) {
+                continue;
+            }
+            if self.muse_began(&id) {
+                return Some(MUSE_REASON);
+            }
+            if let Some(t) = self.thread(&id) {
+                for from in [&t.started_by, &t.continued_from].into_iter().flatten() {
+                    if self.muse_wrote_in(from) {
+                        return Some(MUSE_REASON);
+                    }
+                    next.push(from.clone());
+                }
+                next.extend(t.parent_id.clone());
+            }
+            seen.push(id);
+        }
+        None
     }
 
     /// Whether the user's grants cover all of `ask` without a card, and which grant if so.
@@ -830,6 +887,7 @@ impl Workspace {
             CardInfo {
                 references: ask.references(),
                 grants: ask.grantable(),
+                each_time: ask.each_time,
             },
         );
         cx.spawn(async move |this, cx| {
@@ -900,6 +958,9 @@ impl Workspace {
         let Some(project) = ask.project.clone() else {
             return "allowed once (this thread has no project to grant it in)".into();
         };
+        if ask.each_time.is_some() {
+            return "allowed once (Trek asks each time here)".into();
+        }
         if !ask.grantable() {
             return "allowed once (Trek asks each time on a page that isn't a public https site)"
                 .into();
@@ -1438,6 +1499,7 @@ mod tests {
             ),
             why: "Check the test balance".into(),
             fill: None,
+            each_time: None,
         };
         let (title, detail) = card_text(&ask, true);
         assert_eq!(title, "Use a secret: op://Dev/Stripe/test-key");
@@ -1524,6 +1586,7 @@ mod tests {
                 sends: String::new(),
                 scripted: false,
             }),
+            each_time: None,
         };
         let (title, detail) = card_text(&ask, false);
         assert_eq!(title, "Use a secret: vault://example.com/alice");
@@ -1676,6 +1739,7 @@ mod tests {
             hosts: Err("it's built as it runs".into()),
             why: "x".into(),
             fill: None,
+            each_time: None,
         };
         let (_, detail) = card_text(&ask, false);
         assert!(detail.contains("\n    Sends to: no host"), "{detail}");

@@ -268,7 +268,7 @@ impl Workspace {
 
     /// Whether the turn `thread` is in, or was in last, began with Muse's words. What the person
     /// put into it since (an answer, a command, a word to steer it) doesn't make it theirs.
-    fn muse_began(&self, thread: &str) -> bool {
+    pub(super) fn muse_began(&self, thread: &str) -> bool {
         let live = self.live.get(thread);
         if let Some(muse) = live.and_then(|l| l.muse_turn) {
             return muse;
@@ -276,6 +276,15 @@ impl Workspace {
         match live.filter(|l| l.loaded) {
             Some(l) => began(&l.items[..]),
             None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| began(&i)),
+        }
+    }
+
+    /// Whether Muse has written in `thread`, in this turn or one before.
+    pub(super) fn muse_wrote_in(&self, thread: &str) -> bool {
+        let its = |i: &Item| matches!(i, Item::User { text, .. } if said_by_muse(text).is_some());
+        match self.live.get(thread).filter(|l| l.loaded) {
+            Some(l) => l.items.iter().any(its),
+            None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| i.iter().any(its)),
         }
     }
 

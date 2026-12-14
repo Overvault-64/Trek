@@ -2005,7 +2005,7 @@ tests = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/refere
 [[feature]]
 id = "secret-grants-and-activity"
 area = "Agents"
-what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule; every request, answer, use and grant is in Settings › Connections › Activity, whose log is hash-chained and exports as CSV"
+what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule, and never for a bot or work Muse asked for, which ask each time; every request, answer, use and grant is in Settings › Connections › Activity, whose log is hash-chained and exports as CSV"
 macos = "yes"
 windows = "yes"
 linux = "yes"

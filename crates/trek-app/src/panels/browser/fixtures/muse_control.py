@@ -17,6 +17,7 @@ phone is printed, to give a simulator as a push.
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -32,7 +33,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
 HOLD = "--hold" in sys.argv
 sys.argv = sys.argv[:1]
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 from muse_check import SITE, check, control, count, dev, results, serve, wait_for  # noqa: E402
 
 PORT = 47641
@@ -387,6 +389,37 @@ def allowed(later):
     return later.answer()
 
 
+def a_secret():
+    """The person's own thread, in a turn Muse's message began: its agent asks for a saved sign-in
+    (the Browser's, kept now with a password made now). Trek asks, once at a time, and says why."""
+    port = 47642
+    site = f"http://localhost:{port}"
+    pages = subprocess.Popen([sys.executable, os.path.join(HERE, "serve.py"), str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.6)
+        dev("project", os.path.join(WORK, "acorn"))
+        dev("send", "mock:say The person's own thread.")
+        control("wait", "idle", "60000", ok=False)
+        listed = wait_for(lambda: next((l for l in call("list_threads")[0].splitlines() if "person's own" in l), None), 20)
+        check("the person's own thread is there for Muse", listed, call("list_threads")[0])
+        dev("open", "tool:browser")
+        control("browser", "passwords-add", f"{site} ada@example.test pw{secrets.token_hex(8)}")
+        control("browser", "go", f"{site}/passwords.html")
+        time.sleep(3)
+        # With no user name: Trek marks each `@` of Muse's, and a reference with the mark is refused.
+        fill = f"mock:browser fill=vault://localhost:{port}"
+        sent = allowed(Later("send_message", {"thread_id": ids(listed)[0], "message": fill, "request_id": "check-request-9"}))
+        check("Muse's message goes to it, after a yes", not sent[1] and sent[0].startswith("Sent: "), sent)
+        check("a secret its agent asks for waits for the person", wait_for(lambda: count("allow", "1"), 60))
+        check("to allow once: not for the session, nor in the project", count("allow-session", "0") and count("allow-project", "0"))
+        shot("21-secret-in-its-turn")
+        needs = call("needs_you")[0]
+        check("Muse hears only that there's an approval", "vault://" not in needs and "ada@example.test" not in needs, needs)
+        control("click", "deny")
+    finally:
+        pages.terminate()
+
+
 def run(pid, pages, data):
     # As an MCP client says hello.
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
@@ -505,6 +538,9 @@ def run(pid, pages, data):
     working = wait_for(lambda: (lambda l: l if " Its agent's latest note: “" in l else None)(line()), 20)
     check("one at work says its agent's latest note", working and (" has just started working." in working or " has been working for " in working), line())
     check("and stopped by Muse, it stops", call("stop_thread", {"thread_id": started, "request_id": "check-request-8"})[0].startswith("Stopped: "))
+
+    if sys.platform == "darwin":
+        a_secret()
 
     # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
     threads = len(ids(call("list_threads")[0]))

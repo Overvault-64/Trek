@@ -254,6 +254,10 @@ impl Workspace {
         if super::browser_use::never_for_session(request_id) || self.asks_always_for_muse(id) {
             return false;
         }
+        // Nor a secret a bot uses, or Muse's words are behind.
+        if super::secret_use::each_time(request_id).is_some() {
+            return false;
+        }
         self.live
             .get(id)
             .and_then(|l| l.permissions.iter().find(|p| p.request_id == request_id))
@@ -279,6 +283,9 @@ impl Workspace {
         }
         if super::browser_use::never_for_session(request_id) {
             return Some(EveryTime::Trek(EVERY_CALL_REASON));
+        }
+        if let Some(why) = super::secret_use::each_time(request_id) {
+            return Some(EveryTime::Trek(why));
         }
         if request.prompt.is_none() && self.asks_always_for_muse(id) {
             return Some(EveryTime::Trek(super::muse_control::THREAD_REASON));

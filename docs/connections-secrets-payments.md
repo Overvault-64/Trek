@@ -443,7 +443,9 @@ A **grant** is the user's yes, ahead of time, for one project. Its fields:
   one.
 - **Which threads a grant covers.** A grant covers threads in that project and its worktrees.
   Sub-agents and threads started with `delegate_task` or `start_thread` use the project they run
-  in. A bot or routine with no project has no grants, so every use asks.
+  in. A bot or routine with no project has no grants, so every use asks. Nor does a grant answer
+  for a bot in a project, in a turn Muse's words began, or in a thread started or carried on from
+  one Muse has written in (`Workspace::secret_each_time`): each use asks there, once at a time.
 - **Other computers.** A thread running on another machine resolves on that machine, with that
   machine's providers and grants. Grants don't travel between machines.
 

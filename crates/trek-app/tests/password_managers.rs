@@ -369,6 +369,192 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
     });
 }
 
+/// Uses `REFERENCE` from `id`'s agent both ways (a command, a file) and expects a card for each,
+/// allowed once and no more: no longer length is offered, and one chosen anyway grants nothing.
+async fn asks_each_time(trek: &Trek, cx: &mut TestAppContext, id: &str, whose: &str) {
+    let command = if cfg!(windows) {
+        "echo key=%STRIPE_KEY%"
+    } else {
+        "printf 'key=%s\\n' \"$STRIPE_KEY\""
+    };
+    let uses = [
+        (trek_ipc::RUN_WITH_SECRETS, run_params(command)),
+        (
+            trek_ipc::USE_SECRET,
+            json!({ "reference": REFERENCE, "why": "a config needs it" }),
+        ),
+    ];
+    for (method, params) in uses {
+        let granted = trek_core::secrets::grants::in_memory().len();
+        let rx = call(trek, cx, id, method, params);
+        trek.wait(cx, "a card, or an answer", |ws| {
+            let asked = ws.live.get(id).is_some_and(|l| !l.permissions.is_empty());
+            asked || !rx.is_empty()
+        })
+        .await;
+        if let Ok(said) = rx.try_recv() {
+            panic!("{whose}, {method}: answered without the user: {said:?}");
+        }
+        let (request, ..) = card(trek, cx, id).await;
+        let info = trek_app::workspace::secret_use::card_info(&request).expect("its card");
+        assert!(
+            !info.grants,
+            "{whose}, {method}: a longer length is offered"
+        );
+        trek.read(cx, |ws, _| {
+            assert!(
+                !ws.session_approval_offered(id, &request),
+                "{whose}, {method}"
+            );
+            let why = ws.rule_asking(id, &request).expect("why, on the card");
+            assert!(why.line().contains("secret"), "{}", why.line());
+        });
+        trek.update(cx, |ws, cx| {
+            ws.secret_allow_in_project(id, &request, Length::Hour, cx)
+        });
+        answer(cx, &rx).await.unwrap();
+        assert_eq!(
+            trek_core::secrets::grants::in_memory().len(),
+            granted,
+            "{whose}, {method}: it became a grant"
+        );
+    }
+}
+
+/// "Allow in this project" is the person's word for their own work. Where Muse's words began the
+/// turn, in what that turn sets going, and in a bot's thread, each use is asked about.
+#[test]
+fn a_grant_is_for_the_persons_own_turns_and_not_muses_or_a_bots() {
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let value = made_up_value();
+        stand_in_op(&value);
+        let trek = open_with(cx, |s| {
+            s.secrets.one_password = true;
+            s.permissions.full_access_unlocked = true;
+            s.tools.orchestration = true;
+        });
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.set_hand_holding(Some(&id), HandHolding::FullAccess, cx)
+        })
+        .unwrap();
+        // One of the person's own, started before Muse said anything here.
+        let start = |trek: &Trek, cx: &mut TestAppContext, title: &str| {
+            let params = json!({ "prompt": "mock:say Done", "title": title, "notify": false });
+            call(trek, cx, &id, "start_thread", params)
+        };
+        let started = async |cx: &mut TestAppContext, title: &str| {
+            let rx = start(&trek, cx, title);
+            trek.wait(cx, "the answer", |_| !rx.is_empty()).await;
+            let t = trek.read(cx, |ws, _| {
+                let t = ws.threads.iter().find(|t| t.title == title);
+                t.expect("the thread it started").id.clone()
+            });
+            trek.wait_done(cx, &t, RunState::Idle).await;
+            t
+        };
+        let earlier = started(cx, "Earlier").await;
+
+        // The person grants both uses for an hour, and neither asks again.
+        let use_file = json!({ "reference": REFERENCE, "why": "a config needs it" });
+        let command = if cfg!(windows) {
+            "echo key=%STRIPE_KEY%"
+        } else {
+            "printf 'key=%s\\n' \"$STRIPE_KEY\""
+        };
+        let uses = [
+            (trek_ipc::RUN_WITH_SECRETS, run_params(command)),
+            (trek_ipc::USE_SECRET, use_file),
+        ];
+        for (method, params) in &uses {
+            let rx = call(&trek, cx, &id, method, params.clone());
+            let (request, ..) = card(&trek, cx, &id).await;
+            assert!(
+                trek_app::workspace::secret_use::card_info(&request)
+                    .unwrap()
+                    .grants
+            );
+            trek.update(cx, |ws, cx| {
+                ws.secret_allow_in_project(&id, &request, Length::Hour, cx)
+            });
+            answer(cx, &rx).await.unwrap();
+        }
+        let unasked = async |cx: &mut TestAppContext, thread: &str| {
+            for (method, params) in &uses {
+                let rx = call(&trek, cx, thread, method, params.clone());
+                answer(cx, &rx).await.unwrap();
+                assert!(no_card(&trek, cx, thread), "{method}");
+            }
+        };
+        unasked(cx, &id).await;
+        unasked(cx, &earlier).await;
+
+        // Muse's message, once the person let it be sent: the turn is Muse's.
+        let muses = trek_core::bots::muse_control::from_muse("mock:say Done");
+        trek.update(cx, |ws, cx| ws.send_to(&id, muses, vec![], cx));
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        asks_each_time(&trek, cx, &id, "a turn of Muse's").await;
+
+        // A thread its agent starts there, and what that one starts, have only its words.
+        let next = started(cx, "Next").await;
+        asks_each_time(&trek, cx, &next, "a thread it started").await;
+        // One it had started before can be sent word from that turn.
+        asks_each_time(&trek, cx, &earlier, "a thread it can message").await;
+        // Still so after Trek reads its threads back in.
+        trek.update(cx, |ws, cx| {
+            for t in [&id, &next] {
+                ws.persist_for_test(t, cx);
+                ws.live.remove(t.as_str());
+            }
+            ws.reload(cx);
+            ws.ensure_loaded(&next, cx);
+        });
+        asks_each_time(&trek, cx, &next, "a thread it started, reopened").await;
+
+        // The person's next message makes the thread's turn theirs, and the grant answers.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:say Done".into(), vec![], cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        unasked(cx, &id).await;
+
+        // A bot's thread in the same project, even at the person's level.
+        let bot = trek.update(cx, |ws, cx| {
+            let new = trek_app::workspace::bots::NewTrekBot {
+                name: "Quill".into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            };
+            let bot = ws.bot_add_trek(new, cx).expect("a bot");
+            ws.bot_send(&bot, None, "mock:say hello".into(), vec![], cx);
+            bot
+        });
+        let b = bot.clone();
+        trek.wait(cx, "its thread", move |ws| {
+            let trek = ws.bot(&b).and_then(|b| b.trek.as_ref());
+            trek.is_some_and(|t| !t.threads.is_empty())
+        })
+        .await;
+        let its = trek.read(cx, |ws, _| {
+            ws.bot(&bot).unwrap().trek.as_ref().unwrap().threads[0].clone()
+        });
+        trek.wait_done(cx, &its, RunState::Idle).await;
+        trek.update(cx, |ws, _| {
+            let project = ws.thread(&id).unwrap().project_id.clone();
+            let t = ws.threads.iter_mut().find(|t| t.id == its).unwrap();
+            t.project_id = project;
+            t.hand_holding = HandHolding::FullAccess;
+        });
+        asks_each_time(&trek, cx, &its, "a bot's thread").await;
+
+        for g in trek_core::secrets::grants::in_memory() {
+            trek.update(cx, |ws, cx| ws.secret_revoke(&g, cx));
+        }
+    });
+}
+
 #[test]
 fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
     use trek_app::settings_view::shown;
