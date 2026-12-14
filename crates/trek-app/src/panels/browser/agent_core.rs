@@ -1192,6 +1192,16 @@ mod tests {
             "{found}"
         );
         assert_eq!(found["more"], false);
+        // Nor does it matter what kind of element it is.
+        let quiet = "new El('p', { cursor: 'pointer', text: 'Buy now' });";
+        let found = in_a_page(quiet, true, "JSON.parse(call('buttons')).buttons").unwrap();
+        assert!(
+            found
+                .as_array()
+                .unwrap()
+                .contains(&json!("paragraph \"Buy now\"")),
+            "{found}"
+        );
         // A page with more on it than Trek looks through is asked about.
         let eval = |more: bool| {
             let probe = json!({ "page": "https://shop.example.com/", "buttons": ["link \"Help\""], "more": more });

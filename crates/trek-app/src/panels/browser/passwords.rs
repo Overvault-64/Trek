@@ -285,6 +285,18 @@ struct Script {
     until: Option<u64>,
 }
 
+impl Script {
+    /// Whether it could have left something in tab `tab`'s page `t`: a page of the same site that
+    /// was there while this one was.
+    fn reached(&self, tab: u64, t: &TabPasswords) -> bool {
+        self.tab != tab
+            && self.until.is_none_or(|u| t.born <= u)
+            && (self.origin.is_empty()
+                || self.origin == t.origin
+                || trek_passkeys::vault::fills(&self.origin, &t.origin).is_some())
+    }
+}
+
 /// The most pages with a script Trek remembers after they went.
 const MAX_SCRIPTS: usize = 400;
 
@@ -388,7 +400,11 @@ impl State {
         if self.scripts.len() > MAX_SCRIPTS
             && let Some(i) = self.scripts.iter().position(|s| s.until.is_some())
         {
-            self.scripts.remove(i);
+            // The pages it could have reached that are still open keep what it meant for them.
+            let gone = self.scripts.remove(i);
+            for (tab, t) in &mut self.tabs {
+                t.scripted |= gone.reached(*tab, t);
+            }
         }
     }
 
@@ -409,14 +425,7 @@ impl State {
         let Some(t) = self.tabs.get(&tab) else {
             return false;
         };
-        t.scripted
-            || self.scripts.iter().any(|s| {
-                s.tab != tab
-                    && s.until.is_none_or(|u| t.born <= u)
-                    && (s.origin.is_empty()
-                        || s.origin == t.origin
-                        || trek_passkeys::vault::fills(&s.origin, &t.origin).is_some())
-            })
+        t.scripted || self.scripts.iter().any(|s| s.reached(tab, t))
     }
 
     /// The other tabs whose open page could reach into tab `tab`'s.
@@ -1392,6 +1401,29 @@ mod tests {
     fn the_script_is_whole() {
         assert!(JS.contains("__trekFill") && JS.contains("isTrusted"));
         assert!(!JS.contains("eval("));
+    }
+
+    #[test]
+    fn a_page_a_script_reached_waits_for_a_reload_however_many_came_since() {
+        let mut s = State::default();
+        let site = |s: &mut State, tab: u64, origin: &str| {
+            let t = s.tabs.entry(tab).or_default();
+            t.origin = origin.into();
+            t.born = 1;
+        };
+        site(&mut s, 1, "https://a.example");
+        site(&mut s, 2, "https://other.example");
+        site(&mut s, 3, "https://a.example");
+        s.script_ran(3);
+        s.page_went(3, 5);
+        assert!(s.reached_by_script(1) && !s.reached_by_script(2));
+        for tab in 10..(10 + super::MAX_SCRIPTS as u64 + 5) {
+            site(&mut s, tab, "https://elsewhere.example");
+            s.script_ran(tab);
+            s.page_went(tab, 6);
+        }
+        assert!(!s.scripts.iter().any(|r| r.tab == 3), "its record is gone");
+        assert!(s.reached_by_script(1) && !s.reached_by_script(2));
     }
 
     #[test]

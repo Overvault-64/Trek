@@ -166,12 +166,7 @@ async function chrome() {
   const child = spawn(chromePath, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const quit = () => {
     child.kill();
-    // Chrome may still be writing there as it goes: a folder left in the temp one fails nothing.
-    setTimeout(() => {
-      try {
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      } catch {}
-    }, 300).unref();
+    setTimeout(() => rmSync(profile, { recursive: true, force: true, maxRetries: 3 }), 300).unref();
   };
   const address = await new Promise((ok, fail) => {
     let err = '';

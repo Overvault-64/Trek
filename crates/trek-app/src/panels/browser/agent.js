@@ -331,7 +331,9 @@
       if (said) return 'clickable "' + said + '"';
     }
     role = role || tag(el).toLowerCase();
-    const name = nameOf(el, role);
+    let name = nameOf(el, role);
+    // A paragraph or a picture's frame the page made clickable: what it says is what it does.
+    if (!name && !INTERACTIVE.has(role) && el !== document.body && el !== document.documentElement && clickable(el, styleOf(el))) name = nameOf(el, 'clickable');
     return name ? role + ' "' + name + '"' : role;
   };
 

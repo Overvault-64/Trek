@@ -349,17 +349,18 @@ impl BrowserPanel {
             if pays {
                 let _ = this.update(cx, |p, _| p.purchase_filled(tab, document));
             }
+            // Without its number in the page the card isn't used up: it can be filled again.
             let _ = reply.try_send(if filled.is_empty() {
                 Err("Trek found the checkout's frames but couldn't fill any field.".into())
-            } else {
+            } else if pays {
                 Ok(format!(
-                    "Filled {} on the checkout. {}",
-                    filled.join(", "),
-                    if pays {
-                        "Check the page, then place the order."
-                    } else {
-                        "The card's number isn't in the page: look at what the checkout shows, and fill again once its card field is there."
-                    }
+                    "Filled {} on the checkout. Check the page, then place the order.",
+                    filled.join(", ")
+                ))
+            } else {
+                Err(format!(
+                    "Trek filled {} on the checkout, but not the card's number: look at what the page shows, and fill again once its card field is there.",
+                    filled.join(", ")
                 ))
             });
         })
