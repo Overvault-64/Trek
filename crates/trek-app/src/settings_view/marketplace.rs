@@ -1536,6 +1536,9 @@ impl IntegrationsSheet {
                 "Trek opens {}'s sign-in in your browser, registers itself there, and keeps the sign-in in {store}. Agents reach the server through Trek, so none of them is handed the token.",
                 entry.name
             ),
+            Access::Open if host(entry.url).starts_with("localhost:") => {
+                "It's on this computer and answers any program here: there's nothing to sign in to.".to_string()
+            }
             Access::Open => "It answers anyone: there's nothing to sign in to.".to_string(),
             Access::Token { .. } => format!(
                 "Make a token in your {} account and add it to the server here. Trek keeps it in {store} and sends it as Authorization: Bearer.",
