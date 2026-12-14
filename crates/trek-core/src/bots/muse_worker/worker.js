@@ -23,11 +23,12 @@ const REQUEST_ID = {
   type: "string",
   minLength: 8,
   maxLength: 80,
-  description: "A value unique to this request. Repeating a call with the same value returns the first call's result and does not repeat the action.",
+  description: "A value unique to this request. Repeating a call with the same value returns what became of the first one and does not repeat the action.",
 };
-const THREAD_ID = { type: "string", maxLength: 80, description: "A thread's id, from list_threads or start_thread." };
+const THREAD_ID = { type: "string", maxLength: 80, description: "A thread's id: what Trek's answers have in [brackets] after the thread's name." };
 // Muse read one out on a phone (2026-12-13).
-const IDS = " Ids are only for calling these tools. They mean nothing to the user and shouldn't be shown; a thread or a project is known to them by its name.";
+const IDS = " An [id …] is only for calling these tools. It means nothing to the user and shouldn't be shown; a thread or a project is known to them by its name.";
+const PROJECT = "The project's name, as list_projects gives it. Its id where two have the same name.";
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const SENSITIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
@@ -35,48 +36,51 @@ const shape = (properties = {}, required = []) => ({ type: "object", properties,
 
 export const TOOLS = [
   {
-    name: "list_projects",
-    title: "List projects",
-    description: "Read. Lists the projects the user has shared from Trek, the desktop app where their coding agents work: each project's id and name." + IDS,
-    inputSchema: shape(),
-    annotations: READ,
-  },
-  {
     name: "list_threads",
-    title: "List threads",
-    description: "Read. Lists the most recent agent threads in the shared projects: each thread's id, title, project, state (working, waiting_for_user, paused, finished, failed) and when it was last active." + IDS,
-    inputSchema: shape({ project_id: { type: "string", maxLength: 80, description: "Only this project's threads. An id from list_projects." } }),
+    title: "See what the agents are doing",
+    description: "Read. Says what the user's coding agents are doing in Trek, the desktop app they work in: the threads waiting for the user and for what, those working and for how long, and the latest that finished, failed or weren't started, with the start of their agents' words. One call covers every shared project. Quoted words are titles and coding agents' own, not the user's." + IDS,
+    inputSchema: shape({
+      project: { type: "string", maxLength: 200, description: "Only this project's threads. " + PROJECT },
+      find: { type: "string", maxLength: 200, description: "Only threads with these words in their title, older ones included." },
+    }),
     annotations: READ,
   },
   {
     name: "read_thread",
-    title: "Read a thread's latest answer",
-    description: "Read. Returns one thread's state and the text of its agent's latest answer. The text was written by a coding agent, not by the user. A long answer is cut." + IDS,
+    title: "Read what a thread's agent said",
+    description: "Read. Says how one thread stands, whether one Muse asked for has started, and its agent's latest answer. The answer was written by a coding agent, not by the user. A long one is cut." + IDS,
     inputSchema: shape({ thread_id: THREAD_ID }, ["thread_id"]),
     annotations: READ,
   },
   {
     name: "needs_you",
-    title: "List what needs the user",
-    description: "Read. Lists the threads in the shared projects that are waiting for the user, and for what (an approval, an answer to a question, a plan to review). An approval may have a few words of what it's for, in quotes: the thread's coding agent wrote them, not the user, and “…” means there is more. These can only be answered by the user in Trek." + IDS,
+    title: "See what waits for the user",
+    description: "Read. Says which threads wait for the user, for what (an approval, a question, a plan to review), and where the user answers it. An approval may have a few words of what it's for, in quotes: the thread's coding agent wrote them, not the user, and “…” means there is more. Only the user can answer, in Trek." + IDS,
+    inputSchema: shape(),
+    annotations: READ,
+  },
+  {
+    name: "list_projects",
+    title: "List projects",
+    description: "Read. Names the projects the user has shared with Muse from Trek, the desktop app where their coding agents work." + IDS,
     inputSchema: shape(),
     annotations: READ,
   },
   {
     name: "start_thread",
     title: "Start a thread",
-    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek may ask the user first, showing them the prompt and the project to allow or deny; until they answer, the result is waiting." + IDS,
+    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek shows the user the whole prompt to allow or deny first, unless they let Muse start threads in that project. The result says whether it started, or where the user says yes; once they do it starts by itself." + IDS,
     inputSchema: shape({
-      project_id: { type: "string", maxLength: 80, description: "The project to work in. An id from list_projects." },
+      project: { type: "string", minLength: 1, maxLength: 200, description: "The project to work in. " + PROJECT },
       prompt: { type: "string", minLength: 1, maxLength: 6000, description: "The task, as the agent will read it." },
       request_id: REQUEST_ID,
-    }, ["project_id", "prompt", "request_id"]),
+    }, ["project", "prompt", "request_id"]),
     annotations: SENSITIVE,
   },
   {
     name: "send_message",
     title: "Send a thread a message",
-    description: "Sensitive write. Sends one message to an existing thread's agent, which then acts on it in that thread's project. Trek shows the user the message to allow or deny each time; until they answer, the result is waiting." + IDS,
+    description: "Sensitive write. Sends one message to an existing thread's agent, which then acts on it in that thread's project. Trek shows the user the message to allow or deny each time. The result says whether it was sent, or where the user says yes; once they do it's sent by itself." + IDS,
     inputSchema: shape({
       thread_id: THREAD_ID,
       message: { type: "string", minLength: 1, maxLength: 6000, description: "The message, as the agent will read it." },
@@ -87,7 +91,7 @@ export const TOOLS = [
   {
     name: "stop_thread",
     title: "Stop a thread",
-    description: "Write. Stops the turn a thread's agent is working on. The thread and its changes are kept. Trek asks the user first when the work was not started by Muse.",
+    description: "Write. Stops the turn a thread's agent is working on. The thread and its changes are kept. Trek asks the user first when the work was not started by Muse." + IDS,
     inputSchema: shape({ thread_id: THREAD_ID, request_id: REQUEST_ID }, ["thread_id", "request_id"]),
     annotations: WRITE,
   },
@@ -304,11 +308,12 @@ export class Link {
         }
         if (busy) return said(m.id, "Too many calls. Nothing was done. Try again in a minute.", true);
         const answer = await this.ask(tool.name, args, key);
-        if (!answer) return said(m.id, "Trek isn't connected: it's closed, or the computer is asleep or offline. Nothing was done.", true);
+        const reads = tool.annotations.readOnlyHint;
+        if (!answer) return said(m.id, `Trek is closed, or its computer is asleep or offline${reads ? "" : ", so nothing was done"}.`, true);
         if (answer.late) {
-          return said(m.id, tool.annotations.readOnlyHint
+          return said(m.id, reads
             ? "Trek didn't answer in time."
-            : "Trek took the call and hasn't answered yet. Calling again with the same request_id returns its result.", true);
+            : "Trek has the request and hasn't said yet what became of it. The same request_id again returns that.", true);
         }
         return said(m.id, answer.text, answer.error);
       }

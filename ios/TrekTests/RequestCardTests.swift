@@ -90,6 +90,14 @@ struct ApprovalHeadingTests {
         #expect(AnswerResponse.approval(.allow, read: true).json["read"] as? Bool == true)
         #expect(AnswerResponse.approval(.deny).json["read"] as? Bool == false)
     }
+
+    @Test func theMacHearsThatItCanAllowMuses() {
+        // Without it, Muse sends the person to the Mac for a yes.
+        let pair = ClientMessage.pair(code: "c", deviceId: "d", deviceName: "n").json(id: "1")
+        let hello = ClientMessage.hello(deviceId: "d", token: "t").json(id: "1")
+        #expect(pair["can"] as? [String] == ["allow_muse"])
+        #expect(hello["can"] as? [String] == ["allow_muse"])
+    }
 }
 
 struct DiffCommentsHeldBackTests {

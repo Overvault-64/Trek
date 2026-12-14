@@ -98,6 +98,9 @@ pub enum ClientMessage {
         /// The Mac keeps it with the device (the phone updater looks for the iPhone by it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// What this app can do that an older one couldn't ([`can`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        can: Vec<String>,
     },
     /// First message of a paired device.
     Hello {
@@ -109,6 +112,9 @@ pub enum ClientMessage {
         /// As in `Pair`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// As in `Pair`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        can: Vec<String>,
     },
     /// Start receiving a thread's transcript.
     Subscribe {
@@ -679,6 +685,13 @@ pub struct WebCertHash {
     /// When it starts and stops being valid (unix ms).
     pub from: i64,
     pub to: i64,
+}
+
+/// What an app says it can do, in `pair` and `hello`, where the computer has to know.
+pub mod can {
+    /// Show one of Muse's requests whole and allow it ([`super::AnswerResponse::Approval`]'s
+    /// `read`). An app that doesn't say so can only turn one down.
+    pub const ALLOW_MUSE: &str = "allow_muse";
 }
 
 /// Optional requests and actions a Mac serves, as `welcome` and `paired` list them in `features`.

@@ -77,11 +77,14 @@ nonisolated struct BotsList: Decodable, Hashable {
     var agents: [BotAgent] = []
     /// A character's hash, by number from 1.
     var pals: [String] = []
+    /// Muse, once it's been added on a Mac that says so.
+    var muse: MuseRow?
 
-    private enum CodingKeys: String, CodingKey { case bots, platforms, roles, agents, pals }
+    private enum CodingKeys: String, CodingKey { case bots, platforms, roles, agents, pals, muse }
 
-    init(bots: [BotRow] = [], platforms: [BotPlatform] = [], roles: [BotRole] = [], agents: [BotAgent] = [], pals: [String] = []) {
-        (self.bots, self.platforms, self.roles, self.agents, self.pals) = (bots, platforms, roles, agents, pals)
+    init(bots: [BotRow] = [], platforms: [BotPlatform] = [], roles: [BotRole] = [], agents: [BotAgent] = [], pals: [String] = [],
+         muse: MuseRow? = nil) {
+        (self.bots, self.platforms, self.roles, self.agents, self.pals, self.muse) = (bots, platforms, roles, agents, pals, muse)
     }
 
     init(from decoder: Decoder) throws {
@@ -91,10 +94,83 @@ nonisolated struct BotsList: Decodable, Hashable {
         roles = (try c.decodeIfPresent(Lossy<BotRole>.self, forKey: .roles))?.elements ?? []
         agents = (try c.decodeIfPresent(Lossy<BotAgent>.self, forKey: .agents))?.elements ?? []
         pals = try c.decodeIfPresent([String].self, forKey: .pals) ?? []
+        // Muse in a shape this app doesn't know doesn't lose the bots.
+        muse = (try? c.decodeIfPresent(MuseRow.self, forKey: .muse)) ?? nil
     }
 
     func platform(_ key: String) -> BotPlatform? { platforms.first { $0.key == key } }
     func pal(_ n: Int) -> String? { pals.indices.contains(n - 1) ? pals[n - 1] : nil }
+}
+
+/// Whether Muse can use Trek on the Mac now.
+nonisolated enum MuseState: String, LenientEnum {
+    case off, connecting, connected
+    /// On, and the Mac can't reach its Worker or isn't let in.
+    case cantReach = "cant_reach"
+    case unknown
+    static var fallback: MuseState { .unknown }
+}
+
+/// Muse (Meta's assistant), and what it may do in Trek on the Mac. The Mac sends no address or key
+/// of its.
+nonisolated struct MuseRow: Decodable, Hashable {
+    var id: String
+    var name: String
+    var avatar: String?
+    var state: MuseState
+    var words: String
+    /// What it may do, in the Mac's words. None while it's off.
+    var may: String?
+    var projects: [MuseProject]
+    /// Newest first.
+    var activity: [MuseNote]
+
+    private enum CodingKeys: String, CodingKey { case id, name, avatar, state, words, may, projects, activity }
+
+    init(id: String, name: String, avatar: String? = nil, state: MuseState, words: String, may: String? = nil,
+         projects: [MuseProject] = [], activity: [MuseNote] = []) {
+        (self.id, self.name, self.avatar, self.state, self.words) = (id, name, avatar, state, words)
+        (self.may, self.projects, self.activity) = (may, projects, activity)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
+        state = try c.decode(MuseState.self, forKey: .state)
+        words = try c.decode(String.self, forKey: .words)
+        may = try c.decodeIfPresent(String.self, forKey: .may)
+        projects = (try c.decodeIfPresent(Lossy<MuseProject>.self, forKey: .projects))?.elements ?? []
+        activity = (try c.decodeIfPresent(Lossy<MuseNote>.self, forKey: .activity))?.elements ?? []
+    }
+
+    /// Muse's chat. The Muse app claims this address and not the bare muse.ai (Meta's
+    /// apple-app-site-association: `/chat`), so iOS opens the app where it's installed; in a
+    /// browser it leads to muse.ai.
+    static let page = URL(string: "https://muse.ai/chat")!
+
+    /// What it may do here.
+    var mayHere: String { state == .off ? "Nothing in Trek" : may ?? words }
+
+    /// Where the rest is done: a phone only turns it off.
+    func changedOn(_ machine: String) -> String {
+        state == .off ? "Turn it on in Trek on \(machine)." : "To let it do more, use Trek on \(machine)."
+    }
+}
+
+nonisolated struct MuseProject: Decodable, Hashable {
+    var name: String
+    /// It starts threads here without asking.
+    var always: Bool?
+}
+
+nonisolated struct MuseNote: Decodable, Hashable {
+    /// Milliseconds since 1970.
+    var at: Int64
+    var text: String
+    /// Refused, or it went wrong.
+    var failed: Bool?
 }
 
 nonisolated struct BotRemote: Decodable, Hashable, Identifiable {
@@ -123,6 +199,8 @@ nonisolated enum BotAction: Hashable {
     case pause(String), resume(String), remove(String), takeOver(String)
     /// Its credential again, kept in the Mac's keychain.
     case setKey(String, secret: String)
+    /// Muse can't use Trek any more, from now.
+    case turnOff(String)
 
     var json: [String: Any] {
         switch self {
@@ -131,6 +209,7 @@ nonisolated enum BotAction: Hashable {
         case .remove(let id): ["action": "remove", "bot_id": id]
         case .takeOver(let id): ["action": "take_over", "bot_id": id]
         case .setKey(let id, let secret): ["action": "set_key", "bot_id": id, "secret": secret]
+        case .turnOff(let id): ["action": "turn_off", "bot_id": id]
         }
     }
 }

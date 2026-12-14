@@ -1375,12 +1375,13 @@ async fn authenticate(
                 return None;
             }
         };
-        let (protocol, device_id, app_version, platform) = match &msg {
+        let (protocol, device_id, app_version, platform, can) = match &msg {
             ClientMessage::Pair {
                 protocol,
                 device_id,
                 app_version,
                 platform,
+                can,
                 ..
             }
             | ClientMessage::Hello {
@@ -1388,12 +1389,14 @@ async fn authenticate(
                 device_id,
                 app_version,
                 platform,
+                can,
                 ..
             } => (
                 *protocol,
                 device_id.clone(),
                 app_version.clone(),
                 platform.clone(),
+                can.clone(),
             ),
             _ => {
                 tracing::info!(%peer, via, kind = msg.kind(), "not authenticated: a request before pair or hello");
@@ -1456,6 +1459,7 @@ async fn authenticate(
                                 now_ms(),
                                 app_version.as_deref(),
                                 platform.as_deref(),
+                                &can,
                             );
                             Ok((token, register_conn(&mut state, &device_id, kick_tx)))
                         })
@@ -1499,6 +1503,7 @@ async fn authenticate(
                             now_ms(),
                             app_version.as_deref(),
                             platform.as_deref(),
+                            &can,
                         );
                         Some(register_conn(&mut state, &device_id, kick_tx))
                     } else {

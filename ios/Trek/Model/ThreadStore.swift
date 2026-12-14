@@ -233,6 +233,16 @@ final class ThreadStore {
     /// All of the transcript is in and there's nothing in it, nor anything at work: the list
     /// says so rather than stay blank.
     var nothingYet: Bool { loaded && !more && blocks.isEmpty && footerEmpty }
+    /// The one thing in it, a request, was turned down on this iPhone: a thread made for the
+    /// request (Muse asking to start it) goes with the answer, and its screen closes rather than
+    /// say it's gone.
+    @ObservationIgnored private(set) var turnedDown = false
+
+    /// A request in it was answered here: `goesAhead`, or turned down.
+    func answered(goesAhead: Bool) { turnedDown = nothingYet && !goesAhead }
+
+    /// The answer wasn't taken: the request is back.
+    func answerRefused() { turnedDown = false }
 
     @ObservationIgnored private(set) var items: [TItem] = []
     @ObservationIgnored private var index: [String: Int] = [:]

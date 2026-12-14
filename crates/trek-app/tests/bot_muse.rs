@@ -123,21 +123,22 @@ fn no_agent_tool_reads_or_drives_muses_page() {
 }
 
 #[test]
-fn removing_muse_takes_its_sign_in_and_the_phone_lists_none() {
+fn removing_muse_takes_its_sign_in_and_leaves_the_phone() {
     run(async |cx| {
         let trek = open(cx);
         let id = add(&trek, cx);
-        // The phone has Muse's own app: Trek's lists no chat it couldn't show.
-        let (reply, mut rx) = tokio::sync::oneshot::channel();
-        trek.update(cx, |ws, cx| {
-            ws.remote_request(tr::HostRequest::Bots { reply }, cx)
-        });
-        cx.run_until_parked();
-        let list: tr::BotsList = rx.try_recv().expect("answered").unwrap();
-        assert!(list.bots.iter().all(|b| b.id != id));
-        assert!(list.platforms.iter().all(|p| p.key != "muse"));
+        let on_phone = |cx: &mut TestAppContext| {
+            let (reply, mut rx) = tokio::sync::oneshot::channel();
+            trek.update(cx, |ws, cx| {
+                ws.remote_request(tr::HostRequest::Bots { reply }, cx)
+            });
+            cx.run_until_parked();
+            rx.try_recv().expect("answered").unwrap().muse.map(|m| m.id)
+        };
+        assert_eq!(on_phone(cx), Some(id.clone()));
 
         trek.update(cx, |ws, cx| ws.bot_remove(&id, cx));
+        assert_eq!(on_phone(cx), None);
         assert_eq!(
             profiles::left(),
             vec![id.clone()],

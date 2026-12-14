@@ -3925,7 +3925,7 @@ fn row_line(bot: &Bot, status: Status, last: Option<&str>, cx: &App) -> AnyEleme
         .into_any_element()
 }
 
-pub(crate) use muse_settings::from_muse;
+pub(crate) use muse_settings::{from_muse, words as muse_words};
 
 /// A bot's picture at `size`, for elsewhere in Trek (a bot's tabs in the Browser).
 pub(crate) fn bot_avatar(bot: &Bot, size: f32) -> AnyElement {
