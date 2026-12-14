@@ -474,8 +474,9 @@ impl Script {
             return Script::Study(tutor);
         }
         // Words to answer with, wherever they are in the message (a bot's first message has who
-        // it is before them).
-        if let Some((_, said)) = text.split_once("mock:say ") {
+        // it is before them, and Muse's has marks around it).
+        let muses = trek_core::bots::muse_control::said_by_muse(text);
+        if let Some((_, said)) = muses.as_deref().unwrap_or(text).split_once("mock:say ") {
             return Script::Say(said.trim().replace("\\n", "\n"));
         }
         // The agent's own command (Trek sends it through as the user typed it).

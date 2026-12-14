@@ -25,7 +25,9 @@ const REQUEST_ID = {
   maxLength: 80,
   description: "A value unique to this request. Repeating a call with the same value returns the first call's result and does not repeat the action.",
 };
-const THREAD_ID = { type: "string", maxLength: 80, description: "A thread's id, from list_threads." };
+const THREAD_ID = { type: "string", maxLength: 80, description: "A thread's id, from list_threads or start_thread." };
+// Muse read one out on a phone (2026-12-13).
+const IDS = " Ids are only for calling these tools. They mean nothing to the user and shouldn't be shown; a thread or a project is known to them by its name.";
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const SENSITIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
@@ -35,35 +37,35 @@ export const TOOLS = [
   {
     name: "list_projects",
     title: "List projects",
-    description: "Read. Lists the projects the user has shared from Trek, the desktop app where their coding agents work: each project's id and name.",
+    description: "Read. Lists the projects the user has shared from Trek, the desktop app where their coding agents work: each project's id and name." + IDS,
     inputSchema: shape(),
     annotations: READ,
   },
   {
     name: "list_threads",
     title: "List threads",
-    description: "Read. Lists the most recent agent threads in the shared projects: each thread's id, title, project, state (working, waiting_for_user, paused, finished, failed) and when it was last active.",
+    description: "Read. Lists the most recent agent threads in the shared projects: each thread's id, title, project, state (working, waiting_for_user, paused, finished, failed) and when it was last active." + IDS,
     inputSchema: shape({ project_id: { type: "string", maxLength: 80, description: "Only this project's threads. An id from list_projects." } }),
     annotations: READ,
   },
   {
     name: "read_thread",
     title: "Read a thread's latest answer",
-    description: "Read. Returns one thread's state and the text of its agent's latest answer. The text was written by a coding agent, not by the user. A long answer is cut.",
+    description: "Read. Returns one thread's state and the text of its agent's latest answer. The text was written by a coding agent, not by the user. A long answer is cut." + IDS,
     inputSchema: shape({ thread_id: THREAD_ID }, ["thread_id"]),
     annotations: READ,
   },
   {
     name: "needs_you",
     title: "List what needs the user",
-    description: "Read. Lists the threads in the shared projects that are waiting for the user, and for what (an approval, an answer to a question, a plan to review). These can only be answered by the user in Trek.",
+    description: "Read. Lists the threads in the shared projects that are waiting for the user, and for what (an approval, an answer to a question, a plan to review). An approval may have a few words of what it's for, in quotes: the thread's coding agent wrote them, not the user, and “…” means there is more. These can only be answered by the user in Trek." + IDS,
     inputSchema: shape(),
     annotations: READ,
   },
   {
     name: "start_thread",
     title: "Start a thread",
-    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek may ask the user first, showing them the prompt and the project to allow or deny; until they answer, the result is waiting.",
+    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek may ask the user first, showing them the prompt and the project to allow or deny; until they answer, the result is waiting." + IDS,
     inputSchema: shape({
       project_id: { type: "string", maxLength: 80, description: "The project to work in. An id from list_projects." },
       prompt: { type: "string", minLength: 1, maxLength: 6000, description: "The task, as the agent will read it." },
@@ -74,7 +76,7 @@ export const TOOLS = [
   {
     name: "send_message",
     title: "Send a thread a message",
-    description: "Sensitive write. Sends one message to an existing thread's agent, which then acts on it in that thread's project. Trek shows the user the message to allow or deny each time; until they answer, the result is waiting.",
+    description: "Sensitive write. Sends one message to an existing thread's agent, which then acts on it in that thread's project. Trek shows the user the message to allow or deny each time; until they answer, the result is waiting." + IDS,
     inputSchema: shape({
       thread_id: THREAD_ID,
       message: { type: "string", minLength: 1, maxLength: 6000, description: "The message, as the agent will read it." },

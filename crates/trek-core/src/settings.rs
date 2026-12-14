@@ -1838,7 +1838,8 @@ impl Settings {
     /// Bring older files up to date. Font sizes were saved (13 / 14) before Trek applied them; those
     /// untouched defaults become the sizes the app actually renders at, so nothing shrinks. The
     /// update feed pointed at a placeholder repository before releases were published. Windows
-    /// gave up see-through windows (`keep_windows_opaque`).
+    /// gave up see-through windows (`keep_windows_opaque`). Connections added from Trek's list
+    /// under a command that has stopped working get the one that works.
     pub fn migrate(&mut self) {
         let a = &mut self.appearance;
         if a.ui_font_size == 13.0 && a.transcript_font_size == 14.0 {
@@ -1850,6 +1851,7 @@ impl Settings {
             self.updates.feed_url = crate::update::OFFICIAL_FEED.into();
         }
         keep_windows_opaque(self, cfg!(windows));
+        crate::mcp_catalog::bring_up_to_date(&mut self.tools.mcp_servers);
     }
 
     /// The file's text for these settings: values `load` couldn't read go back in unless the

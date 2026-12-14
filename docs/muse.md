@@ -42,7 +42,11 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
    projects it may see.
 4. **Copy** the message for Muse and send it in Muse's chat. Muse asks for the key in its secure
    credentials prompt: **Copy** the key and paste it there, never in the chat.
-5. **Test** calls Trek as Muse would, with Muse's key, through the Worker and back.
+5. Muse asks before each request it makes: "Allow Muse to share information with <address>?" Pick
+   **Always allow this site**. **Allow once** lets through one request, and one question takes
+   several. It covers only the person's own Worker at that address, and Trek still asks for its own
+   yes. Muse keeps it, and the connector, with the account: they're there in Muse's apps too.
+6. **Test** calls Trek as Muse would, with Muse's key, through the Worker and back.
 
 **Turn off** stops every call at once and takes Muse's cards down. Whatever is running in a thread
 Muse started stops too, in the background as well: the agent's session there ends. In a thread of
@@ -75,9 +79,9 @@ starts without asking, the keys. There's no request for any of them, so a phone 
 over can't make one up. The page never gets the Worker's address or a key.
 
 A card is on its thread on the phone as on the computer, and it's news like any approval: with
-notifications on, "Needs your approval: Muse: …" comes when the app is closed, and tapping it opens
-the thread with the card. Deny leads back to the threads, as a thread Muse asked to start goes with
-the answer.
+notifications on, "Needs your approval: Muse wants to start “…”" comes when the app is closed, and
+tapping it opens the thread with the card. Deny leads back to the threads, as a thread Muse asked to
+start goes with the answer.
 
 ## What Muse can do
 
@@ -90,17 +94,21 @@ the tool does; none tells Muse when to use it. The MCP annotations say the same.
 | `list_projects` | Read | The shared projects: an id and a name |
 | `list_threads` | Read | Their most recent 40 threads: id, title, project, state, when last active |
 | `read_thread` | Read | One thread's state and its agent's latest answer, up to 8,000 characters |
-| `needs_you` | Read | The threads waiting for the person, and for what kind of answer |
+| `needs_you` | Read | The threads waiting for the person, and for what kind of answer. Of an approval, a few words of what it's for (below) |
 | `start_thread` | Sensitive write | A new thread in a shared project, after the person's yes |
 | `send_message` | Sensitive write | A message to a thread, after the person's yes, every time |
 | `stop_thread` | Write | Stops a thread's turn: at once when it's Muse's own words at work in a thread Muse started, any other after the person's yes |
 
-No tool gives a file, a path, a setting, an account, a secret, what an approval asks for, or how
-much access a thread has, and one that failed says only that it did. None answers an approval, a question or a plan, and a message to a thread
-that's waiting for one is refused, since it could be taken for the answer. So is one to a thread
-that's still working or paused at a usage limit, since it would run later. Threads of bots, sub-agents, side chats, Editor
-mode, other computers, other apps (gone on with in Trek or not) and no project aren't there for
-Muse. Nor is what's made from one of them: its forks, what it's handed off to, and the threads its
+A thread Muse starts is titled as any other: by its first line, then by a short title once its agent
+has answered. The ids in an answer are for Muse's next call, and the tools' descriptions say not to
+show them.
+
+No tool gives a file, where one is, a setting, an account, a secret, or how much access a thread has,
+and one that failed says only that it did. None answers an approval, a question or a plan, and a
+message to a thread that's waiting for one is refused, since it could be taken for the answer. So is
+one to a thread that's still working or paused at a usage limit, since it would run later. Threads of
+bots, sub-agents, side chats, Editor mode, other computers, other apps (gone on with in Trek or not)
+and no project aren't there for Muse. Nor is what's made from one of them: its forks, what it's handed off to, and the threads its
 agent starts. Trek kept no record of that before, so the first time it opens its threads with this,
 every fork made until then (a thread named "… (fork)") is hidden from Muse as well, and stays so.
 
@@ -128,6 +136,7 @@ person wants it.
 | The card hides what it's asking | Over 6,000 characters or with control characters in it, a call is refused. Characters that draw nothing or turn text around are taken out (what picks an emoji's look or joins two stays only in an emoji), and long stretches of blanks and empty lines closed up, before it's shown: what's shown is what's sent. When it's more than fits, Allow waits until its end has been scrolled to, in a side pane too (on the phone, until it's opened in full). An Allow from a device that doesn't say the whole of it was there to read is refused, so an iPhone app from before this can only say no. |
 | The person is asked until they give in | 3 cards at most at once. After 3 noes in an hour with no yes between, Muse asks for nothing more in that hour. The noes are counted in memory too. |
 | Muse is used to read what's here | Only shared projects. An answer has Trek's known secrets, anything shaped like a secret, and the home folder's path cut out. But an agent's answer can quote the project: **sharing a project means Muse, and so Meta, may be told what its agents say about it.** |
+| What an approval is for says too much, or is there to talk Muse or the person into a yes | It's there so the person can tell whether it's worth going to look. Of a command there are its first four plain words at most, up to the first option's value, quote, address or anything shaped like a key, with "…" where there's more: "run “git push --force …”". Of an edit there's the file's name, of a web page its site, of a tool its name, and of anything else only that it's an approval. It's in quotes it can't close, said to be the agent's words. No tool takes the yes: that's on the card, under all of it. A password written as a plain word right after a command would get through. |
 | A retry starts a second thread | Each action has a `request_id`, kept a week as a hash. The same one gets the first call's result; the same one with other arguments is refused. |
 | A call arrives while the computer sleeps, and is acted on hours later | Trek takes a call and begins only when the Worker still wants it, and says so within 10 seconds by the clock. One given up on is dropped. |
 | A flood of calls | 60 a minute at the Worker and again in Trek, 64 KB each and sent within 10 seconds, 8 at once, 20 messages and 20 stops an hour. Trek keeps the hourly counts in memory, so they start again when Trek does and on **Turn off**; what asks first still asks. |

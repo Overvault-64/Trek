@@ -160,8 +160,8 @@ enum DemoIntegrations {
         projects: [MuseProject(name: "trek"), MuseProject(name: "website", always: true)],
         activity: [
             MuseNote(at: RemoteCard.nowMs() - 4 * 60_000, text: "List what needs you: allowed"),
-            MuseNote(at: RemoteCard.nowMs() - 3 * 3_600_000, text: "Start a thread “Muse: Fix the footer links”: you allowed it"),
-            MuseNote(at: RemoteCard.nowMs() - 26 * 3_600_000, text: "Start a thread “Muse: Rename the repo”: you said no"),
+            MuseNote(at: RemoteCard.nowMs() - 3 * 3_600_000, text: "Start a thread “Fix the footer links”: you allowed it"),
+            MuseNote(at: RemoteCard.nowMs() - 26 * 3_600_000, text: "Start a thread “Rename the repo”: you said no"),
         ])
 
     static let platforms: [BotPlatform] = [

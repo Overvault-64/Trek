@@ -368,6 +368,15 @@ def hold():
         print(said, flush=True)
 
 
+def allowed(later):
+    """What `later`'s call says, once its card is found and allowed."""
+    waiting = wait_for(lambda: call("needs_you")[0]["threads"], 10)
+    dev("open", "thread:" + waiting[0]["id"])
+    quiet()
+    control("click", "allow")
+    return later.answer()
+
+
 def run(pid, pages, data):
     # As an MCP client says hello.
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
@@ -404,9 +413,10 @@ def run(pid, pages, data):
     check("a start shows in Trek", wait_for(lambda: call("needs_you")[0]["threads"], 10))
     waiting = call("needs_you")[0]["threads"][0]
     note = wait_for(lambda: Notes.heard[-1] if Notes.heard else None, 10)
-    check("the phone is told, by its thread's name and no more", note and note["message"] == "Needs your approval: Muse: mock:say Looked at the login test.", note)
+    check("the phone is told whose ask it is, and its thread's name", note and note["message"] == "Needs your approval: Muse wants to start “mock:say Looked at the login test.”", note)
     check("and the note opens it", note and f"thread={waiting['id']}&" in note["click"], note)
     again = Later("start_thread", start)
+    check("under the title any thread gets", waiting["title"] == "mock:say Looked at the login test.", waiting)
     dev("open", "thread:" + waiting["id"])
     check("on its card", count("allow", "1"))
     check("which is never allowed for the session", count("allow-session", "0"))
@@ -418,7 +428,9 @@ def run(pid, pages, data):
     check("and it's one thread", said[0][0]["thread_id"] == said[1][0]["thread_id"], said)
     thread = said[0][0]["thread_id"]
     read = wait_for(lambda: (lambda t: t if t["state"] == "finished" else None)(call("read_thread", {"thread_id": thread})[0]), 30)
-    check("its answer comes back", read and "Looked at the login test" in (read["answer"] or ""), read)
+    check("its answer comes back, without Muse's marks", read and (read["answer"] or "").endswith("as it is."), read)
+    named = wait_for(lambda: call("read_thread", {"thread_id": thread})[0]["title"] == "Say something", 10)
+    check("and it's named, as any thread is", named, call("read_thread", {"thread_id": thread})[0]["title"])
     check("its words are marked as Muse's", count("from-muse*", "1"))
     quiet()
     shot("07-from-muse")
@@ -437,6 +449,8 @@ def run(pid, pages, data):
     message["request_id"] = "check-request-3"
     said, error = call("send_message", message)
     check("unanswered, it says it's waiting", not error and said["status"] == "waiting_for_user", said)
+    needs = call("needs_you")[0]["threads"][0]["needs"]
+    check("Muse's own is only an approval", needs == "an approval", needs)
     control("click", "allow")
     said = wait_for(lambda: (lambda r: r if r[0]["status"] == "done" else None)(call("send_message", message)), 10)
     check("and done when asked again", said, said)
@@ -457,6 +471,15 @@ def run(pid, pages, data):
     control("click", "allow")
     said = sent.answer()
     check("read to the end, it is", not said[1] and said[0]["status"] == "done", said)
+
+    # What its agent asks for: a few words of it, and whose they are.
+    started, _ = allowed(Later("start_thread", dict(start, prompt="permission", request_id="check-request-6")))
+    needs = wait_for(lambda: next((t["needs"] for t in call("needs_you")[0]["threads"] if t["id"] == started["thread_id"]), None), 10)
+    check("what an approval is for, in the agent's words", needs == "an approval, to run “./scripts/migrate.sh --apply” (its agent's words)", needs)
+    dev("open", "thread:" + started["thread_id"])
+    quiet()
+    shot("20-agents-own-card")
+    control("click", "deny")
 
     # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
     threads = len(call("list_threads")[0]["threads"])

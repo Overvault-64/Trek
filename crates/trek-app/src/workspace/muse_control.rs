@@ -967,11 +967,16 @@ impl Workspace {
                 let (project, _) = self.muse_sees(t, &projects)?;
                 let first = self.live.get(&t.id).and_then(|l| l.permissions.first());
                 let mut v = self.muse_thread_json(t, &project);
-                v["needs"] = json!(match first.map(|p| &p.prompt) {
-                    Some(Some(Prompt::Questions(_))) => "an answer to a question",
-                    Some(Some(Prompt::Plan(_))) => "a plan reviewed",
-                    Some(Some(Prompt::Secret { .. })) => "a value only the user can enter",
-                    _ => "an approval",
+                let call = first.and_then(|p| Some((p.call.as_ref()?, &*p.detail)));
+                let for_what = call.and_then(|(call, detail)| control::approval_for(call, detail));
+                v["needs"] = json!(match (first.map(|p| &p.prompt), for_what) {
+                    (Some(Some(Prompt::Questions(_))), _) => "an answer to a question".into(),
+                    (Some(Some(Prompt::Plan(_))), _) => "a plan reviewed".into(),
+                    (Some(Some(Prompt::Secret { .. })), _) =>
+                        "a value only the user can enter".into(),
+                    (_, Some((does, what))) =>
+                        format!("an approval, to {does} “{what}” (its agent's words)"),
+                    _ => "an approval".to_string(),
                 });
                 Some(v)
             })
@@ -1072,7 +1077,8 @@ impl Workspace {
             && self.muse_control().is_some_and(|c| c.starts_freely(&path));
         let on = (prefs.agent.clone(), prefs.hand_holding);
         self.bots.muse.pace.start(now_ms())?;
-        let title = format!("Muse: {}", trek_core::import_title(prompt));
+        // As any thread's, so it's named the same way once its agent has answered.
+        let title = trek_core::import_title(prompt);
         let thread = self
             .make_thread(
                 Some(path.clone()),

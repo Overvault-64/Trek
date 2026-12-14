@@ -10234,6 +10234,8 @@ impl Workspace {
             .iter()
             .filter(|i| matches!(i, Item::User { aside: false, .. }))
             .count();
+        let muses = trek_core::bots::muse_control::said_by_muse(first);
+        let first = muses.as_deref().unwrap_or(first);
         if turns > 1
             || prompts > 1
             || t.title != trek_core::import_title(first)
