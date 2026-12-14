@@ -190,7 +190,9 @@ fn agents_reach_app_store_connect_through_trek_and_what_publishes_asks_every_tim
         assert!(!trek.read(cx, |ws, _| ws.session_approval_offered(&id, &request)));
         assert!(
             trek.read(cx, |ws, _| ws.rule_asking(&id, &request))
-                .is_some_and(|r| r.contains("App Store Connect"))
+                .is_some_and(|r| r
+                    .line()
+                    .starts_with("Trek always asks about App Store Connect"))
         );
         // A passkey is asked every time too, but may still be allowed for the session.
         let (passkey, _answer) = trek.update(cx, |ws, cx| {
@@ -220,6 +222,7 @@ fn agents_reach_app_store_connect_through_trek_and_what_publishes_asks_every_tim
             tr::ItemBody::Approval {
                 request_id,
                 asked_by,
+                asked_by_trek: true,
                 ..
             } if *request_id == request => Some(asked_by.clone()),
             _ => None,

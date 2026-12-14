@@ -269,8 +269,8 @@ fn scan_rows(conn: &Connection, tables: Tables, min_updated: i64, held: &str) ->
 fn thread_from(conn: &Connection, row: Row) -> ImportedThread {
     let cwd = row.dir.as_deref().map(recorded_path);
     let own_title = source_title(&row.title);
-    // The first message names untitled sessions and tells title generators apart.
-    let first = (!row.child && row.prompts > 0 && (row.prompts == 1 || own_title.is_none()))
+    // The first message names untitled sessions, and tells title generators and Muse's apart.
+    let first = (!row.child && row.prompts > 0)
         .then(|| first_prompt(conn, row.tables, &row.id))
         .flatten();
     let skip = classify(&Evidence {
@@ -814,6 +814,21 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    /// Titled, and however long it went on.
+    #[test]
+    fn a_thread_muse_started_stays_out() {
+        let conn = db();
+        let said = crate::bots::muse_control::from_muse("Tidy up the notes");
+        for (id, first) in [("a", said.as_str()), ("b", "Tidy up the notes")] {
+            session(&conn, id, "/Users/me/app", "Tidying the notes", None);
+            ask(&conn, id, &format!("{id}1"), first, 10);
+            answer(&conn, id, &format!("{id}2"), "Tidied.", 11, 12, "stop");
+            ask(&conn, id, &format!("{id}3"), "now ship it", 20);
+        }
+        let skips: Vec<_> = scan(&conn).into_iter().map(|t| t.2).collect();
+        assert_eq!(skips, [Some(Skip::Trek), None]);
     }
 
     #[test]

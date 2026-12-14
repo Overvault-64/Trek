@@ -60,7 +60,8 @@ fn shown_line(line: &str) -> String {
         run.clear();
     };
     for c in line.chars() {
-        if c == ' ' || c == '\t' {
+        // Blanks of every kind: a wide one is as empty as a plain one.
+        if c.is_whitespace() && !hidden(c) {
             run.push(c);
             continue;
         }

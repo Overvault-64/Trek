@@ -786,13 +786,17 @@ impl Composer {
     ) {
         self.follow_route(window, cx);
         // A message sent with consultants comes back as it was written, its consultants picked
-        // (and asking for a restatement again, if it did).
-        let (text, consult) = trek_core::orchestrate::split_consult(text);
-        if let Some(c) = consult {
-            self.consult = c;
+        // (and asking for a restatement again, if it did). Muse's words pick nothing.
+        let mut text = text;
+        if !trek_core::bots::muse_control::is_sent_again(text) {
+            let (own, consult) = trek_core::orchestrate::split_consult(text);
+            if let Some(c) = consult {
+                self.consult = c;
+            }
+            let (own, restate) = trek_core::restate::split_restate(own);
+            self.restate |= restate;
+            text = own;
         }
-        let (text, restate) = trek_core::restate::split_restate(text);
-        self.restate |= restate;
         let Some(item) = edit else {
             self.restore(text, images, window, cx);
             return;

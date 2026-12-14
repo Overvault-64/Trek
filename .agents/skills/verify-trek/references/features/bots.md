@@ -128,6 +128,23 @@ The evidence for each verdict is in `docs/bots-research.md`.
   - Its `/models` items import as bots, and it chats through `/chat/completions`.
   - The base URL must be https, or http only to this computer.
 
+- **Muse** (Meta's agent, https://muse.ai): its own page, in the bot's page under Trek's header (`trek_core::bots::muse`, `crates/trek-app/src/bots/muse.rs`, `panels/browser/site.rs`). Meta has no API for it, so Trek shows the page and does nothing in it.
+  - **Adding it** (Connect, `add-platform-muse`) asks for nothing. There's one, and picking Muse again opens it.
+  - **The page** (`muse-page`): the person signs in on it once, in a browser profile of the bot's own, and types in Muse's own box. It stays loaded while you're elsewhere in Trek, and follows Trek's light or dark theme. **Reload** is `muse-reload`.
+  - **Signing in**: a sized pop-up is a sheet over the page, as in the Browser. A redirect takes the page's place under a bar that names the site (`site-bar`), with **Open in your browser** (`site-open-outside`) and **Back to Muse** (`site-back`).
+  - **Links** out of Muse's pages open in the person's default browser (Meta's `l.` link shims too). Its own pages, and anything that looks like signing in, stay. A check's log says where each went ("opens in the default browser").
+  - **Downloads** go where the Browser's go, with the same toast, drawn over the header as the page would cover it. The microphone and camera are asked for in a bar over the page (`browser-ask-yes`, `browser-ask-no`); Attach is the system's file picker.
+  - **Room**: its settings sit beside the page where both fit, and otherwise take its place. In a narrow window the list of bots steps aside, and **Bots** (`muse-list`) in the header brings it back.
+  - **Muse using Trek** (its settings, **Let Muse use Trek**; `docs/muse.md` has the design, threat model and protocol): Muse calls Trek as a custom connector, through a Cloudflare Worker in the person's own account that Trek connects out to.
+    - **The steps**, while it's off: **Deploy** (`muse-deploy`; **Stop**, `muse-deploy-stop`, while it runs) writes the Worker's folder and runs wrangler in a terminal under the step (`muse-terminal`), where its questions are answered. Done, the address it reports is in `muse-worker` to check, and **Turn on** (`muse-on`) is next; otherwise `muse-deploy-error` says it didn't deploy. Without Node.js, Trek installs its own first (`muse-node`). **Copy command** (`muse-copy-command`) copies the same for another terminal, and the address is pasted. What's wrong shows beside Turn on (`muse-error`).
+    - **On**: how the line stands (`muse-state`) with **Turn off** (`muse-off`), then **Message for Muse** (`muse-copy-message`), **Key** (`muse-copy-key`, `muse-replace`) and **Test** (`muse-test`), which calls Trek through the Worker with Muse's key. A Worker deployed with another key has **Deploy** and **Copy command** here too, and Trek connects when the deploy is done. After an update macOS may hold the keys back: **Allow access** (`muse-unlock`).
+    - **What it may do**: **Read only** or **Read and start work** (`muse-mode-pick#0`, `#1`), a switch for each project (`muse-project#<n>`, all off at first), and with starting on, **Start threads without asking me** (`muse-always#<n>`).
+    - **Its cards** are on the thread: "Muse wants to start this thread" (or "send this message", "stop this thread") with the project, the agent, its access and the exact words. "Trek always asks about what Muse does here." is under them, and Deny and Allow only, never for the session, on the Mac or the phone and not in a chat app. A card of its threads' agents on Claude Code has the same two. When the words are more than fit, Allow waits until their end has been scrolled to (`permission-detail`, with `permission-detail-lines` under it; `ai-approval-detail` and `ai-approval-more` in a side pane). On Codex a start asks even where starts are let through.
+    - **Its threads** are titled as any other (the first line, then a short title once the agent has answered), and what it sent shows under **From Muse** (`from-muse#<n>`). They stay at asking first, however the level is picked and with Muse turned off or removed, as do their forks, side chats and sub-agents. They have no connections and none of Trek's tools. **Turn off** and **Replace** end their sessions, and in the person's threads stop a turn its message began, and what such a turn left running.
+    - **Activity** has every call: the tool, what it was about, and allowed, waiting, refused or what the person said.
+  - **Not in**: Columns, group chats and the phone's list of bots (the phone has Muse's own app).
+  - **Nobody else's**: agents' browser tools look in the tools panel only, where this page never is; a call that reached it is refused, and its profile opens in no other tab. Its views have no developer tools, extension, ad blocker or Trek script in them. Removing the bot empties its profile at once and deletes it, at Trek's next start if the system still has it open (`bots::profiles`).
+
 ### Safety
 
 - **Credentials** are saved only in the system keychain, under the account `bot:<id>`, and never in `bots/bots.json` or a log.
@@ -192,6 +209,26 @@ The evidence for each verdict is in `docs/bots-research.md`.
 ./.agents/skills/verify-trek/scripts/trek-dev screenshot bots-hire
 ```
 
+**Muse's page**, against a stand-in on this computer (never muse.ai, which Trek must not script, and never the owner's account):
+
+```sh
+python3 crates/trek-app/src/panels/browser/fixtures/muse_check.py          # signs in both ways, links out, a download, the microphone, offline, a restart; ends "Muse: all N checks passed."
+python3 crates/trek-app/src/panels/browser/fixtures/muse_check.py serve    # only serves the stand-in, at http://127.0.0.1:47631/
+./.agents/skills/verify-trek/scripts/trek-dev control bots muse http://127.0.0.1:47631/   # Muse added (once) with that as its page
+./.agents/skills/verify-trek/scripts/trek-dev control muse state           # its page as `browser state` gives a tab; `muse eval <js>` works on the stand-in
+./.agents/skills/verify-trek/scripts/trek-dev control resize 800 620       # a narrow window: the list steps aside
+./.agents/skills/verify-trek/scripts/trek-dev screenshot bots-muse --real  # the page is a native view: only a real screenshot has it
+./.agents/skills/verify-trek/scripts/trek-dev control bots muse            # the real muse.ai, signed out: look, don't sign in
+```
+
+**Muse using Trek**, the whole way: the Worker in `wrangler dev` on this computer, isolated Trek, and an MCP client in Muse's place. On a Mac it presses Deploy for real too: the app is started with `TREK_VERIFY_COMMAND` (the capture build alone then runs Trek's own commands in an isolated run) and a `SHELL` of the check's with a home of its own, so wrangler signs in and deploys to a stand-in for Cloudflare. Nothing is deployed anywhere, and no key is printed or put on the clipboard. It wants `wrangler` where `npx` finds it, and a fresh app (`reset --yes`, `start`):
+
+```sh
+python3 crates/trek-app/src/panels/browser/fixtures/muse_control.py [--shots <folder>]   # ends "Muse using Trek: all N checks passed."; it stops the app at the end
+node --test crates/trek-core/src/bots/muse_worker/worker.test.mjs                        # the Worker alone
+./.agents/skills/verify-trek/scripts/trek-dev control bots muse-key <file>               # Muse's key, for a check's own MCP client
+```
+
 `bots demo` saves ten sample bots with no credential. Five are Trek bots whose chats are real threads with made-up transcripts, none sent to an agent:
 
 - Maple, Morning check: finished and seen.
@@ -242,6 +279,8 @@ Then in the isolated app: `control click hire-connect // click add-platform-maus
   - `crates/trek-app/src/workspace/bots.rs`: state, sending, polling, schedules, alerts, and `bots_demo`.
   - `crates/trek-app/src/workspace/bot_gateway.rs`: reading a chat app's bot, pairing, a chat's thread, its answer when the turn ends (`gateway_turn_ended`, from the turn's end in `workspace.rs`), the typing and step line, approvals and questions in the chat, files, retries, and `gateway_demo`.
   - `crates/trek-app/src/bots.rs`: the page; `crates/trek-app/src/bots/group.rs`: group chats on it; `crates/trek-app/src/bots/chat_app.rs`: a chat app's bot on it (the pairing card, who answers, people, the line over a chat).
+  - `crates/trek-app/src/bots/muse.rs` (Muse's page, its room and when it shows), `workspace/bot_muse.rs` (adding it, and deleting removed bots' profiles) and `panels/browser/site.rs` (a Browser panel that is one site's page).
+  - Muse using Trek: `crates/trek-core/src/bots/muse_worker/` (the Worker), `muse_link.rs` (the line to it), `muse_control.rs` (keys, the deploy command, permission, how a call is read and marked), `crates/trek-app/src/workspace/muse_control.rs` (answering calls, the cards), `crates/trek-app/src/bots/muse_settings.rs` (its settings) and `muse_deploy.rs` (Deploy and its terminal).
   - `crates/trek-app/src/workspace/bot_access.rs`: which thread is a bot's (`thread_bot`), moving old bots to their own access, the ruling on each call (`bot_ruled`: pass, the owner's card, or refuse) and `trek-mcp filter --guard`'s question (`bot_guard_call`); `bots/access.rs` draws the Access section. `crates/trek-core/src/staff.rs` classifies a tool; `crates/trek-core/src/bots/access.rs` is a bot's `Access`.
   - `crates/trek-app/src/workspace/bot_memory.rs`: memory read once, changed from the screen, learned when a bot's turn ends (`bot_memory_turn_ended`); `bots/memory.rs` draws it.
   - `crates/trek-app/src/workspace/bot_groups.rs`: groups' threads: sending each bot its part, its answer back when its turn ends (`group_turn_ended`, from the turn's end in `workspace.rs`), and the demo group.
@@ -263,6 +302,8 @@ Then in the isolated app: `control click hire-connect // click add-platform-maus
   - Nothing on the page says what a platform can't do: no "Not available" list in Connect, no limits list, no notes about history.
   - Nothing says Paused unless the user paused it.
 - MausBot (a real one from source, as above): with no server running, **Connect to MausBot** says "MausBot isn't running…" (or "isn't on this computer" with no `~/.openmausbot`). With it running, `add-mausbot-code` is the code `GET /api/auth/cli-login` lists; Allow there lists its bots; a message's answer shows in the bot's chat within seconds, the bot Working meanwhile; Pause stops a long answer.
+- Muse: `muse_check.py` passes; the page follows `theme paper` and `theme night`, steps aside for the palette and for its settings at 1280 wide, and sits beside them at 1720. At 800 wide the list is gone until **Bots** in the header. `cargo test -p trek-app --test bot_muse` covers what agents and the phone can't reach.
+- Muse using Trek: `muse_control.py` passes, and `cargo test -p trek-app --test muse_control` covers what each call may do. In the shots, each card names Muse and has only Deny and Allow, and the settings fill the page's place in a narrow window.
 - Columns shows four bots, each with a state chip and composer.
 - The group chat (`bots group`): Maple's split with "Maple handed parts to Quill and Juniper", both answers with their characters, "Maple reported back", your "@Wren …" with "To Wren", and Wren's "is working" row in blue. Typing `@Qu` suggests Quill. New group refuses one bot and a 13th.
 - Browser profile: Quill's Browser button opens a tab marked with Quill. A cookie a page sets there isn't seen in the user's tab, and `mock:browser <url>` sent to Juniper opens its page in a tab of Juniper's.

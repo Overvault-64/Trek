@@ -86,7 +86,7 @@
     color: var(--fg); font: inherit; cursor: pointer;
   }
   .btn:hover { background: var(--chip); }
-  .btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+  .btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
   .btn.primary:hover { filter: brightness(1.08); }
   [hidden] { display: none !important; }
 </style>
@@ -155,6 +155,7 @@
     $('failed-url').textContent = url;
     $('retry').onclick = () => go(url);
     $('home').onclick = () => go('');
+    $('home').hidden = params.has('site');
     return;
   }
 

@@ -9,6 +9,7 @@ pub mod bot_access;
 pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;
+mod bot_muse;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
@@ -18,6 +19,7 @@ mod limits;
 mod lineage;
 mod mcp;
 mod media_setup;
+pub mod muse_control;
 mod node_setup;
 mod orchestrate;
 mod paper;
@@ -408,6 +410,12 @@ pub struct LiveThread {
     seen_at_turn_end: bool,
     /// The turn running is one the agent took by itself, woken by work in the background.
     self_started: bool,
+    /// The turn running, or the last there was, began with Muse's words, or goes on from one that
+    /// did. `None` until one starts here: the transcript says then (`muse_control::began`).
+    muse_turn: Option<bool>,
+    /// When Muse was turned off with a turn of its here, or what that set going, still at work:
+    /// until the next message, nothing goes on from it.
+    muse_stopped: Option<Instant>,
     /// When a turn its agent took by itself last raised an alert as it ended.
     woke_alert: Option<Instant>,
     /// Last prompt or agent event (idle sessions are shut down; they resume on the next message).
@@ -775,6 +783,8 @@ pub struct Background {
     pub output_rev: u64,
     /// Asked to stop: it goes once the agent says it has.
     pub stopping: bool,
+    /// It began in a turn of Muse's (`LiveThread::muse_turn`).
+    pub muse: bool,
 }
 
 impl Background {
@@ -1301,6 +1311,7 @@ impl LiveThread {
                     output: None,
                     output_rev: 0,
                     stopping: false,
+                    muse: self.muse_turn == Some(true),
                 },
             })
             .collect();
@@ -4725,9 +4736,21 @@ impl Workspace {
     }
 
     pub fn set_prefs_in(&mut self, scope: &Scope, prefs: Prefs, cx: &mut Context<Self>) {
+        let mut prefs = prefs;
+        // A bot's thread stays on an agent that keeps to what the bot was given.
+        let held = self.thread_id_in(scope).map(str::to_string);
+        if let Some(id) = held
+            && let Some(message) = self.held_from(&id, &prefs.agent)
+            && let Some(t) = self.thread(&id)
+        {
+            (prefs.agent, prefs.model) = (t.agent.clone(), t.model.clone());
+            (prefs.account, prefs.effort) = (t.account.clone(), t.effort);
+            cx.emit(WorkspaceEvent::Failure { message });
+        }
         // An account belongs to one agent: another agent starts on its normal login.
         let prefs = Prefs {
             account: self.account_on(&prefs.agent, prefs.account.clone()),
+            hand_holding: self.level_for(self.thread_id_in(scope), prefs.hand_holding),
             ..prefs
         };
         // A new draft on Grok has no turn to end, so nothing else would read its plan until
@@ -5241,20 +5264,24 @@ impl Workspace {
         p: Prefs,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        // Beside a bot's thread or one of Muse's, on an agent that keeps to what it's given.
+        let mut p = p;
+        if self.held_from(&parent, &p.agent).is_some()
+            && let Some(t) = self.thread(&parent)
+        {
+            (p.agent, p.model, p.account) = (t.agent.clone(), t.model.clone(), t.account.clone());
+        }
         let account = self.account_on(&p.agent, p.account.clone());
+        // Beside one of Muse's, it's Muse's too, and held as far.
+        let level = self.level_for(Some(&parent), p.hand_holding);
         let mut t = self
             .store
-            .create_thread(
-                project.as_deref(),
-                p.agent,
-                p.model,
-                p.effort,
-                p.hand_holding,
-            )
+            .create_thread(project.as_deref(), p.agent, p.model, p.effort, level)
             .ok()?;
         t.cwd = cwd;
         t.account = account;
         t.title = "Side chat".into();
+        t.from_muse = self.is_muse_thread(&parent);
         t.side_of = Some(parent);
         let _ = self.store.save_thread(&t);
         let id = t.id.clone();
@@ -5990,6 +6017,7 @@ impl Workspace {
             }
             _ => None,
         };
+        let muse_turn = (!running).then(|| self.muse_begins(&id, &text));
         let cwd = self.thread(&id).and_then(|t| t.cwd.clone());
         // Its folder was moved or deleted: no agent can start there (each said "No such file or
         // directory", as if it weren't installed). The message stays, and the turn fails saying so.
@@ -6027,6 +6055,8 @@ impl Workspace {
             live.stopped_out = None;
             live.quiet_turn = false;
             live.self_started = false;
+            live.muse_turn = muse_turn;
+            live.muse_stopped = None;
             // The agent's own sub-agents still out in the background carry on into this turn.
             live.tasks.retain(|t| t.done.is_none());
             // A new turn starts from a checkpoint of the files, so a rewind can put them back,
@@ -6148,6 +6178,7 @@ impl Workspace {
         while !self.holds_messages(id)
             && self.live.get(id).is_some_and(|l| l.turn_started.is_none())
         {
+            self.muse_look_again(id, cx);
             let Some((text, images)) = self
                 .live
                 .get_mut(id)
@@ -6313,6 +6344,7 @@ impl Workspace {
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
                 rules: b.access.rules.clone(),
+                outside: self.is_muse_thread(id),
             }),
         });
         self.attach(id, handle, cx);
@@ -6631,6 +6663,7 @@ impl Workspace {
         // The turn ended cleanly: queued follow-ups may go out. After a stop or failure they go back
         // to the composer instead, so the user can rethink them.
         let mut continue_queue = false;
+        let mut muse_again = false;
         let mut notify_text: Option<String> = None;
         // What the agent did to a simulator, for the Simulator tool.
         let mut sim: Vec<crate::panels::simulator::SimActivity> = vec![];
@@ -6719,6 +6752,9 @@ impl Workspace {
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     live.self_started = true;
                     live.turn_started = Some(Instant::now());
+                    muse_again = live
+                        .muse_stopped
+                        .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     run_state = Some(RunState::Working);
                     transcript_only = false;
                 }
@@ -7305,9 +7341,9 @@ impl Workspace {
         // sub-agent working for one, never stops for it. Questions, plans and secrets still need
         // the user, and so does what a rule of theirs says to ask about every time.
         if asked
-            && self
-                .thread(id)
-                .is_some_and(|t| t.hand_holding == HandHolding::FullAccess)
+            && self.thread(id).is_some_and(|t| {
+                self.level_for(Some(id), t.hand_holding) == HandHolding::FullAccess
+            })
         {
             let covered: Vec<String> = self
                 .live
@@ -7628,6 +7664,11 @@ impl Workspace {
         if (finished && recovery.is_none()) || asked {
             self.lineage_turn_ended(id, interrupted, cx);
         }
+        // Told that what Muse had it start was stopped, the agent took a turn over it: that stops
+        // too, or it might go on with what Muse asked.
+        if muse_again && self.turn_running(id) {
+            self.interrupt(id, cx);
+        }
         if computer_used {
             self.ask_for(crate::setup::Feature::ComputerUse, true, cx);
         }
@@ -7741,7 +7782,7 @@ impl Workspace {
         }
         let text = queued
             .iter()
-            .map(|(t, _)| t.as_str())
+            .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -7768,7 +7809,7 @@ impl Workspace {
         {
             let text = left
                 .iter()
-                .map(|(t, _)| t.as_str())
+                .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
@@ -8418,11 +8459,11 @@ impl Workspace {
             settled = live.settle_prompt(request_id);
             still_waiting = !live.permissions.is_empty();
             running = live.turn_started.is_some() && live.commands.is_some();
-            // The Browser's own approvals are answered in Trek; the rest go to the agent.
-            if let Some(tx) = live.commands.as_ref().filter(|_| {
-                !browser_use::answered(request_id, decision)
-                    && !permission_requests::answered(request_id, decision)
-            }) {
+            // Trek's own approvals are answered here, with or without an agent running (Muse's
+            // cards go up on threads that aren't at work); the rest go to the agent.
+            let ours = browser_use::answered(request_id, decision)
+                || permission_requests::answered(request_id, decision);
+            if let Some(tx) = live.commands.as_ref().filter(|_| !ours) {
                 let _ = tx.try_send(Command::Respond {
                     request_id: request_id.to_string(),
                     decision,
@@ -8735,13 +8776,21 @@ impl Workspace {
     /// next message starts a new one, from where this one stood.
     fn force_stop(&mut self, id: &str, cx: &mut Context<Self>) {
         tracing::warn!("{id}: the agent took no notice of a stop; ending its session");
-        self.apply_events(
-            id,
-            vec![AgentEvent::TurnComplete {
-                error: Some("Interrupted".into()),
-            }],
-            cx,
-        );
+        self.stop_session(id, cx);
+    }
+
+    /// End `id`'s session, and every process of its, whether or not it's in a turn: one that's
+    /// running ends as the user's stop.
+    fn stop_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.live.get(id).is_some_and(|l| l.turn_started.is_some()) {
+            self.apply_events(
+                id,
+                vec![AgentEvent::TurnComplete {
+                    error: Some("Interrupted".into()),
+                }],
+                cx,
+            );
+        }
         if let Some(live) = self.live.get_mut(id) {
             if let Some(tx) = live.commands.take() {
                 let _ = tx.try_send(Command::Shutdown);
@@ -8752,6 +8801,13 @@ impl Workspace {
             live.revision += 1;
         }
         self.retire_ipc_session(id);
+        // What it asked between turns (a plan's approval) went with it.
+        if self
+            .thread(id)
+            .is_some_and(|t| matches!(t.run_state, RunState::Working | RunState::NeedsYou))
+        {
+            self.mutate_thread(id, cx, |t| t.run_state = RunState::Idle);
+        }
         self.persist_items(id, cx);
         cx.notify();
     }
@@ -9505,7 +9561,7 @@ impl Workspace {
                     pos,
                     Some(resume.clone()),
                     Some((
-                        text.clone(),
+                        trek_core::bots::muse_control::to_compose(text),
                         images.iter().map(PathBuf::from).collect::<Vec<_>>(),
                     )),
                 )
@@ -9546,7 +9602,7 @@ impl Workspace {
             thread.agent.clone(),
             thread.model.clone(),
             thread.effort,
-            thread.hand_holding,
+            self.level_for(Some(id), thread.hand_holding),
         ) {
             Ok(t) => t,
             Err(e) => {
@@ -9561,6 +9617,10 @@ impl Workspace {
         fork.account = thread.account.clone();
         // An editor chat's fork is one too.
         fork.editor_chat = thread.editor_chat;
+        // With Muse's words in it, it's held as the thread is; with what Muse isn't to see in
+        // it, it's kept from Muse as the thread is.
+        fork.from_muse = thread.from_muse;
+        fork.kept_from_muse = self.kept_from_muse(&thread);
         // A thread in a worktree forks into the same one: its files are there, and so is the
         // agent's session (agents keep them per folder). The two share it from then on.
         fork.cwd = thread.cwd.clone();
@@ -10069,9 +10129,10 @@ impl Workspace {
             None => self.store.items(id).unwrap_or_default(),
         };
         let request = items.iter().find_map(|i| match i {
-            Item::User { text, .. } if !text.trim().is_empty() => {
-                Some(trek_core::restate::as_written(text).to_string())
-            }
+            Item::User { text, .. } if !text.trim().is_empty() => Some(
+                trek_core::bots::muse_control::said_by_muse(text)
+                    .unwrap_or_else(|| trek_core::restate::as_written(text).to_string()),
+            ),
             _ => None,
         })?;
         let reply = items.iter().find_map(|i| match i {
@@ -10178,6 +10239,8 @@ impl Workspace {
             .iter()
             .filter(|i| matches!(i, Item::User { aside: false, .. }))
             .count();
+        let muses = trek_core::bots::muse_control::said_by_muse(first);
+        let first = muses.as_deref().unwrap_or(first);
         if turns > 1
             || prompts > 1
             || t.title != trek_core::import_title(first)
@@ -11174,6 +11237,10 @@ impl Workspace {
                 "Full access is off. Turn on “Allow Full access” in Settings → Permissions first."
                     .into(),
             );
+        }
+        // One Muse started asks first, for good.
+        if id.is_some_and(|id| self.is_muse_thread(id)) && level != HandHolding::Supervised {
+            return Err("Muse started this thread, so it always asks first.".into());
         }
         // A bot's thread runs at the bot's level, which only its settings change.
         if let Some(bot) = id.and_then(|id| self.thread_bot(id))

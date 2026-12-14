@@ -507,6 +507,9 @@ nonisolated struct ApprovalRequest: Hashable {
     /// The user's rule that asks about this every time, as the Mac's Settings shows it: there's
     /// no "Allow for session" for it. Nil from a Mac before it, which is told no rule.
     var askedBy: String? = nil
+    /// It's Trek that always asks, and no rule of the user's: `askedBy` says about what. Nil from a
+    /// Mac before it.
+    var askedByTrek: Bool? = nil
     /// The rule its "Always allow…" would add (a Mac that serves `rules`).
     var alwaysAllow: RuleDraft? = nil
 }
@@ -633,6 +636,7 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         var videos: [String]? = nil
         var watch: WatchedMedia? = nil
         var askedBy: String? = nil
+        var askedByTrek: Bool? = nil
         var subAgent: SubAgentLink? = nil
         var alwaysAllow: RuleDraft? = nil
     }
@@ -655,7 +659,7 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case "approval":
             body = .approval(ApprovalRequest(requestId: r.requestId ?? "", title: r.title ?? "", detail: r.detail ?? "",
                                              state: ApprovalState(rawValue: r.state ?? "") ?? .resolved,
-                                             askedBy: r.askedBy, alwaysAllow: r.alwaysAllow))
+                                             askedBy: r.askedBy, askedByTrek: r.askedByTrek, alwaysAllow: r.alwaysAllow))
         case "question":
             body = .question(QuestionRequest(requestId: r.requestId ?? "", questions: r.questions ?? [],
                                              state: QuestionState(rawValue: r.state ?? "") ?? .resolved,
@@ -701,6 +705,7 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case .approval(let a):
             r.kind = "approval"; r.requestId = a.requestId; r.title = a.title; r.detail = a.detail; r.state = a.state.rawValue
             r.askedBy = a.askedBy
+            r.askedByTrek = a.askedByTrek
             r.alwaysAllow = a.alwaysAllow
         case .question(let q): r.kind = "question"; r.requestId = q.requestId; r.questions = q.questions; r.state = q.state.rawValue; r.answers = q.answers
         case .plan(let p): r.kind = "plan"; r.requestId = p.requestId; r.markdown = p.markdown; r.state = p.state.rawValue
@@ -1032,13 +1037,14 @@ nonisolated enum ProtocolError: Error {
 // MARK: Phone → server
 
 nonisolated enum AnswerResponse {
-    case approval(Decision)
+    /// `read`: the whole request was there to read (the Mac takes no Allow for Muse's without it).
+    case approval(Decision, read: Bool = false)
     case questions([QuestionAnswer])
     case plan(approve: Bool, feedback: String?)
 
     var json: [String: Any] {
         switch self {
-        case .approval(let d): ["kind": "approval", "decision": d.rawValue]
+        case .approval(let d, let read): ["kind": "approval", "decision": d.rawValue, "read": read]
         case .questions(let qa):
             ["kind": "questions", "answers": qa.map { ["question": $0.question, "answer": $0.answer] }]
         case .plan(let approve, let feedback):

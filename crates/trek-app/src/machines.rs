@@ -779,6 +779,8 @@ pub fn thread_of(host: &str, s: &tr::ThreadSummary) -> Thread {
         notify_starter: false,
         editor_chat: false,
         account: None,
+        from_muse: false,
+        kept_from_muse: false,
     }
 }
 
@@ -1081,6 +1083,7 @@ pub fn background_of(
                 output,
                 output_rev,
                 stopping: t.stopping,
+                muse: false,
             }
         })
         .collect()
@@ -2106,6 +2109,8 @@ impl Workspace {
                     trek_agents::Decision::AllowForSession => tr::Decision::AllowForSession,
                     trek_agents::Decision::Deny => tr::Decision::Deny,
                 },
+                // The card here waits for it too.
+                read: true,
             },
         };
         self.machine_answer(id, request_id, response, cx);

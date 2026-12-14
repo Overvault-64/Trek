@@ -426,6 +426,7 @@ fn a_phone_reads_sends_and_answers() {
                 request_id: request_id.clone(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::Allow,
+                    read: false,
                 },
             },
             reply,
@@ -438,6 +439,7 @@ fn a_phone_reads_sends_and_answers() {
                 request_id: request_id.clone(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::Deny,
+                    read: false,
                 },
             },
             reply,
@@ -2232,6 +2234,7 @@ fn answers_are_matched_by_thread_and_request_id() {
                 request_id: "same-id".into(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::Allow,
+                    read: false,
                 },
             },
             reply,
@@ -2242,7 +2245,8 @@ fn answers_are_matched_by_thread_and_request_id() {
             assert_eq!(
                 answered.get(&(a.clone(), "same-id".into())),
                 Some(&tr::AnswerResponse::Approval {
-                    decision: tr::Decision::Allow
+                    decision: tr::Decision::Allow,
+                    read: false,
                 })
             );
             assert_eq!(answered.get(&(b.clone(), "same-id".into())), None);
@@ -2386,6 +2390,7 @@ fn a_request_for_a_secret_only_tells_the_phone_where_to_answer_it() {
         for response in [
             tr::AnswerResponse::Approval {
                 decision: tr::Decision::Allow,
+                read: false,
             },
             tr::AnswerResponse::Questions {
                 answers: vec![tr::QA {
@@ -2931,6 +2936,7 @@ fn the_phone_allows_for_a_whole_session_only_where_the_mac_lets_it() {
                 request_id: request_id.clone(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::AllowForSession,
+                    read: false,
                 },
             },
             reply,
@@ -3173,6 +3179,7 @@ fn a_phone_opens_a_sub_agent_answers_it_and_stops_it() {
             request_id,
             response: tr::AnswerResponse::Approval {
                 decision: tr::Decision::Allow,
+                read: false,
             },
         };
         ask(&trek, cx, |reply| tr::HostRequest::Answer {

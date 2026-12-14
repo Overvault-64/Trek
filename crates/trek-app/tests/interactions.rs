@@ -714,7 +714,9 @@ fn allow_for_session_is_once_where_a_rule_asks_every_time() {
         assert!(!trek.read(cx, |ws, _| ws.session_approval_offered(&id, "r1")));
         assert!(
             trek.read(cx, |ws, _| ws.rule_asking(&id, "r1"))
-                .is_some_and(|r| r.contains("./deploy.sh"))
+                .is_some_and(
+                    |r| r.line().starts_with("Your rule asks") && r.what().contains("./deploy.sh")
+                )
         );
         trek.update(cx, |ws, cx| {
             ws.respond(&id, "r1", Decision::AllowForSession, cx)
@@ -739,6 +741,7 @@ fn allow_for_session_is_once_where_a_rule_asks_every_time() {
             tr::ItemBody::Approval {
                 request_id,
                 asked_by,
+                asked_by_trek: false,
                 ..
             } if request_id == "r2" => Some(asked_by.clone()),
             _ => None,
@@ -755,6 +758,7 @@ fn allow_for_session_is_once_where_a_rule_asks_every_time() {
                 request_id: "r2".into(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::AllowForSession,
+                    read: false,
                 },
             },
             reply,

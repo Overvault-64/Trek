@@ -55,6 +55,9 @@ pub struct Bot {
     /// Runs sent with the current reply route. IDs only; no topic or token is persisted here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_events: Vec<String>,
+    /// Muse: what it may do in Trek (`super::muse_control`). Its keys are in the keychain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<super::muse_control::Control>,
 }
 
 /// A bot's picture.
@@ -181,6 +184,7 @@ impl Bot {
             link: None,
             replies: None,
             reply_events: vec![],
+            control: None,
         }
     }
 
@@ -297,6 +301,9 @@ pub struct LogEntry {
     /// An error rather than a step.
     #[serde(default)]
     pub failed: bool,
+    /// One of many like it (what Muse only looked at): it makes room before the rest do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minor: bool,
 }
 
 /// A bot's messages and activity, as kept on disk.
@@ -339,15 +346,41 @@ impl Log {
     }
 
     pub fn note(&mut self, text: impl Into<String>, failed: bool) {
+        self.add_note(text.into(), failed, false);
+    }
+
+    /// [`Self::note`] of something minor ([`LogEntry::minor`]).
+    pub fn note_minor(&mut self, text: impl Into<String>, failed: bool) {
+        self.add_note(text.into(), failed, true);
+    }
+
+    fn add_note(&mut self, text: String, failed: bool, minor: bool) {
         self.activity.push(LogEntry {
             at: crate::store::now_ms(),
-            text: crate::scrub::redact_secrets(&text.into()),
+            text: crate::scrub::redact_secrets(&text),
             failed,
+            minor,
         });
-        if self.activity.len() > KEEP_LOG {
-            let extra = self.activity.len() - KEEP_LOG;
-            self.activity.drain(..extra);
+        while self.activity.len() > KEEP_LOG {
+            let oldest = self.activity.iter().position(|e| e.minor).unwrap_or(0);
+            self.activity.remove(oldest);
         }
+    }
+
+    /// The newest `most` of its activity, newest first: no more than half of them minor while
+    /// there's anything else to show.
+    pub fn recent_activity(&self, most: usize) -> Vec<LogEntry> {
+        let others = self.activity.iter().filter(|e| !e.minor).count();
+        let mut room = most - others.min(most / 2);
+        (self.activity.iter().rev())
+            .filter(|e| {
+                let shown = !e.minor || room > 0;
+                room -= (e.minor && shown) as usize;
+                shown
+            })
+            .take(most)
+            .cloned()
+            .collect()
     }
 
     /// The conversations, newest first: (id, title, time of its newest message).
@@ -532,6 +565,41 @@ mod tests {
             1
         );
         assert_eq!(log.messages.len(), 2);
+    }
+
+    #[test]
+    fn a_flood_of_minor_notes_never_pushes_out_what_was_done() {
+        let mut log = Log::default();
+        for n in 0..30 {
+            log.note(format!("did {n}"), false);
+        }
+        for n in 0..2 * KEEP_LOG {
+            log.note_minor(format!("looked {n}"), false);
+        }
+        assert_eq!(log.activity.len(), KEEP_LOG);
+        let done = |entries: &[LogEntry]| entries.iter().filter(|e| !e.minor).count();
+        assert_eq!(done(&log.activity), 30);
+        let recent = log.recent_activity(40);
+        assert_eq!((recent.len(), done(&recent)), (40, 20));
+        assert_eq!(recent[0].text, format!("looked {}", 2 * KEEP_LOG - 1));
+        // With little else to show, they fill the rest; with none of them, the rest does.
+        let mut log = Log::default();
+        log.note("did", false);
+        for n in 0..60 {
+            log.note_minor(format!("looked {n}"), false);
+        }
+        let recent = log.recent_activity(40);
+        assert_eq!((recent.len(), done(&recent)), (40, 1));
+        let mut log = Log::default();
+        for n in 0..60 {
+            log.note(format!("did {n}"), false);
+        }
+        let recent = log.recent_activity(40);
+        assert_eq!(
+            (recent.len(), recent[0].text.as_str(), done(&recent)),
+            (40, "did 59", 40)
+        );
+        assert!(!serde_json::to_string(&recent[0]).unwrap().contains("minor"));
     }
 
     #[test]

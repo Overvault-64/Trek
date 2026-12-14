@@ -932,7 +932,7 @@ struct Session {
     /// The rules to go by, in place of the ones in force.
     rules: Option<Vec<PermissionRule>>,
     /// A bot's own rules (`SessionConfig::bot`), tried before the user's.
-    bot_rules: Vec<PermissionRule>,
+    bot: crate::BotSession,
     /// `fileChange` item id → its paths, for the approval card.
     edits: HashMap<String, Vec<String>>,
     /// The thread's folder: edits inside it go ahead at Auto-accept edits.
@@ -995,11 +995,7 @@ impl Session {
             asked: HashSet::new(),
             read_only: config.read_only,
             rules: None,
-            bot_rules: config
-                .bot
-                .as_ref()
-                .map(|b| b.rules.clone())
-                .unwrap_or_default(),
+            bot: config.bot.clone().unwrap_or_default(),
             fast: config.fast.clone(),
             plan: config.plan,
             mode: opened["collaborationMode"]["mode"]
@@ -1421,12 +1417,7 @@ impl Session {
     fn rules(&self) -> Vec<PermissionRule> {
         match &self.rules {
             Some(rules) => rules.clone(),
-            None => self
-                .bot_rules
-                .iter()
-                .chain(permission_rules::current().iter())
-                .cloned()
-                .collect(),
+            None => self.bot.rules_before(&permission_rules::current()),
         }
     }
 

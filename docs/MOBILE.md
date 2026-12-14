@@ -612,7 +612,10 @@ All are acknowledged with `{"type":"ack","re":"<id>"}` or answered with an `erro
 - `new_thread` acks with `{"type":"ack","re":"10","thread_id":"01J…"}`; the thread then arrives as a
   `thread` message. `model` null = the project's or agent's default. `worktree` is a request; a
   project that isn't a git repo runs locally.
-- `decision`: `allow` · `allow_for_session` · `deny`.
+- `decision`: `allow` · `allow_for_session` · `deny`. `"read": true` beside it says the whole request
+  was there to read when it was answered (opened in full, or short enough to be). Allowing what
+  Muse asks for needs it (docs/muse.md); from an app that doesn't send it, the Mac refuses with
+  `bad_request`.
 - `mark_seen` has no `id` and no answer worth waiting for. The Mac counts a thread unread when it
   changed after it was last seen, and a turn that ends is a change unless the thread is on the
   Mac's own screen, so once when the thread opens isn't enough: a thread being read on the phone
@@ -1227,7 +1230,9 @@ decides a call and why, in the Mac's words, and what happens at each level, trie
 Mac's page tries it in. `rule_action` adds a rule (`bad_request` for a pattern the Mac wouldn't
 take, with why) or removes one, naming it as shown (`conflict` if the list changed meanwhile); both
 answer with the list. A pending `approval` carries `always_allow`, the rule its "Always allow…"
-would add (none where a rule of the user's asks about it every time, or no allow could cover it);
+would add (none where a rule of the user's asks about it every time, or no allow could cover it).
+`asked_by` names what asks every time, and `asked_by_trek` says that's Trek itself rather than a
+rule ("Trek always asks about what Muse does here.");
 `always_allow` takes the draft's pattern, maybe shortened, adds it as an allow rule and allows the
 card, and is refused (`bad_request`, with why) when the rule wouldn't let the card's call through
 with the rest of the list. Reading and trying the rules is always open. Writing one is not: a rule

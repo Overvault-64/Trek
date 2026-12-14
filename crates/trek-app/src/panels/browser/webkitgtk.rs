@@ -122,6 +122,15 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>) {
             let _ = guarded.try_send(Msg::LocalFile { tab, url: target });
             return true;
         }
+        // A link out of a site's page goes to the person's own browser (`site`).
+        let here = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if action.navigation_type() == NavigationType::LinkClicked
+            && super::site::leaves(tab, &here, &target)
+        {
+            decision.ignore();
+            let _ = guarded.try_send(Msg::Outside(target));
+            return true;
+        }
         if !super::form_guarded(tab) {
             return false;
         }

@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use trek_core::catalog::{ACP_AGENTS, ModelInfo};
-use trek_core::permission_rules::{self, Call, PermissionRule};
+use trek_core::permission_rules::{Call, PermissionRule};
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost, detect};
 
 /// What `acp_probe` learns about an installed ACP agent.
@@ -343,6 +343,8 @@ struct FsPolicy {
     cwd: PathBuf,
     full_access: bool,
     read_only: bool,
+    /// Whose session it is (`SessionConfig::bot`).
+    bot: Option<crate::BotSession>,
 }
 
 impl FsPolicy {
@@ -391,9 +393,12 @@ impl FsPolicy {
                 // The agent's own write, through Trek, at any level. (An ask rule's question is
                 // the one on its permission prompt, so only a deny is for here.)
                 let edit = Call::edit("fs/write_text_file", path.display().to_string());
-                if let Ruling::Refuse { message, .. } =
-                    crate::rules::ruling(&permission_rules::current(), &[edit], &self.cwd, false)
-                {
+                if let Ruling::Refuse { message, .. } = crate::rules::ruling(
+                    &crate::rules_for(self.bot.as_ref()),
+                    &[edit],
+                    &self.cwd,
+                    false,
+                ) {
                     return Err((-32003, message));
                 }
                 if let Some(parent) = path.parent() {
@@ -1452,6 +1457,7 @@ pub async fn run(
         cwd: config.cwd.clone(),
         full_access: hand_holding == HandHolding::FullAccess,
         read_only: config.read_only,
+        bot: config.bot.clone(),
     };
     let mut backlog = Vec::new();
     let init = agent.handshake(&fs, &mut backlog).await?;
@@ -1970,7 +1976,7 @@ impl Live {
             return Ok(vec![]);
         }
         self.turn.produced = true;
-        let rules = permission_rules::current();
+        let rules = crate::rules_for(fs.bot.as_ref());
         match self.turn.permission_under(
             p,
             hand_holding,
@@ -2170,6 +2176,7 @@ async fn probe_at(agent_id: &AgentId, home: &Path, cache: &Path) -> Result<AcpIn
             cwd: home.clone(),
             full_access: false,
             read_only: false,
+            bot: None,
         };
         let mut backlog = Vec::new();
         let init = agent.handshake(&fs, &mut backlog).await?;
@@ -2252,6 +2259,7 @@ pub async fn acp_authenticate(id: &str, method_id: Option<&str>) -> Result<AcpIn
             cwd: home.clone(),
             full_access: false,
             read_only: false,
+            bot: None,
         };
         let mut backlog = Vec::new();
         let init = agent.handshake(&fs, &mut backlog).await?;
@@ -4550,6 +4558,7 @@ mod tests {
                 cwd: dir.clone(),
                 full_access: true,
                 read_only: true,
+                bot: None,
             };
             let err = ro.handle("fs/write_text_file", &write).await.unwrap_err();
             assert!(err.1.contains("read-only"), "{err:?}");
@@ -4558,6 +4567,7 @@ mod tests {
                 cwd: dir.clone(),
                 full_access: false,
                 read_only: false,
+                bot: None,
             };
             assert!(rw.handle("fs/write_text_file", &write).await.is_ok());
             assert_eq!(

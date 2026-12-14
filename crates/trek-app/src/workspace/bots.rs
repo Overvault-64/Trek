@@ -93,6 +93,8 @@ pub struct BotsState {
     transcripts: std::cell::RefCell<HashMap<String, (i64, Arc<Vec<Item>>)>>,
     /// Chat apps as a way in to a Trek bot (`super::bot_gateway`).
     pub gateway: super::bot_gateway::GatewayState,
+    /// Muse using Trek (`super::muse_control`).
+    pub muse: super::muse_control::MuseState,
     /// Bots whose credential wasn't in the keychain when they were read (or given since): they
     /// need it again before Trek can reach them.
     pub missing_keys: HashSet<String>,
@@ -145,8 +147,8 @@ impl Workspace {
                     .logs
                     .insert(b.id.clone(), bots::store::load_log(&b.id));
                 // Its credential joins what's scrubbed before it's ever used, and so does where
-                // it answers (below).
-                if b.platform != Platform::Trek
+                // it answers (below). Muse has none: it's signed in to on its own page.
+                if !matches!(b.platform, Platform::Trek | Platform::Muse)
                     && bots::read_secret(&b.id).is_none()
                     && b.platform != Platform::Custom
                 {
@@ -161,6 +163,8 @@ impl Workspace {
             }
             // Bots made before access was their own get the safe set, and are told what changed.
             self.bots_move_to_own_access();
+            self.bot_profiles_go(cx);
+            self.muse_begin(cx);
         }
         self.bots_ensure_ticker(cx);
     }
@@ -193,6 +197,12 @@ impl Workspace {
 
     pub(super) fn bot_note(&mut self, id: &str, text: impl Into<String>, failed: bool) {
         self.bot_log_mut(id).note(text, failed);
+        self.bot_log_save(id);
+    }
+
+    /// [`Self::bot_note`] of something minor: it goes first when there's too much to keep or show.
+    pub(super) fn bot_note_minor(&mut self, id: &str, text: impl Into<String>, failed: bool) {
+        self.bot_log_mut(id).note_minor(text, failed);
         self.bot_log_save(id);
     }
 
@@ -548,7 +558,14 @@ impl Workspace {
         self.bots.bots.push(bot);
         Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
-        self.bot_note(&id, format!("Added from {}", platform.label()), false);
+        self.bot_note(
+            &id,
+            match platform {
+                Platform::Muse => "Added".to_string(),
+                _ => format!("Added from {}", platform.label()),
+            },
+            false,
+        );
         self.bots.selected = Some(id.clone());
         crate::privacy::count_action("bot-added");
         if platform.capabilities().incoming.yes() {
@@ -683,12 +700,16 @@ impl Workspace {
 
     /// Forget a bot, its log and its credential. Trek bots' threads stay, as any thread.
     pub fn bot_remove(&mut self, id: &str, cx: &mut Context<Self>) {
-        let trek = self.bot(id).is_some_and(|b| b.platform == Platform::Trek);
+        let browses = self
+            .bot(id)
+            .is_some_and(|b| matches!(b.platform, Platform::Trek | Platform::Muse));
+        self.muse_forget(id, cx);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.
-        if trek {
-            crate::panels::browser::remove_bot_profile(id);
+        if browses {
+            bots::profiles::forget(id);
+            self.bot_profiles_go(cx);
         }
         self.gateway_forget(id);
         self.bots_save();

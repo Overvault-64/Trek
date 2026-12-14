@@ -9,8 +9,8 @@
 //!   resumed, and told to continue.
 //! - The answer ran into the output limit: told to continue, once.
 //!
-//! Not for a side chat, a thread on another machine, or a Google agent on a personal plan (only
-//! the user may drive one).
+//! Not for a side chat, a thread on another machine, a Google agent on a personal plan (only
+//! the user may drive one), or a turn of Muse's that failed as Muse was turned off.
 
 use super::{Workspace, WorkspaceEvent};
 use gpui_kit::{Context, Task};
@@ -88,7 +88,8 @@ impl Workspace {
     pub(super) fn recovery_plan(&mut self, id: &str, exited: bool) -> Option<Plan> {
         let eligible = !crate::machines::is_remote(id)
             && self.thread(id).is_some_and(|t| t.side_of.is_none())
-            && !self.held_from_schedules(id);
+            && !self.held_from_schedules(id)
+            && (self.live.get(id)).is_none_or(|l| l.muse_stopped.is_none());
         let now = self.now();
         let agent = self
             .thread(id)
@@ -353,7 +354,7 @@ impl Workspace {
         }
         let text = queued
             .iter()
-            .map(|q| q.text.as_str())
+            .map(|q| trek_core::bots::muse_control::to_compose(&q.text))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");

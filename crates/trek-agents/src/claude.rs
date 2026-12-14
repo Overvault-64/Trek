@@ -268,12 +268,76 @@ fn rules_hook() -> Value {
     json!({ "hooks": { "PreToolUse": [{ "matcher": null, "hookCallbackIds": [RULES_HOOK] }] } })
 }
 
+/// What a session outside text started (`BotSession::outside`) reads without asking: its project,
+/// and of that nothing Claude Code or Trek keeps about the user, should the project hold it.
+struct Reads {
+    /// Claude Code's config folder for the session (its transcripts, its memory), and Trek's own.
+    kept: Vec<PathBuf>,
+}
+
+impl Reads {
+    /// For `config`'s session, on the account it runs on. `None`: an ordinary one, whose reads are
+    /// between Claude Code and its user.
+    fn of(config: &SessionConfig) -> Option<Reads> {
+        config.bot.as_ref().filter(|b| b.outside)?;
+        let kept = [config_dir(), trek_core::paths::data_dir()];
+        Some(Reads {
+            // A project inside one is the project; only one inside the project is kept from it.
+            kept: (kept.into_iter())
+                .filter(|k| !crate::acp::within(&config.cwd, k))
+                .collect(),
+        })
+    }
+
+    /// Whether `tool`, called with `input` in folder `at`, looks at something that isn't the
+    /// project `cwd`'s. Claude Code itself lets its own folder for the project by unasked: earlier
+    /// conversations, and what it remembers of them.
+    fn asks(&self, tool: &str, input: &Value, at: &Path, cwd: &Path) -> bool {
+        let path = |key: &str| input[key].as_str().map(str::trim).filter(|p| !p.is_empty());
+        let mut places: Vec<PathBuf> = ["file_path", "filePath", "notebook_path", "path"]
+            .iter()
+            .filter_map(|k| path(k))
+            .map(|p| place(p, at))
+            .collect();
+        if matches!(tool, "Grep" | "Glob") {
+            if places.is_empty() {
+                places.push(at.to_path_buf());
+            }
+            // A pattern can name a folder of its own.
+            if let Some(p) = path("pattern").filter(|_| tool == "Glob") {
+                let folder: PathBuf = (Path::new(p).components())
+                    .take_while(|c| {
+                        !c.as_os_str()
+                            .to_string_lossy()
+                            .contains(['*', '?', '[', '{'])
+                    })
+                    .collect();
+                places.push(place(&folder.to_string_lossy(), &places[0]));
+            }
+        }
+        places.iter().any(|p| {
+            !crate::acp::within(p, cwd) || self.kept.iter().any(|k| crate::acp::within(p, k))
+        })
+    }
+}
+
+/// `path` as Claude Code takes it: from the home folder with `~`, else from `at`.
+fn place(path: &str, at: &Path) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => trek_core::paths::home(),
+        Some(rest) if rest.starts_with(['/', '\\']) => trek_core::paths::home().join(&rest[1..]),
+        _ => at.join(path),
+    }
+}
+
 /// The answer to a `hook_callback` (a tool call about to happen), and what the transcript should
 /// say about it. Empty, the session carries on as if no hook had spoken. An ask comes back through
-/// the permission prompt, as a card.
+/// the permission prompt, as a card. `reads`: what the session may look at unasked, where that's
+/// held to its project.
 fn rules_hook_answer(
     v: &Value,
     list: &[PermissionRule],
+    reads: Option<&Reads>,
     cwd: &Path,
     may_allow: bool,
 ) -> (Value, Option<String>) {
@@ -291,10 +355,22 @@ fn rules_hook_answer(
         return (control_response(id, json!({})), None);
     }
     let call = crate::rules::claude_call(tool, &input["tool_input"]);
+    // Where the session is now: a command can have moved it.
+    let at = input["cwd"].as_str().map_or(cwd, Path::new);
     match crate::rules::ruling(list, &[call], cwd, may_allow) {
         Ruling::Refuse { message, note } => {
             (control_response(id, decision("deny", &message)), Some(note))
         }
+        _ if reads.is_some_and(|r| r.asks(tool, &input["tool_input"], at, cwd)) => (
+            control_response(
+                id,
+                decision(
+                    "ask",
+                    "Trek asks before this thread looks outside its project.",
+                ),
+            ),
+            None,
+        ),
         Ruling::Ask => (
             control_response(
                 id,
@@ -571,19 +647,24 @@ fn anthropic_url(name: &str, value: &str) -> bool {
             .eq_ignore_ascii_case("https://api.anthropic.com")
 }
 
-/// The settings files whose `env` Claude Code applies to a session in `cwd`: the user's (the
-/// account's folder, else `CLAUDE_CONFIG_DIR`, else `~/.claude`), the project's and its local
-/// ones, and the machine's managed settings (each platform's place; only one exists).
-fn settings_files(cwd: &Path) -> Vec<PathBuf> {
-    let user = crate::account_dir("CLAUDE_CONFIG_DIR")
+/// Claude Code's folder for the running task's sessions: the account's, else `CLAUDE_CONFIG_DIR`,
+/// else `~/.claude`.
+fn config_dir() -> PathBuf {
+    crate::account_dir("CLAUDE_CONFIG_DIR")
         .or_else(|| {
             std::env::var_os("CLAUDE_CONFIG_DIR")
                 .map(PathBuf::from)
                 .filter(|d| d.is_absolute())
         })
-        .unwrap_or_else(|| trek_core::paths::home().join(".claude"));
+        .unwrap_or_else(|| trek_core::paths::home().join(".claude"))
+}
+
+/// The settings files whose `env` Claude Code applies to a session in `cwd`: the user's
+/// (`config_dir`), the project's and its local ones, and the machine's managed settings (each
+/// platform's place; only one exists).
+fn settings_files(cwd: &Path) -> Vec<PathBuf> {
     vec![
-        user.join("settings.json"),
+        config_dir().join("settings.json"),
         cwd.join(".claude").join("settings.json"),
         cwd.join(".claude").join("settings.local.json"),
         "/Library/Application Support/ClaudeCode/managed-settings.json".into(),
@@ -653,6 +734,18 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
     if !config.claude_extra_tools {
         denied.extend(LEFT_OUT_TOOLS);
     }
+    // What outside text has it do, the user is asked about: an `ask` rule comes before any `allow`
+    // in the user's or the project's settings, and commands in a sandbox aren't let off asking.
+    if config.bot.as_ref().is_some_and(|b| b.outside) {
+        settings.insert("permissions".into(), json!({ "ask": ASKED_OUTSIDE }));
+        // Nor is it told what Claude Code remembers of the user's earlier conversations here, which
+        // goes into the first prompt. Both ways, as either of them can be set in their settings.
+        settings.insert("autoMemoryEnabled".into(), json!(false));
+        settings.insert("env".into(), json!({ NO_MEMORY_VAR: "1" }));
+        let sandbox = settings.entry("sandbox").or_insert_with(|| json!({}));
+        sandbox["autoAllowBashIfSandboxed"] = json!(false);
+        flag(&mut args, "--tools", &TOOLS_OUTSIDE.join(","));
+    }
     // Handed Trek's computer use, the session lists no skill named `computer-use`: one another
     // agent app left in the user's folders sends the model to that app's CLI instead (and
     // Claude's own is for the desktop app's tools, which aren't here). For this session only;
@@ -692,9 +785,56 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
     args
 }
 
+/// The built-in tools a session outside text started (`BotSession::outside`) has: what it takes to
+/// work in its folder and talk to the user. Named, so that none a later Claude Code adds comes in.
+/// Among the rest are tools that message the user's other sessions (`SendMessage`), publish pages
+/// (`Artifact`), start cloud agents and schedules (`RemoteTrigger`, `CronCreate`), and start
+/// sub-agents that work on after the turn (`Agent`, and `Skill` for a skill that asks for one).
+/// Checked against Claude Code 2.1.346, which takes no notice of a name it doesn't have.
+const TOOLS_OUTSIDE: [&str; 23] = [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "Glob",
+    "Grep",
+    "LSP",
+    "MultiEdit",
+    "NotebookEdit",
+    "PowerShell",
+    "Read",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskOutput",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+/// Those it asks about every time.
+const ASKED_OUTSIDE: [&str; 8] = [
+    "Bash",
+    "PowerShell",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+];
+
 /// Claude Code's switch for the claude.ai connectors: off in a bot's session as well as
 /// `--strict-mcp-config`, in case a version loads them in spite of it.
 pub const CLAUDEAI_SERVERS_VAR: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
+
+/// Claude Code's switch for its memory, which settings can turn back on but for `--settings`.
+const NO_MEMORY_VAR: &str = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
 
 /// `--mcp-config` with no servers, for a bot's session that's handed none.
 const NO_SERVERS: &str = r#"{"mcpServers":{}}"#;
@@ -1690,6 +1830,7 @@ pub async fn run(
             &serde_json::to_string(&json!({ "mcpServers": servers }))?,
         )?)
     };
+    let reads = Reads::of(&config);
     let mut cli = Cli::spawn(&bin, &config, mcp_file.as_ref())?;
     let mut ctl = Control { next_id: 0 };
     let mut init_id = cli.initialize(&mut ctl).await?;
@@ -1897,7 +2038,7 @@ pub async fn run(
                 // Every tool call, at every level: the user's rules go first.
                 if v["type"] == "control_request" && v["request"]["subtype"] == "hook_callback" {
                     let may_allow = !config.read_only && !planning;
-                    let (answer, note) = rules_hook_answer(&v, &config.rules(), &config.cwd, may_allow);
+                    let (answer, note) = rules_hook_answer(&v, &config.rules(), reads.as_ref(), &config.cwd, may_allow);
                     write_line(&mut cli.stdin, &answer).await?;
                     if let Some(note) = note
                         && events.send(AgentEvent::Notice(note)).await.is_err()
@@ -2339,17 +2480,27 @@ fn translate(
             // For a command, the command itself: the description is the model's own account of
             // it, and a card that's there to be checked has to show what would really run.
             let shows_command = matches!(tool, "Bash" | "PowerShell") && !detail.is_empty();
+            // For a search, what for and where, whole: its description leaves out the folder and
+            // cuts a long pattern.
+            let search = matches!(tool, "Grep" | "Glob").then(|| {
+                match r["input"]["path"].as_str().filter(|p| !p.trim().is_empty()) {
+                    Some(place) => format!("{detail}\nin {place}"),
+                    None => detail.clone(),
+                }
+            });
             let call = prompt
                 .is_none()
                 .then(|| crate::rules::claude_call(tool, &r["input"]));
             out.push(AgentEvent::PermissionRequest {
                 request_id,
                 title: r["title"].as_str().map(String::from).unwrap_or(title),
-                detail: r["description"]
-                    .as_str()
-                    .filter(|_| !shows_command)
-                    .map(String::from)
-                    .unwrap_or(detail),
+                detail: search.unwrap_or_else(|| {
+                    r["description"]
+                        .as_str()
+                        .filter(|_| !shows_command)
+                        .map(String::from)
+                        .unwrap_or(detail)
+                }),
                 prompt,
                 call,
             });
@@ -2420,7 +2571,7 @@ mod tests {
         ];
         let cwd = Path::new("/p");
         let answer = |tool: &str, input: Value| {
-            let (reply, note) = rules_hook_answer(&hook_call(tool, input), &list, cwd, true);
+            let (reply, note) = rules_hook_answer(&hook_call(tool, input), &list, None, cwd, true);
             assert_eq!(reply["response"]["request_id"], "h1");
             (reply["response"]["response"].clone(), note)
         };
@@ -2466,6 +2617,7 @@ mod tests {
         let (reply, _) = rules_hook_answer(
             &hook_call("Bash", json!({ "command": "git status" })),
             &list,
+            None,
             cwd,
             false,
         );
@@ -2473,6 +2625,7 @@ mod tests {
         let (reply, _) = rules_hook_answer(
             &hook_call("Bash", json!({ "command": "rm x" })),
             &list,
+            None,
             cwd,
             false,
         );
@@ -2480,6 +2633,139 @@ mod tests {
             decision(&reply["response"]["response"]).as_deref(),
             Some("deny")
         );
+    }
+
+    /// Through the real CLI in `tests/rules_live.rs`; here, every way a path can be written.
+    #[test]
+    fn what_outside_text_started_asks_before_it_looks_outside_its_project() {
+        use trek_core::permission_rules::{RuleAction::*, RuleKind::*};
+        let top = std::env::temp_dir().join(format!("trek-reads-{}", std::process::id()));
+        let (project, claude, away) = (top.join("p"), top.join("p/.kept"), top.join("away"));
+        for dir in [&project.join("src"), &claude, &away] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&away, project.join("link")).unwrap();
+        let reads = Reads {
+            kept: vec![claude.clone()],
+        };
+        let list = [PermissionRule::new(Tool, "Deny*", Deny)];
+        let asked = |reads: Option<&Reads>, tool: &str, input: Value, at: &Path| {
+            let mut call = hook_call(tool, input);
+            call["request"]["input"]["cwd"] = json!(at);
+            let (reply, _) = rules_hook_answer(&call, &list, reads, &project, true);
+            let said = &reply["response"]["response"]["hookSpecificOutput"]["permissionDecision"];
+            said.as_str().map(String::from)
+        };
+        let home = trek_core::paths::home();
+        let (src, up) = (
+            project.join("src"),
+            format!(" {}/notes.txt", away.display()),
+        );
+        let beyond = [
+            ("Read", json!({ "file_path": away.join("notes.txt") })),
+            ("Read", json!({ "file_path": up })),
+            ("Read", json!({ "file_path": "../away/notes.txt" })),
+            (
+                "Read",
+                json!({ "file_path": src.join("../../away/notes.txt") }),
+            ),
+            (
+                "Read",
+                json!({ "file_path": "~/.claude/projects/x/a.jsonl" }),
+            ),
+            ("Read", json!({ "file_path": home.join("notes.txt") })),
+            #[cfg(unix)]
+            ("Read", json!({ "file_path": "link/notes.txt" })),
+            ("Grep", json!({ "pattern": "x", "path": "~" })),
+            ("Grep", json!({ "pattern": "x", "path": away })),
+            ("Glob", json!({ "pattern": away.join("*.txt") })),
+            ("Glob", json!({ "pattern": "../away/**" })),
+            ("Glob", json!({ "pattern": "~/*" })),
+            (
+                "LSP",
+                json!({ "operation": "hover", "filePath": away.join("a.rs") }),
+            ),
+            // In the project, but Claude Code's own.
+            ("Read", json!({ "file_path": claude.join("a.jsonl") })),
+            ("Grep", json!({ "pattern": "x", "path": ".kept" })),
+        ];
+        for (tool, input) in beyond {
+            let at = format!("{tool} {input}");
+            assert_eq!(
+                asked(Some(&reads), tool, input.clone(), &project).as_deref(),
+                Some("ask"),
+                "{at}"
+            );
+            assert_eq!(
+                asked(None, tool, input, &project),
+                None,
+                "{at}: an ordinary thread"
+            );
+        }
+        let its_own = [
+            ("Read", json!({ "file_path": "src/a.rs" })),
+            ("Read", json!({ "file_path": project.join("a.rs") })),
+            ("Read", json!({ "file_path": "src/../a.rs" })),
+            ("Grep", json!({ "pattern": "~/x ../y" })),
+            ("Glob", json!({ "pattern": "**/*.rs" })),
+            (
+                "Glob",
+                json!({ "pattern": "src/*.{rs,toml}", "path": project }),
+            ),
+            ("TodoWrite", json!({ "todos": [] })),
+        ];
+        for (tool, input) in its_own {
+            let at = format!("{tool} {input}");
+            assert_eq!(asked(Some(&reads), tool, input, &project), None, "{at}");
+        }
+        // From where a command left it.
+        let grep = json!({ "pattern": "x" });
+        assert_eq!(asked(Some(&reads), "Grep", grep.clone(), &src), None);
+        assert_eq!(
+            asked(Some(&reads), "Grep", grep, &away).as_deref(),
+            Some("ask")
+        );
+        let up = json!({ "file_path": "../a.rs" });
+        assert_eq!(asked(Some(&reads), "Read", up, &src), None);
+        // A rule that refuses still does.
+        let no = json!({ "file_path": away });
+        assert_eq!(
+            asked(Some(&reads), "DenyMe", no, &project).as_deref(),
+            Some("deny")
+        );
+
+        // Only a thread outside text started, and never kept from a project in those folders.
+        let mut c = config();
+        c.cwd = project.clone();
+        c.bot = Some(crate::BotSession::default());
+        assert!(Reads::of(&c).is_none());
+        c.bot.as_mut().unwrap().outside = true;
+        assert_eq!(Reads::of(&c).unwrap().kept.len(), 2);
+        c.cwd = trek_core::paths::data_dir().join("worktrees/p");
+        assert_eq!(Reads::of(&c).unwrap().kept, [config_dir()]);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_search_outside_says_where_it_looks() {
+        let detail = |tool: &str, input: Value| {
+            let v = json!({ "type": "control_request", "request_id": "r1", "request": {
+                "subtype": "can_use_tool", "tool_name": tool, "input": input, "description": "cut…",
+            }});
+            let (mut pending, mut streamed) = (HashMap::new(), false);
+            let events = Turns::default().step(&v, &mut pending, &mut streamed);
+            match &events[0] {
+                AgentEvent::PermissionRequest { detail, .. } => detail.clone(),
+                _ => panic!("{events:?}"),
+            }
+        };
+        assert_eq!(
+            detail("Grep", json!({ "pattern": "said", "path": "/x" })),
+            "said\nin /x"
+        );
+        assert_eq!(detail("Grep", json!({ "pattern": "said" })), "said");
+        assert_eq!(detail("Read", json!({ "file_path": "/x" })), "cut…");
     }
 
     #[test]
@@ -3531,12 +3817,82 @@ mod tests {
         );
         c.bot = Some(crate::BotSession {
             rules: vec![own.clone()],
+            outside: false,
         });
         assert_eq!(c.rules()[0], own);
         assert_eq!(
             c.rules().len(),
             trek_core::permission_rules::current().len() + 1
         );
+    }
+
+    #[test]
+    fn a_thread_outside_text_started_is_asked_about_what_the_users_rules_allow() {
+        use trek_core::permission_rules::{PermissionRule, RuleAction::*, RuleKind::*};
+        let theirs = [
+            PermissionRule::new(Command, "npm", Allow),
+            PermissionRule::new(Command, "git push", Ask),
+            PermissionRule::new(Edit, "*.lock", Deny),
+        ];
+        let mut bot = crate::BotSession::default();
+        assert_eq!(bot.rules_before(&theirs), theirs);
+        bot.outside = true;
+        assert_eq!(bot.rules_before(&theirs), theirs[1..]);
+
+        // Nor what their own Claude Code settings allow: an ask there comes before an allow.
+        let settings = |c: &SessionConfig| -> Value {
+            let args = cli_args(c);
+            let at = args.iter().position(|a| a == "--settings");
+            at.map_or(Value::Null, |at| {
+                serde_json::from_str(&args[at + 1]).unwrap()
+            })
+        };
+        let mut c = config();
+        c.bot = Some(crate::BotSession::default());
+        assert!(settings(&c)["permissions"].is_null());
+        assert!(!cli_args(&c).iter().any(|a| a == "--tools"));
+        c.bot = Some(bot);
+        c.read_only = true;
+        let s = settings(&c);
+        for tool in ["Bash", "Edit", "Write", "WebFetch"] {
+            let asked = s["permissions"]["ask"].as_array().unwrap();
+            assert!(asked.contains(&json!(tool)), "{s}");
+        }
+        assert_eq!(s["sandbox"]["autoAllowBashIfSandboxed"], json!(false));
+        // Nor does it hear what Claude Code remembers of the user.
+        assert_eq!(s["autoMemoryEnabled"], json!(false));
+        assert_eq!(s["env"][NO_MEMORY_VAR], json!("1"));
+        assert_eq!(
+            s["sandbox"]["enabled"],
+            json!(true),
+            "an advisor's stays shut in"
+        );
+        // It has the tools for work in its folder: none that reaches another session, the web
+        // unasked or the cloud, nor sub-agents, and with the setting that keeps Claude's extras.
+        c.claude_extra_tools = true;
+        let args = cli_args(&c);
+        let at = args.iter().position(|a| a == "--tools").unwrap();
+        let has: Vec<&str> = args[at + 1].split(',').collect();
+        for tool in ["Read", "Bash", "Edit", "AskUserQuestion", "ExitPlanMode"] {
+            assert!(has.contains(&tool), "{has:?}");
+        }
+        for tool in [
+            "Agent",
+            "Task",
+            "Skill",
+            "SendMessage",
+            "ListAgents",
+            "Artifact",
+            "RemoteTrigger",
+            "CronCreate",
+            "Monitor",
+            "Workflow",
+        ] {
+            assert!(!has.contains(&tool), "{tool}");
+        }
+        for asked in ASKED_OUTSIDE {
+            assert!(TOOLS_OUTSIDE.contains(&asked), "{asked}");
+        }
     }
 
     #[test]
