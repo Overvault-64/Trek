@@ -2,7 +2,9 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::Path,
+    rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use crate::{
@@ -16,6 +18,9 @@ use gpui_util::ResultExt;
 pub struct Svg {
     interactivity: Interactivity,
     transformation: Option<Transformation>,
+    /// Trek: the transformation it has at any moment, and how often to paint it again
+    /// (`Window::paint_live`).
+    live_transformation: Option<(Duration, Rc<dyn Fn() -> Transformation>)>,
     path: Option<SharedString>,
     external_path: Option<SharedString>,
     data: Option<Arc<[u8]>>,
@@ -28,6 +33,7 @@ pub fn svg() -> Svg {
     Svg {
         interactivity: Interactivity::new(),
         transformation: None,
+        live_transformation: None,
         path: None,
         external_path: None,
         data: None,
@@ -65,6 +71,17 @@ impl Svg {
     /// Note that this won't effect the hitbox or layout of the element, only the rendering.
     pub fn with_transformation(mut self, transformation: Transformation) -> Self {
         self.transformation = Some(transformation);
+        self
+    }
+
+    /// Trek: transform it as `transformation` says whenever it's painted, which it is every `every`
+    /// by itself: nothing is rendered or laid out for it ([`Window::paint_live`]). For a spinner.
+    pub fn with_live_transformation(
+        mut self,
+        every: Duration,
+        transformation: impl Fn() -> Transformation + 'static,
+    ) -> Self {
+        self.live_transformation = Some((every, Rc::new(transformation)));
         self
     }
 }
@@ -138,6 +155,35 @@ impl Element for Svg {
             window,
             cx,
             |style, window, cx| {
+                // Trek: painted by itself from here on.
+                if let Some((every, transformation)) = self.live_transformation.clone() {
+                    let (path, data) = if let Some(path) = self.data_path.clone() {
+                        (path, self.data.clone())
+                    } else if let Some(path) = self.external_path.clone() {
+                        let Some(bytes) = window
+                            .use_asset::<SvgAsset>(&path, cx)
+                            .and_then(|asset| asset.log_err())
+                        else {
+                            return;
+                        };
+                        (path, Some(bytes))
+                    } else if let Some(path) = self.path.clone() {
+                        (path, None)
+                    } else {
+                        return;
+                    };
+                    let Some(color) = style.text.color else {
+                        return;
+                    };
+                    window.paint_live(bounds, every, cx, move |bounds, window, cx| {
+                        let matrix =
+                            transformation().into_matrix(bounds.center(), window.scale_factor());
+                        window
+                            .paint_svg(bounds, path.clone(), data.as_deref(), matrix, color, cx)
+                            .log_err();
+                    });
+                    return;
+                }
                 let transformation = self
                     .transformation
                     .as_ref()

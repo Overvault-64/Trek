@@ -42,6 +42,8 @@ pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
+    /// Trek: the order everything painted takes while a layer is held (`hold_layer`).
+    held_order: Option<DrawOrder>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -58,6 +60,7 @@ impl Scene {
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.held_order = None;
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -73,7 +76,10 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
+        let order = match self.held_order {
+            Some(order) => order,
+            None => self.primitive_bounds.insert(bounds),
+        };
         self.layer_stack.push(order);
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
@@ -82,6 +88,96 @@ impl Scene {
     pub fn pop_layer(&mut self) {
         self.layer_stack.pop();
         self.paint_operations.push(PaintOperation::EndLayer);
+    }
+
+    /// Trek: a layer over `bounds` that everything painted until `release_layer` is in, layers of
+    /// its own included, so what it holds can be painted again later without moving anything
+    /// around it (`Window::paint_live`). At `order`, the one it had, or over what it covers so far.
+    /// Gives the order it has.
+    pub(crate) fn hold_layer(
+        &mut self,
+        bounds: Bounds<ScaledPixels>,
+        order: Option<DrawOrder>,
+    ) -> DrawOrder {
+        let order = match order {
+            Some(order) => order,
+            None => self.primitive_bounds.insert(bounds),
+        };
+        self.held_order = Some(order);
+        self.push_layer(bounds);
+        order
+    }
+
+    /// Trek: the end of `hold_layer`.
+    pub(crate) fn release_layer(&mut self) {
+        self.held_order = None;
+        self.pop_layer();
+    }
+
+    /// Trek: whether a layer is held (`hold_layer`).
+    pub(crate) fn holds_layer(&self) -> bool {
+        self.held_order.is_some()
+    }
+
+    /// Trek: become `drawn` without what the operations in `moving` (in order) painted, each thing
+    /// at the order it was drawn at. Only its primitives: it's for copying (`copy_drawn`), not for
+    /// replaying.
+    pub(crate) fn set_still(
+        &mut self,
+        drawn: &Scene,
+        moving: impl Iterator<Item = Range<usize>>,
+    ) {
+        self.clear();
+        let end = drawn.paint_operations.len();
+        let mut at = 0;
+        for range in moving.chain(std::iter::once(end..end)) {
+            for operation in &drawn.paint_operations[at..range.start] {
+                let PaintOperation::Primitive(primitive) = operation else {
+                    continue;
+                };
+                match primitive {
+                    Primitive::Shadow(shadow) => self.shadows.push(*shadow),
+                    Primitive::Quad(quad) => self.quads.push(*quad),
+                    Primitive::Path(path) => self.paths.push(path.clone()),
+                    Primitive::Underline(underline) => self.underlines.push(*underline),
+                    Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(*sprite),
+                    Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(*sprite),
+                    Primitive::PolychromeSprite(sprite) => self.polychrome_sprites.push(*sprite),
+                    Primitive::Surface(surface) => self.surfaces.push(surface.clone()),
+                }
+            }
+            at = range.end;
+        }
+        self.finish();
+    }
+
+    /// Trek: become a copy of what `still` draws (`set_still`), for more to be painted over.
+    pub(crate) fn copy_drawn(&mut self, still: &Scene) {
+        self.clear();
+        self.shadows.extend_from_slice(&still.shadows);
+        self.quads.extend_from_slice(&still.quads);
+        self.paths.extend_from_slice(&still.paths);
+        self.underlines.extend_from_slice(&still.underlines);
+        self.monochrome_sprites
+            .extend_from_slice(&still.monochrome_sprites);
+        self.subpixel_sprites
+            .extend_from_slice(&still.subpixel_sprites);
+        self.polychrome_sprites
+            .extend_from_slice(&still.polychrome_sprites);
+        self.surfaces.extend_from_slice(&still.surfaces);
+    }
+
+    /// Trek: everything painted, taken out to be painted later (`Window::record_paint`).
+    pub(crate) fn take_primitives(&mut self) -> Vec<Primitive> {
+        let taken = std::mem::take(&mut self.paint_operations)
+            .into_iter()
+            .filter_map(|operation| match operation {
+                PaintOperation::Primitive(primitive) => Some(primitive),
+                _ => None,
+            })
+            .collect();
+        self.clear();
+        taken
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
@@ -256,6 +352,21 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
         }
+    }
+
+    /// Trek: clip it to `mask` too.
+    pub(crate) fn clip(&mut self, mask: &ContentMask<ScaledPixels>) {
+        let content_mask = match self {
+            Primitive::Shadow(shadow) => &mut shadow.content_mask,
+            Primitive::Quad(quad) => &mut quad.content_mask,
+            Primitive::Path(path) => &mut path.content_mask,
+            Primitive::Underline(underline) => &mut underline.content_mask,
+            Primitive::MonochromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::SubpixelSprite(sprite) => &mut sprite.content_mask,
+            Primitive::PolychromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::Surface(surface) => &mut surface.content_mask,
+        };
+        content_mask.bounds = content_mask.bounds.intersect(&mask.bounds);
     }
 }
 

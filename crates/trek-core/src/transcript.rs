@@ -20,6 +20,11 @@ pub struct Transcript {
     /// The first position anything changed at (an edit, an item added or removed) since
     /// `take_edited_from` last asked; a new transcript has changed from the start.
     edited_from: Option<usize>,
+    /// Where Trek's own rows are (`own_rows`), in order.
+    own: Vec<usize>,
+    /// The item handed out to be edited last: what it is now is only known once the edit is
+    /// over, so `own` learns of it at the next change, and `own_rows` looks at it until then.
+    lent: Option<usize>,
 }
 
 impl Default for Transcript {
@@ -31,8 +36,26 @@ impl Default for Transcript {
             changed: HashSet::new(),
             removed: vec![],
             edited_from: Some(0),
+            own: vec![],
+            lent: None,
         }
     }
+}
+
+/// The ids of rows Trek writes itself start so (`trek-pr:`, `trek-task:`, `trek-lineage:`).
+const OWN_ROW: &str = "trek-";
+
+fn is_own(item: &Item) -> bool {
+    matches!(item, Item::Tool { id, .. } if id.starts_with(OWN_ROW))
+}
+
+/// Where the rows of Trek's own are in `items`.
+fn own_of(items: &[Item]) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, i)| is_own(i).then_some(ix))
+        .collect()
 }
 
 /// What a save has to write.
@@ -64,8 +87,9 @@ impl std::ops::Deref for Transcript {
 impl Transcript {
     /// Rows as loaded from the store: nothing to save.
     pub fn stored(rows: Vec<(String, Item)>) -> Self {
-        let (ids, items) = rows.into_iter().unzip();
+        let (ids, items): (Vec<String>, Vec<Item>) = rows.into_iter().unzip();
         Transcript {
+            own: own_of(&items),
             items,
             ids,
             ..Default::default()
@@ -78,6 +102,7 @@ impl Transcript {
         let ids: Vec<String> = items.iter().map(|_| new_id()).collect();
         Transcript {
             unsaved: ids.iter().cloned().collect(),
+            own: own_of(&items),
             items,
             ids,
             ..Default::default()
@@ -97,6 +122,39 @@ impl Transcript {
         self.ids.iter().position(|i| i == id)
     }
 
+    /// Trek's own rows (pull request cards, sub-agents, where a thread came from), first to last,
+    /// with where each is. A long thread has tens of thousands of rows and a few hundred of
+    /// these, and what's drawn around it asks for them on every frame: they're kept, not looked
+    /// for.
+    pub fn own_rows(&self) -> impl DoubleEndedIterator<Item = (usize, &Item)> {
+        // The one being edited belongs among the others, wherever that is.
+        let lent = self.lent.filter(|ix| self.own.binary_search(ix).is_err());
+        let at = lent.map_or(self.own.len(), |ix| self.own.partition_point(|o| *o < ix));
+        let (before, after) = self.own.split_at(at);
+        before
+            .iter()
+            .copied()
+            .chain(lent)
+            .chain(after.iter().copied())
+            .filter_map(|ix| Some((ix, self.items.get(ix)?)))
+            .filter(|(_, item)| is_own(item))
+    }
+
+    /// Put the item handed out last where it belongs, in `own` or out of it.
+    fn settle(&mut self) {
+        let Some(ix) = self.lent.take() else {
+            return;
+        };
+        let own = self.items.get(ix).is_some_and(is_own);
+        match self.own.binary_search(&ix) {
+            Ok(at) if !own => {
+                self.own.remove(at);
+            }
+            Err(at) if own => self.own.insert(at, ix),
+            _ => {}
+        }
+    }
+
     /// Put history that isn't in the store (read from another agent while this transcript was
     /// collecting items) in front of everything here. Only for transcripts with nothing stored
     /// yet: rows are appended in transcript order, after the thread's last stored one.
@@ -110,11 +168,17 @@ impl Transcript {
         self.unsaved.extend(ids.iter().cloned());
         self.ids.splice(0..0, ids);
         self.items.splice(0..0, history);
+        self.lent = None;
+        self.own = own_of(&self.items);
     }
 
     /// Append an item; returns its index.
     pub fn push(&mut self, item: Item) -> usize {
+        self.settle();
         self.edited(self.items.len());
+        if is_own(&item) {
+            self.own.push(self.items.len());
+        }
         let id = new_id();
         self.unsaved.insert(id.clone());
         self.ids.push(id);
@@ -152,6 +216,8 @@ impl Transcript {
         if ix >= self.items.len() {
             return None;
         }
+        self.settle();
+        self.lent = Some(ix);
         self.touch(ix);
         self.items.get_mut(ix)
     }
@@ -192,6 +258,8 @@ impl Transcript {
         }
         self.items = kept_items;
         self.ids = kept_ids;
+        self.lent = None;
+        self.own = own_of(&self.items);
     }
 
     /// Keep the first `len` items.
@@ -199,7 +267,9 @@ impl Transcript {
         if len >= self.items.len() {
             return;
         }
+        self.settle();
         self.edited(len);
+        self.own.truncate(self.own.partition_point(|ix| *ix < len));
         self.items.truncate(len);
         for id in self.ids.split_off(len) {
             self.forget(id);
@@ -258,6 +328,69 @@ mod tests {
             .into_iter()
             .map(|(_, i)| i.clone())
             .collect()
+    }
+
+    fn tool(id: &str) -> Item {
+        Item::Tool {
+            id: id.into(),
+            title: "Read".into(),
+            detail: String::new(),
+            output: String::new(),
+            status: crate::store::ToolStatus::Done,
+        }
+    }
+
+    /// `own_rows` says what reading every item would, front to back and back to front.
+    fn own_rows_agree(t: &Transcript) {
+        let all: Vec<(usize, &Item)> = t.iter().enumerate().filter(|(_, i)| is_own(i)).collect();
+        assert_eq!(t.own_rows().collect::<Vec<_>>(), all);
+        let mut back: Vec<_> = t.own_rows().rev().collect();
+        back.reverse();
+        assert_eq!(back, all);
+    }
+
+    #[test]
+    fn treks_own_rows_are_known_after_any_change() {
+        let mut t = Transcript::stored(vec![
+            ("a".into(), tool("trek-pr:1")),
+            ("b".into(), text("words")),
+            ("c".into(), tool("call-1")),
+            ("d".into(), tool("trek-task:x")),
+        ]);
+        own_rows_agree(&t);
+        assert_eq!(t.own_rows().map(|(ix, _)| ix).collect::<Vec<_>>(), [0, 3]);
+        t.push(text("more"));
+        t.push(tool("trek-pr:2"));
+        own_rows_agree(&t);
+        // A row that becomes one of Trek's, between two that are, and one that stops being one:
+        // known while the edit is the last thing that happened, and after the next change.
+        *t.get_mut(2).unwrap() = tool("trek-lineage:started:y");
+        own_rows_agree(&t);
+        *t.get_mut(0).unwrap() = text("gone");
+        own_rows_agree(&t);
+        let _ = t.last_mut();
+        own_rows_agree(&t);
+        assert_eq!(
+            t.own_rows().map(|(ix, _)| ix).collect::<Vec<_>>(),
+            [2, 3, 5]
+        );
+        // Editing an ordinary row changes nothing.
+        let _ = t.rfind_mut(|i| matches!(i, Item::Assistant { .. }));
+        own_rows_agree(&t);
+        // One edited and cut off before anything else happened.
+        *t.get_mut(4).unwrap() = tool("trek-pr:3");
+        t.truncate(4);
+        own_rows_agree(&t);
+        assert_eq!(t.own_rows().count(), 2);
+        t.retain(|i| !matches!(i, Item::Assistant { .. }));
+        own_rows_agree(&t);
+        t.push(tool("trek-pr:4"));
+        own_rows_agree(&t);
+        let mut fresh = Transcript::unsaved(vec![tool("trek-pr:5"), text("a")]);
+        own_rows_agree(&fresh);
+        fresh.prepend_unsaved(vec![text("older"), tool("trek-pr:6")]);
+        own_rows_agree(&fresh);
+        assert_eq!(fresh.own_rows().count(), 2);
     }
 
     #[test]

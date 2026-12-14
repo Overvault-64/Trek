@@ -5,7 +5,7 @@ mod common;
 
 use common::{Trek, mock, open_with, populate, run, store_items, transcript};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext, VisualTestContext};
 use std::time::{Duration, Instant};
 use trek_app::workspace::{PanelTool, Route};
 use trek_core::{Effort, HandHolding, RunState};
@@ -95,7 +95,14 @@ fn process_cpu() -> Duration {
 async fn busy_window(cx: &mut TestAppContext, settled: usize) -> (Trek, String) {
     let trek = open_with(cx, |_| {});
     // The bar's frames are what's measured: motion on (the harness turns the system's off).
-    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.update(|cx| {
+        cx.set_reduce_motion(false);
+        // A scrollbar looks again two seconds after its last scroll by the machine's clock, and
+        // these tests move only the timers': it would look every two seconds for good.
+        let scrollbar = &mut cx.global_mut::<gpui_kit::base::Theme>().scrollbar;
+        let motion = scrollbar.motion().with_idle(Duration::ZERO);
+        *scrollbar = std::mem::take(scrollbar).with_motion(motion);
+    });
     let id = trek.update(cx, |ws, cx| {
         populate(&ws.store, settled);
         let t = ws
@@ -126,7 +133,12 @@ async fn busy_window(cx: &mut TestAppContext, settled: usize) -> (Trek, String) 
             detail: "cargo test --workspace".into(),
         },
     ];
-    trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
+    trek.update(cx, |ws, cx| {
+        ws.apply_events(&id, events, cx);
+        // As a turn that was sent has it: everything that asks whether one is running says so.
+        ws.live.get_mut(&id).expect("live").turn_started = Some(Instant::now());
+        cx.notify();
+    });
     assert_eq!(trek.run_state(cx, &id), RunState::Working);
     trek.render(cx);
     (trek, id)
@@ -374,11 +386,38 @@ fn sub_agent_row_cost() {
     });
 }
 
+/// Let the bar's clock draw the window a few times: what was just laid out is kept from its
+/// second drawing on, and nothing else draws it in a quiet turn.
+fn settle(cx: &mut TestAppContext) {
+    frames(cx, 3, Duration::from_secs(1));
+}
+
+/// How many of the next `n` frames, `period` apart, only painted again what moves by itself.
+fn live_frames(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    n: usize,
+    period: Duration,
+) -> usize {
+    (0..n)
+        .filter(|_| {
+            cx.executor().advance_clock(period);
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| window.draw_live_if_due(cx))
+                .expect("window")
+        })
+        .count()
+}
+
+/// What a quiet turn costs: an agent that thinks or waits on a build for minutes, while nothing
+/// but its hiker, its shimmer and its clock move. It once drew the whole transcript 16 times a
+/// second, and the composer with it while a pull request's checks ran.
 #[test]
-fn working_bar_frames_rerender_only_the_bar() {
+fn a_quiet_turn_draws_no_view_for_what_moves() {
     run(async |cx| {
         let (trek, _) = busy_window(cx, 30).await;
-        let period = Duration::from_secs(1) / trek_app::mascot::FPS as u32;
+        let fps = trek_app::mascot::FPS as usize;
+        let period = Duration::from_secs(1) / fps as u32;
         // With a tool open, so the panel is on screen (and cached) too.
         let panel = cx.read(|cx| trek.root.read(cx).right_panel.clone());
         trek.window(cx, |window, cx| {
@@ -396,42 +435,38 @@ fn working_bar_frames_rerender_only_the_bar() {
             // A focused composer blinks its cursor; that's the composer's own frame, not the bar's.
             window.blur(cx);
         });
-        frames(cx, 2, period);
-        let renders = |name: &str, f: &Frames| {
-            f.renders
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map_or(0., |(_, r)| *r)
-        };
-        let f = frames(cx, 10, period);
+        settle(cx);
+        assert_eq!(
+            trek.window(cx, |window, _| window.live_pace()),
+            Some(Duration::from_millis(1000 / trek_app::mascot::FPS)),
+            "the hiker walks"
+        );
+        trek_app::test_support::take_renders();
+        let seconds = 3;
+        let moved = live_frames(cx, trek.window, seconds * fps, period);
+        let renders = trek_app::test_support::take_renders();
+        let drawn = |view: &str| renders.get(view).copied().unwrap_or(0);
+        // It moves in nearly every frame (a second's own frame moves it too), and no view is
+        // drawn for that.
         assert!(
-            renders("WorkingBar", &f) >= 0.9,
-            "the bar animates: {:?}",
-            f.renders
+            moved >= seconds * fps * 3 / 4,
+            "{moved} live frames, {renders:?}"
         );
         for view in ["ThreadView", "Composer", "RightPanel", "WindowTitle"] {
-            assert_eq!(
-                renders(view, &f),
-                0.,
-                "{view} re-rendered on the bar's frames: {:?}",
-                f.renders
-            );
+            assert_eq!(drawn(view), 0, "{view} was drawn: {renders:?}");
         }
-        // The sidebar's "Working 12s" ticks once a second, on its own.
-        assert!(renders("Sidebar", &f) * 10. <= 1., "{:?}", f.renders);
-        let f = frames(cx, 3 * trek_app::mascot::FPS as usize, period);
-        assert!(
-            (2. ..=4.).contains(&(renders("Sidebar", &f) * 3. * trek_app::mascot::FPS as f32)),
-            "{:?}",
-            f.renders
-        );
+        // The bar's clock and the sidebar's "Working 12s" tick once a second.
+        for view in ["WorkingBar", "Sidebar"] {
+            assert!((2..=4).contains(&drawn(view)), "{view}: {renders:?}");
+        }
+        assert!(drawn("TrekWindow") <= 8, "{renders:?}");
         assert!(
             trek.working_bar(cx)
                 .is_some_and(|l| common::trail_word(&l).is_some_and(|clock| clock.ends_with('s'))),
             "{:?}",
             trek.working_bar(cx)
         );
-        // The build shimmers in the bar's live group, on the bar's own frames.
+        // The build shimmers in the bar's live group, by itself as well.
         assert!(trek.visible(cx, "live-group"));
     });
 }
@@ -471,8 +506,8 @@ fn bar_frames_leave_the_settled_rows_alone() {
         let period = Duration::from_secs(1) / trek_app::mascot::FPS as u32;
         // Past the new rows' slide.
         std::thread::sleep(Duration::from_millis(200));
-        frames(cx, 4, period);
-        let f = frames(cx, 10, period);
+        settle(cx);
+        let f = frames(cx, 2 * trek_app::mascot::FPS as usize, period);
         let renders = |name: &str| {
             f.renders
                 .iter()
@@ -480,8 +515,8 @@ fn bar_frames_leave_the_settled_rows_alone() {
                 .map_or(0., |(_, r)| *r)
         };
         assert!(
-            renders("WorkingBar") >= 0.9,
-            "the bar animates: {:?}",
+            renders("WorkingBar") > 0.,
+            "the bar's clock ticks: {:?}",
             f.renders
         );
         assert_eq!(
@@ -526,8 +561,12 @@ fn thread_window_frames_rerender_only_its_bar() {
         cx.update_window(own, |_, window, _| window.activate_window())
             .expect("window");
         let period = Duration::from_secs(1) / trek_app::mascot::FPS as u32;
-        frames(cx, 2, period);
-        let f = frames(cx, 10, period);
+        settle(cx);
+        let pace = cx
+            .update_window(own, |_, window, _| window.live_pace())
+            .expect("window");
+        assert!(pace.is_some(), "its hiker walks");
+        let f = frames(cx, 2 * trek_app::mascot::FPS as usize, period);
         let renders = |name: &str| {
             f.renders
                 .iter()
@@ -535,8 +574,8 @@ fn thread_window_frames_rerender_only_its_bar() {
                 .map_or(0., |(_, r)| *r)
         };
         assert!(
-            renders("WorkingBar") >= 0.9,
-            "the bar animates: {:?}",
+            renders("WorkingBar") > 0.,
+            "the bar's clock ticks: {:?}",
             f.renders
         );
         assert_eq!(
@@ -666,12 +705,13 @@ fn the_cached_tools_panel_redraws_what_changes_inside_it() {
 fn the_cached_composer_lays_out_like_the_live_one() {
     run(async |cx| {
         let (trek, _) = busy_window(cx, 10).await;
-        let period = Duration::from_secs(1) / trek_app::mascot::FPS as u32;
+        // The window is drawn as often as the bar's clock ticks; the hiker moves by itself.
+        let period = Duration::from_secs(1);
         trek.window(cx, |window, cx| {
             window.activate_window();
             window.blur(cx);
         });
-        frames(cx, 2, period);
+        settle(cx);
         let pill = |cx: &mut TestAppContext| {
             trek.window(cx, |window, _| window.find("model-pill").bounds())
         };

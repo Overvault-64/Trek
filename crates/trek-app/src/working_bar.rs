@@ -7,9 +7,11 @@
 //! each call's output can be read while the turn goes on. Under a transcript too short to reach
 //! it, the bar is drawn right under the transcript's end (`Lift`), as the next row would be.
 //!
-//! It's a view of its own with its own ticker, so its animation frames re-render only this bar
-//! (and the window around it), never the transcript, sidebar or composer. Only a fold moves the
-//! transcript (the bar shrinks under it), for its quarter second.
+//! The hiker and the shimmers move by themselves (`Window::paint_live`): between the bar's own
+//! changes no view is drawn for them, this one included. The bar is a view of its own with its own
+//! ticker, once a second for its clock, so that draws only this bar (and the window around it),
+//! never the transcript, sidebar or composer. Only a fold moves the transcript (the bar shrinks
+//! under it), for its quarter second.
 
 use crate::activity::{self, ToolKind};
 use crate::fluent;
@@ -52,11 +54,9 @@ pub struct WorkingBar {
     /// another app it runs at half (it's still on show).
     active: bool,
     /// The hiker's walk (`mascot::Walk`) and when it last took a step. It moves only while the
-    /// bar animates, so after a pause the hiker carries on from where it stood instead of jumping
+    /// hiker is drawn, so after a pause it carries on from where it stood instead of jumping
     /// to where the turn's clock would put it.
-    walk: Cell<(crate::mascot::Walk, Option<Instant>)>,
-    /// The trail's length as last drawn, which the walk steps along.
-    travel: crate::mascot::Travel,
+    walk: crate::mascot::Steps,
     /// When each call on show arrived, while it slides in.
     arrived: HashMap<String, Instant>,
     /// The live group's rows that have settled (done, and in), drawn by a cached view of their
@@ -395,8 +395,7 @@ impl WorkingBar {
             scope,
             shown: None,
             active: window.is_window_active() || crate::mascot::force_active(),
-            walk: Cell::new((crate::mascot::Walk::default(), None)),
-            travel: crate::mascot::Travel::default(),
+            walk: Default::default(),
             arrived: HashMap::new(),
             settled: cx.new(|_| SettledRows {
                 rows: vec![],
@@ -602,41 +601,43 @@ impl WorkingBar {
         });
     }
 
-    /// How often the bar redraws now: briskly while a group folds, at the hiker's rate while the
-    /// window is in front and half that behind another, once a second (the clock) while it
-    /// holds still.
+    /// How often the bar is drawn again now: briskly while a group folds, at the hiker's rate
+    /// while rows slide in, and once a second otherwise, for its clock. The hiker and the
+    /// shimmers aren't counted: they paint themselves (`Window::paint_live`), at `pace`.
     fn rate(&self) -> Option<Duration> {
         let s = self.shown.as_ref()?;
         if s.header.as_ref().is_none_or(|h| h.started.is_none()) && s.folding.is_none() {
             return None;
         }
         Some(if s.still {
-            Duration::from_secs(1)
+            CLOCK
         } else if s.folding.is_some() {
             // 30 a second: smooth enough for a quarter second of motion, and each one redraws the
             // transcript too (it grows into the space). Rows slide in on the hiker's frames:
             // calls come often, and a fade that short reads the same at either rate.
             Duration::from_millis(33)
-        } else if self.active {
-            Duration::from_millis(1000 / crate::mascot::FPS)
+        } else if !self.arrived.is_empty() {
+            pace(self.active)
         } else {
-            Duration::from_millis(2000 / crate::mascot::FPS)
+            CLOCK
         })
     }
 
-    /// Advance the hiker's walk by the time since its last step, at most a few frames' worth: a
-    /// bar that stopped drawing (hidden, another thread on screen) picks up where it left off.
-    /// `pacing`: it waits on sub-agents, and paces rather than walks.
-    fn step_walk(&self, still: bool, pacing: bool) -> crate::mascot::Walk {
-        let (mut walk, last) = self.walk.get();
-        if still {
-            self.walk.set((walk, None));
-            return walk;
+    /// How long until the bar is next drawn, at `every`: its clock, just as the next second
+    /// starts, so no second is skipped or late.
+    fn wait(&self, every: Duration, cx: &App) -> Duration {
+        let started = self
+            .shown
+            .as_ref()
+            .and_then(|s| s.header.as_ref())
+            .and_then(|h| h.started);
+        match started.filter(|_| every == CLOCK) {
+            Some(at) => {
+                let shown = crate::motion::now(cx).saturating_duration_since(at);
+                CLOCK - Duration::from_nanos(shown.subsec_nanos().into())
+            }
+            None => every,
         }
-        // A step too short to move it a frame keeps its start, so the time isn't lost.
-        let last = walk.advance(last, Instant::now(), self.travel.get(), pacing);
-        self.walk.set((walk, last));
-        walk
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -647,15 +648,18 @@ impl WorkingBar {
         self._ticker = rate.map(|every| {
             let task = cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor().timer(every).await;
+                    let Ok(wait) = this.read_with(cx, |this, cx| this.wait(every, cx)) else {
+                        break;
+                    };
+                    cx.background_executor().timer(wait).await;
                     let Ok(()) = this.update(cx, |this, cx| {
-                        this.redraw(cx);
                         // Slides end and folds finish between workspace changes.
                         let sliding = this.arrived.len();
                         this.arrived.retain(|_, at| at.elapsed() < SLIDE);
                         if this.arrived.len() != sliding {
                             this.settle(cx);
                         }
+                        this.redraw(cx);
                         if let Some(s) = this.shown.as_mut()
                             && s.folding
                                 .as_ref()
@@ -672,6 +676,15 @@ impl WorkingBar {
             (every, task)
         });
     }
+}
+
+/// How often the bar's clock moves on.
+const CLOCK: Duration = Duration::from_secs(1);
+
+/// How often the hiker and the shimmers paint themselves: at the hiker's rate in the window in
+/// front, at half that behind another.
+fn pace(active: bool) -> Duration {
+    Duration::from_millis(if active { 1000 } else { 2000 } / crate::mascot::FPS)
 }
 
 /// `at`, or `shown` when that's within a second of it.
@@ -705,6 +718,7 @@ fn fold_eased(until: Instant, still: bool) -> f32 {
 /// The highlight is the same text again in brighter colours, painted only inside a band that
 /// moves along the line, rather than a colour per character: GPUI shapes a line again whenever
 /// its colour runs change, which on every frame costs more than the rest of the bar together.
+/// The band moves by itself (`Window::paint_live`), from where it is at `clock` (seconds).
 pub fn shimmer(text: SharedString, clock: f32, still: bool, base: Hsla, hi: Hsla) -> AnyElement {
     let plain = div().text_color(base).child(text.clone());
     if still {
@@ -769,14 +783,13 @@ impl IntoElement for Sweep {
     }
 }
 
-impl Sweep {
-    fn band(&self, bounds: Bounds<Pixels>, half: f32) -> Bounds<Pixels> {
-        let centre = band_centre(self.clock, bounds.size.width.as_f32());
-        Bounds::new(
-            point(bounds.origin.x + px(centre - half), bounds.origin.y),
-            size(px(half * 2.), bounds.size.height),
-        )
-    }
+/// The part of a line at `bounds` that the band shows `clock` seconds in, `half` its width.
+fn band(bounds: Bounds<Pixels>, clock: f32, half: f32) -> Bounds<Pixels> {
+    let centre = band_centre(clock, bounds.size.width.as_f32());
+    Bounds::new(
+        point(bounds.origin.x + px(centre - half), bounds.origin.y),
+        size(px(half * 2.), bounds.size.height),
+    )
 }
 
 impl Element for Sweep {
@@ -834,16 +847,22 @@ impl Element for Sweep {
         cx: &mut App,
     ) {
         self.base.paint(window, cx);
-        let bands: Vec<Bounds<Pixels>> = self
+        let copies: Vec<(f32, PaintRecording)> = self
             .copies
-            .iter()
-            .map(|(half, _)| self.band(bounds, *half))
+            .iter_mut()
+            .map(|(half, copy)| (*half, window.record_paint(|window| copy.paint(window, cx))))
             .collect();
-        for ((_, copy), band) in self.copies.iter_mut().zip(bands) {
-            window.with_content_mask(Some(ContentMask { bounds: band }), |window| {
-                copy.paint(window, cx)
-            });
-        }
+        let (clock, since) = (self.clock, Instant::now());
+        let every = pace(window.is_window_active() || crate::mascot::force_active());
+        window.paint_live(bounds, every, cx, move |bounds, window, _| {
+            let clock = clock + since.elapsed().as_secs_f32();
+            for (half, copy) in &copies {
+                let band = band(bounds, clock, *half);
+                window.with_content_mask(Some(ContentMask { bounds: band }), |window| {
+                    window.paint_recorded(copy)
+                });
+            }
+        });
     }
 }
 
@@ -1325,11 +1344,16 @@ impl Render for WorkingBar {
             } else {
                 who
             };
-            // Working or waiting on its sub-agents, the hiker walks the whole trail on the bar's
-            // own clock: it paces while it waits (`mascot::PACE`), strolls while it works — and a
-            // change between them moves its pace, never its place.
-            let walk = self.step_walk(still, h.waiting.is_some());
-            let trail = crate::mascot::trail(walk, &self.travel, still, cx);
+            // Working or waiting on its sub-agents, the hiker walks the whole trail by itself: it
+            // paces while it waits (`mascot::PACE`), strolls while it works — and a change between
+            // them moves its pace, never its place.
+            let trail = if still {
+                let (walk, _) = self.walk.get();
+                self.walk.set((walk, None));
+                crate::mascot::trail(walk, &Default::default(), true, cx)
+            } else {
+                crate::mascot::walking(&self.walk, h.waiting.is_some(), pace(self.active), cx)
+            };
             h_flex()
                 .id("working-bar")
                 .test_support()

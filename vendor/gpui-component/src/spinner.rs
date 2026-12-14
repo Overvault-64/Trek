@@ -1,9 +1,10 @@
 use crate::{Icon, IconName, Sizable, Size};
 use gpui::{
-    Animation, AnimationExt as _, App, Hsla, IntoElement, ParentElement, RenderOnce, Styled as _,
-    Transformation, Window, div, ease_in_out, percentage, prelude::FluentBuilder as _,
+    App, Hsla, IntoElement, ParentElement, RenderOnce, Styled as _, Transformation, Window, div,
+    ease_in_out, percentage, prelude::FluentBuilder as _,
 };
-use instant::Duration;
+use instant::{Duration, Instant};
+use std::sync::LazyLock;
 
 /// A cycling loading spinner.
 #[derive(IntoElement)]
@@ -57,18 +58,27 @@ impl Sizable for Spinner {
     }
 }
 
+/// Trek: how often it's painted: about each frame of a 60 Hz display, as its spokes are a good
+/// part of a turn apart.
+const EVERY: Duration = Duration::from_millis(15);
+
 impl RenderOnce for Spinner {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (speed, easing) = (self.speed, self.easing);
+        // Trek: it turns by itself (`Window::paint_live`), from a clock all spinners share, so
+        // neither the view it's in nor any around it is drawn again for it.
+        let turn = move || {
+            static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+            let round = speed.as_nanos().max(1);
+            let into = (START.elapsed().as_nanos() % round) as f32 / round as f32;
+            Transformation::rotate(percentage(easing(into.min(1.)).clamp(0., 1.)))
+        };
         div()
             .child(
                 self.icon
                     .with_size(self.size)
                     .when_some(self.color, |this, color| this.text_color(color))
-                    .with_animation(
-                        "circle",
-                        Animation::new(self.speed).repeat().with_easing(self.easing),
-                        |this, delta| this.transform(Transformation::rotate(percentage(delta))),
-                    ),
+                    .when(!cx.reduce_motion(), |this| this.turning(EVERY, turn)),
             )
             .into_element()
     }

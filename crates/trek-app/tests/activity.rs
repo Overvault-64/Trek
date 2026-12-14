@@ -569,7 +569,7 @@ fn a_window_in_the_background_keeps_walking_at_half_pace() {
         let id = trek.quiet_thread(cx);
         feed(&trek, cx, &id, vec![start("t1", "Run command", "ls -la")]);
         assert_eq!(
-            bar(&trek, cx, |b| b.frame_interval()),
+            trek.window(cx, |window, _| window.live_pace()),
             Some(Duration::from_millis(2000 / trek_app::mascot::FPS))
         );
         feed(
