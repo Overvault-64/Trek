@@ -423,6 +423,7 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
     match verb {
         "demo" => ws.staff_demo(false, cx).map_err(said)?,
         "busy" => ws.staff_demo(true, cx).map_err(said)?,
+        "clear" => ws.staff_demo_clear(cx),
         "ask" => {
             ws.staff_ask(rest, cx).map_err(said)?;
         }
@@ -454,7 +455,9 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
             std::fs::write(rest, serde_json::to_string_pretty(&all)?)?;
         }
         other => {
-            anyhow::bail!("bots staff {other}: demo|busy|ask|pause|resume|allow|decline|spent|dump")
+            anyhow::bail!(
+                "bots staff {other}: demo|busy|clear|ask|pause|resume|allow|decline|spent|dump"
+            )
         }
     }
     Ok(())
@@ -5378,7 +5381,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             ("bots", n) if n.starts_with("tg ") => bots_telegram(ws, n["tg ".len()..].trim(), cx)?,
             ("bots", n) if n.starts_with("grok ") => bots_grok(ws, n["grok ".len()..].trim(), cx)?,
             // `bots staff`: open Staff. `bots staff demo`: the demo's bots as a staff, nothing
-            // asked; `busy`: with requests made up. `ask <text>`: the owner asks (the mock lead
+            // asked; `busy`: with requests made up; `clear`: none again. `ask <text>`: the owner asks (the mock lead
             // reads `mock:staff Name=task | Name=task`). `pause` / `resume`; `allow` / `decline`:
             // answer the task that waits to leave this Mac; `spent <name>=<dollars>`: that much
             // was used today by that bot; `dump <path>`: the state and the trail, as JSON.

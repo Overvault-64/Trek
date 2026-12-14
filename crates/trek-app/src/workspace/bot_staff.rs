@@ -1734,6 +1734,25 @@ impl Workspace {
         Ok(())
     }
 
+    /// For the isolated app: no staff, with what an earlier run left working or waiting stopped
+    /// and put away, so nothing after it waits on it.
+    pub fn staff_demo_clear(&mut self, cx: &mut Context<Self>) {
+        let staff = self.staff();
+        let threads: HashSet<String> = staff
+            .requests
+            .iter()
+            .flat_map(|r| r.threads.values())
+            .chain(staff.past.keys())
+            .cloned()
+            .collect();
+        self.bots.staff = StaffState::default();
+        self.staff_save();
+        for t in threads {
+            self.archive(&t, cx);
+        }
+        cx.notify();
+    }
+
     /// The demo's staff (`bots demo` first): Maple leads Wren, Quill, Juniper and the routine.
     /// `busy`: with one request done and one under way, made up, nothing sent to an agent: Wren
     /// has answered, Quill is writing, Juniper needs an approval and the routine's task waits
@@ -1764,7 +1783,7 @@ impl Workspace {
             role: role.into(),
         };
         // Nothing of an earlier run's.
-        self.bots.staff = StaffState::default();
+        self.staff_demo_clear(cx);
         self.staff_set(
             &maple,
             vec![
