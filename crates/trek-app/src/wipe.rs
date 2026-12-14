@@ -333,7 +333,7 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
     // Password managers (Settings › Connections): Trek's own secrets, the tokens it holds for
     // 1Password and Bitwarden Secrets Manager, the grants' seal and the audit log's last hash.
     {
-        use trek_core::secrets::{audit, grants, providers};
+        use trek_core::secrets::{audit, doppler, grants, infisical, providers};
         named.extend(
             s.secrets
                 .keychain
@@ -344,6 +344,9 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
             [
                 providers::OP_TOKEN,
                 providers::BWS_TOKEN,
+                doppler::ACCOUNT,
+                infisical::ACCOUNT,
+                trek_core::payments::link::SESSION,
                 grants::KEY_ACCOUNT,
                 audit::HEAD_ACCOUNT,
                 trek_core::payments::limits::LEDGER_ACCOUNT,
@@ -540,12 +543,18 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(1500))
             .await;
-        let (plan, jobs) = ws2.update(cx, |ws, cx| {
+        let (plan, jobs, log_end) = ws2.update(cx, |ws, cx| {
             let plan = trek_core::wipe::plan(&request(ws));
             // Worked out while the profile is still this one.
             let jobs = jobs();
+            // Its log's end is this profile's alone, also where the store is shared: kept, the next
+            // log would read as one that was taken away.
+            let log_end = plan
+                .secrets_kept
+                .as_ref()
+                .map(|_| trek_core::secrets::audit::head_account());
             ws.leave_profile_for_wipe(cx);
-            (plan, jobs)
+            (plan, jobs, log_end)
         });
         let kept = plan.clone();
         let outcome = cx
@@ -556,6 +565,9 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 let still = stop_jobs(&jobs);
                 let mut outcome = trek_core::wipe::execute(&kept, forget_secret);
                 outcome.left.extend(still);
+                if let Some(account) = log_end {
+                    let _ = trek_core::keychain::delete(&account);
+                }
                 outcome
             })
             .await;

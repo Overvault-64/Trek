@@ -8,6 +8,10 @@
 //!   it, an HMAC-SHA256 under a key this install keeps in the Keychain (as plugin grants are,
 //!   `plugins::grant`), so a grant an agent writes into the settings file counts for nothing.
 //!
+//! A grant for filling a page (`Mode::Fill`) names where in `hosts`: [`fill_target`], a site and
+//! the kind of field. It covers that site and that kind alone, and never a page that isn't public
+//! https: the agent may be what serves one on this computer.
+//!
 //! Grants never live in a project's folder: a file there is the agent's to write. Threads in the
 //! project and its worktrees share its grants; a thread with no project has none.
 
@@ -44,7 +48,7 @@ pub struct Grant {
     pub pattern: String,
     pub modes: Vec<Mode>,
     /// The hosts its secret may be sent to by a command Trek runs (`hosts::allowed`); `None`:
-    /// any, as the user chose.
+    /// any, as the user chose. For a fill, what it may go into ([`fill_target`]), never `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosts: Option<Vec<String>>,
     /// When it ends (Unix seconds); `None`: until Trek quits (in memory) or always (saved).
@@ -195,11 +199,13 @@ pub fn verified(saved: &[Grant], key: Option<&[u8; 32]>) -> Vec<Grant> {
         .collect()
 }
 
-/// Whether a grant for `project` names any of `references`: one in memory, or a saved one with
-/// its seal (`verified`), so one an agent writes into the settings file names nothing.
+/// Whether a grant for `project` names any of `references` (and, for a fill, where it goes: `to`,
+/// its [`fill_target`]): one in memory, or a saved one with its seal (`verified`), so one an agent
+/// writes into the settings file names nothing.
 pub fn names_any(
     project: Option<&str>,
     references: &[&Reference],
+    to: Option<&str>,
     saved: &[Grant],
     key: Option<&[u8; 32]>,
 ) -> bool {
@@ -209,9 +215,40 @@ pub fn names_any(
     let mut all = in_memory();
     all.extend(verified(saved, key));
     references.iter().any(|r| {
-        all.iter()
-            .any(|g| g.project == project && r.matches(&g.pattern))
+        all.iter().any(|g| {
+            g.project == project
+                && r.matches(&g.pattern)
+                && to.is_none_or(|to| g.hosts.as_ref().is_some_and(|h| h.iter().any(|h| h == to)))
+        })
     })
+}
+
+/// What a fill's grant names: the page's origin and the kind of field (`password`, `username`,
+/// `otp`).
+pub fn fill_target(origin: &str, field: &str) -> String {
+    format!("{origin} ({field})")
+}
+
+/// Whether fills at `origin` may be granted at all: https, and not a page on this computer, which
+/// the agent could be serving (it would be handed what's filled in).
+pub fn fill_grantable(origin: &str) -> bool {
+    let Some(host) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches([']', '.']);
+    !(host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || host.to_ascii_lowercase().ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok()
+        // A name with no dot is this computer's or its network's.
+        || !host.contains('.')
+        || [".local", ".internal", ".test", ".lan", ".home.arpa"]
+            .iter()
+            .any(|end| host.to_ascii_lowercase().ends_with(end)))
 }
 
 /// What a use asks of grants.
@@ -219,7 +256,8 @@ pub struct Use<'a> {
     pub project: Option<&'a str>,
     pub reference: &'a Reference,
     pub mode: Mode,
-    /// The hosts the command reaches (`hosts::of`): `Err` when they can't be read.
+    /// The hosts the command reaches (`hosts::of`): `Err` when they can't be read. For a fill, its
+    /// one [`fill_target`].
     pub hosts: Option<&'a Result<std::collections::BTreeSet<String>, String>>,
 }
 
@@ -245,6 +283,18 @@ pub fn covering<'a>(grants: &'a [Grant], u: &Use) -> Option<&'a Grant> {
                     // Hosts that can't be read ask, even under a grant.
                     _ => false,
                 },
+                // A fill goes only where its grant says, to the letter.
+                (Some(allowed), Mode::Fill) => match u.hosts {
+                    Some(Ok(to)) => {
+                        !to.is_empty()
+                            && to.iter().all(|t| {
+                                allowed.contains(t)
+                                    && t.split(' ').next().is_some_and(fill_grantable)
+                            })
+                    }
+                    _ => false,
+                },
+                (None, Mode::Fill) => false,
                 _ => true,
             }
     })
@@ -330,6 +380,69 @@ mod tests {
     }
 
     #[test]
+    fn a_fill_is_granted_for_one_site_and_kind_of_field() {
+        let r = Reference::parse("op://Dev/GitHub/password").unwrap();
+        let mut g = grant(
+            "op://Dev/GitHub/password",
+            Some(vec!["https://github.com (password)"]),
+        );
+        g.modes = vec![Mode::Fill];
+        let covered = |g: &Grant, origin: &str, field: &str| {
+            let to = Ok(BTreeSet::from([fill_target(origin, field)]));
+            covering(
+                std::slice::from_ref(g),
+                &Use {
+                    project: Some("p1"),
+                    reference: &r,
+                    mode: Mode::Fill,
+                    hosts: Some(&to),
+                },
+            )
+            .is_some()
+        };
+        assert!(covered(&g, "https://github.com", "password"));
+        assert!(
+            !covered(&g, "https://github.com", "username"),
+            "shown on the page"
+        );
+        assert!(!covered(&g, "https://evil.example", "password"));
+        assert!(
+            !covered(&g, "https://gist.github.com", "password"),
+            "another origin"
+        );
+        assert!(!covered(&g, "http://github.com", "password"));
+        let mut any = g.clone();
+        any.hosts = None;
+        assert!(
+            !covered(&any, "https://github.com", "password"),
+            "never anywhere"
+        );
+        let mut run = g.clone();
+        run.modes = vec![Mode::Run, Mode::File];
+        assert!(
+            !covered(&run, "https://github.com", "password"),
+            "another mode"
+        );
+        let mut local = g.clone();
+        local.hosts = Some(vec!["https://localhost:3000 (password)".into()]);
+        assert!(!covered(&local, "https://localhost:3000", "password"));
+        for no in [
+            "http://github.com",
+            "https://localhost",
+            "https://app.localhost:3000",
+            "https://127.0.0.1",
+            "https://[::1]:8443",
+            "https://192.168.1.4",
+            "https://devbox",
+            "https://devbox.local",
+            "https://",
+        ] {
+            assert!(!fill_grantable(no), "{no}");
+        }
+        assert!(fill_grantable("https://github.com") && fill_grantable("https://a.example:8443"));
+    }
+
+    #[test]
     fn only_a_sealed_grant_makes_a_reference_known_in_its_project() {
         let key = [7u8; 32];
         let r = Reference::parse("op://Personal/Bank/password").unwrap();
@@ -340,6 +453,7 @@ mod tests {
             !names_any(
                 Some("p-names-any"),
                 &[&r],
+                None,
                 std::slice::from_ref(&forged),
                 Some(&key)
             ),
@@ -350,16 +464,32 @@ mod tests {
         assert!(names_any(
             Some("p-names-any"),
             &[&r],
+            None,
             &[sealed.clone()],
             Some(&key)
         ));
+        // A fill somewhere else than it was allowed for is new.
+        for (to, known) in [("bank.example", true), ("bamk.example", false)] {
+            assert_eq!(
+                names_any(
+                    Some("p-names-any"),
+                    &[&r],
+                    Some(to),
+                    &[sealed.clone()],
+                    Some(&key)
+                ),
+                known,
+                "{to}"
+            );
+        }
         assert!(!names_any(
             Some("p-other"),
             &[&r],
+            None,
             &[sealed.clone()],
             Some(&key)
         ));
-        assert!(!names_any(None, &[&r], &[sealed], Some(&key)));
+        assert!(!names_any(None, &[&r], None, &[sealed], Some(&key)));
     }
 
     #[test]

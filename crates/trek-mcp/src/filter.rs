@@ -17,7 +17,9 @@
 //! note joins that tool's description. The server says when they come, but not every agent
 //! looks (Codex doesn't), so one that isn't known to is given two tools more: [`LIST_TOOL`],
 //! what the server has now, and [`CALL_TOOL`], any of it by name. Both become the request they
-//! stand for before anything is judged, so what's off or a bot's is held the same way.
+//! stand for before anything is judged, so what's off or a bot's is held the same way. When
+//! `<tool>` answers false (nobody connected it in the time it waits), the server is started again
+//! behind the agent's back: Colab's can't be connected after that, and its next call never ends.
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -43,6 +45,10 @@ struct Asked {
     /// It's an agent that lists the tools again when the server says they changed
     /// ([`LOOKS_AGAIN`]).
     looks_again: bool,
+    /// Its `initialize`, for a server that's started again.
+    hello: Option<Value>,
+    /// Calls on their way of the tool that brings the rest ([`Late::opens`]).
+    opening: HashSet<String>,
 }
 
 /// The agents (as they name themselves in `initialize`) that list a server's tools again when it
@@ -266,10 +272,10 @@ fn inbound(msg: Value, held: &Held, listing: &Listing) -> (Option<Value>, Vec<Va
                 ),
                 (Some("initialize"), _) => {
                     let who = msg["params"]["clientInfo"]["name"].as_str();
-                    listing
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .looks_again = who.is_some_and(|w| LOOKS_AGAIN.contains(&w));
+                    let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+                    asked.looks_again = who.is_some_and(|w| LOOKS_AGAIN.contains(&w));
+                    asked.hello = Some(msg.clone());
+                    drop(asked);
                     (Some(msg), vec![], vec![])
                 }
                 (Some("tools/list"), Some(id)) => {
@@ -333,6 +339,87 @@ fn outbound(mut msg: Value, held: &Held, listing: &Listing) -> Value {
     msg
 }
 
+/// Where the server is written to: none once the agent has hung up.
+type ToServer = Mutex<Option<std::process::ChildStdin>>;
+
+/// Write `msg` to the server; whether it went. A call of the tool that brings the rest is noted
+/// as the server that has it gets it: one started meanwhile has its own.
+fn pass_on(to: &ToServer, msg: &Value, held: &Held, listing: &Listing) -> bool {
+    let mut s = to.lock().unwrap_or_else(|e| e.into_inner());
+    let opens = held
+        .late
+        .as_ref()
+        .is_some_and(|late| msg["method"] == "tools/call" && msg["params"]["name"] == *late.opens);
+    if let (true, Some(id)) = (opens, msg.get("id")) {
+        let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+        asked.opening.insert(id.to_string());
+    }
+    s.as_mut()
+        .is_some_and(|s| writeln!(s, "{msg}").and_then(|_| s.flush()).is_ok())
+}
+
+/// Whether `msg` answers a call of the tool that brings the rest with false: nobody connected it.
+fn gave_up(msg: &Value, listing: &Listing) -> bool {
+    let Some(id) = msg.get("id").filter(|_| msg.get("method").is_none()) else {
+        return false;
+    };
+    let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+    asked.opening.remove(&id.to_string())
+        && (msg["result"]["structuredContent"]["result"] == false
+            || msg["result"]["content"][0]["text"] == "false")
+}
+
+/// The id of the `initialize` Trek sends a server it started again: its answer is nobody else's.
+const AGAIN_ID: &str = "trek-started-again";
+
+/// How a server that gave up is started again.
+type Again = Box<dyn FnMut() -> std::io::Result<std::process::Child>>;
+
+type ServerLines = std::io::Lines<std::io::BufReader<std::process::ChildStdout>>;
+
+/// Start the server again in place of `child` and bring it to where the agent thinks it is:
+/// greeted as the agent greeted the first. What it says next, and where it's written to. While
+/// this goes on the caller holds what the agent sends back.
+fn start_again(
+    child: &mut std::process::Child,
+    again: &mut Again,
+    hello: &Value,
+) -> std::io::Result<(ServerLines, std::process::ChildStdin)> {
+    // Its stdin is closed by now, which is how it's told to stop.
+    let asked = std::time::Instant::now();
+    while child.try_wait()?.is_none() {
+        if asked.elapsed() > std::time::Duration::from_secs(3) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    *child = again()?;
+    let mut to = child.stdin.take().expect("piped");
+    let mut from = std::io::BufReader::new(child.stdout.take().expect("piped")).lines();
+    let mut hello = hello.clone();
+    hello["id"] = json!(AGAIN_ID);
+    writeln!(to, "{hello}")?;
+    to.flush()?;
+    loop {
+        let line = from
+            .next()
+            .ok_or(std::io::ErrorKind::UnexpectedEof)
+            .map_err(std::io::Error::from)??;
+        if parse(&line).is_some_and(|m| m["id"] == AGAIN_ID) {
+            break;
+        }
+    }
+    writeln!(
+        to,
+        "{}",
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+    )?;
+    to.flush()?;
+    Ok((from, to))
+}
+
 /// Write one line to the agent; whether it went.
 fn say<W: Write>(to: &Mutex<W>, line: &str) -> bool {
     let mut o = to.lock().unwrap_or_else(|e| e.into_inner());
@@ -367,21 +454,23 @@ const NO_TREK: &str = "This needs the owner's yes on Trek's card, and this serve
 /// Pass messages between the agent (`from_agent`, `to_agent`) and the server `child`, until the
 /// agent hangs up or the server ends. The server's exit code, if it ended by itself. A call that
 /// waits on the owner's card waits on a thread of its own (`ask`), and goes on, or is answered
-/// with why not, once Trek says.
+/// with why not, once Trek says. `again` starts a server whose tools come late afresh once it has
+/// given up waiting for them.
 fn relay(
     held: Held,
     ask: Option<AskTrek>,
+    mut again: Option<Again>,
     mut child: std::process::Child,
     from_agent: impl BufRead + Send + 'static,
     to_agent: impl Write + Send + 'static,
 ) -> Option<i32> {
     let to_server = Arc::new(Mutex::new(Some(child.stdin.take().expect("piped"))));
-    let from_server = std::io::BufReader::new(child.stdout.take().expect("piped"));
+    let mut from_server = std::io::BufReader::new(child.stdout.take().expect("piped")).lines();
     let listing: Listing = Default::default();
     let to_agent = Arc::new(Mutex::new(to_agent));
     let (held_in, listing_in, to_agent_in) = (held.clone(), listing.clone(), to_agent.clone());
     let server_in = to_server.clone();
-    let send = |to: &Mutex<Option<std::process::ChildStdin>>, line: &str| -> bool {
+    let send = |to: &ToServer, line: &str| -> bool {
         let mut s = to.lock().unwrap_or_else(|e| e.into_inner());
         s.as_mut()
             .is_some_and(|s| writeln!(s, "{line}").and_then(|_| s.flush()).is_ok())
@@ -400,6 +489,7 @@ fn relay(
                     for wrapped in asks {
                         let (ask, server, agent) =
                             (ask.clone(), server_in.clone(), to_agent_in.clone());
+                        let (held, listing) = (held_in.clone(), listing_in.clone());
                         std::thread::spawn(move || {
                             let call = wrapped["call"].clone();
                             let asked = json!({
@@ -413,7 +503,7 @@ fn relay(
                             };
                             match allowed {
                                 Ok(()) => {
-                                    send(&server, &call.to_string());
+                                    pass_on(&server, &call, &held, &listing);
                                 }
                                 Err(why) => {
                                     if let Some(id) = call.get("id") {
@@ -423,7 +513,10 @@ fn relay(
                             }
                         });
                     }
-                    on.map(|v| v.to_string())
+                    if on.is_some_and(|on| !pass_on(&server_in, &on, &held_in, &listing_in)) {
+                        break;
+                    }
+                    None
                 }
                 // What a bot's server is sent is judged first, and this couldn't be read, so
                 // it isn't sent: the agent is told, as JSON-RPC tells a line it can't parse.
@@ -444,9 +537,21 @@ fn relay(
         }
         server_in.lock().unwrap_or_else(|e| e.into_inner()).take();
     });
-    for line in from_server.lines() {
-        let Ok(line) = line else { break };
-        let out = match parse(&line) {
+    while let Some(Ok(line)) = from_server.next() {
+        let msg = parse(&line);
+        // Held until it's up again, so nothing the agent sends meanwhile is lost.
+        let restarts = (again.is_some() && msg.as_ref().is_some_and(|m| gave_up(m, &listing)))
+            .then(|| to_server.lock().unwrap_or_else(|e| e.into_inner()));
+        // Others of the same call this server has go with it: they're told the same. One the
+        // agent sends from here on is the next server's.
+        let (hello, waiting) = match restarts.is_some() {
+            true => {
+                let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+                (asked.hello.clone(), std::mem::take(&mut asked.opening))
+            }
+            false => Default::default(),
+        };
+        let out = match msg {
             Some(msg) => outbound(msg, &held, &listing).to_string(),
             None => line,
         };
@@ -454,6 +559,30 @@ fn relay(
             // The agent is gone: so is the server's reason to run.
             let _ = child.kill();
             break;
+        }
+        let (Some(mut to), Some(again)) = (restarts, again.as_mut()) else {
+            continue;
+        };
+        for id in waiting {
+            let mut same: Value = serde_json::from_str(&out).unwrap_or_default();
+            same["id"] = serde_json::from_str(&id).unwrap_or_default();
+            say(&to_agent, &same.to_string());
+        }
+        // Without its stdin, the agent has hung up and the server is on its way out.
+        let Some(hello) = hello else { continue };
+        if to.take().is_none() {
+            continue;
+        }
+        match start_again(&mut child, again, &hello) {
+            Ok((from, stdin)) => {
+                from_server = from;
+                *to = Some(stdin);
+            }
+            Err(e) => {
+                eprintln!("trek-mcp filter: the server couldn't be started again: {e}");
+                let _ = child.kill();
+                break;
+            }
         }
     }
     child.wait().ok().and_then(|s| s.code())
@@ -541,7 +670,8 @@ pub fn main(args: &[String]) -> i32 {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit());
-    let child = match command.spawn() {
+    let mut start = move || command.spawn();
+    let child = match start() {
         Ok(child) => child,
         Err(e) => {
             eprintln!("trek-mcp filter: {} couldn't start: {e}", line[0]);
@@ -561,9 +691,11 @@ pub fn main(args: &[String]) -> i32 {
                 as AskTrek,
         )
     });
+    let again = held.late.is_some().then(|| Box::new(start) as Again);
     relay(
         held,
         ask,
+        again,
         child,
         std::io::BufReader::new(std::io::stdin()),
         std::io::stdout(),
@@ -855,6 +987,7 @@ done"#;
         let code = relay(
             off(&["write"]),
             None,
+            None,
             child,
             std::io::Cursor::new(input),
             writer,
@@ -875,6 +1008,93 @@ done"#;
         assert_eq!(by_id(2)["result"]["isError"], true);
         assert_eq!(by_id(3)["result"]["content"][0]["text"], "read it");
         assert!(lines.contains(&"not json: hello"));
+    }
+
+    /// Colab's connector gives up a minute after it opened its page, and can't be connected from
+    /// then on: the next call of the tool that opens it never ends (seen with the real one,
+    /// 2026-12-14). It's started again, and the agent sees one server throughout.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_nobody_connected_in_time_can_be_asked_again() {
+        let dir = std::env::temp_dir().join(format!("trek-filter-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The first gives up and answers nothing after that; the next is connected. Each wants
+        // its greeting, both halves, before it does anything.
+        let script = r#"greeted=; dead=
+echo started >> "$0/starts"
+while IFS= read -r line; do
+  id=$(printf %s "$line" | sed -E 's/.*"id":("[^"]*"|[0-9]+).*/\1/')
+  case "$line" in
+    *'"initialize"'*) echo '{"jsonrpc":"2.0","method":"notifications/message"}'
+      echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}" ;;
+    *notifications/initialized*) greeted=1 ;;
+    *open_page*)
+      [ -n "$dead" ] && continue
+      [ -z "$greeted" ] && exit 3
+      if [ "$(wc -l < "$0/starts")" -gt 1 ]; then said=true; else said=false; dead=1; fi
+      echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"structuredContent\":{\"result\":$said}}}" ;;
+  esac
+done"#;
+        let place = dir.clone();
+        let start = move || {
+            std::process::Command::new("/bin/sh") // spawn: a stand-in server for this test
+                .args(["-c", script])
+                .arg(&place)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+        };
+        let child = start().unwrap();
+        let held = Held {
+            late: Some(Late {
+                opens: "open_page".into(),
+                note: String::new(),
+            }),
+            ..Held::default()
+        };
+        let (from_agent, mut agent) = std::io::pipe().unwrap();
+        let (answers, writer) = std::io::pipe().unwrap();
+        let relayed = std::thread::spawn(move || {
+            let from_agent = std::io::BufReader::new(from_agent);
+            relay(held, None, Some(Box::new(start)), child, from_agent, writer)
+        });
+        let mut answers = std::io::BufReader::new(answers).lines();
+        let mut answer = || -> Value {
+            serde_json::from_str(&answers.next().expect("an answer").unwrap()).unwrap()
+        };
+        let open = |id: u64| {
+            format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"open_page"}}}}"#
+            )
+        };
+        let hello = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"clientInfo":{"name":"claude-code"}}}"#;
+        writeln!(agent, "{hello}").unwrap();
+        assert_eq!(answer()["method"], "notifications/message");
+        assert_eq!(answer()["id"], 0);
+        writeln!(
+            agent,
+            r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+        )
+        .unwrap();
+        writeln!(agent, "{}", open(1)).unwrap();
+        let first = answer();
+        assert_eq!(first["id"], 1);
+        assert_eq!(first["result"]["structuredContent"]["result"], false);
+        // Asked again at once: it waits for the new one, whose own greeting isn't the agent's to
+        // see.
+        writeln!(agent, "{}", open(2)).unwrap();
+        let second = answer();
+        assert_eq!(second["id"], 2, "{second}");
+        assert_eq!(second["result"]["structuredContent"]["result"], true);
+        // Connected, it's left alone.
+        writeln!(agent, "{}", open(3)).unwrap();
+        assert_eq!(answer()["id"], 3);
+        drop(agent);
+        assert_eq!(relayed.join().unwrap(), Some(0));
+        let starts = std::fs::read_to_string(dir.join("starts")).unwrap();
+        assert_eq!(starts.lines().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A bot's server never gets a line Trek couldn't read, so couldn't judge: JSON nested deeper
@@ -906,7 +1126,7 @@ done"#;
             late: None,
         };
         let (mut reader, writer) = std::io::pipe().unwrap();
-        relay(held, None, child, std::io::Cursor::new(input), writer);
+        relay(held, None, None, child, std::io::Cursor::new(input), writer);
         let mut out = String::new();
         reader.read_to_string(&mut out).unwrap();
         let got: Vec<&str> = out

@@ -5005,6 +5005,8 @@ impl ThreadView {
             let hint = move |key: crate::keys::Id, cx: &App| keyed.then(|| key_cap(key, cx));
             // A purchase's card: Deny, or approve with the user's presence; never for the session.
             let purchase_card = crate::workspace::purchase::is_card(&p.request_id);
+            // A checkout to open: Deny or open it; the paying is on the shop's page.
+            let shop_card = crate::workspace::shop::is_card(&p.request_id);
             let secret_card = crate::workspace::secret_use::is_card(&p.request_id)
                 .then(|| crate::workspace::secret_use::card_info(&p.request_id))
                 .flatten();
@@ -5128,7 +5130,7 @@ impl ThreadView {
                                     )
                                     // A secret's card: allowed in this project for a while,
                                     // as a grant, rather than for the session.
-                                    .when_some(secret_card.clone(), |el, info| {
+                                    .when_some(secret_card.clone().filter(|i| i.grants), |el, info| {
                                         let lengths = crate::workspace::secret_use::lengths(&info.references);
                                         let (ws, thread, rid) = (ws_grant.clone(), id_grant.clone(), rid_grant.clone());
                                         el.child(
@@ -5152,7 +5154,7 @@ impl ThreadView {
                                                 }),
                                         )
                                     })
-                                    .when(asked_by.is_none() && secret_card.is_none() && !purchase_card, |el| {
+                                    .when(asked_by.is_none() && secret_card.is_none() && !purchase_card && !shop_card, |el| {
                                         el.child(
                                             Button::new("allow-session")
                                                 .small()
@@ -5202,6 +5204,8 @@ impl ThreadView {
                                             })
                                             .label(if purchase_card {
                                                 SharedString::from(format!("Approve with {}", crate::presence::method()))
+                                            } else if shop_card {
+                                                SharedString::from("Open checkout")
                                             } else if secret_card.is_some() {
                                                 SharedString::from("Allow once")
                                             } else {

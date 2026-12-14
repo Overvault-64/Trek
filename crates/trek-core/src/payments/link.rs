@@ -517,7 +517,7 @@ impl Drop for Scratch {
 /// back after writing over it, but not its change time, which the kernel moves on every write,
 /// rename or chmod.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     len: u64,
     modified: (i64, i64),
     changed: (i64, i64),
@@ -549,7 +549,7 @@ fn stamp(path: &Path) -> std::io::Result<Option<Stamp>> {
 }
 
 /// When Trek last found the pinned binary whole: its path and what the file was then.
-type Checked = Mutex<Option<(PathBuf, Stamp)>>;
+pub(crate) type Checked = Mutex<Option<(PathBuf, Stamp)>>;
 
 static CHECKED: Checked = Mutex::new(None);
 
@@ -557,7 +557,7 @@ static CHECKED: Checked = Mutex::new(None);
 /// whenever its size, modification or change time, or inode changed since Trek last found it
 /// whole, so a file put in its place or written over is never run; otherwise that's remembered
 /// (it's 153 MB). Where no change time can be read it's hashed every time.
-fn pinned(path: &Path, sha256: &str, checked: &Checked) -> Result<(), String> {
+pub(crate) fn pinned(path: &Path, sha256: &str, checked: &Checked) -> Result<(), String> {
     use sha2::Digest as _;
     let before = stamp(path).map_err(|e| e.to_string())?;
     let mut last = checked.lock().unwrap_or_else(|e| e.into_inner());
@@ -580,10 +580,11 @@ fn pinned(path: &Path, sha256: &str, checked: &Checked) -> Result<(), String> {
     if hex::encode(hasher.finalize()) != sha256 {
         return Err("its checksum differs".into());
     }
-    // Remembered only if nothing changed it while it was read.
-    if let Some(before) = before
-        && stamp(path).is_ok_and(|s| s.as_ref() == Some(&before))
-    {
+    // What was read is what's there only if nothing changed it meanwhile.
+    if let Some(before) = before {
+        if stamp(path).map_err(|e| e.to_string())?.as_ref() != Some(&before) {
+            return Err("it changed while Trek checked it".into());
+        }
         *last = Some((path.to_path_buf(), before));
     }
     Ok(())

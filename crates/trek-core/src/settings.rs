@@ -976,6 +976,10 @@ pub struct Secrets {
     pub bitwarden: bool,
     /// Agents may use Bitwarden Secrets Manager references (`bws://`).
     pub bitwarden_secrets: bool,
+    /// Agents may use Doppler references (`doppler://`).
+    pub doppler: bool,
+    /// Agents may use Infisical references (`infisical://`).
+    pub infisical: bool,
     /// Grants that last always: each counts only with its seal (`secrets::grants`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grants: Vec<crate::secrets::grants::Grant>,
@@ -990,16 +994,22 @@ impl Secrets {
             Provider::OnePassword => self.one_password,
             Provider::Bitwarden => self.bitwarden,
             Provider::BitwardenSecrets => self.bitwarden_secrets,
+            Provider::Doppler => self.doppler,
+            Provider::Infisical => self.infisical,
+            // The Browser's own passwords, under its own setting (Settings › Passwords).
+            Provider::Vault => true,
         }
     }
 
     pub fn set_on(&mut self, provider: crate::secrets::Provider, on: bool) {
         use crate::secrets::Provider;
         match provider {
-            Provider::Trek => {}
+            Provider::Trek | Provider::Vault => {}
             Provider::OnePassword => self.one_password = on,
             Provider::Bitwarden => self.bitwarden = on,
             Provider::BitwardenSecrets => self.bitwarden_secrets = on,
+            Provider::Doppler => self.doppler = on,
+            Provider::Infisical => self.infisical = on,
         }
     }
 }
@@ -1018,6 +1028,12 @@ pub struct Payments {
     /// takes away only its own when Link is disconnected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub link_rules: Vec<String>,
+    /// Agents get Trek's Shop tools (`trek-shop`): they build a checkout, the user pays on the
+    /// shop's page.
+    pub shop: bool,
+    /// The ask rules Trek added for Shop's CLI, as `link_rules`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shop_rules: Vec<String>,
 }
 
 /// The keyboard shortcuts the user changed, and only those: a shortcut not named here has Trek's

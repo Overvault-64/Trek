@@ -1,5 +1,6 @@
 //! Secrets by reference, the workspace's part (`trek_core::secrets`): `list_secrets`,
-//! `run_with_secrets` and `use_secret` from an agent's session come here over Trek's channel.
+//! `run_with_secrets` and `use_secret` from an agent's session come here over Trek's channel, and
+//! `browser_fill_secret` from Trek's Browser (`secret_fill`), which fills the page itself.
 //!
 //! Each use puts a card on the thread (and the phone) naming the reference, what happens to it
 //! (the whole command, or "a file for this turn") and the agent's reason, unless a grant the user
@@ -11,8 +12,8 @@
 //!   only). On the phone and in the editor's card that is "Allow for session", which makes a grant
 //!   until Trek quits (the phone asks for Face ID first, and only when the Mac lets phones do it).
 //!
-//! Only after a yes does Trek fetch the value (a Keychain read, `op read`, `bw get`, `bws secret
-//! get`), off the main thread; it is registered for scrubbing, used, and dropped. A command Trek
+//! Only after a yes does Trek fetch the value (a Keychain read, or the provider's own CLI), off the
+//! main thread; it is registered for scrubbing, used, and dropped. A command Trek
 //! runs is still subject to the user's deny rules, and one that a rule asks about, or that the
 //! thread's level would ask about (below Auto), or that Codex's sandbox would have held (below
 //! Full access), gets its card even under a grant. Every request, answer and outcome goes to the
@@ -20,7 +21,7 @@
 
 use super::{Item, Workspace};
 use crate::ipc::{Call, Reply};
-use gpui_kit::Context;
+use gpui_kit::{AppContext as _, Context};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
@@ -53,6 +54,18 @@ pub fn is_card(request_id: &str) -> bool {
 /// card then answers "allow for session", and the grant lasts this long.
 static CHOSEN: LazyLock<Mutex<HashMap<String, Length>>> = LazyLock::new(Default::default);
 
+/// An agent's reason as a card shows it: one line, with nothing in it that draws nothing or turns
+/// the card's text around.
+fn reason(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control() && !trek_core::secrets::reference::invisible(*c))
+        .take(MAX_WHY)
+        .collect()
+}
+
 /// What the card's menu offers for `request_id`'s references.
 pub fn lengths(references: &[String]) -> Vec<Length> {
     [Length::Hour, Length::UntilQuit, Length::Always]
@@ -69,13 +82,28 @@ pub fn lengths(references: &[String]) -> Vec<Length> {
 #[derive(Debug, Clone, Default)]
 pub struct CardInfo {
     pub references: Vec<String>,
+    /// Whether it may be allowed for longer than once.
+    pub grants: bool,
+    /// Why it's asked every time in this thread, as `EveryTime::Trek` names it
+    /// ([`Workspace::secret_each_time`]).
+    pub each_time: Option<&'static str>,
 }
+
+/// What a card for a secret says Trek always asks about, when Muse's words are behind it.
+const MUSE_REASON: &str = "a secret in work Muse asked for";
+/// And when a bot asks.
+const BOT_REASON: &str = "a secret a bot uses";
 
 /// The references on each open card, by request id.
 static CARDS: LazyLock<Mutex<HashMap<String, CardInfo>>> = LazyLock::new(Default::default);
 
 pub fn card_info(request_id: &str) -> Option<CardInfo> {
     CARDS.lock().unwrap().get(request_id).cloned()
+}
+
+/// Why the secret's card `request_id` is asked every time, if it is.
+pub(super) fn each_time(request_id: &str) -> Option<&'static str> {
+    CARDS.lock().unwrap().get(request_id)?.each_time
 }
 
 /// A use being asked about.
@@ -92,9 +120,115 @@ struct Ask {
     timeout: Duration,
     hosts: Result<BTreeSet<String>, String>,
     why: String,
+    /// What it fills (`Mode::Fill`).
+    fill: Option<FillInto>,
+    /// Why the user's grants don't count for it ([`Workspace::secret_each_time`]).
+    each_time: Option<&'static str>,
+}
+
+/// The field of the page a fill goes into.
+#[derive(Debug, Clone)]
+struct FillInto {
+    /// The page's origin, as WebKit gave it.
+    origin: String,
+    /// `password`, `username` or `otp`.
+    field: String,
+    /// The login of the Browser's vault it is (`vault://`).
+    saved: Option<SavedLogin>,
+    /// The other origins the field's form can be sent to, with spaces between.
+    sends: String,
+    /// An agent ran a script at this site since Trek opened.
+    scripted: bool,
+}
+
+/// Where a fill goes, as the Browser found it.
+#[derive(Debug, Clone, Default)]
+pub struct FillPage {
+    /// The page's origin, as WebKit gave it.
+    pub origin: String,
+    /// `password`, `username` or `otp`.
+    pub field: String,
+    /// The other origins the field's form can be sent to, with spaces between.
+    pub sends: String,
+    /// An agent ran a script at this site since Trek opened.
+    pub scripted: bool,
+}
+
+#[derive(Debug, Clone)]
+// Only a Mac fills sign-ins so far.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct SavedLogin {
+    id: String,
+    /// The origin it was saved for: the page's, or another of its site.
+    origin: String,
+    username: String,
+}
+
+impl FillInto {
+    /// The kind of field, in words.
+    fn kind(&self) -> &'static str {
+        match self.field.as_str() {
+            "otp" => "one-time code",
+            "username" => "user name",
+            _ => "password",
+        }
+    }
+}
+
+/// A value the user allowed, on its way into the page (`panels::browser`): given back with how
+/// that went (`Workspace::secret_filled`).
+pub struct FillReady {
+    ask: Ask,
+    how: String,
+    pub value: Zeroizing<String>,
+}
+
+impl FillReady {
+    pub fn reference(&self) -> &str {
+        self.ask
+            .secrets
+            .first()
+            .map(|(_, r)| r.text.as_str())
+            .unwrap_or_default()
+    }
+}
+
+/// Where a use's outcome goes.
+#[derive(Clone)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum To {
+    /// The agent's own call.
+    Agent(async_channel::Sender<Reply>),
+    /// The Browser, which fills the value in and answers the agent itself.
+    Browser(async_channel::Sender<Result<FillReady, String>>),
+}
+
+impl To {
+    fn fail(&self, why: impl Into<String>) {
+        match self {
+            To::Agent(tx) => fail(tx, why),
+            To::Browser(tx) => {
+                let _ = tx.try_send(Err(why.into()));
+            }
+        }
+    }
+
+    /// Nobody waits for it any more (the user took over the Browser): its card goes.
+    fn gone(&self) -> bool {
+        matches!(self, To::Browser(tx) if tx.is_closed())
+    }
 }
 
 impl Ask {
+    /// Whether it may be allowed for longer than once, or is already: never where each use is asked
+    /// about, and a fill only on a public https site, when its form goes nowhere else and no
+    /// agent's script was there.
+    fn grantable(&self) -> bool {
+        self.each_time.is_none()
+            && self.fill.as_ref().is_none_or(|f| {
+                grants::fill_grantable(&f.origin) && f.sends.is_empty() && !f.scripted
+            })
+    }
     fn references(&self) -> Vec<String> {
         self.secrets.iter().map(|(_, r)| r.text.clone()).collect()
     }
@@ -136,7 +270,8 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
     let mut detail = String::new();
     match ask.mode {
         Mode::Run => {
-            detail.push_str(&format!("$ {}\n", ask.command));
+            // Its later lines stand in from the card's own, which say where the secret goes.
+            detail.push_str(&format!("$ {}\n", ask.command.replace('\n', "\n    ")));
             for (name, r) in &ask.secrets {
                 detail.push_str(&format!("{name} ← {} ({})\n", r.text, r.provider.name()));
             }
@@ -156,12 +291,111 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
             }
             detail.push_str("As a private file the agent reads until this turn ends. A command of the agent's that prints it puts it in what the model sees.\n");
         }
+        Mode::Fill => {
+            for (_, r) in &ask.secrets {
+                detail.push_str(&format!("{} ({})\n", r.text, r.provider.name()));
+            }
+            if let Some(f) = &ask.fill {
+                detail.push_str(&format!("Into the {} field of {}\n", f.kind(), f.origin));
+                if let Some(s) = f.saved.as_ref().filter(|s| s.origin != f.origin) {
+                    detail.push_str(&format!("Saved for {}\n", s.origin));
+                }
+                if f.saved.is_none()
+                    && let Some((_, r)) = ask.secrets.first()
+                {
+                    detail.push_str(&if providers::keeps_websites(r.provider) {
+                        format!("If {} lists other websites for this item and not this one, Trek won't fill it.\n", r.provider.name())
+                    } else {
+                        format!("{} doesn't say which site this is for, so check the address.\n", r.provider.name())
+                    });
+                }
+                if !f.sends.is_empty() {
+                    detail.push_str(&format!(
+                        "Its form can send it to another site: {}\n",
+                        f.sends.replace(' ', ", ")
+                    ));
+                }
+                if f.scripted {
+                    detail.push_str("An agent ran a script at this site since Trek opened. What that script left in the site's storage could read what's filled in.\n");
+                }
+                if !grants::fill_grantable(&f.origin) {
+                    detail.push_str("This isn't a public https site. If the agent runs the page, it can read what's filled in.\n");
+                }
+            }
+            let shows = ask.fill.as_ref().is_some_and(|f| f.field != "password");
+            detail.push_str(if shows {
+                "Trek fills this page itself, never a frame inside it. The page shows it as it's typed, so the agent can read it there.\n"
+            } else {
+                "Trek fills this page itself, never a frame inside it; the agent isn't told the value.\n"
+            });
+            if ask
+                .fill
+                .as_ref()
+                .is_some_and(|f| f.saved.is_some() && f.field == "password")
+            {
+                detail.push_str("Touch ID or your password confirms it.\n");
+            }
+        }
     }
     detail.push_str(&format!("Why: {}", ask.why));
     if new_here {
-        detail.push_str("\nNew for this project.");
+        detail.push_str(if ask.mode == Mode::Fill {
+            "\nNew for this project on this page."
+        } else {
+            "\nNew for this project."
+        });
     }
     (title, detail)
+}
+
+/// The most secrets of one manager `list_secrets` names: an agent's context isn't a directory.
+const MAX_NAMES: usize = 100;
+
+/// `list_secrets`' answer with the names the managers give: names and references, never a value.
+/// A manager that couldn't say so is named with its reason.
+fn with_names(
+    mut out: String,
+    bitwarden: Option<Result<Vec<trek_core::secrets::bws::Name>, String>>,
+    doppler: Option<Result<Vec<String>, String>>,
+) -> String {
+    let mut list = |provider: Provider, names: Result<Vec<String>, String>| {
+        out.push_str(&format!("\n\n{}:", provider.name()));
+        match names {
+            Err(why) => out.push_str(&format!(" Trek couldn't list its secrets: {why}")),
+            Ok(names) if names.is_empty() => out.push_str(" no secrets Trek can reach."),
+            Ok(names) => {
+                for n in names.iter().take(MAX_NAMES) {
+                    out.push_str(&format!("\n- {n}"));
+                }
+                if names.len() > MAX_NAMES {
+                    out.push_str(&format!("\n- and {} more", names.len() - MAX_NAMES));
+                }
+            }
+        }
+    };
+    if let Some(names) = bitwarden {
+        list(
+            Provider::BitwardenSecrets,
+            names.map(|all| {
+                all.iter()
+                    .map(|n| {
+                        // A name is whatever someone typed: one line of it, and not a long one.
+                        let key: String = n.key.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let key: String = key
+                            .chars()
+                            .filter(|c| !trek_core::secrets::reference::invisible(*c))
+                            .take(80)
+                            .collect();
+                        format!("bws://{} ({key})", n.id)
+                    })
+                    .collect()
+            }),
+        );
+    }
+    if let Some(names) = doppler {
+        list(Provider::Doppler, names);
+    }
+    out
 }
 
 impl Workspace {
@@ -170,12 +404,21 @@ impl Workspace {
         match call.method.as_str() {
             trek_ipc::LIST_SECRETS => {
                 let text = self.list_secrets(&call.thread);
-                let _ = call
-                    .reply
-                    .try_send(Reply::Done(Ok(json!({ "text": text }))));
+                let on = self.settings.secrets.clone();
+                let reply = call.reply;
+                // The names come from the managers' own CLIs, so off the window's thread.
+                cx.background_spawn(async move {
+                    let text = with_names(
+                        text,
+                        on.bitwarden_secrets.then(trek_core::secrets::bws::names),
+                        on.doppler.then(trek_core::secrets::doppler::names),
+                    );
+                    let _ = reply.try_send(Reply::Done(Ok(json!({ "text": text }))));
+                })
+                .detach();
             }
             trek_ipc::RUN_WITH_SECRETS | trek_ipc::USE_SECRET => match self.secret_ask(&call) {
-                Ok(ask) => self.secret_use(ask, call.reply, cx),
+                Ok(ask) => self.secret_use(ask, To::Agent(call.reply), cx),
                 Err(why) => fail(&call.reply, why),
             },
             _ => fail(&call.reply, "Trek doesn't know that tool."),
@@ -232,7 +475,14 @@ impl Workspace {
                 Provider::Trek.name()
             );
         } else {
-            out.push_str("\nUse one with run_with_secrets (Trek runs your command with it) or use_secret (a file for this turn). Each use asks the user unless they granted it for this project.");
+            out.push_str("\nUse one with run_with_secrets (Trek runs your command with it) or use_secret (a file for this turn)");
+            if trek_ipc::browser::FILLS {
+                out.push_str(", or browser_fill_secret to sign in on a page in the Browser");
+            }
+            out.push_str(match self.secret_each_time(thread) {
+                Some(_) => ". Each use asks the user in this thread, whatever they granted.",
+                None => ". Each use asks the user unless they granted it for this project.",
+            });
         }
         out
     }
@@ -249,8 +499,7 @@ impl Workspace {
         let thread = self
             .thread(&call.thread)
             .ok_or("This thread isn't in Trek any more.")?;
-        let why: String = text("why").split_whitespace().collect::<Vec<_>>().join(" ");
-        let why: String = why.chars().take(MAX_WHY).collect();
+        let why = reason(text("why"));
         if why.is_empty() {
             return Err("why is required: say what it's for, so the user can decide.".into());
         }
@@ -261,6 +510,12 @@ impl Workspace {
             }
             if command.len() > MAX_COMMAND {
                 return Err(format!("A command is at most {MAX_COMMAND} characters."));
+            }
+            if command
+                .chars()
+                .any(trek_core::secrets::reference::invisible)
+            {
+                return Err("The command has invisible characters in it, so the user couldn't read it as it runs. Write them another way (an escape, or a file).".into());
             }
             let env = p
                 .get("env")
@@ -337,12 +592,208 @@ impl Workspace {
             timeout,
             hosts,
             why,
+            fill: None,
+            each_time: self.secret_each_time(&call.thread),
         })
+    }
+
+    /// `browser_fill_secret` from `thread`'s agent: ask the user, then fetch what `reference`
+    /// names for the field of the page `into` says. The Browser fills it and says how it went
+    /// (`secret_filled`). Dropping the receiver takes the question back.
+    #[cfg(target_os = "macos")]
+    pub fn secret_fill(
+        &mut self,
+        thread: &str,
+        reference: &str,
+        into: FillPage,
+        why: &str,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Result<FillReady, String>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let to = To::Browser(tx);
+        let page = into.origin.clone();
+        let ask = match self.secret_fill_ask(thread, reference, into, why) {
+            Ok(ask) => ask,
+            Err(why) => {
+                to.fail(why);
+                return rx;
+            }
+        };
+        let Some((site, username)) = ask.secrets[0]
+            .1
+            .vault_parts()
+            .map(|(s, u)| (s.to_string(), u.map(str::to_string)))
+        else {
+            self.secret_use(ask, to, cx);
+            return rx;
+        };
+        // Which of the saved logins it is: the card names it.
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { saved_login(&site, username.as_deref(), &page) })
+                .await;
+            let _ = this.update(cx, |ws, cx| match found {
+                Ok((reference, saved)) => {
+                    let mut ask = ask;
+                    ask.secrets[0].1 = reference;
+                    if let Some(f) = ask.fill.as_mut() {
+                        f.saved = Some(saved);
+                    }
+                    ws.secret_use(ask, to, cx);
+                }
+                Err(why) => to.fail(why),
+            });
+        })
+        .detach();
+        rx
+    }
+
+    /// A fill's arguments, checked, as a use to ask about.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn secret_fill_ask(
+        &self,
+        thread: &str,
+        reference: &str,
+        into: FillPage,
+        why: &str,
+    ) -> Result<Ask, String> {
+        let (origin, field) = (into.origin.as_str(), into.field.as_str());
+        let t = self
+            .thread(thread)
+            .ok_or("This thread isn't in Trek any more.")?;
+        let why = reason(why);
+        if why.is_empty() {
+            return Err("why is required: say what it's for, so the user can decide.".into());
+        }
+        let r = Reference::parse_fill(reference)?;
+        r.fits_field(field)?;
+        if r.provider == Provider::Vault {
+            if self.settings.browser.passwords_off {
+                return Err("Saved passwords are off in Trek's Browser. The user turns them on in Settings › Passwords & Passkeys.".into());
+            }
+            if field == "otp" {
+                return Err("A saved login has no one-time code. Name a password manager's reference, or let the user type it.".into());
+            }
+        } else if !self.settings.secrets.on(r.provider) {
+            return Err(format!(
+                "{} is off in Trek. The user connects it in Settings › Connections.",
+                r.provider.name()
+            ));
+        }
+        // Over plain http anyone on the way could read it, except on this computer.
+        let here = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+            .iter()
+            .any(|h| origin == *h || origin.strip_prefix(h).is_some_and(|p| p.starts_with(':')));
+        if !origin.starts_with("https://") && !here {
+            return Err(format!(
+                "{origin} isn't https, so Trek won't fill a sign-in there: it would cross the network for anyone to read."
+            ));
+        }
+        Ok(Ask {
+            thread: thread.to_string(),
+            title: t.title.clone(),
+            project: t.project_id.clone(),
+            agent: t.agent.display_name(),
+            mode: Mode::Fill,
+            secrets: vec![(format!("FILLED_{}", field.to_uppercase()), r)],
+            command: format!("fill the {field} field at {origin}"),
+            cwd: std::path::PathBuf::new(),
+            timeout: Duration::ZERO,
+            hosts: Ok(BTreeSet::from([grants::fill_target(origin, field)])),
+            why,
+            fill: Some(FillInto {
+                origin: origin.to_string(),
+                field: field.to_string(),
+                saved: None,
+                sends: into.sends.clone(),
+                scripted: into.scripted,
+            }),
+            each_time: self.secret_each_time(thread),
+        })
+    }
+
+    /// The Browser filled `ready` in, or couldn't: for the audit log and the thread's note.
+    pub fn secret_filled(
+        &mut self,
+        ready: FillReady,
+        outcome: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let FillReady { ask, how, value } = ready;
+        drop(value);
+        let refs = ask.references().join(", ");
+        match outcome {
+            Ok(()) => {
+                log(ask.event(audit::Kind::Used, &how, ""));
+                let origin = ask
+                    .fill
+                    .as_ref()
+                    .map(|f| f.origin.clone())
+                    .unwrap_or_default();
+                self.secret_note(
+                    &ask.thread,
+                    format!("Filled {refs} at {origin} · {how}"),
+                    cx,
+                );
+            }
+            Err(why) => {
+                log(ask.event(audit::Kind::Failed, &how, why));
+                self.secret_note(&ask.thread, format!("Couldn't fill {refs}"), cx);
+            }
+        }
+    }
+
+    /// Why each use of a secret is asked about in `thread`, whatever the user granted its
+    /// project, if it is. "Allow in this project" is their word for their own work: it doesn't
+    /// answer a bot, nor what Muse's words set going. That's a turn they began, and any thread
+    /// started or carried on from one Muse has written in (its agent's words are all that one has,
+    /// and it can be sent more of them).
+    fn secret_each_time(&self, thread: &str) -> Option<&'static str> {
+        if self.thread_bot(thread).is_some() {
+            return Some(match self.is_muse_thread(thread) {
+                true => MUSE_REASON,
+                false => BOT_REASON,
+            });
+        }
+        let mut seen: Vec<String> = vec![];
+        let mut next = vec![thread.to_string()];
+        while let Some(id) = next.pop() {
+            if seen.contains(&id) {
+                continue;
+            }
+            if self.muse_began(&id) {
+                return Some(MUSE_REASON);
+            }
+            if let Some(t) = self.thread(&id) {
+                for from in [&t.started_by, &t.continued_from].into_iter().flatten() {
+                    if self.muse_wrote_in(from) {
+                        return Some(MUSE_REASON);
+                    }
+                    next.push(from.clone());
+                }
+                next.extend(t.parent_id.clone());
+            }
+            seen.push(id);
+        }
+        None
     }
 
     /// Whether the user's grants cover all of `ask` without a card, and which grant if so.
     fn secret_granted(&self, ask: &Ask) -> Option<String> {
+        // A grant doesn't know that the form goes elsewhere, or that a script was there.
+        if !ask.grantable() {
+            return None;
+        }
         let thread = self.thread(&ask.thread)?;
+        // Below Auto, typing a password asks, and so does having Trek type one.
+        if ask.mode == Mode::Fill
+            && !matches!(
+                thread.hand_holding,
+                HandHolding::Auto | HandHolding::FullAccess
+            )
+        {
+            return None;
+        }
         if ask.mode == Mode::Run {
             // A grant never runs what the thread's level would ask about, or what Codex's
             // sandbox would have held: Trek runs it outside the agent's sandbox.
@@ -394,15 +845,20 @@ impl Workspace {
         let saved = &self.settings.secrets.grants;
         let key = (!saved.is_empty()).then(grants::key).flatten();
         let references: Vec<&Reference> = ask.secrets.iter().map(|(_, r)| r).collect();
-        !grants::names_any(ask.project.as_deref(), &references, saved, key.as_ref())
+        let to = ask
+            .fill
+            .as_ref()
+            .map(|f| grants::fill_target(&f.origin, &f.field));
+        !grants::names_any(
+            ask.project.as_deref(),
+            &references,
+            to.as_deref(),
+            saved,
+            key.as_ref(),
+        )
     }
 
-    fn secret_use(
-        &mut self,
-        ask: Ask,
-        reply: async_channel::Sender<Reply>,
-        cx: &mut Context<Self>,
-    ) {
+    fn secret_use(&mut self, ask: Ask, to: To, cx: &mut Context<Self>) {
         // The user's deny rules hold for what Trek runs, as for the agent's own commands.
         if ask.mode == Mode::Run {
             let call = run::rules_call(&ask.command);
@@ -413,18 +869,15 @@ impl Workspace {
             {
                 let shown = rules[v.rule].shown();
                 log(ask.event(audit::Kind::Refused, "a deny rule", shown.clone()));
-                return fail(
-                    &reply,
-                    format!(
-                        "A rule of the user's denies this command ({shown}). Don't try another way round."
-                    ),
-                );
+                return to.fail(format!(
+                    "A rule of the user's denies this command ({shown}). Don't try another way round."
+                ));
             }
         }
         log(ask.event(audit::Kind::Requested, "", ask.why.clone()));
         if let Some(grant) = self.secret_granted(&ask) {
             log(ask.event(audit::Kind::Allowed, &grant, ""));
-            return self.secret_go(ask, grant, reply, cx);
+            return self.secret_go(ask, grant, to, cx);
         }
         let (title, detail) = card_text(&ask, self.secret_new_here(&ask));
         let thread = ask.thread.clone();
@@ -433,6 +886,8 @@ impl Workspace {
             request.clone(),
             CardInfo {
                 references: ask.references(),
+                grants: ask.grantable(),
+                each_time: ask.each_time,
             },
         );
         cx.spawn(async move |this, cx| {
@@ -446,7 +901,7 @@ impl Workspace {
                 let pending = this
                     .update(cx, |ws, _| ws.browser_ask_pending(&thread, &request))
                     .unwrap_or(false);
-                if !pending || started.elapsed() > ASK_WAIT {
+                if !pending || started.elapsed() > ASK_WAIT || to.gone() {
                     let _ = this.update(cx, |ws, cx| ws.browser_withdraw(&thread, &request, cx));
                     break None;
                 }
@@ -469,21 +924,21 @@ impl Workspace {
                 match decision {
                     Some(Decision::Allow) => {
                         log(ask.event(audit::Kind::Allowed, &by, "once"));
-                        ws.secret_go(ask, "allowed once".into(), reply, cx);
+                        ws.secret_go(ask, "allowed once".into(), to, cx);
                     }
                     Some(Decision::AllowForSession) => {
                         let length = chosen.unwrap_or(Length::UntilQuit);
                         let made = ws.secret_make_grants(&ask, length, &by, cx);
                         log(ask.event(audit::Kind::Allowed, &by, made.clone()));
-                        ws.secret_go(ask, made, reply, cx);
+                        ws.secret_go(ask, made, to, cx);
                     }
                     Some(Decision::Deny) => {
                         log(ask.event(audit::Kind::Denied, &by, ""));
-                        fail(&reply, format!("The user didn't allow it ({title}). Don't try another way round, and don't ask for the value in chat; carry on without it or ask them what to do."));
+                        to.fail(format!("The user didn't allow it ({title}). Don't try another way round, and don't ask for the value in chat; carry on without it or ask them what to do."));
                     }
                     None => {
                         log(ask.event(audit::Kind::Unanswered, "", ""));
-                        fail(&reply, format!("Nobody answered the card ({title}), so nothing was fetched. Ask the user, then try again."));
+                        to.fail(format!("Nobody answered the card ({title}), so nothing was fetched. Ask the user, then try again."));
                     }
                 }
             });
@@ -503,10 +958,18 @@ impl Workspace {
         let Some(project) = ask.project.clone() else {
             return "allowed once (this thread has no project to grant it in)".into();
         };
+        if ask.each_time.is_some() {
+            return "allowed once (Trek asks each time here)".into();
+        }
+        if !ask.grantable() {
+            return "allowed once (Trek asks each time on a page that isn't a public https site)"
+                .into();
+        }
         let hosts = match (&ask.mode, &ask.hosts) {
             (Mode::Run, Ok(h)) => Some(h.iter().cloned().collect::<Vec<_>>()),
             // A command whose hosts can't be read: a grant for one that names none.
-            (Mode::Run, Err(_)) => Some(vec![]),
+            (Mode::Run | Mode::Fill, Err(_)) => Some(vec![]),
+            (Mode::Fill, Ok(to)) => Some(to.iter().cloned().collect()),
             (Mode::File, _) => None,
         };
         let mut saved = false;
@@ -556,13 +1019,11 @@ impl Workspace {
 
     /// Fetch `ask`'s values and use them, off the main thread; then tell the agent, and the
     /// thread, what happened.
-    fn secret_go(
-        &mut self,
-        ask: Ask,
-        how: String,
-        reply: async_channel::Sender<Reply>,
-        cx: &mut Context<Self>,
-    ) {
+    fn secret_go(&mut self, ask: Ask, how: String, to: To, cx: &mut Context<Self>) {
+        let reply = match to {
+            To::Agent(reply) => reply,
+            To::Browser(tx) => return self.secret_fetch_fill(ask, how, tx, cx),
+        };
         let account = self.settings.secrets.one_password_account.clone();
         // What was run and its notes; for a file, the value, written on the main thread (where
         // the thread's data folder is known, as everything else of the thread's is written).
@@ -603,7 +1064,10 @@ impl Workspace {
                     };
                     (out.report(), vec![code], None)
                 }),
-                Mode::File => Ok((String::new(), vec![], values.pop().map(|(_, v)| v))),
+                // A fill never comes here (`secret_fetch_fill`).
+                Mode::File | Mode::Fill => {
+                    Ok((String::new(), vec![], values.pop().map(|(_, v)| v)))
+                }
             };
             let _ = tx.send_blocking(done.map(|(text, mut more, value)| {
                 more.extend(notes);
@@ -645,6 +1109,47 @@ impl Workspace {
                         ws.secret_note(&ask.thread, format!("Couldn't use {refs}"), cx);
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Fetch what `ask` fills, off the main thread, and hand it to the Browser.
+    fn secret_fetch_fill(
+        &mut self,
+        ask: Ask,
+        how: String,
+        to: async_channel::Sender<Result<FillReady, String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let account = self.settings.secrets.one_password_account.clone();
+        let (tx, rx) = async_channel::bounded::<Result<Zeroizing<String>, String>>(1);
+        let (r, fill) = (ask.secrets[0].1.clone(), ask.fill.clone());
+        // Touch ID and a provider's own prompt are waited for: never on the main thread.
+        trek_core::runtime().spawn_blocking(move || {
+            let _ = tx.send_blocking(fetch_for_fill(&r, fill.as_ref(), account.as_deref()));
+        });
+        cx.spawn(async move |this, cx| {
+            let got = rx
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("Trek stopped before it was done.".into()));
+            let _ = this.update(cx, |ws, cx| {
+                let why = match got {
+                    Ok(value) if !to.is_closed() => {
+                        let _ = to.try_send(Ok(FillReady { ask, how, value }));
+                        return;
+                    }
+                    Ok(_) => "the Browser call ended before it could be filled".to_string(),
+                    Err(why) => why,
+                };
+                log(ask.event(audit::Kind::Failed, &how, why.clone()));
+                ws.secret_note(
+                    &ask.thread,
+                    format!("Couldn't fill {}", ask.references().join(", ")),
+                    cx,
+                );
+                let _ = to.try_send(Err(why));
             });
         })
         .detach();
@@ -692,6 +1197,203 @@ impl Workspace {
             ..Default::default()
         });
         cx.notify();
+    }
+}
+
+/// The longest value Trek fills into a field.
+const MAX_FILLED: usize = 4096;
+
+/// What a fill puts in the page: a saved login's, after Touch ID, or the provider's. Blocking.
+fn fetch_for_fill(
+    r: &Reference,
+    fill: Option<&FillInto>,
+    account: Option<&str>,
+) -> Result<Zeroizing<String>, String> {
+    let fill = fill.ok_or("There's no field to fill.")?;
+    let value = match &fill.saved {
+        Some(saved) => fetch_saved(saved, fill)?,
+        None => {
+            let sites = providers::websites(r, account)?;
+            if !lists_site(&sites, &fill.origin) {
+                return Err(format!(
+                    "In {} that item is for {}, not {}, so Trek didn't fill it. If the user does sign in here with it, they add this website to the item.",
+                    r.provider.name(),
+                    sites_said(&sites),
+                    fill.origin
+                ));
+            }
+            providers::fetch(r, account)?
+        }
+    };
+    if value.is_empty() || value.len() > MAX_FILLED || value.chars().any(char::is_control) {
+        return Err(format!(
+            "{} isn't something a sign-in's field takes (it's empty, too long, or more than one line).",
+            r.text
+        ));
+    }
+    // Too short to find again in a page's text without taking out half of it: an agent would be
+    // able to read it.
+    if fill.field != "username" && trek_core::secrets::too_short_to_scrub(&value) {
+        return Err(format!(
+            "{} is too short for Trek to keep from the agent once it's in the page, so it wasn't filled. The user can type it.",
+            r.text
+        ));
+    }
+    // A password comes out of everything Trek shows or keeps from now on. A user name is an
+    // ordinary word and a code is gone in half a minute: those come out of what the Browser
+    // tells the agent (`passwords::password_redact`).
+    if fill.field == "password" {
+        trek_core::secrets::remember_value("FILLED_PASSWORD", &value);
+    }
+    Ok(value)
+}
+
+/// Whether an item saved for `sites` (addresses or bare hosts) may be filled at `origin`: one of
+/// them is of its site, or none is named. `http` in one is how it was typed long ago, not a wish.
+#[cfg(target_os = "macos")]
+fn lists_site(sites: &[String], origin: &str) -> bool {
+    let host = |url: &str| {
+        let origin = trek_passkeys::text::web_origin(url)?;
+        let at = origin.split_once("://")?.1;
+        Some(match at.rsplit_once(':') {
+            Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h.to_string(),
+            _ => at.to_string(),
+        })
+    };
+    let named: Vec<String> = sites.iter().filter_map(|s| host(s)).collect();
+    let Some(page) = host(origin) else {
+        return false;
+    };
+    let site = trek_passkeys::rp::site(&page);
+    // An app's address (`androidapp://…`) names no website. One that can't be read may.
+    let app = |s: &String| {
+        s.split_once("://").is_some_and(|(scheme, _)| {
+            !["", "https", "http"].contains(&scheme.to_ascii_lowercase().as_str())
+        })
+    };
+    sites.iter().all(app)
+        || named
+            .iter()
+            .any(|h| *h == page || site.is_some() && trek_passkeys::rp::site(h) == site)
+}
+
+/// Trek fills nothing elsewhere.
+#[cfg(not(target_os = "macos"))]
+fn lists_site(_: &[String], _: &str) -> bool {
+    false
+}
+
+/// `sites` as a refusal names them: the manager's words, short and with nothing invisible.
+fn sites_said(sites: &[String]) -> String {
+    let mut out: Vec<String> = sites.iter().take(3).map(|s| reason(s)).collect();
+    out.iter_mut().for_each(|s| {
+        if s.chars().count() > 60 {
+            *s = format!("{}…", s.chars().take(60).collect::<String>());
+        }
+    });
+    if sites.len() > 3 {
+        out.push(format!("{} more", sites.len() - 3));
+    }
+    out.join(", ")
+}
+
+/// A login of the Browser's vault: the user confirms it's them each time, as for a fill of theirs.
+#[cfg(target_os = "macos")]
+fn fetch_saved(saved: &SavedLogin, fill: &FillInto) -> Result<Zeroizing<String>, String> {
+    use trek_passkeys::vault::{Vault, fills};
+    if fills(&saved.origin, &fill.origin).is_none() {
+        return Err(format!("That login isn't saved for {}.", fill.origin));
+    }
+    if fill.field == "username" {
+        return Ok(Zeroizing::new(saved.username.clone()));
+    }
+    let auth = trek_passkeys::platform().ok_or("Trek can't confirm it's you on this computer.")?;
+    auth.verify(&format!(
+        "let an agent fill your password for {} on {}",
+        trek_passkeys::store::named(&saved.username, "").unwrap_or_else(|| "your account".into()),
+        fill.origin.strip_prefix("https://").unwrap_or(&fill.origin)
+    ))
+    .map_err(|_| "Touch ID or the password didn't confirm it, so nothing was filled.")?;
+    let vault = Vault::default();
+    // Read with the site and the account it's for now: the user may have changed the login while
+    // the card was up.
+    let value = vault
+        .password_if(&saved.id, |origin, username| {
+            username == saved.username && fills(origin, &fill.origin).is_some()
+        })
+        .map_err(|e| e.to_string())?
+        .ok_or("That login isn't in Trek any more, or it was changed while you were asked.")?;
+    let _ = vault.used(&saved.id, trek_passkeys::now());
+    Ok(value)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn fetch_saved(_: &SavedLogin, _: &FillInto) -> Result<Zeroizing<String>, String> {
+    Err("Trek fills saved logins on a Mac only for now.".into())
+}
+
+/// The saved login `vault://<site>[/<username>]` names that a page at `page` may take, and the
+/// whole reference to it. Blocking (reads the vault).
+#[cfg(target_os = "macos")]
+fn saved_login(
+    site: &str,
+    username: Option<&str>,
+    page: &str,
+) -> Result<(Reference, SavedLogin), String> {
+    let offers = trek_passkeys::vault::Vault::default()
+        .for_page(page)
+        .map_err(|e| e.to_string())?;
+    pick_login(
+        site,
+        username,
+        page,
+        offers.into_iter().map(|(e, _)| SavedLogin {
+            id: e.id,
+            origin: e.origin,
+            username: e.username,
+        }),
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn pick_login(
+    site: &str,
+    username: Option<&str>,
+    page: &str,
+    offers: impl Iterator<Item = SavedLogin>,
+) -> Result<(Reference, SavedLogin), String> {
+    fn host(origin: &str) -> &str {
+        origin.split_once("://").map_or(origin, |(_, h)| h)
+    }
+    let mut found: Vec<SavedLogin> = offers
+        // The page's own site named: any login it may take. Another's: that one's.
+        .filter(|l| {
+            host(&l.origin).eq_ignore_ascii_case(site) || host(page).eq_ignore_ascii_case(site)
+        })
+        .filter(|l| username.is_none_or(|u| u == l.username))
+        .collect();
+    // One saved for this very page before another of its site.
+    if found.iter().any(|l| l.origin == page) {
+        found.retain(|l| l.origin == page);
+    }
+    match found.len() {
+        0 => Err(format!(
+            "Trek has no login saved as vault://{site}{} that the page at {page} may take. Ask the user, or let them sign in themselves.",
+            username.map(|u| format!("/{u}")).unwrap_or_default()
+        )),
+        1 => {
+            let l = found.remove(0);
+            let name = if l.username.trim().is_empty() {
+                String::new()
+            } else {
+                format!("/{}", l.username)
+            };
+            let r = Reference::parse_fill(&format!("vault://{}{name}", host(&l.origin)))?;
+            Ok((r, l))
+        }
+        n => Err(format!(
+            "Trek has {n} logins saved for {site}. Ask the user which account to use, then name it: vault://{site}/<user name>."
+        )),
     }
 }
 
@@ -796,6 +1498,8 @@ mod tests {
                 &["STRIPE_KEY".into()],
             ),
             why: "Check the test balance".into(),
+            fill: None,
+            each_time: None,
         };
         let (title, detail) = card_text(&ask, true);
         assert_eq!(title, "Use a secret: op://Dev/Stripe/test-key");
@@ -812,5 +1516,233 @@ mod tests {
             detail.contains("Why: Check the test balance")
                 && detail.ends_with("New for this project.")
         );
+    }
+
+    fn login(origin: &str, username: &str) -> SavedLogin {
+        SavedLogin {
+            id: format!("{origin}/{username}"),
+            origin: origin.into(),
+            username: username.into(),
+        }
+    }
+
+    #[test]
+    fn a_saved_login_is_picked_by_its_site_and_account() {
+        let page = "https://github.com";
+        let pick = |site: &str, user: Option<&str>, saved: Vec<SavedLogin>| {
+            pick_login(site, user, page, saved.into_iter()).map(|(r, l)| (r.text, l.id))
+        };
+        // One for the page: its whole reference is what the card shows.
+        assert_eq!(
+            pick("github.com", None, vec![login(page, "alice")]).unwrap(),
+            (
+                "vault://github.com/alice".to_string(),
+                "https://github.com/alice".to_string()
+            )
+        );
+        // Several: the agent has to say which, and isn't told the names.
+        let two = || vec![login(page, "alice"), login(page, "bob")];
+        let why = pick("github.com", None, two()).unwrap_err();
+        assert!(why.contains("2 logins") && !why.contains("alice"), "{why}");
+        assert!(
+            pick("github.com", Some("bob"), two())
+                .unwrap()
+                .0
+                .ends_with("/bob")
+        );
+        assert!(pick("github.com", Some("eve"), two()).is_err());
+        // The page's own before another of its site.
+        let site = vec![
+            login("https://gist.github.com", "alice"),
+            login(page, "bob"),
+        ];
+        assert!(pick("github.com", None, site).unwrap().0.ends_with("/bob"));
+        // A login of another site isn't offered under that site's name.
+        assert!(pick("gitlab.com", None, vec![login(page, "alice")]).is_err());
+        assert!(pick("github.com", None, vec![]).is_err());
+    }
+
+    #[test]
+    fn a_fills_card_names_the_page_and_the_field() {
+        let mut ask = Ask {
+            thread: "t".into(),
+            title: "T".into(),
+            project: Some("p".into()),
+            agent: "Claude Code".into(),
+            mode: Mode::Fill,
+            secrets: vec![(
+                "password".into(),
+                Reference::parse_fill("vault://example.com/alice").unwrap(),
+            )],
+            command: String::new(),
+            cwd: "/".into(),
+            timeout: run::DEFAULT_TIMEOUT,
+            hosts: Ok(BTreeSet::new()),
+            why: "Sign in to read the invoice".into(),
+            fill: Some(FillInto {
+                origin: "https://login.example.com".into(),
+                field: "password".into(),
+                saved: Some(login("https://example.com", "alice")),
+                sends: String::new(),
+                scripted: false,
+            }),
+            each_time: None,
+        };
+        let (title, detail) = card_text(&ask, false);
+        assert_eq!(title, "Use a secret: vault://example.com/alice");
+        for line in [
+            "Into the password field of https://login.example.com",
+            "Saved for https://example.com",
+            "never a frame inside it",
+            "Touch ID or your password confirms it.",
+        ] {
+            assert!(detail.contains(line), "{line}\n{detail}");
+        }
+        assert!(ask.grantable());
+        assert!(
+            detail.contains("the agent isn't told the value"),
+            "{detail}"
+        );
+        // A code's field shows what's in it, and the card says so.
+        ask.fill.as_mut().unwrap().field = "otp".into();
+        let (_, detail) = card_text(&ask, false);
+        ask.fill.as_mut().unwrap().field = "password".into();
+        assert!(detail.contains("the agent can read it there"), "{detail}");
+        assert!(!detail.contains("isn't told"), "{detail}");
+        // On this computer's own server the agent may run the page: the card says so, and it's
+        // asked every time.
+        ask.fill.as_mut().unwrap().origin = "http://localhost:3000".into();
+        let (_, detail) = card_text(&ask, false);
+        assert!(detail.contains("isn't a public https site"), "{detail}");
+        assert!(!ask.grantable());
+        // A form that goes elsewhere, and a site an agent's script was at, are on the card, and
+        // asked about every time.
+        ask.fill.as_mut().unwrap().origin = "https://login.example.com".into();
+        ask.fill.as_mut().unwrap().sends = "https://a.example.net https://b.example.org".into();
+        let (_, detail) = card_text(&ask, false);
+        assert!(
+            detail.contains("to another site: https://a.example.net, https://b.example.org"),
+            "{detail}"
+        );
+        assert!(!ask.grantable());
+        ask.fill.as_mut().unwrap().sends = String::new();
+        ask.fill.as_mut().unwrap().scripted = true;
+        assert!(card_text(&ask, false).1.contains("An agent ran a script"));
+        assert!(!ask.grantable());
+        ask.fill.as_mut().unwrap().scripted = false;
+        // What the manager knows of the site, and that this page is new for it.
+        ask.fill.as_mut().unwrap().saved = None;
+        ask.secrets[0].1 = Reference::parse("op://Dev/GitHub/password").unwrap();
+        let (_, detail) = card_text(&ask, true);
+        assert!(
+            detail.contains("If 1Password lists other websites"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains("New for this project on this page."),
+            "{detail}"
+        );
+        ask.secrets[0].1 = Reference::parse("keychain://LOGIN").unwrap();
+        assert!(card_text(&ask, true).1.contains("check the address"));
+        assert!(ask.grantable());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_managers_login_goes_only_to_a_site_its_item_lists() {
+        let sites = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let github = sites(&["http://github.com/login", "https://example.org"]);
+        for yes in [
+            "https://github.com",
+            "https://gist.github.com",
+            "https://www.example.org",
+        ] {
+            assert!(lists_site(&github, yes), "{yes}");
+        }
+        for no in [
+            "https://githuh.com",
+            "https://github.com.example.net",
+            "https://xn--gthub-cta.com",
+            "http://localhost:3000",
+            "https://github.io",
+        ] {
+            assert!(!lists_site(&github, no), "{no}");
+        }
+        // A bare host, hosts that share a public suffix, this computer's own, and none at all.
+        assert!(lists_site(&sites(&["github.com"]), "https://github.com"));
+        assert!(!lists_site(
+            &sites(&["https://ada.github.io"]),
+            "https://eve.github.io"
+        ));
+        assert!(lists_site(
+            &sites(&["http://localhost:8080"]),
+            "http://localhost:3000"
+        ));
+        assert!(lists_site(&[], "https://github.com"));
+        assert!(lists_site(
+            &sites(&["androidapp://com.github"]),
+            "https://github.com"
+        ));
+        // A website Trek can't read isn't none.
+        for odd in ["https://exa mple.org/login", "*.example.org", "://"] {
+            let listed = sites(&["androidapp://com.github", odd]);
+            assert!(!lists_site(&listed, "https://github.com"), "{odd}");
+        }
+        assert_eq!(
+            sites_said(&sites(&["a.example", "b", "c", "d", "e"])),
+            "a.example, b, c, 2 more"
+        );
+    }
+
+    #[test]
+    fn the_managers_names_are_listed_without_values() {
+        use trek_core::secrets::bws::Name;
+        let names = vec![Name {
+            id: "be8e0ad8-d545-4017-a55a-b02f014d4158".into(),
+            key: "STRIPE\n KEY\u{202e}".into(),
+        }];
+        let many: Vec<String> = (0..MAX_NAMES + 3)
+            .map(|i| format!("doppler://app/dev/N{i}"))
+            .collect();
+        let text = with_names("Start".into(), Some(Ok(names)), Some(Ok(many)));
+        assert!(
+            text.contains("\n- bws://be8e0ad8-d545-4017-a55a-b02f014d4158 (STRIPE KEY)\n"),
+            "{text}"
+        );
+        assert!(text.contains("doppler://app/dev/N0") && text.ends_with("\n- and 3 more"));
+        let down = with_names(
+            String::new(),
+            Some(Err("Bitwarden refused it.".into())),
+            None,
+        );
+        assert!(down.contains("couldn't list its secrets: Bitwarden refused it."));
+        assert_eq!(with_names("x".into(), None, None), "x");
+    }
+
+    #[test]
+    fn nothing_an_agent_writes_passes_for_the_cards_own_words() {
+        assert_eq!(
+            reason("read\nSends to: api.stripe.com \u{202e}it\u{200b}"),
+            "read Sends to: api.stripe.com it"
+        );
+        assert_eq!(reason("  \u{200b} "), "");
+        let ask = Ask {
+            thread: "t".into(),
+            title: "T".into(),
+            project: None,
+            agent: "Codex".into(),
+            mode: Mode::Run,
+            secrets: vec![("K".into(), Reference::parse("keychain://K").unwrap())],
+            command: "true\nSends to: no host it names".into(),
+            cwd: "/".into(),
+            timeout: run::DEFAULT_TIMEOUT,
+            hosts: Err("it's built as it runs".into()),
+            why: "x".into(),
+            fill: None,
+            each_time: None,
+        };
+        let (_, detail) = card_text(&ask, false);
+        assert!(detail.contains("\n    Sends to: no host"), "{detail}");
+        assert!(detail.contains("\nSends to: can't tell"), "{detail}");
     }
 }

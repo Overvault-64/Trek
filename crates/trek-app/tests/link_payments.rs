@@ -436,7 +436,7 @@ fn audit_text() -> String {
 /// A test's own books: the Keychain stand-in is the process's, and the audit log's last hash and
 /// Trek's record of what it approved would otherwise carry over from the test before.
 fn fresh_books() {
-    let _ = trek_core::keychain::delete(audit::HEAD_ACCOUNT);
+    let _ = trek_core::keychain::delete(&audit::head_account());
     let _ = trek_core::keychain::delete(limits::LEDGER_ACCOUNT);
 }
 

@@ -1313,7 +1313,15 @@ fn its_threads_stay_held_without_it_and_have_none_of_treks_tools() {
             let (servers, key) = trek.update(cx, |ws, _| ws.session_mcp(&mock(), Some(id)));
             assert!(servers.is_empty() && key.is_none(), "{servers:?}");
             // Nor by any other way in: a secret asked for, another thread read.
-            for method in ["request_secret", "run_with_secrets", "transcript_read"] {
+            for method in [
+                "request_secret",
+                "list_secrets",
+                "run_with_secrets",
+                "use_secret",
+                "browser_fill_secret",
+                "transcript_read",
+                trek_ipc::remote::CALL,
+            ] {
                 let (reply, told) = async_channel::bounded(1);
                 let call = trek_app::ipc::Call {
                     thread: id.clone(),

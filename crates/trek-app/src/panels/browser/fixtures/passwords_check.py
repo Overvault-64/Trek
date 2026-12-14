@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The Browser's saved passwords check (macOS), against isolated Trek (browser.md,
-"Passwords"). Run from the checkout after `trek-dev start` and `trek-dev open tool:browser`:
+"Passwords"). Run from the checkout after `trek-dev start`, with a thread on screen (`trek-dev
+send "hello"`: Settings covers the Browser, and real clicks land nowhere) and `trek-dev open
+tool:browser`:
 
     python3 crates/trek-app/src/panels/browser/fixtures/passwords_check.py [port]
 
 It keeps a few passwords as a save in the Browser does (`control browser passwords-add`; every
 password made now, at random, and never one of the user's), then on pages it serves on
 http://localhost: fills a saved password through the toolbar's key and the bar, saves a new one
-after a sign-in (one step and two), and checks that a frame from another origin gets nothing.
+after a sign-in (one step and two), checks that a frame from another origin gets nothing, and has
+an agent fill one by reference (`browser_fill_secret`) after the user's card.
 Ends with "Browser passwords: all N checks passed." or the ones that failed (exit 1).
 
 The isolated app's authenticator is the stand-in: `control browser passkey-uv allow|deny` stands
@@ -180,18 +183,28 @@ def run():
     agent(ada)
 
 
-def last_answer(words):
-    """The newest thread item with `words` in it (the mock agent's answer)."""
+def items(query, *args):
+    """Rows of the thread's items, from the isolated app's own store."""
     import sqlite3
     status = json.loads(dev("status"))
     db = sqlite3.connect(f"file:{os.path.join(status['data_dir'], 'trek.sqlite')}?mode=ro", uri=True)
     try:
-        for (row,) in db.execute("SELECT data FROM items ORDER BY rowid DESC LIMIT 40"):
-            text = row if isinstance(row, str) else row.decode(errors="replace")
-            if words in text:
-                return text
+        return db.execute(query, args).fetchall()
     finally:
         db.close()
+
+
+def so_far():
+    """The newest thread item there is: what a turn sent now says comes after it."""
+    return items("SELECT COALESCE(MAX(rowid), 0) FROM items")[0][0]
+
+
+def answer_after(mark, words):
+    """The newest thread item after `mark` with `words` in it (the mock agent's answer)."""
+    for (row,) in items("SELECT data FROM items WHERE rowid > ? ORDER BY rowid DESC", mark):
+        text = row if isinstance(row, str) else row.decode(errors="replace")
+        if words in text:
+            return text
     return None
 
 
@@ -208,11 +221,12 @@ def agent(password):
     wait("filled", lambda: (front_tab() or {}).get("filled"), 30)
     time.sleep(9)  # the "filled" toast goes before the card's buttons are wanted
     dev("project", project)
+    mark = so_far()
     dev("send", "--no-wait", "mock:browser eval")
     denied = wait("the card", lambda: _try(lambda: dev("control", "click", "deny")), 90)
     check("an agent's script on the filled page waits on the user's approval card", denied, "")
     dev("control", "--timeout", "120", "wait", "idle", "60000")
-    answer = wait("answer", lambda: last_answer("Outline:"), 30) or ""
+    answer = wait("answer", lambda: answer_after(mark, "Outline:"), 30) or ""
     check("…and, refused there, it gets nothing", "Script refused" in answer, answer[-400:])
     check("the agent's outline of the page shows the password as dots, never itself",
           "•" in answer and password not in answer, answer[:600])
@@ -233,6 +247,87 @@ def agent(password):
     control("password", "offer")
     check("…and after the reload it fills again", bar("fill"), pw_state().get("bar"))
     control("password", "no")
+
+    # 10. An agent has Trek fill a saved login by reference: the card, Touch ID, never the value.
+    reference = f"vault://localhost:{PORT}/ada@example.test"
+    value = "document.getElementById('password').value"
+
+    def fill(answer, sensor):
+        control("passkey-uv", sensor)
+        # Another page in between: an agent's script ran in the last one.
+        load(f"{SITE}/passwords.html?fill={answer}-{sensor}")
+        wait("fields", lambda: (front_tab() or {}).get("offers"))
+        mark = so_far()
+        dev("send", "--no-wait", f"mock:browser fill={reference}")
+        asked = wait("the card", lambda: _try(lambda: dev("control", "click", answer)), 90)
+        dev("control", "--timeout", "120", "wait", "idle", "60000")
+        control("passkey-uv", "allow")
+        return asked, wait("answer", lambda: answer_after(mark, "The page now:"), 30) or ""
+
+    asked, said = fill("deny", "allow")
+    check("an agent's fill waits on the user's card", asked, "")
+    check("…and, refused there, fills nothing", "Fill refused" in said and js(value) == "", said[:300])
+    _, said = fill("allow", "deny")
+    check("…nor when Touch ID doesn't confirm it", "Fill refused" in said and js(value) == "", said[:300])
+    _, said = fill("allow", "allow")
+    check("allowed, the page has the password", "Fill done" in said and js(f"{value} === {json.dumps(password)}"), said[:300])
+    check("…and nothing the agent got has it", said and password not in said, "")
+    check("…and Trek marks the tab filled", (front_tab() or {}).get("filled") is True, front_tab())
+
+    # 11. A page a script made has the site's own origin (`blob:`): nobody fills it, the agent by
+    # reference or the user by the key.
+    def ask_to_fill(card=False):
+        mark = so_far()
+        dev("send", "--no-wait", f"mock:browser fill={reference}")
+        if card:
+            wait("the card", lambda: _try(lambda: dev("control", "click", "allow")), 90)
+        dev("control", "--timeout", "120", "wait", "idle", "60000")
+        return wait("answer", lambda: answer_after(mark, "The page now:"), 30) or ""
+
+    load(f"{SITE}/passwords.html?made")
+    made = ("<title>made</title><input id=password type=password aria-label=Password>"
+            "<script>password.oninput = () => { document.title = password.value; }</script>")
+    js(f"setTimeout(() => {{ location = URL.createObjectURL(new Blob([{json.dumps(made)}], "
+       "{ type: 'text/html' })); }, 0), true")
+    there = wait("the made page", lambda: js("location.protocol === 'blob:' && location.origin + ' ' + !!document.getElementById('password')"))
+    check("a page a script made has the site's origin, and a password field", there == f"{SITE} true", there)
+    time.sleep(1)
+    t = front_tab() or {}
+    check("the user isn't offered a password for it", not t.get("password_field") and not t.get("offers"), t)
+    said = ask_to_fill()
+    check("…and an agent's fill there is refused", "Fill refused" in said and js("document.title") == "made", said[:300])
+
+    # 12. A window the page opened, with an agent's script in it, reaches back into the page
+    # however often that reloads: the page is filled once that window is closed.
+    load(f"{SITE}/passwords.html?opens")
+    home = state()["active"]
+    js(f"setTimeout(() => {{ window.__w = window.open('{SITE}/passwords.html?opened', 'w'); }}, 0), true")
+    other = wait("the window", lambda: (lambda a: a if a != home else None)(state()["active"]))
+    wait("fields", lambda: (front_tab() or {}).get("offers"))
+    check("the window can read the page that opened it", js("opener.document.title") == "Passwords check", "")
+    dev("send", "--no-wait", "mock:browser eval")
+    wait("the card", lambda: _try(lambda: dev("control", "click", "allow")), 90)
+    dev("control", "--timeout", "120", "wait", "idle", "60000")
+    control("tab", str(home))
+    control("reload")
+    wait("fields", lambda: state()["active"] == home and (front_tab() or {}).get("offers"))
+    said = ask_to_fill()
+    check("a page is not filled while a window it opened has had an agent's script",
+          "Fill refused" in said and "reach into" in said and js(value) == "", said[:400])
+    control("password", "offer")
+    b = bar("reload")
+    check("…nor by the key, which says to close that window", b and "other windows" in b.get("headline", "") and not b.get("yes"), b)
+    control("password", "no")
+    control("tab", str(other))
+    js("setTimeout(() => window.close(), 0), true")
+    wait("closed", lambda: state()["active"] == home)
+    said = ask_to_fill()
+    check("…and still not as it stands once that's closed", "Fill refused" in said and js(value) == "", said[:400])
+    control("reload")
+    wait("fields", lambda: (front_tab() or {}).get("offers"))
+    said = ask_to_fill(card=True)
+    check("…but after a reload it is", "Fill done" in said and js(f"{value} === {json.dumps(password)}"), said[:300])
+    check("…and the agent still hasn't seen it", said and password not in said, "")
 
 
 def _try(f):
