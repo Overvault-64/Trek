@@ -259,10 +259,8 @@ impl BrowserPanel {
         if self.tabs.iter().all(|t| t.id != tab) {
             return refuse("Open the checkout in Trek's Browser first.");
         }
-        if self.password_scripted(tab) {
-            return refuse(
-                "An agent ran a script in this page, so Trek won't fill a card into it until it reloads. Reload the checkout (browser_reload), then ask again.",
-            );
+        if let Some(why) = self.password_script_refusal(tab, "a card") {
+            return refuse(&why);
         }
         let token = fill.token.is_some();
         // The frames to fill, as WebKit named them.
@@ -328,12 +326,14 @@ impl BrowserPanel {
             .map(|(info, main)| mac::fill_frame(view.read(cx).raw(), info, *main, &refs, &values))
             .collect();
         drop(values);
-        // What's filled is kept only to take it out of agents' answers, and the page is marked.
+        // What's filled is kept only to take it out of agents' answers, and the page is marked:
+        // now, not once it has answered, so no agent's script runs unasked in between.
         let secrets: Vec<Zeroizing<String>> = match &fill.card {
             Some(c) => vec![c.number.clone(), c.cvc.clone(), c.expiry()],
             None => fill.token.iter().map(|t| (**t).clone()).collect(),
         };
-        cx.spawn(async move |this, cx| {
+        self.password_payment_filled(tab, secrets, cx);
+        cx.spawn(async move |_, _| {
             let mut filled: Vec<String> = vec![];
             for rx in answers {
                 let said = rx.recv().await.unwrap_or_default();
@@ -343,7 +343,6 @@ impl BrowserPanel {
             }
             filled.sort();
             filled.dedup();
-            let _ = this.update(cx, |p, _| p.password_payment_filled(tab, secrets));
             let _ = reply.try_send(if filled.is_empty() {
                 Err("Trek found the checkout's frames but couldn't fill any field.".into())
             } else {

@@ -55,6 +55,9 @@ pub enum Kind {
     CredentialIssued,
     /// Trek filled it into the checkout.
     Filled,
+    /// The user opened a checkout an agent put together (Shop): they pay on the shop's page, so
+    /// Trek doesn't know whether they did.
+    CheckoutOpened,
     /// How the purchase ended: denied, expired, failed, canceled, or done.
     PurchaseOutcome,
 }
@@ -74,6 +77,7 @@ impl Kind {
             Kind::PurchaseRequested => "Purchase asked",
             Kind::PurchaseApproved => "Purchase approved",
             Kind::ProviderApproved => "Approved in Link",
+            Kind::CheckoutOpened => "Checkout opened",
             Kind::CredentialIssued => "Card issued",
             Kind::Filled => "Filled",
             Kind::PurchaseOutcome => "Purchase ended",

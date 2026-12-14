@@ -430,6 +430,17 @@ impl TrekWindow {
                         }
                     }
                     WorkspaceEvent::PaymentFill(_) => {}
+                    // A checkout the user said to open (Shop's card): the main window's Browser.
+                    WorkspaceEvent::OpenCheckout(page)
+                        if this.workspace.read(cx).main_window == Some(window.window_handle()) =>
+                    {
+                        let page = page.clone();
+                        this.workspace
+                            .update(cx, |ws, cx| ws.set_mode(crate::workspace::Mode::Agents, cx));
+                        this.right_panel
+                            .update(cx, |p, cx| p.open_checkout(page.address(), window, cx));
+                    }
+                    WorkspaceEvent::OpenCheckout(_) => {}
                     WorkspaceEvent::BotBrowser(bot)
                         if this.workspace.read(cx).main_window == Some(window.window_handle()) =>
                     {

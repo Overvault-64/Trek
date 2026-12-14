@@ -57,7 +57,7 @@ pub(super) const BOT_SEND_PREFIX: &str = "trek-browser-ask-each-time-no-session-
 
 /// Whether approval `request_id` may be answered only on the Mac or the phone.
 pub(crate) fn mac_and_phone_only(request_id: &str) -> bool {
-    request_id.starts_with(BOT_SEND_PREFIX)
+    request_id.starts_with(BOT_SEND_PREFIX) || super::secret_use::is_card(request_id)
 }
 
 /// Whether approval `request_id` is a bot's call to send, submit, delete, spend or share.

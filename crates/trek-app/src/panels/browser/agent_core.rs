@@ -79,6 +79,15 @@ pub fn guard(probe: &Value) -> Value {
     })
 }
 
+/// `guard`, after the user was asked: the card named what's pressed, so it has to be called the
+/// same still. (Nobody read a name otherwise, and a page's labels change on their own.)
+pub fn guard_named(probe: &Value) -> Value {
+    let mut guard = guard(probe);
+    guard["describe"] = probe["describe"].clone();
+    guard["presses"] = probe["presses"].clone();
+    guard
+}
+
 /// A script that starts the agent's own `js` in the page (its own world: the script is there to
 /// read the page's variables), held under `id` until it settles (`take_script`). `expression`:
 /// `js` is an expression whose value is the answer; else statements that `return` it. An
@@ -138,6 +147,27 @@ fn clip(s: &str, n: usize) -> String {
             "{}…",
             s.chars().take(n.saturating_sub(1)).collect::<String>()
         )
+    }
+}
+
+/// Say where each field Trek filled for an agent got its value (`fields`: its ref and the
+/// reference), in what `snapshot` answered.
+pub fn name_filled(snap: &mut Value, fields: &[(String, String)]) {
+    match snap {
+        Value::Array(list) => list.iter_mut().for_each(|v| name_filled(v, fields)),
+        Value::Object(node) => {
+            let named = node
+                .get("ref")
+                .and_then(Value::as_str)
+                .and_then(|r| fields.iter().find(|(had, _)| had == r));
+            if let Some((_, reference)) = named
+                && node.contains_key("value")
+            {
+                node.insert("value".into(), json!(format!("[filled from {reference}]")));
+            }
+            node.values_mut().for_each(|v| name_filled(v, fields));
+        }
+        _ => {}
     }
 }
 
@@ -400,6 +430,8 @@ pub enum Sensitive {
     /// An action in a tab whose safety probe ran in the page's own world (Windows' fallback when
     /// its isolated world couldn't be made): the probe can't be trusted, so every action asks.
     PageWorld,
+    /// Placing an order or paying, or a step of a checkout: each needs its own yes.
+    Purchase,
 }
 
 /// One action to ask about: what it is, and what the approval card says (after "<Agent> wants
@@ -438,7 +470,10 @@ pub fn same_page(asked: (u64, &str), now: (u64, &str)) -> bool {
 /// a password, a script or a file of the computer's; Supervised and Auto-accept edits ask before
 /// all of them.
 pub fn needs_asking(kind: &Sensitive, access: HandHolding) -> bool {
-    if matches!(kind, Sensitive::Passkey | Sensitive::PageWorld) {
+    if matches!(
+        kind,
+        Sensitive::Passkey | Sensitive::PageWorld | Sensitive::Purchase
+    ) {
         return true;
     }
     match access {
@@ -586,6 +621,275 @@ pub fn ask_for(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {
     None
 }
 
+/// The key `browser_press` was given, however it was spelled ("return", "Shift+Enter").
+fn pressed(args: &Value) -> String {
+    parse_key(args["key"].as_str().unwrap_or_default())
+        .ok()
+        .and_then(|k| k["key"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// What a page is to someone buying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Till {
+    /// Not a place to pay.
+    No,
+    /// Its path says it's a checkout.
+    Checkout,
+    /// A payment service's own page: everything on it is about paying.
+    Service,
+}
+
+/// Whether `page` is one where an order is placed or paid. Never at home: that's a shop the user
+/// is building.
+fn till(page: &str) -> Till {
+    let Some(host) = super::host_of(page).map(|h| h.to_ascii_lowercase()) else {
+        return Till::No;
+    };
+    let name = host.split(':').next().unwrap_or_default();
+    let first = name.split('.').next().unwrap_or_default();
+    // A payment company's documentation and dashboards have "checkout" all over their addresses.
+    // So do the folders of a repository.
+    if at_home(page)
+        || matches!(
+            first,
+            "docs"
+                | "developer"
+                | "developers"
+                | "dashboard"
+                | "support"
+                | "help"
+                | "github"
+                | "gitlab"
+                | "git"
+                | "bitbucket"
+                | "codeberg"
+        )
+    {
+        return Till::No;
+    }
+    if matches!(first, "checkout" | "pay" | "payments" | "buy")
+        || name == "shop.app"
+        || name.ends_with(".shop.app")
+    {
+        return Till::Service;
+    }
+    let rest = page
+        .split_once("://")
+        .and_then(|(_, r)| r.split_once('/'))
+        .map(|(_, p)| p.to_ascii_lowercase())
+        .unwrap_or_default();
+    let (path, fragment) = rest.split_once('#').unwrap_or((&rest, ""));
+    let path = path.split('?').next().unwrap_or_default();
+    // An app that keeps its own page in the fragment: `/#/checkout`.
+    let route = match fragment.trim_start_matches('!') {
+        f if f.starts_with('/') => f.split('?').next().unwrap_or_default(),
+        _ => "",
+    };
+    let checkout = path.split('/').chain(route.split('/')).any(|part| {
+        matches!(
+            part,
+            "checkout" | "checkouts" | "checkoutnow" | "payment" | "pay" | "buy"
+        )
+    });
+    if checkout { Till::Checkout } else { Till::No }
+}
+
+/// Whether `page` is a development server's: on this computer, on the user's own network, or
+/// under a name no public site can have.
+pub(super) fn at_home(page: &str) -> bool {
+    let host = super::host_of(page)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    host.starts_with("[::1]")
+        || matches!(host.split(':').next(), Some(h) if h == "localhost"
+        || [".localhost", ".test", ".local", ".internal"].iter().any(|end| h.ends_with(end))
+        || h.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
+            ip.is_loopback() || ip.is_private() || ip.is_unspecified()
+        }))
+}
+
+/// Whether what `describe` names (a button, a link) says that pressing it buys.
+fn says_it_buys(describe: &str) -> bool {
+    let words = trek_core::staff::words(describe);
+    let said = format!(" {} ", words.join(" "));
+    [
+        "buy now",
+        "buy it now",
+        "buy with",
+        "1 click",
+        "pay now",
+        "pay with",
+        "pay by",
+        "place order",
+        "place my order",
+        "place your order",
+        "submit order",
+        "complete order",
+        "complete my order",
+        "complete purchase",
+        "complete payment",
+        "confirm order",
+        "confirm purchase",
+        "confirm payment",
+        "confirm and pay",
+        "agree and pay",
+        "review and pay",
+        "order now",
+        "purchase now",
+        "start paid",
+        "subscribe and pay",
+        "subscribe now",
+        "start subscription",
+        "submit payment",
+        "make payment",
+        "make a payment",
+        "send payment",
+        "pay securely",
+        "pay in full",
+        "pay invoice",
+        "pay bill",
+        "complete your order",
+        "complete your purchase",
+        "finish order",
+        "finish and pay",
+        "book now",
+        "book and pay",
+        "reserve and pay",
+        "confirm booking",
+        "complete booking",
+        "confirm subscription",
+        "donate now",
+        // The same in the languages shops are most often in.
+        "jetzt kaufen",
+        "jetzt bezahlen",
+        "jetzt bestellen",
+        "zahlungspflichtig bestellen",
+        "kostenpflichtig bestellen",
+        "acheter maintenant",
+        "payer maintenant",
+        "payer la commande",
+        "passer la commande",
+        "valider la commande",
+        "comprar ahora",
+        "comprar agora",
+        "realizar pedido",
+        "pagar ahora",
+        "pagar agora",
+        "finalizar compra",
+        "finalizar pedido",
+        "acquista ora",
+        "paga ora",
+        "conferma ordine",
+        "nu kopen",
+        "nu betalen",
+        "bestelling plaatsen",
+        "kup teraz",
+    ]
+    .iter()
+    .any(|p| said.contains(&format!(" {p} ")))
+        || words.get(1..3).is_some_and(|w| w == ["pay", "for"])
+        // "Pay", "Purchase" or "Buy" alone or with an amount ("Pay $12.00", "Pay 12 EUR"), not
+        // "Pay stubs" or "Purchase orders".
+        || matches!(
+            words.get(1).map(String::as_str),
+            Some("pay" | "purchase" | "buy" | "payer" | "pagar")
+        ) && words[2..].iter().all(|w| {
+            w.chars().all(|c| c.is_ascii_digit())
+                || matches!(
+                    w.as_str(),
+                    "usd" | "eur" | "gbp" | "cad" | "aud" | "jpy" | "chf" | "us" | "ca" | "now"
+                )
+        })
+        // Shops written without spaces between words.
+        || ["购买", "立即支付", "去支付", "提交订单", "購入", "注文を確定", "今すぐ買う", "결제", "구매하기"]
+            .iter()
+            .any(|p| describe.contains(p))
+}
+
+/// The card for an action that may place an order or pay: a click, or Enter or Space, on what
+/// says it buys, or on a checkout's buttons; or a script on a page where either is. Asked every
+/// time at every access level (`needs_asking`): an agent buys nothing without the user's yes to
+/// that purchase.
+pub fn purchase_ask(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {
+    let probe = probe?;
+    let page = probe["page"].as_str().unwrap_or_default();
+    if at_home(page) {
+        return None;
+    }
+    if tool == "browser_eval" {
+        // What the page's own buttons say (`agent.js`, `buttons`).
+        let sells = probe["buttons"]
+            .as_array()
+            .is_some_and(|b| b.iter().filter_map(Value::as_str).any(says_it_buys));
+        if !sells && till(page) == Till::No {
+            return None;
+        }
+        let host = super::host_of(page).unwrap_or_else(|| "the page".into());
+        return Some(Ask {
+            kind: Sensitive::Purchase,
+            title: format!("Run a script in {host}"),
+            detail: "Something on this page buys or pays, and a script could press it, so Trek asks every time.".into(),
+            site: site_of(page),
+            hidden: 0,
+        });
+    }
+    let describe = probe["describe"].as_str().unwrap_or("an element");
+    let role = describe.split(' ').next().unwrap_or_default();
+    let field = matches!(
+        role,
+        "textbox"
+            | "searchbox"
+            | "combobox"
+            | "listbox"
+            | "option"
+            | "radio"
+            | "checkbox"
+            | "spinbutton"
+    );
+    let acts = match tool {
+        // A click into a field isn't a step, nor is a space typed in one; Enter there may send
+        // the form.
+        "browser_click" => !field,
+        "browser_press" => match pressed(args).as_str() {
+            "Enter" => true,
+            " " => !field,
+            _ => false,
+        },
+        "browser_type" => args["submit"].as_bool() == Some(true),
+        _ => false,
+    };
+    if !acts {
+        return None;
+    }
+    let says =
+        !field && says_it_buys(describe) || probe["presses"].as_str().is_some_and(says_it_buys);
+    let step = match till(page) {
+        Till::No => false,
+        Till::Checkout => role != "link",
+        Till::Service => true,
+    };
+    if !says && !step {
+        return None;
+    }
+    let host = super::host_of(page).unwrap_or_else(|| "the page".into());
+    Some(Ask {
+        kind: Sensitive::Purchase,
+        title: format!("Go on with a purchase on {host}"),
+        detail: format!(
+            "The agent wants to {} on {}. It may place an order or pay, so Trek asks every time.",
+            if tool == "browser_click" {
+                format!("click {describe}")
+            } else {
+                format!("press Enter in {describe}")
+            },
+            super::origin_of(page).unwrap_or(&host),
+        ),
+        site: site_of(page),
+        hidden: 0,
+    })
+}
+
 /// Why a bot's `tool` (with `args`, on the element `probe` found) is refused whatever its level:
 /// it would hand something in on LinkedIn, a job board or a school's system
 /// (`trek_core::staff::site_refusal`): a form sent there (a search aside), a button that
@@ -596,9 +900,8 @@ pub fn bot_refusal(tool: &str, args: &Value, probe: Option<&Value>) -> Option<St
     let page = probe["page"].as_str().unwrap_or_default();
     let host = super::host_of(page)?;
     let why = trek_core::staff::site_refusal(&host)?;
-    let enter = |key: &str| matches!(key, "Enter" | "Return" | " " | "Space");
     let acts = tool == "browser_click"
-        || tool == "browser_press" && enter(args["key"].as_str().unwrap_or_default())
+        || tool == "browser_press" && matches!(pressed(args).as_str(), "Enter" | " ")
         || tool == "browser_type" && args["submit"].as_bool() == Some(true);
     let sends_form =
         acts && probe["submits"].is_object() && probe["submits"]["method"].as_str() != Some("get");
@@ -608,7 +911,7 @@ pub fn bot_refusal(tool: &str, args: &Value, probe: Option<&Value>) -> Option<St
         "follow", "comment", "endorse", "confirm", "finish", "upload", "attach", "turn", "hand",
     ];
     let describe = probe["describe"].as_str().unwrap_or_default();
-    let button = describe.starts_with("button")
+    let button = (describe.starts_with("button") || describe.starts_with("clickable"))
         && trek_core::staff::words(describe)
             .iter()
             .any(|w| HANDS_IN.contains(&w.as_str()));
@@ -835,6 +1138,48 @@ mod tests {
             Some(&v["enter_button"]),
         );
         assert_eq!(ask.unwrap().kind, Sensitive::ForeignSubmit);
+    }
+
+    /// Something a page made clickable is called what it says, as in a snapshot, and what the
+    /// user's card called a button is what it's still called when it's pressed.
+    #[test]
+    fn what_buys_is_known_by_what_it_says() {
+        let page = "new El('div', { onclick: '', text: 'Buy now', 'data-trek-ref': 'b1' }); \
+            const icon = new El('a', { text: 'Place your order', 'data-trek-ref': 'b2' }); \
+            new El('img', { 'data-trek-ref': 'b3' }, icon); \
+            new El('button', { type: 'button', text: 'Continue', 'data-trek-ref': 'b4' });";
+        let steps = format!(
+            "{PROBE} ({{ div: probe('b1'), a: probe('b2'), icon: probe('b3'), next: probe('b4'), all: JSON.parse(call('buttons')).buttons }})"
+        );
+        let Some(v) = in_a_page(page, true, &steps) else {
+            return;
+        };
+        for which in ["div", "a", "icon"] {
+            let ask = purchase_ask("browser_click", &json!({}), Some(&v[which]));
+            assert!(ask.is_some(), "{which}: {}", v[which]);
+        }
+        assert!(
+            v["all"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("clickable \"Buy now\"")),
+            "{v}"
+        );
+
+        // The card said "Continue"; by the time it's allowed the page says "Pay now".
+        let relabelled = |guard: &Value| {
+            let steps = format!(
+                "const b = all.find((e) => e.attrs['data-trek-ref'] === 'b4'); b.textContent = b.innerText = 'Pay now'; JSON.parse(call('click', 'b4', {guard}))"
+            );
+            in_a_page(page, true, &steps).unwrap()
+        };
+        let said = relabelled(&guard_named(&v["next"]));
+        assert!(
+            said["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("The page changed")),
+            "{said}"
+        );
     }
 
     /// The hole this closes: the commands lived at `window.__trekAgent`, and a script found one
@@ -1341,6 +1686,132 @@ Focused: textbox \"Email\"
     /// A bot never hands anything in on LinkedIn, a job board or a school's system, at any
     /// level: a same-site form or an Apply button is refused; reading, links and searches go on.
     #[test]
+    fn buying_asks_every_time_at_every_level() {
+        let probe = |page: &str, describe: &str| json!({ "page": page, "describe": describe });
+        let click = |page: &str, describe: &str| {
+            purchase_ask("browser_click", &json!({}), Some(&probe(page, describe)))
+        };
+        let shop = "https://mugs.example/products/mug";
+        for button in [
+            "button \"Buy now\"",
+            "button \"Place your order\"",
+            "link \"Pay with PayPal\"",
+            "button \"Pay $12.00\"",
+            "button \"Confirm and pay\"",
+            "clickable \"Buy now\"",
+            "button \"Pay 12 EUR\"",
+            "button \"Pay\"",
+            "button \"Zahlungspflichtig bestellen\"",
+            "button \"Payer 12,00 €\"",
+            "button \"立即支付\"",
+        ] {
+            let ask = click(shop, button).unwrap_or_else(|| panic!("{button}"));
+            assert_eq!(ask.kind, Sensitive::Purchase);
+            assert!(needs_asking(&ask.kind, HandHolding::FullAccess));
+            // The page's path can hold the key to a checkout: the card names its site.
+            assert!(!ask.detail.contains("/products"), "{}", ask.detail);
+        }
+        for harmless in [
+            "button \"Add to cart\"",
+            "link \"How to pay an invoice in three steps\"",
+            "button \"Play\"",
+            "textbox \"Pay to\"",
+            "link \"Purchase orders\"",
+            "link \"Pay stubs\"",
+            "link \"Buy Me a Coffee\"",
+            "link \"Pay transparency report\"",
+            "link \"How to pay for college\"",
+            "button \"Subscribe\"",
+        ] {
+            assert_eq!(click(shop, harmless), None, "{harmless}");
+        }
+        // At a checkout any button is a step; filling its fields and following a link aren't.
+        let checkout = "https://mugs.example/checkouts/cn/abc/en";
+        assert!(click(checkout, "button").is_some());
+        assert!(click(checkout, "button \"Continue\"").is_some());
+        assert_eq!(click(checkout, "textbox \"City\""), None);
+        assert_eq!(click(checkout, "radio \"Standard\""), None);
+        assert_eq!(click(checkout, "link \"Refund policy\""), None);
+        assert!(click("https://checkout.stripe.com/c/pay/x", "link \"Link\"").is_some());
+        assert!(click("https://shop.app/pay/x", "generic").is_some());
+        // A payment company's documentation, and a shop on this computer, are work.
+        assert_eq!(
+            click(
+                "https://docs.stripe.com/checkout/quickstart",
+                "button \"Copy\""
+            ),
+            None
+        );
+        for local in [
+            "http://localhost:3000/checkout",
+            "http://127.0.0.1:8080/checkout",
+            "http://shop.localhost/checkout",
+            "http://myapp.test/checkout",
+            "http://192.168.1.20:3000/checkout",
+            "http://studio.local/checkout",
+        ] {
+            assert_eq!(click(local, "button \"Pay now\""), None, "{local}");
+        }
+        assert!(click("http://localhost.example/checkout", "button \"Pay\"").is_some());
+        assert!(click("https://8.8.8.8/checkout", "button \"Next\"").is_some());
+        // A folder called checkout isn't one; an app's own page in the fragment is.
+        let file = "https://gitlab.com/shop/web/-/tree/main/checkout";
+        assert_eq!(click(file, "button \"History\""), None);
+        assert!(click("https://mugs.example/#/checkout", "button \"Next\"").is_some());
+        assert_eq!(
+            click("https://mugs.example/a#checkout", "button \"Next\""),
+            None
+        );
+        // A script can press what a page has: asked about where something there buys.
+        let script = |page: &str, buttons: Value| {
+            let probe = json!({ "page": page, "buttons": buttons });
+            purchase_ask("browser_eval", &json!({ "js": "1" }), Some(&probe))
+        };
+        let buy = json!(["link \"Home\"", "button \"Buy now\""]);
+        assert_eq!(script(shop, buy.clone()).unwrap().kind, Sensitive::Purchase);
+        assert!(script(checkout, Value::Null).is_some());
+        assert_eq!(script(shop, json!(["button \"Add to cart\""])), None);
+        assert_eq!(script("http://localhost:3000/checkout", buy), None);
+        // Every spelling of Enter and Space presses the button.
+        let button = probe(shop, "button \"Place order\"");
+        for key in [
+            "Enter",
+            "enter",
+            "Return",
+            "return",
+            "Shift+Enter",
+            "space",
+            "Spacebar",
+        ] {
+            let args = json!({ "key": key });
+            assert!(
+                purchase_ask("browser_press", &args, Some(&button)).is_some(),
+                "{key:?}"
+            );
+        }
+        assert_eq!(
+            purchase_ask("browser_press", &json!({ "key": "Tab" }), Some(&button)),
+            None
+        );
+        // Enter in a field goes by its form's button, and an icon's click by the one around it.
+        let mut field = probe(shop, "textbox \"Email\"");
+        let enter = json!({ "key": "Enter" });
+        assert_eq!(purchase_ask("browser_press", &enter, Some(&field)), None);
+        field["presses"] = json!("button \"Place order\"");
+        assert!(purchase_ask("browser_press", &enter, Some(&field)).is_some());
+        let typed = json!({ "text": "a", "submit": true });
+        assert!(purchase_ask("browser_type", &typed, Some(&field)).is_some());
+        assert_eq!(
+            purchase_ask("browser_type", &json!({ "text": "a" }), Some(&field)),
+            None
+        );
+        assert_eq!(
+            purchase_ask("browser_press", &json!({ "key": "Space" }), Some(&field)),
+            None
+        );
+    }
+
+    #[test]
     fn a_bot_never_submits_on_linkedin_job_boards_or_school_systems() {
         let probe = |page: &str, describe: &str, method: Option<&str>| {
             let mut p = json!({ "page": page, "describe": describe, "password": false });
@@ -1358,7 +1829,9 @@ Focused: textbox \"Email\"
         );
         // Enter in the form's field sends it too.
         let field = probe(board, "textbox \"Email\"", Some("post"));
-        assert!(bot_refusal("browser_press", &json!({ "key": "Enter" }), Some(&field)).is_some());
+        for key in ["Enter", "enter", "return", "Shift+Enter"] {
+            assert!(bot_refusal("browser_press", &json!({ "key": key }), Some(&field)).is_some());
+        }
         assert!(
             bot_refusal(
                 "browser_type",

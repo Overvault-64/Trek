@@ -333,7 +333,7 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
     // Password managers (Settings › Connections): Trek's own secrets, the tokens it holds for
     // 1Password and Bitwarden Secrets Manager, the grants' seal and the audit log's last hash.
     {
-        use trek_core::secrets::{audit, grants, providers};
+        use trek_core::secrets::{audit, doppler, grants, infisical, providers};
         named.extend(
             s.secrets
                 .keychain
@@ -344,6 +344,9 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
             [
                 providers::OP_TOKEN,
                 providers::BWS_TOKEN,
+                doppler::ACCOUNT,
+                infisical::ACCOUNT,
+                trek_core::payments::link::SESSION,
                 grants::KEY_ACCOUNT,
                 audit::HEAD_ACCOUNT,
                 trek_core::payments::limits::LEDGER_ACCOUNT,

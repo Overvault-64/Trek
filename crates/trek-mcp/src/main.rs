@@ -277,7 +277,9 @@ mod prompt_budget {
         // 13,600 since the password managers' list_secrets, run_with_secrets and use_secret
         // (docs/PROMPT_BUDGET.md, "2026-12-10: secrets by reference").
         ("orchestrate", 920, 13_600),
-        ("browser", 700, 7_300),
+        // 8,000 since browser_fill_secret (docs/PROMPT_BUDGET.md, "2026-12-13: sign-ins by
+        // reference").
+        ("browser", 700, 8_000),
         ("phone", 1_100, 8_150),
         // Before an iPhone has been connected: phone_status alone (docs/PROMPT_BUDGET.md,
         // "2026-11-14").

@@ -86,6 +86,8 @@ fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::Permissio
 
 /// What Trek asks about on every call, as the card's "asks about this every time" line names it.
 const EVERY_CALL_REASON: &str = "App Store Connect changes that publish or can't be undone";
+/// The same for what's paid for: Link's purchases, Shop's checkouts.
+const PAID_FOR_REASON: &str = "anything you'd pay for";
 
 /// What sending from the composer would do to the request on screen, for its quiet note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +233,9 @@ impl Workspace {
             .find(|p| p.request_id == request_id)?;
         if super::browser_use::is_bot_ask(request_id) {
             return Some(super::bot_access::EVERY_CALL_REASON.to_string());
+        }
+        if super::purchase::is_card(request_id) || super::shop::is_card(request_id) {
+            return Some(PAID_FOR_REASON.to_string());
         }
         if super::browser_use::never_for_session(request_id) {
             return Some(EVERY_CALL_REASON.to_string());

@@ -16,6 +16,15 @@
 //! page, an agent's `browser_eval` there asks the user every time, whatever the thread's access
 //! (`agent.rs`).
 //!
+//! An agent may ask Trek to fill one field (`browser_fill_secret`, `agent_fill` here): a login of
+//! this vault, or a password manager's reference (`workspace::secret_use`). It goes the same way,
+//! after the user's yes, and the agent never reads it.
+//!
+//! A script an agent ran in a page could leave a listener for what Trek fills in later, or reach
+//! from its tab into a window of the same site that the page opened (or was opened by). So a page
+//! is filled only when no agent's script has run in it, nor in another tab of its site since it
+//! loaded ([`State::reached_by_script`]).
+//!
 //! After the user sends a password Trek doesn't keep (or keeps another for that account), the
 //! bar offers to save or update it. Not while an agent is driving the Browser: what it types is
 //! the agent's, not the user's to keep.
@@ -118,9 +127,12 @@ pub fn install(wv: &wry::WebView, tab: u64, tx: async_channel::Sender<super::Msg
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    if !ENABLED.load(Ordering::Relaxed) {
-        return;
-    }
+    // Off: Trek keeps and offers nothing, and the script reads nothing the user sends. It is there
+    // all the same, for what an agent asks Trek to fill, and to say what Trek filled.
+    let keep = format!(
+        "globalThis.__trekKeep = {};",
+        ENABLED.load(Ordering::Relaxed)
+    );
     let controller = unsafe { wv.webview().configuration().userContentController() };
     let handler: Retained<Handler> = {
         let this = mtm.alloc::<Handler>().set_ivars(Ivars { tab, tx });
@@ -135,15 +147,17 @@ pub fn install(wv: &wry::WebView, tab: u64, tx: async_channel::Sender<super::Msg
             &world,
             &name,
         );
-        controller.addUserScript(
-            &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                WKUserScript::alloc(mtm),
-                &NSString::from_str(JS),
-                WKUserScriptInjectionTime::AtDocumentStart,
-                true,
-                &world,
-            ),
-        );
+        for source in [keep.as_str(), JS] {
+            controller.addUserScript(
+                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(source),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                    &world,
+                ),
+            );
+        }
     }
 }
 
@@ -161,6 +175,28 @@ fn fill(
         wv,
         "return globalThis.__trekFill ? globalThis.__trekFill(o, u, p) : 'none';",
         &[("o", origin), ("u", username), ("p", password)],
+    )
+}
+
+/// Fill the field `r` names with `value` for an agent, or (with none) ask whether Trek could: the
+/// script's answer (`passwords.js`, `__trekFillRef`).
+fn fill_ref(
+    wv: &wry::WebView,
+    origin: &str,
+    r: &str,
+    field: &str,
+    value: Option<&str>,
+) -> async_channel::Receiver<String> {
+    in_world(
+        wv,
+        "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null) : 'none';",
+        &[
+            ("o", origin),
+            ("r", r),
+            ("k", field),
+            ("go", if value.is_some() { "yes" } else { "no" }),
+            ("v", value.unwrap_or_default()),
+        ],
     )
 }
 
@@ -225,9 +261,37 @@ pub(super) struct TabPasswords {
     /// Trek filled a password into this page (until it navigates): an agent's script there
     /// asks the user every time.
     pub(super) filled: bool,
+    /// What Trek filled is a purchase the user approved (`payments`): placing that order doesn't
+    /// ask again, if it's the next thing the agent does here.
+    pub(super) paid: bool,
+    /// The user names Trek filled for an agent: kept out of its answers while this page is here.
+    /// (Not for longer, as passwords are: a user name is in half of a site's addresses.)
+    names: Vec<Zeroizing<String>>,
     /// An agent ran a script in this page: it could have left a listener for what Trek fills
     /// in, so Trek fills only after a reload.
     scripted: bool,
+    /// When the page's document began (its own clock, in Trek's world; ms since 1970).
+    born: u64,
+    /// The fields Trek filled for an agent: each one's ref, and the reference it came from.
+    agent_fields: Vec<(String, String)>,
+}
+
+/// A page an agent ran a script in.
+struct Script {
+    tab: u64,
+    /// The page's origin ("" when Trek didn't know it: it counts for every site).
+    origin: String,
+    /// When that page went (ms since 1970); `None` while it's open.
+    until: Option<u64>,
+}
+
+/// The most pages with a script Trek remembers after they went.
+const MAX_SCRIPTS: usize = 400;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The bar's question.
@@ -277,9 +341,107 @@ impl BarAsk {
 pub(super) struct State {
     pub(super) tabs: HashMap<u64, TabPasswords>,
     bar: Option<(BarAsk, Instant)>,
-    /// The passwords Trek filled into each tab, kept until the tab closes: no agent tool's
-    /// answer carries one (`password_redact`), whatever page the tab is on by then.
+    /// The passwords Trek filled into each tab, kept until Trek quits: no agent tool's answer
+    /// carries one (`password_redact`), whatever page, or tab, shows it by then.
     filled_secrets: HashMap<u64, Vec<Zeroizing<String>>>,
+    /// The pages agents ran scripts in.
+    scripts: Vec<Script>,
+}
+
+impl State {
+    /// An agent's script ran in tab `tab`'s page.
+    fn script_ran(&mut self, tab: u64) {
+        let entry = self.tabs.entry(tab).or_default();
+        entry.scripted = true;
+        let origin = entry.origin.clone();
+        match self
+            .scripts
+            .iter_mut()
+            .find(|s| s.tab == tab && s.until.is_none())
+        {
+            Some(s) => s.origin = origin,
+            None => self.scripts.push(Script {
+                tab,
+                origin,
+                until: None,
+            }),
+        }
+        if self.scripts.len() > MAX_SCRIPTS
+            && let Some(i) = self.scripts.iter().position(|s| s.until.is_some())
+        {
+            self.scripts.remove(i);
+        }
+    }
+
+    /// Tab `tab`'s page is going.
+    fn page_went(&mut self, tab: u64, now: u64) {
+        self.tabs.remove(&tab);
+        for s in &mut self.scripts {
+            if s.tab == tab && s.until.is_none() {
+                s.until = Some(now);
+            }
+        }
+    }
+
+    /// Whether a script an agent ran could be in tab `tab`'s page: one that ran in it, or in a
+    /// page of the same site in another tab while this one was there. Two windows of a site that
+    /// one of them opened can reach into each other, so either could hold a listener.
+    fn reached_by_script(&self, tab: u64) -> bool {
+        let Some(t) = self.tabs.get(&tab) else {
+            return false;
+        };
+        t.scripted
+            || self.scripts.iter().any(|s| {
+                s.tab != tab
+                    && s.until.is_none_or(|u| t.born <= u)
+                    && (s.origin.is_empty()
+                        || s.origin == t.origin
+                        || trek_passkeys::vault::fills(&s.origin, &t.origin).is_some())
+            })
+    }
+
+    /// The other tabs whose open page could reach into tab `tab`'s.
+    fn scripted_beside(&self, tab: u64) -> Vec<u64> {
+        let Some(t) = self.tabs.get(&tab) else {
+            return vec![];
+        };
+        let mut out: Vec<u64> = self
+            .scripts
+            .iter()
+            .filter(|s| {
+                s.tab != tab
+                    && s.until.is_none()
+                    && (s.origin.is_empty()
+                        || s.origin == t.origin
+                        || trek_passkeys::vault::fills(&s.origin, &t.origin).is_some())
+            })
+            .map(|s| s.tab)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// Whether a tab other than `tab`, whose page is at `origin` (empty: one that has none of its
+    /// own, such as a blank popup with its opener's), holds something Trek filled and is of the
+    /// same site.
+    fn filled_within_reach(&self, tab: u64, origin: &str) -> bool {
+        self.tabs.iter().any(|(id, t)| {
+            *id != tab
+                && t.filled
+                && (origin.is_empty()
+                    || t.origin.is_empty()
+                    || t.origin == origin
+                    || trek_passkeys::vault::fills(&t.origin, origin).is_some())
+        })
+    }
+
+    /// Keep `value` to take it out of every agent tool's answer (`password_redact`).
+    fn keep_out(&mut self, tab: u64, value: Zeroizing<String>) {
+        let kept = self.filled_secrets.entry(tab).or_default();
+        if !kept.iter().any(|k| k.as_str() == value.as_str()) {
+            kept.push(value);
+        }
+    }
 }
 
 /// A site as the bar names it: the origin without `https://`.
@@ -343,7 +505,7 @@ fn words(ask: &BarAsk) -> BarWords {
         },
         BarAsk::Reload { origin, .. } => BarWords {
             headline: format!("On {}: reload the page, then fill", shown(origin)),
-            note: "An agent ran a script on this page, and it could read a password Trek fills in. Reloading starts the page afresh; the key fills it then.".into(),
+            note: "An agent ran a script on this page or another tab of this site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.".into(),
             no: Some("Not Now"),
             yes: vec!["Reload".into()],
         },
@@ -385,10 +547,15 @@ impl BrowserPanel {
                 entry.username_field = msg["username"].as_bool() == Some(true);
                 // What the page's script world remembers of this document (one the back/forward
                 // cache brought back has both still).
-                entry.scripted |= msg["scripted"].as_bool() == Some(true);
                 entry.filled |= msg["filled"].as_bool() == Some(true);
+                entry.born = msg["born"].as_u64().unwrap_or(0);
+                if entry.scripted || msg["scripted"].as_bool() == Some(true) {
+                    self.passwords.script_ran(tab);
+                }
                 self.password_offers_refresh(tab, cx);
             }
+            // Off since the page opened: nothing of what the user sends is kept.
+            _ if !ENABLED.load(Ordering::Relaxed) => {}
             Some("username") => {
                 let name = trek_passkeys::text::one_line(&text("username"));
                 if let Some(t) = self.passwords.tabs.get_mut(&tab)
@@ -457,7 +624,7 @@ impl BrowserPanel {
         let Some(t) = self.passwords.tabs.get(&tab) else {
             return;
         };
-        if !t.password_field && !t.username_field {
+        if !t.password_field && !t.username_field || !ENABLED.load(Ordering::Relaxed) {
             if let Some(t) = self.passwords.tabs.get_mut(&tab) {
                 t.offers.clear();
             }
@@ -486,10 +653,7 @@ impl BrowserPanel {
     /// to save what the user just sent stays (a sign-in moves on to the next page), unless the
     /// tab itself `closed`.
     pub(super) fn passwords_gone(&mut self, tab: u64, closed: bool, cx: &mut Context<Self>) {
-        self.passwords.tabs.remove(&tab);
-        if closed {
-            self.passwords.filled_secrets.remove(&tab);
-        }
+        self.passwords.page_went(tab, now_ms());
         if self
             .passwords
             .bar
@@ -506,47 +670,190 @@ impl BrowserPanel {
         self.passwords.tabs.get(&tab).is_some_and(|t| t.filled)
     }
 
+    /// Whether another tab holds a password Trek filled that a script in tab `tab`'s page could
+    /// reach: two windows of a site that one of them opened can read each other.
+    pub(super) fn password_filled_beside(&self, tab: u64) -> bool {
+        let here = self
+            .passwords
+            .tabs
+            .get(&tab)
+            .map(|t| t.origin.clone())
+            .filter(|o| !o.is_empty())
+            .or_else(|| {
+                let t = self.tabs.iter().find(|t| t.id == tab)?;
+                trek_passkeys::text::web_origin(&t.page.url)
+            })
+            .unwrap_or_default();
+        self.passwords.filled_within_reach(tab, &here)
+    }
+
+    /// Whether `url` has a password Trek filled in it, or tab `tab` has had one: its address and
+    /// its history aren't kept on disk then.
+    pub(super) fn password_in_address(&self, url: &str) -> bool {
+        self.passwords
+            .filled_secrets
+            .values()
+            .flatten()
+            .filter(|s| s.chars().count() >= 4)
+            .any(|s| {
+                trek_core::secrets::encodings(s)
+                    .iter()
+                    .any(|form| url.contains(form.as_str()))
+            })
+    }
+
+    pub(super) fn password_was_filled_in(&self, tab: u64) -> bool {
+        self.passwords.filled_secrets.contains_key(&tab)
+    }
+
     /// An agent is about to run a script in tab `tab`'s page: Trek won't fill that page until
     /// it reloads (the script could leave a listener for the password, or point the form
     /// elsewhere).
     pub(super) fn password_agent_script(&mut self, tab: u64, cx: &mut Context<Self>) {
-        self.passwords.tabs.entry(tab).or_default().scripted = true;
+        self.passwords.script_ran(tab);
         if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
             mark_scripted(t.view.read(cx).raw());
         }
     }
 
-    /// Whether an agent ran a script in tab `tab`'s page since it loaded (`payments` won't fill
-    /// it until it reloads either).
-    pub(super) fn password_scripted(&self, tab: u64) -> bool {
-        self.passwords.tabs.get(&tab).is_some_and(|t| t.scripted)
+    /// What tab `tab` needs before Trek fills it, said to an agent, when a script could be in it.
+    pub(super) fn password_script_refusal(&self, tab: u64, what: &str) -> Option<String> {
+        if !self.passwords.reached_by_script(tab) {
+            return None;
+        }
+        let beside = self.passwords.scripted_beside(tab);
+        Some(if beside.is_empty() {
+            format!(
+                "An agent ran a script in this page, so Trek won't fill {what} into it until it reloads. Reload it (browser_reload), then ask again."
+            )
+        } else {
+            format!(
+                "An agent ran a script in another tab of this site (tab {}), which could reach into this one, so Trek won't fill {what} here yet. Close that tab or reload it, then reload this one (browser_reload) and ask again.",
+                beside
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", tab ")
+            )
+        })
+    }
+
+    /// The front tab and its page's origin (WebKit's word), for an agent's fill.
+    pub(super) fn agent_fill_page(&self) -> Result<(u64, String), String> {
+        let tab = self.active;
+        let origin = self
+            .passwords
+            .tabs
+            .get(&tab)
+            .map(|t| t.origin.clone())
+            .filter(|o| trek_passkeys::text::web_origin(o).as_deref() == Some(o.as_str()))
+            .ok_or("This page isn't a site Trek can fill a sign-in on (or it's still loading).")?;
+        Ok((tab, origin))
+    }
+
+    /// Whether Trek could fill field `r` of tab `tab` at `origin` (`value` none), or fill it. The
+    /// page is checked again each time, and once more by the script in it.
+    pub(super) fn agent_fill(
+        &mut self,
+        tab: u64,
+        origin: &str,
+        r: &str,
+        field: &str,
+        value: Option<&Zeroizing<String>>,
+        cx: &mut Context<Self>,
+    ) -> Result<async_channel::Receiver<String>, String> {
+        if let Some(why) = self.password_script_refusal(tab, "a sign-in") {
+            return Err(why);
+        }
+        if self.active != tab || self.agent_fill_page()? != (tab, origin.to_string()) {
+            return Err(format!(
+                "The page in front isn't the one at {origin} any more, so nothing was filled."
+            ));
+        }
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
+            return Err("The tab was closed, so nothing was filled.".into());
+        };
+        if let Some(value) = value {
+            // Before it goes in: whatever the page does with it, no answer carries it.
+            if field != "username" {
+                self.passwords.keep_out(tab, value.clone());
+            }
+            if let Some(t) = self.passwords.tabs.get_mut(&tab) {
+                t.filled = true;
+                if field == "username" {
+                    t.names.push(value.clone());
+                }
+            }
+        }
+        Ok(fill_ref(
+            t.view.read(cx).raw(),
+            origin,
+            r,
+            field,
+            value.map(|v| v.as_str()),
+        ))
+    }
+
+    /// Field `r` of tab `tab` holds what `reference` names, as a snapshot then says.
+    pub(super) fn agent_filled(&mut self, tab: u64, r: &str, reference: &str) {
+        if let Some(t) = self.passwords.tabs.get_mut(&tab) {
+            t.agent_fields.retain(|(had, _)| had != r);
+            t.agent_fields.push((r.to_string(), reference.to_string()));
+        }
+    }
+
+    /// The fields of the front tab's page Trek filled for an agent: each ref and its reference.
+    pub(super) fn agent_filled_fields(&self) -> Vec<(String, String)> {
+        self.passwords
+            .tabs
+            .get(&self.active)
+            .map(|t| t.agent_fields.clone())
+            .unwrap_or_default()
     }
 
     /// A purchase Trek filled into tab `tab` (`payments`): the page counts as filled, as after a
     /// password, and `values` are taken out of every agent tool's answer from now on.
-    pub(super) fn password_payment_filled(&mut self, tab: u64, values: Vec<Zeroizing<String>>) {
-        self.passwords.tabs.entry(tab).or_default().filled = true;
-        let kept = self.passwords.filled_secrets.entry(tab).or_default();
+    /// The page's own script world remembers it too, for a page the back/forward cache brings back.
+    pub(super) fn password_payment_filled(
+        &mut self,
+        tab: u64,
+        values: Vec<Zeroizing<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let t = self.passwords.tabs.entry(tab).or_default();
+        t.filled = true;
+        t.paid = true;
         for v in values {
-            if !kept.iter().any(|k| k.as_str() == v.as_str()) {
-                kept.push(v);
-            }
+            self.passwords.keep_out(tab, v);
+        }
+        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            let _ = in_world(
+                t.view.read(cx).raw(),
+                "return globalThis.__trekMarkFilled ? globalThis.__trekMarkFilled() : 'none';",
+                &[],
+            );
         }
     }
 
-    /// Take every password Trek filled in (in any tab) out of an agent tool's answer.
+    /// Take every password Trek filled in (in any tab) out of an agent tool's answer, in the forms
+    /// a page or an address carries one (percent-encoded, base64, escaped in JSON).
     pub(super) fn password_redact(&self, result: &mut Result<Value, String>) {
-        let secrets: Vec<&str> = self
+        let mut forms: Vec<Zeroizing<String>> = self
             .passwords
             .filled_secrets
             .values()
+            .chain(self.passwords.tabs.values().map(|t| &t.names))
             .flatten()
-            .map(|s| s.as_str())
             .filter(|s| s.chars().count() >= 4)
+            .flat_map(|s| trek_core::secrets::encodings(s))
+            .map(Zeroizing::new)
             .collect();
-        if secrets.is_empty() {
+        if forms.is_empty() {
             return;
         }
+        // The longest first: a form inside another would leave the rest of it.
+        forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
+        let secrets: Vec<&str> = forms.iter().map(|f| f.as_str()).collect();
         match result {
             Ok(v) => redact_value(v, &secrets),
             Err(e) => redact_text(e, &secrets),
@@ -571,7 +878,7 @@ impl BrowserPanel {
         if t.offers.is_empty() {
             return false;
         }
-        let ask = if t.scripted {
+        let ask = if self.passwords.reached_by_script(tab) {
             BarAsk::Reload {
                 tab,
                 origin: t.origin.clone(),
@@ -626,8 +933,13 @@ impl BrowserPanel {
                 self.passwords.bar = Some((ask, Instant::now()));
             }
             BarAsk::Reload { .. } => {
-                if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
-                    let _ = t.view.read(cx).raw().reload();
+                // Another tab's script goes first: it could reach into this page as it loads.
+                let mut tabs = self.passwords.scripted_beside(tab);
+                tabs.push(tab);
+                for id in tabs {
+                    if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
+                        let _ = t.view.read(cx).raw().reload();
+                    }
                 }
                 cx.notify();
             }
@@ -709,7 +1021,7 @@ impl BrowserPanel {
                             return None;
                         }
                         // An agent ran a script in it while Touch ID was up.
-                        if p.passwords.tabs.get(&tab).is_some_and(|t| t.scripted) {
+                        if p.passwords.reached_by_script(tab) {
                             p.passwords.bar = Some((
                                 BarAsk::Reload {
                                     tab,
@@ -719,10 +1031,7 @@ impl BrowserPanel {
                             ));
                             return None;
                         }
-                        let secrets = p.passwords.filled_secrets.entry(tab).or_default();
-                        if !secrets.iter().any(|s| s.as_str() == password.as_str()) {
-                            secrets.push(password.clone());
-                        }
+                        p.passwords.keep_out(tab, password.clone());
                         Some(fill(
                             tab_now.view.read(cx).raw(),
                             &origin,
@@ -963,7 +1272,10 @@ fn redact_value(v: &mut Value, secrets: &[&str]) {
 #[cfg(test)]
 mod tests {
     // Named one by one: the panel's glob of GPUI brings its own `test` attribute with it.
-    use super::{BarAsk, Entry, Fill, JS, Value, Zeroizing, redact_text, redact_value, words};
+    use super::{
+        BarAsk, Entry, Fill, JS, State, TabPasswords, Value, Zeroizing, redact_text, redact_value,
+        words,
+    };
 
     #[test]
     fn a_filled_password_never_reaches_an_agent() {
@@ -1046,5 +1358,26 @@ mod tests {
     fn the_script_is_whole() {
         assert!(JS.contains("__trekFill") && JS.contains("isTrusted"));
         assert!(!JS.contains("eval("));
+    }
+
+    #[test]
+    fn another_tab_of_the_site_can_reach_what_trek_filled() {
+        let mut s = State::default();
+        let tab = |origin: &str, filled: bool| TabPasswords {
+            origin: origin.into(),
+            filled,
+            ..Default::default()
+        };
+        s.tabs.insert(1, tab("https://login.example.com", true));
+        s.tabs.insert(2, tab("https://login.example.com", false));
+        // The same site, and a blank popup, which has its opener's origin; not another site's.
+        assert!(s.filled_within_reach(2, "https://login.example.com"));
+        assert!(s.filled_within_reach(2, "https://www.example.com"));
+        assert!(s.filled_within_reach(3, ""));
+        assert!(!s.filled_within_reach(3, "https://example.net"));
+        // The tab itself is asked about as such, and a page with nothing in it isn't.
+        assert!(!s.filled_within_reach(1, "https://login.example.com"));
+        s.tabs.get_mut(&1).unwrap().filled = false;
+        assert!(!s.filled_within_reach(2, "https://login.example.com"));
     }
 }

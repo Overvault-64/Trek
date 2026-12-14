@@ -282,6 +282,18 @@ impl RightPanel {
         }
     }
 
+    /// Open `url`, a checkout the user said to open, in the Browser: a tab no agent acts in.
+    pub fn open_checkout(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tool(PanelTool::Browser, window, cx);
+        if let Some(Tab {
+            view: View::Browser(b),
+            ..
+        }) = self.active_tab()
+        {
+            b.update(cx, |b, cx| b.open_checkout(url, window, cx));
+        }
+    }
+
     /// Open the Git tool on the changes of the turn ending at `end` (by item id) of `thread`,
     /// `path`'s diff open.
     pub fn show_turn_diff(

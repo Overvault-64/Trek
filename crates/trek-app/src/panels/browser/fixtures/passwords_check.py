@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The Browser's saved passwords check (macOS), against isolated Trek (browser.md,
-"Passwords"). Run from the checkout after `trek-dev start` and `trek-dev open tool:browser`:
+"Passwords"). Run from the checkout after `trek-dev start`, with a thread on screen (`trek-dev
+send "hello"`: Settings covers the Browser, and real clicks land nowhere) and `trek-dev open
+tool:browser`:
 
     python3 crates/trek-app/src/panels/browser/fixtures/passwords_check.py [port]
 
 It keeps a few passwords as a save in the Browser does (`control browser passwords-add`; every
 password made now, at random, and never one of the user's), then on pages it serves on
 http://localhost: fills a saved password through the toolbar's key and the bar, saves a new one
-after a sign-in (one step and two), and checks that a frame from another origin gets nothing.
+after a sign-in (one step and two), checks that a frame from another origin gets nothing, and has
+an agent fill one by reference (`browser_fill_secret`) after the user's card.
 Ends with "Browser passwords: all N checks passed." or the ones that failed (exit 1).
 
 The isolated app's authenticator is the stand-in: `control browser passkey-uv allow|deny` stands
@@ -233,6 +236,31 @@ def agent(password):
     control("password", "offer")
     check("…and after the reload it fills again", bar("fill"), pw_state().get("bar"))
     control("password", "no")
+
+    # 10. An agent has Trek fill a saved login by reference: the card, Touch ID, never the value.
+    reference = f"vault://localhost:{PORT}/ada@example.test"
+    value = "document.getElementById('password').value"
+
+    def fill(answer, sensor):
+        control("passkey-uv", sensor)
+        # Another page in between: an agent's script ran in the last one.
+        load(f"{SITE}/passwords.html?fill={answer}-{sensor}")
+        wait("fields", lambda: (front_tab() or {}).get("offers"))
+        dev("send", "--no-wait", f"mock:browser fill={reference}")
+        asked = wait("the card", lambda: _try(lambda: dev("control", "click", answer)), 90)
+        dev("control", "--timeout", "120", "wait", "idle", "60000")
+        control("passkey-uv", "allow")
+        return asked, wait("answer", lambda: last_answer("The page now:"), 30) or ""
+
+    asked, said = fill("deny", "allow")
+    check("an agent's fill waits on the user's card", asked, "")
+    check("…and, refused there, fills nothing", "Fill refused" in said and js(value) == "", said[:300])
+    _, said = fill("allow", "deny")
+    check("…nor when Touch ID doesn't confirm it", "Fill refused" in said and js(value) == "", said[:300])
+    _, said = fill("allow", "allow")
+    check("allowed, the page has the password", "Fill done" in said and js(f"{value} === {json.dumps(password)}"), said[:300])
+    check("…and nothing the agent got has it", said and password not in said, "")
+    check("…and Trek marks the tab filled", (front_tab() or {}).get("filled") is True, front_tab())
 
 
 def _try(f):

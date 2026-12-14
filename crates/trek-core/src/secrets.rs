@@ -8,8 +8,10 @@
 //! the forms a command is likely to print it in (`remember_value`).
 //!
 //! - [`reference`]: the reference syntax of each provider, and the patterns grants use.
-//! - [`providers`]: Trek's own Keychain store, 1Password (`op`), Bitwarden (`bw`) and Bitwarden
-//!   Secrets Manager (`bws`): where each stands, and fetching a value.
+//! - [`providers`]: Trek's own Keychain store, 1Password (`op`), Bitwarden (`bw`), and the
+//!   services with a module each, Bitwarden Secrets Manager ([`bws`]), [`doppler`] and
+//!   [`infisical`]: where each stands, and fetching a value.
+//! - [`tools`]: the CLIs Trek downloads itself, pinned.
 //! - [`grants`]: the user's yes ahead of time, for one project; "always" ones sealed with a key
 //!   in the Keychain, so a grant an agent writes into the settings file counts for nothing.
 //! - [`hosts`]: which hosts a command reaches, for grants that name them.
@@ -17,11 +19,15 @@
 //! - [`audit`]: every request and answer, one JSON line each, chained by SHA-256.
 
 pub mod audit;
+pub mod bws;
+pub mod doppler;
 pub mod grants;
 pub mod hosts;
+pub mod infisical;
 pub mod providers;
 pub mod reference;
 pub mod run;
+pub mod tools;
 
 pub use reference::{Provider, Reference};
 
@@ -35,6 +41,8 @@ pub enum Mode {
     Run,
     /// A private file the agent is given the path of, gone when the turn ends (`use_secret`).
     File,
+    /// Trek fills it into a field of the page in its Browser (`browser_fill_secret`).
+    Fill,
 }
 
 impl Mode {
@@ -42,6 +50,7 @@ impl Mode {
         match self {
             Mode::Run => "run",
             Mode::File => "file",
+            Mode::Fill => "fill",
         }
     }
 
@@ -49,6 +58,7 @@ impl Mode {
         match self {
             Mode::Run => "Trek runs the command",
             Mode::File => "A file for this turn",
+            Mode::Fill => "Trek fills the page",
         }
     }
 }

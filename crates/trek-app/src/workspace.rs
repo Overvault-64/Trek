@@ -39,6 +39,7 @@ pub mod relocate;
 pub mod resume;
 mod review;
 pub mod secret_use;
+pub mod shop;
 pub mod split;
 pub(crate) mod study;
 pub mod sub_agents;
@@ -1810,6 +1811,9 @@ pub enum WorkspaceEvent {
     PhoneUse(phone_use::PhoneCallSlot),
     /// A Link purchase's card or Pay Token, for the main window's Browser to fill.
     PaymentFill(purchase::PaymentFillSlot),
+    /// The user said to open a checkout an agent put together: the main window's Browser, in a
+    /// tab no agent acts in.
+    OpenCheckout(shop::Page),
     /// Open the context card over the composer of `scope` (the title bar's hub asks for it).
     OpenContextCard(Scope),
     /// Open a page in the tools panel's Browser (a link clicked in a terminal).

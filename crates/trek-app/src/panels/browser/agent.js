@@ -22,7 +22,7 @@
 //   `window` is used, since the page may have put it there. The commands are made afresh each
 //   call, and refs come from the elements' own attributes.
 ((isolated) => {
-  const VERSION = 2;
+  const VERSION = 3;
   const KEY = '__trekAgent';
   if (isolated) {
     const kept = Object.getOwnPropertyDescriptor(globalThis, KEY);
@@ -323,9 +323,30 @@
   };
 
   const describe = (el) => {
-    const role = roleOf(el) || tag(el).toLowerCase();
+    let role = roleOf(el);
+    if (!role && el !== document.body && el !== document.documentElement) {
+      // Something the page made clickable says what it does as a button would, as the snapshot has it.
+      const shell = el.querySelector('a[href], button, input, select, textarea, [role]');
+      const said = shell ? clip(el.getAttribute('aria-label') || el.title || '', 120) : nameOf(el, 'clickable');
+      if (said) return 'clickable "' + said + '"';
+    }
+    role = role || tag(el).toLowerCase();
     const name = nameOf(el, role);
     return name ? role + ' "' + name + '"' : role;
+  };
+
+  // What the page's buttons and links say, for Trek to know one that buys (`browser_eval`).
+  A.buttons = () => {
+    const out = new Set();
+    for (const root of roots()) {
+      for (const el of root.querySelectorAll('button, a, input[type=submit], input[type=button], input[type=image], [role=button], [role=link], [onclick], [tabindex]')) {
+        if (ours(el)) continue;
+        const said = describe(el);
+        if (said.length < 200) out.add(said);
+        if (out.size >= 1500) return { buttons: Array.from(out) };
+      }
+    }
+    return { buttons: Array.from(out) };
   };
 
   const deepActive = () => {
@@ -343,16 +364,20 @@
 
   // ---- the snapshot ------------------------------------------------------------------------
 
-  const valueOf = (el, role) => {
+  // While the page holds something Trek filled in, no text field says what's in it: a page can
+  // turn a password field to text, and a part of the value, or one cut short, is still a secret.
+  const HIDDEN = '[not shown: Trek filled this page]';
+  const valueOf = (el, role, hide) => {
     const t = tag(el);
     if (t === 'INPUT') {
       const type = (el.getAttribute('type') || 'text').toLowerCase();
       if (['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'hidden'].includes(type)) return undefined;
       if (type === 'password') return el.value ? '•'.repeat(Math.min(el.value.length, 12)) : '';
       if (type === 'file') return el.files && el.files.length ? Array.from(el.files).map((f) => f.name).join(', ') : '';
+      if (hide && TEXT_TYPES.has(type)) return el.value ? HIDDEN : '';
       return clip(el.value, 200);
     }
-    if (t === 'TEXTAREA') return clip(el.value, 300);
+    if (t === 'TEXTAREA') return hide && el.value ? HIDDEN : clip(el.value, 300);
     if (t === 'SELECT') return clip(Array.from(el.selectedOptions).map((o) => o.label || o.text).join(', '), 120);
     if (t === 'PROGRESS' || t === 'METER') return String(el.value);
     if (role === 'textbox' && el.isContentEditable) return clip(textOf(el), 300);
@@ -463,7 +488,7 @@
           o.ref = refOf(el);
           A.seen.set(o.ref, { role: o.role, name: o.name || '' });
         }
-        const v = valueOf(el, role);
+        const v = valueOf(el, role, !!opts.hide_values);
         if (v !== undefined && v !== '') o.value = v;
         states(el, role, o);
         if (el === active) o.focused = true;
@@ -593,6 +618,10 @@
     const form = actor.form || actor.closest('form');
     const submitter = (at === 'BUTTON' && type === 'submit') || (at === 'INPUT' && (type === 'submit' || type === 'image'));
     let submits = false;
+    // What's really pressed, when it isn't the element itself: the button around an icon.
+    if (actor !== el && submitter) out.presses = describe(actor);
+    const holder = el.closest('button, [role=button], a');
+    if (holder && holder !== el && !out.presses) out.presses = describe(holder);
     if (form) {
       // Enter in a text field submits its form; Enter or Space on a submit button clicks it.
       if (key === 'Enter') submits = submitter || (at === 'INPUT' && TEXT_TYPES.has(type));
@@ -607,6 +636,7 @@
           if ((bt === 'BUTTON' && ty === 'submit') || (bt === 'INPUT' && (ty === 'submit' || ty === 'image'))) { by = b; break; }
         }
       }
+      if (by && by !== el) out.presses = describe(by);
       const action = by && by.hasAttribute('formaction') ? by.formAction : form.action;
       out.submits = { action: action || location.href, method: (form.method || 'get').toLowerCase() };
     }
@@ -617,7 +647,9 @@
   // element does: the page had time to change it while Trek decided, and may have been waiting
   // to. `guard` is what `probe` answered then ({password, action, download}); the action goes
   // ahead only if a probe taken now, in the same breath as the action, asks for nothing more.
-  const changed = (ref, key, guard, typing) => {
+  // `first`: before the action began, when what the user's card called the element has to be
+  // what it's called still (a page relabels a button once its handlers run).
+  const changed = (ref, key, guard, typing, first) => {
     if (!guard) return null;
     const now = A.probe(ref, key, typing);
     if (!now || now.error) return null;
@@ -628,7 +660,8 @@
     const worse = (now.password && !guard.password)
       || (guard.page && origin(now.page) !== origin(guard.page))
       || (action && action !== (guard.action || null))
-      || (now.download && now.download !== (guard.download || null));
+      || (now.download && now.download !== (guard.download || null))
+      || (first && guard.describe && (now.describe !== guard.describe || (now.presses || null) !== (guard.presses || null)));
     return worse ? { error: 'The page changed what ' + now.describe + ' does while Trek was checking it, so nothing was done. Take a new browser_snapshot and try again.' } : null;
   };
 
@@ -674,7 +707,7 @@
   A.click = (ref, guard) => {
     let el = find(ref);
     if (!el) return missing(ref);
-    const moved = changed(ref, null, guard);
+    const moved = changed(ref, null, guard, false, true);
     if (moved) return moved;
     if (tag(el) === 'OPTION' && el.parentElement) return A.select(refOf(el.closest('select') || el.parentElement), el.value);
     const what = describe(el);
@@ -831,10 +864,10 @@
     }
   };
 
-  A.type = (ref, text, clear, guard) => {
+  A.type = (ref, text, clear, guard, hide) => {
     const found = find(ref);
     if (!found) return missing(ref);
-    const moved = changed(ref, '', guard, true);
+    const moved = changed(ref, '', guard, true, true);
     if (moved) return moved;
     if (tag(found) === 'SELECT') return { error: describe(found) + ' is a drop-down: choose with browser_select.' };
     const el = typeTarget(found);
@@ -871,7 +904,7 @@
     const view = el.ownerDocument.defaultView;
     if (kind === 'field') el.dispatchEvent(new view.Event('change', { bubbles: true }));
     const value = kind === 'field' ? el.value : textOf(el);
-    const shownValue = tag(el) === 'INPUT' && el.type === 'password' ? '•'.repeat(Math.min(value.length, 12)) : clip(value, 200);
+    const shownValue = hide ? HIDDEN : tag(el) === 'INPUT' && el.type === 'password' ? '•'.repeat(Math.min(value.length, 12)) : clip(value, 200);
     return { did: 'Typed into ' + describe(el), value: shownValue };
   };
 
@@ -925,7 +958,7 @@
     // `key` arrives parsed by Trek: {key, code, keyCode, ctrl, shift, alt, meta, label}.
     let el = ref ? find(ref) : deepActive();
     if (ref && !el) return missing(ref);
-    const moved = changed(ref, key.key, guard);
+    const moved = changed(ref, key.key, guard, false, true);
     if (moved) return moved;
     if (!el || el === document.documentElement) el = document.body;
     if (ref) { reveal(el); try { el.focus({ preventScroll: true }); } catch (_) {} }

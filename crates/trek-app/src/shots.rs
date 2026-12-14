@@ -15,7 +15,7 @@
 //! `send <prompt>`, `attach <path>[|<path>…]` (into the main composer, as a drop: images as thumbnails, other files as tiles), `note text <markdown>|image <path>…|mode write|split|preview` (Notes; see `run`), `project <folder>` (added, and a draft in it), `diff` (the latest turn's changes in the Git tool),
 //! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `new` (⌘N), `settled [on|off]`,
 //! `glass on|off`, `tint <0.2–0.95>`, `theme night|paper`, `title <text>` (renames the thread on screen), `dress <Agent>|<Fast model>|<Deep model>` or `dress off` (the mock agent under other names, for marketing frames of a whole window; captioned as examples wherever they're shown), `tools on|off|git|explorer|terminal|browser|sidechat|simulator`,
-//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
+//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
 //! `wait <ms>` or `wait idle|permission|question|plan [cap ms]`, `wait file <path> [cap ms]` (until the app has written it), `wait formatted [cap ms]` (until Format Document's formatter has answered), `record <name> <ms> [fps]` (frames
 //! to `<name>.frames/` plus `<name>.ffconcat` for ffmpeg's concat demuxer; `record stop`, `record wait`),
 //! `editor on|off|root|view|panel|chat|ai|open …` (Trek IDE; see `run`), `terminal feed <text>|link <n>`
@@ -2881,6 +2881,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     }
     if verb == "purchase-demo" {
         return purchase_demo(ws, cx);
+    }
+    if verb == "shop-demo" {
+        return shop_demo(ws, cx);
     }
     if verb == "privacy-demo" {
         return privacy_demo(ws, arg, cx);
@@ -6907,6 +6910,75 @@ fn purchase_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
         );
         Ok(())
     })
+}
+
+/// `shop-demo`: an agent puts together a checkout through Trek's Shop tools on the thread on
+/// screen and asks for it to be opened, for its card. Shop is the stand-in of an isolated profile
+/// (`TREK_SHOP_MCP_URL`, `fixtures/shop_stand_in.py`), never the real one: nothing is bought.
+fn shop_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
+    use trek_core::payments::shop;
+    if std::env::var(shop::TEST_ADDRESS_ENV).is_err() {
+        anyhow::bail!("shop-demo: start Trek with {}", shop::TEST_ADDRESS_ENV);
+    }
+    let Route::Thread(id) = ws.read(cx).route.clone() else {
+        anyhow::bail!("shop-demo: no thread on screen");
+    };
+    let ws = ws.clone();
+    cx.spawn(async move |cx| {
+        let call = |name: &str, arguments: serde_json::Value| {
+            let (reply, answer) = async_channel::bounded(1);
+            let call = crate::ipc::Call {
+                thread: id.clone(),
+                method: trek_ipc::remote::CALL.into(),
+                params: serde_json::json!({
+                    "server": shop::SERVER, "name": name, "arguments": arguments,
+                }),
+                reply,
+            };
+            (call, answer)
+        };
+        let (made, answer) = call(
+            "create_checkout",
+            serde_json::json!({
+                "shop": "mugs.example",
+                "items": [{ "id": "gid://shopify/ProductVariant/7", "quantity": 2 }],
+            }),
+        );
+        ws.update(cx, |ws, cx| ws.handle_call(made, cx));
+        let said = match answer.recv().await {
+            Ok(crate::ipc::Reply::Done(Ok(v))) => v["content"][0]["text"].to_string(),
+            Ok(crate::ipc::Reply::Done(Err(why))) => {
+                tracing::warn!("shop-demo: no checkout: {why}");
+                return;
+            }
+            _ => return,
+        };
+        // Its handle: `checkout:1`.
+        let Some(handle) = said.match_indices("checkout:").find_map(|(at, _)| {
+            let n: String = said[at + 9..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            (!n.is_empty()).then(|| format!("checkout:{n}"))
+        }) else {
+            return;
+        };
+        let (open, _nobody) = call(
+            "checkout_handoff",
+            serde_json::json!({
+                "checkout": handle,
+                "why": "The two blue mugs you asked me to find for under $30.",
+            }),
+        );
+        ws.update(cx, |ws, cx| ws.handle_call(open, cx));
+        // The card goes when nobody waits for its answer.
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(600))
+            .await;
+        drop(_nobody);
+    })
+    .detach();
+    Ok(())
 }
 
 /// `privacy-demo card|totals|feedback|nokey|failed|sent`: the card asking about usage data, which a

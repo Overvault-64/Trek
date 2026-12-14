@@ -519,6 +519,13 @@ pub mod words {
         )
     }
 
+    /// A saved secret would be used: answered in Trek, never over chat.
+    pub fn secret_waits_on_mac_or_phone(bot: &str, what: &str) -> String {
+        format!(
+            "{bot} needs your OK to use a saved secret: {what}. Answer it in Trek on your Mac or phone; secrets can't be approved from this chat."
+        )
+    }
+
     /// A key is asked for: never over chat.
     pub fn secret(bot: &str, name: &str) -> String {
         format!(

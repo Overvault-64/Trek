@@ -19,9 +19,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use trek_core::secrets::doppler::{self, Doppler};
 use trek_core::secrets::grants::{self, Grant};
+use trek_core::secrets::infisical::{self, Infisical};
 use trek_core::secrets::providers::{self, Bitwarden, BitwardenSecrets, OnePassword};
-use trek_core::secrets::{Provider, audit};
+use trek_core::secrets::{Provider, audit, bws};
 use zeroize::Zeroizing;
 
 /// Where each provider's CLI is explained and downloaded (its own docs).
@@ -31,6 +33,9 @@ pub(crate) fn install_page(provider: Provider) -> &'static str {
         Provider::OnePassword => "https://developer.1password.com/docs/cli/get-started/",
         Provider::Bitwarden => "https://bitwarden.com/help/cli/",
         Provider::BitwardenSecrets => "https://bitwarden.com/help/secrets-manager-cli/",
+        Provider::Doppler => "https://docs.doppler.com/docs/cli",
+        Provider::Infisical => "https://infisical.com/docs/cli/overview",
+        Provider::Vault => "",
     }
 }
 
@@ -45,6 +50,12 @@ pub(crate) fn about(provider: Provider) -> &'static str {
         Provider::BitwardenSecrets => {
             "Agents use your machine account's secrets as bws://<secret id>."
         }
+        Provider::Doppler => "Agents use the configs you choose as doppler://project/config/NAME.",
+        Provider::Infisical => {
+            "Agents use your machine identity's secrets as infisical://project/environment/NAME."
+        }
+        // Settings › Passwords & Passkeys has these; no row here.
+        Provider::Vault => "Trek fills the logins you saved into pages for agents.",
     }
 }
 
@@ -54,6 +65,8 @@ pub(crate) struct ManagersProbe {
     pub one_password: OnePassword,
     pub bitwarden: Bitwarden,
     pub bitwarden_secrets: BitwardenSecrets,
+    pub doppler: Doppler,
+    pub infisical: Infisical,
     /// The CLIs Trek can install itself here (`providers::installer`), and with what.
     pub installers: Vec<(Provider, providers::Installer)>,
     /// Each of Trek's own secrets: whether this build can read it (`None`: another build saved it).
@@ -62,10 +75,28 @@ pub(crate) struct ManagersProbe {
 
 impl ManagersProbe {
     fn read(names: Vec<String>) -> Self {
+        // Each one runs its own CLI: side by side, so one that's slow holds up none.
+        let (one_password, bitwarden, bitwarden_secrets, doppler, infisical) =
+            std::thread::scope(|s| {
+                let op = s.spawn(providers::one_password);
+                let bw = s.spawn(providers::bitwarden);
+                let bws = s.spawn(providers::bitwarden_secrets);
+                let doppler = s.spawn(doppler::status);
+                let infisical = infisical::status();
+                (
+                    op.join().unwrap_or(OnePassword::NotInstalled),
+                    bw.join().unwrap_or(Bitwarden::NotInstalled),
+                    bws.join().unwrap_or(BitwardenSecrets::NotInstalled),
+                    doppler.join().unwrap_or(Doppler::NotInstalled),
+                    infisical,
+                )
+            });
         ManagersProbe {
-            one_password: providers::one_password(),
-            bitwarden: providers::bitwarden(),
-            bitwarden_secrets: providers::bitwarden_secrets(),
+            one_password,
+            bitwarden,
+            bitwarden_secrets,
+            doppler,
+            infisical,
             installers: Provider::ALL
                 .into_iter()
                 .filter_map(|p| providers::installer(p).map(|i| (p, i)))
@@ -111,6 +142,9 @@ impl ManagersProbe {
             Provider::OnePassword => self.one_password != OnePassword::NotInstalled,
             Provider::Bitwarden => self.bitwarden != Bitwarden::NotInstalled,
             Provider::BitwardenSecrets => self.bitwarden_secrets != BitwardenSecrets::NotInstalled,
+            Provider::Doppler => self.doppler != Doppler::NotInstalled,
+            Provider::Infisical => self.infisical != Infisical::NotInstalled,
+            Provider::Vault => true,
         }
     }
 }
@@ -232,12 +266,15 @@ pub(crate) fn status(
             BitwardenSecrets::Token(Err(why)) => {
                 (Tone::Bad, "Token refused".into(), Some(why.clone()))
             }
-            BitwardenSecrets::Token(Ok(n)) => {
-                let projects = if *n == 1 {
+            BitwardenSecrets::Token(Ok((n, server))) => {
+                let mut projects: String = if *n == 1 {
                     "1 project".into()
                 } else {
                     format!("{n} projects")
                 };
+                if let Some(s) = server {
+                    projects.push_str(&format!(" · {}", host_of(s)));
+                }
                 if on {
                     (Tone::Good, "Connected".into(), Some(projects))
                 } else {
@@ -245,7 +282,84 @@ pub(crate) fn status(
                 }
             }
         },
+        Provider::Doppler => match &p.doppler {
+            Doppler::NotInstalled => (
+                Tone::Quiet,
+                "Not installed".into(),
+                Some("Trek uses Doppler's CLI (doppler)".into()),
+            ),
+            Doppler::NoToken => (
+                Tone::NeedsYou,
+                "Needs a service token".into(),
+                Some("One for each config agents may use".into()),
+            ),
+            Doppler::TokenLocked => (
+                Tone::NeedsYou,
+                "Allow access".into(),
+                Some("Another build of Trek saved the service tokens".into()),
+            ),
+            Doppler::Tokens(all) => {
+                if let Some((config, Err(why))) = all.iter().find(|(_, r)| r.is_err()) {
+                    return (
+                        Tone::Bad,
+                        "Token refused".into(),
+                        Some(format!("{config}: {why}")),
+                    );
+                }
+                let names: Vec<&str> = all.iter().map(|(c, _)| c.as_str()).collect();
+                let names = names.join(", ");
+                if on {
+                    (Tone::Good, "Connected".into(), Some(names))
+                } else {
+                    off(names)
+                }
+            }
+        },
+        Provider::Infisical => match &p.infisical {
+            Infisical::NotInstalled => (
+                Tone::Quiet,
+                "Not installed".into(),
+                Some("Trek uses Infisical's CLI (infisical)".into()),
+            ),
+            Infisical::NoIdentity => (
+                Tone::NeedsYou,
+                "Needs a machine identity".into(),
+                Some("Its client ID and secret, from Infisical".into()),
+            ),
+            Infisical::IdentityLocked => (
+                Tone::NeedsYou,
+                "Allow access".into(),
+                Some("Another build of Trek saved the machine identity".into()),
+            ),
+            Infisical::Identity(_, Err(why)) => {
+                (Tone::Bad, "Identity refused".into(), Some(why.clone()))
+            }
+            Infisical::Identity(server, Ok(())) => {
+                let server = host_of(server).to_string();
+                if on {
+                    (Tone::Good, "Connected".into(), Some(server))
+                } else {
+                    off(server)
+                }
+            }
+        },
+        // No row: the Browser's own passwords are under Passwords & Passkeys.
+        Provider::Vault => (Tone::Quiet, String::new(), None),
     }
+}
+
+/// A server's address without its scheme, as a row shows it.
+fn host_of(server: &str) -> &str {
+    server.split_once("://").map_or(server, |(_, h)| h)
+}
+
+/// Which of a service's servers the user is on: its US cloud, its EU one, or their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Region {
+    #[default]
+    Us,
+    Eu,
+    Own,
 }
 
 /// Whether agents could use `provider` were it switched on: it's set up and answering.
@@ -258,6 +372,11 @@ pub(crate) fn usable(provider: Provider, p: &ManagersProbe) -> bool {
         }
         Provider::Bitwarden => matches!(p.bitwarden, Bitwarden::Unlocked(_)),
         Provider::BitwardenSecrets => matches!(p.bitwarden_secrets, BitwardenSecrets::Token(Ok(_))),
+        Provider::Doppler => {
+            matches!(&p.doppler, Doppler::Tokens(t) if t.iter().any(|(_, r)| r.is_ok()))
+        }
+        Provider::Infisical => matches!(p.infisical, Infisical::Identity(_, Ok(()))),
+        Provider::Vault => false,
     }
 }
 
@@ -271,18 +390,32 @@ fn mark(provider: Provider, cx: &App) -> AnyElement {
         )
     };
     match provider {
-        Provider::Trek => SettingsView::icon_mark(crate::assets::Lucide::KeyRound, cx),
-        Provider::OnePassword => tile("integrations/1password.svg"),
-        Provider::Bitwarden | Provider::BitwardenSecrets => tile("integrations/bitwarden.svg"),
+        Provider::Trek | Provider::Vault => {
+            SettingsView::icon_mark(crate::assets::Lucide::KeyRound, cx)
+        }
+        p => tile(logo_file(p)),
+    }
+}
+
+/// Its logo's file.
+pub(crate) fn logo_file(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Trek | Provider::Vault => "",
+        Provider::OnePassword => "integrations/1password.svg",
+        Provider::Bitwarden | Provider::BitwardenSecrets => "integrations/bitwarden.svg",
+        Provider::Doppler => "integrations/doppler.svg",
+        Provider::Infisical => "integrations/infisical.png",
     }
 }
 
 fn set_on(provider: Provider) -> fn(&mut trek_core::settings::Settings, bool) {
     match provider {
-        Provider::Trek => |_, _| {},
+        Provider::Trek | Provider::Vault => |_, _| {},
         Provider::OnePassword => |s, v| s.secrets.one_password = v,
         Provider::Bitwarden => |s, v| s.secrets.bitwarden = v,
         Provider::BitwardenSecrets => |s, v| s.secrets.bitwarden_secrets = v,
+        Provider::Doppler => |s, v| s.secrets.doppler = v,
+        Provider::Infisical => |s, v| s.secrets.infisical = v,
     }
 }
 
@@ -292,6 +425,9 @@ fn switch_id(provider: Provider) -> &'static str {
         Provider::OnePassword => "secrets-1password-switch",
         Provider::Bitwarden => "secrets-bitwarden-switch",
         Provider::BitwardenSecrets => "secrets-bitwarden-secrets-switch",
+        Provider::Doppler => "secrets-doppler-switch",
+        Provider::Infisical => "secrets-infisical-switch",
+        Provider::Vault => "secrets-vault-switch",
     }
 }
 
@@ -397,7 +533,10 @@ impl SettingsView {
             _ if installing => (
                 Tone::Quiet,
                 "Installing…".to_string(),
-                installer.map(|i| format!("With {}", i.name)),
+                installer.map(|i| match i.download {
+                    Some(_) => format!("From {}", i.name),
+                    None => format!("With {}", i.name),
+                }),
             ),
             (Some((p, why)), _) if *p == provider && !installed => {
                 (Tone::Bad, "Couldn't install".to_string(), Some(why.clone()))
@@ -417,7 +556,7 @@ impl SettingsView {
                         .outline()
                         .icon(crate::assets::Lucide::Download)
                         .label("Install")
-                        .tooltip(format!("{} {}", how.program, how.args.join(" ")))
+                        .tooltip(format!("Trek {}", how.how()))
                         .loading(installing)
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -603,8 +742,12 @@ pub(crate) struct ManagerSheet {
     workspace: Entity<Workspace>,
     /// A name (Trek's store), or a token or master password (masked).
     first: Entity<InputState>,
-    /// A value (Trek's store), masked.
+    /// A value (Trek's store) or a client secret (Infisical), masked.
     second: Entity<InputState>,
+    /// Which of the service's servers, for the two that have a choice.
+    region: Region,
+    /// The address of the user's own server.
+    server: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
 
@@ -621,10 +764,13 @@ impl ManagerSheet {
             Provider::OnePassword => "Service account token (ops_…)",
             Provider::Bitwarden => "Master password",
             Provider::BitwardenSecrets => "Access token",
+            Provider::Doppler => "Service token (dp.st.…)",
+            Provider::Infisical => "Client ID",
+            Provider::Vault => "",
         };
         let first = cx.new(|cx| {
             let s = InputState::new(window, cx).placeholder(placeholder);
-            if provider == Provider::Trek {
+            if matches!(provider, Provider::Trek | Provider::Infisical) {
                 s
             } else {
                 s.masked(true)
@@ -632,14 +778,26 @@ impl ManagerSheet {
         });
         let second = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Value")
+                .placeholder(if provider == Provider::Infisical {
+                    "Client secret"
+                } else {
+                    "Value"
+                })
                 .masked(true)
+        });
+        let server = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(if provider == Provider::Infisical {
+                "https://infisical.example.com"
+            } else {
+                "https://vault.example.com"
+            })
         });
         let subs = vec![
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe(&workspace, |_, _, cx| cx.notify()),
             cx.subscribe(&first, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&second, |_, _, _: &InputEvent, cx| cx.notify()),
+            cx.subscribe(&server, |_, _, _: &InputEvent, cx| cx.notify()),
         ];
         Self {
             provider,
@@ -647,12 +805,64 @@ impl ManagerSheet {
             workspace,
             first,
             second,
+            region: Region::default(),
+            server,
             _subs: subs,
         }
     }
 
     fn typed(input: &Entity<InputState>, cx: &App) -> String {
         input.read(cx).value().to_string()
+    }
+
+    /// The address the token is for: the cloud picked, or the one typed. Empty for the US cloud.
+    fn server_chosen(&self, cx: &App) -> String {
+        match (self.region, self.provider) {
+            (Region::Us, _) => String::new(),
+            (Region::Eu, Provider::Infisical) => infisical::EU.into(),
+            (Region::Eu, _) => bws::EU.into(),
+            (Region::Own, _) => Self::typed(&self.server, cx).trim().to_string(),
+        }
+    }
+
+    /// The picker of the service's server, and the address field for one's own.
+    fn server_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity();
+        let own = self.region == Region::Own;
+        h_flex()
+            .pl(px(32.))
+            .gap_2()
+            .child(crate::ui::segmented(
+                "secrets-server",
+                vec![
+                    (Region::Us, "US cloud"),
+                    (Region::Eu, "EU cloud"),
+                    (Region::Own, "Your server"),
+                ],
+                self.region,
+                move |region, _, cx| {
+                    this.update(cx, |s, cx| {
+                        s.region = region;
+                        cx.notify();
+                    })
+                },
+                cx,
+            ))
+            .when(own, |el| {
+                el.child(
+                    div().flex_1().child(
+                        Input::new(&self.server)
+                            .id("secrets-server-address")
+                            .small(),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Whether the server part is filled in.
+    fn server_given(&self, cx: &App) -> bool {
+        self.region != Region::Own || !Self::typed(&self.server, cx).trim().is_empty()
     }
 
     fn clear(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -713,9 +923,10 @@ impl ManagerSheet {
             }
             Provider::BitwardenSecrets => {
                 let token = Zeroizing::new(first);
+                let server = self.server_chosen(cx);
                 self.settings.update(cx, |s, cx| {
                     s.managers_do(
-                        move || providers::bitwarden_secrets_save_token(&token),
+                        move || providers::bitwarden_secrets_save_token(&token, &server),
                         |ws, cx| {
                             ws.settings.secrets.bitwarden_secrets = true;
                             ws.save_settings(cx);
@@ -724,6 +935,34 @@ impl ManagerSheet {
                     )
                 });
             }
+            Provider::Doppler => {
+                let token = Zeroizing::new(first);
+                self.settings.update(cx, |s, cx| {
+                    s.managers_do(
+                        move || doppler::save(&token).map(|_| ()),
+                        |ws, cx| {
+                            ws.settings.secrets.doppler = true;
+                            ws.save_settings(cx);
+                        },
+                        cx,
+                    )
+                });
+            }
+            Provider::Infisical => {
+                let secret = Zeroizing::new(Self::typed(&self.second, cx));
+                let server = self.server_chosen(cx);
+                self.settings.update(cx, |s, cx| {
+                    s.managers_do(
+                        move || infisical::save(&first, &secret, &server),
+                        |ws, cx| {
+                            ws.settings.secrets.infisical = true;
+                            ws.save_settings(cx);
+                        },
+                        cx,
+                    )
+                });
+            }
+            Provider::Vault => {}
         }
         // Typed secrets leave the fields at once, whatever happens next.
         self.clear(window, cx);
@@ -745,6 +984,9 @@ impl ManagerSheet {
                         Provider::OnePassword => providers::one_password_forget_token(),
                         Provider::Bitwarden => providers::bitwarden_lock(),
                         Provider::BitwardenSecrets => providers::bitwarden_secrets_forget_token(),
+                        Provider::Doppler => doppler::forget(name.as_deref()),
+                        Provider::Infisical => infisical::forget(),
+                        Provider::Vault => {}
                     }
                     Ok(())
                 },
@@ -752,8 +994,9 @@ impl ManagerSheet {
                     if let (Provider::Trek, Some(n)) = (provider, &listed) {
                         ws.settings.secrets.keychain.retain(|k| k != n);
                     }
-                    // Without its token or session, it can't be on.
-                    if provider != Provider::Trek {
+                    // Without its token or session, it can't be on (one of Doppler's several
+                    // gone leaves the others).
+                    if provider != Provider::Trek && listed.is_none() {
                         ws.settings.secrets.set_on(provider, false);
                     }
                     ws.save_settings(cx);
@@ -812,22 +1055,27 @@ impl ManagerSheet {
             match provider {
                 Provider::OnePassword => "Install 1Password's CLI",
                 Provider::Bitwarden => "Install Bitwarden's CLI",
+                Provider::Doppler => "Install Doppler's CLI",
+                Provider::Infisical => "Install Infisical's CLI",
                 _ => "Install Bitwarden's Secrets Manager CLI",
             },
             match (&install_failed, installer) {
                 _ if installed => "It's on this computer.".to_string(),
                 _ if installing == Some(provider) => format!(
-                    "Installing {} with {}…",
+                    "Installing {} {} {}…",
                     provider.program().unwrap_or_default(),
+                    if installer.is_some_and(|i| i.download.is_some()) {
+                        "from"
+                    } else {
+                        "with"
+                    },
                     installer.map_or("its package manager", |i| i.name)
                 ),
                 (Some(why), _) => format!("Couldn't install it: {why}"),
                 (None, Some(how)) => format!(
-                    "Trek runs {} itself; agents never do. Install installs it with {} ({} {}).",
+                    "Trek runs {} itself; agents never do. To install it, Trek {}.",
                     provider.program().unwrap_or_default(),
-                    how.name,
-                    how.program,
-                    how.args.join(" ")
+                    how.how()
                 ),
                 (None, None) => format!(
                     "Trek runs {} itself; agents never do. Install it, then check again.",
@@ -844,7 +1092,7 @@ impl ManagerSheet {
                                 .small()
                                 .primary()
                                 .icon(crate::assets::Lucide::Download)
-                                .label(format!("Install with {}", how.name))
+                                .label(how.button())
                                 .loading(installing == Some(provider))
                                 .disabled(installing.is_some())
                                 .on_click(move |_, _, cx| {
@@ -1135,19 +1383,21 @@ impl ManagerSheet {
                             matches!(state, Some(BitwardenSecrets::Token(Ok(_)))),
                             "Access token",
                             match &state {
-                                Some(BitwardenSecrets::Token(Ok(n))) => format!("Kept in {}. It reaches {n} project{}.", crate::words::words().your_credential_store, if *n == 1 { "" } else { "s" }),
+                                Some(BitwardenSecrets::Token(Ok((n, server)))) => format!("Kept in {}, for {}. It reaches {n} project{}.", crate::words::words().your_credential_store, server.as_deref().map_or("Bitwarden's US cloud", host_of), if *n == 1 { "" } else { "s" }),
                                 Some(BitwardenSecrets::Token(Err(why))) => format!("Bitwarden refused it: {why}"),
                                 _ => format!("Make a machine account in Bitwarden Secrets Manager, give it the projects agents may use, and paste its access token. Trek keeps it in {}.", crate::words::words().your_credential_store),
                             },
                             None,
                             cx,
                         ))
+                        .when(!token, |el| el.child(self.server_row(cx)))
                         .child(
                             h_flex()
                                 .pl(px(32.))
                                 .gap_2()
                                 .when(!token, |el| {
-                                    let can = !Self::typed(&self.first, cx).trim().is_empty();
+                                    let can = !Self::typed(&self.first, cx).trim().is_empty()
+                                        && self.server_given(cx);
                                     el.child(field(&self.first, "secrets-bws-token"))
                                         .child(save("Save token", can && installed, cx))
                                 })
@@ -1167,6 +1417,144 @@ impl ManagerSheet {
                     give(3, cx),
                 ]
             }
+            Provider::Doppler => {
+                let state = probe.map(|p| p.doppler.clone());
+                let tokens = match &state {
+                    Some(Doppler::Tokens(all)) => all.clone(),
+                    _ => vec![],
+                };
+                let locked = matches!(state, Some(Doppler::TokenLocked));
+                let can = !Self::typed(&self.first, cx).trim().is_empty();
+                let rows = tokens.iter().enumerate().map(|(i, (config, took))| {
+                    let gone = config.clone();
+                    h_flex()
+                        .pl(px(32.))
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_size(px(text::LABEL))
+                                .child(config.clone()),
+                        )
+                        .child(div().text_size(px(text::LABEL)).text_color(muted).child(
+                            match took {
+                                Ok(()) => "Connected".to_string(),
+                                Err(why) => format!("Refused: {why}"),
+                            },
+                        ))
+                        .child(
+                            Button::new(SharedString::from(format!("secrets-doppler-remove-{i}")))
+                                .small()
+                                .ghost()
+                                .disabled(busy)
+                                .label("Remove")
+                                .on_click(cx.listener({
+                                    let last = tokens.len() == 1;
+                                    move |this, _, _, cx| {
+                                        this.forget((!last).then(|| gone.clone()), cx)
+                                    }
+                                })),
+                        )
+                        .into_any_element()
+                });
+                let rows: Vec<AnyElement> = rows.collect();
+                vec![
+                    install,
+                    v_flex()
+                        .gap_2()
+                        .child(SettingsView::step(
+                            2,
+                            ready,
+                            "Service tokens",
+                            format!("In Doppler, open a config agents may use, then Access › Service Tokens, and make one that can read. Add one for each config. Trek keeps them in {}. Your own token is refused: it reaches every project you can.", crate::words::words().your_credential_store),
+                            None,
+                            cx,
+                        ))
+                        .children(rows)
+                        .child(
+                            h_flex()
+                                .pl(px(32.))
+                                .gap_2()
+                                .child(field(&self.first, "secrets-doppler-token"))
+                                .child(save("Add", can && installed, cx))
+                                .when(locked, |el| {
+                                    el.child(
+                                        Button::new("secrets-doppler-forget")
+                                            .small()
+                                            .ghost()
+                                            .disabled(busy)
+                                            .label("Remove the saved tokens")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.forget(None, cx)
+                                            })),
+                                    )
+                                }),
+                        )
+                        .children(error_line)
+                        .into_any_element(),
+                    give(3, cx),
+                ]
+            }
+            Provider::Infisical => {
+                let state = probe.map(|p| p.infisical.clone());
+                let kept = matches!(
+                    state,
+                    Some(Infisical::Identity(..) | Infisical::IdentityLocked)
+                );
+                let can = !Self::typed(&self.first, cx).trim().is_empty()
+                    && !Self::typed(&self.second, cx).trim().is_empty()
+                    && self.server_given(cx);
+                vec![
+                    install,
+                    v_flex()
+                        .gap_2()
+                        .child(SettingsView::step(
+                            2,
+                            ready,
+                            "Machine identity",
+                            match &state {
+                                Some(Infisical::Identity(server, Ok(()))) => format!("Signed in to {}. Its client ID and secret are in {}, and it reaches only the projects it was given.", host_of(server), crate::words::words().your_credential_store),
+                                Some(Infisical::Identity(_, Err(why))) => format!("Infisical refused it: {why}"),
+                                _ => format!("In Infisical, make a machine identity with Universal Auth, give it the projects agents may read, and paste its client ID and client secret. Trek keeps them in {}.", crate::words::words().your_credential_store),
+                            },
+                            None,
+                            cx,
+                        ))
+                        .when(!kept, |el| {
+                            el.child(self.server_row(cx)).child(
+                                h_flex()
+                                    .pl(px(32.))
+                                    .gap_2()
+                                    .child(div().flex_1().child(
+                                        Input::new(&self.first).id("secrets-infisical-id").small(),
+                                    ))
+                                    .child(field(&self.second, "secrets-infisical-secret"))
+                                    .child(save("Save", can && installed, cx)),
+                            )
+                        })
+                        .when(kept, |el| {
+                            el.child(
+                                h_flex().pl(px(32.)).child(
+                                    Button::new("secrets-infisical-forget")
+                                        .small()
+                                        .ghost()
+                                        .loading(busy)
+                                        .label("Remove the machine identity")
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.forget(None, cx)),
+                                        ),
+                                ),
+                            )
+                        })
+                        .children(error_line)
+                        .into_any_element(),
+                    give(3, cx),
+                ]
+            }
+            Provider::Vault => vec![],
         }
     }
 }
@@ -1527,6 +1915,8 @@ mod tests {
             one_password: OnePassword::NotInstalled,
             bitwarden: Bitwarden::NotInstalled,
             bitwarden_secrets: BitwardenSecrets::NotInstalled,
+            doppler: super::Doppler::NotInstalled,
+            infisical: super::Infisical::NotInstalled,
             installers: vec![],
             keychain: vec![],
         }
@@ -1557,7 +1947,7 @@ mod tests {
             !usable(Provider::Bitwarden, &p),
             "locked: nothing to switch on"
         );
-        p.bitwarden_secrets = BitwardenSecrets::Token(Ok(2));
+        p.bitwarden_secrets = BitwardenSecrets::Token(Ok((2, None)));
         assert_eq!(
             status(Provider::BitwardenSecrets, Some(&p), true),
             (Tone::Good, "Connected".into(), Some("2 projects".into()))
