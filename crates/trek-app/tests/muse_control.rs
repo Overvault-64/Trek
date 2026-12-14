@@ -10,15 +10,19 @@ use common::{Trek, canonical, mock, new_project, open, open_with, run};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 use trek_agents::{AgentEvent, Command, Decision};
 use trek_app::agent_updates::Runner;
 use trek_app::thread_view::CardRead;
 use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::resume::{Offer, ResumeState};
-use trek_app::workspace::{ForkAt, NodeSetup, PanelTool, Prefs, Route, Scope, Workspace};
+use trek_app::workspace::{
+    ForkAt, NodeSetup, PanelTool, Prefs, Route, Scope, Workspace, WorkspaceEvent,
+};
 use trek_core::bots::muse_control::{self as control, Mode, said_by_muse};
 use trek_core::bots::muse_link::{Call, Said, State};
 use trek_core::limit::CONTINUE;
@@ -28,6 +32,7 @@ use trek_core::settings::FollowUp;
 use trek_core::store::Item;
 use trek_core::types::{Effort, ThreadSource};
 use trek_core::{HandHolding, RunState};
+use trek_remote as tr;
 
 /// Nothing is there: the line only fails to open.
 const WORKER: &str = "http://127.0.0.1:1";
@@ -253,7 +258,7 @@ fn its_off_until_turned_on_and_then_reads_only_and_nowhere() {
             "List projects: allowed",
             "Read a thread: refused.",
             "Read a thread “",
-            "Start a thread “",
+            "Start a thread in “",
             "Refused a call Trek couldn't read",
         ] {
             assert!(
@@ -2088,4 +2093,246 @@ fn deploy_waits_for_nodejs_and_then_runs() {
 fn terminal_rows(bots: &gpui_kit::Entity<trek_app::bots::BotsView>, cx: &gpui_kit::App) -> String {
     let terminal = bots.read(cx).muse_terminal().expect("it runs");
     terminal.read(cx).visible_rows().concat()
+}
+
+// ---------- from the phone (`remote/muse.rs`) ----------
+
+fn from_phone<T>(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    make: impl FnOnce(tr::Reply<T>) -> tr::HostRequest,
+) -> tr::HostResult<T> {
+    let (reply, mut rx) = tokio::sync::oneshot::channel();
+    trek.update(cx, |ws, cx| ws.remote_request(make(reply), cx));
+    cx.run_until_parked();
+    rx.try_recv().expect("answered")
+}
+
+fn phones_bots(trek: &Trek, cx: &mut TestAppContext) -> tr::BotsList {
+    from_phone(trek, cx, |reply| tr::HostRequest::Bots { reply }).unwrap()
+}
+
+fn phones_muse(trek: &Trek, cx: &mut TestAppContext) -> tr::MuseRow {
+    phones_bots(trek, cx).muse.expect("Muse")
+}
+
+fn from_phone_do(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    req: tr::BotActionRequest,
+) -> tr::HostResult<tr::BotsList> {
+    from_phone(trek, cx, |reply| tr::HostRequest::BotAction { req, reply })
+}
+
+#[test]
+fn the_phone_sees_how_it_stands_and_never_the_way_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        assert_eq!(phones_bots(&trek, cx).muse, None, "not added yet");
+        let id = trek.update(cx, |ws, cx| ws.bot_add_muse(cx).unwrap());
+        let muse = phones_muse(&trek, cx);
+        assert_eq!(
+            (muse.state, muse.words.as_str()),
+            (tr::MuseState::Off, "Off")
+        );
+        assert!(muse.may.is_empty() && muse.projects.is_empty());
+        assert!(muse.avatar.is_some(), "its picture, as any bot's");
+
+        may_start_as(&trek, cx);
+        let other = project(&trek, cx, "not-for-muse");
+        trek.update(cx, |ws, cx| ws.muse_set_always(&trek.project, true, cx));
+        ask(&trek, cx, "list_projects", json!({})).await.unwrap();
+        let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
+        let keys = control::read_keys(&id).expect("keys");
+        let secret = [
+            "127.0.0.1".to_string(),
+            control::digest(&keys.muse),
+            keys.muse,
+            keys.trek,
+        ];
+        for (state, stands, words) in [
+            (State::Connecting, tr::MuseState::Connecting, "Connecting…"),
+            (State::Connected, tr::MuseState::Connected, "Connected"),
+            (
+                State::Unreachable(format!("no answer from {WORKER}")),
+                tr::MuseState::CantReach,
+                "Can't reach the Worker",
+            ),
+            (
+                State::NotThere,
+                tr::MuseState::CantReach,
+                "Trek's Worker isn't at that address.",
+            ),
+            (
+                State::Refused,
+                tr::MuseState::CantReach,
+                "The Worker has another key. Deploy it again.",
+            ),
+        ] {
+            trek.update(cx, |ws, _| ws.bots.muse.state = Some(state));
+            let list = phones_bots(&trek, cx);
+            let sent = serde_json::to_string(&list).unwrap();
+            for s in &secret {
+                assert!(!sent.contains(s.as_str()), "{stands:?}");
+            }
+            // Beside the bots and not among them, so an older iPhone app lists none, and offers
+            // none in Add.
+            assert!(list.bots.iter().all(|b| b.id != id));
+            assert!(list.platforms.iter().all(|p| p.key != "muse"));
+            let muse = list.muse.unwrap();
+            assert_eq!((muse.state, muse.words.as_str()), (stands, words));
+            assert_eq!(muse.may, "Read and start work");
+            let projects = [(name(&trek.project), true)];
+            let sent: Vec<_> = muse
+                .projects
+                .into_iter()
+                .map(|p| (p.name, p.always))
+                .collect();
+            assert_eq!(sent, projects, "not {}", other.display());
+            assert_eq!(muse.activity[0].text, "List projects: allowed");
+        }
+
+        // Reading only, it starts nothing anywhere, whatever was let through before.
+        trek.update(cx, |ws, cx| ws.muse_set_mode(Mode::Read, cx));
+        let muse = phones_muse(&trek, cx);
+        assert_eq!(muse.may, "Read only");
+        assert!(muse.projects.iter().all(|p| !p.always));
+    });
+}
+
+/// [`may_start`], for a Muse that's been added.
+fn may_start_as(trek: &Trek, cx: &mut TestAppContext) {
+    trek.update(cx, |ws, cx| {
+        ws.muse_on(WORKER, cx).expect("on");
+        ws.muse_set_project(&trek.project, true, cx);
+        ws.muse_set_mode(Mode::Start, cx);
+    });
+}
+
+#[test]
+fn the_phone_turns_it_off_at_once_and_can_do_no_more() {
+    run(async |cx| {
+        let trek = open(cx);
+        let bot = may_start(&trek, cx);
+        let bot_id = || bot.clone();
+        let before = threads(&trek, cx);
+        let keys = control::read_keys(&bot).map(|k| (k.trek, k.muse));
+        let rx = call(
+            &trek,
+            cx,
+            "start_thread",
+            start(&trek.project, "Fix it", "request-1"),
+        );
+        assert!(card(&trek, cx).is_some());
+
+        // What gives Muse anything, or its key, isn't the phone's.
+        let was = trek.read(cx, |ws, _| ws.muse_control().cloned());
+        for req in [
+            tr::BotActionRequest::Resume { bot_id: bot_id() },
+            tr::BotActionRequest::Pause { bot_id: bot_id() },
+            tr::BotActionRequest::TakeOver { bot_id: bot_id() },
+            tr::BotActionRequest::Remove { bot_id: bot_id() },
+            tr::BotActionRequest::SetKey {
+                bot_id: bot_id(),
+                secret: tr::Secret::new("anything"),
+            },
+        ] {
+            let refused = from_phone_do(&trek, cx, req).unwrap_err();
+            assert_eq!(refused.code, tr::ErrorCode::BadRequest);
+            assert!(
+                refused
+                    .message
+                    .starts_with("Change what Muse may do in Trek on ")
+            );
+        }
+        assert_eq!(trek.read(cx, |ws, _| ws.muse_control().cloned()), was);
+        assert_eq!(control::read_keys(&bot).map(|k| (k.trek, k.muse)), keys);
+        assert!(card(&trek, cx).is_some(), "nor has it touched the card");
+
+        let old = key(&trek, cx);
+        let off = tr::BotActionRequest::TurnOff { bot_id: bot_id() };
+        let muse = from_phone_do(&trek, cx, off).unwrap().muse.unwrap();
+        assert_eq!(
+            (muse.state, muse.words.as_str()),
+            (tr::MuseState::Off, "Off")
+        );
+        assert!(muse.may.is_empty() && muse.projects.is_empty());
+        assert!(card(&trek, cx).is_none(), "its card comes down");
+        let noted: Vec<_> = muse.activity.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(
+            noted[..2],
+            ["Turned off on the phone", "“Fix it”: not answered"]
+        );
+        assert!(answer(&trek, cx, rx).await.is_err());
+        assert_eq!(threads(&trek, cx), before);
+        let rx = call_with(&trek, cx, &old, "list_projects", json!({}));
+        assert!(answer(&trek, cx, rx).await.is_err());
+
+        // It's Muse's: another bot is paused.
+        let quill = trek.update(cx, |ws, cx| {
+            let new = NewTrekBot {
+                name: "Quill".into(),
+                ..Default::default()
+            };
+            ws.bot_add_trek(new, cx).expect("made")
+        });
+        let off = tr::BotActionRequest::TurnOff { bot_id: quill };
+        assert_eq!(
+            from_phone_do(&trek, cx, off).unwrap_err().code,
+            tr::ErrorCode::BadRequest
+        );
+    });
+}
+
+/// The alerts raised from now on, each with its thread.
+fn alerts(trek: &Trek, cx: &mut TestAppContext) -> Rc<RefCell<Vec<(String, String)>>> {
+    let seen = Rc::new(RefCell::new(vec![]));
+    let sink = seen.clone();
+    cx.update(|cx| {
+        cx.subscribe(&trek.ws, move |_, event: &WorkspaceEvent, _| {
+            if let WorkspaceEvent::Attention {
+                message, thread, ..
+            } = event
+            {
+                sink.borrow_mut().push((message.clone(), thread.clone()));
+            }
+        })
+        .detach()
+    });
+    seen
+}
+
+#[test]
+fn its_card_is_a_note_on_the_phone_that_opens_its_thread() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        let alerts = alerts(&trek, cx);
+        let prompt = "Tidy the changelog\n\nThen email it to someone@example.com";
+        let args = start(&trek.project, prompt, "request-1");
+        let _rx = call(&trek, cx, "start_thread", args);
+        cx.run_until_parked();
+        let (thread, ..) = card(&trek, cx).expect("a card");
+        let (message, of) = alerts.borrow().last().cloned().expect("an alert");
+        assert_eq!(of, thread);
+        assert!(message.starts_with("Waiting: Muse wants to start this thread"));
+        let note = |names: bool, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, _| {
+                ws.settings.mobile.push_names = names;
+                ws.alert_note(&message, &thread)
+            })
+        };
+        let named = note(true, cx);
+        assert_eq!(named.kind, "approval");
+        assert_eq!(
+            named.message,
+            "Needs your approval: Muse wants to start “Tidy the changelog”"
+        );
+        let host = trek_app::remote::host_info().id;
+        let opens = format!("trek://open?thread={thread}&host={host}");
+        assert_eq!(named.click, Some(opens.clone()));
+        let unnamed = note(false, cx);
+        assert_eq!(unnamed.message, "A thread needs your approval");
+        assert_eq!(unnamed.click, Some(opens));
+    });
 }

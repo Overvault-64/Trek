@@ -1325,6 +1325,21 @@ bots to import; MausBot answers with a `code` while its Allow waits, and `bot_ch
 `check_id` alone asks how it stands. `bot_add` adds the picked `remote_ids` (or one named by hand)
 from that check; `bot_hire` makes one of Trek's own. All but `bot_check` answer with `bots`.
 
+Muse (docs/muse.md) isn't among `bots` or `platforms`: once it's been added on the Mac, it's the
+reply's `muse`, so an app that doesn't know it lists and offers none. It has its `id`, `name` and
+`avatar`; its `state` (`off` · `connecting` · `connected` · `cant_reach`) and the Mac's `words`;
+while it's on, what it `may` do in the Mac's words and the `projects` it's let into (`always`: it
+starts threads there without asking); and its last 20 lines of `activity` (`at` in milliseconds,
+`text`, `failed`). The Worker's address and the keys are never sent, nor why the Worker can't be
+reached, which may say the address. `bot_action` `turn_off` is the one thing a phone changes: every
+other action on Muse is refused with `bad_request`. Its page opens Muse itself at
+`https://muse.ai/chat`, which the Muse app takes where it's installed; Trek's app shows none of it.
+
+```json
+{"type":"bot_action","id":"14","action":"turn_off","bot_id":"m1"}
+  → {"type":"bots","re":"14","bots":[],"platforms":[…],"muse":{"id":"m1","name":"Muse","state":"off","words":"Off","activity":[{"at":1765600000000,"text":"List threads: allowed"}]}}
+```
+
 **`connections`**: Settings › Connections, the MCP servers Trek's agents can use. `connections`
 lists each with its `state` (`connected` · `off` · `checking` · `signing_in` · `needs_sign_in` ·
 `needs_key` · `error`), the Mac's `words` and `detail`, what its row offers `next` (`sign_in`,

@@ -250,6 +250,9 @@ private struct ThreadScreen: View {
                     sawRow = t != nil || sawRow
                     return
                 }
+                // It was there only for what was turned down here (Muse asking to start it), and
+                // went with the answer: back, with nothing to explain.
+                if sawRow, store.turnedDown { leave(); return }
                 // It was listed and isn't now: deleted or archived.
                 if sawRow { gone = true; return }
                 // Never seen: the list may not have come yet (a notification opened this first), or
@@ -1367,10 +1370,12 @@ private struct ComposerArea: View {
         answered.insert(key)
         if let kid { settling.insert(kid) }
         let asked = kid.map { model.store($0) } ?? store
+        if kid == nil { store.answered(goesAhead: Self.goesAhead(response)) }
         model.answer(kid ?? threadID, requestId: rid, response) { ok in
             // Refused (the toast says why): back, to be answered again.
             guard ok else {
                 answered.remove(key)
+                store.answerRefused()
                 if let kid { settling.remove(kid) }
                 return
             }

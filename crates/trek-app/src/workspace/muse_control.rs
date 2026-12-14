@@ -390,6 +390,7 @@ impl Workspace {
             )
         })?;
         self.muse_worker()?;
+        let was = self.muse_control().is_some_and(|c| c.on);
         self.muse_change(
             |c| {
                 c.worker = worker;
@@ -397,6 +398,9 @@ impl Workspace {
             },
             cx,
         );
+        if let Some(bot) = self.muse_bot().map(|b| b.id.clone()).filter(|_| !was) {
+            self.bot_note(&bot, "Turned on", false);
+        }
         self.muse_connect(cx);
         Ok(())
     }
@@ -404,8 +408,17 @@ impl Workspace {
     /// Turn it off: from now no call is answered, what waits on the person is dropped, and what
     /// Muse has at work stops. The Worker is told, to take Muse's key no more.
     pub fn muse_off(&mut self, cx: &mut Context<Self>) {
+        self.muse_off_noted("Turned off", cx);
+    }
+
+    /// [`Self::muse_off`], with what its Activity says of it.
+    pub(crate) fn muse_off_noted(&mut self, said: &str, cx: &mut Context<Self>) {
+        let was = self.muse_control().is_some_and(|c| c.on);
         self.muse_disconnect(cx);
         self.muse_change(|c| c.on = false, cx);
+        if let Some(bot) = self.muse_bot().map(|b| b.id.clone()).filter(|_| was) {
+            self.bot_note(&bot, said, false);
+        }
     }
 
     /// The line closed, its cards down, and the Worker told.
@@ -530,6 +543,10 @@ impl Workspace {
             self.browser_withdraw(&thread, &request, cx);
         }
         for thread in threads {
+            let title = self.thread(&thread).map(|t| t.title.clone());
+            if let Some((bot, title)) = self.muse_bot().map(|b| b.id.clone()).zip(title) {
+                self.bot_note(&bot, format!("“{title}”: not answered"), false);
+            }
             self.muse_drop_empty(&thread, cx);
         }
         for w in self.bots.muse.waiting.drain().flat_map(|(_, w)| w) {
@@ -720,7 +737,13 @@ impl Workspace {
             Call::ReadThread { thread } | Call::Send { thread, .. } | Call::Stop { thread, .. } => {
                 self.muse_thread(thread).ok().map(|t| t.title.clone())
             }
-            Call::Start { project, .. } => self.muse_project(project).ok().map(|p| p.0),
+            // Where, and not the thread, which goes by its own title once it's answered.
+            Call::Start { project, .. } => {
+                let project = self.muse_project(project).ok();
+                return project
+                    .map(|p| format!(" in “{}”", p.0))
+                    .unwrap_or_default();
+            }
             _ => None,
         };
         named.map(|n| format!(" “{n}”")).unwrap_or_default()
