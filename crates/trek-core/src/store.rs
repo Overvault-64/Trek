@@ -876,6 +876,36 @@ impl Store {
         })
     }
 
+    /// `f`, and how many steps of SQLite's own its queries took: a query that reads more than it
+    /// should takes more of them, on any machine.
+    #[cfg(test)]
+    pub(crate) fn counting_steps<R>(&self, f: impl FnOnce() -> R) -> (R, u64) {
+        use std::ffi::{c_int, c_void};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        unsafe extern "C" fn step(count: *mut c_void) -> c_int {
+            // SAFETY: the counter below, which is never freed.
+            unsafe { &*count.cast::<AtomicU64>() }.fetch_add(1, Ordering::Relaxed);
+            0
+        }
+        let count: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
+        let watch = |every: c_int| {
+            let conn = lock(&self.conn);
+            // SAFETY: the connection is open and held, and `count` outlives it.
+            unsafe {
+                rusqlite::ffi::sqlite3_progress_handler(
+                    conn.handle(),
+                    every,
+                    (every > 0).then_some(step),
+                    std::ptr::from_ref(count).cast_mut().cast(),
+                )
+            };
+        };
+        watch(1);
+        let out = f();
+        watch(0);
+        (out, count.load(Ordering::Relaxed))
+    }
+
     // ---- threads ----
 
     const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account, from_muse, kept_from_muse";
