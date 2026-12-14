@@ -22,7 +22,7 @@ class Element {
   }
   getBoundingClientRect() { return this.attrs.gone ? { width: 0, height: 0 } : { width: 200, height: 30 }; }
   querySelectorAll(sel) { return find(sel).filter((e) => { for (let p = e.parentElement; p; p = p.parentElement) if (p === this) return true; return false; }); }
-  focus() {}
+  focus() { this.dispatchEvent({ type: 'focus' }); }
   addEventListener(kind, f) { this.handlers.push([kind, f]); }
   dispatchEvent(e) { for (const [kind, f] of this.handlers) if (kind === e.type) f.call(this, e); }
 }

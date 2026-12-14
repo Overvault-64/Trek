@@ -1204,8 +1204,13 @@ fn lists_site(sites: &[String], origin: &str) -> bool {
         return false;
     };
     let site = trek_passkeys::rp::site(&page);
-    // An app's address (`androidapp://…`) names no website.
-    named.is_empty()
+    // An app's address (`androidapp://…`) names no website. One that can't be read may.
+    let app = |s: &String| {
+        s.split_once("://").is_some_and(|(scheme, _)| {
+            !["", "https", "http"].contains(&scheme.to_ascii_lowercase().as_str())
+        })
+    };
+    sites.iter().all(app)
         || named
             .iter()
             .any(|h| *h == page || site.is_some() && trek_passkeys::rp::site(h) == site)
@@ -1615,6 +1620,11 @@ mod tests {
             &sites(&["androidapp://com.github"]),
             "https://github.com"
         ));
+        // A website Trek can't read isn't none.
+        for odd in ["https://exa mple.org/login", "*.example.org", "://"] {
+            let listed = sites(&["androidapp://com.github", odd]);
+            assert!(!lists_site(&listed, "https://github.com"), "{odd}");
+        }
         assert_eq!(
             sites_said(&sites(&["a.example", "b", "c", "d", "e"])),
             "a.example, b, c, 2 more"

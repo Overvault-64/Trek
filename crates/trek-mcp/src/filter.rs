@@ -278,14 +278,6 @@ fn inbound(msg: Value, held: &Held, listing: &Listing) -> (Option<Value>, Vec<Va
                     drop(asked);
                     (Some(msg), vec![], vec![])
                 }
-                (Some("tools/call"), Some(id))
-                    if held.late.as_ref().is_some_and(|l| l.opens == name) =>
-                {
-                    let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
-                    asked.opening.insert(id.to_string());
-                    drop(asked);
-                    (Some(msg), vec![], vec![])
-                }
                 (Some("tools/list"), Some(id)) => {
                     let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
                     if !asked.as_text.contains(&id.to_string()) {
@@ -345,6 +337,25 @@ fn outbound(mut msg: Value, held: &Held, listing: &Listing) -> Value {
         }
     }
     msg
+}
+
+/// Where the server is written to: none once the agent has hung up.
+type ToServer = Mutex<Option<std::process::ChildStdin>>;
+
+/// Write `msg` to the server; whether it went. A call of the tool that brings the rest is noted
+/// as the server that has it gets it: one started meanwhile has its own.
+fn pass_on(to: &ToServer, msg: &Value, held: &Held, listing: &Listing) -> bool {
+    let mut s = to.lock().unwrap_or_else(|e| e.into_inner());
+    let opens = held
+        .late
+        .as_ref()
+        .is_some_and(|late| msg["method"] == "tools/call" && msg["params"]["name"] == *late.opens);
+    if let (true, Some(id)) = (opens, msg.get("id")) {
+        let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+        asked.opening.insert(id.to_string());
+    }
+    s.as_mut()
+        .is_some_and(|s| writeln!(s, "{msg}").and_then(|_| s.flush()).is_ok())
 }
 
 /// Whether `msg` answers a call of the tool that brings the rest with false: nobody connected it.
@@ -459,7 +470,7 @@ fn relay(
     let to_agent = Arc::new(Mutex::new(to_agent));
     let (held_in, listing_in, to_agent_in) = (held.clone(), listing.clone(), to_agent.clone());
     let server_in = to_server.clone();
-    let send = |to: &Mutex<Option<std::process::ChildStdin>>, line: &str| -> bool {
+    let send = |to: &ToServer, line: &str| -> bool {
         let mut s = to.lock().unwrap_or_else(|e| e.into_inner());
         s.as_mut()
             .is_some_and(|s| writeln!(s, "{line}").and_then(|_| s.flush()).is_ok())
@@ -478,6 +489,7 @@ fn relay(
                     for wrapped in asks {
                         let (ask, server, agent) =
                             (ask.clone(), server_in.clone(), to_agent_in.clone());
+                        let (held, listing) = (held_in.clone(), listing_in.clone());
                         std::thread::spawn(move || {
                             let call = wrapped["call"].clone();
                             let asked = json!({
@@ -491,7 +503,7 @@ fn relay(
                             };
                             match allowed {
                                 Ok(()) => {
-                                    send(&server, &call.to_string());
+                                    pass_on(&server, &call, &held, &listing);
                                 }
                                 Err(why) => {
                                     if let Some(id) = call.get("id") {
@@ -501,7 +513,10 @@ fn relay(
                             }
                         });
                     }
-                    on.map(|v| v.to_string())
+                    if on.is_some_and(|on| !pass_on(&server_in, &on, &held_in, &listing_in)) {
+                        break;
+                    }
+                    None
                 }
                 // What a bot's server is sent is judged first, and this couldn't be read, so
                 // it isn't sent: the agent is told, as JSON-RPC tells a line it can't parse.
@@ -527,6 +542,15 @@ fn relay(
         // Held until it's up again, so nothing the agent sends meanwhile is lost.
         let restarts = (again.is_some() && msg.as_ref().is_some_and(|m| gave_up(m, &listing)))
             .then(|| to_server.lock().unwrap_or_else(|e| e.into_inner()));
+        // Others of the same call this server has go with it: they're told the same. One the
+        // agent sends from here on is the next server's.
+        let (hello, waiting) = match restarts.is_some() {
+            true => {
+                let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
+                (asked.hello.clone(), std::mem::take(&mut asked.opening))
+            }
+            false => Default::default(),
+        };
         let out = match msg {
             Some(msg) => outbound(msg, &held, &listing).to_string(),
             None => line,
@@ -538,11 +562,6 @@ fn relay(
         }
         let (Some(mut to), Some(again)) = (restarts, again.as_mut()) else {
             continue;
-        };
-        // Others of the same call went with the server: they're told the same.
-        let (hello, waiting) = {
-            let mut asked = listing.lock().unwrap_or_else(|e| e.into_inner());
-            (asked.hello.clone(), std::mem::take(&mut asked.opening))
         };
         for id in waiting {
             let mut same: Value = serde_json::from_str(&out).unwrap_or_default();

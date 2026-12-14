@@ -203,9 +203,11 @@
     return [...out].sort().join(' ');
   }
   // `value` null: say whether Trek could (`ok`, with where else the form is sent), before the user
-  // is asked. `asked`: what that was then, which the user said yes to.
-  globalThis.__trekFillRef = (expected, ref, kind, value, asked) => {
+  // is asked. `asked`: what that was then, which the user said yes to, in `page`, this one's
+  // `born`: another page of the site may have come since.
+  globalThis.__trekFillRef = (expected, ref, kind, value, asked, page) => {
     if (!web || location.origin !== expected || window.top !== window) return 'moved';
+    if (value !== null && page !== String(born)) return 'moved';
     if (scripted) return 'scripted';
     const hits = named(ref);
     // The page can copy a ref onto another element: one that names two names neither.
@@ -216,6 +218,11 @@
     const to = sends(el);
     if (value === null) return to ? `ok ${to}` : 'ok';
     if (to !== asked) return 'sends';
+    // The page hears the focus before anything is in the field, and may change the form then.
+    el.focus();
+    const still = named(ref);
+    if (still.length !== 1 || still[0] !== el || !isKind(el, kind) || !visible(el)) return 'none';
+    if (sends(el) !== asked) return 'sends';
     given.add(value);
     filledHere = true;
     put(el, value);

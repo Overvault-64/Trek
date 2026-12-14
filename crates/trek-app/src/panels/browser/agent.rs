@@ -613,7 +613,12 @@ impl Run<'_> {
         // picked, a quantity changed), and placing it asks again.
         if matches!(
             self.call.method.as_str(),
-            "browser_click" | "browser_type" | "browser_press" | "browser_select" | "browser_eval"
+            "browser_click"
+                | "browser_type"
+                | "browser_press"
+                | "browser_select"
+                | "browser_hover"
+                | "browser_eval"
         ) {
             let paid = self
                 .this

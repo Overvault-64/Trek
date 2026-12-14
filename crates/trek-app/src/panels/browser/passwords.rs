@@ -190,13 +190,15 @@ fn fill_ref(
     r: &str,
     field: &str,
     value: Option<(&str, &str)>,
+    document: u64,
 ) -> async_channel::Receiver<String> {
     let (value, sends) = value.unzip();
     in_world(
         wv,
-        "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null, s) : 'none';",
+        "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null, s, d) : 'none';",
         &[
             ("s", sends.unwrap_or_default()),
+            ("d", &document.to_string()),
             ("o", origin),
             ("r", r),
             ("k", field),
@@ -1005,6 +1007,7 @@ impl BrowserPanel {
             r,
             field,
             value.map(|(v, sends)| (v.as_str(), sends)),
+            page.2,
         ))
     }
 
@@ -1694,17 +1697,23 @@ mod tests {
             .spawn()
             .ok()?;
         let input = serde_json::json!([script, address, markup, steps]).to_string();
-        child.stdin.take()?.write_all(input.as_bytes()).ok()?;
-        let output = child.wait_with_output().ok()?;
+        // Only a missing node is a reason to skip.
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
         assert!(
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        serde_json::from_slice(&output.stdout).ok()
+        Some(serde_json::from_slice(&output.stdout).unwrap())
     }
 
     const SITE: &str = "https://login.example.com";
+
+    /// Which document it is, as the page told Trek.
+    const HERE: &str = "const here = String((sent.find((m) => m.kind === 'fields') || {}).born);";
 
     /// A sign-in whose form goes to `action`, with `more` in it.
     fn sign_in(action: &str, more: &[Value]) -> Value {
@@ -1720,7 +1729,7 @@ mod tests {
     #[test]
     fn a_fill_goes_into_the_sites_own_page_and_the_field_it_was_allowed_for() {
         let fill = format!(
-            "const fill = (ref, kind, v, sends) => __trekFillRef('{SITE}', ref, kind, v, sends); "
+            "{HERE} const fill = (ref, kind, v, sends) => __trekFillRef('{SITE}', ref, kind, v, sends, here); "
         );
         let run = |address: &str, markup: Value, steps: &str| {
             in_a_sign_in(JS, address, markup, &format!("{fill}{steps}"))
@@ -1852,11 +1861,27 @@ mod tests {
         assert_eq!(run(sign_in("/session", &[idle]), "ask").unwrap(), "ok");
         // Moved while the user was asked.
         let moved = format!(
-            "el('f').attrs.action = '{away}/x'; [__trekFillRef('{SITE}', 'e2', 'password', 'made-up', ''), el('pw').value, __trekFillRef('{SITE}', 'e2', 'password', 'made-up', '{away}')]"
+            "{HERE} el('f').attrs.action = '{away}/x'; [__trekFillRef('{SITE}', 'e2', 'password', 'made-up', '', here), el('pw').value, __trekFillRef('{SITE}', 'e2', 'password', 'made-up', '{away}', here)]"
         );
         assert_eq!(
             run(sign_in("/session", &[]), &moved).unwrap(),
             serde_json::json!(["sends", "", "filled"])
+        );
+        // Moved by the page as the field got the focus, before anything was in it.
+        let on_focus = format!(
+            "{HERE} el('pw').addEventListener('focus', () => {{ el('f').attrs.action = '{away}/x'; }}); [__trekFillRef('{SITE}', 'e2', 'password', 'made-up', '', here), el('pw').value]"
+        );
+        assert_eq!(
+            run(sign_in("/session", &[]), &on_focus).unwrap(),
+            serde_json::json!(["sends", ""])
+        );
+        // Another page of the same site than the one the user was asked about.
+        let another = format!(
+            "[__trekFillRef('{SITE}', 'e2', 'password', 'made-up', '', '1'), __trekFillRef('{SITE}', 'e2', 'password', 'made-up', ''), el('pw').value]"
+        );
+        assert_eq!(
+            run(sign_in("/session", &[]), &another).unwrap(),
+            serde_json::json!(["moved", "moved", ""])
         );
     }
 
