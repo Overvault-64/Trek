@@ -46,6 +46,13 @@ pub struct BotOfThread {
     pub id: String,
     pub name: String,
     pub access: Access,
+    /// It may only read with its connections, here (the staff's lead, `super::bot_staff`).
+    pub reads_only: bool,
+    /// No Allow rule of the owner's, in Trek or in the agent's settings, answers for them here
+    /// (`trek_agents::BotSession::asks_all`).
+    pub asks_all: bool,
+    /// Its session is kept off the web (`trek_agents::BotSession::offline`).
+    pub offline: bool,
 }
 
 /// What Trek says to one of a bot's calls to a connection.
@@ -162,7 +169,12 @@ pub fn ruling(bot: &BotOfThread, conn: Conn, tool: &str, arguments: &Value) -> B
         ));
     }
     match staff::classify(server, tool, arguments) {
-        Class::Read | Class::Change => BotRuling::Pass,
+        Class::Read => BotRuling::Pass,
+        Class::Change | Class::Ask(_) if bot.reads_only => BotRuling::Refuse(format!(
+            "{} only reads while it leads the staff. Hand this to the bot whose work it is.",
+            bot.name
+        )),
+        Class::Change => BotRuling::Pass,
         Class::Ask(kind) => match card_detail(server, tool, arguments) {
             Some(detail) => BotRuling::Ask {
                 kind,
@@ -188,15 +200,34 @@ impl Workspace {
                 id: muse.map(|b| b.id.clone()).unwrap_or_default(),
                 name: muse.map_or_else(|| "Muse".into(), |b| b.name.clone()),
                 access: Access::safe(),
+                reads_only: false,
+                asks_all: false,
+                offline: false,
             });
         }
-        let b = self.bot(&self.bot_of_thread(thread)?)?;
-        let t = b.trek.as_ref()?;
-        Some(BotOfThread {
+        let id = self.bot_of_thread(thread)?;
+        let Some((b, t)) = self.bot(&id).and_then(|b| Some((b, b.trek.as_ref()?))) else {
+            // Its bot is gone, and what it was given with it: never an ordinary thread, which
+            // would have everything of the owner's.
+            return Some(BotOfThread {
+                id,
+                name: "A bot that was removed".into(),
+                access: Access::safe(),
+                reads_only: true,
+                asks_all: true,
+                offline: true,
+            });
+        };
+        let mut bot = BotOfThread {
             id: b.id.clone(),
             name: b.name.clone(),
             access: t.access.clone().unwrap_or_default(),
-        })
+            reads_only: false,
+            asks_all: false,
+            offline: false,
+        };
+        self.staff_access(thread, &mut bot);
+        Some(bot)
     }
 
     /// The kind of the owner's connection `name`, when it's a listed integration (each Gmail
@@ -339,7 +370,10 @@ impl Workspace {
                 .unwrap_or_default();
             for thread in threads {
                 if self.thread(&thread).is_some() {
-                    self.mutate_thread(&thread, cx, |t| t.hand_holding = access.level());
+                    let level = self
+                        .thread_bot(&thread)
+                        .map_or(access.level(), |b| b.access.level());
+                    self.mutate_thread(&thread, cx, |t| t.hand_holding = level);
                 }
             }
         }
@@ -445,6 +479,11 @@ impl Workspace {
         if self.thread(thread).is_none() {
             return go(Err("This thread isn't in Trek any more.".into()));
         }
+        // On the staff's work, whose request it's for and who asked.
+        let detail = match self.staff_card_note(thread) {
+            Some(note) => format!("{note}\n\n{detail}"),
+            None => detail,
+        };
         let (request, rx) = self.bot_ask(thread, kind, title.clone(), detail, cx);
         let thread = thread.to_string();
         let (bot_id, tool) = (bot.id.clone(), tool.to_string());
@@ -473,7 +512,12 @@ impl Workspace {
                 Some(Decision::Deny) => "declined",
                 None => "didn't answer",
             };
+            let allowed = matches!(
+                decision,
+                Some(Decision::Allow | Decision::AllowForSession)
+            );
             let _ = this.update(cx, |ws, cx| {
+                ws.staff_card_answered(&thread, allowed, &title);
                 ws.bot_note(&bot_id, format!("You {said} {tool}"), false);
                 cx.notify();
             });
@@ -504,6 +548,9 @@ mod tests {
             id: "b1".into(),
             name: "Maple".into(),
             access,
+            reads_only: false,
+            asks_all: false,
+            offline: false,
         }
     }
 
@@ -602,6 +649,18 @@ mod tests {
             &json!({}),
         );
         assert_eq!(r, BotRuling::Refuse(staff::SCHOOL.to_string()));
+    }
+
+    /// The staff's lead reads what came from outside, so it changes and sends nothing.
+    #[test]
+    fn a_bot_that_leads_only_reads() {
+        let mut lead = bot(&["gmail"]);
+        lead.reads_only = true;
+        let on = |tool: &str| ruling(&lead, Conn::named("gmail"), tool, &json!({ "to": "a@b.c" }));
+        assert_eq!(on("search_threads"), BotRuling::Pass);
+        for tool in ["send_message", "create_draft", "delete_thread"] {
+            assert!(matches!(on(tool), BotRuling::Refuse(_)), "{tool}");
+        }
     }
 
     #[test]

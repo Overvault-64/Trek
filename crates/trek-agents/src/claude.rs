@@ -340,6 +340,7 @@ fn rules_hook_answer(
     reads: Option<&Reads>,
     cwd: &Path,
     may_allow: bool,
+    asks_all: bool,
 ) -> (Value, Option<String>) {
     let input = &v["request"]["input"];
     let tool = input["tool_name"].as_str().unwrap_or_default();
@@ -385,7 +386,31 @@ fn rules_hook_answer(
             ),
             None,
         ),
+        // The user's own Claude settings may allow it without a word to Trek.
+        Ruling::Level if asks_all && asked_about(tool, &input["tool_input"], cwd) => (
+            control_response(
+                id,
+                decision(
+                    "ask",
+                    "Every edit and command of this task is the user's call.",
+                ),
+            ),
+            None,
+        ),
         Ruling::Level => (control_response(id, json!({})), None),
+    }
+}
+
+/// Whether a call changes something, runs something or reaches out: what `BotSession::asks_all`
+/// asks about. A command that only reads isn't one.
+fn asked_about(tool: &str, input: &Value, cwd: &Path) -> bool {
+    match tool {
+        "Bash" => {
+            !crate::direct::is_read_only_here(input["command"].as_str().unwrap_or_default(), cwd)
+        }
+        "PowerShell" | "Monitor" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "WebFetch"
+        | "WebSearch" => true,
+        _ => false,
     }
 }
 
@@ -731,6 +756,11 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
         denied.extend(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
         settings.insert("sandbox".into(), read_only_sandbox(config));
     }
+    // It reads files with its own tools: a sandboxed shell can still reach the hosts the user's
+    // settings allow.
+    if config.bot.as_ref().is_some_and(|b| b.offline) {
+        denied.extend(["WebFetch", "WebSearch", "Bash", "PowerShell", "Monitor"]);
+    }
     if !config.claude_extra_tools {
         denied.extend(LEFT_OUT_TOOLS);
     }
@@ -1059,6 +1089,13 @@ struct Turns {
     model: Option<String>,
     /// What runs in the background, and what started it.
     background: BackgroundTasks,
+    /// A bot's session: what its turn has used is told as it goes (`AgentEvent::Spending`).
+    tells_spending: bool,
+    /// Each request of this turn's: what it cost, or its tokens where that isn't known. By the
+    /// message's id.
+    spending: HashMap<String, (f64, u64)>,
+    /// The request streaming now: its id, model and prompt tokens.
+    streaming: Option<(String, String, TokenUsage)>,
 }
 
 /// Claude's background tasks as Trek shows them: the set `background_tasks_changed` reports
@@ -1346,9 +1383,76 @@ impl Turns {
         }
     }
 
+    /// What the turn has used so far, when `v` adds to it: the main thread's requests as their
+    /// messages end, sub-agents' as they come (their streams don't).
+    fn spent_so_far(&mut self, v: &Value) -> Option<AgentEvent> {
+        let tokens = |u: &Value| {
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            TokenUsage {
+                input: n("input_tokens"),
+                output: n("output_tokens"),
+                cache_read: n("cache_read_input_tokens"),
+                cache_write: n("cache_creation_input_tokens"),
+            }
+        };
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let (id, model, used) = match v["type"].as_str()? {
+            "result" => {
+                self.spending.clear();
+                self.streaming = None;
+                return None;
+            }
+            "stream_event" => {
+                let e = &v["event"];
+                match e["type"].as_str()? {
+                    "message_start" => {
+                        let m = &e["message"];
+                        self.streaming =
+                            Some((text(&m["id"]), text(&m["model"]), tokens(&m["usage"])));
+                        return None;
+                    }
+                    "message_delta" => {
+                        let (id, model, mut used) = self.streaming.clone()?;
+                        used.output = e["usage"]["output_tokens"].as_u64().unwrap_or(used.output);
+                        (id, model, used)
+                    }
+                    _ => return None,
+                }
+            }
+            "assistant" if !v["parent_tool_use_id"].is_null() => {
+                let m = &v["message"];
+                (text(&m["id"]), text(&m["model"]), tokens(&m["usage"]))
+            }
+            _ => return None,
+        };
+        let cost =
+            trek_core::pricing::request(&model, &trek_core::AgentId::ClaudeCode, &used, 0, false);
+        self.spending
+            .insert(id, cost.map_or((0., used.total()), |c| (c.usd, 0)));
+        Some(AgentEvent::Spending {
+            usd: self.spending.values().map(|(usd, _)| usd).sum(),
+            unpriced: self.spending.values().map(|(_, n)| n).sum(),
+        })
+    }
+
     /// Events for one line of the CLI's output: `translate`'s, less a `TurnComplete` that
     /// messages sent since still belong to.
     fn step(
+        &mut self,
+        v: &Value,
+        pending: &mut HashMap<String, Value>,
+        streamed_text: &mut bool,
+    ) -> Vec<AgentEvent> {
+        let spent = match self.tells_spending {
+            true => self.spent_so_far(v),
+            false => None,
+        };
+        let mut out = self.events(v, pending, streamed_text);
+        out.extend(spent);
+        out
+    }
+
+    fn events(
         &mut self,
         v: &Value,
         pending: &mut HashMap<String, Value>,
@@ -1850,6 +1954,7 @@ pub async fn run(
     let (mut fast, mut effort) = (config.fast.is_some(), config.effort);
     let mut in_turn = false;
     let mut turns = Turns {
+        tells_spending: config.bot.is_some(),
         resumed: config.resume.is_some(),
         resumed_from: config.resume.clone(),
         ledger: Some(UsageLedger::dir()),
@@ -2038,7 +2143,7 @@ pub async fn run(
                 // Every tool call, at every level: the user's rules go first.
                 if v["type"] == "control_request" && v["request"]["subtype"] == "hook_callback" {
                     let may_allow = !config.read_only && !planning;
-                    let (answer, note) = rules_hook_answer(&v, &config.rules(), reads.as_ref(), &config.cwd, may_allow);
+                    let (answer, note) = rules_hook_answer(&v, &config.rules(), reads.as_ref(), &config.cwd, may_allow, config.bot.as_ref().is_some_and(|b| b.asks_all));
                     write_line(&mut cli.stdin, &answer).await?;
                     if let Some(note) = note
                         && events.send(AgentEvent::Notice(note)).await.is_err()
@@ -2571,7 +2676,8 @@ mod tests {
         ];
         let cwd = Path::new("/p");
         let answer = |tool: &str, input: Value| {
-            let (reply, note) = rules_hook_answer(&hook_call(tool, input), &list, None, cwd, true);
+            let (reply, note) =
+                rules_hook_answer(&hook_call(tool, input), &list, None, cwd, true, false);
             assert_eq!(reply["response"]["request_id"], "h1");
             (reply["response"]["response"].clone(), note)
         };
@@ -2620,6 +2726,7 @@ mod tests {
             None,
             cwd,
             false,
+            false,
         );
         assert_eq!(reply["response"]["response"], json!({}));
         let (reply, _) = rules_hook_answer(
@@ -2627,6 +2734,7 @@ mod tests {
             &list,
             None,
             cwd,
+            false,
             false,
         );
         assert_eq!(
@@ -2653,7 +2761,7 @@ mod tests {
         let asked = |reads: Option<&Reads>, tool: &str, input: Value, at: &Path| {
             let mut call = hook_call(tool, input);
             call["request"]["input"]["cwd"] = json!(at);
-            let (reply, _) = rules_hook_answer(&call, &list, reads, &project, true);
+            let (reply, _) = rules_hook_answer(&call, &list, reads, &project, true, false);
             let said = &reply["response"]["response"]["hookSpecificOutput"]["permissionDecision"];
             said.as_str().map(String::from)
         };
@@ -2766,6 +2874,122 @@ mod tests {
         );
         assert_eq!(detail("Grep", json!({ "pattern": "said" })), "said");
         assert_eq!(detail("Read", json!({ "file_path": "/x" })), "cut…");
+    }
+
+    #[test]
+    fn a_bot_that_asks_about_everything_is_waved_through_nothing() {
+        use trek_core::permission_rules::{RuleAction::*, RuleKind::*};
+        let mut c = config();
+        c.bot = Some(crate::BotSession {
+            rules: vec![PermissionRule::new(Command, "npm", Allow)],
+            asks_all: true,
+            ..Default::default()
+        });
+        let rules = c.rules();
+        assert!(rules.iter().all(|r| r.action != Allow), "{rules:?}");
+        let said = |tool: &str, input: Value| {
+            let (v, _) = rules_hook_answer(
+                &hook_call(tool, input),
+                &rules,
+                None,
+                Path::new("/p"),
+                true,
+                true,
+            );
+            v["response"]["response"]["hookSpecificOutput"]["permissionDecision"]
+                .as_str()
+                .map(String::from)
+        };
+        // Claude's own settings may allow these without a word to Trek.
+        for (tool, input) in [
+            ("Bash", json!({ "command": "npm run build" })),
+            ("Edit", json!({ "file_path": "/p/a" })),
+            ("WebFetch", json!({ "url": "https://example.com" })),
+            ("WebSearch", json!({ "query": "x" })),
+        ] {
+            assert_eq!(said(tool, input).as_deref(), Some("ask"), "{tool}");
+        }
+        assert_eq!(said("Read", json!({ "file_path": "/p/a" })), None);
+    }
+
+    #[test]
+    fn an_offline_bot_has_no_web_and_no_shell() {
+        let mut c = config();
+        c.read_only = true;
+        c.bot = Some(crate::BotSession {
+            offline: true,
+            asks_all: true,
+            ..Default::default()
+        });
+        let args = cli_args(&c);
+        let at = args.iter().position(|a| a == "--disallowedTools").unwrap();
+        for tool in ["WebFetch", "WebSearch", "Bash", "Monitor", "Edit"] {
+            assert!(args[at + 1].split(',').any(|t| t == tool), "{args:?}");
+        }
+        // And by rule, for an agent that asks Trek.
+        let calls = [
+            crate::rules::claude_call("WebFetch", &json!({ "url": "https://example.com/a" })),
+            crate::rules::claude_call("WebSearch", &json!({ "query": "x" })),
+        ];
+        for call in calls {
+            assert!(matches!(
+                crate::rules::ruling(&c.rules(), &[call], Path::new("/p"), false),
+                crate::rules::Ruling::Refuse { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_bots_turn_says_what_it_used_as_it_goes() {
+        let mut turns = Turns {
+            tells_spending: true,
+            ..Default::default()
+        };
+        let (mut pending, mut streamed) = (HashMap::new(), false);
+        let mut step = |v: Value| -> Vec<(f64, u64)> {
+            turns
+                .step(&v, &mut pending, &mut streamed)
+                .into_iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Spending { usd, unpriced } => Some((usd, unpriced)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let start = |id: &str, model: &str| {
+            json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_start",
+                "message": { "id": id, "model": model, "usage": { "input_tokens": 1_000_000, "output_tokens": 1 } } } })
+        };
+        let end = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta",
+            "usage": { "output_tokens": 1000 } } });
+        assert!(step(start("m1", "claude-haiku-4-5")).is_empty());
+        let one = step(end.clone())[0];
+        assert!(one.0 > 0. && one.1 == 0, "{one:?}");
+        // Said twice it counts once; the next request adds to it, a sub-agent's too.
+        assert_eq!(step(end.clone()), [one]);
+        step(start("m2", "claude-haiku-4-5"));
+        let two = step(end.clone())[0];
+        assert!((two.0 - 2. * one.0).abs() < 1e-9, "{two:?}");
+        let sub = step(
+            json!({ "type": "assistant", "parent_tool_use_id": "t1", "message": {
+            "id": "m3", "model": "unheard-of", "usage": { "input_tokens": 70, "output_tokens": 7 }, "content": [] } }),
+        );
+        assert_eq!(sub, [(two.0, 77)]);
+        // The next turn starts from nothing.
+        step(json!({ "type": "result", "is_error": false, "usage": {} }));
+        step(start("m4", "claude-haiku-4-5"));
+        assert_eq!(step(end), [one]);
+        // Anyone else's session says nothing of the kind.
+        let mut other = Turns::default();
+        assert!(
+            other
+                .step(
+                    &start("m1", "claude-haiku-4-5"),
+                    &mut HashMap::new(),
+                    &mut false
+                )
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3817,7 +4041,7 @@ mod tests {
         );
         c.bot = Some(crate::BotSession {
             rules: vec![own.clone()],
-            outside: false,
+            ..Default::default()
         });
         assert_eq!(c.rules()[0], own);
         assert_eq!(

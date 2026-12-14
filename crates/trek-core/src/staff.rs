@@ -17,6 +17,9 @@
 
 use serde_json::Value;
 
+pub mod bus;
+pub mod trail;
+
 /// What a bot's call does to the world outside, where it has to ask every time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Outward {

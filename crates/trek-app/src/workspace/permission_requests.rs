@@ -85,8 +85,11 @@ pub(super) fn a_rule_asks(ws: &Workspace, thread: &str, request: &PendingPermiss
 
 /// The rules for thread `thread`: a bot's own first (`super::bot_access`), then the user's.
 fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::PermissionRule> {
+    let bot = ws.thread_bot(thread);
     trek_agents::BotSession {
-        rules: (ws.thread_bot(thread).map(|b| b.access.rules)).unwrap_or_default(),
+        asks_all: bot.as_ref().is_some_and(|b| b.asks_all),
+        offline: bot.as_ref().is_some_and(|b| b.offline),
+        rules: bot.map(|b| b.access.rules).unwrap_or_default(),
         outside: ws.held_for_muse(thread),
     }
     .rules_before(&ws.settings.permissions.rules)

@@ -128,6 +128,36 @@ fn a_bot_that_waits_or_works_takes_no_message() {
     });
 }
 
+/// One that works with the person's others stops with them, and what it's told then would wait in
+/// their composer.
+#[test]
+fn a_bot_held_with_the_staff_takes_no_message() {
+    run(async |cx| {
+        let trek = open(cx);
+        running_trek(&trek, cx);
+        let bots = ["Maple", "Wren"].map(|n| bot(&trek, cx, n, Access::safe()));
+        trek.update(cx, |ws, cx| {
+            let members = bots.iter().map(|b| Member {
+                bot: b.clone(),
+                role: "Ground worker".into(),
+            });
+            ws.staff_set(&bots[0], members.collect(), cx).unwrap();
+            ws.staff_pause(true, cx);
+        });
+        let tell = json!({ "bot": "Wren", "message": "mock:say Hi" });
+        let why = want(&trek, cx, "send_message", tell.clone()).await;
+        assert!(
+            why.unwrap_err()
+                .contains("paused with the rest of the staff")
+        );
+        trek.update(cx, |ws, cx| ws.staff_pause(false, cx));
+        want(&trek, cx, "send_message", tell).await.unwrap();
+        let remove = json!({ "action": "remove", "bot": "Wren" });
+        let (_, detail) = refused(&trek, cx, "manage_bot", remove).await;
+        assert!(detail.ends_with("It leaves your staff, and stops what it does there."));
+    });
+}
+
 /// What a bot can do unasked isn't only its level: what it's connected to, and what the person
 /// always allows.
 #[test]

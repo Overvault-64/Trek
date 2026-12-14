@@ -308,7 +308,7 @@ impl Workspace {
     /// How reading `bot` is going, in words, and whether that's a problem.
     pub fn bot_reading(&self, bot: &Bot) -> (String, bool) {
         let app = bot.platform.label();
-        if bot.paused {
+        if self.bot_halted(bot) {
             return (
                 format!("Paused. Messages wait at {app} until you resume."),
                 false,
@@ -483,7 +483,7 @@ impl Workspace {
         let bot = self.bot(id)?.clone();
         // Paused while the read waited: what it brought stays at the chat app (nothing here says
         // it was read), and comes again on Resume.
-        if bot.paused {
+        if self.bot_halted(&bot) {
             return None;
         }
         match result {
@@ -1314,7 +1314,7 @@ impl Workspace {
             .bots
             .bots
             .iter()
-            .filter(|b| !b.paused)
+            .filter(|b| !self.bot_halted(b))
             .filter_map(|b| Some((b, b.link.as_ref().filter(|l| l.answers.is_some())?)))
             .flat_map(|(b, l)| {
                 l.threads

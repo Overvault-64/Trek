@@ -2661,8 +2661,14 @@ impl Workspace {
                 format!("Resumed the bot {name}."),
             ),
             _ => Deed {
-                card: "Its messages and what it keeps are deleted from Trek. This can't be undone."
-                    .into(),
+                card: lines(&[
+                    "Its messages and what it keeps are deleted from Trek. This can't be undone."
+                        .into(),
+                    match self.staff().has(&bot_id) {
+                        true => "It leaves your staff, and stops what it does there.".into(),
+                        false => String::new(),
+                    },
+                ]),
                 ..Deed::of_trek(
                     Step::Bot(B::Remove { bot_id }),
                     format!("remove the bot {name}"),
@@ -2744,6 +2750,10 @@ impl Workspace {
         if bot.platform != Platform::Muse {
             if bot.paused {
                 return Err(format!("{name} is paused."));
+            }
+            // It would wait in the person's composer, as theirs.
+            if self.staff_halted(&bot.id).is_some() {
+                return Err(format!("{name} is paused with the rest of the staff."));
             }
             // Its chat goes on in a thread like any other, where a message can be an answer.
             if let Some(t) = (bot.trek.as_ref()).and_then(|b| self.muse_bot_thread(b)) {

@@ -70,6 +70,13 @@ impl Workspace {
             .map(str::trim)
             .filter(|t| !t.is_empty() && *t != caller.id)
             .map(str::to_string);
+        // Nor does the lead read anyone else's: a page or an email quoted there would reach it
+        // unmarked.
+        if target.is_some() && self.staff_leads(&caller.id) {
+            return fail(
+                "The staff's lead reads its own thread only. Ask the bot whose work it is with staff_send.".into(),
+            );
+        }
         if let Some(other) = &target {
             let found = self
                 .thread(other)
@@ -77,6 +84,24 @@ impl Workspace {
                 .or_else(|| self.store.thread(other).ok().flatten());
             match found {
                 None => return fail(format!("Trek has no thread {other}.")),
+                // What's said on the staff's work may come from outside: it's the lead's to read,
+                // quoted, and no other agent's.
+                Some(_) if self.staff().whose(other).is_some() => {
+                    return fail("That thread is a bot's, working with the owner's others: only the owner reads it.".into());
+                }
+                // Muse's threads are outside text's, and no bot's to read; nor is one kept from
+                // Muse, but its own.
+                Some(t)
+                    if self.bot_of_thread(&caller.id).is_some_and(|bot| {
+                        t.from_muse
+                            || (t.kept_from_muse
+                                && self.bot_of_thread(&t.id).as_ref() != Some(&bot))
+                    }) =>
+                {
+                    return fail(
+                        "That thread isn't this bot's to read: only the owner reads it.".into(),
+                    );
+                }
                 Some(t) if !Self::may_read_transcript(&caller, &t) => {
                     return fail(
                         "That thread is in another project: only this project's threads (and ones linked to this one) can be read.".into(),
