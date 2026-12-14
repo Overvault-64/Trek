@@ -411,7 +411,7 @@ pub fn csv() -> String {
 }
 
 /// One CSV cell, quoted. A cell a spreadsheet would run as a formula starts with a quote.
-fn csv_cell(s: &str) -> String {
+pub(crate) fn csv_cell(s: &str) -> String {
     let s = if s.starts_with(['=', '+', '-', '@']) {
         format!("'{s}")
     } else {

@@ -630,6 +630,20 @@ pub struct Turn {
     pub history: Vec<Message>,
     pub text: String,
     pub files: Vec<std::path::PathBuf>,
+    /// Set for a task from the staff's lead (`crate::staff::bus`), not the user's own words.
+    pub staff: Option<StaffTask>,
+}
+
+/// A task the staff's lead hands a bot outside Trek.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StaffTask {
+    /// The event its run is started with: the answer names it.
+    pub event: String,
+    /// The lead's name.
+    pub from: String,
+    /// The owner's request and the task, as the trail names them.
+    pub request: String,
+    pub task: String,
 }
 
 /// What a send came back with.

@@ -418,6 +418,54 @@ fn bots_grok(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> any
     Ok(())
 }
 
+/// `bots staff <what>`: the demo's bots as a staff (the verbs are with `bots demo`'s).
+fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> anyhow::Result<()> {
+    use trek_core::staff::trail;
+    let (verb, rest) = what.split_once(' ').unwrap_or((what, ""));
+    let said = |e: String| anyhow::anyhow!("bots staff {verb}: {e}");
+    match verb {
+        "demo" => ws.staff_demo(false, cx).map_err(said)?,
+        "busy" => ws.staff_demo(true, cx).map_err(said)?,
+        "clear" => ws.staff_demo_clear(cx),
+        "ask" => {
+            ws.staff_ask(rest, cx).map_err(said)?;
+        }
+        "pause" => ws.staff_pause(true, cx),
+        "resume" => ws.staff_pause(false, cx),
+        "allow" | "decline" => {
+            let held = ws.staff().requests.iter().rev().find_map(|r| {
+                let t = r
+                    .tasks
+                    .iter()
+                    .find(|t| Workspace::staff_asks(t.held.as_deref()))?;
+                Some((r.id.clone(), t.id.clone()))
+            });
+            let (r, t) = held.ok_or_else(|| said("nothing waits for an OK".into()))?;
+            ws.staff_allow(&r, &t, verb == "allow", cx);
+        }
+        "spent" => {
+            let (name, usd) = rest
+                .split_once('=')
+                .ok_or_else(|| said("<name>=<dollars>".into()))?;
+            ws.staff_spent(name.trim(), usd.trim().parse()?, cx)
+                .map_err(said)?;
+        }
+        "dump" => {
+            let all = serde_json::json!({
+                "staff": ws.staff(),
+                "trail": trail::read(trail::MAX_READ).0,
+            });
+            std::fs::write(rest, serde_json::to_string_pretty(&all)?)?;
+        }
+        other => {
+            anyhow::bail!(
+                "bots staff {other}: demo|busy|clear|ask|pause|resume|allow|decline|spent|dump"
+            )
+        }
+    }
+    Ok(())
+}
+
 /// `bots tg <what>`: someone on the demo's Telegram.
 /// - `say <text>`: the paired person writes; `stranger <text>`: someone who isn't paired does.
 /// - `press <label>`: the paired person presses a button under the bot's newest message.
@@ -5370,6 +5418,15 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             }
             ("bots", n) if n.starts_with("tg ") => bots_telegram(ws, n["tg ".len()..].trim(), cx)?,
             ("bots", n) if n.starts_with("grok ") => bots_grok(ws, n["grok ".len()..].trim(), cx)?,
+            // `bots staff`: open Staff. `bots staff demo`: the demo's bots as a staff, nothing
+            // asked; `busy`: with requests made up; `clear`: none again. `ask <text>`: the owner asks (the mock lead
+            // reads `mock:staff Name=task | Name=task`). `pause` / `resume`; `allow` / `decline`:
+            // answer the task that waits to leave this Mac; `spent <name>=<dollars>`: that much
+            // was used today by that bot; `dump <path>`: the state and the trail, as JSON.
+            ("bots", "staff") => ws.open_staff(cx),
+            ("bots", n) if n.starts_with("staff ") => {
+                bots_staff(ws, n["staff ".len()..].trim(), cx)?
+            }
             // `bots connect-telegram <file>`: connect a real Telegram bot whose token is the
             // file's contents, for a check against Telegram itself. The token is never on a
             // command line or in a log; the isolated app keeps it in memory only.

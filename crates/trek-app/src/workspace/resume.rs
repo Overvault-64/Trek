@@ -204,6 +204,27 @@ impl Workspace {
         if !self.interrupted.get(id).is_some_and(Offer::open) {
             return;
         }
+        // The staff's work goes on from Staff, when the owner says so there; a bot that's paused
+        // or at its limit starts nothing.
+        self.bots_ensure(cx);
+        if self.staff().whose(id).is_some() {
+            self.forget_interrupted(id);
+            cx.notify();
+            return;
+        }
+        if let Some(why) = self.bot_of_thread(id).and_then(|b| {
+            self.staff_halted(&b).or_else(|| {
+                self.bot(&b)
+                    .filter(|b| b.paused)
+                    .map(|b| format!("{} is paused.", b.name))
+            })
+        }) {
+            if let Some(o) = self.interrupted.get_mut(id) {
+                o.state = ResumeState::Failed(why);
+            }
+            cx.notify();
+            return;
+        }
         // Picked up some other way meanwhile: nothing more to send.
         if self.turn_running(id) {
             self.forget_interrupted(id);

@@ -754,6 +754,7 @@ fn beside_old_talk(
     config.bot = outside.then(|| trek_agents::BotSession {
         rules: vec![],
         outside: true,
+        ..Default::default()
     });
     let account = (folder == Folder::Account).then_some(account);
     let run = runtime().block_on(run_session(

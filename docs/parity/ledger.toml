@@ -2513,6 +2513,95 @@ code = ["crates/trek-core/src/bots/mod.rs", "crates/trek-core/src/bots/mausbot.r
 tests = ["crates/trek-core/src/bots/telegram.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/manus.rs", "crates/trek-core/src/bots/responses.rs", "crates/trek-core/src/bots/custom.rs", "crates/trek-core/src/bots/grok_bot.rs", "crates/trek-core/src/bots/store.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/tests/bot_gateway.rs"]
 
 [[feature]]
+id = "bot-staff"
+area = "Notes"
+what = "Staff: the owner's bots working together. The owner asks the lead (a Trek bot that only reads); it hands parts to the others, each works in a thread of its own at its own access, their answers go back to the lead alone, quoted, and it reports. The Staff page shows who asked whom and who is waiting, with role names, Pause staff, the day's limits and a trail of every message and refusal"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "click staff-row", "wait 400", "count staff-start 1", "click staff-choose", "wait 300", "count staff-form 1", "count staff-pick* 5+", "click staff-cancel", "bots staff demo", "wait 400", "count staff-hello 1", "bots staff ask mock:staff Wren=mock:say Nine people asked | Quill=mock:staff Maple=You do it | Scout=Look for three posts", "wait 4000", "count task-allow 1", "click task-allow", "wait 1500", "count request-top* 1", "count task-gist* 3", "bots grok answer Three posts found", "wait 2500", "count request-report 1", "click staff-tab#1", "wait 400", "count trail-row* 8+", "click staff-tab#0", "wait 300", "bots staff ask mock:staff Wren=mock:long 600s", "wait 3000", "bots staff spent Wren=5.2", "wait 800", "count staff-limit 1", "click staff-limit-action", "wait 800", "count staff-limit 0", "click staff-pause", "wait 1000", "count staff-paused 1", "click staff-pause", "wait 800", "count staff-paused 0", "bots staff busy", "wait 500", "count task-allow 1", "count request-top* 2", "bots staff clear", "wait idle 5000"]
+code = ["crates/trek-core/src/staff/bus.rs", "crates/trek-core/src/staff/trail.rs", "crates/trek-ipc/src/staff.rs", "crates/trek-app/src/bots/staff.rs", "crates/trek-app/src/workspace/bot_staff.rs", "crates/trek-app/src/workspace/bot_access.rs"]
+tests = ["crates/trek-core/src/staff/bus.rs", "crates/trek-core/src/staff/trail.rs", "crates/trek-ipc/src/staff.rs", "crates/trek-app/src/workspace/bot_staff.rs", "crates/trek-app/tests/bot_staff.rs"]
+
+[[feature.promise]]
+what = "A request goes out to three bots and comes back, each answer to the lead alone, and a forged answer isn't one"
+macos = "crates/trek-app/tests/bot_staff.rs::a_request_goes_out_to_three_bots_and_comes_back"
+windows = "crates/trek-app/tests/bot_staff.rs::a_request_goes_out_to_three_bots_and_comes_back"
+linux = "crates/trek-app/tests/bot_staff.rs::a_request_goes_out_to_three_bots_and_comes_back"
+
+[[feature.promise]]
+what = "Only the lead hands out work: a bot that tries is refused, and the trail says so"
+macos = "crates/trek-app/tests/bot_staff.rs::a_bot_that_hands_work_on_is_refused"
+windows = "crates/trek-app/tests/bot_staff.rs::a_bot_that_hands_work_on_is_refused"
+linux = "crates/trek-app/tests/bot_staff.rs::a_bot_that_hands_work_on_is_refused"
+
+[[feature.promise]]
+what = "Pause staff stops every bot on it in the middle, and Resume picks up what they were doing"
+macos = "crates/trek-app/tests/bot_staff.rs::pause_staff_stops_everyone_and_resume_picks_it_up"
+windows = "crates/trek-app/tests/bot_staff.rs::pause_staff_stops_everyone_and_resume_picks_it_up"
+linux = "crates/trek-app/tests/bot_staff.rs::pause_staff_stops_everyone_and_resume_picks_it_up"
+
+[[feature.promise]]
+what = "A bot stops at its day's limit, and all of them at theirs, until the owner allows more"
+macos = "crates/trek-app/tests/bot_staff.rs::a_days_limit_stops_who_reached_it_until_the_owner_allows_more"
+windows = "crates/trek-app/tests/bot_staff.rs::a_days_limit_stops_who_reached_it_until_the_owner_allows_more"
+linux = "crates/trek-app/tests/bot_staff.rs::a_days_limit_stops_who_reached_it_until_the_owner_allows_more"
+
+[[feature.promise]]
+what = "Being asked by another bot gives a bot nothing it wasn't given, and the lead only reads"
+macos = "crates/trek-app/tests/bot_staff.rs::the_lead_only_reads_and_nobody_gains_by_being_asked"
+windows = "crates/trek-app/tests/bot_staff.rs::the_lead_only_reads_and_nobody_gains_by_being_asked"
+linux = "crates/trek-app/tests/bot_staff.rs::the_lead_only_reads_and_nobody_gains_by_being_asked"
+
+[[feature.promise]]
+what = "Another bot's words, and addresses in them, are never passed on to a bot"
+macos = "crates/trek-app/tests/bot_staff.rs::another_bots_words_never_go_on_to_a_bot"
+windows = "crates/trek-app/tests/bot_staff.rs::another_bots_words_never_go_on_to_a_bot"
+linux = "crates/trek-app/tests/bot_staff.rs::another_bots_words_never_go_on_to_a_bot"
+
+[[feature.promise]]
+what = "What comes from outside reaches the lead only quoted in an answer: no connections, no web, no other thread's transcript"
+macos = "crates/trek-app/tests/bot_staff.rs::the_lead_hears_the_outside_only_in_answers"
+windows = "crates/trek-app/tests/bot_staff.rs::the_lead_hears_the_outside_only_in_answers"
+linux = "crates/trek-app/tests/bot_staff.rs::the_lead_hears_the_outside_only_in_answers"
+
+[[feature.promise]]
+what = "A bot that runs over its limit is stopped in the middle of its turn"
+macos = "crates/trek-app/tests/bot_staff.rs::a_bot_is_stopped_in_the_middle_of_a_turn_that_runs_over"
+windows = "crates/trek-app/tests/bot_staff.rs::a_bot_is_stopped_in_the_middle_of_a_turn_that_runs_over"
+linux = "crates/trek-app/tests/bot_staff.rs::a_bot_is_stopped_in_the_middle_of_a_turn_that_runs_over"
+
+[[feature.promise]]
+what = "A removed bot stops, and its staff threads keep nothing of the owner's"
+macos = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
+windows = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
+linux = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
+
+[[feature.promise]]
+what = "No bot reads, starts or messages a thread Muse started, or one made from it"
+macos = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+windows = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+linux = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+
+[[feature.promise]]
+what = "Muse hears nothing of the staff's threads"
+macos = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+windows = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+linux = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+
+[[feature.promise]]
+what = "Muse hears nothing of a bot's threads once the bot or its group is removed"
+macos = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+windows = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+linux = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+
+[[feature.promise]]
+what = "A trail or a staff file changed outside Trek says so, and loosens nothing"
+macos = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
+windows = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
+linux = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
+
+[[feature]]
 id = "bots-muse"
 area = "Notes"
 what = "Muse (Meta's agent) in Bots: muse.ai itself, full size in the bot's page, in a browser profile of its own that the person signs in to once; sign-in windows and redirects stay in Trek, links out open in the default browser, files come down and go up, the microphone is asked for, and it follows Trek's theme"

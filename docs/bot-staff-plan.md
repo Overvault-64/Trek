@@ -19,6 +19,20 @@ buttons: D4), in its strict form: asked every time, no "Allow for
 session", not answered by Full access. That form already exists for App Store Connect's
 publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_call`).
 
+> **The lead's name (2026-12-13).** This plan calls the lead bot "Muse". Since then "Muse" also
+> means Meta's Muse (muse.ai), which controls Trek from outside through a connector of its own.
+> They are different things. In the app the lead goes by the name its owner gave it and the role
+> **Chief of staff**, never "Muse"; read "Muse" below as "the lead bot".
+>
+> **Phase 2 as built** is stricter than section 3 in two places. Only the lead hands out work, so a
+> chain is one step long (the plan allowed three). And nothing starts a request but the owner (the
+> plan allowed the lead two a day). MausBot's bots can't be on the staff.
+> A fresh reviewer's attacks (2026-12-13) tightened four more: the lead has no connections at all,
+> the calendar and reminders of section 2 included, so text from outside reaches it only as a
+> quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can
+> keep off the web; every task for a Grok Bot routine waits for the owner's OK; and a bot is
+> stopped at its limit in the middle of a turn.
+
 ## 1. What exists today, and the gaps
 
 ### Per bot
