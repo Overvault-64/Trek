@@ -664,9 +664,18 @@ fn canonical(model: &str) -> String {
     parts[..parts.len() - cut].join("-")
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The prices looked up on this thread: work a test can count, where its time would say as
+    /// much about the machine.
+    pub(crate) static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The price for `model` as `agent` serves it on `day` (UTC), and whether the id asks for fast
 /// processing (`-fast`, `-priority`). Devin's own prices come first for Devin's threads.
 pub fn price_on(model: &str, agent: &AgentId, day: NaiveDate) -> Option<(&'static Price, bool)> {
+    #[cfg(test)]
+    LOOKED_UP.set(LOOKED_UP.get() + 1);
     let mut key = canonical(model);
     let mut fast = false;
     loop {

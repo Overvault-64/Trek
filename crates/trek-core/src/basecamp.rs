@@ -1251,12 +1251,21 @@ impl<'a> SpendByDay<'a> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The reports `busiest_model` has gone through on this thread, for the test of how much work
+    /// a long history takes.
+    static REPORTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The model `usage` (by time) reported the most tokens for in `[from, to]`, if any report
 /// named one.
 fn busiest_model(usage: &[&UsageRow], from: i64, to: i64) -> Option<String> {
     let mut by: Vec<(String, &str, u64)> = vec![];
     let skip = usage.partition_point(|u| u.at < from);
     for u in usage[skip..].iter().take_while(|u| u.at <= to) {
+        #[cfg(test)]
+        REPORTS_READ.set(REPORTS_READ.get() + 1);
         let Some(m) = u.model.as_deref() else {
             continue;
         };
@@ -1952,52 +1961,8 @@ mod tests {
         );
     }
 
-    /// CPU time (user and kernel) the calling thread has used: work done, not time waited for a
-    /// core, so a machine busy with other builds doesn't change it much.
-    #[cfg(windows)]
-    fn thread_cpu() -> std::time::Duration {
-        use windows_sys::Win32::Foundation::FILETIME;
-        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
-        let zero = FILETIME {
-            dwLowDateTime: 0,
-            dwHighDateTime: 0,
-        };
-        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
-        // SAFETY: the pseudo-handle for this thread, and locals to write into.
-        unsafe {
-            GetThreadTimes(
-                GetCurrentThread(),
-                &mut created,
-                &mut exited,
-                &mut kernel,
-                &mut user,
-            )
-        };
-        let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-        // FILETIMEs count 100 ns ticks.
-        std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
-    }
-
-    #[cfg(target_os = "macos")]
-    fn thread_cpu() -> std::time::Duration {
-        let mut ts = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: plain syscall writing into a local.
-        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-        std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
-    }
-
-    /// Elsewhere, the wall clock: the bound below then holds only on a quiet machine.
-    #[cfg(not(any(windows, target_os = "macos")))]
-    fn thread_cpu() -> std::time::Duration {
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        START.get_or_init(std::time::Instant::now).elapsed()
-    }
-
     #[test]
-    fn all_time_over_a_long_busy_history_is_quick() {
+    fn all_time_over_a_long_busy_history_is_little_work() {
         // Two thousand threads over a year and a half, ten turns each: twenty thousand turns.
         const THREADS: usize = 2_000;
         const TURNS: usize = 10;
@@ -2070,14 +2035,13 @@ mod tests {
             s.update_thread(&t.id, |t| t.updated_at = start + TURNS as i64 * 600_000)
                 .unwrap();
         }
-        // What's measured is the CPU the work takes, not the time it waits for a core: pinned to
-        // two cores beside 24 busy loops, it took 1 to 17 s of wall time and 0.3 to 0.4 s of CPU
-        // (0.2 s alone). Nothing here runs on another thread (there are no imported histories to
-        // read a few at once), so the calling thread's CPU is all of it.
-        let (began, cpu_began) = (std::time::Instant::now(), thread_cpu());
-        let r = recap(&s, Range::All, &today).unwrap();
-        let (took, cpu) = (began.elapsed(), thread_cpu() - cpu_began);
-        eprintln!("all time: {cpu:?} of CPU, {took:?} in all");
+        // The work is counted, not timed: a runner twelve times slower than a desk's computer does
+        // as much of it.
+        let before = (crate::pricing::LOOKED_UP.get(), REPORTS_READ.get());
+        let (r, steps) = s.counting_steps(|| recap(&s, Range::All, &today).unwrap());
+        let priced = crate::pricing::LOOKED_UP.get() - before.0;
+        let reports = REPORTS_READ.get() - before.1;
+        eprintln!("all time: {priced} prices, {reports} reports, {steps} steps of SQLite's");
         assert_eq!(
             (r.threads, r.prompts, r.turns),
             (THREADS, THREADS * TURNS, THREADS * TURNS)
@@ -2090,19 +2054,13 @@ mod tests {
             r.buckets.iter().map(|b| b.prompts).sum::<usize>(),
             r.prompts
         );
-        // A fraction of a second of work (0.2 s alone); pricing every report on its own took over
-        // one. Ten times what it takes is far from noise and far below a per-report or quadratic
-        // step, which costs seconds on twenty thousand turns.
-        assert!(
-            cpu < std::time::Duration::from_secs(2),
-            "all time took {cpu:?} of CPU ({took:?} in all)"
-        );
-        // Only that it finishes: contention can stretch it many times over (up to 17 s with 24
-        // busy loops on two cores), so this catches a hang, not a slow step.
-        assert!(
-            took < std::time::Duration::from_secs(60),
-            "all time took {took:?} (the CPU it used: {cpu:?})"
-        );
+        // Priced once a day for each model (looked up twice), not once a report.
+        const DAYS: usize = 551;
+        assert!(priced <= DAYS * models.len() * 2, "{priced} prices");
+        // Each turn finds its own report, not its thread's ten.
+        assert_eq!(reports, THREADS * TURNS);
+        // Five million: each table read through once. Once a thread would be hundreds of millions.
+        assert!(steps < 10_000_000, "{steps} steps");
     }
 
     fn words(spans: &[Span]) -> String {
