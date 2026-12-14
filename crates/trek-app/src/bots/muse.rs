@@ -7,11 +7,12 @@
 //! Trek's toasts go up on the header above it (`toasts_top`).
 
 use super::BotsView;
+use super::fold::PAGE_LEAST;
 use crate::panels::browser::BrowserPanel;
 use crate::panels::browser::site::Site;
 use crate::ui;
 use crate::workspace::Route;
-use gpui_kit::component::{Selectable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -20,11 +21,6 @@ use trek_core::bots::{Bot, muse};
 
 /// The settings sheet's width.
 const SETTINGS_W: f32 = 440.;
-/// The list of bots' width (`BotsView::list`).
-const LIST_W: f32 = 300.;
-/// The narrowest the page gets beside its settings or the list of bots. Narrower, the settings
-/// take its place, and the list goes until it's asked for.
-const PAGE_LEAST: f32 = 380.;
 
 /// Muse's page, kept once opened: what's half typed there, and an answer coming in, are there
 /// when it's looked at again.
@@ -34,19 +30,8 @@ pub(super) struct Page {
     panel: Entity<BrowserPanel>,
     /// Where the page (with the settings beside it) was drawn last.
     area: Rc<Cell<Bounds<Pixels>>>,
-    /// The width of both: the page and the list of bots.
-    whole: Rc<Cell<Pixels>>,
     /// It was in the last frame, with room for it.
     drawn: bool,
-    /// Bots shows this page (or its settings, in its place).
-    here: bool,
-    /// Where the page has no room beside the list, the list was asked for.
-    list: bool,
-}
-
-/// Whether the page and the list of bots, in `whole`, leave the page too little.
-fn crowded(whole: Pixels) -> bool {
-    whole > px(0.) && whole < px(LIST_W + PAGE_LEAST)
 }
 
 /// Whether the page has room beside its settings, in `width` in all (none measured yet: it has).
@@ -86,10 +71,7 @@ impl BotsView {
                 home,
                 panel: cx.new(|cx| BrowserPanel::for_site(site, ws, window, cx)),
                 area: Rc::default(),
-                whole: Rc::default(),
                 drawn: false,
-                here: false,
-                list: false,
             });
         }
         let settings = self.settings;
@@ -98,10 +80,7 @@ impl BotsView {
         };
         let fits = room(page.area.get().size.width, settings);
         page.drawn = fits;
-        page.here = true;
-        let listed = !crowded(page.whole.get()) || page.list;
         let (panel, area, view) = (page.panel.clone(), page.area.clone(), cx.entity());
-        let whole = page.whole.clone();
         v_flex()
             .id("muse-page")
             .test_support()
@@ -114,10 +93,7 @@ impl BotsView {
                     move |bounds, window, _| {
                         let width = bounds.size.width;
                         let before = area.replace(bounds).size.width;
-                        let all = width + if listed { px(LIST_W) } else { px(0.) };
-                        let all_before = whole.replace(all);
-                        // Or room for the list came or went.
-                        if resized(before, width, settings) || crowded(all_before) != crowded(all) {
+                        if resized(before, width, settings) {
                             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
                         }
                     },
@@ -150,13 +126,7 @@ impl BotsView {
     pub(super) fn muse_undrawn(&mut self) {
         if let Some(page) = self.muse.as_mut() {
             page.drawn = false;
-            page.here = false;
         }
-    }
-
-    /// Whether the page has Bots to itself, the list of bots having no room beside it.
-    pub(super) fn muse_alone(&self) -> bool {
-        (self.muse.as_ref()).is_some_and(|p| p.here && !p.list && crowded(p.whole.get()))
     }
 
     /// Show Muse's native view only while its page is what's on screen: Bots is open on it, and
@@ -183,21 +153,9 @@ impl BotsView {
         (page.panel.read(cx).site_up()).then(|| page.area.get().origin.y)
     }
 
-    /// Muse's own buttons in its header: the list of bots where it has no room, and Reload.
-    pub(super) fn muse_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let page = self.muse.as_ref();
-        let list = page.filter(|p| crowded(p.whole.get())).map(|page| {
-            ui::icon_button("muse-list", crate::assets::Lucide::List, "Bots")
-                .selected(page.list)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(page) = this.muse.as_mut() {
-                        page.list = !page.list;
-                    }
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        let reload = ui::icon_button("muse-reload", crate::assets::Lucide::RotateCw, "Reload")
+    /// Muse's own button in its header: Reload.
+    pub(super) fn muse_reload(&self, cx: &mut Context<Self>) -> AnyElement {
+        ui::icon_button("muse-reload", crate::assets::Lucide::RotateCw, "Reload")
             .on_click(cx.listener(|this, _, window, cx| {
                 if let Some(page) = &this.muse {
                     page.panel
@@ -205,8 +163,7 @@ impl BotsView {
                         .update(cx, |p, cx| p.site_reload(window, cx));
                 }
             }))
-            .into_any_element();
-        list.into_iter().chain([reload]).collect()
+            .into_any_element()
     }
 
     /// Muse picked where a bot is added: it's added, with nothing to fill in, and its page opens
@@ -232,7 +189,7 @@ impl BotsView {
 
 #[cfg(test)]
 mod tests {
-    use super::{crowded, px, resized, room};
+    use super::{px, resized, room};
 
     #[test]
     fn muses_page_makes_way_for_its_settings_only_where_theres_no_room() {
@@ -250,12 +207,5 @@ mod tests {
         assert!(resized(px(1000.), px(700.), true), "no room beside it now");
         assert!(!resized(px(1000.), px(900.), true), "beside it as before");
         assert!(!resized(px(700.), px(600.), false), "no settings up");
-    }
-
-    #[test]
-    fn the_list_of_bots_makes_way_for_muses_page_in_a_narrow_window() {
-        assert!(!crowded(px(0.)), "nothing measured yet");
-        assert!(!crowded(px(1000.)));
-        assert!(crowded(px(520.)));
     }
 }

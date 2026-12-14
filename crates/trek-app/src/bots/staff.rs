@@ -329,6 +329,7 @@ impl BotsView {
     /// Nobody is on the staff yet.
     fn staff_start(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
+        let size = if self.narrow() { 64. } else { 84. };
         let bots: Vec<Bot> = self
             .workspace
             .read(cx)
@@ -342,6 +343,11 @@ impl BotsView {
         v_flex()
             .id("staff-start")
             .test_support()
+            .relative()
+            .children(
+                self.list_button(cx)
+                    .map(|b| div().absolute().top(px(14.)).left(px(14.)).child(b)),
+            )
             .flex_1()
             .min_w_0()
             .h_full()
@@ -353,7 +359,7 @@ impl BotsView {
                 h_flex().flex_wrap().justify_center().gap(px(6.)).children(
                     bots.iter()
                         .enumerate()
-                        .map(|(i, b)| div().id(("staff-start-bot", i)).child(avatar(b, 84.))),
+                        .map(|(i, b)| div().id(("staff-start-bot", i)).child(avatar(b, size))),
                 ),
             )
             .child(
@@ -492,6 +498,7 @@ impl BotsView {
                     .flex_1()
                     .min_w(px(150.))
                     .gap(px(11.))
+                    .children(self.list_button(cx))
                     .child(stack(&bots, 50.))
                     .child(
                         v_flex()
@@ -1668,7 +1675,7 @@ impl BotsView {
                 v_flex()
                     .w_full()
                     .max_w(px(640.))
-                    .px(px(28.))
+                    .px(self.form_margin())
                     .py(px(26.))
                     .gap(px(10.))
                     .children(body),
