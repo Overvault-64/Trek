@@ -19,12 +19,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, serve } from '../serve.mjs';
+import { quit } from './quit.mjs';
 
 const TOLERANCE = 0.005;
 const WIDTHS = [390, 768, 1024, 1440, 1700];
@@ -165,10 +166,6 @@ async function chrome(path) {
   const profile = mkdtempSync(join(tmpdir(), 'trek-site-test-'));
   const child = spawn(path, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
     '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const close = () => {
-    child.kill();
-    setTimeout(() => { try { rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); } catch { /* the system clears its temp folder */ } }, 300).unref();
-  };
   try {
     const address = await new Promise((ok, fail) => {
       let err = '';
@@ -214,10 +211,10 @@ async function chrome(path) {
         }
         return JSON.parse(await run(MEASURE));
       },
-      close() { try { ws.close(); } catch { /* already gone */ } close(); },
+      async close() { try { ws.close(); } catch { /* already gone */ } await quit(child, profile); },
     };
   } catch (e) {
-    close();
+    await quit(child, profile);
     throw e;
   }
 }
