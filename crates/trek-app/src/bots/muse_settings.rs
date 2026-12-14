@@ -328,7 +328,7 @@ impl BotsView {
                     Mode::Read => "It changes nothing in Trek.",
                     Mode::Ask => "Whatever it wants done waits for your yes.",
                     Mode::Run => {
-                        "What can be undone happens at once, with an Undo in Activity. Anything else waits for your yes."
+                        "Everyday things happen at once, starting and stopping threads too. Most have an Undo in Activity. Anything riskier waits for your yes."
                     }
                 },
                 cx,
