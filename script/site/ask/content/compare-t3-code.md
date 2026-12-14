@@ -81,6 +81,10 @@ Through Grok Build, which [runs locally on the Cursor SDK bundled with T3 Code](
 
 Yes. Settings › Import Threads lists the worktrees T3 Code left in ~/.t3/worktrees, and bringing them over makes each one a project and thread in Trek, with its agent session. The worktrees stay put ([details](/features/worktrees/)).
 
+### Are there other apps like these two?
+
+Yes. [T3 Code alternatives](/guides/t3-code-alternatives/) says who should stay with T3 Code and which app suits which need, and [a ranking](/guides/best-apps-to-run-coding-agents/) scores 15 apps on seven criteria.
+
 ## Sources
 
 - Trek: https://github.com/dokyit/Trek

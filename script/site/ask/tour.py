@@ -6,6 +6,7 @@ GLYPHS = Path(__file__).resolve().parents[3] / "ios/Trek/Assets.xcassets/Glyphs"
 NAMES = ["Claude Code", "Codex", "OpenCode", "Cursor", "GitHub Copilot",
          "Kimi", "Qwen Code", "Grok", "Devin", "Goose", "Amp", "Pi"]
 FAQ = [
+    ("What does ADE mean?", "ADE is short for agentic development environment, an app where you direct coding agents and review their work. Trek ADE is the app’s full name, Trek for short."),
     ("What does Trek cost?", "Trek is free and open source under Apache 2.0. Your agents’ subscriptions and API usage are separate."),
     ("Can I use my existing logins?", "Yes. Trek runs each agent’s own CLI. Sign in as you would in a terminal. You don’t need a Trek account."),
     ("Where does my code go?", "Threads, keys and settings stay on your computer. Prompts and code go to the agents and providers you choose, just as they do in a terminal."),
@@ -158,7 +159,7 @@ def home(capture, rows, installer, sponsors_enabled):
     return f'''<div class="summit">
     <section class="intro" id="top">
       <h1>Every agent. <span>One trail.</span></h1>
-      <p>Run Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.</p>
+      <p>Trek ADE runs Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.</p>
       {installer}
       <a class="mobile-download" href="{APP_STORE}">iPhone and iPad on the App Store ↗</a>
     </section>{capture}</div>

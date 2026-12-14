@@ -364,7 +364,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .thread main { padding-bottom: clamp(56px, 6vw, 96px); }
 /* Its two rows (.close-in, .foot-in) are inset 24px themselves, all a phone needs; the band adds what
    is left of the thread's own inset (5vw, up to 72px). */
-.close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); background: var(--bg); box-shadow: inset 0 1px 0 var(--bd); }
+.close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); padding-bottom: 24px; background: var(--bg); box-shadow: inset 0 1px 0 var(--bd); }
 /* Its right edge is the thread's: past 1440 the thread centres its content, so the band follows it. */
 @media (min-width: 1101px) {
   .close { --side: 0px; --centre: max(0px, (100vw - var(--side) - 1440px) / 2); padding-left: calc(var(--side) + var(--centre) + var(--pad)); padding-right: calc(var(--centre) + var(--pad)); }
@@ -850,7 +850,7 @@ html:not(.js) .views { display: none; }
 }
 
 /* Native controls stay at one CSS pixel per point, even on narrow screens. */
-.stage { position: relative; isolation: isolate; display: grid; place-items: center; overflow: hidden; min-width: 0; height: 412px; border: 1px solid var(--bd); background: var(--surface); border-radius: 20px; }
+.stage { position: relative; isolation: isolate; display: grid; place-items: center; overflow: hidden; min-width: 0; height: 412px; padding: 16px; border: 1px solid var(--bd); background: var(--surface); border-radius: 20px; }
 .context { position: absolute; inset: 0; opacity: .32; z-index: -1; mask-image: linear-gradient(150deg,#000 8%,#0005 96%); }
 .context img { position: absolute; left: -320px; top: -44px; max-width: none; }
 .scene-worktrees .context img { left: -12px; top: -145px; }
@@ -886,13 +886,14 @@ html:not(.js) .detail button { display: none; }
   .scene-inbox { height: 288px; }
   .scene-worktrees { height: 228px; }
 }
+/* The container is measured inside the stage's 16px padding. */
 .stage { container-type: inline-size; }
-@container (max-width: 465px) {
+@container (max-width: 433px) {
   .detail { max-width: calc(100% - 32px); }
   .detail img { max-width: 100%; }
   .scene-worktrees .detail img { max-width: none; }
 }
-@container (max-width: 310px) {
+@container (max-width: 278px) {
   .scene-worktrees .detail { max-width: none; zoom: .88; }
 }
 
@@ -909,7 +910,7 @@ html:not(.js) .detail button { display: none; }
 }
 
 .dot-trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
-.workspace { position: relative; border-top: 1px solid var(--bd); padding-block: 56px; min-height: min(43vw, 550px); display: flex; flex-direction: column; justify-content: center; }
+.workspace { position: relative; border-top: 1px solid var(--bd); padding: 56px 0; min-height: min(43vw, 550px); display: flex; flex-direction: column; justify-content: center; }
 .workspace details { width: 38%; border-bottom: 1px solid var(--bd); }
 .workspace summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; font: 560 clamp(22px,2vw,30px)/1.2 var(--display); padding: 16px 0; }
 .workspace summary::-webkit-details-marker { display: none; }
@@ -931,7 +932,7 @@ html:not(.js) .detail button { display: none; }
 .mobile-download:hover { color: var(--ink); text-decoration: underline; }
 .intro + .explorer { margin-top: 6px; }
 #download .mobile-download { margin-top: 6px; }
-.companion, .sponsorship { border-top: 1px solid var(--bd); padding-block: 64px; }
+.companion, .sponsorship { border-top: 1px solid var(--bd); padding: 64px 0; }
 .companion { display: grid; grid-template-columns: 42fr 51fr; gap: 7%; align-items: center; }
 .companion h2 { text-wrap: balance; }
 .companion p, .sponsorship p { margin-top: 18px; }
@@ -942,8 +943,8 @@ html:not(.js) .detail button { display: none; }
 .handsets { display: flex; align-items: flex-start; justify-content: center; gap: 5%; }
 .handsets picture { width: min(47.5%, 240px); }
 .handsets picture + picture { margin-top: 8%; }
-.handsets img { border-radius: 17% / 8.1%; display: block; width: 100%; height: auto; }
-.apple-credit { padding: 0 24px 24px; font-size: 13px; color: var(--ink-2); }
+.handsets img { display: block; width: 100%; height: auto; }
+.apple-credit { padding: 0 24px; font-size: 13px; color: var(--ink-2); }
 .sponsorship h2 { font-size: 36px; }
 .sponsorship p { max-width: 54ch; }
 @media (max-width: 800px) {
