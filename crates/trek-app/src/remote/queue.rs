@@ -16,7 +16,7 @@ fn shown(text: &str) -> String {
 
 impl Workspace {
     /// `t`'s queued follow-ups: after its running turn first, then those for its limit's reset.
-    pub(super) fn remote_queued(&self, t: &Thread) -> Vec<tr::QueuedMessage> {
+    pub(crate) fn remote_queued(&self, t: &Thread) -> Vec<tr::QueuedMessage> {
         let turn = self
             .live
             .get(&t.id)

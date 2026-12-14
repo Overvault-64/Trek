@@ -307,6 +307,8 @@ impl Workspace {
         let named = title.clone();
         // What its starter knows is in its prompt.
         let kept_from_muse = self.kept_from_muse(&parent);
+        // Only one of Muse's that the person let have Trek's tools gets here.
+        let muse = (parent.from_muse, parent.muse_allowed);
         // A worktree's branch is named after the title when there is one.
         let id = self
             .make_thread(
@@ -318,6 +320,7 @@ impl Workspace {
                     t.started_by = Some(by);
                     t.notify_starter = notify;
                     t.kept_from_muse = kept_from_muse;
+                    (t.from_muse, t.muse_allowed) = muse;
                     if let Some(title) = named {
                         t.title = title;
                     }
@@ -467,7 +470,7 @@ impl Workspace {
         t.continued_from = Some(caller.to_string());
         // An editor chat's work goes on in another editor chat.
         t.editor_chat = parent.editor_chat;
-        t.from_muse = parent.from_muse;
+        (t.from_muse, t.muse_allowed) = (parent.from_muse, parent.muse_allowed);
         t.kept_from_muse = self.kept_from_muse(&parent);
         self.store
             .save_thread(&t)

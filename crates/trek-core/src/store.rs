@@ -189,8 +189,12 @@ pub struct Thread {
     /// search, phones). Threads made before there were editor chats stay Agents threads.
     pub editor_chat: bool,
     /// Muse started it, or it was made from one Muse did (`bots::muse_control`): outside text
-    /// is at work in it, so it keeps to the safest access for good, whatever becomes of Muse.
+    /// is at work in it, so it keeps to the safest access, whatever becomes of Muse, until the
+    /// person lets it have more ([`Self::muse_allowed`]).
     pub from_muse: bool,
+    /// The person let this one of Muse's run above asking first: it's held to nothing their own
+    /// threads aren't from then on.
+    pub muse_allowed: bool,
     /// Made (a fork, a handoff, a start) from a thread that isn't Muse's to know of, such as
     /// another app's or a bot's: nor is this one, with what was in that in it.
     pub kept_from_muse: bool,
@@ -587,6 +591,7 @@ const THREAD_COLUMNS_ADDED: &[(&str, &str)] = &[
     ("account", "TEXT"),
     ("from_muse", "INTEGER NOT NULL DEFAULT 0"),
     ("kept_from_muse", "INTEGER NOT NULL DEFAULT 0"),
+    ("muse_allowed", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Threads from before `kept_from_muse`: what each was made from, as far as it's recorded. A fork
@@ -908,10 +913,11 @@ impl Store {
 
     // ---- threads ----
 
-    const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account, from_muse, kept_from_muse";
+    const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account, from_muse, kept_from_muse, muse_allowed";
 
     fn row_to_thread(r: &rusqlite::Row) -> rusqlite::Result<Thread> {
         let from_muse = r.get::<_, i64>(38)? != 0;
+        let muse_allowed = r.get::<_, i64>(40)? != 0;
         Ok(Thread {
             id: r.get(0)?,
             project_id: r.get(1)?,
@@ -920,7 +926,7 @@ impl Store {
             model: r.get(4)?,
             effort: Effort::parse(&r.get::<_, String>(5)?).unwrap_or_default(),
             // One of Muse's at any other level was saved by a Trek that didn't hold it to this.
-            hand_holding: match from_muse {
+            hand_holding: match from_muse && !muse_allowed {
                 true => crate::bots::access::Access::safe().level(),
                 false => enum_from(&r.get::<_, String>(6)?),
             },
@@ -970,6 +976,7 @@ impl Store {
             account: r.get(37)?,
             from_muse,
             kept_from_muse: r.get::<_, i64>(39)? != 0,
+            muse_allowed,
         })
     }
 
@@ -1072,6 +1079,7 @@ impl Store {
             account: None,
             from_muse: false,
             kept_from_muse: false,
+            muse_allowed: false,
         };
         self.save_thread(&t)?;
         Ok(t)
@@ -1115,7 +1123,7 @@ impl Store {
             }
         }
         // Kept prepared: every change to a thread saves it (a run's state, its title, its time),
-        // and an import saves each thread it finds, so the 40-column upsert isn't parsed and
+        // and an import saves each thread it finds, so the 41-column upsert isn't parsed and
         // planned again for each.
         c.prepare_cached(&SQL)?.execute(params![
             t.id,
@@ -1161,7 +1169,8 @@ impl Store {
             t.editor_chat as i64,
             t.account,
             t.from_muse as i64,
-            t.kept_from_muse as i64
+            t.kept_from_muse as i64,
+            t.muse_allowed as i64
         ])?;
         Ok(())
     }
@@ -1536,6 +1545,7 @@ impl Store {
             account: None,
             from_muse: false,
             kept_from_muse: false,
+            muse_allowed: false,
         })
     }
 
@@ -3447,7 +3457,7 @@ mod tests {
     #[test]
     fn muses_threads_are_read_back_held() {
         let s = Store::in_memory().unwrap();
-        let full = |muse: bool| {
+        let full = |muse: bool, allowed: bool| {
             let mut t = (s.create_thread(
                 None,
                 AgentId::Codex,
@@ -3456,15 +3466,17 @@ mod tests {
                 HandHolding::FullAccess,
             ))
             .unwrap();
-            t.from_muse = muse;
+            (t.from_muse, t.muse_allowed) = (muse, allowed);
             s.save_thread(&t).unwrap();
             t.id
         };
-        let (its, mine) = (full(true), full(false));
+        let (its, mine) = (full(true, false), full(false, false));
+        let allowed = full(true, true);
         let all = s.threads().unwrap();
         let level = |id: &str| all.iter().find(|t| t.id == id).unwrap().hand_holding;
         assert_eq!(level(&its), HandHolding::Supervised);
         assert_eq!(level(&mine), HandHolding::FullAccess);
+        assert_eq!(level(&allowed), HandHolding::FullAccess);
     }
 
     /// Threads made before `kept_from_muse` was kept, by what's recorded of where they came from.

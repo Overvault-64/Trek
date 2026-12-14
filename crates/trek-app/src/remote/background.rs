@@ -30,7 +30,7 @@ fn tail(output: &str) -> String {
 
 impl Workspace {
     /// What `t`'s agent runs in the background, as the strip lists it.
-    pub(super) fn remote_background(&self, t: &Thread) -> Vec<tr::BackgroundTask> {
+    pub(crate) fn remote_background(&self, t: &Thread) -> Vec<tr::BackgroundTask> {
         let Some(l) = self.live.get(&t.id) else {
             return vec![];
         };

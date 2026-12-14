@@ -66,6 +66,10 @@ fn for_the_phone(message: &str, title: &str) -> String {
         Some(("Muse wants to start this thread", _)) => muse("start"),
         Some(("Muse wants to send this message", _)) => muse("message"),
         Some(("Muse wants to stop this thread", _)) => muse("stop"),
+        // What else it asks for is on the card: it can be in Muse's own words.
+        _ if asked.starts_with("Muse wants to ") => {
+            format!("Needs your approval: Muse asks about “{title}”")
+        }
         _ => format!("Needs your approval: {title}"),
     }
 }
@@ -710,6 +714,15 @@ mod tests {
             let n = note_for("trek-abc", &said, Some("t1"), None, false, "m1");
             assert_eq!(n.message, "A thread needs your approval");
         }
+        let why = crate::workspace::attention::Why::asking(
+            "Muse wants to give “Tidy up” in acorn “Full access”",
+            "Now: Supervised",
+            None,
+        );
+        assert_eq!(
+            for_the_phone(&why.alert("Tidy up"), "Tidy up"),
+            "Needs your approval: Muse asks about “Tidy up”"
+        );
         // Other news goes as the banner says it.
         assert_eq!(
             for_the_phone("Finished: Fix the login bug", "Fix the login bug"),

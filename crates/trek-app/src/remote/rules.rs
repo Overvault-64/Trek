@@ -109,7 +109,7 @@ impl Workspace {
         )))
     }
 
-    pub(super) fn remote_rules(&self) -> tr::RulesList {
+    pub(crate) fn remote_rules(&self) -> tr::RulesList {
         tr::RulesList {
             rules: self
                 .settings

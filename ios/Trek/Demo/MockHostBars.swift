@@ -69,6 +69,9 @@ extension MockHost {
             ack(id)
             update(tid) { $0.pause = nil; $0.queued = nil; $0.needs = nil }
             _ = send(.send(threadId: tid, text: waiting, mode: nil, images: []), id: nil)
+        case .endMuseHour:
+            ack(id)
+            update(tid) { $0.museUntil = nil }
         case .stayOnAgent:
             guard thread(tid)?.pendingSwitch != nil else { refuse(bar: id, .conflict, "No switch waits for its next message"); return true }
             ack(id)

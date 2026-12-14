@@ -124,6 +124,41 @@ struct SwitchBar: View {
     }
 }
 
+/// Muse may message the thread without a card each time, as a yes to "for an hour" on one let it:
+/// how long that has left, and the end of it.
+struct MuseHourBar: View {
+    var thread: ThreadSummary
+    var until: Int64
+    @Environment(AppModel.self) private var model
+
+    /// "Muse can message for 52 min"; nil once it's over.
+    static func sentence(_ until: Int64, now: Int64) -> String? {
+        guard until > now else { return nil }
+        return "Muse can message for \(max(1, (until - now + 59_999) / 60_000)) min"
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { now in
+            if let said = Self.sentence(until, now: RemoteCard.nowMs(now.date)) {
+                HStack(spacing: 8) {
+                    Text(said)
+                        .font(.ui(.subheadline).weight(.medium))
+                        .foregroundStyle(Trek.foreground)
+                    Spacer(minLength: 0)
+                    BarButton(title: "End", strong: false) { model.endMuseHour(thread.id) }
+                        .accessibilityLabel("Have Muse ask again")
+                        .accessibilityIdentifier("muse-hour-end")
+                }
+                .padding(12)
+                .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous)
+                    .strokeBorder(Trek.foreground.opacity(0.12), lineWidth: 0.75))
+                .accessibilityElement(children: .contain)
+            }
+        }
+    }
+}
+
 /// What the next message carries to the new agent, as the Mac's preview card shows it.
 struct SwitchPreviewSheet: View {
     var threadID: String

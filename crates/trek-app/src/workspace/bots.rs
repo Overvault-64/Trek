@@ -207,6 +207,17 @@ impl Workspace {
         self.bot_log_save(id);
     }
 
+    /// [`Self::bot_note`] of a change, with what puts it back, if anything does.
+    pub(super) fn bot_note_change(
+        &mut self,
+        id: &str,
+        text: impl Into<String>,
+        undo: Option<bots::muse_control::Undo>,
+    ) {
+        self.bot_log_mut(id).note_change(text, undo);
+        self.bot_log_save(id);
+    }
+
     /// [`Self::bot_note`] of something minor: it goes first when there's too much to keep or show.
     pub(super) fn bot_note_minor(&mut self, id: &str, text: impl Into<String>, failed: bool) {
         self.bot_log_mut(id).note_minor(text, failed);

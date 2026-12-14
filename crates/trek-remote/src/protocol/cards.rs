@@ -248,4 +248,7 @@ pub struct CardActionRequest {
     pub thread_id: String,
     pub key: String,
     pub action: CardActionKind,
+    /// Merge only while this is the pull request's latest commit: one pushed since isn't merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }

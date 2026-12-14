@@ -135,6 +135,7 @@ impl Workspace {
                 }
                 self.continue_on_account(id, account, cx);
             }
+            tr::ThreadAction::EndMuseHour => self.muse_end_hour(id, cx),
             tr::ThreadAction::StayOnAgent => {
                 self.pending_switch(id).ok_or_else(|| {
                     tr::HostError::conflict("No switch waits for its next message")

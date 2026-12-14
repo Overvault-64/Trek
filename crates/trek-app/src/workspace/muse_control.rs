@@ -1,45 +1,45 @@
 //! Muse using Trek, the workspace's part (docs/muse.md; `trek_core::bots::muse_control` and
 //! `muse_link` are the rest): keeping the line to the person's Worker, and answering Muse's calls.
+//! What it looks at is `muse_looks.rs`, what it has done `muse_deeds.rs`.
 //!
 //! Every call is taken for someone else's until shown otherwise, as Muse reads email and web
 //! pages. So here, whatever the Worker let through:
 //!
+//! - Muse is a second caller of what a phone calls, through one door
+//!   ([`Workspace::muse_through`]): each request is looked up in `trek_remote::muse_policy`, which
+//!   has a word on every one there is, and refused unless it was let through as far as that says.
 //! - Muse sees and works in the projects the person let it into, and no others. Threads of bots,
 //!   sub-agents, side chats, other computers and no project aren't there for it.
-//! - Starting a thread, messaging one, and stopping one it didn't start each put a card on that
-//!   thread ([`Workspace::browser_ask_card`]), answered on this computer or the phone like any
-//!   other. Only starts can be let through ahead of time, by project.
+//! - What the policy wants a yes for puts a card up ([`Workspace::browser_ask_card`]), answered on
+//!   this computer or the phone like any other, every time. Nothing Muse calls answers a card.
 //! - Its threads are held to a bot's safe access ([`Workspace::thread_bot`]): they ask about
 //!   edits and commands, and have no connections and none of Trek's tools. That's on the thread
-//!   itself (`Thread::from_muse`), so it outlasts Muse.
-//! - No call answers a card, a question or a plan, and none goes over one.
+//!   itself (`Thread::from_muse`), so it outlasts Muse, and ends only with the person's word for
+//!   that thread (`Thread::muse_allowed`).
 
-use super::browser_use::MUSE_PREFIX;
-use super::lineage::ThreadState;
+use super::Workspace;
+use super::browser_use::{MUSE_HOUR_PREFIX, MUSE_PREFIX};
 use super::resume::ResumeState;
-use super::{Prefs, Workspace};
 use gpui_kit::{Context, Task};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::{Duration, Instant};
-use trek_agents::{Decision, Prompt};
-use trek_core::bots::access::Access;
 use trek_core::bots::http::Http;
 use trek_core::bots::muse_control::{
-    self as control, ANSWER_WITHIN, ASK_WAIT, About, Call, Control, MAX_ANSWER, MAX_WAITING,
-    MAX_WORKING, Mode, Pace, Request, State as Asked, said_by_muse,
+    self as control, ANSWER_WITHIN, Control, Mode, Pace, State as Asked, said_by_muse,
 };
-use trek_core::bots::muse_says::{self as says, Doing, Kind, Place, Wait};
+use trek_core::bots::muse_says as says;
+use trek_core::bots::muse_tools::{Call, Want};
 use trek_core::bots::{Bot, muse_link as link, reply};
-use trek_core::google::{self, Driver};
 use trek_core::interrupted::RESUME_MESSAGE;
 use trek_core::limit::CONTINUE;
-use trek_core::orchestrate::{final_answer, is_wake};
+use trek_core::orchestrate::is_wake;
 use trek_core::rewind::ends_turn;
-use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Thread, now_ms};
-use trek_core::{AgentId, HandHolding, ThreadSource};
+use trek_core::{AgentId, HandHolding};
+use trek_remote as tr;
+use trek_remote::muse_policy::{About as PolicyAbout, Class, Facts, ruling};
 
 /// What a card of Muse's says Trek always asks about.
 pub const EVERY_TIME_REASON: &str = "what Muse does here";
@@ -49,20 +49,30 @@ pub const THREAD_REASON: &str = "what Muse's threads do";
 const LOCKED: &str = "macOS needs your permission for Trek to read its keys: press Allow access.";
 
 /// Why what the person allowed isn't done.
-const CHANGED: &str = "Its agent or access changed while Muse waited.";
+pub(super) const CHANGED: &str = "Its agent or access changed while Muse waited.";
+/// What a call is told that Trek is still at the first of.
+pub(super) const PREPARING: &str = "Trek is still looking at what that would do. The same call again, with the same request_id, says how it stands.";
 
 /// Whether card `request` asks about something of Muse's.
 pub fn is_card(request: &str) -> bool {
     request.starts_with(MUSE_PREFIX)
 }
 
-/// The most starts that came to nothing told of unasked.
-const UNDONE: usize = 3;
-/// How much of the end of a thread that isn't in memory is read for what it said last.
-const TAIL: usize = 60;
+/// Whether card `request` is one whose yes can be for an hour ([`Workspace::muse_hour`]).
+pub fn offers_hour(request: &str) -> bool {
+    request.starts_with(MUSE_HOUR_PREFIX)
+}
 
-/// How often a waiting call looks whether the person has answered.
-const ANSWER_TICK: Duration = Duration::from_millis(150);
+/// What the button that says yes to more than card `request` alone is called.
+pub fn more_label(request: &str) -> &'static str {
+    match offers_hour(request) {
+        true => "Allow messages to this thread for an hour",
+        false => "Allow for session",
+    }
+}
+
+/// How often a waiting call looks whether there's an answer.
+const ANSWER_TICK: Duration = Duration::from_millis(100);
 
 /// The line, and what's in flight. Nothing here is saved.
 #[derive(Default)]
@@ -73,9 +83,13 @@ pub struct MuseState {
     key: Option<String>,
     /// How the line stands. `None`: Muse can't use Trek.
     pub state: Option<link::State>,
-    pace: Pace,
+    pub(super) pace: Pace,
     /// Calls waiting to hear what became of a request, by its id.
-    waiting: HashMap<String, Vec<async_channel::Sender<()>>>,
+    pub(super) waiting: HashMap<String, Vec<async_channel::Sender<()>>>,
+    /// Requests Trek is still finding out about, before there's anything to do or to ask.
+    pub(super) preparing: HashSet<String>,
+    /// Threads the person lets Muse message for a while: till when, and on what.
+    pub(super) hours: HashMap<String, (Instant, RunsOn)>,
     /// By thread, Muse's words that may go and can't yet (the agent's being updated, the history
     /// read): the request they're of, and what they may run on.
     held: HashMap<String, (String, RunsOn)>,
@@ -84,34 +98,27 @@ pub struct MuseState {
 }
 
 /// What a call is answered.
-type Answer = Result<String, String>;
+pub(super) type Answer = Result<String, String>;
 
-/// A call's answer now, or once the person has answered request `.0`.
-enum Said {
+/// A call's answer.
+pub(super) enum Said {
     Now(Answer),
+    /// Once the person has answered request `.0`, or it's done.
     When(String, async_channel::Receiver<()>),
+    /// Once Trek has found out, or `.1` when that takes longer than a call has.
+    Soon(async_channel::Receiver<Said>, Answer),
 }
 
-/// What a card of Muse's is for, once it's allowed.
-#[derive(Clone)]
-enum Act {
-    Start {
-        project: PathBuf,
-        prompt: String,
-        on: RunsOn,
-    },
-    Send {
-        message: String,
-        on: RunsOn,
-    },
-    /// The turn that was running when Muse asked, and no later one.
-    Stop {
-        turn: Option<Instant>,
-    },
+/// What a request is about (the policy's, without its borrow).
+enum MuseAbout {
+    Thread(String),
+    Project(String),
+    Notes,
+    Trek,
 }
 
 /// The agent and access a card said: when either has changed by the yes, nothing is done.
-type RunsOn = (AgentId, HandHolding);
+pub(super) type RunsOn = (AgentId, HandHolding);
 
 /// Trek's own words to an agent, that go on with the turn before them.
 fn goes_on(text: &str) -> bool {
@@ -138,6 +145,25 @@ fn began(items: &[Item]) -> bool {
     muse
 }
 
+/// Whether any of the last turn's messages is Muse's, an answer among them.
+fn had_a_say(items: &[Item]) -> bool {
+    let (mut muse, mut open) = (false, false);
+    for item in items {
+        match item {
+            Item::User { text, aside, .. } => {
+                if !aside {
+                    muse &= open || goes_on(text);
+                    open = true;
+                }
+                muse |= said_by_muse(text).is_some();
+            }
+            i if ends_turn(i) => open = false,
+            _ => {}
+        }
+    }
+    muse
+}
+
 impl Workspace {
     // ---------- the permission ----------
 
@@ -146,7 +172,11 @@ impl Workspace {
         self.muse_bot()?.control.as_ref()
     }
 
-    fn muse_change(&mut self, change: impl FnOnce(&mut Control), cx: &mut Context<Self>) {
+    pub(super) fn muse_change(
+        &mut self,
+        change: impl FnOnce(&mut Control),
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = self.muse_bot().map(|b| b.id.clone()) else {
             return;
         };
@@ -166,24 +196,46 @@ impl Workspace {
 
     pub fn muse_set_project(&mut self, project: &Path, on: bool, cx: &mut Context<Self>) {
         self.muse_change(|c| c.set_project(project, on), cx);
-        if !on {
-            self.muse_recall(Some(project), cx);
-        }
+        self.muse_recall_unshared(cx);
     }
 
-    /// What Muse asked for and hasn't got is off, in `project` or everywhere: its cards come
-    /// down, and a message of its that was allowed and hasn't gone yet doesn't go.
-    fn muse_recall(&mut self, project: Option<&Path>, cx: &mut Context<Self>) {
-        let threads: Vec<String> = (self.threads.iter())
-            .filter(|t| project.is_none_or(|p| self.project_dir(t).as_deref() == Some(p)))
+    /// Every project, those added later too, or the ones picked.
+    pub fn muse_set_all_projects(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.muse_change(|c| c.all_projects = on, cx);
+        self.muse_recall_unshared(cx);
+    }
+
+    /// The person's notes, read and written.
+    pub fn muse_set_notes(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.muse_change(|c| c.notes = on, cx);
+    }
+
+    /// [`Self::muse_recall`] where the project isn't shared any more.
+    fn muse_recall_unshared(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.muse_control() else { return };
+        // A card about no project's thread is about Trek, and stays.
+        let gone: Vec<String> = (self.threads.iter())
+            .filter(|t| self.project_dir(t).is_some_and(|p| !c.allows(&p)))
             .map(|t| t.id.clone())
             .collect();
+        self.muse_recall(Some(gone), cx);
+    }
+
+    /// What Muse asked for and hasn't got is off, in `only` or everywhere: its cards come
+    /// down, a message of its that was allowed and hasn't gone yet doesn't go, and it messages
+    /// no thread without a card.
+    fn muse_recall(&mut self, only: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let threads: Vec<String> = match only {
+            Some(only) => only,
+            None => self.threads.iter().map(|t| t.id.clone()).collect(),
+        };
         for (thread, card) in self.muse_cards() {
             if threads.contains(&thread) {
                 self.browser_withdraw(&thread, &card, cx);
             }
         }
         for id in threads {
+            self.bots.muse.hours.remove(&id);
             self.muse_unqueue(&id, cx);
             self.muse_unpause(&id, false, cx);
         }
@@ -206,7 +258,7 @@ impl Workspace {
 
     /// Muse's words just went to `thread`, as the person allowed on `on`. If they wait there,
     /// that's kept, to be looked at again when they go.
-    fn muse_hold(&mut self, thread: &str, request: &str, on: RunsOn) {
+    pub(super) fn muse_hold(&mut self, thread: &str, request: &str, on: RunsOn) {
         let waits = |l: &super::LiveThread| l.queued.iter().any(|q| said_by_muse(&q.0).is_some());
         if self.live.get(thread).is_some_and(waits) {
             (self.bots.muse.held).insert(thread.into(), (request.into(), on));
@@ -236,11 +288,29 @@ impl Workspace {
         cx.notify();
     }
 
-    fn muse_settle(&mut self, request: &str, state: Asked, cx: &mut Context<Self>) {
+    pub(super) fn muse_settle(&mut self, request: &str, state: Asked, cx: &mut Context<Self>) {
         self.muse_change(
             |c| {
                 if let Some(r) = c.request_mut(request) {
                     (r.state, r.at) = (state, now_ms());
+                }
+            },
+            cx,
+        );
+    }
+
+    /// The same, with what came of it.
+    pub(super) fn muse_came(
+        &mut self,
+        request: &str,
+        state: Asked,
+        came: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.muse_change(
+            |c| {
+                if let Some(r) = c.request_mut(request) {
+                    (r.state, r.at, r.about.came) = (state, now_ms(), came);
                 }
             },
             cx,
@@ -253,7 +323,7 @@ impl Workspace {
         let Some(p) = self.pause(thread) else { return };
         let queued = p.queued.iter().any(|q| said_by_muse(&q.text).is_some());
         let offline = p.offline;
-        if !queued && !(turn && (self.is_muse_thread(thread) || self.muse_began(thread))) {
+        if !queued && !(turn && (self.held_for_muse(thread) || self.muse_began(thread))) {
             return;
         }
         self.update_pause(thread, cx, |p| {
@@ -277,6 +347,16 @@ impl Workspace {
             Some(l) => began(&l.items[..]),
             None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| began(&i)),
         }
+    }
+
+    /// Whether Muse's words are in the turn `thread` is in, or was in last: they began it, or one of
+    /// its agent's questions was answered with them.
+    pub(super) fn muse_had_a_say(&self, thread: &str) -> bool {
+        self.muse_began(thread)
+            || match self.live.get(thread).filter(|l| l.loaded) {
+                Some(l) => had_a_say(&l.items[..]),
+                None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| had_a_say(&i)),
+            }
     }
 
     /// Whether Muse has written in `thread`, in this turn or one before.
@@ -306,7 +386,7 @@ impl Workspace {
         self.muse_recall(None, cx);
         // One a quit cut off isn't there to resume.
         for id in self.interrupted.keys().cloned().collect::<Vec<_>>() {
-            if self.is_muse_thread(&id) || self.muse_began(&id) {
+            if self.held_for_muse(&id) || self.muse_began(&id) {
                 self.forget_interrupted(&id);
             }
         }
@@ -322,7 +402,7 @@ impl Workspace {
         let (its, told): (Vec<String>, Vec<String>) = (self.live.keys())
             .filter(|id| !sent.contains(id))
             .cloned()
-            .partition(|id| self.is_muse_thread(id));
+            .partition(|id| self.held_for_muse(id));
         let resume = self.resume_message();
         for id in its.iter().chain(&told) {
             let began = self.muse_began(id);
@@ -368,10 +448,6 @@ impl Workspace {
         for id in paused {
             self.muse_unpause(&id, true, cx);
         }
-    }
-
-    pub fn muse_set_always(&mut self, project: &Path, on: bool, cx: &mut Context<Self>) {
-        self.muse_change(|c| c.set_always(project, on), cx);
     }
 
     /// The Worker written to its folder with a key of this Trek's, and the command that deploys
@@ -436,6 +512,12 @@ impl Workspace {
         }
     }
 
+    /// As if an hour had gone by, where a test asks for more than one has room for.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn muse_forget_pace(&mut self) {
+        self.bots.muse.pace = Pace::default();
+    }
+
     /// The line closed, its cards down, and the Worker told.
     fn muse_disconnect(&mut self, cx: &mut Context<Self>) {
         let Some(bot) = self.muse_bot() else { return };
@@ -443,7 +525,7 @@ impl Workspace {
         let worker = (bot.control.as_ref()).map(|c| c.worker.clone());
         self.muse_hang_up();
         self.bots.muse.pace = Pace::default();
-        self.muse_drop_waiting(cx);
+        self.muse_drop_waiting(false, cx);
         self.muse_halt(cx);
         if let (Some(keys), Some(worker)) = (keys, worker.filter(|w| !w.is_empty())) {
             trek_core::runtime().spawn(async move {
@@ -458,6 +540,7 @@ impl Workspace {
         let muse = &mut self.bots.muse;
         (muse.link, muse._line, muse.key) = (None, None, None);
         (muse.state, muse.test) = (None, None);
+        muse.hours.clear();
     }
 
     /// Both keys replaced: Muse's old one is refused from now, and Trek's goes as soon as the
@@ -474,7 +557,7 @@ impl Workspace {
         // Deployed again from the folder, the Worker takes the new one too.
         let _ = control::write_worker(&control::worker_dir(), &keys);
         self.bot_note(&id, "Replaced Muse's key", false);
-        self.muse_drop_waiting(cx);
+        self.muse_drop_waiting(false, cx);
         self.muse_halt(cx);
         self.muse_connect(cx);
         cx.notify();
@@ -532,19 +615,26 @@ impl Workspace {
     /// if it's on.
     pub(super) fn muse_begin(&mut self, cx: &mut Context<Self>) {
         if self.muse_control().is_some() {
-            self.muse_drop_waiting(cx);
+            self.muse_drop_waiting(true, cx);
             self.muse_connect(cx);
         }
     }
 
     /// Nothing waits on the person any more: each card is taken down, whoever waited on it hears,
-    /// and a thread made for one goes, as there's nothing in it.
-    fn muse_drop_waiting(&mut self, cx: &mut Context<Self>) {
+    /// and a thread made for one goes, as there's nothing in it. `began`: Trek just has.
+    fn muse_drop_waiting(&mut self, began: bool, cx: &mut Context<Self>) {
+        self.bots.muse.preparing.clear();
         let mut threads = vec![];
-        if self.muse_control().is_some_and(|c| c.waiting() > 0) {
+        let open = |r: &control::Request| matches!(r.state, Asked::Waiting | Asked::Doing);
+        if (self.muse_control()).is_some_and(|c| c.requests.iter().any(open)) {
             self.muse_change(
                 |c| {
                     for r in &mut c.requests {
+                        // Under way when Trek quit: how far it got isn't known.
+                        if r.state == Asked::Doing && began {
+                            (r.state, r.at) = (Asked::Failed, now_ms());
+                            r.about.came = "Trek quit while it was being done.".into();
+                        }
                         if r.state == Asked::Waiting {
                             (r.state, r.at) = (Asked::Dropped, now_ms());
                             threads.push(r.about.thread.clone());
@@ -653,9 +743,172 @@ impl Workspace {
         .detach();
     }
 
+    // ---------- what it may do ----------
+
+    /// Whether Muse may still do anything but look. Why not, for Muse.
+    pub(super) fn muse_may_act(&self) -> Result<(), String> {
+        let computer = self.muse_place(false).computer;
+        match self.muse_control() {
+            Some(c) if !c.on => Err("Muse is turned off in Trek, so nothing was done.".into()),
+            Some(c) if c.mode != Mode::Read => Ok(()),
+            _ => Err(format!(
+                "Muse may only look here, so nothing was done. That's changed in Trek on the {computer}: Bots, Muse, Settings."
+            )),
+        }
+    }
+
+    /// Whether what's easily undone happens without a card.
+    pub(super) fn muse_runs_trek(&self) -> bool {
+        self.muse_control()
+            .is_some_and(|c| c.on && c.mode == Mode::Run)
+    }
+
+    /// What of `t` the policy has to know.
+    pub(super) fn muse_facts_of(&self, t: &Thread) -> Facts {
+        let (agent, level) = self.muse_runs_on(t);
+        let above = level != HandHolding::Supervised;
+        // One of the person's own has their connections, Trek's Browser and what they always
+        // allow, so its agent can do things with a message that nobody is asked about.
+        let held = self.held_for_muse(&t.id) && Self::muse_reads_held(&agent);
+        Facts {
+            unasked: above || !held,
+            above,
+            muse: false,
+        }
+    }
+
+    /// Whether `project` is one Muse had cloned and the person has started nothing in: a start runs
+    /// what somebody else put there, hooks and all.
+    fn muse_strange(&self, project: &str) -> bool {
+        let Some(p) = self.project(project) else {
+            return true;
+        };
+        let at = |c: &std::path::PathBuf| {
+            *c == p.path || crate::system::canonical(c).as_ref() == Some(&p.path)
+        };
+        let theirs = |t: &Thread| t.project_id.as_deref() == Some(project) && !t.from_muse;
+        self.muse_control().is_some_and(|c| c.cloned.iter().any(at))
+            && !self.threads.iter().any(theirs)
+    }
+
+    /// What the policy says of `req`, going by what's in it and what Trek knows of what it names:
+    /// nothing whoever made it says.
+    fn muse_ruling(&self, req: &tr::HostRequest) -> (Class, MuseAbout) {
+        let mut facts = Facts::default();
+        let about = ruling(req, facts).about;
+        match req {
+            tr::HostRequest::NewThread { req, .. } => {
+                facts.above = req.access != Some(tr::Access::Supervised);
+                let agent = AgentId::from_key(&req.agent);
+                facts.unasked = facts.above
+                    || !Self::muse_reads_held(&agent)
+                    || self.muse_strange(&req.project_id);
+            }
+            tr::HostRequest::BotAction { req, .. } => {
+                use tr::BotActionRequest as B;
+                let (B::Pause { bot_id }
+                | B::Resume { bot_id }
+                | B::Remove { bot_id }
+                | B::SetKey { bot_id, .. }
+                | B::TakeOver { bot_id }
+                | B::TurnOff { bot_id }) = req;
+                facts.muse = self.muse_bot().is_none_or(|b| b.id == *bot_id);
+            }
+            _ => {
+                if let PolicyAbout::Thread(id) = about
+                    && let Some(t) = self.thread(id)
+                {
+                    facts = self.muse_facts_of(t);
+                }
+            }
+        }
+        let r = ruling(req, facts);
+        let about = match r.about {
+            PolicyAbout::Thread(id) => MuseAbout::Thread(id.to_string()),
+            PolicyAbout::Project(id) => MuseAbout::Project(id.to_string()),
+            PolicyAbout::Notes => MuseAbout::Notes,
+            PolicyAbout::Trek => MuseAbout::Trek,
+        };
+        (r.class, about)
+    }
+
+    /// What `req` needs before Muse has it.
+    pub(super) fn muse_class(&self, req: &tr::HostRequest) -> Class {
+        self.muse_ruling(req).0
+    }
+
+    /// The one way from Muse to what a phone calls. `req` goes no further unless the policy lets
+    /// it through at `most`, and what it's about is shared with Muse.
+    pub(super) fn muse_through(
+        &mut self,
+        req: tr::HostRequest,
+        most: Class,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (class, about) = self.muse_ruling(&req);
+        if class == Class::Never {
+            return Err(self.muse_never());
+        }
+        if !self.muse_control().is_some_and(|c| c.on) {
+            return Err("Muse is turned off in Trek, so nothing was done.".into());
+        }
+        if class > Class::Look {
+            self.muse_may_act()?;
+        }
+        if class > most {
+            return Err("That needs a yes in Trek first.".into());
+        }
+        match about {
+            MuseAbout::Thread(id) => {
+                // A sub-agent of Trek's goes by the thread that sent it out.
+                let of = (self.thread(&id).and_then(|t| t.parent_id.clone())).unwrap_or(id);
+                self.muse_thread(&of)?;
+            }
+            MuseAbout::Project(id) => {
+                let shared = (self.project(&id))
+                    .is_some_and(|p| self.muse_projects().iter().any(|(_, at)| *at == p.path));
+                if !shared {
+                    return Err("That project isn't shared with Muse.".into());
+                }
+            }
+            MuseAbout::Notes => self.muse_may_see_notes()?,
+            MuseAbout::Trek => {}
+        }
+        if let tr::HostRequest::Answer { req, .. } = &req {
+            self.muse_answers(&req.thread_id, Some(&req.request_id));
+        }
+        self.remote_request(req, cx);
+        Ok(())
+    }
+
+    /// What's answered in `thread` next is Muse's, if it's `request` that is; `None`: it's over.
+    pub(super) fn muse_answers(&mut self, thread: &str, request: Option<&str>) {
+        if let Some(live) = self.live.get_mut(thread) {
+            live.muse_answers = request.map(str::to_string);
+        }
+    }
+
+    pub(super) fn muse_never(&self) -> String {
+        format!(
+            "That isn't Muse's to ask for. The user changes it themselves in Trek on the {}.",
+            self.muse_place(false).computer
+        )
+    }
+
+    pub(super) fn muse_may_see_notes(&self) -> Result<(), String> {
+        match self.muse_control().is_some_and(|c| c.notes) {
+            true => Ok(()),
+            false => Err(format!(
+                "The user's notes aren't shared with Muse. That's changed in Trek on the {}: Bots, Muse, Settings.",
+                self.muse_place(false).computer
+            )),
+        }
+    }
+
     // ---------- calls ----------
 
-    /// Answer one of Muse's calls: now, or when the person has, if that's soon.
+    /// Answer one of Muse's calls: now, or when it's been worked out or the person has answered,
+    /// if that's soon.
     pub fn muse_call(&mut self, call: link::Call, cx: &mut Context<Self>) {
         let link::Call {
             key,
@@ -663,24 +916,31 @@ impl Workspace {
             args,
             answer,
         } = call;
-        let (request, rx) = match self.muse_answer(&key, &tool, &args, cx) {
-            Said::Now(Ok(text)) => return answer.send(text, false),
-            Said::Now(Err(why)) => return answer.send(why, true),
-            Said::When(request, rx) => (request, rx),
-        };
+        let mut said = self.muse_answer(&key, &tool, &args, cx);
+        if let Said::Now(said) = said {
+            return match said {
+                Ok(text) => answer.send(text, false),
+                Err(why) => answer.send(why, true),
+            };
+        }
         cx.spawn(async move |this, cx| {
-            // The word itself comes as the sender's going, so anything but "not yet" ends it.
             let since = Instant::now();
-            for _ in 0..ANSWER_WITHIN.as_millis() / ANSWER_TICK.as_millis() {
-                if since.elapsed() >= ANSWER_WITHIN
-                    || !matches!(rx.try_recv(), Err(async_channel::TryRecvError::Empty))
-                {
-                    break;
+            let said = loop {
+                match said {
+                    Said::Now(said) => break said,
+                    Said::Soon(rx, late) => match within(&rx, since, cx).await {
+                        Some(next) => said = next,
+                        None => break late,
+                    },
+                    Said::When(request, rx) => {
+                        within(&rx, since, cx).await;
+                        break this
+                            .update(cx, |ws, _| ws.muse_outcome(&request))
+                            .unwrap_or_else(|_| Err("Trek is closing.".into()));
+                    }
                 }
-                cx.background_executor().timer(ANSWER_TICK).await;
-            }
-            let said = this.update(cx, |ws, _| ws.muse_outcome(&request));
-            match said.unwrap_or_else(|_| Err("Trek is closing.".into())) {
+            };
+            match said {
                 Ok(text) => answer.send(text, false),
                 Err(why) => answer.send(why, true),
             }
@@ -715,27 +975,46 @@ impl Workspace {
                 return Said::Now(Err(why));
             }
         };
-        // Asked before, under the same request id: nothing new comes of it.
-        let again = call.request().is_some_and(|r| {
-            self.muse_control()
-                .is_some_and(|c| matches!(c.earlier(r, &call.what()), Ok(Some(_))))
-        });
-        let said = self.muse_do(&call, cx);
-        // What it came to, by what it's about; a card's answer is noted when it's given. A read,
-        // a retry or a refusal is minor: however many there are, what was done stays in sight.
-        let (label, about) = (call.label(), self.muse_about(&call));
-        let (text, failed) = match &said {
-            Said::Now(_) if again => (format!("{label}{about}: asked again"), false),
-            Said::Now(Ok(_)) => (format!("{label}{about}: allowed"), false),
-            Said::Now(Err(why)) => (format!("{label}{about}: refused. {why}"), true),
-            Said::When(..) => (format!("{label}{about}: waiting for you"), false),
+        let label = format!("{}{}", call.label(), self.muse_about(&call));
+        let (want, request) = match &call {
+            Call::Do { want, request } => (want, request),
+            _ => {
+                let said = self.muse_look(&call, &label, cx);
+                if let Said::Now(answer) = &said {
+                    self.muse_note_look(&label, answer.as_ref().err());
+                }
+                cx.notify();
+                return said;
+            }
         };
-        match call.request().is_none() || again || failed {
-            true => self.bot_note_minor(&id, text, failed),
-            false => self.bot_note(&id, text, failed),
+        // Asked before, under the same request id: nothing new comes of it.
+        let again = self
+            .muse_control()
+            .is_some_and(|c| matches!(c.earlier(request, &call.what()), Ok(Some(_))));
+        let said = self.muse_do(want, request, &call.what(), &label, cx);
+        // What was done is noted where it's done, and a card's answer when it's given. A retry or
+        // a refusal is minor: however many there are, what was done stays in sight.
+        match &said {
+            _ if again => self.bot_note_minor(&id, format!("{label}: asked again"), false),
+            Said::Now(Err(why)) => {
+                self.bot_note_minor(&id, format!("{label}: refused. {why}"), true);
+            }
+            _ => {}
         }
         cx.notify();
         said
+    }
+
+    /// Note that Muse looked at something, or why it couldn't.
+    pub(super) fn muse_note_look(&mut self, label: &str, why: Option<&String>) {
+        let Some(id) = self.muse_bot().map(|b| b.id.clone()) else {
+            return;
+        };
+        let text = match why {
+            None => format!("{label}: allowed"),
+            Some(why) => format!("{label}: refused. {why}"),
+        };
+        self.bot_note_minor(&id, text, why.is_some());
     }
 
     /// Note a refusal once, not for each of a flood.
@@ -749,67 +1028,72 @@ impl Workspace {
 
     /// The thread or project a call is about, as the Activity names it: only one Muse may see.
     fn muse_about(&self, call: &Call) -> String {
-        let named = match call {
-            Call::ReadThread { thread } | Call::Send { thread, .. } | Call::Stop { thread, .. } => {
-                (self.muse_thread(thread).ok()).map(|(t, _)| t.title.clone())
-            }
+        let thread = match call {
+            Call::ReadThread { thread, .. } => Some(thread.as_str()),
             // Where, and not the thread, which goes by its own title once it's answered.
-            Call::Start { project, .. } => {
+            Call::Do {
+                want: Want::Start { project, .. },
+                ..
+            } => {
                 let project = self.muse_project(project).ok();
                 return project
                     .map(|p| format!(" in “{}”", p.0))
                     .unwrap_or_default();
             }
+            Call::Do { want, .. } => want.thread(),
             _ => None,
         };
-        named.map(|n| format!(" “{n}”")).unwrap_or_default()
+        thread
+            .and_then(|t| self.muse_thread(t).ok())
+            .map(|(t, _)| format!(" “{}”", t.title))
+            .unwrap_or_default()
     }
 
-    fn muse_do(&mut self, call: &Call, cx: &mut Context<Self>) -> Said {
-        let (Some(request), what) = (call.request(), call.what()) else {
-            return match call {
-                Call::ListProjects => {
-                    let place = self.muse_place(false);
-                    Said::Now(Ok(says::projects(&self.muse_names(), place.computer)))
-                }
-                Call::ListThreads { project, find } => {
-                    Said::Now(self.muse_list(project.as_deref(), find.as_deref()))
-                }
-                Call::ReadThread { thread } => Said::Now(self.muse_read(thread)),
-                _ => Said::Now(Ok(says::needs(&self.muse_threads(None), now_ms()))),
-            };
-        };
-        if self.muse_control().is_none_or(|c| c.mode != Mode::Start) {
-            return Said::Now(Err(format!(
-                "Muse may only read here, so nothing was done. That's changed in Trek on the {}: Bots, Muse, Settings.",
-                self.muse_place(false).computer
-            )));
+    /// Do what Muse asks, put it to the person, or say why neither.
+    fn muse_do(
+        &mut self,
+        want: &Want,
+        request: &str,
+        what: &str,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> Said {
+        if let Err(why) = self.muse_may_act() {
+            return Said::Now(Err(why));
         }
         // A retry gets what became of the first, or waits for it again.
-        let earlier = self.muse_control().map(|c| c.earlier(request, &what));
+        let earlier = self.muse_control().map(|c| c.earlier(request, what));
         match earlier {
             Some(Err(why)) => return Said::Now(Err(why)),
             Some(Ok(Some(r))) => {
                 return match r.state {
-                    Asked::Waiting => self.muse_wait(request),
+                    Asked::Waiting | Asked::Doing => self.muse_wait(request),
                     _ => Said::Now(self.muse_outcome(request)),
                 };
             }
             _ => {}
         }
-        let done = match call {
-            Call::Start {
-                project, prompt, ..
-            } => self.muse_start(project, prompt, request, &what, cx),
-            Call::Send {
-                thread, message, ..
-            } => self.muse_send(thread, message, request, &what, cx),
-            Call::Stop { thread, .. } => self.muse_stop(thread, request, &what, cx),
-            _ => Err("Trek has no such tool.".into()),
+        if self.bots.muse.preparing.contains(request) {
+            return Said::Now(Ok(PREPARING.into()));
+        }
+        let done = match want {
+            Want::Start {
+                project,
+                prompt,
+                on,
+            } => self.muse_start(project, prompt, on, request, what, cx),
+            Want::Send { thread, message } => self.muse_send(thread, message, request, what, cx),
+            Want::Stop { thread } => self.muse_stop(thread, request, what, cx),
+            _ => return self.muse_want(want, request, what, label, cx),
         };
+        self.muse_said(done, request)
+    }
+
+    /// What a request just made is answered: what came of it, or that once there's something.
+    pub(super) fn muse_said(&mut self, done: Result<Asked, String>, request: &str) -> Said {
         match done {
             Err(why) => Said::Now(Err(why)),
-            Ok(Asked::Waiting) => self.muse_wait(request),
+            Ok(Asked::Waiting | Asked::Doing) => self.muse_wait(request),
             Ok(_) => Said::Now(self.muse_outcome(request)),
         }
     }
@@ -833,756 +1117,39 @@ impl Workspace {
             return Err("Trek no longer has that request.".into());
         };
         let thread = (self.muse_thread(&r.about.thread).ok()).map(|(t, p)| self.muse_told(t, &p));
-        Ok(says::outcome(
+        let said = says::outcome(
             &self.muse_asked(r),
             thread.as_ref(),
             self.muse_place(true),
             self.muse_place(false),
             now_ms(),
-        ))
-    }
-
-    // ---------- what Muse sees ----------
-
-    /// The projects Muse is let into that Trek still has: name and folder.
-    fn muse_projects(&self) -> Vec<(String, PathBuf)> {
-        let Some(c) = self.muse_control() else {
-            return vec![];
-        };
-        self.workspace_projects()
-            .into_iter()
-            .filter(|p| c.allows(&p.path))
-            .map(|p| (p.name.clone(), p.path.clone()))
-            .collect()
-    }
-
-    /// Their names and ids.
-    fn muse_names(&self) -> Vec<(String, String)> {
-        (self.muse_projects().into_iter())
-            .map(|(name, path)| (name, control::project_id(&path)))
-            .collect()
-    }
-
-    /// The shared project called `wanted`, or with that id.
-    fn muse_project(&self, wanted: &str) -> Result<(String, PathBuf), String> {
-        let computer = self.muse_place(false).computer;
-        let at = says::pick_project(&self.muse_names(), wanted, computer)?;
-        Ok(self.muse_projects().swap_remove(at))
-    }
-
-    /// Where the person answers what waits for them: here, and on an iPhone or iPad that's paired
-    /// while this computer takes calls from one. A card of Muse's (`its`) only one that shows it
-    /// whole can allow, so an older app isn't named for that.
-    fn muse_place(&self, its: bool) -> Place {
-        let names: Vec<&str> = (self.remote.iter())
-            .flat_map(|r| &r.devices)
-            .filter(|d| d.platform.as_deref() == Some("ios"))
-            .filter(|d| !its || d.can(trek_remote::can::ALLOW_MUSE))
-            .map(|d| d.name.as_str())
-            .collect();
-        let pad = |n: &&str| n.contains("iPad");
-        Place {
-            phone: match names.is_empty() {
-                true => None,
-                false if names.iter().all(pad) => Some("iPad"),
-                false => Some("iPhone"),
-            },
-            computer: trek_words::words()
-                .this_computer
-                .trim_start_matches("this "),
+        );
+        match r.state {
+            Asked::Failed => Err(said),
+            _ => Ok(said),
         }
     }
+}
 
-    /// Whether `t` isn't Muse's to know of, in a project it's let into or not. What's made from
-    /// it (a fork, a handoff, a thread its agent starts) has what's in it, and isn't either.
-    pub(super) fn kept_from_muse(&self, t: &Thread) -> bool {
-        t.kept_from_muse
-            || t.parent_id.is_some()
-            || t.side_of.is_some()
-            || t.editor_chat
-            // Another app's thread is the person's and that app's, gone on with here or not.
-            || t.source != ThreadSource::Trek
-            || t.imported_title.is_some()
-            || crate::machines::is_remote(&t.id)
-            || self.bot_of_thread(&t.id).is_some()
-    }
-
-    /// The project of `t`, if `t` is a thread Muse may know of.
-    fn muse_sees(&self, t: &Thread, projects: &[(String, PathBuf)]) -> Option<(String, PathBuf)> {
-        if t.archived_at.is_some() || self.kept_from_muse(t) {
+/// What `rx` brings before the time a call has is over. `None`: nothing did.
+async fn within<T>(
+    rx: &async_channel::Receiver<T>,
+    since: Instant,
+    cx: &mut gpui_kit::AsyncApp,
+) -> Option<T> {
+    for _ in 0..ANSWER_WITHIN.as_millis() / ANSWER_TICK.as_millis() {
+        match rx.try_recv() {
+            Ok(v) => return Some(v),
+            // The word itself comes as the sender's going.
+            Err(async_channel::TryRecvError::Closed) => return None,
+            Err(async_channel::TryRecvError::Empty) => {}
+        }
+        if since.elapsed() >= ANSWER_WITHIN {
             return None;
         }
-        let dir = self.project_dir(t)?;
-        projects.iter().find(|(_, path)| *path == dir).cloned()
+        cx.background_executor().timer(ANSWER_TICK).await;
     }
-
-    /// Thread `id` and its project's name, if Muse may know of it. Any other is said the same of,
-    /// there or not.
-    fn muse_thread(&self, id: &str) -> Result<(&Thread, String), String> {
-        let projects = self.muse_projects();
-        self.thread(id)
-            .and_then(|t| Some((t, self.muse_sees(t, &projects)?.0)))
-            .ok_or_else(|| "There's no such thread in the projects shared with Muse.".to_string())
-    }
-
-    /// Request `r` as Muse is told of it.
-    fn muse_asked(&self, r: &Request) -> says::Asked {
-        let About {
-            kind,
-            title,
-            project,
-            ..
-        } = &r.about;
-        let known = (self.workspace_projects().into_iter()).find(|p| p.path == *project);
-        let folder = project.file_name().unwrap_or_default();
-        says::Asked {
-            kind: *kind,
-            state: r.state,
-            at: r.at,
-            title: title.clone(),
-            project: known.map_or_else(|| folder.to_string_lossy().into(), |p| p.name.clone()),
-        }
-    }
-
-    /// Thread `t` as Muse is told of it, without its agent's words.
-    fn muse_told(&self, t: &Thread, project: &str) -> says::Thread {
-        let now = now_ms();
-        let last = self.muse_control().and_then(|c| c.last_of(&t.id));
-        // Its card has just been answered, and what comes of that is a moment away.
-        let asked = last
-            .filter(|r| r.state == Asked::Waiting)
-            .map(|r| r.about.kind);
-        let doing = match self.thread_state(&t.id) {
-            ThreadState::Finished if asked.is_some() => Doing::Waits {
-                what: Wait::Muse(asked.unwrap_or_default()),
-                place: self.muse_place(true),
-            },
-            ThreadState::NeedsApproval => {
-                let what = self.muse_waits_for(&t.id);
-                let its = matches!(what, Wait::Muse(_));
-                Doing::Waits {
-                    what,
-                    place: self.muse_place(its),
-                }
-            }
-            ThreadState::Working => Doing::Works {
-                since: (self.live.get(&t.id).and_then(|l| l.turn_started))
-                    .map(|at| now - at.elapsed().as_millis() as i64),
-            },
-            ThreadState::Paused => Doing::Paused,
-            ThreadState::Finished => Doing::Finished { at: t.updated_at },
-            ThreadState::Failed => Doing::Failed { at: t.updated_at },
-        };
-        // A start that came to nothing left no thread, or one the person went on with.
-        let undone = last
-            .filter(|r| r.about.kind != Kind::Start && Self::muse_undone_lately(r, now))
-            .map(|r| self.muse_asked(r));
-        says::Thread {
-            id: t.id.clone(),
-            title: t.title.clone(),
-            project: project.to_string(),
-            doing,
-            says: None,
-            undone,
-        }
-    }
-
-    fn muse_undone_lately(r: &Request, now: i64) -> bool {
-        !matches!(r.state, Asked::Waiting | Asked::Done) && now - r.at < says::ASKED_LATELY_MS
-    }
-
-    /// What the person has to do in `thread`, which waits for them.
-    fn muse_waits_for(&self, thread: &str) -> Wait {
-        let Some(card) = (self.live.get(thread)).and_then(|l| l.permissions.first()) else {
-            return Wait::Answer;
-        };
-        if is_card(&card.request_id) {
-            let asked = self.muse_control().and_then(|c| c.last_of(thread));
-            return Wait::Muse(asked.map(|r| r.about.kind).unwrap_or_default());
-        }
-        match &card.prompt {
-            Some(Prompt::Questions(_)) => Wait::Question,
-            Some(Prompt::Plan(_)) => Wait::Plan,
-            Some(Prompt::Secret { .. }) => Wait::Secret,
-            None => Wait::Approval(
-                (card.call.as_ref()).and_then(|call| control::approval_for(call, &card.detail)),
-            ),
-        }
-    }
-
-    /// What `thread`'s agent said last, and when its last turn ended. One at work is in memory, and
-    /// may have said it hundreds of steps ago. Another is read from its end only, however long it
-    /// is: its answer is there.
-    fn muse_last_words(&self, thread: &str) -> (Option<String>, Option<i64>) {
-        let end = |items: &[Item]| {
-            let at = items.iter().rev().find_map(|i| match i {
-                Item::TurnEnd { at, .. } => Some(*at),
-                _ => None,
-            });
-            (final_answer(items, None), at)
-        };
-        match self.live.get(thread).filter(|l| l.loaded) {
-            Some(l) => end(&l.items[..]),
-            None => end(&self.store.last_items(thread, TAIL).unwrap_or_default()),
-        }
-    }
-
-    /// The threads Muse may know of, latest first: all of them, or `project`'s.
-    fn muse_threads(&self, project: Option<&Path>) -> Vec<says::Thread> {
-        let mut projects = self.muse_projects();
-        projects.retain(|(_, path)| project.is_none_or(|p| p == path));
-        let mut seen: Vec<(&Thread, String)> = (self.threads.iter())
-            .filter_map(|t| Some((t, self.muse_sees(t, &projects)?.0)))
-            .collect();
-        seen.sort_by_key(|(t, _)| std::cmp::Reverse(t.updated_at));
-        (seen.iter())
-            .map(|(t, project)| self.muse_told(t, project))
-            .collect()
-    }
-
-    /// What the agents are doing, in one project or in all of them; or those with `find` in the
-    /// title.
-    fn muse_list(&self, project: Option<&str>, find: Option<&str>) -> Answer {
-        if self.muse_projects().is_empty() {
-            return Ok(says::projects(&[], self.muse_place(false).computer));
-        }
-        let project = match project {
-            Some(p) => Some(self.muse_project(p)?.1),
-            None => None,
-        };
-        let now = now_ms();
-        let mut threads = self.muse_threads(project.as_deref());
-        if let Some(find) = find {
-            let words = find.to_lowercase();
-            threads.retain(|t| {
-                let title = t.title.to_lowercase();
-                words.split_whitespace().all(|w| title.contains(w))
-            });
-        }
-        // Only those listed are read for what they said.
-        let most = find.map_or(says::MAX_LATELY, |_| says::MAX_FOUND);
-        let (mut working, mut others) = (0, 0);
-        for t in &mut threads {
-            let (nth, most) = match t.doing {
-                Doing::Waits { .. } => continue,
-                Doing::Works { .. } => (&mut working, says::MAX_BUSY),
-                _ => (&mut others, most),
-            };
-            *nth += 1;
-            if *nth <= most {
-                let (words, ended) = self.muse_last_words(&t.id);
-                t.says = words;
-                if let (Doing::Finished { at }, Some(ended)) = (&mut t.doing, ended) {
-                    *at = ended;
-                }
-            }
-        }
-        // What it asked to start and left no thread, newest first.
-        let undone: Vec<says::Asked> = (self.muse_control().into_iter())
-            .flat_map(|c| c.requests.iter().rev().map(move |r| (c, r)))
-            .filter(|(c, r)| c.allows(&r.about.project) && Self::muse_undone_lately(r, now))
-            .filter(|(_, r)| project.as_ref().is_none_or(|p| *p == r.about.project))
-            .filter(|(_, r)| r.about.kind == Kind::Start && self.thread(&r.about.thread).is_none())
-            .take(UNDONE)
-            .map(|(_, r)| self.muse_asked(r))
-            .collect();
-        Ok(says::threads(&threads, &undone, find, now))
-    }
-
-    fn muse_read(&self, id: &str) -> Answer {
-        let (t, project) = match self.muse_thread(id) {
-            Ok(found) => found,
-            // One it asked to start and the person didn't let begin: that's what became of it.
-            Err(why) => {
-                let asked = (self.muse_control())
-                    .and_then(|c| c.last_of(id).filter(|r| c.allows(&r.about.project)))
-                    .filter(|r| !matches!(r.state, Asked::Waiting | Asked::Done));
-                let place = self.muse_place(true);
-                return asked
-                    .map(|r| says::outcome(&self.muse_asked(r), None, place, place, now_ms()))
-                    .ok_or(why);
-            }
-        };
-        let mut told = self.muse_told(t, &project);
-        let (_, ended) = self.muse_last_words(id);
-        if let (Doing::Finished { at }, Some(ended)) = (&mut told.doing, ended) {
-            *at = ended;
-        }
-        // What went wrong may name an account or a plan: that's between Trek and the person.
-        let answer = match told.doing {
-            Doing::Failed { .. } => None,
-            _ => self.thread_answer(id),
-        };
-        let answer = answer.map(|a| control::for_muse(&a, MAX_ANSWER));
-        Ok(says::thread(&told, answer.as_deref(), now_ms()))
-    }
-
-    // ---------- what Muse asks to have done ----------
-
-    /// Whether `thread` is one Muse started, or was made from one: it's held to a bot's safe
-    /// access.
-    pub fn is_muse_thread(&self, thread: &str) -> bool {
-        self.thread(thread).is_some_and(|t| t.from_muse)
-    }
-
-    /// The level `thread` may run at when `level` is picked for it, however it's picked: one Muse
-    /// started stays at asking first.
-    pub(super) fn level_for(&self, thread: Option<&str>, level: HandHolding) -> HandHolding {
-        match thread.is_some_and(|t| self.is_muse_thread(t)) {
-            true => Access::safe().level(),
-            false => level,
-        }
-    }
-
-    /// Whether `thread` is one of Muse's whose agent asks about everything it asks about again,
-    /// whatever it was told for the session or by a rule: Claude Code, told to
-    /// (`trek_agents::BotSession::outside`).
-    pub(super) fn asks_always_for_muse(&self, thread: &str) -> bool {
-        self.is_muse_thread(thread)
-            && (self.thread(thread)).is_some_and(|t| t.agent == AgentId::ClaudeCode)
-    }
-
-    /// Why `thread`, when it's a bot's or one Muse started, can't move to `agent`: one that
-    /// wouldn't keep to what it was given.
-    pub(super) fn held_from(&self, thread: &str, agent: &AgentId) -> Option<String> {
-        self.thread_bot(thread)?;
-        let t = self.thread(thread).filter(|t| t.agent != *agent)?;
-        Self::bot_refusal(agent, t.cwd.as_deref())
-    }
-
-    /// Whether Trek hears of every file `agent` opens outside its project. Codex's sandbox keeps
-    /// it from writing, not from reading: a start on it is always for the person to allow.
-    fn muse_reads_held(agent: &AgentId) -> bool {
-        matches!(agent, AgentId::ClaudeCode | AgentId::Direct(_))
-    }
-
-    /// What a thread of Muse's runs on: the composer's agent, or the first that's ready and
-    /// keeps to what it's given, as bots run.
-    fn muse_prefs(&self, project: &Path) -> Result<Prefs, String> {
-        let mut prefs = self.draft_prefs.clone();
-        let fits = |a: &AgentId| {
-            google::check(a, Some(project), Driver::StartThread)
-                .err()
-                .or_else(|| Self::bot_refusal(a, Some(project)))
-        };
-        if let Some(why) = fits(&prefs.agent) {
-            let other = (self.ready_agents_found().into_iter()).find(|a| fits(a).is_none());
-            prefs.agent = other.ok_or(why)?;
-            prefs.model = None;
-        }
-        prefs.worktree = false;
-        prefs.plan = false;
-        prefs.hand_holding = Access::safe().level();
-        Ok(prefs)
-    }
-
-    /// Start a thread in `project`: made now, with a card on it that says the whole prompt, and
-    /// begun when the person allows it (or at once, where they let Muse start).
-    fn muse_start(
-        &mut self,
-        project: &str,
-        prompt: &str,
-        request: &str,
-        what: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<Asked, String> {
-        let (name, path) = self.muse_project(project)?;
-        self.muse_room()?;
-        self.bots.muse.pace.may_ask(now_ms())?;
-        // Those waiting for a yes count, to begin or to go on, as all of them could at once, and
-        // those that go on by themselves when a limit resets.
-        let at_work = (self.threads.iter())
-            .filter(|t| t.from_muse && t.side_of.is_none())
-            .filter(|t| {
-                self.muse_busy(&t.id)
-                    || self.thread_state(&t.id) == ThreadState::NeedsApproval
-                    || t.paused.as_ref().is_some_and(|p| p.resume)
-            })
-            .count();
-        if at_work >= MAX_WORKING {
-            return Err(format!(
-                "Nothing was started: {at_work} threads from Muse are still working or waiting for an answer, the most Trek allows at once."
-            ));
-        }
-        let prefs = self.muse_prefs(&path)?;
-        let free = Self::muse_reads_held(&prefs.agent)
-            && self.muse_control().is_some_and(|c| c.starts_freely(&path));
-        let on = (prefs.agent.clone(), prefs.hand_holding);
-        self.bots.muse.pace.start(now_ms())?;
-        // As any thread's, so it's named the same way once its agent has answered.
-        let title = trek_core::import_title(prompt);
-        let thread = self
-            .make_thread(
-                Some(path.clone()),
-                prefs,
-                prompt,
-                false,
-                |t| {
-                    t.title = title.clone();
-                    // Before anything of it runs: this is what holds it to the safe access.
-                    t.from_muse = true;
-                },
-                cx,
-            )
-            .map_err(|_| "Trek couldn't make the thread.".to_string())?;
-        let state = if free { Asked::Done } else { Asked::Waiting };
-        let about = About {
-            kind: Kind::Start,
-            thread: thread.clone(),
-            title,
-            project: path.clone(),
-        };
-        self.muse_keep(request, what, about, state, cx);
-        if free {
-            self.send_to(&thread, control::from_muse(prompt), vec![], cx);
-            self.muse_hold(&thread, request, on);
-        } else {
-            self.muse_ask(
-                &thread,
-                "Muse wants to start this thread",
-                format!(
-                    "Project: {name}\nAgent: {}\nAccess: {}\n\n{prompt}",
-                    on.0.display_name(),
-                    on.1.label(),
-                ),
-                request,
-                Act::Start {
-                    project: path,
-                    prompt: prompt.into(),
-                    on,
-                },
-                cx,
-            );
-        }
-        Ok(state)
-    }
-
-    /// Send `message` to a thread of the person's or of Muse's own: always asked about.
-    fn muse_send(
-        &mut self,
-        id: &str,
-        message: &str,
-        request: &str,
-        what: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<Asked, String> {
-        let (t, project) = self.muse_thread(id)?;
-        let t = t.clone();
-        (self.muse_can_message(&t)).map_err(|why| format!("Nothing was sent. {why}"))?;
-        self.muse_room()?;
-        self.bots.muse.pace.may_ask(now_ms())?;
-        self.bots.muse.pace.message(now_ms())?;
-        // What the agent may do with it unasked is part of what's being allowed.
-        let on = self.muse_runs_on(&t);
-        let detail = format!(
-            "Thread: {}\nProject: {}\nAgent: {}\nAccess: {}\n\n{message}",
-            t.title,
-            project,
-            on.0.display_name(),
-            on.1.label(),
-        );
-        let about = self.muse_concerning(Kind::Message, &t);
-        self.muse_keep(request, what, about, Asked::Waiting, cx);
-        let act = Act::Send {
-            message: message.into(),
-            on,
-        };
-        self.muse_ask(
-            id,
-            "Muse wants to send this message",
-            detail,
-            request,
-            act,
-            cx,
-        );
-        Ok(Asked::Waiting)
-    }
-
-    /// The agent and access a message to `t` would run on and at now. A switch the person has
-    /// picked there waits for a message of their own.
-    fn muse_runs_on(&self, t: &Thread) -> RunsOn {
-        let level = self.level_for(Some(&t.id), t.hand_holding);
-        (t.agent.clone(), level)
-    }
-
-    /// Why `t` can't be sent a message now.
-    fn muse_can_message(&self, t: &Thread) -> Result<(), String> {
-        google::check(&t.agent, t.cwd.as_deref(), Driver::SendToThread)?;
-        if t.from_muse
-            && let Some(why) = Self::bot_refusal(&t.agent, t.cwd.as_deref())
-        {
-            return Err(why);
-        }
-        if super::worktree_missing(t) {
-            return Err("That thread's folder is gone, so it can't go on.".into());
-        }
-        if self.thread_state(&t.id) == ThreadState::NeedsApproval {
-            let its = matches!(self.muse_waits_for(&t.id), Wait::Muse(_));
-            let place = self.muse_place(its);
-            return Err(format!("That thread waits for an answer first, {place}."));
-        }
-        // Held till it's done, it would run later, on a thread the person sees doing something
-        // else by then.
-        if self.muse_busy(&t.id) {
-            return Err(
-                "That thread is still working. It takes a message once it has finished.".into(),
-            );
-        }
-        // So it would on one that's paused: hours later, when the limit resets.
-        if t.paused.is_some() {
-            return Err("That thread is paused, and goes on from Trek.".into());
-        }
-        Ok(())
-    }
-
-    /// Stop a thread's turn: Muse's own at once, the person's when they say so.
-    fn muse_stop(
-        &mut self,
-        id: &str,
-        request: &str,
-        what: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<Asked, String> {
-        let (t, _) = self.muse_thread(id)?;
-        let title = t.title.clone();
-        let about = self.muse_concerning(Kind::Stop, t);
-        if !self.muse_busy(id) {
-            return Err("That thread isn't working, so there's nothing to stop.".into());
-        }
-        self.bots.muse.pace.stop(now_ms())?;
-        if self.is_muse_thread(id) && self.muse_began(id) {
-            self.interrupt(id, cx);
-            self.muse_keep(request, what, about, Asked::Done, cx);
-            return Ok(Asked::Done);
-        }
-        self.muse_room()?;
-        self.bots.muse.pace.may_ask(now_ms())?;
-        self.muse_keep(request, what, about, Asked::Waiting, cx);
-        let turn = self.live.get(id).and_then(|l| l.turn_started);
-        self.muse_ask(
-            id,
-            "Muse wants to stop this thread",
-            format!("Thread: {title}"),
-            request,
-            Act::Stop { turn },
-            cx,
-        );
-        Ok(Asked::Waiting)
-    }
-
-    /// Whether `id` has a turn to stop, or sub-agents out (as one that failed or paused may).
-    fn muse_busy(&self, id: &str) -> bool {
-        self.live.get(id).is_some_and(|l| l.turn_started.is_some())
-            || self.thread_state(id) == ThreadState::Working
-            || !self.running_children(id).is_empty()
-    }
-
-    /// Room for one more on the person's plate.
-    fn muse_room(&self) -> Result<(), String> {
-        match self.muse_control().map_or(0, Control::waiting) {
-            n if n >= MAX_WAITING => Err(format!(
-                "Nothing was asked: {n} requests from Muse wait for a yes or a no already, {}.",
-                self.muse_place(true)
-            )),
-            _ => Ok(()),
-        }
-    }
-
-    fn muse_keep(
-        &mut self,
-        request: &str,
-        what: &str,
-        about: About,
-        state: Asked,
-        cx: &mut Context<Self>,
-    ) {
-        self.muse_change(|c| c.keep(request, what.into(), about, state, now_ms()), cx);
-    }
-
-    fn muse_concerning(&self, kind: Kind, t: &Thread) -> About {
-        About {
-            kind,
-            thread: t.id.clone(),
-            title: t.title.clone(),
-            project: self.project_dir(t).unwrap_or_default(),
-        }
-    }
-
-    // ---------- the cards ----------
-
-    /// Muse's cards that are up: thread and request.
-    fn muse_cards(&self) -> Vec<(String, String)> {
-        (self.live.iter())
-            .flat_map(|(thread, l)| {
-                (l.permissions.iter())
-                    .filter(|p| is_card(&p.request_id))
-                    .map(|p| (thread.clone(), p.request_id.clone()))
-            })
-            .collect()
-    }
-
-    /// Put a card on `thread`, and do `act` if the person allows it.
-    fn muse_ask(
-        &mut self,
-        thread: &str,
-        title: &str,
-        detail: String,
-        request: &str,
-        act: Act,
-        cx: &mut Context<Self>,
-    ) {
-        self.ensure_loaded(thread, cx);
-        self.live.entry(thread.to_string()).or_default();
-        // It outlives a turn that ends under it; a message of the person's takes it down.
-        let (card, rx) = self.browser_ask_card(MUSE_PREFIX, thread, title.into(), detail, true, cx);
-        let (thread, request) = (thread.to_string(), request.to_string());
-        cx.spawn(async move |this, cx| {
-            let began = Instant::now();
-            let decision = loop {
-                match rx.try_recv() {
-                    Ok(d) => break Some(d),
-                    Err(async_channel::TryRecvError::Closed) => break None,
-                    Err(async_channel::TryRecvError::Empty) => {}
-                }
-                let up = this
-                    .update(cx, |ws, _| ws.browser_ask_pending(&thread, &card))
-                    .unwrap_or(false);
-                if !up || began.elapsed() > ASK_WAIT {
-                    let _ = this.update(cx, |ws, cx| ws.browser_withdraw(&thread, &card, cx));
-                    break None;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(200))
-                    .await;
-            };
-            let _ = this.update(cx, |ws, cx| {
-                ws.muse_decided(&thread, &request, act, decision, cx)
-            });
-        })
-        .detach();
-    }
-
-    fn muse_decided(
-        &mut self,
-        thread: &str,
-        request: &str,
-        act: Act,
-        decision: Option<Decision>,
-        cx: &mut Context<Self>,
-    ) {
-        // Turned off with the card up: it's settled already, and a late yes does nothing.
-        let hash = control::digest(request);
-        if !(self.muse_control())
-            .is_some_and(|c| (c.requests.iter()).any(|r| r.is(&hash) && r.state == Asked::Waiting))
-        {
-            return;
-        }
-        let allowed = matches!(decision, Some(Decision::Allow | Decision::AllowForSession));
-        let (label, title) = (
-            match &act {
-                Act::Start { .. } => "Start a thread",
-                Act::Send { .. } => "Send a message",
-                Act::Stop { .. } => "Stop a thread",
-            },
-            (self.thread(thread).map(|t| t.title.clone())).unwrap_or_default(),
-        );
-        match &decision {
-            Some(Decision::Deny) => self.bots.muse.pace.answered(false, now_ms()),
-            Some(_) => self.bots.muse.pace.answered(true, now_ms()),
-            None => {}
-        }
-        let begins = matches!(act, Act::Start { .. });
-        // Allowed, it's still only done if Muse may do it now: the person may have turned it
-        // off, or taken the project back, while the card was up.
-        let done = match allowed {
-            true => self.muse_act(thread, request, act, cx),
-            false => Err(String::new()),
-        };
-        let state = match (&done, &decision) {
-            (Ok(()), _) => Asked::Done,
-            (Err(_), Some(Decision::Deny)) => Asked::Denied,
-            (Err(_), Some(_)) => Asked::Changed,
-            (Err(_), None) => Asked::Dropped,
-        };
-        let said = match (&done, &decision) {
-            (Ok(()), _) => "you allowed it".to_string(),
-            (Err(_), Some(Decision::Deny)) => "you said no".to_string(),
-            (Err(why), Some(_)) => format!("not done. {why}"),
-            (Err(_), None) => "not answered".to_string(),
-        };
-        if let Some(id) = self.muse_bot().map(|b| b.id.clone()) {
-            let failed = allowed && done.is_err();
-            self.bot_note(&id, format!("{label} “{title}”: {said}"), failed);
-        }
-        self.muse_settle(request, state, cx);
-        if begins && state != Asked::Done {
-            self.muse_drop_empty(thread, cx);
-        }
-        for w in self.bots.muse.waiting.remove(request).unwrap_or_default() {
-            let _ = w.try_send(());
-        }
-    }
-
-    /// Do what the person allowed.
-    fn muse_act(
-        &mut self,
-        thread: &str,
-        request: &str,
-        act: Act,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        if (self.muse_control()).is_none_or(|c| !c.on || c.mode != Mode::Start) {
-            return Err("Muse may not start work any more.".into());
-        }
-        let t = self.muse_thread(thread)?.0.clone();
-        if let Act::Start { on, .. } | Act::Send { on, .. } = &act
-            && self.muse_runs_on(&t) != *on
-        {
-            return Err(CHANGED.into());
-        }
-        match act {
-            Act::Start {
-                project,
-                prompt,
-                on,
-            } => {
-                if !self.muse_control().is_some_and(|c| c.allows(&project)) {
-                    return Err("Its project isn't shared with Muse any more.".into());
-                }
-                self.send_to(thread, control::from_muse(&prompt), vec![], cx);
-                self.muse_hold(thread, request, on);
-            }
-            Act::Send { message, on } => {
-                self.muse_can_message(&t)?;
-                let message = control::from_muse(&message);
-                self.send_as(thread, message, vec![], Some(FollowUp::Queue), cx);
-                self.muse_hold(thread, request, on);
-            }
-            Act::Stop { turn } => {
-                if self.live.get(thread).and_then(|l| l.turn_started) != turn {
-                    return Err("What it was doing is over.".into());
-                }
-                self.interrupt(thread, cx)
-            }
-        }
-        Ok(())
-    }
-
-    /// Take away a thread made for a card that came to nothing. One with something in it (the
-    /// person wrote there instead) stays.
-    fn muse_drop_empty(&mut self, thread: &str, cx: &mut Context<Self>) {
-        let empty = match self.live.get(thread).filter(|l| l.loaded) {
-            Some(l) => l.items.is_empty() && l.queued.is_empty() && l.turn_started.is_none(),
-            None => self
-                .store
-                .items(thread)
-                .is_ok_and(|i: Vec<Item>| i.is_empty()),
-        };
-        if !empty || !self.is_muse_thread(thread) {
-            return;
-        }
-        self.delete_thread(thread, cx);
-    }
+    rx.try_recv().ok()
 }
 
 #[cfg(test)]

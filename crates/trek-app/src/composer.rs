@@ -37,6 +37,7 @@ mod compact_chip;
 pub(crate) mod look;
 mod machine_chip;
 mod model_names;
+mod muse_chip;
 pub use machine_chip::reach_dot;
 mod machine_upload;
 pub mod pickers;
@@ -87,6 +88,8 @@ pub struct Composer {
     _cache_lapse: Option<(i64, Task<()>)>,
     /// Redraws the usage-limit bar's countdown while it's up.
     limit_tick: Option<Task<()>>,
+    /// Redraws Muse's hour as its minutes go by (`muse_chip`).
+    muse_tick: Option<Task<()>>,
     /// What the context card's Compact now is doing.
     compact: crate::context_popover::Compact,
     /// The context card is open (from its ring, or from the title bar's hub).
@@ -457,6 +460,7 @@ impl Composer {
             compact_dismissed: Default::default(),
             _cache_lapse: None,
             limit_tick: None,
+            muse_tick: None,
             compact: crate::context_popover::Compact::Idle,
             context_open: false,
             compact_gen: 0,
@@ -1508,9 +1512,10 @@ impl Composer {
             let id = ws.thread_id_in(&self.scope)?.to_string();
             self.compact_chip_offer(&id, cx).map(|o| (id, o))
         };
+        let thread = (self.workspace.read(cx).thread_id_in(&self.scope))?.to_string();
         let (id, keyed, turn_end, files, can_open_pr) = {
             let ws = self.workspace.read(cx);
-            let id = ws.thread_id_in(&self.scope)?.to_string();
+            let id = thread.clone();
             // An approval, question or plan card sits right above the composer (the thread's
             // live footer); the row would lie over its buttons, so it waits for the answer.
             if ws.live.get(&id).is_some_and(|l| !l.permissions.is_empty()) {
@@ -1650,7 +1655,8 @@ impl Composer {
             None
         };
         let compact_chip = compact_offer.map(|(id, o)| self.compact_chip(&id, &o, cx));
-        if changes.is_none() && action.is_none() && compact_chip.is_none() {
+        let muse_chip = self.muse_chip(&thread, cx);
+        if changes.is_none() && action.is_none() && compact_chip.is_none() && muse_chip.is_none() {
             return None;
         }
         Some(
@@ -1664,6 +1670,7 @@ impl Composer {
                 .when(checks_bar_up, |el| el.mb(px(37.)))
                 .gap(px(6.))
                 .items_center()
+                .children(muse_chip)
                 .children(compact_chip)
                 .children(changes)
                 .children(action)

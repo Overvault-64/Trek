@@ -42,15 +42,15 @@ pub mod bonjour;
 mod cards;
 mod commands;
 pub mod firewall;
-mod git;
+pub(crate) mod git;
 mod icons;
 mod integrations;
 pub mod link;
 mod look;
-mod machines;
+pub(crate) mod machines;
 mod media;
 mod muse;
-mod notes;
+pub(crate) mod notes;
 pub mod phone_update;
 mod queue;
 mod rules;
@@ -1811,7 +1811,12 @@ impl Workspace {
                     }
                     // Anything that holds the phone's token can say this, whatever the phone's
                     // own check (Face ID) was: only the Mac's setting lets it through.
-                    tr::Decision::AllowForSession if !self.settings.mobile.session_approvals => {
+                    // An hour of Muse's messages to one thread is let through without it: a phone
+                    // may send any of them itself.
+                    tr::Decision::AllowForSession
+                        if !self.settings.mobile.session_approvals
+                            && !crate::workspace::muse_control::offers_hour(&req.request_id) =>
+                    {
                         if let Some(remote) = self.remote.as_mut() {
                             remote
                                 .answered
@@ -1886,7 +1891,7 @@ impl Workspace {
 
     /// Answer `reply` with `f` once thread `id` is read in (from the agent's files or the
     /// database), as opening it on the Mac would.
-    fn when_loaded<T: 'static>(
+    pub(crate) fn when_loaded<T: 'static>(
         &mut self,
         id: String,
         reply: tr::Reply<T>,
@@ -2092,7 +2097,7 @@ impl Workspace {
     }
 
     /// A thread's row on the phone.
-    fn remote_summary(&self, t: &Thread, now: i64) -> tr::ThreadSummary {
+    pub(crate) fn remote_summary(&self, t: &Thread, now: i64) -> tr::ThreadSummary {
         let live = self.live.get(&t.id);
         let needs = live
             .and_then(|l| l.permissions.first())
@@ -2309,6 +2314,11 @@ impl Workspace {
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),
             pending_switch: self.remote_pending_switch(t),
+            muse_until: self.muse_hour(&t.id).map(|until| {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                // To the second, so the row doesn't change with each look at it.
+                (now_ms() + left.as_millis() as i64 + 500).div_euclid(1000) * 1000
+            }),
             // A secret's request, for another computer's card (`secret_answer`).
             secret: live.and_then(|l| {
                 l.permissions.iter().find_map(|p| match &p.prompt {
@@ -3489,6 +3499,9 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                     // No "Allow for session" on the phone for what's asked about every time.
                     asked_by: asked_by.as_ref().map(|r| clip_text_to(r.what(), 1 << 10)),
                     asked_by_trek: matches!(asked_by, Some(EveryTime::Trek(_))),
+                    session_label: crate::workspace::muse_control::offers_hour(&p.request_id).then(
+                        || crate::workspace::muse_control::more_label(&p.request_id).to_string(),
+                    ),
                     // "Always allow…": the rule it would add (`rules.rs`).
                     always_allow: rules::always_allow_draft(ws, id, p),
                 },

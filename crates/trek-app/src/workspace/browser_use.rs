@@ -59,6 +59,10 @@ pub(super) const BOT_SEND_PREFIX: &str = "trek-browser-ask-each-time-no-session-
 /// of its own on the card.
 pub(super) const MUSE_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-send-muse-";
 
+/// Its message to one thread, the only thing it asks that a yes can be for an hour of.
+pub(super) const MUSE_HOUR_PREFIX: &str =
+    "trek-browser-ask-each-time-no-session-bot-send-muse-hour-";
+
 /// Whether approval `request_id` may be answered only on the Mac or the phone.
 pub(crate) fn mac_and_phone_only(request_id: &str) -> bool {
     request_id.starts_with(BOT_SEND_PREFIX) || super::secret_use::is_card(request_id)
@@ -71,7 +75,7 @@ pub(super) fn is_bot_ask(request_id: &str) -> bool {
 
 /// Whether approval `request_id` may not be allowed for the rest of the session.
 pub(super) fn never_for_session(request_id: &str) -> bool {
-    request_id.starts_with(NO_SESSION_PREFIX)
+    request_id.starts_with(NO_SESSION_PREFIX) && !request_id.starts_with(MUSE_HOUR_PREFIX)
 }
 
 /// Whether approval `request_id` is the Browser's own (typing a password, sending a form

@@ -4,8 +4,9 @@
 //! Muse runs in Meta's cloud and Trek listens on nothing, so they meet at a small Worker in the
 //! person's own Cloudflare account ([`WORKER`]): Muse calls it with one key, Trek connects out to
 //! it with another (`super::muse_link`). This is what doesn't need a window: the keys, the
-//! Worker's folder, the permission as it's saved, how a call is read, and how Muse's words are
-//! marked as Muse's. The app decides and acts (`trek-app`'s `workspace/muse_control.rs`).
+//! Worker's folder, the permission as it's saved, and how Muse's words are marked as Muse's. How a
+//! call is read is `super::muse_tools`; the app decides and acts (`trek-app`'s
+//! `workspace/muse_control.rs`).
 //!
 //! Any call may be someone else's doing: Muse reads email and web pages, and they can carry
 //! instructions. So Trek checks everything itself and trusts neither Muse nor the Worker.
@@ -14,7 +15,6 @@ use super::muse_says::Kind;
 use crate::permission_rules::{Call as Asked, RuleKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -32,18 +32,24 @@ pub const ADDRESS_HINT: &str = "https://trek-muse.<you>.workers.dev";
 pub const MAX_TEXT: usize = 6_000;
 /// The most characters of a thread's answer given to Muse.
 pub const MAX_ANSWER: usize = 8_000;
-/// The most characters of a project's name.
-const MAX_NAME: usize = 200;
+/// The most characters of a name.
+pub(super) const MAX_NAME: usize = 200;
 const CALLS_A_MINUTE: usize = 60;
-const STARTS_AN_HOUR: usize = 6;
-const MESSAGES_AN_HOUR: usize = 20;
+const STARTS_AN_HOUR: usize = 12;
+const MESSAGES_AN_HOUR: usize = 40;
 const STOPS_AN_HOUR: usize = 20;
+/// Changes made at once, where Muse runs Trek.
+const CHANGES_AN_HOUR: usize = 60;
+/// Cards put up, for whatever.
+const ASKS_AN_HOUR: usize = 20;
 /// The person said no this often within the hour: Muse asks them for nothing more in it.
 const NOES: usize = 3;
 /// Requests waiting for the person at once.
 pub const MAX_WAITING: usize = 3;
 /// Threads of Muse's at work at once, with the starts waiting for the person.
-pub const MAX_WORKING: usize = 3;
+pub const MAX_WORKING: usize = 6;
+/// How long messages to a thread go without a card, once the person lets them.
+pub const MESSAGES_FOR: Duration = Duration::from_secs(3600);
 /// How long a call waits for the person before it answers that it's waiting. The Worker gives a
 /// call 28 seconds.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(20);
@@ -53,20 +59,28 @@ pub const ASK_WAIT: Duration = Duration::from_secs(3600);
 const REQUESTS_KEPT_MS: i64 = 7 * 24 * 3600 * 1000;
 const REQUESTS_KEPT: usize = 400;
 
-/// How much Muse may do.
+/// How much Muse may do. What each lets through is `trek_remote::muse_policy`'s to say.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mode {
+    /// Look, and nothing else.
     #[default]
     Read,
-    Start,
+    /// Everything it does is asked about first.
+    #[serde(alias = "start")]
+    Ask,
+    /// What's easily undone happens at once, and the rest is asked about.
+    Run,
 }
 
 impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::Read, Mode::Ask, Mode::Run];
+
     pub fn label(self) -> &'static str {
         match self {
-            Mode::Read => "Read only",
-            Mode::Start => "Read and start work",
+            Mode::Read => "Look only",
+            Mode::Ask => "Ask me first",
+            Mode::Run => "Run Trek for me",
         }
     }
 }
@@ -83,9 +97,16 @@ pub struct Control {
     /// The projects Muse can see and work in, by folder. None to begin with.
     #[serde(default)]
     pub projects: Vec<PathBuf>,
-    /// Those of them where a start needs no yes.
+    /// Every project, those added later too.
+    #[serde(default)]
+    pub all_projects: bool,
+    /// The person's notes as well, which are in no project.
+    #[serde(default)]
+    pub notes: bool,
+    /// The projects it had cloned, by folder: their files are somebody else's, and what's in them
+    /// may run as soon as an agent starts there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub always: Vec<PathBuf>,
+    pub cloned: Vec<PathBuf>,
     /// What it asked to have done, so a retry gets the first one's answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<Request>,
@@ -93,27 +114,14 @@ pub struct Control {
 
 impl Control {
     pub fn allows(&self, project: &Path) -> bool {
-        self.projects.iter().any(|p| p == project)
+        self.all_projects || self.projects.iter().any(|p| p == project)
     }
 
-    pub fn starts_freely(&self, project: &Path) -> bool {
-        self.allows(project) && self.always.iter().any(|p| p == project)
-    }
-
-    /// Let Muse into `project`, or not: then nothing there is always allowed either.
+    /// Let Muse into `project`, or not.
     pub fn set_project(&mut self, project: &Path, on: bool) {
         self.projects.retain(|p| p != project);
         if on {
             self.projects.push(project.to_path_buf());
-        } else {
-            self.set_always(project, false);
-        }
-    }
-
-    pub fn set_always(&mut self, project: &Path, on: bool) {
-        self.always.retain(|p| p != project);
-        if on && self.allows(project) {
-            self.always.push(project.to_path_buf());
         }
     }
 
@@ -192,6 +200,13 @@ pub struct About {
     /// The folder of its project: what became of it is only told while that's shared.
     #[serde(default)]
     pub project: PathBuf,
+    /// For a change: what it is, as "pin “Fix the login”". Kept beside [`Request`]'s own `what`,
+    /// so under another name.
+    #[serde(default, rename = "deed", skip_serializing_if = "String::is_empty")]
+    pub what: String,
+    /// And what came of it, or why nothing did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub came: String,
 }
 
 impl Request {
@@ -206,7 +221,11 @@ impl Request {
 pub enum State {
     /// On the person's card.
     Waiting,
+    /// Allowed, and under way.
+    Doing,
     Done,
+    /// Allowed, and it went wrong.
+    Failed,
     Denied,
     /// Nobody answered, or the thread moved on first.
     Dropped,
@@ -413,201 +432,73 @@ pub fn message_for_muse(worker: &str) -> String {
     )
 }
 
-// ---------- calls ----------
+// ---------- putting back ----------
 
-/// One of Muse's calls, read and checked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Call {
-    ListProjects,
-    ListThreads {
-        /// A project's name, or its id.
-        project: Option<String>,
-        /// Words of a title.
-        find: Option<String>,
+/// What puts back a change of Muse's, kept with it in the Activity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Undo {
+    Title {
+        thread: String,
+        was: String,
+        /// What it became, so a card about it can say both.
+        #[serde(default)]
+        to: String,
     },
-    ReadThread {
+    Pin {
+        thread: String,
+        was: bool,
+    },
+    /// Where in the list it was: settled, snoozed or neither.
+    Shelf {
+        thread: String,
+        settled_at: Option<i64>,
+        snoozed_until: Option<i64>,
+        /// Settling and snoozing take these off it.
+        #[serde(default)]
+        pinned_at: Option<i64>,
+        #[serde(default)]
+        branch: Option<String>,
+    },
+    Unarchive {
         thread: String,
     },
-    NeedsYou,
-    Start {
-        project: String,
-        prompt: String,
-        request: String,
-    },
-    Send {
+    /// What it ran on.
+    Runs {
         thread: String,
-        message: String,
-        request: String,
+        agent: String,
+        model: Option<String>,
+        effort: crate::Effort,
+        plan: bool,
     },
-    Stop {
+    /// Whether it goes on by itself when its limit resets.
+    AtReset {
         thread: String,
-        request: String,
+        was: bool,
+    },
+    /// A message taken out of its queue.
+    Queue {
+        thread: String,
+        text: String,
+    },
+    Setting(super::muse_tools::Setting),
+    /// What a note said (`None`: there was no such note), while it's still as Muse left it.
+    Note {
+        id: String,
+        was: Option<String>,
+        modified: i64,
+    },
+    /// A bot paused.
+    Bot {
+        id: String,
+    },
+    /// A connection turned off.
+    Connection {
+        name: String,
     },
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Nothing {}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Which {
-    project: Option<String>,
-    find: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OfThread {
-    thread_id: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct StartArgs {
-    project: String,
-    prompt: String,
-    request_id: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct SendArgs {
-    thread_id: String,
-    message: String,
-    request_id: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct StopArgs {
-    thread_id: String,
-    request_id: String,
-}
-
-impl Call {
-    /// Read `tool`'s call. What's wrong with it, for Muse.
-    pub fn parse(tool: &str, args: &Value) -> Result<Call, String> {
-        fn read<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, String> {
-            let args = if args.is_null() {
-                serde_json::json!({})
-            } else {
-                args.clone()
-            };
-            serde_json::from_value(args).map_err(|e| super::clip(&format!("Bad arguments: {e}.")))
-        }
-        Ok(match tool {
-            "list_projects" => {
-                read::<Nothing>(args)?;
-                Call::ListProjects
-            }
-            "list_threads" => {
-                let a: Which = read(args)?;
-                // Left empty, as some callers fill in what they don't use, it's not there.
-                let some = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
-                Call::ListThreads {
-                    project: some(a.project).map(|p| name(&p, "project")).transpose()?,
-                    find: some(a.find).map(|f| name(&f, "find")).transpose()?,
-                }
-            }
-            "read_thread" => Call::ReadThread {
-                thread: id(read::<OfThread>(args)?.thread_id)?,
-            },
-            "needs_you" => {
-                read::<Nothing>(args)?;
-                Call::NeedsYou
-            }
-            "start_thread" => {
-                let a: StartArgs = read(args)?;
-                Call::Start {
-                    project: name(&a.project, "project")?,
-                    prompt: words(&a.prompt, "prompt")?,
-                    request: request_id(a.request_id)?,
-                }
-            }
-            "send_message" => {
-                let a: SendArgs = read(args)?;
-                Call::Send {
-                    thread: id(a.thread_id)?,
-                    message: words(&a.message, "message")?,
-                    request: request_id(a.request_id)?,
-                }
-            }
-            "stop_thread" => {
-                let a: StopArgs = read(args)?;
-                Call::Stop {
-                    thread: id(a.thread_id)?,
-                    request: request_id(a.request_id)?,
-                }
-            }
-            _ => return Err("Trek has no such tool.".into()),
-        })
-    }
-
-    /// What the Activity calls it.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Call::ListProjects => "List projects",
-            Call::ListThreads { .. } => "List threads",
-            Call::ReadThread { .. } => "Read a thread",
-            Call::NeedsYou => "List what needs you",
-            Call::Start { .. } => "Start a thread",
-            Call::Send { .. } => "Send a message",
-            Call::Stop { .. } => "Stop a thread",
-        }
-    }
-
-    /// Its request id, when it does something.
-    pub fn request(&self) -> Option<&str> {
-        match self {
-            Call::Start { request, .. }
-            | Call::Send { request, .. }
-            | Call::Stop { request, .. } => Some(request),
-            _ => None,
-        }
-    }
-
-    /// What it asks, without its request id, as a hash: a retry asks the same.
-    pub fn what(&self) -> String {
-        digest(&match self {
-            Call::Start {
-                project, prompt, ..
-            } => format!("start\n{project}\n{prompt}"),
-            Call::Send {
-                thread, message, ..
-            } => format!("send\n{thread}\n{message}"),
-            Call::Stop { thread, .. } => format!("stop\n{thread}"),
-            _ => String::new(),
-        })
-    }
-}
-
-/// A thread's id: Trek's own are short and plain.
-fn id(id: String) -> Result<String, String> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-    if id.is_empty() || id.len() > 80 || !id.chars().all(plain) {
-        return Err("Bad thread_id. list_threads gives each thread's id in brackets.".into());
-    }
-    Ok(id)
-}
-
-/// A project's name or id, or words of a title: only compared with Trek's own.
-fn name(name: &str, what: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
-        return Err(format!(
-            "Bad {what}: it's 1 to {MAX_NAME} plain characters."
-        ));
-    }
-    Ok(name.to_string())
-}
-
-fn request_id(id: String) -> Result<String, String> {
-    match id.chars().count() {
-        8..=80 => Ok(id),
-        _ => Err("request_id is 8 to 80 characters, unique to this request.".into()),
-    }
-}
+// ---------- Muse's text ----------
 
 /// What draws nothing, or draws text out of its order: it could hide from the person what they're
 /// asked to allow. Unicode's list of what's ignored unless a font knows better, with what macOS
@@ -692,15 +583,20 @@ fn close_up(text: &str) -> String {
 
 /// A prompt or a message: not empty, not cut, no control characters, nothing unseen, and no
 /// stretch of nothing to hide the rest behind.
-fn words(text: &str, what: &str) -> Result<String, String> {
+pub(super) fn words(text: &str, what: &str) -> Result<String, String> {
+    long_words(text, what, MAX_TEXT)
+}
+
+/// The same for what may be up to `most` characters.
+pub(super) fn long_words(text: &str, what: &str, most: usize) -> Result<String, String> {
     let text = close_up(&seen(&text.replace("\r\n", "\n")));
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("The {what} is empty."));
     }
-    if text.chars().count() > MAX_TEXT {
+    if text.chars().count() > most {
         return Err(format!(
-            "The {what} is over {MAX_TEXT} characters, the most Trek takes. Nothing was done."
+            "The {what} is over {most} characters, the most Trek takes. Nothing was done."
         ));
     }
     if text
@@ -795,11 +691,99 @@ pub fn for_muse(text: &str, most: usize) -> String {
     }
 }
 
+/// Whether `path` is a file that's there to hold keys or passwords, going by its name: what's in
+/// one isn't Muse's to read, however it's reached.
+pub fn is_secret_file(path: &str) -> bool {
+    const NAMES: [&str; 14] = [
+        ".env",
+        ".envrc",
+        ".netrc",
+        "_netrc",
+        ".npmrc",
+        ".pypirc",
+        ".pgpass",
+        ".git-credentials",
+        ".htpasswd",
+        ".dockercfg",
+        "kubeconfig",
+        "auth.json",
+        "hosts.yml",
+        "local.properties",
+    ];
+    const ENDINGS: [&str; 14] = [
+        "env", "pem", "key", "p8", "p12", "pfx", "jks", "keystore", "kdbx", "ppk", "asc", "gpg",
+        "tfvars", "tfstate",
+    ];
+    // With an ending that's data and not code, or none.
+    const STEMS: [&str; 9] = [
+        "credentials",
+        "secrets",
+        "secret",
+        "service-account",
+        "service_account",
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+    ];
+    const DATA: [&str; 9] = [
+        "",
+        "json",
+        "yaml",
+        "yml",
+        "toml",
+        "ini",
+        "txt",
+        "xml",
+        "properties",
+    ];
+    const FOLDERS: [&str; 3] = [".ssh/", ".aws/", ".gnupg/"];
+    let path = path.trim_matches(|c: char| "\"'`()[]{}<>,;:".contains(c));
+    let path = path.to_lowercase().replace('\\', "/");
+    let name = path.rsplit(['/', '=']).next().unwrap_or_default();
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+    // What a project shows others of one, and a key's public half.
+    if ["example", "sample", "template", "dist", "pub"].contains(&ending) {
+        return false;
+    }
+    NAMES.contains(&name)
+        || name.starts_with(".env.")
+        || ENDINGS.contains(&ending)
+        || STEMS.contains(&stem) && DATA.contains(&ending)
+        || FOLDERS.iter().any(|f| path.contains(f))
+}
+
+/// Whether `text` (a command, a step's title) names such a file.
+pub fn names_secret_file(text: &str) -> bool {
+    text.split(|c: char| {
+        c.is_whitespace() || matches!(c, '|' | '&' | ';' | '<' | '>' | '$' | '"' | '\'')
+    })
+    .any(is_secret_file)
+}
+
+/// A line of nothing but base64, as long as a private key's are, in a diff or not.
+static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^([+\- ]?[ \t]*)([A-Za-z0-9+/]{60,}={0,2})([ \t]*\r?)$").unwrap()
+});
+
 /// `text` with no secret and no home folder in it.
-pub(super) fn scrubbed(text: &str) -> String {
+pub fn scrubbed(text: &str) -> String {
     let known = crate::session_secrets::known();
     let text = crate::session_secrets::scrub(text, &known);
     let text = crate::scrub::redact_secrets(&text);
+    // A private key without its first line, or a line of one by itself: nothing names it. A hash
+    // has no capitals.
+    let text = KEY_LINE.replace_all(&text, |c: &regex::Captures| {
+        let line = &c[2];
+        let mixed = line.contains(|c: char| c.is_ascii_uppercase())
+            && line.contains(|c: char| c.is_ascii_lowercase())
+            && line.contains(|c: char| c.is_ascii_digit());
+        match mixed {
+            true => format!("{}[redacted]{}", &c[1], &c[3]),
+            false => c[0].to_string(),
+        }
+    });
+    let text = text.into_owned();
     match crate::paths::home().display().to_string() {
         home if home.len() > 1 => text.replace(&home, "~"),
         _ => text,
@@ -925,6 +909,8 @@ pub struct Pace {
     starts: VecDeque<i64>,
     messages: VecDeque<i64>,
     stops: VecDeque<i64>,
+    changes: VecDeque<i64>,
+    asks: VecDeque<i64>,
     noes: VecDeque<i64>,
 }
 
@@ -953,6 +939,12 @@ impl Pace {
         })
     }
 
+    pub fn change(&mut self, now: i64) -> Result<(), String> {
+        count(&mut self.changes, now, 3_600_000, CHANGES_AN_HOUR).map_err(|()| {
+            format!("Trek takes {CHANGES_AN_HOUR} changes an hour from Muse. Nothing was changed.")
+        })
+    }
+
     /// The person answered a card: a yes wipes out the noes before it.
     pub fn answered(&mut self, yes: bool, now: i64) {
         match yes {
@@ -971,6 +963,15 @@ impl Pace {
             _ => Ok(()),
         }
     }
+
+    /// Count a card that's going up, or say it's one too many: yes to each or not, they'd wear
+    /// the person down.
+    pub fn ask(&mut self, now: i64) -> Result<(), String> {
+        self.may_ask(now)?;
+        count(&mut self.asks, now, 3_600_000, ASKS_AN_HOUR).map_err(|()| {
+            format!("Nothing was done: Trek asks the user for Muse {ASKS_AN_HOUR} times an hour at most.")
+        })
+    }
 }
 
 fn count(times: &mut VecDeque<i64>, now: i64, window: i64, most: usize) -> Result<(), ()> {
@@ -985,8 +986,9 @@ fn count(times: &mut VecDeque<i64>, now: i64, window: i64, most: usize) -> Resul
 
 #[cfg(test)]
 mod tests {
+    use super::super::muse_tools::{Call, Runs, Want};
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn an_approval_is_told_of_in_a_few_plain_words() {
@@ -1041,6 +1043,42 @@ mod tests {
         crate::session_secrets::remember("APPROVAL_TEST", "correct-horse");
         let login = Asked::command("Bash", "login correct-horse");
         assert_eq!(said(&login, ""), None);
+    }
+
+    #[test]
+    fn a_file_for_keys_is_known_by_its_name() {
+        for path in [
+            ".env",
+            "app/.env.local",
+            "C:\\acorn\\.ENV",
+            "~/.ssh/config",
+            "/Users/x/.aws/credentials",
+            "certs/server.pem",
+            "AuthKey_1.p8",
+            "id_ed25519",
+            "config/credentials.json",
+            "secrets.yaml",
+        ] {
+            assert!(is_secret_file(path), "{path}");
+        }
+        for path in [
+            "src/secrets.rs",
+            ".env.example",
+            "id_rsa.pub",
+            "README.md",
+            "environment.ts",
+            "",
+        ] {
+            assert!(!is_secret_file(path), "{path}");
+        }
+        for line in [
+            "cat .env | grep DB",
+            "cp x ~/.ssh/id_rsa",
+            "DOTENV=.env npm start",
+        ] {
+            assert!(names_secret_file(line), "{line}");
+        }
+        assert!(!names_secret_file("cargo test -p trek-core"));
     }
 
     #[test]
@@ -1143,14 +1181,16 @@ mod tests {
             .lines()
             .filter_map(|l| l.strip_prefix("    name: \"")?.strip_suffix("\","))
             .collect();
-        assert_eq!(names.len(), 7, "{names:?}");
+        assert_eq!(names.len(), 21, "{names:?}");
         let all = json!({});
         for name in names {
             let said = Call::parse(name, &all).err().unwrap_or_default();
             assert!(!said.contains("no such tool"), "{name}");
         }
         assert!(Call::parse("approve", &all).is_err());
-        assert!(WORKER.contains(&format!("maxLength: {MAX_TEXT}")));
+        for most in [MAX_TEXT, super::super::muse_tools::MAX_NOTE] {
+            assert!(WORKER.contains(&format!("maxLength: {most}")));
+        }
     }
 
     #[test]
@@ -1164,9 +1204,12 @@ mod tests {
         let call = start("  Fix the login test\r\nthen stop ", "request-1").unwrap();
         assert_eq!(
             call,
-            Call::Start {
-                project: "ab12".into(),
-                prompt: "Fix the login test\nthen stop".into(),
+            Call::Do {
+                want: Want::Start {
+                    project: "ab12".into(),
+                    prompt: "Fix the login test\nthen stop".into(),
+                    on: Runs::default(),
+                },
                 request: "request-1".into(),
             }
         );
@@ -1191,10 +1234,14 @@ mod tests {
         assert!(start(&"é".repeat(MAX_TEXT), "request-1").is_ok());
         // Nothing the person can't see on the card.
         let hidden = "Fix\u{200B} it\u{202E}\u{E0041}\u{2060} 👩‍💻";
-        let Call::Start { prompt, .. } = start(hidden, "request-1").unwrap() else {
-            panic!("not a start");
+        let prompt = |text: &str| match start(text, "request-1") {
+            Ok(Call::Do {
+                want: Want::Start { prompt, .. },
+                ..
+            }) => prompt,
+            c => panic!("not a start: {c:?}"),
         };
-        assert_eq!(prompt, "Fix it 👩‍💻");
+        assert_eq!(prompt(hidden), "Fix it 👩‍💻");
         assert!(start("\u{200B}\u{E0041}", "request-1").is_err());
         // What's part of an emoji stays with it, and goes from anywhere else: a message could be
         // written in nothing but these between two words.
@@ -1220,20 +1267,13 @@ mod tests {
             " \u{2003}\n".repeat(400),
             "\u{85}".repeat(400),
         ] {
-            let Ok(Call::Start { prompt, .. }) =
-                start(&format!("Fix it{gap}then rm -rf"), "request-1")
-            else {
-                panic!("not a start: {gap:?}");
-            };
+            let prompt = prompt(&format!("Fix it{gap}then rm -rf"));
             assert!(prompt.chars().count() <= 17 + BLANKS, "{prompt:?}");
             assert!(prompt.lines().count() <= 2 + EMPTY_LINES, "{prompt:?}");
         }
         // Code keeps its shape.
         let code = "fn a() {\n        let x = 1;\n\tb();\n}\n\nfn b() {}";
-        let Ok(Call::Start { prompt, .. }) = start(code, "request-1") else {
-            panic!("not a start");
-        };
-        assert_eq!(prompt, code);
+        assert_eq!(prompt(code), code);
         for (tool, args) in [
             ("read_thread", json!({})),
             ("read_thread", json!({ "thread_id": "../../etc" })),
@@ -1287,6 +1327,104 @@ mod tests {
         }
     }
 
+    /// What's written is what's read: one field that isn't loses every bot there is.
+    #[test]
+    fn whats_kept_is_read_back_whole() {
+        let mut c = Control {
+            worker: "https://trek-muse.example.workers.dev".into(),
+            on: true,
+            mode: Mode::Run,
+            projects: vec!["/a".into()],
+            all_projects: true,
+            notes: true,
+            cloned: vec!["/b".into()],
+            requests: vec![],
+        };
+        for (n, state) in [State::Waiting, State::Done, State::Changed]
+            .into_iter()
+            .enumerate()
+        {
+            let about = About {
+                kind: Kind::Change,
+                thread: "t".into(),
+                title: "Fix the login".into(),
+                project: "/a".into(),
+                what: "pin “Fix the login”".into(),
+                came: "Pinned “Fix the login”.".into(),
+            };
+            c.keep(&format!("r{n}"), format!("hash {n}"), about, state, 1);
+        }
+        let kept = serde_json::to_string(&c).unwrap();
+        assert_eq!(serde_json::from_str::<Control>(&kept).unwrap(), c);
+
+        let t = || "t".to_string();
+        for undo in [
+            Undo::Title {
+                thread: t(),
+                was: "a".into(),
+                to: "b".into(),
+            },
+            Undo::Pin {
+                thread: t(),
+                was: true,
+            },
+            Undo::Shelf {
+                thread: t(),
+                settled_at: Some(1),
+                snoozed_until: None,
+                pinned_at: Some(2),
+                branch: Some("main".into()),
+            },
+            Undo::Unarchive { thread: t() },
+            Undo::Runs {
+                thread: t(),
+                agent: "claude".into(),
+                model: None,
+                effort: crate::Effort::High,
+                plan: true,
+            },
+            Undo::AtReset {
+                thread: t(),
+                was: false,
+            },
+            Undo::Queue {
+                thread: t(),
+                text: "and then".into(),
+            },
+            Undo::Setting(super::super::muse_tools::Setting::Theme("night".into())),
+            Undo::Note {
+                id: "n".into(),
+                was: None,
+                modified: 3,
+            },
+            Undo::Bot { id: "b".into() },
+            Undo::Connection { name: "c".into() },
+        ] {
+            let kept = serde_json::to_string(&undo).unwrap();
+            assert_eq!(serde_json::from_str::<Undo>(&kept).unwrap(), undo, "{kept}");
+        }
+    }
+
+    /// A private key says what it is on its first line only, and Muse can be shown the others.
+    #[test]
+    fn a_line_of_a_private_key_is_known_by_itself() {
+        let key = "Ab3/".repeat(16);
+        for (line, left) in [
+            (key.clone(), "[redacted]".to_string()),
+            (format!("+{key}"), "+[redacted]".into()),
+            (format!("  {key}=="), "  [redacted]".into()),
+            (format!("a\n-{key}\r\nb"), "a\n-[redacted]\r\nb".into()),
+        ] {
+            assert_eq!(scrubbed(&line), left);
+        }
+        // A checksum, a path and what else is long.
+        let sum = digest("x");
+        assert_eq!(sum.len(), 64);
+        for line in [sum.clone(), format!("{sum}  a.txt"), "/usr/lib".repeat(9)] {
+            assert_eq!(scrubbed(&line), line);
+        }
+    }
+
     #[test]
     fn what_muse_is_told_has_no_secret_and_no_home_folder() {
         let key = Keys::new();
@@ -1310,6 +1448,7 @@ mod tests {
     fn a_retry_is_known_and_a_borrowed_id_refused() {
         let mut c = Control::default();
         assert!(!c.on && c.mode == Mode::Read && c.projects.is_empty());
+        assert!(!c.all_projects && !c.notes);
         c.keep("request-1", "a".into(), about("t1"), State::Waiting, 0);
         assert_eq!(c.waiting(), 1);
         assert!(c.earlier("request-1", "a").unwrap().is_some());
@@ -1332,19 +1471,31 @@ mod tests {
     }
 
     #[test]
-    fn a_project_left_out_again_is_no_longer_always_allowed() {
+    fn only_the_projects_let_in_are_allowed_or_all_of_them() {
         let (a, b) = (Path::new("/w/a"), Path::new("/w/b"));
         let mut c = Control::default();
-        c.set_always(a, true);
-        assert!(!c.starts_freely(a), "not before it's let in");
+        assert!(!c.allows(a));
         c.set_project(a, true);
-        c.set_always(a, true);
-        assert!(c.starts_freely(a) && !c.allows(b));
+        c.set_project(a, true);
+        assert!(c.allows(a) && !c.allows(b) && c.projects.len() == 1);
+        c.all_projects = true;
+        assert!(c.allows(b), "one added later too");
+        // Back to the list, it's as it was.
+        c.all_projects = false;
+        assert!(c.allows(a) && !c.allows(b));
         c.set_project(a, false);
-        c.set_project(a, true);
-        assert!(c.allows(a) && !c.starts_freely(a));
+        assert!(!c.allows(a));
         assert_ne!(project_id(a), project_id(b));
         assert!(!project_id(a).contains('/'));
+    }
+
+    /// What an earlier Trek saved goes on as it was: asking first, and no project opened up.
+    #[test]
+    fn an_earlier_permission_is_read_as_the_careful_one() {
+        let saved = r#"{"worker":"https://w.dev","on":true,"mode":"start","projects":["/w/a"],"always":["/w/a"]}"#;
+        let c: Control = serde_json::from_str(saved).unwrap();
+        assert_eq!(c.mode, Mode::Ask);
+        assert!(!c.all_projects && !c.notes && !c.allows(Path::new("/w/b")));
     }
 
     #[test]
@@ -1365,6 +1516,16 @@ mod tests {
             p.stop(0).unwrap();
         }
         assert!(p.stop(1).is_err());
+        for _ in 0..CHANGES_AN_HOUR {
+            p.change(0).unwrap();
+        }
+        assert!(p.change(1).is_err());
+        // Cards run out however each is answered.
+        for _ in 0..ASKS_AN_HOUR {
+            p.ask(0).unwrap();
+            p.answered(true, 0);
+        }
+        assert!(p.ask(1).is_err());
     }
 
     #[test]

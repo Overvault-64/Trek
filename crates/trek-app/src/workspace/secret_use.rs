@@ -745,9 +745,9 @@ impl Workspace {
 
     /// Why each use of a secret is asked about in `thread`, whatever the user granted its
     /// project, if it is. "Allow in this project" is their word for their own work: it doesn't
-    /// answer a bot, nor what Muse's words set going. That's a turn they began, and any thread
-    /// started or carried on from one Muse has written in (its agent's words are all that one has,
-    /// and it can be sent more of them).
+    /// answer a bot, nor what Muse's words set going. That's a turn they began or answered a
+    /// question in, and any thread started or carried on from one Muse has written in (its agent's
+    /// words are all that one has, and it can be sent more of them).
     fn secret_each_time(&self, thread: &str) -> Option<&'static str> {
         if self.thread_bot(thread).is_some() {
             return Some(match self.is_muse_thread(thread) {
@@ -761,7 +761,7 @@ impl Workspace {
             if seen.contains(&id) {
                 continue;
             }
-            if self.muse_began(&id) {
+            if self.muse_had_a_say(&id) {
                 return Some(MUSE_REASON);
             }
             if let Some(t) = self.thread(&id) {

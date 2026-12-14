@@ -648,6 +648,8 @@ pub enum ThreadAction {
     },
     /// "Stay on …": the move waiting for the next message is dropped (feature `switch_preview`).
     StayOnAgent,
+    /// Muse asks again before each message there ([`ThreadSummary::muse_until`]).
+    EndMuseHour,
 }
 
 /// The Mac's snooze menu.
@@ -1495,6 +1497,10 @@ pub struct ThreadSummary {
     /// A move to another agent waits for its next message (feature `switch_preview`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_switch: Option<PendingSwitch>,
+    /// Till when (ms) Muse may message it without a card each time, as a yes to "for an hour" on
+    /// one let it ([`ThreadAction::EndMuseHour`] ends it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muse_until: Option<i64>,
     /// It waits for a secret its agent asked for (feature `secret_answer`): what a `secret`
     /// answer takes. `needs` says so in words too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1883,6 +1889,11 @@ pub enum ItemBody {
         /// ("what Muse does here"). Absent from a Mac before it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         asked_by_trek: bool,
+        /// What a yes to more than this alone is called here, where that isn't "for this
+        /// session": "Allow messages to this thread for an hour". It's offered whatever the Mac
+        /// says of sessions. Absent from a Mac before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_label: Option<String>,
         /// The rule "Always allow…" would add for it (none: a rule asks about it, or no allow
         /// could cover it). Feature `rules`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

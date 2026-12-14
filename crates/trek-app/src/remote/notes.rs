@@ -53,7 +53,7 @@ fn whole(n: notes::Note) -> tr::Note {
     }
 }
 
-pub(super) fn get(id: &str) -> tr::HostResult<tr::Note> {
+pub(crate) fn get(id: &str) -> tr::HostResult<tr::Note> {
     find(id)
         .map(whole)
         .ok_or_else(|| tr::HostError::not_found("No such note"))
@@ -265,7 +265,7 @@ impl Workspace {
         get(&note.id)
     }
 
-    pub(super) fn remote_save_note(
+    pub(crate) fn remote_save_note(
         &mut self,
         req: tr::SaveNoteRequest,
         cx: &mut Context<Self>,
@@ -289,7 +289,7 @@ impl Workspace {
         get(&note.id)
     }
 
-    pub(super) fn remote_delete_note(
+    pub(crate) fn remote_delete_note(
         &mut self,
         id: &str,
         cx: &mut Context<Self>,

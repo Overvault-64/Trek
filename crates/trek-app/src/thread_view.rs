@@ -4021,7 +4021,7 @@ impl ThreadView {
                 let merge = (card.url.is_some() || card.number.is_some()).then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-                        ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, cx));
+                        ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, None, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
                 let resolve = {
@@ -5007,6 +5007,8 @@ impl ThreadView {
             let purchase_card = crate::workspace::purchase::is_card(&p.request_id);
             // A checkout to open: Deny or open it; the paying is on the shop's page.
             let shop_card = crate::workspace::shop::is_card(&p.request_id);
+            let hour = crate::workspace::muse_control::offers_hour(&p.request_id);
+            let more = crate::workspace::muse_control::more_label(&p.request_id);
             let secret_card = crate::workspace::secret_use::is_card(&p.request_id)
                 .then(|| crate::workspace::secret_use::card_info(&p.request_id))
                 .flatten();
@@ -5159,11 +5161,12 @@ impl ThreadView {
                                             Button::new("allow-session")
                                                 .small()
                                                 .map(|b| chip_button(b, cx))
-                                                .label("Allow for session")
+                                                .label(more)
                                                 .children(hint(
                                                     crate::keys::Id::AllowRequestForSession,
                                                     cx,
                                                 ))
+                                                .disabled(unread)
                                                 .on_click(respond(Decision::AllowForSession)),
                                         )
                                     })
@@ -5206,7 +5209,7 @@ impl ThreadView {
                                                 SharedString::from(format!("Approve with {}", crate::presence::method()))
                                             } else if shop_card {
                                                 SharedString::from("Open checkout")
-                                            } else if secret_card.is_some() {
+                                            } else if secret_card.is_some() || hour {
                                                 SharedString::from("Allow once")
                                             } else {
                                                 SharedString::from("Allow")
