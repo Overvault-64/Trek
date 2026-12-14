@@ -9,12 +9,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT, headersFor, parseHeaders, routed, serve } from '../serve.mjs';
 import { APP_STORE, IPHONE_PAGE, appleMobile } from '../../../site/remote/js/platform.js';
 import worker from '../../../site/_worker.js';
+import { quit } from './quit.mjs';
 
 const UA = {
   iphoneSafari: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
@@ -164,30 +165,30 @@ const chromePath = [
 async function chrome() {
   const profile = mkdtempSync(join(tmpdir(), 'trek-iphone-test-'));
   const child = spawn(chromePath, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu', '--no-sandbox', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const quit = () => {
-    child.kill();
-    setTimeout(() => rmSync(profile, { recursive: true, force: true, maxRetries: 3 }), 300).unref();
-  };
-  const address = await new Promise((ok, fail) => {
-    let err = '';
-    const timer = setTimeout(() => fail(new Error('Chrome did not start in 30 s')), 30000);
-    child.stderr.on('data', (d) => {
-      err += d;
-      const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
-      if (m) {
-        clearTimeout(timer);
-        ok(m[1]);
-      }
+  const started = (async () => {
+    const address = await new Promise((ok, fail) => {
+      let err = '';
+      const timer = setTimeout(() => fail(new Error('Chrome did not start in 30 s')), 30000);
+      child.stderr.on('data', (d) => {
+        err += d;
+        const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
+        if (m) {
+          clearTimeout(timer);
+          ok(m[1]);
+        }
+      });
+      child.on('error', fail);
     });
-    child.on('error', fail);
-  }).catch((e) => {
-    quit();
+    const ws = new WebSocket(address);
+    await new Promise((ok, fail) => {
+      ws.onopen = ok;
+      ws.onerror = () => fail(new Error("Chrome's DevTools socket did not open"));
+    });
+    return ws;
+  })();
+  const ws = await started.catch(async (e) => {
+    await quit(child, profile);
     throw e;
-  });
-  const ws = new WebSocket(address);
-  await new Promise((ok, fail) => {
-    ws.onopen = ok;
-    ws.onerror = () => fail(new Error("Chrome's DevTools socket did not open"));
   });
   let id = 0;
   const waiting = new Map();
@@ -225,9 +226,9 @@ async function chrome() {
       await send('Target.closeTarget', { targetId });
       return seen;
     },
-    close() {
+    async close() {
       ws.close();
-      quit();
+      await quit(child, profile);
     },
   };
 }
@@ -250,7 +251,7 @@ test('in Chrome as each device: iPhones and iPads get Trek for iPhone, Android p
     // An iPad saying it's a Mac is sent on by the page itself (the worker can't tell).
     assert.equal((await browser.visit(url, UA.ipadDesktop, 5)).path, IPHONE_PAGE);
   } finally {
-    browser.close();
+    await browser.close();
     site.close();
   }
 });

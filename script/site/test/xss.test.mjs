@@ -8,11 +8,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { ROOT, headersFor, parseHeaders } from '../serve.mjs';
+import { quit } from './quit.mjs';
 
 export const PAYLOADS = [
   '<img src=x onerror="__pwned.push(\'img\')">',
@@ -111,8 +112,7 @@ function dumpDom(url) {
     const timer = setTimeout(() => proc.kill(), 60_000);
     proc.on('close', () => {
       clearTimeout(timer);
-      rmSync(profile, { recursive: true, force: true });
-      ok(out);
+      quit(proc, profile).then(() => ok(out), fail);
     });
     proc.on('error', fail);
   });
