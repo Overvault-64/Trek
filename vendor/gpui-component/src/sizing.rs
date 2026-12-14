@@ -155,10 +155,14 @@ impl Size {
     }
 
     /// Returns the vertical input padding.
+    ///
+    /// Trek: a field's height is in rems and its line is 1.25 rem, so at Trek's 14 px rem the
+    /// padding upstream has (10 and 8) left less than a line and cut the tails off letters
+    /// (tested in `trek-palette`'s `scale.rs`).
     pub fn input_py(&self) -> Pixels {
         match self {
-            Size::Large => px(10.),
-            Size::Medium => px(8.),
+            Size::Large => px(8.),
+            Size::Medium => px(4.),
             Size::Small => px(2.),
             Size::XSmall => px(0.),
             _ => px(2.),

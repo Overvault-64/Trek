@@ -370,6 +370,8 @@ See [open issues](https://github.com/dokyit/Trek/issues).
 Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
 Found a security issue? Please report it privately: [SECURITY.md](SECURITY.md).
 
+The desktop app is free, and sponsoring doesn't unlock anything. If it saves you time and you'd like to help pay for build machines and testing, you can [sponsor it on GitHub](https://github.com/sponsors/dokyit).
+
 ## License
 
 [Apache-2.0](LICENSE). Third-party notices are in [NOTICE](NOTICE).

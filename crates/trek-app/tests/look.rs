@@ -7,7 +7,7 @@ use common::{open, run};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{Font, FontWeight, font, px};
 use trek_app::fonts::{MONO, UI};
-use trek_app::workspace::Mode;
+use trek_app::workspace::{Mode, Route, SettingsPage};
 
 #[test]
 fn the_shipped_families_are_registered_and_the_theme_names_them() {
@@ -289,4 +289,115 @@ fn glass_picks_its_material_by_platform_and_switch() {
     assert!(!trek_app::winlook::glass_available(19045, true, false));
     assert!(trek_app::winlook::glass_available(22631, true, false));
     assert!(!trek_app::winlook::glass_available(22631, false, false));
+}
+
+/// Every option of the segmented control `bar` lies inside its track, and the track inside
+/// `around`. Returns the track's height.
+fn options_fit(
+    trek: &common::Trek,
+    cx: &mut gpui_kit::TestAppContext,
+    bar: &'static str,
+    options: usize,
+    around: &'static str,
+    width: f32,
+) -> f32 {
+    use gpui_kit::{Bounds, Pixels, px};
+    let inside = |a: Bounds<Pixels>, b: Bounds<Pixels>| {
+        let give = px(0.5);
+        a.left() >= b.left() - give
+            && a.right() <= b.right() + give
+            && a.top() >= b.top() - give
+            && a.bottom() <= b.bottom() + give
+    };
+    let track = trek
+        .bounds(cx, gpui_kit::SharedString::from(format!("track-{bar}")))
+        .unwrap_or_else(|| panic!("no {bar} at {width}"));
+    // The live checks count and reveal options by `bar*`.
+    assert!(
+        trek.bounds(cx, bar).is_none(),
+        "{bar}'s track answers to its options' name"
+    );
+    let page = trek.bounds(cx, around).expect("the page");
+    assert!(
+        track.left() >= page.left() && track.right() <= page.right(),
+        "{bar} {track:?} runs out of {around} {page:?} at {width}"
+    );
+    for i in 0..options {
+        let option = trek
+            .bounds(cx, (bar, i))
+            .unwrap_or_else(|| panic!("option {i} of {bar} isn't on screen at {width}"));
+        assert!(
+            inside(option, track),
+            "option {i} of {bar} {option:?} runs out of its track {track:?} at {width}"
+        );
+    }
+    track.size.height.as_f32()
+}
+
+/// In a narrow window (or a large interface zoom) Study's bars wrap onto more rows: no option is
+/// left outside its track, and the last is as clickable as the first. With room, one 30 px row.
+#[test]
+fn studys_bars_keep_every_option_inside_at_any_width() {
+    use gpui_kit::{px, size};
+    use trek_core::study;
+    run(async |cx| {
+        let trek = open(cx);
+        let notebook = study::dir().join("notebook");
+        std::fs::create_dir_all(&notebook).unwrap();
+        for kind in study::notebook::EntryKind::ALL {
+            let kind = kind.as_str();
+            std::fs::write(
+                notebook.join(format!("2026-12-01-{kind}.md")),
+                format!("---\nkind: {kind}\ntitle: A {kind}\n---\n\nKept.\n"),
+            )
+            .unwrap();
+        }
+        trek.update(cx, |ws, cx| ws.navigate(Route::Study, cx));
+        trek.render(cx);
+        trek.click(cx, ("study-tab", 2usize));
+        for width in [1280., 760., 608., 520.] {
+            cx.simulate_window_resize(trek.window, size(px(width), px(1000.)));
+            trek.render(cx);
+            let heights = [
+                ("study-kind", study::Kind::ALL.len()),
+                ("study-tab", 6),
+                (
+                    "study-notebook-kind",
+                    study::notebook::EntryKind::ALL.len() + 1,
+                ),
+            ]
+            .map(|(bar, n)| options_fit(&trek, cx, bar, n, "study", width));
+            if width == 1280. {
+                assert_eq!(heights[0], 30.);
+                assert_eq!(heights[1], 30.);
+            } else {
+                assert!(heights[0] > 30., "{heights:?} at {width}");
+            }
+            let last = study::Kind::ALL.len() - 1;
+            trek.click(cx, ("study-kind", last));
+            assert_eq!(
+                trek.read(cx, |ws, _| ws.study.kind),
+                study::Kind::ALL[last],
+                "at {width}"
+            );
+            trek.click(cx, ("study-kind", 0usize));
+        }
+    });
+}
+
+/// A settings row whose control leaves its title no room puts the control below it.
+#[test]
+fn a_settings_rows_options_stay_in_a_narrow_page() {
+    use gpui_kit::{px, size};
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Notifications), cx)
+        });
+        for width in [1280., 760., 608., 520.] {
+            cx.simulate_window_resize(trek.window, size(px(width), px(1000.)));
+            trek.render(cx);
+            options_fit(&trek, cx, "notify-mode", 4, "setting-row-Alerts", width);
+        }
+    });
 }
