@@ -1802,6 +1802,8 @@ impl Workspace {
     pub fn bots_demo(&mut self, cx: &mut Context<Self>) {
         use trek_core::store::ToolStatus;
         self.bots_ensure(cx);
+        // On its bots, with no staff yet, whatever an earlier run left.
+        self.bots.staff = Default::default();
         let now = now_ms();
         let min = 60_000;
         let msg = |id: &str, conv: &str, author: Author, text: &str, at: i64| Message {
