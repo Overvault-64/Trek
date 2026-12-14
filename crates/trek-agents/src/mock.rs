@@ -489,8 +489,9 @@ impl Script {
             );
         }
         // Words to answer with, wherever they are in the message (a bot's first message has who
-        // it is before them).
-        if let Some((_, said)) = text.split_once("mock:say ") {
+        // it is before them, and Muse's has marks around it).
+        let muses = trek_core::bots::muse_control::said_by_muse(text);
+        if let Some((_, said)) = muses.as_deref().unwrap_or(text).split_once("mock:say ") {
             return Script::Say(said.trim().replace("\\n", "\n"));
         }
         // The agent's own command (Trek sends it through as the user typed it).
@@ -947,6 +948,8 @@ enum Reply {
 }
 
 struct Session {
+    /// Whose it is (`SessionConfig::bot`).
+    bot: Option<crate::BotSession>,
     /// The session's folder (`mock:write` writes there).
     cwd: std::path::PathBuf,
     commands: async_channel::Receiver<Command>,
@@ -1220,6 +1223,7 @@ pub async fn run(
     };
     let (note, notes) = async_channel::unbounded();
     let mut s = Session {
+        bot: config.bot.clone(),
         cwd: config.cwd.clone(),
         commands,
         events,
@@ -2095,6 +2099,12 @@ impl Session {
                     self.say(&format!("{what} The parser accepts a body that ends early; I'll make it return `ParseError::Truncated`.")).await?;
                 }
                 Note::Stopped(what) => {
+                    if HELD_WAKES.lock().unwrap().contains(&self.native_id) {
+                        self.think("A sub-agent of mine was stopped.").await?;
+                    }
+                    while HELD_WAKES.lock().unwrap().contains(&self.native_id) {
+                        self.pause(Duration::from_millis(10)).await?;
+                    }
                     self.say(&format!(
                         "The sub-agent \"{what}\" was stopped. Ready when you are."
                     ))
@@ -3874,7 +3884,7 @@ impl Session {
         // The user's rules apply here too, so the rules can be tried out on the mock.
         let call = Call::command("mock", command);
         let ruling = crate::rules::ruling(
-            &crate::session_rules(),
+            &crate::rules_for(self.bot.as_ref()),
             std::slice::from_ref(&call),
             Path::new("."),
             true,

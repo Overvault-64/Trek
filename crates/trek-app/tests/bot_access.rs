@@ -14,6 +14,7 @@ use serde_json::json;
 use trek_agents::{Decision, McpTransport};
 use trek_app::workspace::bot_access::EVERY_CALL_REASON;
 use trek_app::workspace::bots::NewTrekBot;
+use trek_app::workspace::permission_requests::EveryTime;
 use trek_core::bots::access::Access;
 use trek_core::settings::McpServerConfig;
 use trek_core::{HandHolding, RunState};
@@ -190,7 +191,7 @@ fn a_bots_thread_runs_at_its_own_level_with_only_what_it_was_given() {
         assert!(!trek.read(cx, |ws, _| ws.session_approval_offered(&thread, &request)));
         assert_eq!(
             trek.read(cx, |ws, _| ws.rule_asking(&thread, &request)),
-            Some(EVERY_CALL_REASON.to_string())
+            Some(EveryTime::Trek(EVERY_CALL_REASON))
         );
         trek.update(cx, |ws, cx| {
             ws.respond(&thread, &request, Decision::Deny, cx)

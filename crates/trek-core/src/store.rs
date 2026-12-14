@@ -188,6 +188,12 @@ pub struct Thread {
     /// tabs and history), never with the threads of Agents mode (the sidebar, inbox, Basecamp,
     /// search, phones). Threads made before there were editor chats stay Agents threads.
     pub editor_chat: bool,
+    /// Muse started it, or it was made from one Muse did (`bots::muse_control`): outside text
+    /// is at work in it, so it keeps to the safest access for good, whatever becomes of Muse.
+    pub from_muse: bool,
+    /// Made (a fork, a handoff, a start) from a thread that isn't Muse's to know of, such as
+    /// another app's or a bot's: nor is this one, with what was in that in it.
+    pub kept_from_muse: bool,
     /// The account its agent runs on (`accounts::Account::id`). `None`: the user's normal login.
     /// Its session lives in that account's folder, so moving it to another starts a new one.
     pub account: Option<String>,
@@ -579,7 +585,23 @@ const THREAD_COLUMNS_ADDED: &[(&str, &str)] = &[
     ("notify_starter", "INTEGER NOT NULL DEFAULT 0"),
     ("editor_chat", "INTEGER NOT NULL DEFAULT 0"),
     ("account", "TEXT"),
+    ("from_muse", "INTEGER NOT NULL DEFAULT 0"),
+    ("kept_from_muse", "INTEGER NOT NULL DEFAULT 0"),
 ];
+
+/// Threads from before `kept_from_muse`: what each was made from, as far as it's recorded. A fork
+/// only has its title to tell it by, not what it's a fork of, so all of those are kept back; a
+/// handoff or a start is where the thread it came from is, or where that's gone.
+const KEEP_FROM_MUSE: &str = "WITH RECURSIVE
+   came(id, source) AS (
+     SELECT id, continued_from FROM threads WHERE continued_from IS NOT NULL
+     UNION SELECT id, started_by FROM threads WHERE started_by IS NOT NULL),
+   kept(id) AS (
+     SELECT id FROM threads WHERE title LIKE '% (fork)' OR parent_id IS NOT NULL OR side_of IS NOT NULL
+       OR editor_chat = 1 OR source <> 'trek' OR imported_title IS NOT NULL
+     UNION SELECT id FROM came WHERE source NOT IN (SELECT id FROM threads)
+     UNION SELECT came.id FROM came JOIN kept ON came.source = kept.id)
+ UPDATE threads SET kept_from_muse = 1 WHERE id IN (SELECT id FROM kept)";
 
 /// Migrations; each is a no-op once applied. Run inside one transaction (`with_connection`), so
 /// a failure leaves the database as it was rather than half migrated.
@@ -592,6 +614,9 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         if !have.contains(*name) {
             conn.execute(&format!("ALTER TABLE threads ADD COLUMN {name} {decl}"), [])?;
         }
+    }
+    if !have.contains("kept_from_muse") {
+        conn.execute(KEEP_FROM_MUSE, [])?;
     }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS checkpoints (
@@ -853,9 +878,10 @@ impl Store {
 
     // ---- threads ----
 
-    const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account";
+    const THREAD_COLS: &'static str = "id, project_id, title, agent, model, effort, hand_holding, source, native_id, cwd, branch, created_at, updated_at, last_seen_at, settled_at, pinned_at, snoozed_until, archived_at, run_state, additions, deletions, side_of, never_settle, imported_title, import_hidden, import_kept, worktree_path, worktree_branch, worktree_base, native_at, reopen, paused, parent_id, started_by, continued_from, notify_starter, editor_chat, account, from_muse, kept_from_muse";
 
     fn row_to_thread(r: &rusqlite::Row) -> rusqlite::Result<Thread> {
+        let from_muse = r.get::<_, i64>(38)? != 0;
         Ok(Thread {
             id: r.get(0)?,
             project_id: r.get(1)?,
@@ -863,7 +889,11 @@ impl Store {
             agent: AgentId::from_key(&r.get::<_, String>(3)?),
             model: r.get(4)?,
             effort: Effort::parse(&r.get::<_, String>(5)?).unwrap_or_default(),
-            hand_holding: enum_from(&r.get::<_, String>(6)?),
+            // One of Muse's at any other level was saved by a Trek that didn't hold it to this.
+            hand_holding: match from_muse {
+                true => crate::bots::access::Access::safe().level(),
+                false => enum_from(&r.get::<_, String>(6)?),
+            },
             source: ThreadSource::from_key(&r.get::<_, String>(7)?),
             native_id: r.get(8)?,
             cwd: r.get::<_, Option<String>>(9)?.map(PathBuf::from),
@@ -908,6 +938,8 @@ impl Store {
             notify_starter: r.get::<_, i64>(35)? != 0,
             editor_chat: r.get::<_, i64>(36)? != 0,
             account: r.get(37)?,
+            from_muse,
+            kept_from_muse: r.get::<_, i64>(39)? != 0,
         })
     }
 
@@ -1008,6 +1040,8 @@ impl Store {
             notify_starter: false,
             editor_chat: false,
             account: None,
+            from_muse: false,
+            kept_from_muse: false,
         };
         self.save_thread(&t)?;
         Ok(t)
@@ -1051,7 +1085,7 @@ impl Store {
             }
         }
         // Kept prepared: every change to a thread saves it (a run's state, its title, its time),
-        // and an import saves each thread it finds, so the 38-column upsert isn't parsed and
+        // and an import saves each thread it finds, so the 40-column upsert isn't parsed and
         // planned again for each.
         c.prepare_cached(&SQL)?.execute(params![
             t.id,
@@ -1095,7 +1129,9 @@ impl Store {
             t.continued_from,
             t.notify_starter as i64,
             t.editor_chat as i64,
-            t.account
+            t.account,
+            t.from_muse as i64,
+            t.kept_from_muse as i64
         ])?;
         Ok(())
     }
@@ -1468,6 +1504,8 @@ impl Store {
             notify_starter: false,
             editor_chat: false,
             account: None,
+            from_muse: false,
+            kept_from_muse: false,
         })
     }
 
@@ -3352,6 +3390,87 @@ mod tests {
         );
         assert!(s.threads().unwrap().is_empty());
         drop((s, c));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A thread of Muse's saved by a Trek that let it have more is read back at asking first.
+    #[test]
+    fn muses_threads_are_read_back_held() {
+        let s = Store::in_memory().unwrap();
+        let full = |muse: bool| {
+            let mut t = (s.create_thread(
+                None,
+                AgentId::Codex,
+                None,
+                Effort::High,
+                HandHolding::FullAccess,
+            ))
+            .unwrap();
+            t.from_muse = muse;
+            s.save_thread(&t).unwrap();
+            t.id
+        };
+        let (its, mine) = (full(true), full(false));
+        let all = s.threads().unwrap();
+        let level = |id: &str| all.iter().find(|t| t.id == id).unwrap().hand_holding;
+        assert_eq!(level(&its), HandHolding::Supervised);
+        assert_eq!(level(&mine), HandHolding::FullAccess);
+    }
+
+    /// Threads made before `kept_from_muse` was kept, by what's recorded of where they came from.
+    #[test]
+    fn threads_made_from_what_muse_isnt_to_see_are_found_in_an_older_database() {
+        let dir = std::env::temp_dir().join(format!("trek-kept-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trek.sqlite");
+        let s = Store::open(&path).unwrap();
+        let make = |title: &str, change: &dyn Fn(&mut Thread)| {
+            let mut t =
+                (s.create_thread(None, AgentId::Codex, None, Effort::High, HandHolding::Auto))
+                    .unwrap();
+            t.title = title.into();
+            change(&mut t);
+            s.save_thread(&t).unwrap();
+            t.id
+        };
+        let mine = make("Mine", &|_| {});
+        let imported = make("Imported", &|t| t.imported_title = Some("Imported".into()));
+        let from = |source: &str| {
+            let source = source.to_string();
+            move |t: &mut Thread| t.continued_from = Some(source.clone())
+        };
+        let started = |source: &str| {
+            let source = source.to_string();
+            move |t: &mut Thread| t.started_by = Some(source.clone())
+        };
+        make("Mine, handed on", &from(&mine));
+        make("Mine, started", &started(&mine));
+        let handed = make("Imported, handed on", &from(&imported));
+        make("Imported, handed on, started", &started(&handed));
+        make("Of one that's gone", &from("gone"));
+        make("Mine (fork)", &|_| {});
+        drop(s);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("ALTER TABLE threads DROP COLUMN kept_from_muse")
+            .unwrap();
+        drop(c);
+        let s = Store::open(&path).unwrap();
+        let mut seen: Vec<String> = (s.threads().unwrap().into_iter())
+            .filter(|t| !t.kept_from_muse)
+            .map(|t| t.title)
+            .collect();
+        seen.sort();
+        assert_eq!(seen, ["Mine", "Mine, handed on", "Mine, started"]);
+        // Once: one the user has since named so isn't taken for a fork.
+        let mut t = (s.threads().unwrap().into_iter())
+            .find(|t| t.id == mine)
+            .unwrap();
+        t.title = "Mine (fork)".into();
+        s.save_thread(&t).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert!(!s.thread(&mine).unwrap().unwrap().kept_from_muse);
+        drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }
 

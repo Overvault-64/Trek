@@ -171,7 +171,7 @@ impl Transport for Http {
 const MAX_BODY: usize = 21 << 20;
 
 /// What went wrong, without the URL reqwest would put in it.
-fn words(e: reqwest::Error) -> Unreachable {
+pub(super) fn words(e: reqwest::Error) -> Unreachable {
     let e = e.without_url();
     Unreachable(if e.is_timeout() {
         "it took too long to answer".into()

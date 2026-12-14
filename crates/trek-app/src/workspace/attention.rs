@@ -136,6 +136,8 @@ pub fn approval_words(title: &str, detail: &str) -> String {
 fn tool_words(title: &str) -> String {
     match title.rsplit_once("__") {
         Some((_, tool)) if title.starts_with("mcp__") => format!("use {tool}"),
+        // It opens with a name: whose wish it is ("Muse wants to start this thread").
+        _ if title.contains(" wants to ") => title.to_string(),
         _ => lower_first(title),
     }
 }
@@ -421,6 +423,11 @@ mod tests {
             ("mcp__github__create_issue", "{\"a\":1}", "use create_issue"),
             ("Run the tests", "Runs them", "run the tests"),
             ("URL check", "", "URL check"),
+            (
+                "Muse wants to start this thread",
+                "Project: acorn",
+                "Muse wants to start this thread",
+            ),
             ("Run command", "", "run command"),
             ("", "something odd", "something odd"),
         ] {

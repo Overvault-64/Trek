@@ -2559,6 +2559,164 @@ windows = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_cha
 linux = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
 
 [[feature]]
+id = "bots-muse"
+area = "Notes"
+what = "Muse (Meta's agent) in Bots: muse.ai itself, full size in the bot's page, in a browser profile of its own that the person signs in to once; sign-in windows and redirects stay in Trek, links out open in the default browser, files come down and go up, the microphone is asked for, and it follows Trek's theme"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 4000", "count bot-row-* 1+", "count muse-page 1", "count muse-reload 1", "count browser-new-tab 0", "muse expect loaded", "click bot-settings-open", "wait 400", "count bot-settings 1", "click bot-settings-close"]
+how = { macos = "The profile is a WebKit data store of its own (macOS 14; on macOS 13 one that lasts until Trek quits). The bar over a sign-in page has the Browser's passkey and Passwords buttons.", windows = "The profile is a WebView2 data folder of its own, with no extensions. Passkeys are Windows Hello's, asked by WebView2 itself.", linux = "The profile is a WebKitGTK context with a data folder of its own. A sign-in window can't post back to the page that opened it (`window.opener`), as in the Browser; muse.ai signs in on its own page, and passkeys aren't offered there, as WebKitGTK has none." }
+note = "Only the stand-in page and the signed-out muse.ai are ever driven: Meta has no API to message Muse, and its terms rule out automating it."
+code = ["crates/trek-core/src/bots/muse.rs", "crates/trek-core/src/bots/profiles.rs", "crates/trek-app/src/bots/muse.rs", "crates/trek-app/src/panels/browser/site.rs", "crates/trek-app/src/workspace/bot_muse.rs"]
+tests = ["crates/trek-core/src/bots/muse.rs", "crates/trek-app/src/bots/muse.rs", "crates/trek-app/src/panels/browser/site.rs", "crates/trek-app/tests/bot_muse.rs"]
+
+[[feature.promise]]
+what = "No agent's browser tool reads or drives Muse's page, and its sign-in opens in no other tab"
+macos = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+windows = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+linux = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+
+[[feature.promise]]
+what = "Removing Muse deletes its sign-in here"
+macos = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_the_phone_lists_none"
+windows = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_the_phone_lists_none"
+linux = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_the_phone_lists_none"
+
+[[feature.promise]]
+what = "A link out of Muse's page opens in the default browser, and a sign-in page's links stay"
+macos = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+windows = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+linux = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+
+[[feature]]
+id = "bots-muse-control"
+area = "Notes"
+what = "Muse can use Trek (a custom connector, through a small Worker in the person's own Cloudflare account that Trek connects out to): off until turned on, read only at first and in the projects switched on; set up by Deploy, which runs wrangler in a terminal in its settings and fills in the address; with a yes on a card each time it starts a thread, sends one a message or stops one, under the agent's asking-first access, and every call is in its Activity (docs/muse.md)"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 1000", "click bot-settings-open", "wait 400", "reveal-in bot-settings muse-on", "click muse-on", "wait 300", "count muse-error 1", "click muse-deploy", "wait 300", "count muse-terminal 1", "click muse-deploy-stop", "wait 300", "count muse-terminal 0", "click muse-worker", "type http://127.0.0.1:9", "click muse-on", "wait 1500", "count muse-state 1", "reveal-in bot-settings muse-mode", "count muse-mode 1", "reveal-in bot-settings muse-off", "click muse-off", "wait 300", "count muse-on 1", "click bot-settings-close"]
+how = { macos = "The keys are in the keychain, tied to the build: after an update macOS asks once (Allow access). A copied key is kept out of clipboard history and cleared after a minute.", windows = "The keys are in Credential Manager. A copied key is cleared after a minute.", linux = "The keys are in the Secret Service. A copied key is cleared after a minute." }
+note = "Checked against the Worker in `wrangler dev` and an MCP client in Muse's place (`fixtures/muse_control.py`), never muse.ai. Deploy was run with the real wrangler against a stand-in for Cloudflare, on a Mac; Windows runs the same command in PowerShell."
+code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/bots/muse_settings.rs", "crates/trek-app/src/bots/muse_deploy.rs"]
+tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-app/tests/muse_control.rs", "crates/trek-agents/tests/rules_live.rs"]
+
+[[feature.promise]]
+what = "Muse can do nothing until it's turned on, and then only read, in no project until one is switched on"
+macos = "crates/trek-app/tests/muse_control.rs::its_off_until_turned_on_and_then_reads_only_and_nowhere"
+windows = "crates/trek-app/tests/muse_control.rs::its_off_until_turned_on_and_then_reads_only_and_nowhere"
+linux = "crates/trek-app/tests/muse_control.rs::its_off_until_turned_on_and_then_reads_only_and_nowhere"
+
+[[feature.promise]]
+what = "A thread Muse starts waits for a yes to its exact words, runs marked as Muse's, and never gets Full access"
+macos = "crates/trek-app/tests/muse_control.rs::a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses"
+windows = "crates/trek-app/tests/muse_control.rs::a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses"
+linux = "crates/trek-app/tests/muse_control.rs::a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses"
+
+[[feature.promise]]
+what = "Allowed to start unasked in a project, Muse's threads still ask before edits and commands, whatever the person's rules allow"
+macos = "crates/trek-app/tests/muse_control.rs::a_project_can_let_it_start_unasked_and_its_threads_still_ask"
+windows = "crates/trek-app/tests/muse_control.rs::a_project_can_let_it_start_unasked_and_its_threads_still_ask"
+linux = "crates/trek-app/tests/muse_control.rs::a_project_can_let_it_start_unasked_and_its_threads_still_ask"
+
+[[feature.promise]]
+what = "What an approval is for reaches Muse in a few plain words at most, with no value, path or password-shaped word"
+macos = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+windows = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+linux = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+
+[[feature.promise]]
+what = "A message from Muse is asked about every time, with the access its thread has"
+macos = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
+windows = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
+linux = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
+
+[[feature.promise]]
+what = "A long request from Muse is read to its end before Allow takes it"
+macos = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
+windows = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
+linux = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
+
+[[feature.promise]]
+what = "A phone or another computer that doesn't say it showed all of Muse's request can't allow it"
+macos = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+windows = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+linux = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+
+[[feature.promise]]
+what = "Muse's threads have none of Trek's tools and stay at asking first, with Muse removed too"
+macos = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_and_have_none_of_treks_tools"
+windows = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_and_have_none_of_treks_tools"
+linux = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_and_have_none_of_treks_tools"
+
+[[feature.promise]]
+what = "Turned off, what Muse has running stops"
+macos = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+windows = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+linux = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+
+[[feature.promise]]
+what = "Turned off, what Muse's turn in the person's thread sent out stops, and the person's own turn doesn't"
+macos = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
+windows = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
+linux = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
+
+[[feature.promise]]
+what = "Turned off, sub-agents and servers Muse's turns left out stop, though the person has written there since"
+macos = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+windows = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+linux = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+
+[[feature.promise]]
+what = "Turned off, nothing of Muse's goes on when a usage limit resets"
+macos = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+windows = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+linux = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+
+[[feature.promise]]
+what = "No tool of Muse's answers an approval, a question or a plan"
+macos = "crates/trek-app/tests/muse_control.rs::what_needs_the_person_is_told_and_never_answered"
+windows = "crates/trek-app/tests/muse_control.rs::what_needs_the_person_is_told_and_never_answered"
+linux = "crates/trek-app/tests/muse_control.rs::what_needs_the_person_is_told_and_never_answered"
+
+[[feature.promise]]
+what = "Turned off, or its key replaced, Muse is refused at once and its cards go"
+macos = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+windows = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+linux = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+
+[[feature.promise]]
+what = "What's made from Muse's threads (a fork, a side chat, a handoff, a sub-agent) never has Full access"
+macos = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+windows = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+linux = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+
+[[feature.promise]]
+what = "What's made from a thread Muse can't see, it can't see either"
+macos = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+windows = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+linux = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+
+[[feature.promise]]
+what = "A turn that fails as Muse is turned off isn't gone on with"
+macos = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+windows = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+linux = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+
+[[feature.promise]]
+what = "What Muse was allowed while the agent was updating goes only as it was allowed"
+macos = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+windows = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+linux = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+
+[[feature.promise]]
+what = "Deploy runs wrangler in Trek and fills in the address it reports, and nothing is on before Turn on"
+macos = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+windows = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+linux = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+
+[[feature]]
 id = "bot-access"
 area = "Notes"
 what = "Each Trek bot has access of its own: a level (Supervised, Ask before edits or Auto; never Full access) that the composer doesn't change, only the Trek tools and connections the owner gave it (one account at a time, or every account of a kind such as Gmail, including ones added later), and rules for its threads alone; sending, submitting, deleting, spending and sharing ask the owner every time, and a send in the owner's name is answered in Trek on the Mac or phone, never from the bot's chat; a tool Trek can't classify is blocked, and handing in school work, submitting a job application and changing anything on LinkedIn are refused"

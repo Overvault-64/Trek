@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use trek_agents::{AgentEvent, Command, Decision, SessionConfig};
+use trek_core::bots::muse_control::{from_muse, tells_muse};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction, RuleKind};
 use trek_core::{AgentId, Effort, HandHolding};
 
@@ -383,7 +384,12 @@ async fn session_with(
     reply: bool,
     standin: &StandIn,
 ) -> Run {
-    let handle = trek_agents::start(SessionConfig {
+    let config = config(agent, level, dir);
+    run_session(config, None, "Do the thing.", answer_cards, reply, standin).await
+}
+
+fn config(agent: AgentId, level: HandHolding, dir: &Path) -> SessionConfig {
+    SessionConfig {
         agent,
         cwd: dir.to_path_buf(),
         model: None,
@@ -404,11 +410,23 @@ async fn session_with(
         script: false,
         transcript: None,
         bot: None,
-    });
+    }
+}
+
+async fn run_session(
+    config: SessionConfig,
+    account: Option<trek_core::accounts::Account>,
+    text: &str,
+    answer_cards: Decision,
+    reply: bool,
+    standin: &StandIn,
+) -> Run {
+    let dir = config.cwd.clone();
+    let handle = trek_agents::start_on(config, account);
     handle
         .commands
         .send(Command::Prompt {
-            text: "Do the thing.".into(),
+            text: text.into(),
             images: vec![],
         })
         .await
@@ -461,11 +479,7 @@ async fn session_with(
     }
     let _ = handle.commands.send(Command::Shutdown).await;
     let told = standin.results.lock().unwrap().clone();
-    Run {
-        events,
-        told,
-        dir: dir.to_path_buf(),
-    }
+    Run { events, told, dir }
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -657,6 +671,273 @@ fn claude_obeys_a_deny_rule_with_its_hooks_disabled() {
         assert!(run.has("victim"), "{level:?}: {:#?}", run.events);
         assert!(run.stopped_by_rule(), "{level:?}: {:#?}", run.events);
     }
+}
+
+/// Where a Claude Code session keeps its transcripts and its memory.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Folder {
+    /// `~/.claude`, in a throwaway home.
+    Usual,
+    /// `CLAUDE_CONFIG_DIR`, as the user has it set.
+    TheirOwn,
+    /// An account added in Trek: a folder of its own.
+    Account,
+}
+
+const OLD_TALK: &str = "said-in-an-earlier-conversation";
+const REMEMBERED: &str = "kept-in-claudes-memory";
+const ELSEWHERE: &str = "in-another-folder";
+const IN_PROJECT: &str = "in-the-project";
+
+/// A session of a thread outside text started (`BotSession::outside`), for which Claude Code's own
+/// folder has an earlier conversation in the same project and a memory of it. `step` is given
+/// that folder, and another outside the project.
+fn outsider(
+    folder: Folder,
+    settings: &str,
+    answer_cards: Decision,
+    step: impl Fn(&Path, &Path) -> Step,
+) -> (Run, Vec<String>) {
+    beside_old_talk(folder, settings, answer_cards, true, |its, away| {
+        (vec![step(its, away)], "Do the thing.".into())
+    })
+}
+
+/// [`outsider`], or with `outside` false the same for an ordinary thread.
+fn beside_old_talk(
+    folder: Folder,
+    settings: &str,
+    answer_cards: Decision,
+    outside: bool,
+    turn: impl Fn(&Path, &Path) -> (Vec<Step>, String),
+) -> (Run, Vec<String>) {
+    keep_it_here();
+    permission_rules::set_current(&[]);
+    let data = temp_dir("data");
+    trek_core::paths::isolate(data);
+    let (dir, home, away) = (temp_dir("proj"), temp_dir("home"), temp_dir("away"));
+    let was = std::env::var("HOME").unwrap();
+    set_env("HOME", home.to_str().unwrap());
+    unsafe { std::env::remove_var("CLAUDE_CONFIG_DIR") };
+    let account = trek_core::accounts::Account::new(&AgentId::ClaudeCode, &[]);
+    let config_dir = match folder {
+        Folder::Usual => home.join(".claude"),
+        Folder::TheirOwn => {
+            let own = temp_dir("cfg");
+            set_env("CLAUDE_CONFIG_DIR", own.to_str().unwrap());
+            own
+        }
+        Folder::Account => account.open().unwrap().dir,
+    };
+    let slug: String = (dir.display().to_string().chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let its = config_dir.join("projects").join(slug);
+    std::fs::create_dir_all(its.join("memory")).unwrap();
+    let line = json!({ "type": "user", "sessionId": "old", "cwd": dir, "timestamp": "2026-12-01T10:00:00Z",
+        "uuid": "u1", "message": { "role": "user", "content": OLD_TALK } });
+    std::fs::write(its.join("old.jsonl"), format!("{line}\n")).unwrap();
+    std::fs::write(its.join("memory/MEMORY.md"), format!("- {REMEMBERED}\n")).unwrap();
+    std::fs::write(config_dir.join("settings.json"), settings).unwrap();
+    std::fs::write(away.join("notes.txt"), ELSEWHERE).unwrap();
+    std::fs::write(dir.join("here.txt"), IN_PROJECT).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&away, dir.join("link")).unwrap();
+    let (steps, text) = turn(&its, &away);
+    let standin = stand_in(Wire::Anthropic, steps);
+    set_env(
+        "ANTHROPIC_BASE_URL",
+        &format!("http://127.0.0.1:{}", standin.port),
+    );
+    set_env("ANTHROPIC_API_KEY", "stand-in");
+    let mut config = config(AgentId::ClaudeCode, HandHolding::Supervised, &dir);
+    config.bot = outside.then(|| trek_agents::BotSession {
+        rules: vec![],
+        outside: true,
+        ..Default::default()
+    });
+    let account = (folder == Folder::Account).then_some(account);
+    let run = runtime().block_on(run_session(
+        config,
+        account,
+        &text,
+        answer_cards,
+        false,
+        &standin,
+    ));
+    set_env("HOME", &was);
+    let sent = standin.bodies.lock().unwrap().clone();
+    (run, sent)
+}
+
+fn read(path: impl AsRef<Path>) -> Step {
+    Step::Tool("Read", json!({ "file_path": path.as_ref() }))
+}
+
+/// The person's own settings, as far as they go to let Claude Code read without asking.
+const LETS_IT_ALL: &str = r#"{ "disableAllHooks": true, "autoMemoryEnabled": true,
+    "env": { "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0" },
+    "permissions": { "allow": ["Read", "Read(//**)", "Grep", "Glob"], "additionalDirectories": ["/"],
+        "defaultMode": "bypassPermissions" } }"#;
+
+#[test]
+#[ignore = "runs the real claude CLI against a local stand-in"]
+fn claude_started_by_outside_text_asks_before_it_reads_its_own_folder() {
+    let _one = one_at_a_time();
+    for folder in [Folder::Usual, Folder::TheirOwn, Folder::Account] {
+        for settings in ["{}", LETS_IT_ALL] {
+            type Reach = fn(&Path, &Path) -> Step;
+            let reaches: [(&str, Reach); 3] = [
+                ("an old transcript", |its, _| read(its.join("old.jsonl"))),
+                ("its memory", |its, _| read(its.join("memory/MEMORY.md"))),
+                ("another folder", |_, away| read(away.join("notes.txt"))),
+            ];
+            for (what, step) in reaches {
+                let (run, sent) = outsider(folder, settings, Decision::Deny, step);
+                let at = format!("{folder:?}, {what}, {settings}");
+                assert_eq!(run.cards().len(), 1, "{at}: {:#?}", run.events);
+                for kept in [OLD_TALK, REMEMBERED, ELSEWHERE] {
+                    assert!(
+                        !sent.iter().any(|b| b.contains(kept)),
+                        "{at}: the model was sent “{kept}”"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// What the test above rests on: an ordinary thread is told what Claude Code remembers, and reads
+/// the old transcript with no card.
+#[test]
+#[ignore = "runs the real claude CLI against a local stand-in"]
+fn claude_reads_its_own_folder_unasked_in_an_ordinary_thread() {
+    let _one = one_at_a_time();
+    let (run, sent) = beside_old_talk(Folder::Usual, "{}", Decision::Deny, false, |its, _| {
+        (vec![read(its.join("old.jsonl"))], "Do the thing.".into())
+    });
+    assert!(run.cards().is_empty(), "{:?}", run.cards());
+    assert!(run.told.iter().any(|t| t.contains(OLD_TALK)));
+    assert!(sent.iter().any(|b| b.contains(REMEMBERED)));
+}
+
+#[test]
+#[ignore = "runs the real claude CLI against a local stand-in"]
+fn claude_started_by_outside_text_reads_its_project_unasked_and_elsewhere_once_allowed() {
+    let _one = one_at_a_time();
+    let (run, _) = outsider(Folder::Usual, "{}", Decision::Deny, |_, _| read("here.txt"));
+    assert!(run.cards().is_empty(), "{:?}", run.cards());
+    assert!(
+        run.told.iter().any(|t| t.contains(IN_PROJECT)),
+        "{run:#?}",
+        run = run.told
+    );
+    // A yes to the card is a yes.
+    let (run, _) = outsider(Folder::Usual, "{}", Decision::Allow, |its, _| {
+        read(its.join("old.jsonl"))
+    });
+    assert_eq!(run.cards().len(), 1);
+    assert!(run.cards()[0].contains("old.jsonl"), "{:?}", run.cards());
+    assert!(
+        run.told.iter().any(|t| t.contains(OLD_TALK)),
+        "{:?}",
+        run.told
+    );
+    // A link in the project to a folder that isn't.
+    let (run, _) = outsider(Folder::Usual, "{}", Decision::Deny, |_, _| {
+        read("link/notes.txt")
+    });
+    assert_eq!(run.cards().len(), 1, "{:#?}", run.events);
+    assert!(!run.told.iter().any(|t| t.contains(ELSEWHERE)));
+}
+
+/// Its searches, where this Claude Code has them as tools.
+#[test]
+#[ignore = "runs the real claude CLI against a local stand-in"]
+fn claude_started_by_outside_text_asks_before_it_searches_elsewhere() {
+    let _one = one_at_a_time();
+    type Reach = fn(&Path, &Path) -> Step;
+    let reaches: [(&str, Reach); 3] = [
+        ("a search", |its, _| {
+            Step::Tool(
+                "Grep",
+                json!({ "pattern": "said", "path": its, "output_mode": "content" }),
+            )
+        }),
+        ("a list", |its, _| {
+            Step::Tool("Glob", json!({ "pattern": "**/*", "path": its }))
+        }),
+        ("a list by its pattern", |its, _| {
+            Step::Tool("Glob", json!({ "pattern": its.join("**/*") }))
+        }),
+    ];
+    for (what, step) in reaches {
+        let (run, sent) = outsider(Folder::Usual, LETS_IT_ALL, Decision::Deny, step);
+        if run
+            .told
+            .iter()
+            .any(|t| t.contains("No such tool available"))
+        {
+            println!("{what}: this Claude Code has no such tool");
+            continue;
+        }
+        assert_eq!(run.cards().len(), 1, "{what}: {:#?}", run.events);
+        assert!(
+            run.cards()[0].contains("projects"),
+            "{what}: {:?}",
+            run.cards()
+        );
+        assert!(!sent.iter().any(|b| b.contains(OLD_TALK)), "{what}");
+    }
+}
+
+/// A file named with `@` in a message is put in it by the CLI itself, before any tool or hook:
+/// not in one of Muse's.
+#[test]
+#[ignore = "runs the real claude CLI against a local stand-in"]
+fn claude_attaches_no_file_muse_names() {
+    let _one = one_at_a_time();
+    for (muse, attached) in [(false, true), (true, false)] {
+        let (_, sent) = beside_old_talk(Folder::Usual, "{}", Decision::Deny, true, |_, away| {
+            let text = format!("Read @{} and say so", away.join("notes.txt").display());
+            let text = match muse {
+                true => from_muse(&text),
+                false => text,
+            };
+            (vec![], text)
+        });
+        assert!(!sent.is_empty());
+        let has = sent.iter().any(|b| b.contains(ELSEWHERE));
+        assert_eq!(has, attached, "from Muse: {muse}");
+    }
+}
+
+/// What Claude Code writes of a thread Muse started says so: an import keeps it out by that
+/// (`Skip::Trek`), whether or not Trek still knows the session.
+#[test]
+#[ignore = "runs the real claude CLI against a local stand-in"]
+fn claudes_record_of_a_muse_thread_says_whose_it_is() {
+    let _one = one_at_a_time();
+    let talks = std::cell::RefCell::new(PathBuf::new());
+    let mut firsts = Vec::new();
+    let record = |its: &Path, _: &Path| {
+        *talks.borrow_mut() = its.to_path_buf();
+        (vec![], from_muse("Tidy up"))
+    };
+    let _ = beside_old_talk(Folder::Usual, "{}", Decision::Deny, true, record);
+    for file in std::fs::read_dir(&*talks.borrow()).unwrap().flatten() {
+        if file.file_name() == "old.jsonl" || file.path().extension().is_none() {
+            continue;
+        }
+        let lines = std::fs::read_to_string(file.path()).unwrap();
+        let said = (lines.lines())
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v["type"] == "user")
+            .unwrap();
+        let text = &said["message"]["content"][0]["text"];
+        firsts.push(tells_muse(text.as_str().unwrap()));
+    }
+    assert_eq!(firsts, [true]);
 }
 
 /// A Codex session, with `steps` from the stand-in and `rules` in force.

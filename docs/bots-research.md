@@ -36,7 +36,7 @@ Almost none of them has an API to message the agent. Each offers at most one way
 | (Grok, general) | xAI API (Responses) | xAI | **Real** | A bot Trek defines: model and instructions on the user's key; xAI keeps the conversation. |
 | openai dots | OpenAI dots | OpenAI | **Partial, not built** | MCP Events needs a public HTTPS MCP server Trek doesn't run. Left out. |
 | (OpenAI, general) | Responses API | OpenAI | **Real** | Same adapter as xAI. The Assistants API shut down on 2026-08-26. |
-| muse version | Meta Muse (the agent) | Meta | **No API** | Left out. Its Muse Spark models are on Meta's Model API, which Trek reaches through Custom. |
+| muse version | Meta Muse (the agent, [muse.ai](https://muse.ai)) | Meta | **No API** to message it | Its own chat page, shown in Bots and signed in to by the person, who types there themselves. Its Muse Spark models are on Meta's Model API, which Trek reaches through Custom. |
 | openbot | OpenClaw gateway | open source | **Real** | OpenClaw's OpenAI-compatible gateway works through Custom, which lists its agents as models. |
 | open dot | OpenDots templates, or OpenClaw | open source | Depends on the deployment | Through Custom when it serves the OpenAI-compatible shape. |
 | mause | MausBot (OpenMausBot), confirmed by the owner | Supamaus Software, open source | **Real** | MausBot adapter: finds MausBot on this computer, signs in chat only once the person allows it there, lists bots, sends messages, shows replies, stops runs. |
@@ -129,17 +129,22 @@ Trek would have to host a public HTTPS MCP server for this to work, so it isn't 
 
 ## Meta Muse — "muse version"
 
-Meta Muse is a consumer agent with its own sandboxed computer. It launched on 2026-09-08 on iOS, Android and the web, at $20 and $100 a month ([TechCrunch](https://techcrunch.com/2026/09/08/meta-debuts-its-muse-ai-agent-will-consumers-trust-it/)). "Muse version" most likely names the Muse Spark model line, or just the app.
+*Checked again on 2026-12-13. Until then this page said muse.ai was video hosting; it's Meta's agent now.*
 
-Other "Muse" products were ruled out: Microsoft Muse is a game world model, and muse.ai is video hosting.
+Meta Muse is a consumer agent with its own sandboxed computer. It launched on 2026-09-08 on iOS, Android and the web, at $20 and $100 a month ([TechCrunch](https://techcrunch.com/2026/09/08/meta-debuts-its-muse-ai-agent-will-consumers-trust-it/)). On the web it's at [muse.ai](https://muse.ai), and signing in is by a mobile number or email on its own page. Microsoft's Muse is something else, a game world model.
 
 What exists:
 
-- **The agent:** no API to message it.
-- **Muse connectors:** inbound only, so Muse calls your tools; *(secondary)*.
+- **The agent:** no official API to send your own Muse a message or read its answers.
+  - Resellers offer an unofficial one by holding the person's Muse session. Trek doesn't use one, or that method.
+  - Muse's terms count "automated ways" of engaging with it as unauthorized, so Trek never types into muse.ai, reads it or runs a script in it.
+- **Muse connectors:** Muse calls out to tools, so this is the way for it to reach Trek.
+  - For a service that isn't listed, you ask Muse in its chat to create a Custom Connector. It keeps the key in its Secure Credentials Store ([Meta's help](https://www.meta.com/help/artificial-intelligence/1687253048996149/)).
+  - The server has to be a public HTTPS MCP server speaking Streamable HTTP. One on localhost can't work, as Muse runs in Meta's cloud, and a fixed bearer key is more reliable than OAuth *(secondary)*.
+  - Meta's guidelines class each tool as a read, a write or a sensitive write, and want descriptions that state what it does and nothing that steers Muse ([docs](https://platform.muse.ai/docs)).
 - **Meta Model API:** `https://api.meta.ai/v1`, OpenAI-compatible with a Bearer key, serving the `muse-spark-1.x` models ([docs](https://ai.developer.meta.com/docs/)). In public preview, with prices *(secondary)*.
 
-**Verdict: no API** for the agent, which shows as unavailable. The unavailable note points to Custom with `https://api.meta.ai/v1` for the models.
+**Verdict: no API** to message the agent, so Trek doesn't pretend to one. Muse in Bots is muse.ai itself, in a browser profile of its own: the person signs in there once and uses Muse's own box, so its connectors, approvals and files work as they do on the phone. No agent's tool reaches that page. The models are reached through Custom with `https://api.meta.ai/v1`. The other way round, Muse uses Trek as a Custom Connector: [muse.md](muse.md).
 
 ## OpenClaw, OpenMausBot, OpenDots — "openbot", "open dot"
 

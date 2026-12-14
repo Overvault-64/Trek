@@ -257,6 +257,7 @@ impl Workspace {
                 (id.clone(), req.request_id.clone()),
                 tr::AnswerResponse::Approval {
                     decision: tr::Decision::Allow,
+                    read: false,
                 },
             );
         }

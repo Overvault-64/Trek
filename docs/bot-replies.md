@@ -10,6 +10,8 @@ Code: `crates/trek-core/src/bots/reply.rs` (schemas, signing, reading the relay)
 (turning replies on and off, reading the relay, taking answers). Tests:
 `crates/trek-core/src/bots/reply.rs`, `crates/trek-app/tests/bot_replies.rs`.
 
+Muse's way into Trek has the same shape, with the calls going the other way: [muse.md](muse.md).
+
 ## The design, and the privacy it keeps
 
 Trek runs no server of its own and collects nothing, so the answer can't come to a Trek service.

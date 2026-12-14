@@ -154,7 +154,7 @@ struct VoiceTests {
         let voice = Voice(model: model)
         let answering = Task { try await voice.answer("studio:a", requestId: "r7", allow: true) }
         while backend.sent.isEmpty { await Task.yield() }
-        guard case .answer(let tid, let rid, .approval(.allow)) = backend.sent[0].message else {
+        guard case .answer(let tid, let rid, .approval(.allow, read: true)) = backend.sent[0].message else {
             Issue.record("sent \(backend.sent[0].message)")
             return
         }

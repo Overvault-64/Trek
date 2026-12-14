@@ -1417,13 +1417,7 @@ impl Session {
     fn rules(&self) -> Vec<PermissionRule> {
         match &self.rules {
             Some(rules) => rules.clone(),
-            None => {
-                let current = permission_rules::current();
-                match &self.bot {
-                    Some(b) => b.rules(&current),
-                    None => current.to_vec(),
-                }
-            }
+            None => crate::rules_for(self.bot.as_ref()).to_vec(),
         }
     }
 

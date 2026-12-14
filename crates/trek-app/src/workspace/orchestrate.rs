@@ -237,8 +237,10 @@ impl Workspace {
         };
         servers.extend(theirs);
         // The server carries the transcript tools every session gets, and the sub-agent tools
-        // when they're on.
-        let transcript = mock || bin.is_some();
+        // when they're on. None for a thread of Muse's: they read other threads, and it asks for
+        // the user's secrets (`handle_call` refuses it them all the same).
+        let of_muse = thread.is_some_and(|t| self.is_muse_thread(t));
+        let transcript = (mock || bin.is_some()) && !of_muse;
         // A Google agent on a personal plan gets no sub-agent tools: their reports would come back
         // to it by themselves, Trek driving it (`trek_core::google`).
         let cwd = thread
@@ -446,6 +448,12 @@ impl Workspace {
                 .unwrap_or_default()
                 .to_string()
         };
+        // A thread of Muse's has none of Trek's tools: what it finds out, Muse may be told.
+        if self.is_muse_thread(&call.thread) {
+            let why = "This thread was started from Muse: it has none of Trek's tools.";
+            let _ = call.reply.try_send(Reply::Done(Err(why.into())));
+            return;
+        }
         // A bot's thread uses only the tools it was given (`super::bot_access`), whatever reaches
         // the channel.
         let tool_server = if trek_ipc::browser::is_method(&call.method) {
@@ -726,7 +734,7 @@ impl Workspace {
         let hand_holding = if mode == Mode::Advise {
             HandHolding::Supervised
         } else {
-            parent.hand_holding
+            self.level_for(Some(caller), parent.hand_holding)
         };
         // Its parent's project (none for a thread in a folder of its own: that folder isn't one).
         let project = self.project_dir(&parent);
@@ -743,6 +751,7 @@ impl Workspace {
         child.parent_id = Some(caller.to_string());
         // An editor chat's sub-agents stay out of Agents' lists (and its search) with it.
         child.editor_chat = parent.editor_chat;
+        child.from_muse = parent.from_muse;
         self.store
             .save_thread(&child)
             .map_err(|e| format!("Couldn't start the sub-agent: {e}"))?;
@@ -1384,6 +1393,27 @@ impl Workspace {
             Some(d) if d.outcome.is_none() => d._stop = Some(stop),
             Some(_) => {}
             None => self.keep(stop),
+        }
+    }
+
+    /// Give up on sub-agent `child`, whatever its parent has gone on to: at work it stops, paused
+    /// at a usage limit it doesn't resume, and a report of its not heard yet isn't.
+    pub(super) fn drop_task(&mut self, child: &str, cx: &mut Context<Self>) {
+        match self.task_state(child).live() {
+            true => self.stop_task(child, cx),
+            false => self.forget_limited(child, cx),
+        }
+        let Some(parent) = self.delegations.get(child).map(|d| d.parent.clone()) else {
+            return;
+        };
+        if let Some(held) = self.wakes.get_mut(&parent)
+            && held.iter().any(|r| r.id == child)
+        {
+            held.retain(|r| r.id != child);
+            if held.is_empty() {
+                self.wakes.remove(&parent);
+            }
+            let _ = self.store.drop_report(child);
         }
     }
 

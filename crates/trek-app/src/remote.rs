@@ -19,6 +19,7 @@
 //! their end (`subscribe` with a `limit`) and are paged in (`transcript_before`); items no phone
 //! has been sent aren't followed either.
 
+use crate::workspace::permission_requests::EveryTime;
 use crate::workspace::{
     ForkAt, LineageRow, LiveThread, Route, ThreadState, Workspace, WorkspaceEvent,
 };
@@ -1773,11 +1774,24 @@ impl Workspace {
                 .insert((id.clone(), req.request_id.clone()), phone_response);
         }
         match (response, prompt) {
-            (tr::AnswerResponse::Approval { decision }, None) => {
+            (tr::AnswerResponse::Approval { decision, read }, None) => {
+                if !read
+                    && decision != tr::Decision::Deny
+                    && crate::workspace::muse_control::is_card(&req.request_id)
+                {
+                    if let Some(remote) = self.remote.as_mut() {
+                        remote
+                            .answered
+                            .remove(&(id.clone(), req.request_id.clone()));
+                    }
+                    return Err(tr::HostError::bad_request(
+                        "Update Trek on this device to allow this, or allow it on your computer.",
+                    ));
+                }
                 let decision = match decision {
                     tr::Decision::Allow => trek_agents::Decision::Allow,
-                    // A rule of the user's asks about this every time: a session's yes would
-                    // never let it ask again (a phone from before `asked_by` still offers it).
+                    // It's asked about every time: a session's yes would never let it ask again
+                    // (a phone from before `asked_by` still offers it).
                     tr::Decision::AllowForSession
                         if !self.session_approval_offered(&id, &req.request_id) =>
                     {
@@ -1786,9 +1800,13 @@ impl Workspace {
                                 .answered
                                 .remove(&(id.clone(), req.request_id.clone()));
                         }
-                        return Err(tr::HostError::bad_request(
-                            "Your rule asks about this every time. Allow it just this once, or deny it.",
-                        ));
+                        let who = match self.rule_asking(&id, &req.request_id) {
+                            Some(EveryTime::Rule(_)) => "Your rule asks about this every time.",
+                            _ => "Trek always asks about this.",
+                        };
+                        return Err(tr::HostError::bad_request(format!(
+                            "{who} Allow it just this once, or deny it."
+                        )));
                     }
                     // Anything that holds the phone's token can say this, whatever the phone's
                     // own check (Face ID) was: only the Mac's setting lets it through.
@@ -3271,7 +3289,7 @@ fn item_body(
             aside,
             ..
         } => tr::ItemBody::User {
-            text: clip_text(text),
+            text: clip_text(&trek_core::bots::muse_control::to_compose(text)),
             images: images.len() as u32,
             aside: *aside,
             // What the Mac plays under the message (`video::AttachedVideos`).
@@ -3456,6 +3474,7 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
     live.permissions
         .iter()
         .map(|p| {
+            let asked_by = ws.rule_asking(id, &p.request_id);
             let body = match &p.prompt {
                 None => tr::ItemBody::Approval {
                     request_id: p.request_id.clone(),
@@ -3466,10 +3485,9 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                         MAX_PHONE_ITEM_TEXT - (64 << 10),
                     ),
                     state: tr::ApprovalState::Pending,
-                    // No "Allow for session" on the phone for what a rule asks about every time.
-                    asked_by: ws
-                        .rule_asking(id, &p.request_id)
-                        .map(|r| clip_text_to(&r, 1 << 10)),
+                    // No "Allow for session" on the phone for what's asked about every time.
+                    asked_by: asked_by.as_ref().map(|r| clip_text_to(r.what(), 1 << 10)),
+                    asked_by_trek: matches!(asked_by, Some(EveryTime::Trek(_))),
                     // "Always allow…": the rule it would add (`rules.rs`).
                     always_allow: rules::always_allow_draft(ws, id, p),
                 },
@@ -3672,7 +3690,10 @@ fn instant_ms(at: std::time::Instant) -> i64 {
 /// when it was answered on the Mac (or the turn ended).
 fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::ItemBody {
     match (&mut body, answer) {
-        (tr::ItemBody::Approval { state, .. }, Some(tr::AnswerResponse::Approval { decision })) => {
+        (
+            tr::ItemBody::Approval { state, .. },
+            Some(tr::AnswerResponse::Approval { decision, .. }),
+        ) => {
             *state = match decision {
                 tr::Decision::Allow => tr::ApprovalState::Allowed,
                 tr::Decision::AllowForSession => tr::ApprovalState::AllowedForSession,

@@ -1046,6 +1046,10 @@ pub struct AnswerRequest {
 pub enum AnswerResponse {
     Approval {
         decision: Decision,
+        /// The whole request was there to read when it was answered. Allowing one of Muse's
+        /// needs it: an app that doesn't say so may have shown only its start.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read: bool,
     },
     Questions {
         answers: Vec<QA>,
@@ -1862,6 +1866,10 @@ pub enum ItemBody {
         /// no "Allow for session" for it (the Mac refuses one). Absent from a Mac before it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asked_by: Option<String>,
+        /// It's Trek that always asks, and no rule of the user's: `asked_by` says about what
+        /// ("what Muse does here"). Absent from a Mac before it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asked_by_trek: bool,
         /// The rule "Always allow…" would add for it (none: a rule asks about it, or no allow
         /// could cover it). Feature `rules`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

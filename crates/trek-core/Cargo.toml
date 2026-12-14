@@ -18,6 +18,7 @@ serde_json.workspace = true
 toml.workspace = true
 tokio.workspace = true
 futures.workspace = true
+async-channel.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 directories.workspace = true
@@ -45,6 +46,9 @@ base64 = "0.22"
 plist = "1"
 # A secret's value in memory is wiped when it goes (`secrets`). Already in the lockfile.
 zeroize = "1.8"
+# Trek's line to the person's own Worker, for Muse's calls (`bots::muse_link`). Already in the
+# lockfile via trek-remote.
+tokio-tungstenite = "0.30"
 
 [target.'cfg(unix)'.dependencies]
 # renamex_np(RENAME_SWAP): swap the app bundle for its update in one step (macOS); whether a

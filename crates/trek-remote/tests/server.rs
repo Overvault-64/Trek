@@ -111,6 +111,7 @@ fn long_transcript() -> Transcript {
         detail: "make".into(),
         state: ApprovalState::Pending,
         asked_by: None,
+        asked_by_trek: false,
         always_allow: None,
     };
     items.push(Item {
@@ -1510,7 +1511,7 @@ async fn actions_reach_the_host() {
             "send t1 Also add a regression test Some(Steer)",
             "send t1 later None",
             "new_thread p1 codex Some(\"gpt-6\") true",
-            "answer t1 r1 Approval { decision: AllowForSession }",
+            "answer t1 r1 Approval { decision: AllowForSession, read: false }",
             "answer t1 r2 Questions { answers: [QA { question: \"Q\", answer: \"Both\" }] }",
             "answer t1 r3 Plan { approve: false, feedback: Some(\"Skip step 3\") }",
             "interrupt t1",
@@ -2348,6 +2349,7 @@ async fn channel_host_round_trip() {
         request_id: "r".into(),
         response: AnswerResponse::Approval {
             decision: Decision::Deny,
+            read: false,
         },
     };
     assert_eq!(

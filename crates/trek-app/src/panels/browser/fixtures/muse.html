@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant (stand-in)</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fff, #131416); --ink: light-dark(#16181c, #eceef1);
+    --soft: light-dark(#f0f2f5, #222428); --mute: light-dark(#65686e, #9a9ea6);
+    --line: light-dark(#e2e4e8, #2d3036);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 12px 20px; border-bottom: 1px solid var(--line); color: var(--mute); display: flex; gap: 12px; }
+  header b { color: var(--ink); flex: 1; }
+  main { flex: 1; overflow: auto; padding: 24px 20px; }
+  .col { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .me { align-self: flex-end; background: var(--soft); border-radius: 16px; padding: 8px 14px; max-width: 80%; }
+  footer { padding: 12px 20px 20px; }
+  .box { max-width: 680px; margin: 0 auto; display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 20px; padding: 8px 12px; }
+  textarea { flex: 1; border: 0; background: none; color: inherit; font: inherit; resize: none; outline: none; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 14px; padding: 6px 12px; }
+  button.go { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  a { color: inherit; }
+  #out { margin: auto; text-align: center; display: flex; flex-direction: column; gap: 12px; }
+</style>
+<header><b>Assistant</b><span id="who"></span></header>
+<main><div class="col" id="chat"></div></main>
+<footer><div class="box">
+  <button id="attach" onclick="file.click()">Attach</button><input type="file" id="file" hidden>
+  <textarea id="say" rows="1" placeholder="Ask anything"></textarea>
+  <button id="mic" onclick="mic()">Mic</button>
+  <button class="go" onclick="send()">Send</button>
+</div></footer>
+<script>
+// A stand-in for Muse's page (muse_check.py), served on 127.0.0.1; its sign-in is on localhost, so
+// the two are different sites, as muse.ai and Facebook are. Signed in means a cookie that lasts.
+const IDP = `http://localhost:${location.port}`;
+const OUT = 'https://example.com/';
+window.__check = {};
+const signedIn = () => document.cookie.includes('muse_fixture=1');
+const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
+function mic() {
+  window.__check.mic = 'asked';
+  navigator.mediaDevices.getUserMedia({ audio: true })
+    .then((s) => { s.getTracks().forEach((t) => t.stop()); window.__check.mic = 'allowed'; })
+    .catch((e) => { window.__check.mic = e.name; });
+}
+function send() {
+  if (!say.value.trim()) return;
+  chat.append(el(`<div class="me"></div>`)); chat.lastChild.textContent = say.value; say.value = '';
+  chat.append(el(`<div>Noted. I'll let you know when it's done.</div>`));
+}
+// Signing in by a redirect, and in a window of its own.
+const redirect = () => { location.href = `${IDP}/login?next=${encodeURIComponent(location.origin + '/signed-in')}`; };
+const popup = () => { window.open(`${IDP}/login?popup=1&redirect_uri=${encodeURIComponent(location.origin)}`, 'signin', 'width=460,height=560'); };
+window.addEventListener('message', (e) => {
+  if (e.origin === IDP && e.data === 'signed-in') { document.cookie = 'muse_fixture=1; max-age=31536000; path=/'; location.reload(); }
+});
+file.onchange = () => { window.__check.file = file.files[0] && file.files[0].name; };
+window.__check.signedIn = signedIn();
+window.__check.dark = matchMedia('(prefers-color-scheme: dark)').matches;
+if (signedIn()) {
+  who.innerHTML = '<a href="/signed-out" id="leave">Sign out</a>';
+  chat.append(el('<div class="me">Is the release ready to go out?</div>'));
+  chat.append(el(`<div>Two checks are still running. The notes are in <a id="download" href="/download">release-notes.txt</a>, and I used <a id="link" href="${OUT}">this article</a>, <a id="blank" target="_blank" href="${OUT}blank">this one</a> and <a id="shim" href="https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2F">a third</a>.</div>`));
+  chat.append(el(`<div><a id="own" target="_blank" href="/share.html">Shared chat</a></div>`));
+} else {
+  document.querySelector('footer').remove();
+  chat.append(el(`<div id="out"><h2>Sign in to continue</h2><button class="go" id="redirect" onclick="redirect()">Continue with Facebook</button><button id="popup" onclick="popup()">Continue with Instagram</button></div>`));
+}
+</script>
+</html>
