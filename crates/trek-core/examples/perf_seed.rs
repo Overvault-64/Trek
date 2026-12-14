@@ -24,6 +24,11 @@
 //!   eleven rounds of a thought, five tool calls (reads, an edit, commands, ~1.5 KB of output each)
 //!   and an answer, over 600 different files, so the thread's Sources have hundreds of entries.
 //!
+//! - `SEED_CARDS` pull request cards (0 by default) spread through "Long transcript", each with
+//!   twenty checks and the JSON such a card has (~2.4 KB), all merged but the newest, and `SEED_SUB_AGENTS` finished
+//!   sub-agents (0 by default) with a row each in its first half: a thread that has directed
+//!   others for weeks (550 and 30, with `SEED_LONG=5000`, is one of ours).
+//!
 //! Run with `TREK_DATA_DIR=<new folder> cargo run --release -p trek-core --example perf_seed`.
 //! It refuses a folder that already has a database: it never adds to someone's data.
 use std::path::PathBuf;
@@ -134,6 +139,9 @@ fn main() {
                 )
                 .unwrap();
         }
+        if i == 0 {
+            direct_others(&store, &th.id, &folders[0], &agent, &mut items, last);
+        }
         items_made += items.len();
         store
             .save_transcript(
@@ -235,6 +243,79 @@ fn main() {
         dir.display(),
         t.elapsed()
     );
+}
+
+/// `SEED_CARDS` pull request cards and the rows of `SEED_SUB_AGENTS` finished sub-agents, put
+/// between the items of `parent`.
+fn direct_others(
+    store: &Store,
+    parent: &str,
+    folder: &std::path::Path,
+    agent: &AgentId,
+    items: &mut Vec<Item>,
+    last: i64,
+) {
+    let env_n = |name: &str| -> usize {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    let (cards, kids) = (env_n("SEED_CARDS"), env_n("SEED_SUB_AGENTS"));
+    let mut rows: Vec<(usize, Item)> = vec![];
+    for n in 0..cards {
+        let checks: Vec<String> = (0..20)
+            .map(|c| format!(r#"{{"name":"CI / cargo test part {c} (Linux, release)","state":"pass","url":"https://example.com/runs/{n}/{c}","took_secs":{c}}}"#))
+            .collect();
+        // The newest is still being checked: its chip spins over the composer.
+        let phase = if n + 1 == cards { "checking" } else { "merged" };
+        let detail = format!(
+            r#"{{"kind":"pr","phase":"{phase}","number":{n},"title":"A change to the retry path, part {n}","url":"https://github.com/trek/atlas-api/pull/{n}","base":"main","head":"trek/retry-{n}","created_ms":{},"phase_at_ms":{},"checks":[{}]}}"#,
+            last - 86_400_000,
+            last - 80_000_000,
+            checks.join(",")
+        );
+        let row = Item::Tool {
+            id: format!("trek-pr:https://github.com/trek/atlas-api/pull/{n}"),
+            title: "Pull request".into(),
+            detail,
+            output: String::new(),
+            status: ToolStatus::Done,
+        };
+        rows.push((items.len() * (n + 1) / (cards + 1), row));
+    }
+    for n in 0..kids {
+        let child = store
+            .create_thread(
+                Some(folder),
+                agent.clone(),
+                Some("mock-swift".into()),
+                Effort::High,
+                HandHolding::Auto,
+            )
+            .unwrap();
+        store
+            .update_thread(&child.id, |t| {
+                t.title = format!("Sub-agent {n}: look at the retry path");
+                t.parent_id = Some(parent.into());
+                t.created_at = last - 86_400_000;
+                t.updated_at = last - 80_000_000;
+                t.last_seen_at = last;
+            })
+            .unwrap();
+        let row = Item::Tool {
+            id: trek_core::orchestrate::task_row(&child.id),
+            title: "Subagent".into(),
+            detail: format!("Sub-agent {n}: look at the retry path"),
+            output: "The retries back off now, and the tests pass. ".repeat(40),
+            status: ToolStatus::Done,
+        };
+        rows.push((items.len() / 2 * (n + 1) / (kids + 1), row));
+    }
+    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (at, row) in rows {
+        items.insert(at, row);
+    }
 }
 
 /// Round `k` of thread `i`, asked at `at`: the five items of a turn.

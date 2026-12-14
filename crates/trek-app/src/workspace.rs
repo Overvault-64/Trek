@@ -2105,7 +2105,7 @@ pub fn read_git_info(cwd: &std::path::Path) -> GitInfo {
                     "refs/heads",
                 ])
             });
-            let remote = s.spawn(|| trek_core::store::git_remote(cwd));
+            let remote = s.spawn(|| trek_core::repo_facts::fetch(cwd).remote);
             let remotes = s.spawn(|| run(&["remote"]));
             (
                 branch.join().unwrap_or_default(),
@@ -2202,6 +2202,8 @@ pub struct Workspace {
     pub settings: Settings,
     pub threads: Vec<Thread>,
     pub projects: Vec<Project>,
+    /// Projects being read back from the cloud (`fetch_projects_in_the_cloud`).
+    fetching_projects: HashSet<PathBuf>,
     pub agents: Vec<DetectedAgent>,
     /// Live models from the user's Codex setup (custom providers included).
     pub codex_models: Vec<ModelInfo>,
@@ -2834,6 +2836,7 @@ impl Workspace {
             settings,
             threads: vec![],
             projects: vec![],
+            fetching_projects: HashSet::new(),
             agents: vec![],
             codex_models: vec![],
             direct_models: trek_agents::load_all_cached_direct_models(),
@@ -3074,7 +3077,39 @@ impl Workspace {
         self.threads_gen += 1;
         self.refresh_archived();
         self.projects = self.store.projects().unwrap_or_default();
+        self.fetch_projects_in_the_cloud(cx);
         cx.notify();
+    }
+
+    /// Read what the list couldn't say of projects whose files are only in the cloud, each on a
+    /// background thread for as long as its download takes, and put it in the list.
+    fn fetch_projects_in_the_cloud(&mut self, cx: &mut Context<Self>) {
+        let away: Vec<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|p| p.in_the_cloud && !self.fetching_projects.contains(&p.path))
+            .map(|p| p.path.clone())
+            .collect();
+        for path in away {
+            self.fetching_projects.insert(path.clone());
+            let read = cx.background_executor().spawn({
+                let path = path.clone();
+                async move { trek_core::repo_facts::fetch(&path) }
+            });
+            let task = cx.spawn(async move |this, cx| {
+                let facts = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching_projects.remove(&path);
+                    for p in this.projects.iter_mut().filter(|p| p.path == path) {
+                        p.remote = facts.remote.clone();
+                        p.is_repo = facts.is_repo;
+                        p.in_the_cloud = false;
+                    }
+                    cx.notify();
+                });
+            });
+            self.keep(task);
+        }
     }
 
     /// Read the Archived list again.

@@ -1174,20 +1174,15 @@ impl Workspace {
     }
 
     /// The row of `child` in its parent's transcript (once that's loaded): status and output.
-    fn task_row_of(&self, child: &str) -> Option<(ToolStatus, String)> {
-        let parent = self.thread(child)?.parent_id.clone()?;
-        let row = orch::task_row(child);
-        self.live
-            .get(&parent)?
-            .items
-            .iter()
-            .rev()
-            .find_map(|i| match i {
-                Item::Tool {
-                    id, status, output, ..
-                } if *id == row => Some((*status, output.clone())),
-                _ => None,
-            })
+    fn task_row_of(&self, child: &str) -> Option<(ToolStatus, &str)> {
+        let parent = self.thread(child)?.parent_id.as_deref()?;
+        let rows = self.live.get(parent)?.items.own_rows();
+        rows.rev().find_map(|(_, i)| match i {
+            Item::Tool {
+                id, status, output, ..
+            } if orch::task_of_row(id) == Some(child) => Some((*status, output.as_str())),
+            _ => None,
+        })
     }
 
     /// Rows of sub-agents still "running" in `parent`'s transcript, just read from the store,
@@ -1260,7 +1255,7 @@ impl Workspace {
             // Cut off in an earlier run, its row says so.
             TaskState::Failed => orch::last_error(&items).or_else(|| {
                 self.task_row_of(child)
-                    .map(|(_, why)| why)
+                    .map(|(_, why)| why.to_string())
                     .filter(|w| !w.is_empty())
             }),
             _ => orch::final_answer(

@@ -1823,6 +1823,17 @@ how = { macos = "iCloud Drive's files open as any others.", windows = "OneDrive'
 code = ["crates/trek-app/src/ide/preview.rs"]
 
 [[feature]]
+id = "cloud-projects"
+area = "App"
+what = "A project whose folder is only in the cloud never holds up the list of projects"
+macos = "yes"
+windows = "yes"
+linux = "n/a"
+live_skip = "What it does is not wait, for a download only iCloud Drive or OneDrive can owe, which no CI machine has: `repo_facts`'s tests say which files are in the cloud and check that none is read until it's asked for."
+how = { macos = "A file sent to iCloud Drive (or another file provider) is known by its dataless flag, which looking at it doesn't fetch. The project is in the list at once, and its GitHub name follows when its files are back, read on a background thread.", windows = "The same, for OneDrive's online-only files, known by their attributes (offline, recall on open or on data access)." }
+code = ["crates/trek-core/src/repo_facts.rs"]
+
+[[feature]]
 id = "alerts-and-push"
 area = "Notifications"
 what = "An alert sound, a push to the phone (the web remote's notifications, or ntfy), and knowing when you're away"
@@ -2941,7 +2952,7 @@ what = "Trek stays light while agents work: the working bar, streamed text and t
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["housekeeping hold", "route project:{project}", "motion on", "pace 1", "send mock:long 10s", "wait 3000", "renders mark", "wait 2000", "renders WorkingBar 5+ ThreadView <=WorkingBar WindowTitle 0- Sidebar 3-", "click stop", "pace 0", "motion system", "housekeeping on"]
+live = ["housekeeping hold", "route project:{project}", "motion on", "pace 1", "send mock:long 10s", "wait 3000", "renders mark", "wait 2000", "renders live 8+ WorkingBar 6- ThreadView <=WorkingBar WindowTitle 0- Sidebar 3-", "click stop", "pace 0", "motion system", "housekeeping on"]
 tests = ["crates/trek-app/tests/render.rs"]
 
 [[feature.promise]]

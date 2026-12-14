@@ -23,7 +23,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 use trek_agents::Decision;
 use trek_core::checkpoint::{Change, FileChange};
 use trek_core::orchestrate as orch;
@@ -527,9 +530,14 @@ pub struct ThreadView {
     shown: Option<Shown>,
     /// The confirmation open over a message or a turn's footer (rewind, undo, retry).
     confirm: Option<Confirm>,
-    /// Redraws while a sub-agent in this thread works: its time ticks and its dot breathes. The
-    /// flag: at the working bar's rate, for an opened sub-agent's live activity (its shimmer).
-    _ticker: Option<(bool, Task<()>)>,
+    /// How often the rows drawn last want the transcript drawn again, the briskest of them: a
+    /// time that counts, a sub-agent's steps. None of those in sight, it's drawn only when it
+    /// changes (what merely moves, a dot or a shimmer, paints itself: `Window::paint_live`).
+    redraw: Rc<Cell<Option<Duration>>>,
+    /// Drawn since the ticker last asked for it: out of sight, the ticker stops.
+    drawn: bool,
+    /// The ticker `redraw` keeps, and how often it ticks.
+    _ticker: Option<(Duration, Task<()>)>,
     /// Lines each opened sub-agent's live activity showed when last measured, by its row's key:
     /// its row is measured again when that changes.
     activity_lines: HashMap<String, usize>,
@@ -876,6 +884,8 @@ impl ThreadView {
             active: window.is_window_active() || crate::mascot::force_active(),
             shown: None,
             confirm: None,
+            redraw: Default::default(),
+            drawn: false,
             _ticker: None,
             activity_lines: HashMap::new(),
             sub_message: None,
@@ -1056,10 +1066,6 @@ impl ThreadView {
                 .and_then(|t| ws.thread_project_tint(t, cx)),
         };
         let end = shown.end;
-        let ticking = ws.any_task_live_in(&self.scope)
-            || ws
-                .thread_id_in(&self.scope)
-                .is_some_and(|id| ws.turn_running(&id));
         // Text added to messages already streaming moves no row: the rows built for the last
         // revision stand for this one (building them reads every item, and this runs for each
         // batch of tokens).
@@ -1182,7 +1188,6 @@ impl ThreadView {
         let tasks_moved = !switched
             && (revision != self.revision
                 || self.shown.as_ref().is_some_and(|s| s.tasks != shown.tasks));
-        self.sync_ticker(ticking, cx);
         if self.shown.as_ref() != Some(&shown) {
             self.shown = Some(shown);
             if !quiet {
@@ -1318,46 +1323,37 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Redraw on a ticker while a sub-agent works: fast enough for its dot to breathe while the
-    /// window is in front (at the working bar's rate while one is open, its activity shimmering),
-    /// once a second (for its time) otherwise.
-    fn sync_ticker(&mut self, live: bool, cx: &mut Context<Self>) {
-        if !live {
-            self._ticker = None;
-            self.activity_lines.clear();
+    /// Draw the transcript again as often as the rows just drawn want (`redraw`), or stop.
+    fn keep_ticking(&mut self, cx: &mut Context<Self>) {
+        // Behind another window, or with motion reduced, once a second is enough for its times.
+        let still = !(self.active && self.workspace.read(cx).motion(cx));
+        let every = self
+            .redraw
+            .get()
+            .map(|every| if still { every.max(COUNTS) } else { every });
+        if self._ticker.as_ref().map(|(every, _)| *every) == every {
             return;
         }
-        let thinking_live = self
-            .current
-            .as_ref()
-            .is_some_and(|id| self.workspace.read(cx).turn_running(id));
-        let shimmer = !self.open_activity(cx).is_empty() || thinking_live;
-        if self._ticker.as_ref().is_some_and(|(s, _)| *s == shimmer) {
-            return;
-        }
-        let task = cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(moving) = this.update(cx, |this, cx| {
-                    cx.notify();
-                    this.remeasure_activity(cx);
-                    this.active && this.workspace.read(cx).motion(cx)
-                }) else {
-                    break;
-                };
-                let fps = if shimmer {
-                    crate::mascot::FPS
-                } else {
-                    PULSE_FPS
-                };
-                let wait = if moving {
-                    std::time::Duration::from_millis(1000 / fps)
-                } else {
-                    std::time::Duration::from_secs(1)
-                };
-                cx.background_executor().timer(wait).await;
-            }
+        self._ticker = every.map(|every| {
+            let task = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(every).await;
+                    let drawn = this.update(cx, |this, cx| {
+                        if !std::mem::take(&mut this.drawn) {
+                            this._ticker = None;
+                            return false;
+                        }
+                        this.remeasure_activity(cx);
+                        cx.notify();
+                        true
+                    });
+                    if !matches!(drawn, Ok(true)) {
+                        break;
+                    }
+                }
+            });
+            (every, task)
         });
-        self._ticker = Some((shimmer, task));
     }
 
     /// What the turn ending at item `end` (by id) changed is in, or may have moved: its footer's
@@ -3339,12 +3335,15 @@ impl ThreadView {
                     TaskState::Failed => palette::red(cx),
                     TaskState::Cancelled => muted.opacity(0.7),
                 };
-                // A slow breath while it works (the view re-renders on a ticker meanwhile).
-                let breath = if sub.state == TaskState::Running && at.pulse {
-                    0.45 + 0.55 * (0.5 - 0.5 * (at.clock * std::f32::consts::TAU / 2.4).cos())
-                } else {
-                    1.
-                };
+                // While it works its time counts, and what it's doing moves on.
+                if sub.state.live() {
+                    at.redraw_every(if open && sub.activity.is_some() {
+                        FOLLOWS
+                    } else {
+                        GLANCES
+                    });
+                }
+                let breathes = sub.state == TaskState::Running && at.pulse;
                 let logo = div()
                     .relative()
                     .flex_none()
@@ -3362,10 +3361,7 @@ impl ThreadView {
                             .right(px(-2.))
                             .bottom(px(-2.))
                             .size(px(9.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(theme.background)
-                            .bg(dot.opacity(breath)),
+                            .child(state_dot(dot, theme.background, breathes, at.clock)),
                     );
                 // Steering it from here: Stop while it works (Trek's own, or the agent's where its
                 // agent lets Trek), and a message for the agent's own where its agent takes one.
@@ -3881,12 +3877,7 @@ impl ThreadView {
                             ThreadState::Finished => palette::emerald(cx),
                             ThreadState::Failed => palette::red(cx),
                         };
-                        let breath = if state == ThreadState::Working && at.pulse {
-                            0.45 + 0.55
-                                * (0.5 - 0.5 * (at.clock * std::f32::consts::TAU / 2.4).cos())
-                        } else {
-                            1.
-                        };
+                        let breathes = state == ThreadState::Working && at.pulse;
                         let logo = div()
                             .relative()
                             .flex_none()
@@ -3904,10 +3895,7 @@ impl ThreadView {
                                     .right(px(-2.))
                                     .bottom(px(-2.))
                                     .size(px(9.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(theme.background)
-                                    .bg(dot.opacity(breath)),
+                                    .child(state_dot(dot, theme.background, breathes, at.clock)),
                             );
                         column(
                             v_flex().py(px(3.)).child(
@@ -4056,6 +4044,9 @@ impl ThreadView {
                             ws.update(cx, |ws, cx| ws.pr_checks_send(&thread, cx));
                         }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                     });
+                if let Some(every) = crate::pr_card::words_change(&card) {
+                    at.redraw_every(every);
+                }
                 let actions = crate::pr_card::Actions {
                     merge,
                     resolve: Some(resolve),
@@ -5320,9 +5311,6 @@ fn toggle_row(
                     s.scroll_to_item(row_ix, cx);
                 }
             });
-            // An opened sub-agent's activity shimmers at the working bar's rate.
-            let live = this.workspace.read(cx).any_task_live_in(&this.scope);
-            this.sync_ticker(live, cx);
             cx.notify();
         });
     }
@@ -5650,9 +5638,46 @@ impl SubAgentRow {
     }
 }
 
-/// Frames a second for a working sub-agent's breathing dot (once a second when the window is in
-/// the background or motion is reduced).
+/// Frames a second for a working sub-agent's breathing dot.
 const PULSE_FPS: u64 = 5;
+/// How often the transcript is drawn again for a row on screen that changes by itself
+/// (`RowContext::redraw_every`): an opened sub-agent whose steps are followed as they come, a
+/// closed one that says what it's doing, a time that counts seconds.
+const FOLLOWS: Duration = Duration::from_millis(200);
+const GLANCES: Duration = Duration::from_millis(500);
+const COUNTS: Duration = Duration::from_secs(1);
+
+/// The dot on a sub-agent's or a thread's logo, in a ring of the window's colour, as big as what
+/// it's put in. While it `breathes` it fades slowly in and out by itself (`Window::paint_live`),
+/// from `clock` (seconds) on.
+fn state_dot(color: Hsla, ring: Hsla, breathes: bool, clock: f32) -> impl IntoElement {
+    let paint = move |b: Bounds<Pixels>, opacity: f32, window: &mut Window| {
+        window.paint_quad(gpui_kit::quad(
+            b,
+            b.size.width / 2.,
+            color.opacity(opacity),
+            px(2.),
+            ring,
+            Default::default(),
+        ));
+    };
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, cx| {
+            if !breathes {
+                return paint(b, 1., window);
+            }
+            let since = Instant::now();
+            let every = Duration::from_millis(1000 / PULSE_FPS);
+            window.paint_live(b, every, cx, move |b, window, _| {
+                let at = clock + since.elapsed().as_secs_f32();
+                let breath = 0.5 - 0.5 * (at * std::f32::consts::TAU / 2.4).cos();
+                paint(b, 0.45 + 0.55 * breath, window)
+            });
+        },
+    )
+    .size_full()
+}
 
 /// `TREK_OPEN_BACKGROUND=1`: sub-agents' rows (and the background strip) open at launch, for
 /// design review.
@@ -5690,12 +5715,23 @@ struct RowContext {
     /// Working sub-agents' dots breathe, at `clock` (seconds).
     pulse: bool,
     clock: f32,
+    /// `ThreadView::redraw`, for the rows of this render to ask (`redraw_every`).
+    redraw: Rc<Cell<Option<Duration>>>,
     /// How to tell a turn ran the project's verification CLI, when it has one.
     verify_probe: Option<trek_core::verification::Probe>,
     /// The answer still streaming in, by item index.
     streaming: Option<usize>,
     /// The thread is a study session (it works in a learner's study folder).
     study: bool,
+}
+
+impl RowContext {
+    /// A row on screen changes by itself this often: the transcript is drawn again for it, while
+    /// it's in sight.
+    fn redraw_every(&self, every: Duration) {
+        let sooner = self.redraw.get().map_or(every, |asked| asked.min(every));
+        self.redraw.set(Some(sooner));
+    }
 }
 
 impl Render for ThreadView {
@@ -5707,6 +5743,20 @@ impl Render for ThreadView {
             "ThreadView"
         });
         self.draws += 1;
+        // The rows about to be drawn say how soon they want it again.
+        self.drawn = true;
+        self.redraw.set(None);
+        let ticks = {
+            let view = cx.entity().downgrade();
+            canvas(
+                |_, _, _| {},
+                move |_, _, _, cx| {
+                    let _ = view.update(cx, |this, cx| this.keep_ticking(cx));
+                },
+            )
+            .absolute()
+            .size_0()
+        };
         // A document too big to keep goes once it's off screen, not only when another is built.
         let draws = self.draws;
         drop(self.md.trim(|_, m| m.drawn + MD_ON_SCREEN > draws));
@@ -5737,7 +5787,8 @@ impl Render for ThreadView {
                 .child(forget)
                 .child(room)
                 .child(self.empty_state(cx))
-                .children(footer);
+                .children(footer)
+                .child(ticks);
         };
         // Where the last row's end is noted: for the working bar, or with a card up, for it.
         let tail = if footer.is_none() {
@@ -5775,7 +5826,8 @@ impl Render for ThreadView {
             cwd: ws.cwd_in(&self.scope),
             folder: t.and_then(|t| ws.thread_project_tint(t, cx)),
             animate: self.animate(window, cx),
-            pulse: self.animate(window, cx) && self._ticker.is_some(),
+            pulse: self.animate(window, cx),
+            redraw: self.redraw.clone(),
             clock: (std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() % 1_000_000)
@@ -5852,6 +5904,7 @@ impl Render for ThreadView {
                     .children(jump),
             )
             .children(footer)
+            .child(ticks)
     }
 }
 
@@ -6003,9 +6056,9 @@ impl ThreadView {
             .update(cx, |s, cx| _ = s.scroll_to_item(0, cx));
     }
 
-    /// Whether the transcript redraws on a ticker, and at the working bar's rate if so.
-    pub fn ticker(&self) -> Option<bool> {
-        self._ticker.as_ref().map(|(fast, _)| *fast)
+    /// How often the transcript is drawn again for what's on screen, while anything there asks.
+    pub fn ticker(&self) -> Option<Duration> {
+        self._ticker.as_ref().map(|(every, _)| *every)
     }
 
     /// The question card's masked field for its `n`th secret question.

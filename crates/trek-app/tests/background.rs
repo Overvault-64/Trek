@@ -12,6 +12,7 @@ use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 use trek_app::workspace::{Route, Scope, TaskState, WorkspaceEvent};
 use trek_core::orchestrate::{Outcome, Report};
 use trek_core::store::{Item, Section, Store, ToolStatus};
@@ -576,7 +577,7 @@ fn a_parent_keeps_its_session_while_its_sub_agent_works() {
                 cx,
             )
         });
-        let later = cx.executor().now() + std::time::Duration::from_secs(20 * 60);
+        let later = cx.executor().now() + Duration::from_secs(20 * 60);
         trek.update(cx, |ws, _| ws.reap_idle_sessions(later));
         assert!(
             trek.read(cx, |ws, _| ws.live[&id].commands.is_some()),
@@ -966,7 +967,7 @@ fn reports_parked_by_a_quit_stay_parked_through_another_relaunch() {
             };
             // (Launch wake-ups go out at once under test.)
             cx.background_executor
-                .timer(std::time::Duration::from_millis(200))
+                .timer(Duration::from_millis(200))
                 .await;
             cx.run_until_parked();
             assert!(
@@ -1238,6 +1239,9 @@ fn stop_on_a_parent_waiting_on_its_agent_s_own_sub_agents_stops_them() {
 fn a_sub_agent_s_row_opens_on_what_it_is_doing() {
     run(async |cx| {
         let trek = open(cx);
+        // In front, with motion on (the harness turns the system's off).
+        cx.update(|cx| cx.set_reduce_motion(false));
+        trek.window(cx, |window, _| window.activate_window());
         let id = trek.send(cx, "mock:delegate mock:explore 30s");
         let p = id.clone();
         trek.wait(cx, "the sub-agent to read a file", move |ws| {
@@ -1255,11 +1259,11 @@ fn a_sub_agent_s_row_opens_on_what_it_is_doing() {
         let row = trek.item_ix(cx, &id, |i| matches!(i, Item::Tool { id, .. } if trek_core::orchestrate::task_of_row(id).is_some()));
         assert_eq!(
             cx.read(|cx| trek.root.read(cx).thread_view.read(cx).ticker()),
-            Some(false),
-            "its dot breathes, slowly"
+            Some(Duration::from_millis(500)),
+            "it's looked at now and then for what it's doing"
         );
         assert!(!trek.visible(cx, ("subagent-activity", row)));
-        // Opened: its live group, as the working bar shows its parent's, and a brisker redraw.
+        // Opened: its live group, as the working bar shows its parent's, and its steps followed.
         trek.click(cx, ("subagent", row));
         trek.render(cx);
         assert!(trek.visible(cx, ("subagent-activity", row)));
@@ -1282,7 +1286,7 @@ fn a_sub_agent_s_row_opens_on_what_it_is_doing() {
         );
         assert_eq!(
             cx.read(|cx| trek.root.read(cx).thread_view.read(cx).ticker()),
-            Some(true)
+            Some(Duration::from_millis(200))
         );
         // Its own thread still opens in a window.
         assert!(trek.visible(cx, ("subagent-open", row)));
@@ -1291,7 +1295,7 @@ fn a_sub_agent_s_row_opens_on_what_it_is_doing() {
         assert!(!trek.visible(cx, ("subagent-activity", row)));
         assert_eq!(
             cx.read(|cx| trek.root.read(cx).thread_view.read(cx).ticker()),
-            Some(false)
+            Some(Duration::from_millis(500))
         );
         trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
     });
@@ -1543,8 +1547,7 @@ fn a_sub_agent_whose_own_sub_agents_end_with_no_turn_after_is_done_after_a_grace
             TaskState::Running,
             "it may still take its turn"
         );
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(16));
+        cx.executor().advance_clock(Duration::from_secs(16));
         cx.run_until_parked();
         assert_eq!(
             trek.read(cx, |ws, _| ws.task_state(&child)),
@@ -1669,8 +1672,7 @@ fn a_background_server_doesn_t_redraw_the_sidebar() {
         // The strip reads the server's output and moves its clock on (the test platform draws
         // as soon as anything is dirty); the sidebar keeps its cache.
         for _ in 0..3 {
-            cx.executor()
-                .advance_clock(std::time::Duration::from_secs(2));
+            cx.executor().advance_clock(Duration::from_secs(2));
             cx.run_until_parked();
         }
         let renders = trek_app::test_support::take_renders();
@@ -1718,8 +1720,7 @@ fn a_task_that_won_t_stop_can_be_asked_again() {
             })
         };
         assert_eq!(stopping(&trek, cx), Some(true));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(11));
+        cx.executor().advance_clock(Duration::from_secs(11));
         cx.run_until_parked();
         assert_eq!(stopping(&trek, cx), Some(false), "Stop is offered again");
     });
