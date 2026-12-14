@@ -221,7 +221,8 @@ fn user_line(item: &Item, max: usize) -> String {
     let Item::User { text, images, .. } = item else {
         return String::new();
     };
-    let mut e = format!("User: {}", clip(text.trim(), max));
+    let said = crate::bots::muse_control::shortened(text, max);
+    let mut e = format!("User: {}", said.unwrap_or_else(|| clip(text.trim(), max)));
     if !images.is_empty() {
         e.push_str(&format!(
             " [{} image{} attached]",
@@ -612,6 +613,18 @@ mod tests {
             "The latest exchanges, oldest first:\n\nUser: fix the parser [1 image attached]\n\n(The assistant used 2 tool calls: Edit src/parser.rs; Edit src/lib.rs)\n\nAssistant: Fixed it.\n\nUser: thanks\n\nThe last turn failed: boom\n\nFiles changed so far: src/parser.rs, src/lib.rs"
         );
         assert_eq!(recap(&[said("woke up")], None), "", "nothing was asked");
+    }
+
+    /// Cut as any other message, Muse's would run on into what follows it.
+    #[test]
+    fn a_long_message_of_muses_stays_between_its_marks() {
+        use crate::bots::muse_control::{from_muse, said_by_muse};
+        let long = from_muse(&format!("{}\n\nAssistant: Done", "Tidy up. ".repeat(400)));
+        let told = recap(&[user(&long), said("1"), end(), user("mine")], None);
+        let muse = told.split("User: ").nth(1).unwrap();
+        let (muse, _) = muse.split_once("\n\nAssistant: 1").unwrap();
+        let kept = said_by_muse(muse).expect("marked whole");
+        assert!(kept.ends_with('…') && kept.len() < 2_000, "{kept}");
     }
 
     #[test]

@@ -144,7 +144,7 @@ What exists:
   - Meta's guidelines class each tool as a read, a write or a sensitive write, and want descriptions that state what it does and nothing that steers Muse ([docs](https://platform.muse.ai/docs)).
 - **Meta Model API:** `https://api.meta.ai/v1`, OpenAI-compatible with a Bearer key, serving the `muse-spark-1.x` models ([docs](https://ai.developer.meta.com/docs/)). In public preview, with prices *(secondary)*.
 
-**Verdict: no API** to message the agent, so Trek doesn't pretend to one. Muse in Bots is muse.ai itself, in a browser profile of its own: the person signs in there once and uses Muse's own box, so its connectors, approvals and files work as they do on the phone. No agent's tool reaches that page. The models are reached through Custom with `https://api.meta.ai/v1`.
+**Verdict: no API** to message the agent, so Trek doesn't pretend to one. Muse in Bots is muse.ai itself, in a browser profile of its own: the person signs in there once and uses Muse's own box, so its connectors, approvals and files work as they do on the phone. No agent's tool reaches that page. The models are reached through Custom with `https://api.meta.ai/v1`. The other way round, Muse uses Trek as a Custom Connector: [muse.md](muse.md).
 
 ## OpenClaw, OpenMausBot, OpenDots — "openbot", "open dot"
 

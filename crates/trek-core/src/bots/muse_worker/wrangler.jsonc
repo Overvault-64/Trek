@@ -1,0 +1,14 @@
+{
+  "name": "trek-muse",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  // The SHA-256 of the key Trek connects with. Trek fills it in.
+  "vars": { "OWNER": "" },
+  "durable_objects": {
+    "bindings": [{ "name": "TREK", "class_name": "Link" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Link"] }]
+}

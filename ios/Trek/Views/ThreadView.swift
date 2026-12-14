@@ -1385,7 +1385,7 @@ private struct ComposerArea: View {
     /// Allow, approve, an answer: the agent goes ahead. Deny, or the plan sent back: it doesn't.
     private static func goesAhead(_ response: AnswerResponse) -> Bool {
         switch response {
-        case .approval(let d): d != .deny
+        case .approval(let d, _): d != .deny
         case .plan(let approve, _): approve
         case .questions: true
         }

@@ -8,6 +8,7 @@ use crate::palette;
 use crate::scale::{radius, text};
 use crate::ui::Tip as _;
 use crate::workspace::Workspace;
+use crate::workspace::permission_requests::EveryTime;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::text::TextViewState;
@@ -47,7 +48,8 @@ fn heading(icon: Icon, tint: Hsla, text: String) -> Div {
 }
 
 /// The agent wants to do something it needs a yes for: Deny, Allow for session, Allow. No
-/// "Allow for session" when `asked_by` (a rule of the user's that asks about it every time).
+/// "Allow for session" when `asked_by` (it's asked about every time, and why).
+/// `seen`: how much of its text has been in view, which Allow waits for when it's Muse's.
 #[allow(clippy::too_many_arguments)]
 pub fn approval(
     ws: &Entity<Workspace>,
@@ -56,10 +58,12 @@ pub fn approval(
     agent: &str,
     title: &str,
     detail: &str,
-    asked_by: Option<String>,
+    asked_by: Option<EveryTime>,
+    seen: crate::thread_view::CardShown,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
+    let unread = crate::workspace::muse_control::is_card(request_id) && !seen.to_the_end;
     // An approval needs the user: ember.
     let ember = palette::needs_you(cx);
     let respond = |decision: Decision| {
@@ -72,7 +76,11 @@ pub fn approval(
         .child(heading(
             Icon::new(crate::assets::Lucide::ShieldCheck),
             ember,
-            format!("{agent} wants to: {title}"),
+            crate::workspace::permission_requests::card_heading(
+                agent,
+                request_id,
+                &trek_core::approval_text::shown(title),
+            ),
         ))
         .when(!detail.is_empty(), |el| {
             el.child(
@@ -80,22 +88,34 @@ pub fn approval(
                     .id("ai-approval-detail")
                     .max_h(px(120.))
                     .overflow_y_scroll()
+                    .track_scroll(&seen.scroll)
+                    .test_support()
                     .px(px(8.))
                     .py(px(5.))
                     .rounded(px(fluent::control(radius::CONTROL)))
                     .bg(theme.foreground.opacity(0.05))
                     .font_family(theme.mono_font_family.clone())
                     .text_size(px(text::LABEL))
-                    .child(detail.to_string()),
+                    .child(trek_core::approval_text::shown(detail)),
             )
         })
-        .when_some(asked_by.clone(), |el, rule| {
+        .when(seen.more, |el| {
+            el.child(
+                div()
+                    .id("ai-approval-more")
+                    .test_support()
+                    .text_size(px(text::LABEL))
+                    .text_color(theme.muted_foreground)
+                    .child("There's more: scroll to read it all"),
+            )
+        })
+        .when_some(asked_by.clone(), |el, why| {
             el.child(
                 div()
                     .id("ai-approval-rule")
                     .text_size(px(text::LABEL))
                     .text_color(theme.muted_foreground)
-                    .child(format!("Your rule asks about this every time: {rule}.")),
+                    .child(why.line()),
             )
         })
         .child(
@@ -124,6 +144,7 @@ pub fn approval(
                         .xsmall()
                         .map(|b| crate::ui::ember_button(b, cx))
                         .label("Allow")
+                        .disabled(unread)
                         .on_click(respond(Decision::Allow)),
                 ),
         )

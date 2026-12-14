@@ -98,7 +98,7 @@ impl Page {
 
 /// Mark `text` concealed on the clipboard (clipboard managers and Universal Clipboard leave it
 /// alone), and clear it after `COPIED_FOR` if it's still the one there.
-fn copy_concealed(text: &str) {
+pub(crate) fn copy_concealed(text: &str) {
     use objc2_app_kit::NSPasteboard;
     use objc2_foundation::NSString;
     // AppKit's general pasteboard, from the main thread. This Mac only (never Universal

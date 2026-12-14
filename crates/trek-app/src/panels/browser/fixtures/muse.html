@@ -4,8 +4,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Assistant (stand-in)</title>
 <style>
-  :root { color-scheme: light dark; --bg: #fff; --ink: #16181c; --soft: #f0f2f5; --mute: #65686e; --line: #e2e4e8; --go: #16181c; --on: #fff; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #131416; --ink: #eceef1; --soft: #222428; --mute: #9a9ea6; --line: #2d3036; --go: #eceef1; --on: #16181c; } }
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fff, #131416); --ink: light-dark(#16181c, #eceef1);
+    --soft: light-dark(#f0f2f5, #222428); --mute: light-dark(#65686e, #9a9ea6);
+    --line: light-dark(#e2e4e8, #2d3036);
+  }
   * { box-sizing: border-box; }
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; }
   header { padding: 12px 20px; border-bottom: 1px solid var(--line); color: var(--mute); display: flex; gap: 12px; }
@@ -17,7 +21,7 @@
   .box { max-width: 680px; margin: 0 auto; display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 20px; padding: 8px 12px; }
   textarea { flex: 1; border: 0; background: none; color: inherit; font: inherit; resize: none; outline: none; }
   button { font: inherit; border: 1px solid var(--line); background: var(--bg); color: inherit; border-radius: 14px; padding: 6px 12px; }
-  button.go { background: var(--go); color: var(--on); border-color: var(--go); }
+  button.go { background: var(--ink); color: var(--bg); border-color: var(--ink); }
   a { color: inherit; }
   #out { margin: auto; text-align: center; display: flex; flex-direction: column; gap: 12px; }
 </style>

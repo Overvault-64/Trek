@@ -279,6 +279,8 @@ enum View {
         images: Vec<PathBuf>,
         at: Option<i64>,
         aside: bool,
+        /// Muse wrote it, through Trek.
+        muse: bool,
         open: bool,
     },
     Wake {
@@ -394,6 +396,8 @@ pub struct AiTranscript {
     /// Masked fields for the question card's secret questions (with their Return watch), and
     /// the request they're for.
     secrets: (Option<String>, Vec<(Entity<InputState>, Subscription)>),
+    /// How much of the approval card's text has been in view.
+    card_read: Option<crate::thread_view::CardRead>,
     /// The plan card's document: (request, markdown).
     plan_md: Option<(String, Entity<TextViewState>, Subscription)>,
     /// Redraws once a second while a turn runs (its time ticks).
@@ -437,6 +441,7 @@ impl AiTranscript {
             expanded: HashSet::new(),
             shown: SHOWN,
             secrets: (None, vec![]),
+            card_read: None,
             plan_md: None,
             _ticker: None,
             _subscriptions: subscriptions,
@@ -580,6 +585,19 @@ impl AiTranscript {
                         else {
                             return View::Notice(String::new());
                         };
+                        if let Some(said) = trek_core::bots::muse_control::said_by_muse(text) {
+                            return View::User {
+                                key,
+                                text: said,
+                                context: vec![],
+                                ask: false,
+                                images: vec![],
+                                at: *at,
+                                aside: *aside,
+                                muse: true,
+                                open: open(*ix),
+                            };
+                        }
                         let (said, _) = orch::split_consult(text);
                         let (said, _) = trek_core::restate::split_restate(said);
                         let sent = context::split(said);
@@ -591,6 +609,7 @@ impl AiTranscript {
                             images: images.iter().map(PathBuf::from).collect(),
                             at: *at,
                             aside: *aside,
+                            muse: false,
                             open: open(*ix),
                         }
                     }
@@ -1456,16 +1475,27 @@ impl AiTranscript {
             )
         };
         let card = match &p.prompt {
-            None => cards::approval(
-                &self.workspace,
-                &id,
-                &p.request_id,
-                &agent,
-                &p.title,
-                &p.detail,
-                asked_by,
-                cx,
-            ),
+            None => {
+                let text = !p.detail.is_empty();
+                let seen = crate::thread_view::CardRead::look(
+                    &mut self.card_read,
+                    &p.request_id,
+                    text,
+                    window,
+                    cx,
+                );
+                cards::approval(
+                    &self.workspace,
+                    &id,
+                    &p.request_id,
+                    &agent,
+                    &p.title,
+                    &p.detail,
+                    asked_by,
+                    seen,
+                    cx,
+                )
+            }
             Some(trek_agents::Prompt::Questions(questions)) => {
                 self.secret_fields(&p.request_id, questions, window, cx);
                 let complete = self.card_answers(&p.request_id, questions, cx).is_some();
@@ -1786,6 +1816,7 @@ impl Render for AiTranscript {
                     images,
                     at,
                     aside,
+                    muse,
                     open,
                 } => {
                     let long = text.lines().count() > 8 || text.len() > 600;
@@ -1820,10 +1851,14 @@ impl Render for AiTranscript {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .bg(if aside { muted.opacity(0.18) } else { accent.opacity(0.18) })
-                                        .child(Icon::new(crate::assets::Lucide::User).size(px(11.)).text_color(if aside { muted } else { accent })),
+                                        .bg(if aside || muse { muted.opacity(0.18) } else { accent.opacity(0.18) })
+                                        .child(Icon::new(if muse { crate::assets::Lucide::Bot } else { crate::assets::Lucide::User }).size(px(11.)).text_color(if aside || muse { muted } else { accent })),
                                 )
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(if aside { "You (aside)" } else { "You" }))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(match (muse, aside) {
+                                    (true, _) => "Muse",
+                                    (_, true) => "You (aside)",
+                                    _ => "You",
+                                }))
                                 .children(at.map(|at| div().text_size(px(text::META)).text_color(muted.opacity(0.7)).child(crate::time::clock(at)))),
                         )
                         // Cut by height, as the thread view cuts a long message (a line clamp left the
@@ -1878,7 +1913,7 @@ impl Render for AiTranscript {
                                                     let Some(thread) = this.current.clone() else { return };
                                                     let item = k_edit.clone();
                                                     let msg = this.workspace.read(cx).live.get(&thread).and_then(|l| l.items.position(&item).and_then(|p| match &l.items[p] {
-                                                        Item::User { text, images, .. } => Some((text.clone(), images.iter().map(PathBuf::from).collect::<Vec<_>>())),
+                                                        Item::User { text, images, .. } => Some((trek_core::bots::muse_control::to_compose(text), images.iter().map(PathBuf::from).collect::<Vec<_>>())),
                                                         _ => None,
                                                     }));
                                                     if let Some((text, images)) = msg {
@@ -2383,9 +2418,14 @@ impl AiTranscript {
             .into_iter()
             .map(|v| match v {
                 View::User {
-                    text, context, ask, ..
+                    text,
+                    context,
+                    ask,
+                    muse,
+                    ..
                 } => format!(
-                    "user: {text}{}{}",
+                    "{}: {text}{}{}",
+                    if muse { "muse" } else { "user" },
                     if ask { " [ask]" } else { "" },
                     if context.is_empty() {
                         String::new()

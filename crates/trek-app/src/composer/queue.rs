@@ -88,14 +88,20 @@ impl Composer {
             draft,
             asks: (self.consult.clone(), self.restate),
         });
-        // As it was written, what it asked for picked again: sending adds them back.
-        let (written, consult) = trek_core::orchestrate::split_consult(&text);
-        if let Some(c) = consult {
-            self.consult = c;
-        }
-        let (written, restate) = trek_core::restate::split_restate(written);
-        self.restate |= restate;
-        let written = written.to_string();
+        // As it was written, what it asked for picked again: sending adds them back. (Nothing is
+        // picked by Muse's words, which go back as Muse's.)
+        let written = match trek_core::bots::muse_control::to_send_again(&text) {
+            Some(muse) => muse,
+            None => {
+                let (written, consult) = trek_core::orchestrate::split_consult(&text);
+                if let Some(c) = consult {
+                    self.consult = c;
+                }
+                let (written, restate) = trek_core::restate::split_restate(written);
+                self.restate |= restate;
+                written.to_string()
+            }
+        };
         self.put_back(&written, images, Some(written.len()), window, cx);
         self.pickers.trigger = None;
         self.sync_overlay(cx);

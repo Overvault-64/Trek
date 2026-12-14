@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::catalog::{DirectProvider, ModelCaps, ModelInfo, Wire, direct_provider};
-use trek_core::permission_rules::{self, Call, PermissionRule, RuleKind};
+use trek_core::permission_rules::{Call, PermissionRule, RuleKind};
 use trek_core::settings::secrets;
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost};
 
@@ -63,6 +63,8 @@ pub struct DirectOptions {
     /// each request carries only what's new): `None` on Anthropic's own endpoint only,
     /// `Some(true)` on this endpoint too, `Some(false)` never.
     pub message_threads: Option<bool>,
+    /// Whose session it is: `SessionConfig::bot`, set from there as it starts.
+    pub bot: Option<crate::BotSession>,
 }
 
 impl Default for DirectOptions {
@@ -82,6 +84,7 @@ impl Default for DirectOptions {
             observer: None,
             context_window: None,
             message_threads: None,
+            bot: None,
         }
     }
 }
@@ -911,10 +914,11 @@ async fn session(
     provider: &DirectProvider,
     url: &str,
     key: Option<String>,
-    options: DirectOptions,
+    mut options: DirectOptions,
     commands: async_channel::Receiver<Command>,
     events: async_channel::Sender<AgentEvent>,
 ) -> Result<()> {
+    options.bot = config.bot.clone();
     let observer = options.observer.clone();
     let observe = |f: &dyn Fn(&dyn Observer)| {
         if let Some(o) = &observer {
@@ -3542,47 +3546,19 @@ enum Permit {
 
 /// Whether a rule has something to say that a session's own leave to skip asking mustn't get
 /// round: a deny or an ask, in a read-only session whose reads don't ask.
-fn rule_speaks(tool: &str, target: &str, cwd: &Path) -> bool {
+fn rule_speaks(rules: &[PermissionRule], tool: &str, target: &str, cwd: &Path) -> bool {
     let call = crate::rules::direct_call(tool, target);
     matches!(
-        crate::rules::ruling(&permission_rules::current(), &[call], cwd, false),
+        crate::rules::ruling(rules, &[call], cwd, false),
         Ruling::Refuse { .. } | Ruling::Ask
     )
 }
 
 /// Whether `tool` (`bash`, `write_file` or `edit_file`) may go ahead on `target` (the command,
-/// or the path): the user's rules first, whatever the level; then asks the user when
-/// `hand_holding` says to, and remembers "allow for the session".
+/// or the path): the `rules` in force for the session first, whatever the level; then asks the
+/// user when `hand_holding` says to, and remembers "allow for the session".
 #[allow(clippy::too_many_arguments)]
 async fn permitted(
-    tool: &str,
-    target: &str,
-    cwd: &Path,
-    hand_holding: HandHolding,
-    allowed_for_session: &mut HashSet<String>,
-    events: &async_channel::Sender<AgentEvent>,
-    commands: &async_channel::Receiver<Command>,
-    kept: &mut VecDeque<Command>,
-    shutdown: &mut bool,
-) -> Result<Permit> {
-    permitted_under(
-        &permission_rules::current(),
-        tool,
-        target,
-        cwd,
-        hand_holding,
-        allowed_for_session,
-        events,
-        commands,
-        kept,
-        shutdown,
-    )
-    .await
-}
-
-/// `permitted`, by `rules`.
-#[allow(clippy::too_many_arguments)]
-async fn permitted_under(
     rules: &[PermissionRule],
     tool: &str,
     target: &str,
@@ -3624,9 +3600,13 @@ async fn permitted_under(
 
 /// A read of `path` (`read_file`, or a search from it) that would reach the user's keys or
 /// tokens (`private_path`) asks below Full access: with `web_fetch` unasked, a read is all it
-/// takes to send them off. `Some`: what to tell the model, not permitted.
+/// takes to send them off. One `outside` text started (`BotSession::outside`) asks for anything
+/// beyond its project: what it reads may be told to whoever wrote that. `Some`: what to tell the
+/// model, not permitted.
 #[allow(clippy::too_many_arguments)]
 async fn private_read(
+    rules: &[PermissionRule],
+    outside: bool,
     path: &str,
     cwd: &Path,
     hand_holding: HandHolding,
@@ -3636,11 +3616,14 @@ async fn private_read(
     kept: &mut VecDeque<Command>,
     shutdown: &mut bool,
 ) -> Result<Option<String>> {
-    if hand_holding == HandHolding::FullAccess || !private_path(&tool_path(path, cwd)) {
+    let place = tool_path(path.trim(), cwd);
+    let beyond = outside && !crate::acp::within(&place, cwd);
+    if !beyond && (hand_holding == HandHolding::FullAccess || !private_path(&place)) {
         return Ok(None);
     }
     Ok(
         match permitted(
+            rules,
             "read",
             path,
             cwd,
@@ -3676,6 +3659,8 @@ async fn execute_tool(
     shutdown: &mut bool,
 ) -> Result<(String, bool, Option<(u32, u32)>)> {
     let exec = options.executor.as_ref();
+    let rules = crate::rules_for(options.bot.as_ref());
+    let outside = options.bot.as_ref().is_some_and(|b| b.outside);
     // Valid JSON, and already fitted to the tool's schema (`prepare_calls`).
     let parsed: Value = serde_json::from_str(args_json).unwrap_or(Value::Null);
     let text_of = |key: &str| parsed.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -3698,9 +3683,10 @@ async fn execute_tool(
             let asks = !read_only
                 || hand_holding == HandHolding::Supervised
                 || !is_safe_here(command, cwd)
-                || rule_speaks("bash", command, cwd);
+                || rule_speaks(&rules, "bash", command, cwd);
             if asks
                 && let Permit::No(why) = permitted(
+                    &rules,
                     "bash",
                     command,
                     cwd,
@@ -3738,6 +3724,8 @@ async fn execute_tool(
         }
         "read_file" => {
             if let Some(why) = private_read(
+                &rules,
+                outside,
                 text_of("path"),
                 cwd,
                 hand_holding,
@@ -3778,6 +3766,7 @@ async fn execute_tool(
             }
             let path_str = text_of("path");
             if let Permit::No(why) = permitted(
+                &rules,
                 "write_file",
                 path_str,
                 cwd,
@@ -3822,6 +3811,7 @@ async fn execute_tool(
                 ));
             }
             if let Permit::No(why) = permitted(
+                &rules,
                 "edit_file",
                 path_str,
                 cwd,
@@ -3853,6 +3843,8 @@ async fn execute_tool(
         }
         "grep" | "glob" | "list_dir" => {
             if let Some(why) = private_read(
+                &rules,
+                outside,
                 parsed["path"].as_str().unwrap_or("."),
                 cwd,
                 hand_holding,
@@ -3877,6 +3869,7 @@ async fn execute_tool(
         "web_fetch" => {
             let url = text_of("url").trim();
             if let Permit::No(why) = permitted(
+                &rules,
                 "web_fetch",
                 url,
                 cwd,
@@ -3892,7 +3885,6 @@ async fn execute_tool(
                 return Ok((why, false, None));
             }
             // Every hop of a redirect answers to the user's rules, as the address asked for did.
-            let rules = permission_rules::current();
             let cwd_owned = cwd.to_path_buf();
             let hop_allowed: web::HopCheck = std::sync::Arc::new(move |hop: &str| {
                 let call = crate::rules::direct_call("web_fetch", hop);
@@ -3958,9 +3950,10 @@ async fn execute_tool(
             let target = format!("{server} {tool_name}");
             let asks = !info.read_only
                 || hand_holding == HandHolding::Supervised
-                || rule_speaks("mcp", &target, cwd);
+                || rule_speaks(&rules, "mcp", &target, cwd);
             if asks
                 && let Permit::No(why) = permitted(
+                    &rules,
                     "mcp",
                     &target,
                     cwd,
@@ -4009,7 +4002,7 @@ async fn execute_tool(
                 options.executor.clone(),
                 cwd.to_path_buf(),
                 options.command_timeout,
-                hand_holding != HandHolding::FullAccess || !permission_rules::current().is_empty(),
+                hand_holding != HandHolding::FullAccess || !rules.is_empty(),
                 options.deadline,
                 to_session,
             ));
@@ -4038,6 +4031,7 @@ async fn execute_tool(
                             }
                         };
                         let answer = permitted(
+                            &crate::rules_for(options.bot.as_ref()),
                             ask.tool,
                             &ask.target,
                             cwd,
@@ -7238,7 +7232,7 @@ mod tests {
         let mut kept = VecDeque::new();
         let mut shutdown = false;
         let cwd = std::env::temp_dir().join("trek_rule_outcome");
-        let run = permitted_under(
+        let run = permitted(
             rules,
             tool,
             target,
@@ -9248,6 +9242,116 @@ mod tests {
                 Ok(())
             })
         }
+    }
+
+    #[tokio::test]
+    async fn a_bots_own_rules_hold_in_its_session() {
+        use trek_core::permission_rules::RuleAction::Deny;
+        let options = DirectOptions {
+            executor: Arc::new(MemoryExecutor::default()),
+            bot: Some(crate::BotSession {
+                rules: vec![PermissionRule::new(RuleKind::Command, "make", Deny)],
+                outside: false,
+            }),
+            ..Default::default()
+        };
+        let (events, _rx) = async_channel::unbounded();
+        let (_tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown, mut allowed) = (VecDeque::new(), false, HashSet::new());
+        let mut bash = async |command: &str| {
+            let args = json!({ "command": command }).to_string();
+            execute_tool(
+                "bash",
+                &args,
+                Path::new("/sandbox/app"),
+                false,
+                HandHolding::FullAccess,
+                &mut allowed,
+                &options,
+                false,
+                &events,
+                &commands,
+                &mut kept,
+                &mut shutdown,
+            )
+            .await
+            .unwrap()
+        };
+        let (out, ok, _) = bash("make").await;
+        assert!(!ok && !out.contains("ran make"), "{out}");
+        let (out, ok, _) = bash("ls").await;
+        assert!(ok, "{out}");
+    }
+
+    #[tokio::test]
+    async fn what_outside_text_started_asks_to_read_beyond_its_project() {
+        let top = std::env::temp_dir().join(format!("trek_outside_{}", next_id()));
+        let cwd = top.join("app");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("in.txt"), "in the project").unwrap();
+        std::fs::write(top.join("notes.txt"), "someone's notes").unwrap();
+        let read = |outside: bool, name: &'static str, path: String| {
+            let cwd = cwd.clone();
+            async move {
+                let options = DirectOptions {
+                    bot: Some(crate::BotSession {
+                        rules: vec![],
+                        outside,
+                    }),
+                    ..Default::default()
+                };
+                let (events, rx) = async_channel::unbounded();
+                let (tx, commands) = async_channel::unbounded();
+                // Whoever's asked says no.
+                let asked = tokio::spawn(async move {
+                    let mut asked = false;
+                    while let Ok(event) = rx.recv().await {
+                        if let AgentEvent::PermissionRequest { request_id, .. } = event {
+                            let decision = Decision::Deny;
+                            let answer = Command::Respond {
+                                request_id,
+                                decision,
+                            };
+                            tx.send(answer).await.unwrap();
+                            asked = true;
+                        }
+                    }
+                    asked
+                });
+                let (out, _, _) = execute_tool(
+                    name,
+                    &json!({ "path": path, "pattern": "notes" }).to_string(),
+                    &cwd,
+                    false,
+                    HandHolding::Supervised,
+                    &mut HashSet::new(),
+                    &options,
+                    false,
+                    &events,
+                    &commands,
+                    &mut VecDeque::new(),
+                    &mut false,
+                )
+                .await
+                .unwrap();
+                drop(events);
+                (asked.await.unwrap(), out)
+            }
+        };
+        let notes = top.join("notes.txt").display().to_string();
+        for path in [&notes, "../notes.txt"] {
+            let (asked, out) = read(true, "read_file", path.to_string()).await;
+            assert!(asked && !out.contains("someone's"), "{path}: {out}");
+        }
+        for (tool, path) in [("grep", " .. "), ("list_dir", ".."), ("glob", "..")] {
+            let (asked, out) = read(true, tool, path.into()).await;
+            assert!(asked && !out.contains("notes.txt"), "{tool}: {out}");
+        }
+        let (asked, out) = read(true, "read_file", "in.txt".into()).await;
+        assert!(!asked && out.contains("in the project"), "{out}");
+        let (asked, out) = read(false, "read_file", notes).await;
+        assert!(!asked && out.contains("someone's notes"), "{out}");
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[tokio::test]
