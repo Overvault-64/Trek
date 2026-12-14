@@ -9,6 +9,7 @@ pub mod bot_access;
 pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;
+pub mod bot_staff;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
@@ -6293,7 +6294,8 @@ impl Workspace {
             },
             plan,
             // A sub-agent that only advises can't change anything, nor can a chat in Ask mode.
-            read_only: self.advising(id) || asking,
+            // Nor can the staff's lead: it reads what came from outside (`bot_staff`).
+            read_only: self.advising(id) || asking || self.staff_leads(id),
             resume,
             resume_at,
             fork,
@@ -7363,6 +7365,7 @@ impl Workspace {
         }
         if !used.is_empty() {
             self.record_usage(id, used);
+            self.staff_usage_kept(id, cx);
         }
         if exited {
             self.retire_ipc_session(id);
@@ -7548,6 +7551,11 @@ impl Workspace {
             }
             // A bot's turn in a group chat: its answer goes to the group.
             self.group_turn_ended(id, interrupted, paused, cx);
+            // A bot's turn on the staff's work: its answer goes to the lead, the lead's to the
+            // owner. One Trek is taking up again hasn't ended yet.
+            if recovery.is_none() {
+                self.staff_turn_ended(id, interrupted, paused, cx);
+            }
             // A chat app's thread: its answer goes to the chat.
             self.gateway_turn_ended(id, interrupted, paused, cx);
             self.verification_turn_ended(id, !interrupted && !paused, cx);

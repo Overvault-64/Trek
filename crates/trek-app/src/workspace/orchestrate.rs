@@ -365,10 +365,12 @@ impl Workspace {
         if transcript {
             let mut env = ipc.env(&key);
             if !orchestrate {
-                env.push((
-                    trek_ipc::ENV_TOOLS.to_string(),
-                    trek_ipc::TRANSCRIPT_ONLY.to_string(),
-                ));
+                // The staff's lead, on one of the owner's requests, hands work to the others.
+                let tools = match thread.is_some_and(|t| self.staff_leads(t)) {
+                    true => trek_ipc::staff::TOOLS,
+                    false => trek_ipc::TRANSCRIPT_ONLY,
+                };
+                env.push((trek_ipc::ENV_TOOLS.to_string(), tools.to_string()));
             }
             servers.push(McpServer {
                 tool_timeout_secs: Some(TOOL_TIMEOUT_SECS),
@@ -468,6 +470,20 @@ impl Workspace {
         // A remote server of the user's, asked by Trek for the agent.
         if trek_ipc::remote::is_method(&call.method) {
             return self.remote_call(call, cx);
+        }
+        // The staff's tools: the lead's alone (`super::bot_staff`).
+        if trek_ipc::staff::is_method(&call.method) {
+            return self.staff_call(call, cx);
+        }
+        // The lead reads what came from outside, so no secret goes through it.
+        if self.staff_leads(&call.thread)
+            && (call.method == trek_ipc::SECRET_TOOL
+                || trek_ipc::REFERENCE_TOOLS.contains(&call.method.as_str()))
+        {
+            let _ = call.reply.try_send(Reply::Done(Err(
+                "The staff's lead uses no secrets. Hand this to the bot whose work it is.".into(),
+            )));
+            return;
         }
         // A secret, through a card: every agent may ask, whatever the settings say.
         if call.method == trek_ipc::SECRET_TOOL {

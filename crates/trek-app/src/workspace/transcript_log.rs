@@ -77,6 +77,11 @@ impl Workspace {
                 .or_else(|| self.store.thread(other).ok().flatten());
             match found {
                 None => return fail(format!("Trek has no thread {other}.")),
+                // What's said on the staff's work may come from outside: it's the lead's to read,
+                // quoted, and no other agent's.
+                Some(_) if self.staff().of_thread(other).is_some() => {
+                    return fail("That thread is a bot's, working with the owner's others: only the owner reads it.".into());
+                }
                 Some(t) if !Self::may_read_transcript(&caller, &t) => {
                     return fail(
                         "That thread is in another project: only this project's threads (and ones linked to this one) can be read.".into(),

@@ -132,7 +132,7 @@ pub fn file() -> PathBuf {
 /// One writer at a time, in this process.
 static WRITING: Mutex<()> = Mutex::new(());
 
-fn hash(line: &str) -> String {
+pub(crate) fn hash(line: &str) -> String {
     hex::encode(Sha256::digest(line.as_bytes()))
 }
 
@@ -224,9 +224,16 @@ pub fn since(at: i64) -> (Vec<Event>, Integrity) {
     (events, integrity)
 }
 
-fn check(lines: &[&str], head: &crate::keychain::Lookup) -> Integrity {
+/// Whether `lines` follow from one another and end where `head` says: any log kept this way
+/// (the staff's trail too, `crate::staff::trail`), since only each line's `prev` is read.
+pub(crate) fn check(lines: &[&str], head: &crate::keychain::Lookup) -> Integrity {
+    #[derive(Deserialize)]
+    struct Link {
+        #[serde(default)]
+        prev: String,
+    }
     for (i, pair) in lines.windows(2).enumerate() {
-        let prev = serde_json::from_str::<Event>(pair[1]).ok().map(|e| e.prev);
+        let prev = serde_json::from_str::<Link>(pair[1]).ok().map(|e| e.prev);
         if prev.as_deref() != Some(hash(pair[0]).as_str()) {
             return Integrity::Broken(i + 2);
         }
@@ -292,7 +299,7 @@ pub fn csv() -> String {
 }
 
 /// One CSV cell, quoted. A cell a spreadsheet would run as a formula starts with a quote.
-fn csv_cell(s: &str) -> String {
+pub(crate) fn csv_cell(s: &str) -> String {
     let s = if s.starts_with(['=', '+', '-', '@']) {
         format!("'{s}")
     } else {

@@ -79,6 +79,9 @@
 //! |                              | (`read_thread`)                                               |
 //! | `mock:handoff` [brief]       | hands its work to a fresh thread (Trek's `handoff`) with a    |
 //! |                              | brief ending in what follows the keyword, and ends its turn   |
+//! | `mock:staff` A=task \| B=task | hands each bot its task as the staff's lead does (Trek's       |
+//! |                              | `staff_send`), says what Trek refused and ends its turn; in a |
+//! |                              | bot's own task, a bot that tries to hand work on               |
 //! | `mock:transcript` words      | searches the thread's transcript (Trek's `transcript_search`) |
 //! |                              | for the words after the keyword and says what it found        |
 //! | `mock:server` [dur]          | leaves a dev server running in the background (for `dur`, or  |
@@ -316,6 +319,8 @@ enum Script {
     /// `mock:say <text>`: answers with the text, `\n` as a line break (a bot's `Remember:` line,
     /// a lead's `@Name` parts).
     Say(String),
+    /// Hand each of these bots a task through Trek (`staff_send`).
+    Staff(Vec<(String, String)>),
     /// An answer in TeX math, inline and display (`mock:math`); `stream`: at reading pace.
     Math {
         slow: bool,
@@ -472,6 +477,16 @@ impl Script {
         // words in it (the guide's path and the learner's topic are full of them).
         if let Some(tutor) = Tutor::of(text) {
             return Script::Study(tutor);
+        }
+        // Tasks for other bots, before the words in them.
+        if let Some((_, tasks)) = text.split_once("mock:staff ") {
+            return Script::Staff(
+                tasks
+                    .split(" | ")
+                    .filter_map(|t| t.split_once('='))
+                    .map(|(to, task)| (to.trim().to_string(), task.trim().to_string()))
+                    .collect(),
+            );
         }
         // Words to answer with, wherever they are in the message (a bot's first message has who
         // it is before them).
@@ -709,6 +724,7 @@ pub fn title(request: &str) -> String {
         Script::Stream(_) => "Walk through the codebase",
         Script::Prose => "Tour the startup code",
         Script::Say(_) => "Say something",
+        Script::Staff(_) => "Share out the work",
         Script::Math { .. } => "Work out the posterior",
         Script::Visualization(_)
         | Script::VisualizationStream(_)
@@ -1226,9 +1242,10 @@ pub async fn run(
             .iter()
             .find(|m| m.name == ORCHESTRATE_SERVER)
             .filter(|m| {
-                !m.env()
-                    .iter()
-                    .any(|(k, v)| k == trek_ipc::ENV_TOOLS && v == trek_ipc::TRANSCRIPT_ONLY)
+                !m.env().iter().any(|(k, v)| {
+                    k == trek_ipc::ENV_TOOLS
+                        && (v == trek_ipc::TRANSCRIPT_ONLY || v == trek_ipc::staff::TOOLS)
+                })
             })
             .and_then(|m| trek_ipc::Client::from_pairs(m.env())),
         transcript: config
@@ -1530,6 +1547,22 @@ impl Session {
             Script::Say(said) => {
                 let said = said.clone();
                 self.say(&said).await?;
+            }
+            Script::Staff(tasks) => {
+                let mut said = vec![];
+                for (to, task) in tasks.clone() {
+                    let params = serde_json::json!({ "to": to, "task": task });
+                    said.push(
+                        match self
+                            .orchestrate_call(trek_ipc::staff::SEND, &to, params)
+                            .await?
+                        {
+                            Ok(_) => format!("{to} has its part."),
+                            Err(e) => format!("Trek didn't carry the part for {to}: {e}"),
+                        },
+                    );
+                }
+                self.say(&said.join("\n\n")).await?;
             }
             Script::Prose => {
                 self.think(PROSE_THOUGHT).await?;
@@ -2377,11 +2410,13 @@ impl Session {
         method: &str,
         params: serde_json::Value,
     ) -> Step<std::result::Result<serde_json::Value, String>> {
-        let client = if trek_ipc::TRANSCRIPT_TOOLS.contains(&method) {
-            self.transcript.clone()
-        } else {
-            self.orchestrate.clone()
-        };
+        // The staff's go on any session's channel, offered or not: Trek must refuse them itself.
+        let client =
+            if trek_ipc::TRANSCRIPT_TOOLS.contains(&method) || trek_ipc::staff::is_method(method) {
+                self.transcript.clone()
+            } else {
+                self.orchestrate.clone()
+            };
         let Some(client) = client else {
             return Ok(Err("Trek's sub-agent tools aren't in this session.".into()));
         };

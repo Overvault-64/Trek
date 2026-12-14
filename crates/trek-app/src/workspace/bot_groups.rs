@@ -44,6 +44,7 @@ impl Workspace {
     /// Show group `id` on the Bots page.
     pub fn select_group(&mut self, id: &str, cx: &mut Context<Self>) {
         self.bots.group = Some(id.to_string());
+        self.bots.staff.open = false;
         self.bots.picks += 1;
         if let Some(g) = self.group_mut(id) {
             g.seen = trek_core::store::now_ms();
@@ -202,6 +203,11 @@ impl Workspace {
             let Some(bot) = self.bot(&out.bot).cloned() else {
                 continue;
             };
+            // Held with the staff (paused, or at its day's limit): the group goes on without it.
+            if let Some(why) = self.staff_halted(&out.bot) {
+                self.group_failed(id, &out.bot, &why, cx);
+                continue;
+            }
             let trek = bot.trek.clone().unwrap_or_default();
             let thread = self
                 .group(id)

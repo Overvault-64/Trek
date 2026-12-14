@@ -76,6 +76,7 @@ impl Workspace {
                         .map(|(b, _)| b.clone())
                 })
             })
+            .or_else(|| self.staff().of_thread(thread).map(|(_, b)| b.to_string()))
     }
 
     /// A turn of `thread` ended: if it's a bot's, what its answer says to remember is kept.
@@ -83,6 +84,11 @@ impl Workspace {
         let Some(bot) = self.bot_of_thread(thread) else {
             return;
         };
+        // Nothing is learned on the staff's work: an answer from outside could say what to
+        // remember, and every later thread of the bot's would start from it.
+        if self.staff().of_thread(thread).is_some() {
+            return;
+        }
         let items = self.bot_transcript(thread);
         let Some((_, answer)) = super::bot_groups::last_answer(&items) else {
             return;

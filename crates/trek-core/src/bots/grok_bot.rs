@@ -101,9 +101,25 @@ impl Provider for GrokBot {
             if note.is_empty() {
                 return Err(Error::Other("Write the note to run it with.".into()));
             }
-            let kind = if note == RUN_NOW { "run-now" } else { "note" };
-            let event = super::reply::event_id();
-            start(&t, &credential, &bot, &event, kind, &note).await?;
+            let kind = match &turn.staff {
+                Some(_) => "task",
+                None if note == RUN_NOW => "run-now",
+                None => "note",
+            };
+            let event = match &turn.staff {
+                Some(s) => s.event.clone(),
+                None => super::reply::event_id(),
+            };
+            start(
+                &t,
+                &credential,
+                &bot,
+                &event,
+                kind,
+                &note,
+                turn.staff.as_ref(),
+            )
+            .await?;
             let at = crate::store::now_ms();
             Ok(Sent {
                 conversation: RUNS.into(),
@@ -148,7 +164,7 @@ impl Provider for GrokBot {
                 ));
             }
             let event = super::reply::event_id();
-            start(&t, &credential, &bot, &event, "run-now", RUN_NOW).await
+            start(&t, &credential, &bot, &event, "run-now", RUN_NOW, None).await
         })
     }
 
@@ -177,7 +193,7 @@ pub const RUNS: &str = "runs";
 pub const RUN_NOW: &str = "Run now, from Trek";
 
 /// Start the routine's run as event `event`, with `note` for the bot to read beside its
-/// instruction, and where to answer when replies are on.
+/// instruction, and where to answer when replies are on. `staff`: whose task it is.
 async fn start(
     t: &Arc<dyn Transport>,
     credential: &Credential,
@@ -185,9 +201,14 @@ async fn start(
     event: &str,
     kind: &str,
     note: &str,
+    staff: Option<&super::StaffTask>,
 ) -> super::Result<()> {
     let url = check_url(bot.endpoint.as_deref().unwrap_or_default())?;
-    let body = super::reply::event(event, kind, note, credential.reply.as_ref());
+    let mut body = super::reply::event(event, kind, note, credential.reply.as_ref());
+    if let Some(s) = staff {
+        body["from"] = serde_json::json!(s.from);
+        body["request"] = serde_json::json!(s.request);
+    }
     let r = t
         .send(Request::post_json(url, &body).bearer(credential.secret.trim()))
         .await?;
@@ -247,6 +268,32 @@ mod tests {
             reply: None,
         };
         assert!(run(GrokBot::new(rec.arc()).validate(bad)).is_err());
+    }
+
+    #[test]
+    fn a_task_from_the_staff_says_whose_it_is_and_keeps_its_event() {
+        let rec = Recorded::new().on(Method::Post, "/hooks/routine/abc", 200, "");
+        let event = super::super::reply::event_id();
+        let turn = Turn {
+            text: "Find three companies".into(),
+            staff: Some(super::super::StaffTask {
+                event: event.clone(),
+                from: "Maple".into(),
+                request: "r-1".into(),
+                task: "t-1".into(),
+            }),
+            ..Default::default()
+        };
+        let sent = run(GrokBot::new(rec.arc()).send(cred(), bot(), turn)).unwrap();
+        assert_eq!(sent.messages[0].id, event);
+        let asked = rec.last("/hooks/").unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(asked.body.as_deref().unwrap_or_default()).unwrap();
+        assert_eq!(body["kind"], "task");
+        assert_eq!(body["from"], "Maple");
+        assert_eq!(body["request"], "r-1");
+        assert_eq!(body["event_id"], event.as_str());
+        assert_eq!(body["note"], "Find three companies");
     }
 
     #[test]

@@ -346,6 +346,7 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
                 providers::BWS_TOKEN,
                 grants::KEY_ACCOUNT,
                 audit::HEAD_ACCOUNT,
+                trek_core::staff::trail::HEAD_ACCOUNT,
                 trek_core::payments::limits::LEDGER_ACCOUNT,
                 trek_core::payments::limits::NEWEST_ACCOUNT,
             ]
