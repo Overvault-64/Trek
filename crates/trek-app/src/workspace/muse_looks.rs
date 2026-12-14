@@ -1630,9 +1630,9 @@ async fn staff(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, id: Option<&str>
         StaffState::Working if staff.paused => "held while the staff is paused",
         StaffState::Working => "under way",
         StaffState::CutOff => "cut off when Trek quit, and goes on when the user says so",
-        StaffState::Reported => "reported back",
+        StaffState::Reported => "done: its lead has reported back",
         // Why may be in a service's words, and name the person's account there.
-        StaffState::Ended => "ended without a report (Trek says why)",
+        StaffState::Ended => "over, without a report (Trek says why)",
     };
     let part = |p: &tr::StaffPart, words: bool| {
         let state = match p.state {

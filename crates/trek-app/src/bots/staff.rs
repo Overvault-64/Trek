@@ -472,7 +472,10 @@ impl BotsView {
             .and_then(|l| ws.bot(l))
             .map(|b| b.name.clone());
         let sub = match lead {
-            Some(l) if set_up => format!("{l} leads {} bots", bots.len() - 1),
+            Some(l) if set_up => match bots.len() - 1 {
+                1 => format!("{l} leads one bot"),
+                n => format!("{l} leads {n} bots"),
+            },
             _ => "No lead".to_string(),
         };
         h_flex()
@@ -518,6 +521,8 @@ impl BotsView {
             .child(
                 h_flex()
                     .flex_none()
+                    .max_w_full()
+                    .flex_wrap()
                     .gap(px(6.))
                     .child(ui::segmented(
                         "staff-tab",
@@ -1999,7 +2004,9 @@ fn person_row(
     let muted = cx.theme().muted_foreground;
     h_flex()
         .flex_1()
-        .min_w(px(190.))
+        // Room before its buttons go under it, and less where the whole card has less.
+        .flex_basis(px(190.))
+        .min_w_0()
         .items_start()
         .gap(px(11.))
         .child(match bot {
