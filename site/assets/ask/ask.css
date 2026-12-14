@@ -942,7 +942,7 @@ html:not(.js) .detail button { display: none; }
 .handsets { display: flex; align-items: flex-start; justify-content: center; gap: 5%; }
 .handsets picture { width: min(47.5%, 240px); }
 .handsets picture + picture { margin-top: 8%; }
-.handsets img { border-radius: 17% / 8.1%; display: block; width: 100%; height: auto; }
+.handsets img { display: block; width: 100%; height: auto; }
 .apple-credit { padding: 0 24px; font-size: 13px; color: var(--ink-2); }
 .sponsorship h2 { font-size: 36px; }
 .sponsorship p { max-width: 54ch; }
