@@ -481,7 +481,11 @@ impl Script {
         // Tasks for other bots, before the words in them.
         if let Some((_, tasks)) = text.split_once("mock:staff ") {
             return Script::Staff(
+                // Muse's have a mark on the line after them.
                 tasks
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
                     .split(" | ")
                     .filter_map(|t| t.split_once('='))
                     .map(|(to, task)| (to.trim().to_string(), task.trim().to_string()))

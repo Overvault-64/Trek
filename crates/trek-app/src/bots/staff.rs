@@ -717,7 +717,15 @@ impl BotsView {
             .rounded(px(radius::CARD))
             .border_1()
             .border_color(theme.foreground.opacity(0.09))
-            .child(top);
+            .child(match r.muse {
+                true => v_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .child(super::from_muse(ws, i, cx))
+                    .child(top)
+                    .into_any_element(),
+                false => top.into_any_element(),
+            });
         if !open {
             return card
                 .gap(px(3.))
@@ -1750,7 +1758,7 @@ impl BotsView {
 }
 
 /// The role a bot has on the staff until another is picked: its own, or hands.
-fn first_role(b: &Bot) -> String {
+pub(crate) fn first_role(b: &Bot) -> String {
     match b.role().trim() {
         "" | LEAD_ROLE => ROLES[ROLES.len() - 1].to_string(),
         r => r.to_string(),

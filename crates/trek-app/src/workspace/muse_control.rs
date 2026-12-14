@@ -18,6 +18,7 @@
 //!   that thread (`Thread::muse_allowed`).
 
 use super::Workspace;
+use super::bot_staff::Word;
 use super::browser_use::{MUSE_HOUR_PREFIX, MUSE_PREFIX};
 use super::resume::ResumeState;
 use gpui_kit::{Context, Task};
@@ -384,6 +385,7 @@ impl Workspace {
     /// thread it started, and in the person's a turn its words began, with what that sent out.
     fn muse_halt(&mut self, cx: &mut Context<Self>) {
         self.muse_recall(None, cx);
+        self.staff_stop_muses(cx);
         // One a quit cut off isn't there to resume.
         for id in self.interrupted.keys().cloned().collect::<Vec<_>>() {
             if self.held_for_muse(&id) || self.muse_began(&id) {
@@ -814,6 +816,23 @@ impl Workspace {
                 | B::TurnOff { bot_id }) = req;
                 facts.muse = self.muse_bot().is_none_or(|b| b.id == *bot_id);
             }
+            tr::HostRequest::StaffAction { req, .. } => {
+                use tr::StaffActionRequest as S;
+                let muse = |id: &String| self.muse_bot().is_none_or(|b| b.id == *id);
+                facts.muse = match req {
+                    S::Set { lead, members } => {
+                        muse(lead) || members.iter().any(|m| muse(&m.bot_id))
+                    }
+                    S::AllowMore { bot_id } => bot_id.as_ref().is_some_and(muse),
+                    S::Pause
+                    | S::Resume
+                    | S::Ask { .. }
+                    | S::Stop { .. }
+                    | S::GoOn { .. }
+                    | S::Answer { .. }
+                    | S::Skip { .. } => false,
+                };
+            }
             _ => {
                 if let PolicyAbout::Thread(id) = about
                     && let Some(t) = self.thread(id)
@@ -876,6 +895,15 @@ impl Workspace {
         }
         if let tr::HostRequest::Answer { req, .. } = &req {
             self.muse_answers(&req.thread_id, Some(&req.request_id));
+        }
+        // It's done by the time this is back, so its trail says whose word it was.
+        if matches!(req, tr::HostRequest::StaffAction { .. }) {
+            let word = match most {
+                Class::Tap => Word::OwnerForMuse,
+                _ => Word::Muse,
+            };
+            self.staff_on_word(word, |ws| ws.remote_request(req, cx));
+            return Ok(());
         }
         self.remote_request(req, cx);
         Ok(())

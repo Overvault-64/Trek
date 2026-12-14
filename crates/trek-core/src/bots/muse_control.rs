@@ -492,6 +492,8 @@ pub enum Undo {
     Bot {
         id: String,
     },
+    /// The staff paused.
+    Staff,
     /// A connection turned off.
     Connection {
         name: String,
@@ -1398,6 +1400,7 @@ mod tests {
                 modified: 3,
             },
             Undo::Bot { id: "b".into() },
+            Undo::Staff,
             Undo::Connection { name: "c".into() },
         ] {
             let kept = serde_json::to_string(&undo).unwrap();

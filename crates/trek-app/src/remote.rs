@@ -57,6 +57,7 @@ mod rules;
 pub mod search;
 mod settings;
 mod side_chat;
+mod staff;
 pub mod step;
 mod sub_agent_view;
 mod sub_agents;
@@ -1418,6 +1419,13 @@ impl Workspace {
             }
             tr::HostRequest::BotHire { req, reply } => {
                 let _ = reply.send(self.remote_bot_hire(req, cx));
+            }
+            // Bots › Staff (`staff.rs`).
+            tr::HostRequest::Staff { reply } => {
+                let _ = reply.send(Ok(self.remote_staff(cx)));
+            }
+            tr::HostRequest::StaffAction { req, reply } => {
+                let _ = reply.send(self.remote_staff_action(req, cx));
             }
             tr::HostRequest::Connections { reply } => {
                 let _ = reply.send(Ok(self.remote_connections(cx)));

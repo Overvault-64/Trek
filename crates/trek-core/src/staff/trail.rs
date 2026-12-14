@@ -93,7 +93,8 @@ pub struct Entry {
     /// The task it is, or answers.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub task: String,
-    /// The bots' ids and their names as they were. The owner is "you", Trek "trek".
+    /// The bots' ids and their names as they were. The owner is "you", Trek "trek", and Muse
+    /// (Meta's), where it did something the owner lets it do by itself, "muse".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]

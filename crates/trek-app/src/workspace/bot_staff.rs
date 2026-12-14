@@ -39,9 +39,22 @@ const UNPRICED_PER_M: f64 = 5.;
 /// Why a task for a routine waits on the owner.
 const LEAVES: &str = "Waits for your OK before it leaves Trek";
 
+/// Whose word the staff goes by, as its trail keeps it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Word {
+    #[default]
+    Owner,
+    /// Muse asked (`super::muse_deeds`), and the owner said yes to it.
+    OwnerForMuse,
+    /// Muse's, as the owner lets it do such things by itself.
+    Muse,
+}
+
 #[derive(Default)]
 pub struct StaffState {
     pub staff: Staff,
+    /// Set only while [`Workspace::staff_on_word`] runs.
+    word: Word,
     /// The page shows Staff instead of a bot.
     pub open: bool,
     /// What each bot spent today, in dollars ([`Workspace::staff_count_spend`]).
@@ -162,6 +175,7 @@ impl Workspace {
     fn staff_name(&self, id: &str) -> String {
         match id {
             "you" => "You".into(),
+            "muse" => "Muse".into(),
             "trek" => "Trek".into(),
             _ => self
                 .bot(id)
@@ -178,11 +192,26 @@ impl Workspace {
             .collect()
     }
 
+    /// Do `act` on `word`: what the trail says the owner did is told as whose it was.
+    pub(super) fn staff_on_word<T>(&mut self, word: Word, act: impl FnOnce(&mut Self) -> T) -> T {
+        self.bots.staff.word = word;
+        let done = act(self);
+        self.bots.staff.word = Word::Owner;
+        done
+    }
+
     /// Write one line in the trail.
     fn staff_log(&mut self, mut e: Entry) {
         e.at = now_ms();
+        let word = self.bots.staff.word;
+        if e.from == "you" && word == Word::Muse {
+            e.from = "muse".into();
+        }
         if !e.from.is_empty() {
             e.from_name = self.staff_name(&e.from);
+        }
+        if e.from == "you" && word == Word::OwnerForMuse {
+            e.from_name = "You, asked by Muse".into();
         }
         if !e.to.is_empty() {
             e.to_name = self.staff_name(&e.to);
@@ -428,18 +457,18 @@ impl Workspace {
     /// `bot`'s access in `thread`, where that's a staff thread: never more than its own. The
     /// lead only reads, off the web, with no connection and none of Trek's tools: what comes from
     /// outside reaches it as a quote in an answer and no other way. Anyone else keeps their own,
-    /// but is asked about every edit and command once something was answered on the request: the
-    /// task may have been shaped by it.
+    /// but is asked about every edit and command once something was answered on the request, and
+    /// on one of Muse's from the start: the task may have been shaped by it.
     pub(super) fn staff_access(&self, thread: &str, bot: &mut BotOfThread) {
         let Some((_, lead)) = self.staff().whose(thread) else {
             return;
         };
         // A request that's no longer kept had its answers.
-        let heard = self
+        let care = self
             .staff()
             .of_thread(thread)
-            .is_none_or(|(r, _)| r.heard());
-        if !lead && !heard {
+            .is_none_or(|(r, _)| r.care().is_some());
+        if !lead && !care {
             return;
         }
         bot.access.level = HandHolding::Supervised;
@@ -455,9 +484,10 @@ impl Workspace {
     /// Whom a bot's card in `thread` is for, as the card says it.
     pub(super) fn staff_card_note(&self, thread: &str) -> Option<String> {
         let (r, bot) = self.staff().of_thread(thread)?;
+        let of = if r.muse { "Muse's" } else { "your" };
         let by = match r.lead == bot {
-            true => "For your request".to_string(),
-            false => format!("Asked by {} for your request", self.staff_name(&r.lead)),
+            true => format!("For {of} request"),
+            false => format!("Asked by {} for {of} request", self.staff_name(&r.lead)),
         };
         let care = match r.heard() {
             true => " Answers from other bots had come in by then.",
@@ -832,11 +862,12 @@ impl Workspace {
                 Some((b.name.clone(), m.role.clone(), b.platform != Platform::Trek))
             })
             .collect();
-        let id = self
-            .bots
-            .staff
-            .staff
-            .ask(text, |t| bus::lead_brief(t, &others), now_ms())?;
+        let muse = self.bots.staff.word != Word::Owner;
+        let id =
+            (self.bots.staff.staff).ask(text, |t| bus::lead_brief(t, muse, &others), now_ms())?;
+        if let Some(r) = self.bots.staff.staff.request_mut(&id) {
+            r.muse = muse;
+        }
         let lead = self.staff().lead.clone().unwrap_or_default();
         self.staff_save();
         self.staff_log(Entry {
@@ -844,7 +875,7 @@ impl Workspace {
             request: id.clone(),
             from: "you".into(),
             to: lead,
-            trust: "owner".into(),
+            trust: if muse { "outside" } else { "owner" }.into(),
             text: text.trim().into(),
             ..Default::default()
         });
@@ -856,17 +887,32 @@ impl Workspace {
 
     /// The owner ends request `id`: its bots stop.
     pub fn staff_stop(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.staff_stop_as(id, "You stopped it.", cx);
+    }
+
+    /// Muse was turned off: what it had asked of the staff stops, as the rest of its does.
+    pub(super) fn staff_stop_muses(&mut self, cx: &mut Context<Self>) {
+        let its: Vec<String> = (self.staff().requests.iter())
+            .filter(|r| r.muse && r.open())
+            .map(|r| r.id.clone())
+            .collect();
+        for id in its {
+            self.staff_stop_as(&id, "Muse was turned off.", cx);
+        }
+    }
+
+    fn staff_stop_as(&mut self, id: &str, why: &str, cx: &mut Context<Self>) {
         let Some(r) = self.staff().request(id).filter(|r| r.open()) else {
             return;
         };
         let threads: Vec<String> = r.threads.values().cloned().collect();
-        self.bots.staff.staff.stop(id, "You stopped it.", now_ms());
+        self.bots.staff.staff.stop(id, why, now_ms());
         self.staff_save();
         self.staff_log(Entry {
             kind: Kind::Failed,
             request: id.into(),
             from: "you".into(),
-            why: "You stopped it.".into(),
+            why: why.into(),
             ..Default::default()
         });
         for t in threads {
@@ -1083,7 +1129,7 @@ impl Workspace {
                 let sent = match grok {
                     true => self.staff_run(&id, &t.id, &t.to, &t.text, cx),
                     false => {
-                        let say = bus::task_brief(&name(&r.lead), &t.text, r.heard());
+                        let say = bus::task_brief(&name(&r.lead), &t.text, r.care());
                         self.staff_send_to(&id, &t.to, &say, cx)
                     }
                 };
@@ -1145,6 +1191,7 @@ impl Workspace {
             .request(request)
             .ok_or("That request is over.")?;
         let title = format!("Staff: {} · {}", b.name, short(&r.text, 48));
+        let (care, lead) = (r.care().is_some(), r.lead == bot);
         let thread = r
             .threads
             .get(bot)
@@ -1170,9 +1217,7 @@ impl Workspace {
                 .cloned()
                 .unwrap_or_else(|| "It can't run here.".into()));
         };
-        let heard = self.staff().request(request).is_some_and(|r| r.heard());
-        let lead = self.staff().request(request).is_some_and(|r| r.lead == bot);
-        if heard || lead {
+        if care || lead {
             prefs.hand_holding = HandHolding::Supervised;
         }
         let memory = self.bot_memory_brief(bot);
@@ -1194,7 +1239,7 @@ impl Workspace {
         if let Some(r) = self.bots.staff.staff.request_mut(request) {
             r.threads.insert(bot.to_string(), thread.clone());
         }
-        if heard || lead {
+        if care || lead {
             self.bots.staff.narrowed.insert(thread.clone());
         }
         self.staff_save();
