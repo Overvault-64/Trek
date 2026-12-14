@@ -8,7 +8,8 @@ story of what was slow there: [PERF.md](PERF.md).
 
 ```sh
 ./bin/agent-cli perf                                 # everything (builds Trek first): about 25 minutes
-./bin/agent-cli perf launch idle                     # some of it: launch idle stream long checkpoint memory
+./bin/agent-cli perf launch idle                     # some of it: launch idle working stream long checkpoint memory
+./bin/agent-cli perf working long --long-items 25000 --long-cards 553 --long-sub-agents 30   # a thread that directs others
 ./bin/agent-cli perf memory --mem-idle-secs 540      # a session's memory, phase by phase, then left alone
 ./bin/agent-cli perf idle --front                    # idle on screen too: a small window above yours for 20 s
 ./bin/agent-cli perf --bin <trek> --tools <folder>   # a Trek you built, and the perf_seed and perf_checkpoint examples
@@ -149,6 +150,47 @@ Pairs of runs, one build after the other, `./bin/agent-cli perf stream`:
 | 1 | 25 / 19 | 23.4 %, 86 | 41.3 %, 172 |
 | 2 | 26 / 27 | 23.5 %, 86 | 41.8 %, 170 |
 | 3 | 21 / 9 | 15.8 %, 86 | 20.7 %, 172 |
+
+## An agent at work in silence
+
+An agent thinks, or waits on a build, for minutes at a time, and all that moves is a hiker, a shimmer, a spinner and
+a clock. On 2026-12-14 that cost more than anything else Trek did: a quarter of a core in the longest thread here
+(25,583 items, 553 pull request cards, 30 sub-agents), for as long as any agent worked. Three causes, one after
+another:
+
+- **Looked up again for every frame.** The composer's chip and the title bar want the thread's latest pull request
+  card, and read every card's JSON to find it, twice a frame. A long thread now keeps where Trek's own rows are
+  (`Transcript::own_rows`), and they are read from the end, up to the one that's wanted.
+- **A clock nobody needed.** The transcript was drawn 16 times a second while a turn ran, for a timeline of the
+  agent's thinking that had since been removed. What's on screen now says how often it changes (`RowContext::redraw_every`
+  in `thread_view.rs`): a time that counts, a sub-agent's steps. With none of those in sight it isn't drawn at all.
+- **The window built again to move a hiker.** GPUI moves something by notifying its view, and that has every view
+  around it built, laid out and painted again: 2 to 4 ms, for a few pixels. `Window::paint_live`
+  (`vendor/gpui-pre/src/window/live.rs`) keeps what moves steadily with the frame, and paints it again by itself over the
+  rest as that was last drawn: about 0.1 ms of the main thread. The hiker, the shimmers, the sub-agents' dots and
+  every spinner (the kit's too) are painted so. Out of sight, or in a window nobody sees, they stop.
+
+Pairs of runs on 2026-12-14, one build after the other, at a load of 3 to 5 (`perf working`, then `perf long`, with the
+sizes above):
+
+| What | Before | Now |
+|---|---|---|
+| Silent turn, long thread: CPU, % of one core | 23.4, 24.0, 23.7 | 3.6, 3.5, 3.4 |
+| …the main thread's share of the time | 24 % | 1.3 % |
+| …times the window was built in 3 s | 71 | 6 |
+| Silent turn, short thread: CPU | 6.9, 5.8, 6.0 | 2.2, 2.4, 2.4 |
+| Scrolling the long thread, a frame's work p50 / p95 | 8.9 / 10.0, 8.6 / 9.8 ms | 2.2 / 3.3, 2.3 / 3.5 ms |
+| An answer streaming at its end, p50 / p95 | 8.9 / 9.7, 8.7 / 9.6 ms | 2.9 / 3.8, 3.0 / 3.9 ms |
+| Opening it, to its first frame | 148, 147 ms | 138, 139 ms |
+| An answer streaming in a short thread: CPU | 13.5, 12.5 % | 12.2, 12.3 % |
+
+The six that are left are the clocks: the bar's and the sidebar's, once a second each.
+
+**The longest freezes weren't drawing.** Four of ten freeze reports from one Mac, 11 to 16 seconds each, were the window's
+thread reading a project's `.git/config` for the project list, from a folder whose files iCloud had taken off the
+disk: macOS downloads the file before the read returns. The list now says what it can without reading such a file
+(`trek_core::repo_facts`), and the rest is read on a background thread. The 53 projects there, three of them only in
+iCloud, take 8 ms, and the three stay where they are.
 
 ## Memory over a session
 

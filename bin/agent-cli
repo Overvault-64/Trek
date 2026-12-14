@@ -1759,7 +1759,7 @@ def emit(data, as_json):
 
 # ---------------------------------------------------------------- perf
 
-PERF_WHAT = ("launch", "idle", "stream", "long", "checkpoint", "memory")
+PERF_WHAT = ("launch", "idle", "working", "stream", "long", "checkpoint", "memory")
 # The same settings as verify-trek's isolated profile: the mock agent only, nothing imported.
 PERF_SETTINGS = """[general]
 default_agent = "direct:mock"
@@ -1929,14 +1929,16 @@ class PerfTrek:
         self.stop()
 
 
-def perf_seed(seed_bin, work, threads, long_rounds, memo={}):
-    """A data folder of `threads` threads made by trek-core's perf_seed; None for an empty one."""
+def perf_seed(seed_bin, work, threads, long_rounds, cards=0, sub_agents=0, memo={}):
+    """A data folder of `threads` threads made by trek-core's perf_seed; None for an empty one.
+    `cards` and `sub_agents`: what its long thread has of them."""
     if not threads:
         return None
-    key = (threads, long_rounds)
+    key = (threads, long_rounds, cards, sub_agents)
     if key not in memo:
-        seed = Path(work) / f"seed-{threads}-{long_rounds}"
-        env = {**os.environ, "TREK_DATA_DIR": str(seed), "SEED_THREADS": str(threads), "SEED_LONG": str(long_rounds)}
+        seed = Path(work) / ("seed-" + "-".join(map(str, key)))
+        env = {**os.environ, "TREK_DATA_DIR": str(seed), "SEED_THREADS": str(threads), "SEED_LONG": str(long_rounds),
+               "SEED_CARDS": str(cards), "SEED_SUB_AGENTS": str(sub_agents)}
         rc, out = run([str(seed_bin)], env=env, timeout=600)
         if rc != 0:
             raise CliError(f"perf_seed: {out.strip()[-300:]}")
@@ -2035,6 +2037,30 @@ def perf_idle(a, trek_bin, seed_bin, work, say):
     return out
 
 
+def perf_working(a, trek_bin, seed_bin, work, say):
+    """An agent at work that says nothing (a long build), its thread on screen: what Trek does most
+    of the day, with only its spinners and clocks to draw. In a short thread, then in one of
+    `--long-items` with `--long-cards` and `--long-sub-agents`, as one that directs others is."""
+    out = {}
+    rounds = max(a.long_items // 5, 1)
+    for name, seed, title in (
+        ("short thread", perf_seed(seed_bin, work, 100, 4), "Long transcript"),
+        ("long thread", perf_seed(seed_bin, work, 100, rounds, a.long_cards, a.long_sub_agents), "Long transcript"),
+    ):
+        # On the test display, where macOS draws the window as one in front.
+        with PerfTrek(trek_bin, work, "working", seed, force_active=True, test_display=sys.platform == "darwin") as t:
+            t.wait_line("startup")
+            t.batch([f"route title:{title}", "wait 2000", f"send mock:long {a.working_secs + 40}s", "wait 4000"], timeout=120)
+            cpu, switches = t.over(a.working_secs)
+            t.batch([f"perf frames 3000 working-{name.split()[0]}"], timeout=60)
+            f = t.wait_line("frames", label=f"working-{name.split()[0]}")
+        out[name] = {"cpu_percent": round(cpu, 1), "context_switches_per_s": round(switches) if switches is not None else None,
+                     "frames_in_3s": int(f["frames"]), "frame_p50_ms": float(f["frame_p50"]), "frame_p95_ms": float(f["frame_p95"])}
+        d = out[name]
+        say(f"working, {name}: CPU {d['cpu_percent']}%, {d['frames_in_3s']} frames in 3 s, p50 {d['frame_p50_ms']} / p95 {d['frame_p95_ms']} ms")
+    return out
+
+
 def perf_stream(a, trek_bin, seed_bin, work, say):
     """A long mock answer streaming in the thread on screen: RSS, CPU and frame times."""
     seed = perf_seed(seed_bin, work, 100, 4)
@@ -2067,7 +2093,8 @@ def perf_stream(a, trek_bin, seed_bin, work, say):
 def perf_long(a, trek_bin, seed_bin, work, say):
     """Opening and scrolling a thread of `--long-items` items, and what it keeps in memory."""
     rounds = max(a.long_items // 5, 1)
-    seed = perf_seed(seed_bin, work, 1, rounds)
+    own = a.long_cards + a.long_sub_agents
+    seed = perf_seed(seed_bin, work, 1, rounds, a.long_cards, a.long_sub_agents)
     with PerfTrek(trek_bin, work, "long", seed, force_active=True) as t:
         t.wait_line("startup")
         time.sleep(a.settle)
@@ -2075,13 +2102,13 @@ def perf_long(a, trek_bin, seed_bin, work, say):
         t.batch(["perf open Long transcript"], timeout=300)
         opened = t.wait_line("open")
         rss_open, _ = t.sample()
-        t.batch(["wait 2000", f"perf scroll answer#{rounds * 5 - 2} -100 300 transcript-up"], timeout=300)
+        t.batch(["wait 2000", f"perf scroll answer#{rounds * 5 + own - 2} -100 300 transcript-up"], timeout=300)
         s = t.wait_line("scroll", label="transcript-up")
         rss_scrolled, _ = t.sample()
         # A new answer streaming at the end of all that history.
         t.batch(["pace 1", "send mock:stream 20s", "wait 8000", "perf frames 3000 long-stream", "wait idle 60000"], timeout=120)
         f = t.wait_line("frames", label="long-stream")
-    out = {"items": rounds * 5, "loaded_ms": float(opened["loaded"]), "first_paint_ms": float(opened["painted"]),
+    out = {"items": rounds * 5 + own, "cards": a.long_cards, "sub_agents": a.long_sub_agents, "loaded_ms": float(opened["loaded"]), "first_paint_ms": float(opened["painted"]),
            "rss_before_mb": round(rss_before), "rss_opened_mb": round(rss_open), "rss_scrolled_mb": round(rss_scrolled),
            "scroll_frame_p50_ms": float(s["frame_p50"]), "scroll_frame_p95_ms": float(s["frame_p95"]), "scroll_frames": int(s["frames"]),
            "scroll_latency_p50_ms": float(s["latency_p50"]), "scroll_latency_p95_ms": float(s["latency_p95"]), "scroll_unpainted": int(s["unpainted"]),
@@ -2298,7 +2325,7 @@ def cmd_perf(a):
                            "cores": out_of(["sysctl", "-n", "hw.ncpu"]), "memory_gb": round(int(out_of(["sysctl", "-n", "hw.memsize"]) or 0) / 2**30),
                            "macos": out_of(["sw_vers", "-productVersion"]), "load": os.getloadavg()[0]},
                "binary": {"arch": out_of(["lipo", "-archs", str(trek_bin)]), "mb": round(trek_bin.stat().st_size / 2**20)}}
-    measure = {"launch": perf_launch, "idle": perf_idle, "stream": perf_stream, "long": perf_long, "checkpoint": perf_checkpoint,
+    measure = {"launch": perf_launch, "idle": perf_idle, "working": perf_working, "stream": perf_stream, "long": perf_long, "checkpoint": perf_checkpoint,
                "memory": perf_memory}
     say(f"Trek {results['binary']['arch']}, {results['binary']['mb']} MB, load {results['machine']['load']:.0f} on {results['machine']['cores']} cores, in {work}")
     try:
@@ -2440,6 +2467,9 @@ def build_parser():
     s.add_argument("--front-secs", type=int, default=20, help="seconds of on-screen idle (default 20)")
     s.add_argument("--stream-secs", type=int, default=120, help="seconds of the streamed answer (default 120)")
     s.add_argument("--long-items", type=int, default=10000, help="items in the long thread (default 10000)")
+    s.add_argument("--working-secs", type=int, default=20, help="seconds an agent at work in silence is watched (default 20)")
+    s.add_argument("--long-cards", type=int, default=0, help="pull request cards in the long thread, as one that directs others has (default 0)")
+    s.add_argument("--long-sub-agents", type=int, default=0, help="finished sub-agents under the long thread (default 0)")
     s.add_argument("--big-repo-files", type=int, default=100000, help="files in the repo checkpoints are also timed on (default 100000)")
     s.add_argument("--big-repo", help="time checkpoints on this repo instead of making one")
     s.add_argument("--mem-heavy", type=int, default=8, help="memory: threads of long answers (default 8, 200 items each)")
