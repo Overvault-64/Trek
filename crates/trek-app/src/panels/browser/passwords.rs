@@ -873,7 +873,7 @@ impl BrowserPanel {
             .filled()
             .values()
             .flatten()
-            .filter(|s| s.chars().count() >= 4)
+            .filter(|s| !trek_core::secrets::too_short_to_scrub(s))
             .any(|s| {
                 plain.contains(s.as_str())
                     || form.contains(s.as_str())
@@ -1006,6 +1006,16 @@ impl BrowserPanel {
             field,
             value.map(|(v, sends)| (v.as_str(), sends)),
         ))
+    }
+
+    /// The page said no before anything went in: `page`'s tab counts as filled only if it already
+    /// did (`before`). The value stays out of every answer all the same.
+    pub(super) fn agent_fill_refused(&mut self, page: &(u64, String, u64), before: bool) {
+        if let Some(t) = self.passwords.tabs.get_mut(&page.0)
+            && t.born == page.2
+        {
+            t.filled = before;
+        }
     }
 
     /// Field `r` of tab `tab` holds what `reference` names, as a snapshot then says.
@@ -1837,6 +1847,9 @@ mod tests {
                 format!("ok {away}")
             );
         }
+        // One that submits nothing sends it nowhere.
+        let idle = serde_json::json!(["button", { "type": "button", "formaction": format!("{away}/y") }, "f"]);
+        assert_eq!(run(sign_in("/session", &[idle]), "ask").unwrap(), "ok");
         // Moved while the user was asked.
         let moved = format!(
             "el('f').attrs.action = '{away}/x'; [__trekFillRef('{SITE}', 'e2', 'password', 'made-up', ''), el('pw').value, __trekFillRef('{SITE}', 'e2', 'password', 'made-up', '{away}')]"

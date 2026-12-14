@@ -442,6 +442,18 @@ impl BrowserPanel {
             })
     }
 
+    /// The tab in front and the document in it.
+    fn shown_now(&self) -> Shown {
+        #[cfg(target_os = "macos")]
+        let document = self.document_of(self.active).filter(|born| *born != 0);
+        #[cfg(not(target_os = "macos"))]
+        let document = None;
+        Shown {
+            tab: self.active,
+            document,
+        }
+    }
+
     /// Every tab in the strip's order, as `browser_tabs` lists them: a suspended or kept tab
     /// waiting for its page with its kept address and title (`browser_switch` loads it).
     fn agent_tab_list(&self) -> Vec<(u64, String, String, bool)> {
@@ -558,6 +570,23 @@ fn gone<E>(_: E) -> String {
 }
 
 pub(super) const NO_TAB: &str = "The Browser has no tab open.";
+
+/// A tab, and which document it has, once its page has said so (where Trek fills sign-ins).
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    tab: u64,
+    document: Option<u64>,
+}
+
+impl Shown {
+    /// Whether this is still the page `then` was.
+    fn is(self, then: Shown) -> bool {
+        let another = |(now, then)| now != then;
+        self.tab == then.tab && !self.document.zip(then.document).is_some_and(another)
+    }
+}
+
+const MOVED_ON: &str = "Another page came to the front while the picture was being taken, so there isn't one. Call browser_screenshot again for the page in front now.";
 
 /// How long a screenshot waits for the Browser it brought forward to come on screen, and what's
 /// said when it doesn't (Trek's window is minimised, or on another Space).
@@ -1581,11 +1610,23 @@ impl Run<'_> {
         value: Option<(&zeroize::Zeroizing<String>, &str)>,
     ) -> Result<String, String> {
         let origin = &page.1;
-        let rx = self
+        let (before, rx) = self
             .this
-            .update(self.cx, |p, cx| p.agent_fill(page, r, field, value, cx))
-            .map_err(gone)??;
-        let said = self.recv(rx, EVAL_WAIT).await.unwrap_or_default();
+            .update(self.cx, |p, cx| {
+                let before = p.filled_password_in_front();
+                (before, p.agent_fill(page, r, field, value, cx))
+            })
+            .map_err(gone)?;
+        let said = self.recv(rx?, EVAL_WAIT).await.unwrap_or_default();
+        // Any other answer, or none, and something may have gone in.
+        let refused = [
+            "sends", "moved", "scripted", "copied", "kind", "hidden", "none",
+        ];
+        if value.is_some() && refused.contains(&said.as_str()) {
+            let _ = self
+                .this
+                .update(self.cx, |p, _| p.agent_fill_refused(page, before));
+        }
         if let Some(sends) = said.strip_prefix("ok") {
             return Ok(sends.trim().to_string());
         }
@@ -1882,6 +1923,7 @@ impl Run<'_> {
     /// it shows within a few frames, unless the user's window is closed or minimised.
     async fn picture_once_shown(
         &mut self,
+        of: Shown,
     ) -> Result<async_channel::Receiver<Result<Vec<u8>, String>>, String> {
         let started = Instant::now();
         loop {
@@ -1891,6 +1933,9 @@ impl Run<'_> {
                 .this
                 .update(self.cx, |p, cx| -> Result<_, String> {
                     let tab = p.agent_tab()?;
+                    if !p.shown_now().is(of) {
+                        return Err(MOVED_ON.into());
+                    }
                     let view = tab.view.read(cx);
                     Ok((p.visible && view.visible()).then(|| page_picture(view.raw())))
                 })
@@ -1904,13 +1949,23 @@ impl Run<'_> {
         }
     }
 
-    /// A picture of the page in front, as decoded pixels.
-    async fn picture(&mut self) -> Result<image::RgbaImage, String> {
+    /// The tab in front and the document in it.
+    fn shown(&mut self) -> Result<Shown, String> {
+        self.this
+            .update(self.cx, |p, _| p.shown_now())
+            .map_err(gone)
+    }
+
+    /// A picture of the page in front, as decoded pixels: of `of`, which was checked, or none.
+    async fn picture(&mut self, of: Shown) -> Result<image::RgbaImage, String> {
         self.check()?;
         let rx = self
             .this
             .update(self.cx, |p, cx| -> Result<_, String> {
                 let tab = p.agent_tab()?;
+                if !p.shown_now().is(of) {
+                    return Err(MOVED_ON.into());
+                }
                 let view = tab.view.read(cx);
                 Ok((p.visible && view.visible()).then(|| page_picture(view.raw())))
             })
@@ -1919,12 +1974,15 @@ impl Run<'_> {
         // the page draws once it's on screen.
         let rx = match rx {
             Some(rx) => rx,
-            None => self.picture_once_shown().await?,
+            None => self.picture_once_shown(of).await?,
         };
         let bytes = self
             .recv(rx, Duration::from_secs(10))
             .await
             .ok_or("The page didn't draw for the screenshot.")??;
+        if !self.shown()?.is(of) {
+            return Err(MOVED_ON.into());
+        }
         self.cx
             .background_executor()
             .spawn(async move {
@@ -1947,8 +2005,9 @@ impl Run<'_> {
         self.settle(LOAD_WAIT, false).await?;
         // The page there by now may be one that holds what Trek filled in, which the user wasn't
         // asked about.
-        let now = self.page()?;
-        if (!filled || now.tab != page.tab) && self.holds_a_fill(now.tab, false).await {
+        let (now, of) = (self.page()?, self.shown()?);
+        let asked = filled && now.tab == page.tab;
+        if !asked && self.holds_a_fill(now.tab, false).await {
             return Err(NOW_FILLED.into());
         }
         let state = self.page_js("state", &[]).await?;
@@ -1957,7 +2016,7 @@ impl Run<'_> {
             state["height"].as_f64().unwrap_or(1.).max(1.),
         );
         let page_h = state["page_height"].as_f64().unwrap_or(view_h);
-        let first = self.picture().await?;
+        let first = self.picture(of).await?;
         let scale = first.width() as f64 / view_w;
         let mut covered = view_h;
         let image = if full && page_h > view_h + 1. {
@@ -1968,7 +2027,7 @@ impl Run<'_> {
             while y < total {
                 let at = self.page_js("scrollTo", &[json!(y)]).await?;
                 self.sleep(Duration::from_millis(180)).await;
-                let shot = self.picture().await?;
+                let shot = self.picture(of).await?;
                 let actual = at["y"].as_f64().unwrap_or(y);
                 image::imageops::overlay(&mut canvas, &shot, 0, (actual * scale).round() as i64);
                 y += view_h;
@@ -1979,6 +2038,10 @@ impl Run<'_> {
         } else {
             first
         };
+        // Nor was anything filled in while it was taken.
+        if !asked && self.holds_a_fill(now.tab, false).await {
+            return Err(NOW_FILLED.into());
+        }
         let n = self
             .this
             .update(self.cx, |p, _| {
@@ -2132,11 +2195,24 @@ fn probes_field_values(selector: &str) -> bool {
 mod tests {
     // Named, not `super::*`: that would bring GPUI's `test` attribute over the standard one.
     use super::{
-        AgentCall, Driver, HandHolding, Reply, TOOK_OVER, fit, lower_first, probes_field_values,
-        starting,
+        AgentCall, Driver, HandHolding, Reply, Shown, TOOK_OVER, fit, lower_first,
+        probes_field_values, starting,
     };
     use serde_json::json;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_picture_is_of_the_page_that_was_checked() {
+        let page = |tab, document| Shown { tab, document };
+        let checked = page(1, Some(7));
+        assert!(page(1, Some(7)).is(checked));
+        // Another tab, and another document in this one.
+        assert!(!page(2, Some(7)).is(checked));
+        assert!(!page(1, Some(8)).is(checked));
+        // One that only now says which it is: what Trek filled is asked about again after.
+        assert!(page(1, Some(7)).is(page(1, None)));
+        assert!(!page(2, None).is(page(1, None)));
+    }
 
     fn call(thread: &str, turn: Option<Instant>) -> (AgentCall, async_channel::Receiver<Reply>) {
         let (tx, rx) = async_channel::unbounded();

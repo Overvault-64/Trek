@@ -183,18 +183,28 @@ def run():
     agent(ada)
 
 
-def last_answer(words):
-    """The newest thread item with `words` in it (the mock agent's answer)."""
+def items(query, *args):
+    """Rows of the thread's items, from the isolated app's own store."""
     import sqlite3
     status = json.loads(dev("status"))
     db = sqlite3.connect(f"file:{os.path.join(status['data_dir'], 'trek.sqlite')}?mode=ro", uri=True)
     try:
-        for (row,) in db.execute("SELECT data FROM items ORDER BY rowid DESC LIMIT 40"):
-            text = row if isinstance(row, str) else row.decode(errors="replace")
-            if words in text:
-                return text
+        return db.execute(query, args).fetchall()
     finally:
         db.close()
+
+
+def so_far():
+    """The newest thread item there is: what a turn sent now says comes after it."""
+    return items("SELECT COALESCE(MAX(rowid), 0) FROM items")[0][0]
+
+
+def answer_after(mark, words):
+    """The newest thread item after `mark` with `words` in it (the mock agent's answer)."""
+    for (row,) in items("SELECT data FROM items WHERE rowid > ? ORDER BY rowid DESC", mark):
+        text = row if isinstance(row, str) else row.decode(errors="replace")
+        if words in text:
+            return text
     return None
 
 
@@ -211,11 +221,12 @@ def agent(password):
     wait("filled", lambda: (front_tab() or {}).get("filled"), 30)
     time.sleep(9)  # the "filled" toast goes before the card's buttons are wanted
     dev("project", project)
+    mark = so_far()
     dev("send", "--no-wait", "mock:browser eval")
     denied = wait("the card", lambda: _try(lambda: dev("control", "click", "deny")), 90)
     check("an agent's script on the filled page waits on the user's approval card", denied, "")
     dev("control", "--timeout", "120", "wait", "idle", "60000")
-    answer = wait("answer", lambda: last_answer("Outline:"), 30) or ""
+    answer = wait("answer", lambda: answer_after(mark, "Outline:"), 30) or ""
     check("…and, refused there, it gets nothing", "Script refused" in answer, answer[-400:])
     check("the agent's outline of the page shows the password as dots, never itself",
           "•" in answer and password not in answer, answer[:600])
@@ -246,11 +257,12 @@ def agent(password):
         # Another page in between: an agent's script ran in the last one.
         load(f"{SITE}/passwords.html?fill={answer}-{sensor}")
         wait("fields", lambda: (front_tab() or {}).get("offers"))
+        mark = so_far()
         dev("send", "--no-wait", f"mock:browser fill={reference}")
         asked = wait("the card", lambda: _try(lambda: dev("control", "click", answer)), 90)
         dev("control", "--timeout", "120", "wait", "idle", "60000")
         control("passkey-uv", "allow")
-        return asked, wait("answer", lambda: last_answer("The page now:"), 30) or ""
+        return asked, wait("answer", lambda: answer_after(mark, "The page now:"), 30) or ""
 
     asked, said = fill("deny", "allow")
     check("an agent's fill waits on the user's card", asked, "")
@@ -265,11 +277,12 @@ def agent(password):
     # 11. A page a script made has the site's own origin (`blob:`): nobody fills it, the agent by
     # reference or the user by the key.
     def ask_to_fill(card=False):
+        mark = so_far()
         dev("send", "--no-wait", f"mock:browser fill={reference}")
         if card:
             wait("the card", lambda: _try(lambda: dev("control", "click", "allow")), 90)
         dev("control", "--timeout", "120", "wait", "idle", "60000")
-        return wait("answer", lambda: last_answer("The page now:"), 30) or ""
+        return wait("answer", lambda: answer_after(mark, "The page now:"), 30) or ""
 
     load(f"{SITE}/passwords.html?made")
     made = ("<title>made</title><input id=password type=password aria-label=Password>"

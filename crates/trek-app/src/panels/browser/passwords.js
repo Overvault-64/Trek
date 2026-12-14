@@ -188,7 +188,9 @@
     if (!form) return '';
     const given = [form.getAttribute('action')];
     const buttons = [...controlsOf.call(form), ...document.querySelectorAll('input[type=image]')];
-    for (const b of buttons) if (b.form === form) given.push(b.getAttribute('formaction'));
+    // Only a button that submits sends the form where it says.
+    const submits = (b) => b.form === form && (b.type === 'submit' || b.type === 'image');
+    for (const b of buttons) if (submits(b)) given.push(b.getAttribute('formaction'));
     const out = new Set();
     for (const a of given) {
       if (a === null || !a.trim()) continue;

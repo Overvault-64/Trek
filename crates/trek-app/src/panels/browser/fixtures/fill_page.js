@@ -32,6 +32,9 @@ class HTMLInputElement extends Element {
   set value(v) { this.held = String(v); }
   get type() { const t = (this.attrs.type || 'text').toLowerCase(); return ['password', 'email', 'tel', 'number', 'text', 'submit', 'image', 'hidden'].includes(t) ? t : 'text'; }
 }
+class HTMLButtonElement extends Element {
+  get type() { const t = (this.attrs.type || '').toLowerCase(); return ['button', 'reset'].includes(t) ? t : 'submit'; }
+}
 class HTMLFormElement extends Element {
   // The controls by the form itself; a control called `action` hides the property, as in a page.
   get elements() { return all.filter((e) => e.form === this && e.type !== 'image'); }
@@ -44,7 +47,7 @@ const find = (sel) => {
   return all.filter((e) => (!m[1] || e.tagName === m[1].toUpperCase()) && (!m[2] || (e[m[2]] ?? e.attrs[m[2]]) === m[3]));
 };
 for (const [tag, attrs, parent] of markup) {
-  const Kind = tag === 'input' ? HTMLInputElement : tag === 'form' ? HTMLFormElement : Element;
+  const Kind = tag === 'input' ? HTMLInputElement : tag === 'button' ? HTMLButtonElement : tag === 'form' ? HTMLFormElement : Element;
   new Kind(tag, attrs, parent ? all.find((e) => e.id === parent) : null);
 }
 const sent = [];

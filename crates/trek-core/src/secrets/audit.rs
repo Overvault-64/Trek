@@ -199,20 +199,24 @@ pub fn append(event: Event) -> std::io::Result<()> {
     let path = file();
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let newest = newest(&existing);
-    if changed(
-        newest.as_deref(),
-        last.get(&path).map(String::as_str),
-        &head(newest.as_deref()),
-    ) {
-        let hash = write(Event {
+    let (ours, head) = (last.get(&path).cloned(), head(newest.as_deref()));
+    if changed(newest.as_deref(), ours.as_deref(), &head) {
+        // What the log ended at before that: until the line is in the file, the Keychain goes on
+        // saying so, and a write that fails leaves the log as changed as it was.
+        let trusted = match &head {
+            Lookup::Found(h) => h.split(' ').next().map(str::to_string),
+            _ => ours,
+        };
+        let altered = Event {
             kind: Some(Kind::Altered),
             by: "Trek".into(),
             detail: "The log was changed outside Trek. What stands before this line may not be all that happened.".into(),
             ..Default::default()
-        })?;
+        };
+        let hash = write(altered, Some(trusted.unwrap_or_default()))?;
         last.insert(path.clone(), hash);
     }
-    let hash = write(event)?;
+    let hash = write(event, None)?;
     last.insert(path, hash);
     Ok(())
 }
@@ -222,8 +226,9 @@ fn newest(text: &str) -> Option<String> {
     text.lines().rfind(|l| !l.trim().is_empty()).map(hash)
 }
 
-/// Write one line, after whatever is there: its hash.
-fn write(mut event: Event) -> std::io::Result<String> {
+/// Write one line, after whatever is there: its hash. `trusted`: the end the Keychain vouches for
+/// while it's written, where that isn't the line before it.
+fn write(mut event: Event, trusted: Option<String>) -> std::io::Result<String> {
     let path = file();
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     event.prev = newest(&existing).unwrap_or_default();
@@ -243,7 +248,8 @@ fn write(mut event: Event) -> std::io::Result<String> {
     let hash = hash(&line);
     // Both ends while it's written, so a crash in between doesn't read as someone's change.
     let account = head_account();
-    let _ = crate::keychain::write(&account, format!("{} {hash}", event.prev).trim());
+    let before = trusted.as_ref().unwrap_or(&event.prev);
+    let _ = crate::keychain::write(&account, format!("{before} {hash}").trim());
     if existing.is_empty() || stale > 0 {
         // A new file, or the oldest lines go: written whole, privately.
         let mut kept: Vec<&str> = existing
@@ -494,6 +500,47 @@ mod tests {
             .unwrap();
         assert_eq!(since(altered.at + 1).1, Integrity::Intact);
         assert_eq!(events.len(), 5);
+    }
+
+    /// The line saying so couldn't be written (a full disk, a file made read only): the log that was
+    /// changed doesn't come to read as whole for having been tried.
+    #[test]
+    fn a_changed_log_stays_changed_when_trek_cannot_write_to_it() {
+        own_folder("unwritable");
+        let say = |detail: &str| {
+            append(Event {
+                kind: Some(Kind::Denied),
+                detail: detail.into(),
+                ..Default::default()
+            })
+        };
+        say("first").unwrap();
+        say("the last one").unwrap();
+        let text = std::fs::read_to_string(file()).unwrap();
+        std::fs::write(file(), text.replace("the last one", "someone else's")).unwrap();
+        let locked = |on: bool| {
+            let mut p = std::fs::metadata(file()).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(on);
+            std::fs::set_permissions(file(), p).unwrap();
+        };
+        locked(true);
+        // Someone who may write to any file (root) can't show this.
+        if std::fs::OpenOptions::new()
+            .append(true)
+            .open(file())
+            .is_ok()
+        {
+            locked(false);
+            return;
+        }
+        for _ in 0..2 {
+            assert!(say("after it").is_err());
+            assert_eq!(read(10).1, Integrity::Truncated);
+        }
+        locked(false);
+        say("after it").unwrap();
+        assert!(matches!(read(10).1, Integrity::Broken(_)), "{:?}", read(10));
     }
 
     /// Logs from before any of this: one hash in the Keychain, under the one name there was.
