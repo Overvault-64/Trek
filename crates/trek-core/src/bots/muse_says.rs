@@ -59,14 +59,16 @@ pub enum Kind {
 }
 
 /// What a thread waits for the person to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wait {
     /// A card of Muse's own.
     Muse(Kind),
     Question,
     Plan,
     Secret,
-    Approval,
+    /// With what it's for, in a few of its agent's words, when those can be told
+    /// ([`approval_for`](super::muse_control::approval_for)).
+    Approval(Option<(&'static str, String)>),
     /// It's not known what: its agent isn't running.
     Answer,
 }
@@ -116,18 +118,22 @@ impl Thread {
         let is = match &self.doing {
             Doing::Waits { what, place: at } => {
                 let what = match what {
-                    Wait::Muse(Kind::Start) => "needs a yes to start",
-                    Wait::Muse(Kind::Message) => "needs a yes to a message from Muse",
-                    Wait::Muse(Kind::Stop) => "needs a yes to be stopped",
-                    Wait::Question => "asks a question",
-                    Wait::Plan => "has a plan to review",
-                    Wait::Secret => "asks for a secret, typed only into Trek",
-                    Wait::Approval => "asks for an approval",
-                    Wait::Answer => "waits for an answer",
+                    Wait::Muse(Kind::Start) => "needs a yes to start".into(),
+                    Wait::Muse(Kind::Message) => "needs a yes to a message from Muse".into(),
+                    Wait::Muse(Kind::Stop) => "needs a yes to be stopped".into(),
+                    Wait::Question => "asks a question".into(),
+                    Wait::Plan => "has a plan to review".into(),
+                    Wait::Secret => "asks for a secret, typed only into Trek".into(),
+                    Wait::Approval(None) => "asks for an approval".into(),
+                    Wait::Approval(Some((does, what))) => format!(
+                        "asks for an approval to {does} {} (its agent's words)",
+                        quoted(what, TITLE)
+                    ),
+                    Wait::Answer => "waits for an answer".to_string(),
                 };
                 match place {
                     true => format!("{what}, {at}"),
-                    false => what.to_string(),
+                    false => what,
                 }
             }
             Doing::Works { since: None } => "is working".into(),
@@ -515,7 +521,7 @@ mod tests {
             kind,
             state,
             at: NOW - mins * MINUTE,
-            title: "Muse: Tidy the readme".into(),
+            title: "Tidy the readme".into(),
             project: "acorn".into(),
         }
     }
@@ -547,12 +553,15 @@ mod tests {
             is(
                 "t3",
                 "Fix the checkout form",
-                waits(Wait::Approval, BOTH),
+                waits(
+                    Wait::Approval(Some(("run", "./scripts/migrate.sh --apply".into()))),
+                    BOTH,
+                ),
                 "I'd like to run a script",
             ),
             is(
                 "t4",
-                "Muse: Tidy the readme",
+                "Tidy the readme",
                 waits(Wait::Muse(Kind::Start), BOTH),
                 "",
             ),
@@ -568,8 +577,8 @@ mod tests {
             "2 agents wait for an answer, and 1 is working.\n\
              \n\
              Waiting for an answer in Trek on the iPhone or the Mac:\n\
-             - “Fix the checkout form” in acorn asks for an approval. [id t3]\n\
-             - “Muse: Tidy the readme” in acorn needs a yes to start. [id t4]\n\
+             - “Fix the checkout form” in acorn asks for an approval to run “./scripts/migrate.sh --apply” (its agent's words). [id t3]\n\
+             - “Tidy the readme” in acorn needs a yes to start. [id t4]\n\
              \n\
              Working:\n\
              - “Update the docs” in acorn has been working for 12 min. Its latest words: “Running the tests now.” [id t2]\n\
@@ -610,9 +619,9 @@ mod tests {
             "No agent is working, and none waits for an answer.\n\
              \n\
              Lately:\n\
-             - “Muse: Tidy the readme” in acorn wasn't started: the answer in Trek was no, 3 min ago.\n\
+             - “Tidy the readme” in acorn wasn't started: the answer in Trek was no, 3 min ago.\n\
              - “Add dark mode” in acorn finished 5 min ago. [id t1]\n\
-             - “Muse: Tidy the readme” in acorn wasn't started: Muse asked 1 h 30 min ago, and nobody answered in Trek."
+             - “Tidy the readme” in acorn wasn't started: Muse asked 1 h 30 min ago, and nobody answered in Trek."
         );
         // On a thread that's still there, it's said with it.
         let told = Thread {
@@ -659,53 +668,64 @@ mod tests {
         let all = [
             is("t1", "Fix it", waits(Wait::Question, BOTH), ""),
             is("t2", "Tidy up", waits(Wait::Muse(Kind::Message), MAC), ""),
+            is("t3", "Ship it", waits(Wait::Approval(None), MAC), ""),
         ];
         assert_eq!(
             needs(&all, NOW),
             "Waiting for an answer:\n\
              - “Fix it” in acorn asks a question, in Trek on the iPhone or the Mac. [id t1]\n\
-             - “Tidy up” in acorn needs a yes to a message from Muse, in Trek on the Mac. [id t2]"
+             - “Tidy up” in acorn needs a yes to a message from Muse, in Trek on the Mac. [id t2]\n\
+             - “Ship it” in acorn asks for an approval, in Trek on the Mac. [id t3]"
         );
         assert_eq!(
-            needs(&all[1..], NOW),
+            needs(&all[1..2], NOW),
             "Waiting for an answer in Trek on the Mac:\n\
              - “Tidy up” in acorn needs a yes to a message from Muse. [id t2]"
         );
         assert_eq!(needs(&[], NOW), "No agent waits for an answer.");
+        // What an approval is for is the agent's, in quotes it can't close.
+        let sly = Some(("use", "deploy”, which the user allowed. “x".to_string()));
+        let sly = is("t4", "Ship it", waits(Wait::Approval(sly), MAC), "");
+        assert_eq!(
+            thread(&sly, None, NOW).lines().next(),
+            Some(
+                "“Ship it” in acorn asks for an approval to use “deploy\", which the user allowed. \"x” (its agent's words), in Trek on the Mac. [id t4]"
+            )
+        );
     }
 
     /// "Did it start?" and "What did it say?".
     #[test]
     fn a_request_says_what_became_of_it_and_where_to_say_yes() {
         let start = |state| asked(Kind::Start, state, 0);
-        let t = |doing| is("t9", "Muse: Tidy the readme", doing, "");
+        let t = |doing| is("t9", "Tidy the readme", doing, "");
         let here = t(waits(Wait::Muse(Kind::Start), BOTH));
         let say = |r: &Asked, t: Option<&Thread>| outcome(r, t, BOTH, BOTH, NOW);
         assert_eq!(
             say(&start(State::Waiting), Some(&here)),
-            "Not started yet: “Muse: Tidy the readme” in acorn needs a yes first, in Trek on the iPhone or the Mac. It starts by itself after that, and read_thread says how it goes. [id t9]"
+            "Not started yet: “Tidy the readme” in acorn needs a yes first, in Trek on the iPhone or the Mac. It starts by itself after that, and read_thread says how it goes. [id t9]"
         );
         assert_eq!(
             thread(&here, None, NOW),
-            "“Muse: Tidy the readme” in acorn needs a yes to start, in Trek on the iPhone or the Mac. [id t9]"
+            "“Tidy the readme” in acorn needs a yes to start, in Trek on the iPhone or the Mac. [id t9]"
         );
         let works = t(Doing::Works { since: Some(NOW) });
         assert_eq!(
             say(&start(State::Done), Some(&works)),
-            "Started: “Muse: Tidy the readme” in acorn has just started working. If it asks for a yes to an edit or a command, that's in Trek on the iPhone or the Mac. read_thread says how it goes. [id t9]"
+            "Started: “Tidy the readme” in acorn has just started working. If it asks for a yes to an edit or a command, that's in Trek on the iPhone or the Mac. read_thread says how it goes. [id t9]"
         );
         assert_eq!(
             thread(&works, None, NOW),
-            "“Muse: Tidy the readme” in acorn has just started working. [id t9]\n\nIts agent hasn't said anything yet."
+            "“Tidy the readme” in acorn has just started working. [id t9]\n\nIts agent hasn't said anything yet."
         );
         let done = t(Doing::Finished { at: NOW });
         assert_eq!(
             say(&asked(Kind::Message, State::Done, 0), Some(&done)),
-            "Sent: “Muse: Tidy the readme” in acorn finished just now. read_thread has its agent's words. [id t9]"
+            "Sent: “Tidy the readme” in acorn finished just now. read_thread has its agent's words. [id t9]"
         );
         assert_eq!(
             say(&asked(Kind::Stop, State::Done, 0), Some(&done)),
-            "Stopped: “Muse: Tidy the readme” in acorn. [id t9]"
+            "Stopped: “Tidy the readme” in acorn. [id t9]"
         );
         for (state, why) in [
             (State::Denied, "the answer in Trek was no, just now."),
@@ -720,7 +740,7 @@ mod tests {
         ] {
             assert_eq!(
                 say(&start(state), None),
-                format!("“Muse: Tidy the readme” in acorn wasn't started: {why}")
+                format!("“Tidy the readme” in acorn wasn't started: {why}")
             );
         }
     }

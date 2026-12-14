@@ -372,8 +372,10 @@ fn what_needs_the_person_is_told_and_never_answered() {
         trek.wait_needs_you(cx, &id).await;
         let needs = ask(&trek, cx, "needs_you", json!({})).await.unwrap();
         assert_eq!(id_in(&needs), id);
-        assert!(needs.contains(" asks for an approval. [id "), "{needs}");
-        assert!(!needs.contains("migrate.sh"), "not what it asks");
+        // What for, in a few words that say they're the agent's.
+        let what =
+            " asks for an approval to run “./scripts/migrate.sh --apply” (its agent's words). [id ";
+        assert!(needs.contains(what), "{needs}");
         // A message would be taken for the person's answer, so none goes while it waits.
         let sent = ask(
             &trek,
@@ -402,6 +404,7 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         let trek = open_with(cx, |s| {
             s.permissions.full_access_unlocked = true;
             s.general.hand_holding = HandHolding::FullAccess;
+            s.general.auto_title = true;
         });
         trek.update(cx, |ws, cx| {
             ws.set_hand_holding(None, HandHolding::FullAccess, cx)
@@ -421,6 +424,10 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         );
         assert!(detail.contains("\nAccess: Supervised\n"), "{detail}");
         assert!(trek.items(cx, &thread).is_empty(), "nothing runs yet");
+        // Called what any thread with that first line is.
+        let called =
+            |cx: &TestAppContext| trek.read(cx, |ws, _| ws.thread(&thread).unwrap().title.clone());
+        assert_eq!(called(cx), trek_core::import_title(prompt));
         assert!(first.try_recv().is_err(), "the call waits too");
 
         // A retry asks for nothing more, and gets the same answer.
@@ -434,10 +441,7 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         decide(&trek, cx, Decision::Allow);
         for rx in [first, again] {
             let said = answer(&trek, cx, rx).await.unwrap();
-            assert!(
-                said.starts_with("Started: “Muse: mock:say Looked"),
-                "{said}"
-            );
+            assert!(said.starts_with("Started: “"), "{said}");
             assert_eq!(id_in(&said), thread);
         }
         trek.wait_done(cx, &thread, RunState::Idle).await;
@@ -448,6 +452,9 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         let late = ask(&trek, cx, "start_thread", args).await.unwrap();
         assert_eq!(id_in(&late), thread, "and no second thread");
         assert_eq!(threads(&trek, cx), before);
+
+        // Then it's named as they are.
+        assert_eq!(called(cx), "Say something");
 
         // It asks first, whatever anybody picks for it and however.
         let level = |trek: &Trek, cx: &TestAppContext| {
@@ -508,7 +515,7 @@ fn a_no_leaves_nothing_behind_and_stands() {
         decide(&trek, cx, Decision::Deny);
         let said = answer(&trek, cx, rx).await.unwrap();
         let no = format!(
-            "“Muse: Delete the tests” in {} wasn't started: the answer in Trek was no, just now.",
+            "“Delete the tests” in {} wasn't started: the answer in Trek was no, just now.",
             trek.project.file_name().unwrap().display()
         );
         assert_eq!(said, no);
@@ -566,7 +573,7 @@ fn what_became_of_a_start_is_there_to_ask_after() {
         args["project"] = json!(acorn.to_uppercase());
         let rx = call(&trek, cx, "start_thread", args);
         let (id, ..) = card(&trek, cx).unwrap();
-        let title = "“Muse: mock:say The readme is tidy”";
+        let title = "“mock:say The readme is tidy”";
         let place = format!("in Trek on the iPhone or {}", here());
         assert_eq!(
             read(cx, &id).await,
@@ -603,7 +610,7 @@ fn what_became_of_a_start_is_there_to_ask_after() {
         trek.wait(cx, "its thread to go", |ws| ws.thread(&gone).is_none())
             .await;
         let no = format!(
-            "“Muse: Delete the logs” in {acorn} wasn't started: the answer in Trek was no, just now."
+            "“Delete the logs” in {acorn} wasn't started: the answer in Trek was no, just now."
         );
         assert_eq!(read(cx, &gone).await, no);
         let all = list(cx).await;
@@ -684,7 +691,7 @@ fn where_to_say_yes_is_where_it_can_be_said() {
                 true => assert!(said.starts_with(&head(yes)), "{said}"),
                 false => {
                     let (a, b) = (
-                        format!("asks for an approval, in Trek on {approval}{here}. ["),
+                        format!("(its agent's words), in Trek on {approval}{here}. ["),
                         format!("needs a yes to start, in Trek on {yes}{here}. ["),
                     );
                     assert!(said.contains(&a) && said.contains(&b), "{said}");
@@ -2532,7 +2539,7 @@ fn the_phone_turns_it_off_at_once_and_can_do_no_more() {
         let noted: Vec<_> = muse.activity.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(
             noted[..2],
-            ["Turned off on the phone", "“Muse: Fix it”: not answered"]
+            ["Turned off on the phone", "“Fix it”: not answered"]
         );
         assert!(undone(answer(&trek, cx, rx).await));
         assert_eq!(threads(&trek, cx), before);
@@ -2597,7 +2604,7 @@ fn its_card_is_a_note_on_the_phone_that_opens_its_thread() {
         assert_eq!(named.kind, "approval");
         assert_eq!(
             named.message,
-            "Needs your approval: Muse: Tidy the changelog"
+            "Needs your approval: Muse wants to start “Tidy the changelog”"
         );
         let host = trek_app::remote::host_info().id;
         let opens = format!("trek://open?thread={thread}&host={host}");

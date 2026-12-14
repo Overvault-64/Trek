@@ -777,7 +777,7 @@ mod tests {
                 activity: vec![
                     MuseNote {
                         at: 1_765_600_000_000,
-                        text: "Start a thread “Muse: Fix the footer”: you allowed it".into(),
+                        text: "Start a thread “Fix the footer”: you allowed it".into(),
                         failed: false,
                     },
                     MuseNote {

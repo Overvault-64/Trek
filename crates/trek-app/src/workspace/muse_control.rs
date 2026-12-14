@@ -995,7 +995,9 @@ impl Workspace {
             Some(Prompt::Questions(_)) => Wait::Question,
             Some(Prompt::Plan(_)) => Wait::Plan,
             Some(Prompt::Secret { .. }) => Wait::Secret,
-            None => Wait::Approval,
+            None => Wait::Approval(
+                (card.call.as_ref()).and_then(|call| control::approval_for(call, &card.detail)),
+            ),
         }
     }
 
@@ -1198,7 +1200,8 @@ impl Workspace {
             && self.muse_control().is_some_and(|c| c.starts_freely(&path));
         let on = (prefs.agent.clone(), prefs.hand_holding);
         self.bots.muse.pace.start(now_ms())?;
-        let title = format!("Muse: {}", trek_core::import_title(prompt));
+        // As any thread's, so it's named the same way once its agent has answered.
+        let title = trek_core::import_title(prompt);
         let thread = self
             .make_thread(
                 Some(path.clone()),

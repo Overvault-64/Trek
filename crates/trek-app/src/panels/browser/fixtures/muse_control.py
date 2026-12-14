@@ -378,6 +378,15 @@ def hold():
         print(said, flush=True)
 
 
+def allowed(later):
+    """What `later`'s call says, once its card is found and allowed."""
+    waiting = wait_for(lambda: ids(call("needs_you")[0]), 10)
+    dev("open", "thread:" + waiting[0])
+    quiet()
+    control("click", "allow")
+    return later.answer()
+
+
 def run(pid, pages, data):
     # As an MCP client says hello.
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}
@@ -415,9 +424,10 @@ def run(pid, pages, data):
     check("and Muse is told what it needs, and where", "needs a yes to start." in waiting and "in Trek on the" in waiting, waiting)
     waiting = ids(waiting)[0]
     note = wait_for(lambda: Notes.heard[-1] if Notes.heard else None, 10)
-    check("the phone is told, by its thread's name and no more", note and note["message"] == "Needs your approval: Muse: mock:say Looked at the login test.", note)
+    check("the phone is told whose ask it is, and its thread's name", note and note["message"] == "Needs your approval: Muse wants to start “mock:say Looked at the login test.”", note)
     check("and the note opens it", note and f"thread={waiting}&" in note["click"], note)
     again = Later("start_thread", start)
+    check("under the title any thread gets", call("needs_you")[0].count("- “mock:say Looked at the login test.” in ") == 1, call("needs_you")[0])
     dev("open", "thread:" + waiting)
     check("on its card", count("allow", "1"))
     check("which is never allowed for the session", count("allow-session", "0"))
@@ -430,6 +440,9 @@ def run(pid, pages, data):
     thread = waiting
     read = wait_for(lambda: (lambda t: t if " finished " in t else None)(call("read_thread", {"thread_id": thread})[0]), 30)
     check("its answer comes back, as the agent's", read and "Its agent's answer, not the user's words:\nLooked at the login test" in read, read)
+    check("and without Muse's marks", read and read.endswith("as it is."), read)
+    named = wait_for(lambda: "“Say something” in " in call("read_thread", {"thread_id": thread})[0], 10)
+    check("and it's named, as any thread is", named, call("read_thread", {"thread_id": thread})[0])
     all_of_it = call("list_threads")[0]
     check("what the agents are doing is one answer", all_of_it.startswith("No agent is working, and none waits") and "Its answer begins: “Looked at the login test" in all_of_it, all_of_it)
     check("its words are marked as Muse's", count("from-muse*", "1"))
@@ -451,6 +464,8 @@ def run(pid, pages, data):
     message["request_id"] = "check-request-3"
     said, error = call("send_message", message)
     check("unanswered, it says it's waiting, and where", not error and said.startswith("Not sent yet: ") and "needs a yes first, in Trek on the" in said, said)
+    needs = call("needs_you")[0]
+    check("Muse's own is only a yes to give", " needs a yes to a message from Muse. [id " in needs, needs)
     control("click", "allow")
     said = wait_for(lambda: (lambda r: r if " finished " in r else None)(call("read_thread", {"thread_id": thread})[0]), 20)
     check("after the yes, reading the thread says it's done", said and "And the signup test?" in said, said)
@@ -472,6 +487,16 @@ def run(pid, pages, data):
     control("click", "allow")
     said = sent.answer()
     check("read to the end, it is", not said[1] and said[0].startswith("Sent: "), said)
+
+    # What its agent asks for: a few words of it, and whose they are.
+    started, _ = allowed(Later("start_thread", dict(start, prompt="permission", request_id="check-request-6")))
+    started = ids(started)[0]
+    needs = wait_for(lambda: (lambda t: t if started in ids(t) else None)(call("needs_you")[0]), 10)
+    check("what an approval is for, in the agent's words", needs and "asks for an approval to run “./scripts/migrate.sh --apply” (its agent's words). [id " in needs, needs)
+    dev("open", "thread:" + started)
+    quiet()
+    shot("20-agents-own-card")
+    control("click", "deny")
 
     # Asleep: Trek can't take the call, and doesn't act on it when it wakes.
     threads = len(ids(call("list_threads")[0]))

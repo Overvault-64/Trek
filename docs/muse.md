@@ -43,7 +43,11 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
    projects it may see.
 4. **Copy** the message for Muse and send it in Muse's chat. Muse asks for the key in its secure
    credentials prompt: **Copy** the key and paste it there, never in the chat.
-5. **Test** calls Trek as Muse would, with Muse's key, through the Worker and back.
+5. Muse asks before each request it makes: "Allow Muse to share information with <address>?" Pick
+   **Always allow this site**. **Allow once** lets through one request, and one question takes
+   several. It covers only the person's own Worker at that address, and Trek still asks for its own
+   yes. Muse keeps it, and the connector, with the account: they're there in Muse's apps too.
+6. **Test** calls Trek as Muse would, with Muse's key, through the Worker and back.
 
 **Turn off** stops every call at once and takes Muse's cards down. Whatever is running in a thread
 Muse started stops too, in the background as well: the agent's session there ends. In a thread of
@@ -65,9 +69,12 @@ Setting it up is done once, on the Mac, on muse.ai in Trek. The connection belon
 Muse account, so the Muse app on their phone has it too: they ask there, Muse calls Trek on the Mac,
 and the answer comes back in that chat. The Mac has to be awake with Trek open.
 
-Tried by hand on 2026-12-13, with the real Muse and a stand-in Trek behind a temporary address: on
-muse.ai it made the connector from Trek's message, took the key in its secure prompt, started a
-thread and told of a no and of Trek being closed; in the Muse app on an iPhone it answered questions.
+Tried by hand on 2026-12-13, with the real Muse and a stand-in Trek behind a temporary address. On
+muse.ai it made the connector from Trek's message the first time, took the key in its secure prompt
+and listed all seven tools. It asked about the address three times before it had finished connecting,
+and never again after **Always allow this site**. It started a thread, read its answer back, and told
+of a no and of Trek being closed. It showed the new thread's id, which the tools have said not to
+since. In the Muse app on an iPhone it answered questions, and the same approvals were in its Mac app.
 **Not tried yet:** starting a thread or sending a message from the phone app, a Worker deployed to
 Cloudflare, and the answers as they're worded now. [Meta's help
 page](https://www.meta.com/help/superintelligence/1687253048996149/) says custom connectors are made
@@ -80,20 +87,22 @@ Every answer is a few plain sentences, as it ends up in a chat on a phone: names
 needs the person first, "5 min ago" and not a date. "What are my agents doing?" is one call:
 
 ```
-1 agent waits for an answer, and 1 is working.
+2 agents wait for an answer, and 1 is working.
 
 Waiting for an answer in Trek on the iPhone or the Mac:
-- “Muse: Tidy the readme” in acorn needs a yes to start. [id 01a2…]
+- “Fix the checkout form” in acorn asks for an approval to run “./scripts/migrate.sh --apply” (its agent's words). [id 01a3…]
+- “Tidy the readme” in acorn needs a yes to start. [id 01a2…]
 
 Working:
 - “Update the docs” in acorn has been working for 12 min. Its latest words: “Running the tests now.” [id 01a1…]
 
 Lately:
 - “Add dark mode” in birch finished 5 min ago. Its answer begins: “Dark mode is in, and the tests pass.” [id 01a0…]
-- “Muse: Delete old logs” in acorn wasn't started: the answer in Trek was no, 20 min ago.
+- “Delete old logs” in acorn wasn't started: the answer in Trek was no, 20 min ago.
 ```
 
-An id in brackets is what Muse's next call takes; the person never handles one, nor a `request_id`.
+An id in brackets is what Muse's next call takes, and the tools' descriptions say not to show it; the
+person never handles one, nor a `request_id`.
 A project goes by its name. Titles and agents' words are in quotes they can't close, and a whole
 answer is under a line that says an agent wrote it.
 
@@ -172,8 +181,9 @@ over can't make one up. The page never gets the Worker's address or a key.
 
 A card is on its thread on the phone as on the computer, with **Allow** and **Deny**. One longer than
 fits is opened in full before Allow takes it. It's news like any approval: with notifications on,
-"Needs your approval: Muse: …" comes when the app is closed, and tapping it opens the thread with the
-card. Deny leads back to the threads, as a thread Muse asked to start goes with the answer.
+"Needs your approval: Muse wants to start “…”" comes when the app is closed, and tapping it opens the
+thread with the card. Deny leads back to the threads, as a thread Muse asked to start goes with the
+answer.
 
 ## What Muse can do
 
@@ -185,18 +195,21 @@ the tool does; none tells Muse when to use it. The MCP annotations say the same.
 |---|---|---|
 | `list_threads` | Read | What the agents are doing: up to 10 waiting for the person, 10 working, and the latest 5 that finished, failed or are paused, with the start of their agents' words. In one `project`, or those with the words of `find` in the title |
 | `read_thread` | Read | How one thread stands, and its agent's latest answer, up to 8,000 characters |
-| `needs_you` | Read | The threads waiting for the person, for what kind of answer, and where it's given |
+| `needs_you` | Read | The threads waiting for the person, for what kind of answer, and where it's given. Of an approval, here and in the other two, a few words of what it's for (below) |
 | `list_projects` | Read | The shared projects, by name |
 | `start_thread` | Sensitive write | A new thread in a shared project, after the person's yes |
 | `send_message` | Sensitive write | A message to a thread, after the person's yes, every time |
 | `stop_thread` | Write | Stops a thread's turn: at once when it's Muse's own words at work in a thread Muse started, any other after the person's yes |
 
-No tool gives a file, a path, a setting, an account, a secret, what an approval asks for, or how
-much access a thread has, and one that failed says only that it did. None answers an approval, a question or a plan, and a message to a thread
-that's waiting for one is refused, since it could be taken for the answer. So is one to a thread
-that's still working or paused at a usage limit, since it would run later. Threads of bots, sub-agents, side chats, Editor
-mode, other computers, other apps (gone on with in Trek or not) and no project aren't there for
-Muse. Nor is what's made from one of them: its forks, what it's handed off to, and the threads its
+A thread Muse starts is titled as any other: by its first line, then by a short title once its agent
+has answered. **From Muse** in the thread says where it came from.
+
+No tool gives a file, where one is, a setting, an account, a secret, or how much access a thread has,
+and one that failed says only that it did. None answers an approval, a question or a plan, and a
+message to a thread that's waiting for one is refused, since it could be taken for the answer. So is
+one to a thread that's still working or paused at a usage limit, since it would run later. Threads of
+bots, sub-agents, side chats, Editor mode, other computers, other apps (gone on with in Trek or not)
+and no project aren't there for Muse. Nor is what's made from one of them: its forks, what it's handed off to, and the threads its
 agent starts. Trek kept no record of that before, so the first time it opens its threads with this,
 every fork made until then (a thread named "… (fork)") is hidden from Muse as well, and stays so.
 
@@ -224,6 +237,7 @@ person wants it.
 | The card hides what it's asking | Over 6,000 characters or with control characters in it, a call is refused. Characters that draw nothing or turn text around are taken out (what picks an emoji's look or joins two stays only in an emoji), and long stretches of blanks and empty lines closed up, before it's shown: what's shown is what's sent. When it's more than fits, Allow waits until its end has been scrolled to, in a side pane too (on the phone, until it's opened in full). An Allow from a device that doesn't say the whole of it was there to read is refused, so an iPhone app from before this can only say no, and Muse isn't told to send the person there. |
 | The person is asked until they give in | 3 cards at most at once. After 3 noes in an hour with no yes between, Muse asks for nothing more in that hour. The noes are counted in memory too. |
 | Muse is used to read what's here | Only shared projects. An answer has Trek's known secrets, anything shaped like a secret, and the home folder's path cut out. But an agent's answer can quote the project: **sharing a project means Muse, and so Meta, may be told what its agents say about it.** |
+| What an approval is for says too much, or is there to talk Muse or the person into a yes | It's there so the person can tell whether it's worth going to look. Of a command there are its first four plain words at most, up to the first option's value, quote, address or anything shaped like a key, with "…" where there's more: "run “git push --force …”". Of an edit there's the file's name, of a web page its site, of a tool its name, and of anything else only that it's an approval. It's in quotes it can't close, said to be the agent's words. No tool takes the yes: that's on the card, under all of it. A password written as a plain word right after a command would get through. |
 | A retry starts a second thread | Each action has a `request_id`, kept a week as a hash. The same one gets what became of the first; the same one with other arguments is refused. |
 | A call arrives while the computer sleeps, and is acted on hours later | Trek takes a call and begins only when the Worker still wants it, and says so within 10 seconds by the clock. One given up on is dropped. |
 | A flood of calls | 60 a minute at the Worker and again in Trek, 64 KB each and sent within 10 seconds, 8 at once, 20 messages and 20 stops an hour. Trek keeps the hourly counts in memory, so they start again when Trek does and on **Turn off**; what asks first still asks. |

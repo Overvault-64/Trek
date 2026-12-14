@@ -55,12 +55,18 @@ pub struct Note {
 }
 
 /// The note's words for an alert the Mac raised: as the banner says it, unless the banner says what
-/// a thread is asking for (`attention::Why::alert`). Then only that it needs the user.
+/// a thread is asking for (`attention::Why::alert`). Then only that it needs the user, and whether
+/// it's Muse that asks: those are Trek's own words (`workspace::muse_control`).
 fn for_the_phone(message: &str, title: &str) -> String {
-    if message.starts_with("Waiting: ") {
-        format!("Needs your approval: {title}")
-    } else {
-        message.to_string()
+    let Some(asked) = message.strip_prefix("Waiting: ") else {
+        return message.to_string();
+    };
+    let muse = |does| format!("Needs your approval: Muse wants to {does} “{title}”");
+    match asked.split_once("? · ") {
+        Some(("Muse wants to start this thread", _)) => muse("start"),
+        Some(("Muse wants to send this message", _)) => muse("message"),
+        Some(("Muse wants to stop this thread", _)) => muse("stop"),
+        _ => format!("Needs your approval: {title}"),
     }
 }
 
@@ -687,6 +693,23 @@ mod tests {
         assert_eq!((n.message.as_str(), n.priority), (said.as_str(), 4));
         let n = note_for("trek-abc", &said, Some("t1"), None, false, "m1");
         assert_eq!(n.message, "A thread needs your approval");
+        // Muse's own asks say whose they are, and are still an approval with names off.
+        for (asked, says) in [
+            ("start this thread", "start"),
+            ("send this message", "message"),
+            ("stop this thread", "stop"),
+        ] {
+            let why = crate::workspace::attention::Why::asking(
+                &format!("Muse wants to {asked}"),
+                "Project: acorn\n\nTidy up",
+                None,
+            );
+            let said = for_the_phone(&why.alert("Tidy up"), "Tidy up");
+            let muse = format!("Needs your approval: Muse wants to {says} “Tidy up”");
+            assert_eq!(said, muse);
+            let n = note_for("trek-abc", &said, Some("t1"), None, false, "m1");
+            assert_eq!(n.message, "A thread needs your approval");
+        }
         // Other news goes as the banner says it.
         assert_eq!(
             for_the_phone("Finished: Fix the login bug", "Fix the login bug"),
