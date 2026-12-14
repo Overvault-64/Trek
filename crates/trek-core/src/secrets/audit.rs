@@ -4,20 +4,35 @@
 //!
 //! Each line carries the SHA-256 of the line before it, and the newest line's hash is kept in the
 //! Keychain (`audit:connections`, build-tied). An edit breaks the chain; cutting lines off the end
-//! no longer matches the kept hash. Neither stops a program running as the user from deleting the
-//! file, but Trek then says the log was tampered with instead of showing a clean slate.
+//! no longer matches the kept hash, and nor does a change to the newest line. Going on from such a
+//! log would make it whole again, so Trek first writes a line saying it was changed
+//! ([`Kind::Altered`]), and the log reads as changed from then on. None of this stops a program
+//! running as the user from deleting the file, but Trek then says the log was tampered with instead
+//! of showing a clean slate.
 //!
 //! Lines older than a year go, from the front (`RETENTION_DAYS`): the chain still holds from the
 //! first line kept.
 
+use crate::keychain::Lookup;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// The Keychain's name for the newest line's hash.
+/// The Keychain's name for the newest line's hash, in the user's own data folder.
 pub const HEAD_ACCOUNT: &str = "audit:connections";
+
+/// The Keychain's name for it in this data folder: another one (`TREK_DATA_DIR`, a test) shares the
+/// Keychain with the user's own Trek, and neither log is to look changed for the other's lines.
+pub fn head_account() -> String {
+    if !crate::paths::moved() {
+        return HEAD_ACCOUNT.into();
+    }
+    let folder = hash(&crate::paths::data_dir().to_string_lossy());
+    format!("{HEAD_ACCOUNT}:{}", &folder[..12])
+}
 
 /// How long lines are kept.
 pub const RETENTION_DAYS: i64 = 365;
@@ -55,8 +70,14 @@ pub enum Kind {
     CredentialIssued,
     /// Trek filled it into the checkout.
     Filled,
+    /// The user opened a checkout an agent put together (Shop): they pay on the shop's page, so
+    /// Trek doesn't know whether they did.
+    CheckoutOpened,
     /// How the purchase ended: denied, expired, failed, canceled, or done.
     PurchaseOutcome,
+    /// Trek found that the log's newest line wasn't the one it wrote: what stands before this may
+    /// not be all that happened.
+    Altered,
 }
 
 impl Kind {
@@ -74,9 +95,11 @@ impl Kind {
             Kind::PurchaseRequested => "Purchase asked",
             Kind::PurchaseApproved => "Purchase approved",
             Kind::ProviderApproved => "Approved in Link",
+            Kind::CheckoutOpened => "Checkout opened",
             Kind::CredentialIssued => "Card issued",
             Kind::Filled => "Filled",
             Kind::PurchaseOutcome => "Purchase ended",
+            Kind::Altered => "Log changed",
         }
     }
 }
@@ -129,21 +152,86 @@ pub fn file() -> PathBuf {
     dir().join("connections.jsonl")
 }
 
-/// One writer at a time, in this process.
-static WRITING: Mutex<()> = Mutex::new(());
+/// One writer at a time, in this process, and the hash of the last line it wrote, by file.
+static WRITING: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 pub(crate) fn hash(line: &str) -> String {
     hex::encode(Sha256::digest(line.as_bytes()))
 }
 
-/// Add `event` (its `at` and `prev` are filled in). Values in its text are taken out first.
-pub fn append(mut event: Event) -> std::io::Result<()> {
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let path = file();
+/// Whether a log's newest line (`newest`, its hash) isn't the one Trek wrote last, which is what this
+/// process wrote (`ours`) or what the Keychain has (`head`: another Trek may have gone on since, and
+/// a write there may have failed). Without either Trek can't tell, and goes on.
+pub(crate) fn changed(newest: Option<&str>, ours: Option<&str>, head: &Lookup) -> bool {
+    match (ours, head) {
+        (ours, Lookup::Found(head)) => !ends_at(newest, head) && (ours.is_none() || newest != ours),
+        (Some(ours), _) => newest != Some(ours),
+        (None, _) => false,
+    }
+}
+
+/// Whether `head` says a log ends at `newest`: it has two hashes while a line is being written, and
+/// after a write that was cut short.
+fn ends_at(newest: Option<&str>, head: &str) -> bool {
+    newest.is_some_and(|n| head.split(' ').any(|h| h == n))
+}
+
+/// What the Keychain has for a log that ends at `newest`. Before each data folder had a name of its
+/// own there, they all had one.
+fn head(newest: Option<&str>) -> Lookup {
+    let account = head_account();
+    let here = crate::keychain::read(&account);
+    if here == Lookup::Missing
+        && account != HEAD_ACCOUNT
+        && let Lookup::Found(h) = crate::keychain::read(HEAD_ACCOUNT)
+        && ends_at(newest, &h)
+    {
+        return Lookup::Found(h);
+    }
+    here
+}
+
+/// Add `event` (its `at` and `prev` are filled in). Values in its text are taken out first. When the
+/// last line isn't the one Trek wrote, a line saying so goes before it.
+pub fn append(event: Event) -> std::io::Result<()> {
+    let mut last = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     trek_private::create_dir(&dir())?;
+    let path = file();
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let last = existing.lines().rfind(|l| !l.trim().is_empty());
-    event.prev = last.map(hash).unwrap_or_default();
+    let newest = newest(&existing);
+    let (ours, head) = (last.get(&path).cloned(), head(newest.as_deref()));
+    if changed(newest.as_deref(), ours.as_deref(), &head) {
+        // What the log ended at before that: until the line is in the file, the Keychain goes on
+        // saying so, and a write that fails leaves the log as changed as it was.
+        let trusted = match &head {
+            Lookup::Found(h) => h.split(' ').next().map(str::to_string),
+            _ => ours,
+        };
+        let altered = Event {
+            kind: Some(Kind::Altered),
+            by: "Trek".into(),
+            detail: "The log was changed outside Trek. What stands before this line may not be all that happened.".into(),
+            ..Default::default()
+        };
+        let hash = write(altered, Some(trusted.unwrap_or_default()))?;
+        last.insert(path.clone(), hash);
+    }
+    let hash = write(event, None)?;
+    last.insert(path, hash);
+    Ok(())
+}
+
+/// The hash of the last line in `text`.
+fn newest(text: &str) -> Option<String> {
+    text.lines().rfind(|l| !l.trim().is_empty()).map(hash)
+}
+
+/// Write one line, after whatever is there: its hash. `trusted`: the end the Keychain vouches for
+/// while it's written, where that isn't the line before it.
+fn write(mut event: Event, trusted: Option<String>) -> std::io::Result<String> {
+    let path = file();
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    event.prev = newest(&existing).unwrap_or_default();
     if event.at == 0 {
         event.at = chrono::Utc::now().timestamp_millis();
     }
@@ -157,6 +245,11 @@ pub fn append(mut event: Event) -> std::io::Result<()> {
         .lines()
         .take_while(|l| serde_json::from_str::<Event>(l).is_ok_and(|e| e.at < cutoff))
         .count();
+    let hash = hash(&line);
+    // Both ends while it's written, so a crash in between doesn't read as someone's change.
+    let account = head_account();
+    let before = trusted.as_ref().unwrap_or(&event.prev);
+    let _ = crate::keychain::write(&account, format!("{before} {hash}").trim());
     if existing.is_empty() || stale > 0 {
         // A new file, or the oldest lines go: written whole, privately.
         let mut kept: Vec<&str> = existing
@@ -170,11 +263,12 @@ pub fn append(mut event: Event) -> std::io::Result<()> {
         trek_private::write(&path, all.as_bytes())?;
     } else {
         let mut f = std::fs::OpenOptions::new().append(true).open(&path)?;
-        f.write_all(line.as_bytes())?;
-        f.write_all(b"\n")?;
+        // A line whose end was taken off doesn't swallow this one.
+        let start = if existing.ends_with('\n') { "" } else { "\n" };
+        f.write_all(format!("{start}{line}\n").as_bytes())?;
     }
-    let _ = crate::keychain::write(HEAD_ACCOUNT, &hash(&line));
-    Ok(())
+    let _ = crate::keychain::write(&account, &hash);
+    Ok(hash)
 }
 
 /// Whether the log is as Trek left it.
@@ -198,8 +292,7 @@ pub enum Integrity {
 pub fn read(limit: usize) -> (Vec<Event>, Integrity) {
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let head = crate::keychain::read(HEAD_ACCOUNT);
-    let integrity = check(&lines, &head);
+    let integrity = whole(&lines, 0);
     let events = lines
         .iter()
         .rev()
@@ -215,7 +308,7 @@ pub fn read(limit: usize) -> (Vec<Event>, Integrity) {
 pub fn since(at: i64) -> (Vec<Event>, Integrity) {
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let integrity = check(&lines, &crate::keychain::read(HEAD_ACCOUNT));
+    let integrity = whole(&lines, at);
     let events = lines
         .iter()
         .filter_map(|l| serde_json::from_str::<Event>(l).ok())
@@ -242,9 +335,28 @@ pub(crate) fn check(lines: &[&str], head: &crate::keychain::Lookup) -> Integrity
         (None, crate::keychain::Lookup::Missing) => Integrity::Empty,
         (None, _) => Integrity::Truncated,
         (Some(_), crate::keychain::Lookup::Locked) => Integrity::Unchecked,
-        (Some(last), crate::keychain::Lookup::Found(h)) if hash(last) == *h => Integrity::Intact,
+        (Some(last), crate::keychain::Lookup::Found(h)) if ends_at(Some(&hash(last)), h) => {
+            Integrity::Intact
+        }
         (Some(_), _) => Integrity::Truncated,
     }
+}
+
+/// Whether `lines` are as Trek left them, as far as what happened since `at` goes: found changed
+/// once, the log stays so (what went is gone), but a change before then took nothing from since.
+fn whole(lines: &[&str], at: i64) -> Integrity {
+    let newest = lines.last().map(|l| hash(l));
+    let integrity = check(lines, &head(newest.as_deref()));
+    if !matches!(integrity, Integrity::Intact | Integrity::Unchecked) {
+        return integrity;
+    }
+    lines
+        .iter()
+        .position(|l| {
+            serde_json::from_str::<Event>(l)
+                .is_ok_and(|e| e.kind == Some(Kind::Altered) && e.at >= at)
+        })
+        .map_or(integrity, |i| Integrity::Broken(i + 1))
 }
 
 /// Every event as CSV, oldest first, for the user to keep.
@@ -311,7 +423,13 @@ pub(crate) fn csv_cell(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keychain::Lookup;
+
+    /// A data folder of this test's own, empty.
+    fn own_folder(name: &str) {
+        let dir = std::env::temp_dir().join(format!("trek-audit-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::paths::isolate_thread(dir);
+    }
 
     fn line(at: i64, prev: &str) -> String {
         serde_json::to_string(&Event {
@@ -349,6 +467,123 @@ mod tests {
         // Deleted, though Trek wrote some.
         assert_eq!(check(&[], &Lookup::Found(hash(&c))), Integrity::Truncated);
         assert_eq!(check(&[], &Lookup::Missing), Integrity::Empty);
+    }
+
+    /// An edit to the newest line, or lines cut off the end, showed until Trek wrote the next line
+    /// after it, which made the log whole again.
+    #[test]
+    fn a_log_changed_at_its_end_stays_changed_once_trek_writes_on() {
+        own_folder("changed");
+        let say = |detail: &str| {
+            append(Event {
+                kind: Some(Kind::Denied),
+                detail: detail.into(),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        say("first");
+        say("the last one");
+        assert_eq!(read(10).1, Integrity::Intact);
+        let text = std::fs::read_to_string(file()).unwrap();
+        std::fs::write(file(), text.replace("the last one", "someone else's")).unwrap();
+        assert_eq!(read(10).1, Integrity::Truncated);
+        say("after it");
+        assert!(matches!(read(10).1, Integrity::Broken(_)), "{:?}", read(10));
+        say("and on");
+        assert!(matches!(read(10).1, Integrity::Broken(_)));
+        // The line that says so is there for the user, and what came after it holds together.
+        let (events, _) = read(10);
+        let altered = events
+            .iter()
+            .find(|e| e.kind == Some(Kind::Altered))
+            .unwrap();
+        assert_eq!(since(altered.at + 1).1, Integrity::Intact);
+        assert_eq!(events.len(), 5);
+    }
+
+    /// The line saying so couldn't be written (a full disk, a file made read only): the log that was
+    /// changed doesn't come to read as whole for having been tried.
+    #[test]
+    fn a_changed_log_stays_changed_when_trek_cannot_write_to_it() {
+        own_folder("unwritable");
+        let say = |detail: &str| {
+            append(Event {
+                kind: Some(Kind::Denied),
+                detail: detail.into(),
+                ..Default::default()
+            })
+        };
+        say("first").unwrap();
+        say("the last one").unwrap();
+        let text = std::fs::read_to_string(file()).unwrap();
+        std::fs::write(file(), text.replace("the last one", "someone else's")).unwrap();
+        let locked = |on: bool| {
+            let mut p = std::fs::metadata(file()).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(on);
+            std::fs::set_permissions(file(), p).unwrap();
+        };
+        locked(true);
+        // Someone who may write to any file (root) can't show this.
+        if std::fs::OpenOptions::new()
+            .append(true)
+            .open(file())
+            .is_ok()
+        {
+            locked(false);
+            return;
+        }
+        for _ in 0..2 {
+            assert!(say("after it").is_err());
+            assert_eq!(read(10).1, Integrity::Truncated);
+        }
+        locked(false);
+        say("after it").unwrap();
+        assert!(matches!(read(10).1, Integrity::Broken(_)), "{:?}", read(10));
+    }
+
+    /// Logs from before any of this: one hash in the Keychain, under the one name there was.
+    #[test]
+    fn a_log_an_earlier_trek_wrote_is_whole_and_goes_on() {
+        let a = line(1_900_000_000_000, "");
+        let b = line(1_900_000_000_001, &hash(&a));
+        let end = hash(&b);
+        // As `check` had it, and as an append has it.
+        assert_eq!(
+            check(&[&a, &b], &Lookup::Found(end.clone())),
+            Integrity::Intact
+        );
+        assert!(!changed(Some(&end), None, &Lookup::Found(end.clone())));
+        // A line cut short by a crash, either side of it; and nothing to go by at all.
+        let next = hash("the next one");
+        for newest in [&end, &next] {
+            assert!(!changed(
+                Some(newest),
+                None,
+                &Lookup::Found(format!("{end} {next}"))
+            ));
+        }
+        assert!(!changed(Some(&end), None, &Lookup::Locked));
+        assert!(!changed(None, None, &Lookup::Missing));
+        // Another end than Trek's, or none.
+        assert!(changed(Some(&next), None, &Lookup::Found(end.clone())));
+        assert!(changed(None, None, &Lookup::Found(end.clone())));
+        assert!(changed(Some(&next), Some(&end), &Lookup::Locked));
+        // On disk, with the hash where that Trek kept it.
+        own_folder("earlier");
+        std::fs::create_dir_all(dir()).unwrap();
+        std::fs::write(file(), format!("{a}\n{b}\n")).unwrap();
+        crate::keychain::write(HEAD_ACCOUNT, &end).unwrap();
+        assert_eq!(read(10).1, Integrity::Intact);
+        append(Event {
+            at: 1_900_000_000_002,
+            kind: Some(Kind::Used),
+            ..Default::default()
+        })
+        .unwrap();
+        let (events, integrity) = read(10);
+        assert_eq!((events.len(), integrity), (3, Integrity::Intact));
     }
 
     #[test]

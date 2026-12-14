@@ -44,6 +44,8 @@ pub mod relocate;
 pub mod resume;
 mod review;
 pub mod secret_use;
+pub use secret_use::FillPage;
+pub mod shop;
 pub mod split;
 pub(crate) mod study;
 pub mod sub_agents;
@@ -414,6 +416,9 @@ pub struct LiveThread {
     /// The turn running, or the last there was, began with Muse's words, or goes on from one that
     /// did. `None` until one starts here: the transcript says then (`muse_control::began`).
     muse_turn: Option<bool>,
+    /// The request Muse is giving an answer to: that goes in the transcript as its words, not the
+    /// person's.
+    muse_answers: Option<String>,
     /// When Muse was turned off with a turn of its here, or what that set going, still at work:
     /// until the next message, nothing goes on from it.
     muse_stopped: Option<Instant>,
@@ -1824,6 +1829,9 @@ pub enum WorkspaceEvent {
     PhoneUse(phone_use::PhoneCallSlot),
     /// A Link purchase's card or Pay Token, for the main window's Browser to fill.
     PaymentFill(purchase::PaymentFillSlot),
+    /// The user said to open a checkout an agent put together: the main window's Browser, in a
+    /// tab no agent acts in.
+    OpenCheckout(shop::Page),
     /// Open the context card over the composer of `scope` (the title bar's hub asks for it).
     OpenContextCard(Scope),
     /// Open a page in the tools panel's Browser (a link clicked in a terminal).
@@ -8593,8 +8601,12 @@ impl Workspace {
         if let (Some(questions), Some(live)) = (questions, self.live.get_mut(id)) {
             let (text, secret) = answers_text(&questions, &answers);
             if !text.is_empty() {
+                let muses = (live.muse_answers.take_if(|r| r == request_id)).is_some();
                 live.items.push(Item::User {
-                    text,
+                    text: match muses {
+                        true => trek_core::bots::muse_control::from_muse(&text),
+                        false => text,
+                    },
                     images: vec![],
                     at: Some(now_ms()),
                     resume: None,

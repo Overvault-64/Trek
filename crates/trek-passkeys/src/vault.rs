@@ -376,6 +376,21 @@ impl Vault {
             .map(|l| Zeroizing::new(l.password.clone())))
     }
 
+    /// The password of entry `id` if it's for an origin and account `right` takes, as they are in
+    /// the same reading of the vault.
+    pub fn password_if(
+        &self,
+        id: &str,
+        right: impl Fn(&str, &str) -> bool,
+    ) -> Result<Option<Zeroizing<String>>, VaultError> {
+        Ok(self
+            .read()?
+            .logins
+            .iter()
+            .find(|l| l.id == id && right(&l.origin, &l.username))
+            .map(|l| Zeroizing::new(l.password.clone())))
+    }
+
     /// The note of entry `id`.
     pub fn note(&self, id: &str) -> Result<Option<Zeroizing<String>>, VaultError> {
         Ok(self
@@ -723,6 +738,14 @@ pub(crate) mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].username, "alice");
         assert_eq!(v.password(&list[0].id).unwrap().unwrap().as_str(), pw2);
+        let read = |right: fn(&str, &str) -> bool| v.password_if(&list[0].id, right).unwrap();
+        assert_eq!(
+            read(|origin, user| origin == "https://example.com" && user == "alice")
+                .unwrap()
+                .as_str(),
+            pw2
+        );
+        assert!(read(|origin, _| origin == "https://other.example").is_none());
         assert_eq!(
             v.same_as_saved("https://example.com", "alice", &pw2)
                 .unwrap(),

@@ -236,7 +236,7 @@ export const TOOLS = [
   {
     name: "connect",
     title: "Add or change a connection",
-    description: "Sensitive write. Adds a connection from Trek's catalogue for the user's agents, signs in to one, turns one on, changes its values, signs out or removes it." + YES + " A sign-in opens in Trek for the user to finish. A password or a key is given only as a reference to where it's kept, and Trek fetches it on the user's computer after their yes: op://vault/item/field for 1Password, bw://item/field or bws://id for Bitwarden, keychain://NAME for Trek's own. The key itself is refused.",
+    description: "Sensitive write. Adds a connection from Trek's catalogue for the user's agents, signs in to one, turns one on, changes its values, signs out or removes it." + YES + " A sign-in opens in Trek for the user to finish. A password or a key is given only as a reference to where it's kept, and Trek fetches it on the user's computer after their yes: op://vault/item/field for 1Password, bw://item/field or bws://id for Bitwarden, doppler://project/config/NAME, infisical://project/environment/NAME, keychain://NAME for Trek's own. The key itself is refused.",
     inputSchema: shape({
       action: one(["add", "set_values", "sign_in", "turn_on", "sign_out", "remove"], "Which."),
       connection: text("The connection: its name in look_at catalog for add, else its name in look_at connections."),

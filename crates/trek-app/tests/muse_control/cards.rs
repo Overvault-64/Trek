@@ -705,3 +705,110 @@ fn the_recap_counts_only_the_shared_project() {
         assert!(rows[0].starts_with("- app: 1 thread,"), "{said}");
     });
 }
+
+/// "Allow in this project" is for the person's own work. A question of the agent's in it that Muse
+/// answered has Muse's words in it from then on, and the thread says whose they are.
+#[test]
+fn an_answer_is_muses_in_the_thread_and_to_a_secret_the_person_granted() {
+    run(async |cx| {
+        let trek = open(cx);
+        running_trek(&trek, cx);
+        let id = theirs(&trek, cx, &trek.project, HandHolding::FullAccess).await;
+        kept_key("ANSWERED");
+        let uses = |trek: &Trek, cx: &mut TestAppContext| {
+            let (reply, told) = async_channel::bounded(1);
+            let call = trek_app::ipc::Call {
+                thread: id.clone(),
+                method: trek_ipc::USE_SECRET.into(),
+                params: json!({ "reference": "keychain://ANSWERED", "why": "a config needs it" }),
+                reply,
+            };
+            trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+            told
+        };
+        let asked = |trek: &Trek, cx: &TestAppContext| {
+            trek.read(cx, |ws, _| {
+                let p = ws.live[&id].permissions.first()?;
+                Some(p.request_id.clone())
+            })
+        };
+        // Whether a card came, and not what was asked for.
+        let asks = async |trek: &Trek, cx: &mut TestAppContext| {
+            let told = uses(trek, cx);
+            trek.wait_until(cx, "a card, or what it asked for", |trek, cx| {
+                !told.is_empty() || asked(trek, cx).is_some()
+            })
+            .await;
+            (asked(trek, cx), told)
+        };
+
+        // The person's word for an hour of it here.
+        let (request, told) = asks(&trek, cx).await;
+        let request = request.expect("the first one asks");
+        trek.update(cx, |ws, cx| {
+            let hour = trek_core::secrets::grants::Length::Hour;
+            ws.secret_allow_in_project(&id, &request, hour, cx)
+        });
+        trek.wait(cx, "what it asked for", |_| !told.is_empty())
+            .await;
+        assert!(asks(&trek, cx).await.0.is_none(), "it's granted");
+
+        // The person's own message, and Muse's answer to what its agent asks.
+        trek.update(cx, |ws, cx| ws.send_to(&id, "question".into(), vec![], cx));
+        trek.wait_needs_you(cx, &id).await;
+        let both = json!({ "thread_id": id, "answers": ["SQLite", "Backups"] });
+        let rx = call(&trek, cx, "answer_agent", with_request(both));
+        let card = |trek: &Trek, cx: &TestAppContext| {
+            trek.read(cx, |ws, _| {
+                ws.live.iter().find_map(|(t, l)| {
+                    let p = l.permissions.first().filter(|_| *t != id)?;
+                    Some((t.clone(), p.request_id.clone()))
+                })
+            })
+        };
+        trek.wait_until(cx, "a card for the answers", |trek, cx| {
+            card(trek, cx).is_some()
+        })
+        .await;
+        let (at, request) = card(&trek, cx).unwrap();
+        trek.update(cx, |ws, cx| ws.respond(&at, &request, Decision::Allow, cx));
+        answer(&trek, cx, rx).await.unwrap();
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let said = user_said(&trek, cx, &id);
+        let its = said_by_muse(said.last().unwrap()).expect("said to be Muse's");
+        assert!(its.contains("SQLite") && its.contains("Backups"), "{its}");
+
+        let (request, _) = asks(&trek, cx).await;
+        let request = request.expect("Muse's words are in this turn");
+        trek.update(cx, |ws, cx| {
+            let why = ws.rule_asking(&id, &request).expect("why, on the card");
+            assert!(why.line().contains("Muse asked for"), "{}", why.line());
+            ws.respond(&id, &request, Decision::Deny, cx);
+        });
+        // Read back in, it's still so.
+        trek.update(cx, |ws, cx| {
+            ws.persist_for_test(&id, cx);
+            ws.live.remove(id.as_str());
+            ws.reload(cx);
+            ws.ensure_loaded(&id, cx);
+        });
+        let (request, _) = asks(&trek, cx).await;
+        let request = request.expect("and after it's read back in");
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
+
+        // The next turn is the person's, and so is an answer of theirs in it.
+        trek.update(cx, |ws, cx| ws.send_to(&id, "question".into(), vec![], cx));
+        trek.wait_needs_you(cx, &id).await;
+        let request = asked(&trek, cx).unwrap();
+        trek.update(cx, |ws, cx| {
+            let answers = vec![(
+                "Which database should the service use?".into(),
+                "SQLite".into(),
+            )];
+            ws.answer(&id, &request, answers, cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(said_by_muse(user_said(&trek, cx, &id).last().unwrap()).is_none());
+        assert!(asks(&trek, cx).await.0.is_none(), "it's theirs again");
+    });
+}

@@ -566,7 +566,7 @@ fn on_off(to: &str, what: &str) -> Result<bool, String> {
 /// What Muse is told when it sends a key where a reference belongs: nothing of what it sent.
 fn send_a_reference(field: &str) -> String {
     format!(
-        "“{field}” is a key, so Trek takes only a reference to it: op://vault/item/field, or bw://item/field, bws://id or keychain://NAME. What was sent isn't one. It was refused and kept nowhere. If it was the key itself, the user should replace it. Send the reference, and Trek reads the key on the user's computer."
+        "“{field}” is a key, so Trek takes only a reference to it: op://vault/item/field, or bw://item/field, bws://id, doppler://project/config/NAME, infisical://project/environment/NAME or keychain://NAME. What was sent isn't one. It was refused and kept nowhere. If it was the key itself, the user should replace it. Send the reference, and Trek reads the key on the user's computer."
     )
 }
 
@@ -1469,6 +1469,10 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| {
                 if let Some(at) = cloned.filter(|_| came.is_err()) {
                     ws.muse_change(|c| c.cloned.retain(|p| *p != at), cx);
+                }
+                // Given or not, the person's own answer is theirs.
+                if let Step::Answer(req) = &deed.step {
+                    ws.muse_answers(&req.thread_id, None);
                 }
                 ws.muse_went(&deed, card, &request, Asked::Failed, came, cx)
             });

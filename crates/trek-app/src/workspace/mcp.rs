@@ -137,7 +137,7 @@ fn is_trek_channel(name: &str) -> bool {
 /// (`mcp__trek-computer__click`) and Trek hands some of them a session's channel, so a server of
 /// the user's (pasted, or written into the settings by an agent) can't take one: it's left out of
 /// every session.
-pub const RESERVED_SERVERS: [&str; 9] = [
+pub const RESERVED_SERVERS: [&str; 10] = [
     super::orchestrate::COMPUTER_SERVER,
     "trek-simulator",
     trek_core::android::SERVER,
@@ -147,6 +147,7 @@ pub const RESERVED_SERVERS: [&str; 9] = [
     trek_core::orchestrate::SERVER,
     trek_core::app_store_connect::SERVER,
     trek_core::payments::link::SERVER,
+    trek_core::payments::shop::SERVER,
 ];
 
 /// Whether `name` is one of Trek's own servers' (in any case, with space around it or not).
@@ -322,6 +323,16 @@ impl Workspace {
                 ));
             }
             return self.link_call(call, cx);
+        }
+        // Shop, which Trek asks itself.
+        if name == trek_core::payments::shop::SERVER {
+            if let Some(b) = &bot {
+                return fail(format!(
+                    "{} can't shop: Shop isn't among what a bot can be given.",
+                    b.name
+                ));
+            }
+            return self.shop_call(call, cx);
         }
         let Some(config) = self.user_server(name).filter(|s| s.is_http()).cloned() else {
             return fail(format!(

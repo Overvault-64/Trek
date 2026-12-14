@@ -145,6 +145,25 @@ fn began(items: &[Item]) -> bool {
     muse
 }
 
+/// Whether any of the last turn's messages is Muse's, an answer among them.
+fn had_a_say(items: &[Item]) -> bool {
+    let (mut muse, mut open) = (false, false);
+    for item in items {
+        match item {
+            Item::User { text, aside, .. } => {
+                if !aside {
+                    muse &= open || goes_on(text);
+                    open = true;
+                }
+                muse |= said_by_muse(text).is_some();
+            }
+            i if ends_turn(i) => open = false,
+            _ => {}
+        }
+    }
+    muse
+}
+
 impl Workspace {
     // ---------- the permission ----------
 
@@ -327,6 +346,25 @@ impl Workspace {
         match live.filter(|l| l.loaded) {
             Some(l) => began(&l.items[..]),
             None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| began(&i)),
+        }
+    }
+
+    /// Whether Muse's words are in the turn `thread` is in, or was in last: they began it, or one of
+    /// its agent's questions was answered with them.
+    pub(super) fn muse_had_a_say(&self, thread: &str) -> bool {
+        self.muse_began(thread)
+            || match self.live.get(thread).filter(|l| l.loaded) {
+                Some(l) => had_a_say(&l.items[..]),
+                None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| had_a_say(&i)),
+            }
+    }
+
+    /// Whether Muse has written in `thread`, in this turn or one before.
+    pub(super) fn muse_wrote_in(&self, thread: &str) -> bool {
+        let its = |i: &Item| matches!(i, Item::User { text, .. } if said_by_muse(text).is_some());
+        match self.live.get(thread).filter(|l| l.loaded) {
+            Some(l) => l.items.iter().any(its),
+            None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| i.iter().any(its)),
         }
     }
 
@@ -836,8 +874,18 @@ impl Workspace {
             MuseAbout::Notes => self.muse_may_see_notes()?,
             MuseAbout::Trek => {}
         }
+        if let tr::HostRequest::Answer { req, .. } = &req {
+            self.muse_answers(&req.thread_id, Some(&req.request_id));
+        }
         self.remote_request(req, cx);
         Ok(())
+    }
+
+    /// What's answered in `thread` next is Muse's, if it's `request` that is; `None`: it's over.
+    pub(super) fn muse_answers(&mut self, thread: &str, request: Option<&str>) {
+        if let Some(live) = self.live.get_mut(thread) {
+            live.muse_answers = request.map(str::to_string);
+        }
     }
 
     pub(super) fn muse_never(&self) -> String {

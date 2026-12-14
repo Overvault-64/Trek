@@ -17,10 +17,12 @@
 //!   Keychain and written out only for one call at a time.
 //! - [`limits`]: Trek's limits, sealed so an agent that edits the settings file can't raise them.
 //! - [`region`]: where Link is offered (US and Canada).
+//! - [`shop`]: Shop, where agents build a checkout and the user pays on the shop's own page.
 
 pub mod limits;
 pub mod link;
 pub mod region;
+pub mod shop;
 
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +52,7 @@ pub struct AuditPurchase {
 }
 
 /// An amount in minor units as people read it: `$12.34` for dollars, `12.34 EUR` otherwise. Zero-
-/// decimal currencies (JPY, KRW…) have no fraction.
+/// decimal currencies (JPY, KRW…) have no fraction, and a few (KWD, BHD…) have three digits of it.
 pub fn money(minor: i64, currency: &str) -> String {
     let cur = currency.to_ascii_uppercase();
     let zero_decimal = matches!(
@@ -76,6 +78,11 @@ pub fn money(minor: i64, currency: &str) -> String {
     let n = minor.unsigned_abs();
     let number = if zero_decimal {
         group(n)
+    } else if matches!(
+        cur.as_str(),
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND"
+    ) {
+        format!("{}.{:03}", group(n / 1000), n % 1000)
     } else {
         format!("{}.{:02}", group(n / 100), n % 100)
     };
@@ -139,6 +146,7 @@ mod tests {
         assert_eq!(money(500, "CAD"), "CA$5.00");
         assert_eq!(money(1000, "JPY"), "1,000 JPY");
         assert_eq!(money(5, "EUR"), "0.05 EUR");
+        assert_eq!(money(1_234_500, "KWD"), "1,234.500 KWD");
     }
 
     #[test]

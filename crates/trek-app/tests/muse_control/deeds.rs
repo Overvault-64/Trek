@@ -914,6 +914,12 @@ fn a_connections_key_is_a_reference_that_trek_reads() {
             assert!(why.contains("Send the reference"), "{why}");
             assert!(!why.contains(&sent), "{why}");
         }
+        // A password saved in Trek's Browser goes into its own page and nowhere else.
+        let why = want(&trek, cx, "connect", add("vault://kaggle.com/pat")).await;
+        assert!(why.unwrap_err().contains("Send the reference"));
+        // Nor is a password manager asked that the person hasn't switched on.
+        let why = want(&trek, cx, "connect", add("doppler://app/dev/KAGGLE")).await;
+        assert!(why.unwrap_err().contains("Doppler is off in Trek"));
         assert!(card(&trek, cx).is_none());
         let everything = trek.read(cx, |ws, _| {
             format!(

@@ -263,6 +263,8 @@ impl Workspace {
             && given(trek_core::app_store_connect::SERVER);
         // Paying is never a bot's: Link isn't among what a bot can be given.
         let link = self.link_tools() && (mock || bin.is_some()) && bot.is_none();
+        // Nor is shopping.
+        let shop = self.shop_tools() && (mock || bin.is_some()) && bot.is_none();
         // Among Trek's own only: the user's come after them.
         let behind = servers[..own].iter().position(|s| {
             s.name == COMPUTER_SERVER
@@ -276,6 +278,7 @@ impl Workspace {
                 || phone
                 || app_store
                 || link
+                || shop
                 || behind.is_some()
                 || !through_trek.is_empty()
                 || !guarded.is_empty()
@@ -358,6 +361,14 @@ impl Workspace {
         }
         if link {
             servers.push(super::purchase::server(
+                &bin.as_ref()
+                    .map(|b| b.display().to_string())
+                    .unwrap_or_else(|| "trek-mcp".into()),
+                ipc.env(&key),
+            ));
+        }
+        if shop {
+            servers.push(super::shop::server(
                 &bin.as_ref()
                     .map(|b| b.display().to_string())
                     .unwrap_or_else(|| "trek-mcp".into()),

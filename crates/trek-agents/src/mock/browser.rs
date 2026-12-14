@@ -6,7 +6,9 @@
 //! live test of browser use (`.agents/skills/verify-trek`). `mock:browser approvals` also types a
 //! password and runs a script, which ask the user first below full access. `mock:browser hostile`
 //! signs in on a page that lies to Trek's script about its fields, and checks that Trek still
-//! asks. `mock:browser <url>` opens that address first instead.
+//! asks. `mock:browser fill=<reference>` has Trek fill the password field of the page in front
+//! (`browser_fill_secret`), then reads the page. `mock:browser <url>` opens that address first
+//! instead.
 
 use super::{Session, Step};
 use crate::AgentEvent;
@@ -478,6 +480,36 @@ impl Session {
             };
             return self
                 .say(&format!("Outline:\n{snap}\n\nScript {eval}"))
+                .await;
+        }
+        // `fill=<reference>`: have Trek fill the page's password field, then look at the page.
+        if let Some(reference) = args
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("fill="))
+        {
+            let before = match self.browser_tool("browser_snapshot", "", json!({})).await? {
+                Ok(v) => text_of(&v),
+                Err(e) => format!("failed: {e}"),
+            };
+            let field = ref_of(&before, Some("textbox"), "Password");
+            let filled = match self
+                .browser_tool(
+                    trek_ipc::browser::FILL_SECRET,
+                    reference,
+                    json!({ "ref": field.unwrap_or_default(), "reference": reference, "field": "password",
+                        "why": "Sign in to check the page" }),
+                )
+                .await?
+            {
+                Ok(v) => format!("done: {}", text_of(&v)),
+                Err(e) => format!("refused: {e}"),
+            };
+            let after = match self.browser_tool("browser_snapshot", "", json!({})).await? {
+                Ok(v) => text_of(&v),
+                Err(e) => format!("failed: {e}"),
+            };
+            return self
+                .say(&format!("Fill {filled}\n\nThe page now:\n{after}"))
                 .await;
         }
         let url = args

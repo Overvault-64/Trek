@@ -22,6 +22,7 @@ mod plugins;
 pub mod privacy;
 pub(crate) mod rules;
 mod setup;
+pub mod shop;
 pub(crate) use mobile::{qr, qr_low};
 pub(crate) use pages::theme_tiles;
 
@@ -441,6 +442,8 @@ pub struct SettingsView {
     pub(crate) managers: password_managers::ManagersRow,
     /// Settings › Connections › Payments › Link: where it stands, and a download or sign-in under way.
     pub(crate) link: link::LinkRow,
+    /// Whether Shop answers, while it's on.
+    pub(crate) shop: shop::ShopProbe,
     /// The sheet's "set it up by hand" part is open.
     paper_by_hand: bool,
     snapshots: Probe<SnapshotsProbe>,
@@ -924,6 +927,7 @@ impl SettingsView {
             asc: Default::default(),
             managers: Default::default(),
             link: Default::default(),
+            shop: Default::default(),
             paper_by_hand: false,
             paper: Probe::default(),
             snapshots: Probe::default(),

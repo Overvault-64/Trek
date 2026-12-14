@@ -419,7 +419,8 @@ fn only_secret_vars(text: &str, vars: &[String], windows: bool) -> bool {
     let mut rest = text.as_str();
     while let Some(at) = rest.find('$') {
         let mut after = &rest[at + 1..];
-        if windows && after.len() > 4 && after[..4].eq_ignore_ascii_case("env:") {
+        // `get`: what's after may not have a letter starting there.
+        if windows && (after.get(..4)).is_some_and(|env| env.eq_ignore_ascii_case("env:")) {
             after = &after[4..];
         }
         let name: String = after
@@ -601,6 +602,14 @@ mod tests {
             cmd_hosts("ssh deploy@prod.example.com uptime 2>nul").unwrap(),
             ["prod.example.com"]
         );
+    }
+
+    #[test]
+    fn a_windows_line_in_any_letters_is_read() {
+        for name in ["aéé", "ené:TOKEN", "日本語"] {
+            let line = format!("powershell -Command \"curl.exe https://api.example.com/${name}\"");
+            assert!(cmd_hosts(&line).is_err(), "{line}");
+        }
     }
 
     #[test]

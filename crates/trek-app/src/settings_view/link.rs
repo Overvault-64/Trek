@@ -395,11 +395,26 @@ impl SettingsView {
         .detach();
     }
 
-    /// The Payments section.
+    /// The Payments section: Link where it's offered, and Shop.
     pub(super) fn payments_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !shown() {
-            return vec![];
+        let mut rows = vec![];
+        let mut note = "Agents can't buy anything: you pay on the shop's own page. Trek never asks for or keeps card details.".to_string();
+        if shown() {
+            rows.push(self.link_row(cx));
+            note = format!(
+                "Each purchase needs your OK with {} on its own card, within Trek's limits, or you pay on the shop's own page. Trek never asks for or keeps card details.",
+                crate::presence::method()
+            );
         }
+        rows.push(self.shop_row(cx));
+        vec![
+            Self::heading("Payments", cx),
+            Self::note(&note, cx),
+            crate::ui::group(rows, cx),
+        ]
+    }
+
+    fn link_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.probe_link(cx);
         let ws = self.workspace.read(cx);
         let limits = ws.link_limits();
@@ -476,7 +491,7 @@ impl SettingsView {
                     |s, v| s.payments.link = v,
                 )))
             });
-        let row = Self::integration(
+        Self::integration(
             Self::mark(
                 img(SharedString::from("integrations/stripe.svg"))
                     .size(px(28.))
@@ -489,18 +504,7 @@ impl SettingsView {
             Self::status_line("link-status", tone, words, detail, cx),
             controls,
             cx,
-        );
-        vec![
-            Self::heading("Payments", cx),
-            Self::note(
-                &format!(
-                    "Each purchase needs your OK with {} on its own card, within Trek's limits. Trek never asks for or keeps card details.",
-                    crate::presence::method()
-                ),
-                cx,
-            ),
-            crate::ui::group(vec![row], cx),
-        ]
+        )
     }
 
     /// The sheet: download, sign in, limits.

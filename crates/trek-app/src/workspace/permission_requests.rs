@@ -97,6 +97,8 @@ fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::Permissio
 
 /// What Trek asks about on every call, as [`EveryTime::Trek`] names it.
 const EVERY_CALL_REASON: &str = "App Store Connect changes that publish or can't be undone";
+/// The same for what's paid for: Link's purchases, Shop's checkouts.
+const PAID_FOR_REASON: &str = "anything you'd pay for";
 
 /// Why a card is asked every time, with no "Allow for session".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,6 +258,10 @@ impl Workspace {
         if super::browser_use::never_for_session(request_id) || self.asks_always_for_muse(id) {
             return false;
         }
+        // Nor a secret a bot uses, or Muse's words are behind.
+        if super::secret_use::each_time(request_id).is_some() {
+            return false;
+        }
         self.live
             .get(id)
             .and_then(|l| l.permissions.iter().find(|p| p.request_id == request_id))
@@ -279,8 +285,14 @@ impl Workspace {
         if super::browser_use::is_bot_ask(request_id) {
             return Some(EveryTime::Trek(super::bot_access::EVERY_CALL_REASON));
         }
+        if super::purchase::is_card(request_id) || super::shop::is_card(request_id) {
+            return Some(EveryTime::Trek(PAID_FOR_REASON));
+        }
         if super::browser_use::never_for_session(request_id) {
             return Some(EveryTime::Trek(EVERY_CALL_REASON));
+        }
+        if let Some(why) = super::secret_use::each_time(request_id) {
+            return Some(EveryTime::Trek(why));
         }
         if request.prompt.is_none() && self.asks_always_for_muse(id) {
             return Some(EveryTime::Trek(super::muse_control::THREAD_REASON));

@@ -1455,14 +1455,15 @@ impl Workspace {
                 self.gateway_say(&bot.id, chat, Say::plain(words::secret(&name, key)), cx);
                 continue;
             }
-            // Sending in the owner's name is answered on the Mac or the phone only (D4).
+            // Sending in the owner's name is answered on the Mac or the phone only (D4), and so
+            // is a secret's use: a chat account isn't proof of who pressed the button.
             if super::browser_use::mac_and_phone_only(&p.request_id) {
-                self.gateway_say(
-                    &bot.id,
-                    chat,
-                    Say::plain(words::send_waits_on_mac_or_phone(&name, &title)),
-                    cx,
-                );
+                let said = if super::secret_use::is_card(&p.request_id) {
+                    words::secret_waits_on_mac_or_phone(&name, &title)
+                } else {
+                    words::send_waits_on_mac_or_phone(&name, &title)
+                };
+                self.gateway_say(&bot.id, chat, Say::plain(said), cx);
                 continue;
             }
             if !approve {

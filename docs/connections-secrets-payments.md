@@ -443,7 +443,9 @@ A **grant** is the user's yes, ahead of time, for one project. Its fields:
   one.
 - **Which threads a grant covers.** A grant covers threads in that project and its worktrees.
   Sub-agents and threads started with `delegate_task` or `start_thread` use the project they run
-  in. A bot or routine with no project has no grants, so every use asks.
+  in. A bot or routine with no project has no grants, so every use asks. Nor does a grant answer
+  for a bot in a project, in a turn Muse's words began, or in a thread started or carried on from
+  one Muse has written in (`Workspace::secret_each_time`): each use asks there, once at a time.
 - **Other computers.** A thread running on another machine resolves on that machine, with that
   machine's providers and grants. Grants don't travel between machines.
 
@@ -461,8 +463,9 @@ A **grant** is the user's yes, ahead of time, for one project. Its fields:
   - for payments: the merchant, its URL, the amount and currency, the provider's request id, and
     the issued card's brand and last four digits. Never the number, the CVC or the expiry.
 - **Making changes show.** Each line carries the SHA-256 of the line before it, and the latest hash
-  is kept in the Keychain. An edit breaks the chain, and a truncation no longer matches the stored
-  hash. Neither can stop a program running as the user from deleting the file, but Trek then says
+  is kept in the Keychain. An edit breaks the chain, and a truncation, or an edit to the newest
+  line, no longer matches the stored hash. Before Trek goes on from a log like that it writes a
+  line saying the log was changed, so it reads as changed from then on. None of this can stop a program running as the user from deleting the file, but Trek then says
   the log was tampered with instead of showing a clean slate.
 - **Where it shows:** Settings › Connections › Activity, which can filter by project, connection
   and thread, and export to CSV. The thread itself has a quiet line for each use: "Used
@@ -905,6 +908,75 @@ phrase); limits are set on the Mac only.
 
 ### Phase 3: Shop step 1, Bitwarden Secrets Manager, Browser login fills
 
+**Built (2026-12-13), with these changes to the plan below:**
+
+- **Shop's tools are Trek's own short ones**, under Shop's names, not Shop's schemas passed on
+  (35,000 characters of them). They take products, quantities, a country and a postcode, and refuse
+  anything else by name: no buyer, address, email, payment, signals or attribution goes to Shop
+  from an agent. The user types those on the shop's page.
+- **Carts get handles too.** A cart's id and `continue_url` turned out to carry a key as a
+  checkout's do.
+- **The checkout's tab is the user's alone** (`panels/browser/checkout.rs`). No browser tool works
+  while it's in front, agents aren't shown it, and a page of the same checkout in a tab of the
+  agent's own is refused, while Trek runs. Shop Pay can be one click, so a card alone wasn't
+  enough.
+- **Shopify's terms.** Shop's docs say search, carts and checkouts need no key, profile or sign-in
+  ([Shop MCP](https://shopify.dev/docs/agents/shop-mcp.md)). Shopify's
+  [API terms](https://www.shopify.com/legal/api-terms) (7 October 2026) count MCP servers as
+  "Shopify API" and, in 2.1.3, ask developers to register for a Partner Account, with no exception
+  named for Shop MCP. **The owner decides** whether that needs a registration first. The switch is
+  off by default. What else the terms and docs ask is kept: every message, policy link and total
+  under the shop's own labels on the card, nothing indexed or kept, `continue_url` to the shopper
+  alone, `retry_after` obeyed.
+- **Sign-in fields only.** `browser_fill_secret` refuses a field that isn't the kind named (a
+  password, a user name, a code) instead of asking about it, and public sites must be https.
+- **Trek goes by a site's name, not where it answers from.** A fill can be allowed for a project only
+  at an `https://` name that isn't an address or a local one (`.local`, `.internal`, `.test`, `.lan`,
+  `.home.arpa`). A company's own service under an ordinary name counts as public: the grant is for
+  that one site either way.
+- **`vault://<site>` may leave the account out** when the Browser has one login for the site.
+- **Secrets aren't approved from a chat app.** A card to use a secret is answered in Trek, on the
+  Mac or the phone.
+
+A review that set out to get a value, or a purchase, past Trek changed these too:
+
+- **The reference has to suit the field.** A field that shows what's in it takes only a reference
+  that says it's for one: a code from `?attribute=otp` or `bw://…/totp`, a user name from a field
+  named as one (or a saved login). Anything else goes into password fields alone.
+- **Only the site's own pages are filled.** A `blob:` page a script made has its site's origin and
+  holds whatever that script wrote, so nothing is filled there: no sign-in, saved password or card.
+- **Windows that opened each other count as one.** Once an agent's script ran in any of them, a
+  page of that site among them is filled only when the others are closed and it has loaded again.
+  A script is marked again in the page it ends up in, and asks again if that one was filled.
+- **A password manager's login goes to its own site.** 1Password's and Bitwarden's items list
+  websites: one that lists others and not the page's site is refused after the yes. The other
+  managers don't say, and the card tells the user to check the address.
+- **A form that sends elsewhere is named.** When the field's form (or a button of it) goes to
+  another origin, the card says which, no grant covers it, and it has to be the same at the fill.
+- **What these can't see:** what an agent's script left in the site's own storage, which a later
+  page may read: the card says a script ran at the site since Trek opened, and no grant covers it.
+  And a page that shows a password changed (backwards, a letter at a time): what's taken out of
+  answers is the value as it is, in the encodings addresses and commands use, or its start where
+  a long text was cut.
+- **A filled password is watched beyond its page.** While a tab holds one, scripts in any tab that
+  can reach it (same site) ask every time; a password or a code is taken out of agents' answers
+  until Trek quits, a user name until its page goes.
+- **What was approved is what opens.** The checkout can't be changed while its card is up or once
+  it's open, and it's read from Shop again after the yes: a different one is refused.
+- **Scripts from before the checkout end.** If an agent ran a script at the shop earlier, every
+  other page there starts afresh as the checkout opens, and no new one runs there.
+- **Buying in the Browser asks, every time, at every level**: an agent pressing a button that buys,
+  stepping through a checkout's page, or running a script where either is gets a card of its own,
+  with no "for this session". What the card named has to be called the same when it's pressed.
+  Development servers (this computer, the local network, `.test`, `.local`, `.internal`) don't ask.
+  An approved Link card covers the next thing the agent does on that page and no more.
+- **What that can't see:** a button whose words say nothing about buying, outside a checkout's
+  address, in a language Trek doesn't know the words for; and a script the user allowed (or ran at
+  Full access) before anything on the page was for sale. The switch against those is the user's
+  own: no saved card at the shop, and Supervised or Auto for agents that browse signed in.
+- **A reference with invisible characters, or a `*` for a part, is refused**, and cards show a
+  command's later lines as later lines.
+
 #### Shop step 1: calls and what they return
 
 Trek's own HTTP client sends one request per tool call, with no session and no sign-in:
@@ -969,8 +1041,8 @@ A result carries its document in `structuredContent` and the same as JSON text i
   `get_account`, `search_orders` and `get_order` (these need sign-in), and `submit_feedback`.
 - **Unknown tools** are held back until Trek classifies them.
 - **Handles, not keys.** A checkout's `id` and `continue_url` carry a key that opens the checkout,
-  so agents get a handle (`checkout:3`) in their place and Trek keeps the real values. Carts have
-  no key and pass through. This keeps the key out of the model provider's copy, which scrubbing
+  so agents get a handle (`checkout:3`) in their place and Trek keeps the real values. Carts were
+  thought to have no key (they do: see "Built" above). This keeps the key out of the model provider's copy, which scrubbing
   after the fact can't reach.
 - **The handoff.** One more tool, `checkout_handoff {checkout}`, makes Trek call `get_checkout`
   itself and show the handoff card. The card shows:
@@ -1027,11 +1099,11 @@ Trek uses it when `TREK_SHOP_MCP_URL` is set, and only in an isolated profile, l
   (`https://vault.bitwarden.eu`). Trek keeps a server choice with the token and passes
   `BWS_SERVER_URL`.
 - **State files.** By default `bws` keeps encrypted session state in `~/.config/bws/state`, and a
-  revoked token keeps working until that session expires. Trek points `BWS_CONFIG_FILE` at a
-  config of its own in its data folder. That config either opts out (`state_opt_out = true`) or
-  keeps the state folder inside Trek's data folder, which cuts rate-limited logins (Bitwarden
-  publishes no numbers, only that many sessions from one IP get limited). Recommended: keep state,
-  in Trek's folder, and delete it when the token is removed.
+  revoked token keeps working until that session expires. Trek names the server on the command line
+  (`--server-url`), and `bws` then reads no config file at all, so nothing on disk can send the
+  token elsewhere. It also ignores a state folder set there, so it keeps its session under its
+  home: a folder Trek makes for the run and deletes after it. On Windows `bws` takes the account's
+  own home instead, and Trek deletes that session after each run.
 - **`list_secrets` labels.** `bws secret list -o json` returns every value as well as `key`.
   Trek reads `id`, `key`, `projectId` and `note`, drops `value` at once (zeroized), and never
   shows the raw output.
@@ -1107,6 +1179,14 @@ The agent's fill reuses each of these.
   filled. That's deliberate, and the tool says why.
 
 ### Phase 4: Doppler, Infisical, Shop step 2
+
+**Built (2026-12-13):** `doppler://` and `infisical://`. Shop step 2 still waits. Changes to the
+plan below: one Keychain item for each provider (`provider-token:doppler` holds every config's
+token, `provider-token:infisical` the one identity and its server); Infisical's secrets aren't
+named in `list_secrets`, since its CLI gives the values with the names; `bws`, `doppler` and
+`infisical` are downloaded by Trek itself, each a pinned version checked against its SHA-256, and
+only that copy is ever run: one of the same name on the user's PATH would be handed the provider's
+token. (`op` and `bw` are the user's own installs and still come from PATH.)
 
 #### Doppler (`doppler://<project>/<config>/<NAME>`)
 

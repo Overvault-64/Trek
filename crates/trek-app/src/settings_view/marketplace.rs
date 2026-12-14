@@ -440,10 +440,7 @@ fn manager_card(
                     .size(px(18.))
                     .text_color(muted),
             ),
-        Provider::OnePassword => tile.child(img("integrations/1password.svg").size_full()),
-        Provider::Bitwarden | Provider::BitwardenSecrets => {
-            tile.child(img("integrations/bitwarden.svg").size_full())
-        }
+        p => tile.child(img(super::password_managers::logo_file(p)).size_full()),
     };
     h_flex()
         .id(SharedString::from(format!("mkt-manager-{key}")))

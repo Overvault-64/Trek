@@ -11,7 +11,7 @@
 //! environments, where Trek hands a password manager's token or a `run_with_secrets` value to the
 //! program it runs: `ps -E` (`ps eww`), `/proc/<pid>/environ`; nor reach the folder in Trek's
 //! data where Link's sign-in and one-time cards sit while link-cli runs, or change Trek's copy of
-//! link-cli. It reads the line through the same shell parse as the user's rules (quoting, flag
+//! a CLI it runs with a sign-in. It reads the line through the same shell parse as the user's rules (quoting, flag
 //! order, wrappers, `sh -c`, code in a string), and like them sees commands only: a script file
 //! the agent wrote and then runs is out of its reach.
 //!
@@ -376,19 +376,22 @@ fn in_link_folder(path: &str) -> bool {
     })
 }
 
-/// Whether `path` (`as_path`) is Trek's copy of link-cli (`<data>/tools/link-cli`) or in it.
-fn in_link_cli(path: &str) -> bool {
-    DATA_FOLDERS
-        .iter()
-        .any(|d| path.contains(&format!("{d}/tools/link-cli")))
+/// Whether `path` (`as_path`) is Trek's copy of a CLI it runs with the user's sign-in
+/// (`<data>/tools/link-cli`, `bws`, `doppler`, `infisical`), or in it.
+fn in_own_cli(path: &str) -> bool {
+    DATA_FOLDERS.iter().any(|d| {
+        ["link-cli", "bws", "doppler", "infisical"]
+            .iter()
+            .any(|cli| path.contains(&format!("{d}/tools/{cli}")))
+    })
 }
 
 /// A line that reaches Link's sign-in or one-time cards in Trek's data folder (any word of it, a
-/// script's string included), or changes Trek's copy of link-cli, which then runs with them.
+/// script's string included), or changes Trek's copy of a CLI, which then runs with the user's sign-in.
 fn reaches_link(line: &Line, raw: &str) -> Option<(Option<String>, Caught)> {
     const FOLDER: &str =
         "It reaches the folder where Link's sign-in and one-time cards sit while Trek uses them.";
-    const CLI: &str = "It changes Trek's copy of link-cli, which Trek runs with Link's sign-in.";
+    const CLI: &str = "It changes Trek's copy of a program that Trek runs with your sign-in.";
     for part in &line.parts {
         // As read, and as written (`%APPDATA%\trek\…`, whose `\` sh would take as escapes).
         let paths = || {
@@ -411,7 +414,7 @@ fn reaches_link(line: &Line, raw: &str) -> Option<(Option<String>, Caught)> {
             (i == 0 || part.wraps_from.is_some_and(|from| i >= from))
                 && WRITERS.contains(&program_name(&w.text).as_str())
         });
-        if writes && paths().any(|p| in_link_cli(&p)) {
+        if writes && paths().any(|p| in_own_cli(&p)) {
             return Some((Some(part.display()), Some(CLI)));
         }
     }
@@ -421,7 +424,7 @@ fn reaches_link(line: &Line, raw: &str) -> Option<(Option<String>, Caught)> {
         && raw
             .split('>')
             .skip(1)
-            .any(|after| in_link_cli(after.trim_start().split(';').next().unwrap_or_default()))
+            .any(|after| in_own_cli(after.trim_start().split(';').next().unwrap_or_default()))
     {
         return Some((None, Some(CLI)));
     }

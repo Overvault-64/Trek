@@ -31,6 +31,7 @@ use trek_core::browser_tabs::{self, Kept, KeptTab};
 // Browser use: agents drive this tool's page (`trek-mcp browser`).
 mod agent;
 mod agent_core;
+mod checkout;
 mod isolated;
 pub use agent::{AgentCall, AgentCallSlot};
 // What pages ask of the user, and what wry leaves out of WebKit's delegates and WebView2's events
@@ -1436,6 +1437,8 @@ pub struct BrowserPanel {
     /// Tabs whose page an agent opened or moved while the user wasn't looking at it: not kept
     /// until the user has seen it (an agent's thread is gone by the next launch).
     agent_unseen: HashSet<u64>,
+    /// The checkouts the user opened to pay on: no agent acts there (`checkout.rs`).
+    checkouts: checkout::Checkouts,
     /// A save of the tabs is due (`tabs_changed`).
     save_due: bool,
     /// Tabs being suspended (`begin_suspend`): their page asked, their picture taken.
@@ -2299,7 +2302,7 @@ impl BrowserPanel {
             #[cfg(target_os = "macos")]
             passkeys: Vec::new(),
             #[cfg(target_os = "macos")]
-            passwords: Default::default(),
+            passwords: passwords::State::of_this_run(),
             area: Rc::default(),
             downloads: HashMap::new(),
             waiting: vec![],
@@ -2308,6 +2311,7 @@ impl BrowserPanel {
             keeping,
             shown: false,
             agent_unseen: HashSet::new(),
+            checkouts: checkout::Checkouts::of_this_run(),
             save_due: false,
             suspending: HashSet::new(),
             suspend_queue: Default::default(),
@@ -2406,13 +2410,73 @@ impl BrowserPanel {
         false
     }
 
-    /// An agent is about to run a script in tab `tab` (`passwords.rs`: no fill there until a
-    /// reload).
-    fn agent_script_mark(&mut self, tab: u64, cx: &mut Context<Self>) {
+    /// Whether a script in the page in front could reach another tab's page that holds one.
+    fn filled_password_beside(&self) -> bool {
         #[cfg(target_os = "macos")]
-        self.password_agent_script(tab, cx);
+        {
+            self.password_filled_beside(self.active)
+        }
         #[cfg(not(target_os = "macos"))]
-        let _ = (tab, cx);
+        false
+    }
+
+    /// Whether the page in front holds the card of a purchase the user approved (`payments`), for
+    /// the one thing an agent does next there: the tab, and the page in it (`holds_purchase`).
+    fn take_purchase(&mut self) -> Option<(u64, u64)> {
+        #[cfg(target_os = "macos")]
+        {
+            let tab = self.active;
+            let paid = self
+                .passwords
+                .tabs
+                .get_mut(&tab)
+                .is_some_and(|t| std::mem::take(&mut t.paid));
+            Some((tab, self.document_of(tab)?)).filter(|_| paid)
+        }
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
+    /// Whether the page in front is still the one `take_purchase` was about.
+    fn holds_purchase(&self, paid: (u64, u64)) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            paid.0 == self.active && self.document_of(paid.0) == Some(paid.1)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = paid;
+            false
+        }
+    }
+
+    /// An agent is about to run a script in tab `tab` (`passwords.rs`: no fill there until a
+    /// reload). Its page answers `filled` when it holds something Trek filled in.
+    fn agent_script_mark(
+        &mut self,
+        tab: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<String>> {
+        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            self.checkouts.script_ran(&t.page.url);
+        }
+        #[cfg(target_os = "macos")]
+        return self.password_agent_script(tab, cx);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = cx;
+            None
+        }
+    }
+
+    /// The fields in front that Trek filled for an agent: each ref, and the reference it came from.
+    fn filled_fields(&self) -> Vec<(String, String)> {
+        #[cfg(target_os = "macos")]
+        {
+            self.agent_filled_fields()
+        }
+        #[cfg(not(target_os = "macos"))]
+        vec![]
     }
 
     /// An agent tool's answer with every password Trek filled in taken out.
@@ -2845,6 +2909,13 @@ impl BrowserPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 let view = cx.new(|cx| WebView::new(built, window, cx));
                 let popup = handed.then_some((opener, size));
+                // On its own or not, what a checkout opens is the user's alone.
+                if this.checkouts.holds(opener) {
+                    this.checkout_add(id, &url, cx);
+                }
+                if this.agent_unseen.contains(&opener) {
+                    this.agent_unseen.insert(id);
+                }
                 this.add_tab(id, view, &url, dark, popup, window, cx);
             });
         }));
@@ -2886,6 +2957,7 @@ impl BrowserPanel {
         cx: &mut Context<Self>,
     ) {
         let Some(parent) = ParentWindow::of(window) else {
+            self.checkouts.closed(id);
             self.unavailable = true;
             cx.notify();
             return;
@@ -2927,8 +2999,10 @@ impl BrowserPanel {
                     if let Some(t) = this.tab_mut(id) {
                         t.profile = profile;
                     }
+                    this.checkouts.there(id);
                 }
                 None => {
+                    this.checkouts.closed(id);
                     this.unavailable = true;
                     cx.notify();
                 }
@@ -2968,6 +3042,14 @@ impl BrowserPanel {
         }
         if popup.is_some_and(|(opener, _)| self.agent_unseen.contains(&opener)) {
             self.agent_unseen.insert(id);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((opener, _)) = popup {
+            self.password_popup(opener, id);
+        }
+        // What a checkout opens (Shop Pay's window) is the user's alone too.
+        if popup.is_some_and(|(opener, _)| self.checkouts.holds(opener)) {
+            self.checkout_add(id, url, cx);
         }
         // A popup is in its opener's profile (WebKit and WebView2 made it from the opener's).
         let profile = popup.and_then(|(opener, _)| {
@@ -3106,6 +3188,7 @@ impl BrowserPanel {
                 .copied()
         });
         self.agent_unseen.remove(&id);
+        self.checkouts.closed(id);
         if let Some(ix) = self.waiting.iter().position(|w| w.id == id) {
             self.waiting.remove(ix);
             self.order.retain(|t| *t != id);
@@ -3319,15 +3402,23 @@ impl BrowserPanel {
     /// page shows), not a sign-in sheet over its opener, not an agent's page the user hasn't
     /// seen. Its history on macOS, cleaned of what forms sent.
     fn keep_tab(&self, t: &Tab, cx: &App) -> Option<KeptTab> {
-        if t.sheet.is_some() || self.agent_unseen.contains(&t.id) {
+        // Nor a checkout: its address opens it for whoever reads the file.
+        if t.sheet.is_some() || self.agent_unseen.contains(&t.id) || self.checkouts.holds(t.id) {
             return None;
         }
         let url = t.page.address();
         if !browser_tabs::keepable(&url) {
             return None;
         }
+        // A form sent with its password in the address (a page's mistake) isn't written down.
         #[cfg(target_os = "macos")]
-        let history = webkit::history(t.view.read(cx).raw())
+        if self.password_in_address(&url) {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        let history = (!self.password_was_filled_in(t.id))
+            .then(|| webkit::history(t.view.read(cx).raw()))
+            .flatten()
             .and_then(|state| browser_tabs::clean_webkit_history(&state));
         #[cfg(not(target_os = "macos"))]
         let history = {
@@ -3583,6 +3674,8 @@ impl BrowserPanel {
             } => {
                 let Some(tab) = self.tab_mut(id) else { return };
                 tab.page.loaded(finished, from_view(url));
+                let at = tab.page.url.clone();
+                self.checkout_went(id, &at, cx);
                 if !finished && self.active == id {
                     self.picking = false;
                 }
@@ -3613,7 +3706,10 @@ impl BrowserPanel {
                 } else if from.is_some_and(|tab| self.site_leaves(tab, &url)) {
                     self.handle(Msg::Outside(url), window, cx);
                 } else if !url.is_empty() && url != "about:blank" {
-                    self.new_tab(&url, window, cx);
+                    let id = self.new_tab(&url, window, cx);
+                    if from.is_some_and(|t| self.checkouts.holds(t)) {
+                        self.checkout_add(id, &url, cx);
+                    }
                 }
             }
             Msg::Popup {
@@ -3660,7 +3756,10 @@ impl BrowserPanel {
                     site,
                     kind,
                 };
-                let for_agent = self.agent.acting().then(|| ask.for_agent()).flatten();
+                // A checkout's dialog is the user's to read and answer, whatever an agent is at.
+                let for_agent = (self.agent.acting() && !self.checkouts.holds(tab))
+                    .then(|| ask.for_agent())
+                    .flatten();
                 if !self.tabs.iter().any(|t| t.id == tab) {
                     reply_to_page(id, &Reply::No);
                 } else if let Some((reply, told)) = for_agent {

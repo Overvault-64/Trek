@@ -434,6 +434,15 @@ adb on PATH) and Tools › Android tools is on, so a computer without one pays n
 checked on every platform (`android_budget` in crates/trek-mcp/src/main.rs: 470 and 5,250), and
 `ALL_CHARS` rose from 47,500 to 53,000 (51,255 measured with it).
 
+## 2026-12-13: sign-ins by reference
+
+trek-browser gains `browser_fill_secret` on a Mac, where the Browser can fill (19 tools; 18 on
+Windows and Linux). Its first description said when the user is asked and what each field is for; the
+schema's names say that already, so both were cut. In characters, as the budget test counts them:
+tool schemas 7,355, instructions 630 (unchanged). The tool schemas' budget goes from 7,300 to 8,000,
+about 10% over. trek-shop's 13 tools go only to a thread of a user who turned Shop on (Settings ›
+Connections), so they aren't counted here.
+
 ## The budget tests
 
 - `crates/trek-app/src/workspace/prompt_budget.rs` builds the notes with `agent_notes`, the function
