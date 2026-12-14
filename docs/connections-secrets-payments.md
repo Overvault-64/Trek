@@ -1077,11 +1077,11 @@ Trek uses it when `TREK_SHOP_MCP_URL` is set, and only in an isolated profile, l
   (`https://vault.bitwarden.eu`). Trek keeps a server choice with the token and passes
   `BWS_SERVER_URL`.
 - **State files.** By default `bws` keeps encrypted session state in `~/.config/bws/state`, and a
-  revoked token keeps working until that session expires. Trek points `BWS_CONFIG_FILE` at a
-  config of its own in its data folder. That config either opts out (`state_opt_out = true`) or
-  keeps the state folder inside Trek's data folder, which cuts rate-limited logins (Bitwarden
-  publishes no numbers, only that many sessions from one IP get limited). Recommended: keep state,
-  in Trek's folder, and delete it when the token is removed.
+  revoked token keeps working until that session expires. Trek names the server on the command line
+  (`--server-url`), and `bws` then reads no config file at all, so nothing on disk can send the
+  token elsewhere. It also ignores a state folder set there, so it keeps its session under its
+  home: a folder Trek makes for the run and deletes after it. On Windows `bws` takes the account's
+  own home instead, and Trek deletes that session after each run.
 - **`list_secrets` labels.** `bws secret list -o json` returns every value as well as `key`.
   Trek reads `id`, `key`, `projectId` and `note`, drops `value` at once (zeroized), and never
   shows the raw output.

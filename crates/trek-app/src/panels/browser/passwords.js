@@ -190,7 +190,8 @@
     put(el, value);
     said = '';
     report();
-    return 'filled';
+    // The page's own handlers ran: one that emptied the field, or took it away, has no sign-in.
+    return el.isConnected && el.value ? 'filled' : 'cleared';
   };
   // Trek filled a payment into this document (`payments.js`): it counts as filled, also when the
   // back/forward cache brings it back.

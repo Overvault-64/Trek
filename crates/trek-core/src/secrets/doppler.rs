@@ -199,19 +199,25 @@ fn config_of(json: &str) -> Option<String> {
     Some(config)
 }
 
-/// Forget every token, or only the one shown as `config`.
-pub fn forget(config: Option<&str>) {
+/// Forget every token, or only the one shown as `config`. Whether any is left.
+pub fn forget(config: Option<&str>) -> bool {
     forget_names();
     let Some(config) = config else {
         let _ = crate::keychain::delete(ACCOUNT);
-        return;
+        return false;
     };
     let mut tokens = match crate::keychain::read(ACCOUNT) {
         crate::keychain::Lookup::Found(t) => parse(&Zeroizing::new(t)),
-        _ => return,
+        crate::keychain::Lookup::Locked => return true,
+        crate::keychain::Lookup::Missing => return false,
     };
     tokens.retain(|k, _| shown(k) != config);
+    if tokens.is_empty() {
+        let _ = crate::keychain::delete(ACCOUNT);
+        return false;
+    }
     let _ = write(&tokens);
+    true
 }
 
 fn token_for<'a>(tokens: &'a Tokens, project: &str, config: &str) -> Option<&'a str> {
@@ -223,7 +229,8 @@ fn token_for<'a>(tokens: &'a Tokens, project: &str, config: &str) -> Option<&'a 
 
 /// How long a list of names is used again.
 const NAMES_FRESH: Duration = Duration::from_secs(300);
-static NAMES: std::sync::Mutex<Option<(Instant, Vec<String>)>> = std::sync::Mutex::new(None);
+static NAMES: std::sync::Mutex<Option<(String, Instant, Vec<String>)>> =
+    std::sync::Mutex::new(None);
 
 fn forget_names() {
     NAMES.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -232,13 +239,16 @@ fn forget_names() {
 /// The references of every config Trek has a service token for: names alone, which Doppler sends
 /// without their values. Blocking (runs `doppler`).
 pub fn names() -> Result<Vec<String>, String> {
-    if let Some((at, names)) = &*NAMES.lock().unwrap_or_else(|e| e.into_inner())
+    let kept = held(ACCOUNT, Provider::Doppler)?;
+    let of = super::fingerprint(&[&kept]);
+    if let Some((had, at, names)) = &*NAMES.lock().unwrap_or_else(|e| e.into_inner())
+        && *had == of
         && at.elapsed() < NAMES_FRESH
     {
         return Ok(names.clone());
     }
     let doppler = program(Provider::Doppler).ok_or("Doppler's CLI isn't installed.")?;
-    let tokens = parse(&held(ACCOUNT, Provider::Doppler)?);
+    let tokens = parse(&kept);
     let mut out = vec![];
     for (config, token) in tokens.iter().filter(|(c, _)| c.as_str() != ANY) {
         let Some((project, name)) = config.split_once('/') else {
@@ -270,7 +280,7 @@ pub fn names() -> Result<Vec<String>, String> {
                 .filter(|r| Reference::parse(r).is_ok()),
         );
     }
-    *NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), out.clone()));
+    *NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some((of, Instant::now(), out.clone()));
     Ok(out)
 }
 

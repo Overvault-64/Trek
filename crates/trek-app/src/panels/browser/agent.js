@@ -648,7 +648,8 @@
   // to. `guard` is what `probe` answered then ({password, action, download}); the action goes
   // ahead only if a probe taken now, in the same breath as the action, asks for nothing more.
   // `first`: before the action began, when what the user's card called the element has to be
-  // what it's called still (a page relabels a button once its handlers run).
+  // what it's called still (a page relabels a button once its handlers run), and so does the
+  // button it presses. Typing presses nothing.
   const changed = (ref, key, guard, typing, first) => {
     if (!guard) return null;
     const now = A.probe(ref, key, typing);
@@ -661,7 +662,8 @@
       || (guard.page && origin(now.page) !== origin(guard.page))
       || (action && action !== (guard.action || null))
       || (now.download && now.download !== (guard.download || null))
-      || (first && guard.describe && (now.describe !== guard.describe || (now.presses || null) !== (guard.presses || null)));
+      || (first && guard.describe && now.describe !== guard.describe)
+      || (first && !typing && 'presses' in guard && now.presses && now.presses !== guard.presses);
     return worse ? { error: 'The page changed what ' + now.describe + ' does while Trek was checking it, so nothing was done. Take a new browser_snapshot and try again.' } : null;
   };
 

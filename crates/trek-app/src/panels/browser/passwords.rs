@@ -822,7 +822,6 @@ impl BrowserPanel {
     ) {
         let t = self.passwords.tabs.entry(tab).or_default();
         t.filled = true;
-        t.paid = true;
         for v in values {
             self.passwords.keep_out(tab, v);
         }
@@ -832,6 +831,21 @@ impl BrowserPanel {
                 "return globalThis.__trekMarkFilled ? globalThis.__trekMarkFilled() : 'none';",
                 &[],
             );
+        }
+    }
+
+    /// When tab `tab`'s document began: which page it is.
+    pub(super) fn document_of(&self, tab: u64) -> Option<u64> {
+        self.passwords.tabs.get(&tab).map(|t| t.born)
+    }
+
+    /// The card went into the page tab `tab` had then (`document`): placing that order is the
+    /// purchase the user approved.
+    pub(super) fn purchase_filled(&mut self, tab: u64, document: Option<u64>) {
+        if let Some(t) = self.passwords.tabs.get_mut(&tab)
+            && Some(t.born) == document
+        {
+            t.paid = true;
         }
     }
 

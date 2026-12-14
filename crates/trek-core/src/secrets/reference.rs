@@ -328,7 +328,11 @@ impl Reference {
     /// so a password never goes into one: only what its reference itself calls a user name, or a
     /// one-time code its manager works out.
     pub fn fits_field(&self, field: &str) -> Result<(), String> {
-        let (path, query) = self.text.split_once('?').unwrap_or((&self.text, ""));
+        // Only 1Password's have a query: a field of Bitwarden's may have a `?` in its name.
+        let (path, query) = match self.provider {
+            Provider::OnePassword => self.text.split_once('?').unwrap_or((&self.text, "")),
+            _ => (self.text.as_str(), ""),
+        };
         let last = path.rsplit('/').next().unwrap_or_default();
         match field {
             "password" => Ok(()),
@@ -653,6 +657,7 @@ mod tests {
             "op://Dev/GitHub/username",
             "op://Dev/GitHub/User Name",
             "bw://GitHub/username",
+            "bw://GitHub/Work? Email",
             "doppler://app/dev/LOGIN_EMAIL",
             "doppler://app/dev/KEYCLOAK_USER",
             "doppler://app/dev/SHIPPING_EMAIL",
@@ -677,6 +682,7 @@ mod tests {
             "op://Dev/GitHub/password",
             "op://Dev/GitHub/one-time password",
             "op://Dev/GitHub/password?attribute=type",
+            "bw://GitHub/totp?x",
             // A field of the user's own with that name may hold the code's seed.
             "bw://GitHub/TOTP",
             "infisical://p1/dev/OTP",

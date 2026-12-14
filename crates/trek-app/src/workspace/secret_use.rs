@@ -1104,6 +1104,14 @@ fn fetch_for_fill(
             r.text
         ));
     }
+    // Too short to find again in a page's text without taking out half of it: an agent would be
+    // able to read it.
+    if fill.field != "username" && trek_core::secrets::too_short_to_scrub(&value) {
+        return Err(format!(
+            "{} is too short for Trek to keep from the agent once it's in the page, so it wasn't filled. The user can type it.",
+            r.text
+        ));
+    }
     // A password comes out of everything Trek shows or keeps from now on. A user name is an
     // ordinary word and a code is gone in half a minute: those come out of what the Browser
     // tells the agent (`passwords::password_redact`).
@@ -1131,10 +1139,14 @@ fn fetch_saved(saved: &SavedLogin, fill: &FillInto) -> Result<Zeroizing<String>,
     ))
     .map_err(|_| "Touch ID or the password didn't confirm it, so nothing was filled.")?;
     let vault = Vault::default();
+    // Read with the site and the account it's for now: the user may have changed the login while
+    // the card was up.
     let value = vault
-        .password(&saved.id)
+        .password_if(&saved.id, |origin, username| {
+            username == saved.username && fills(origin, &fill.origin).is_some()
+        })
         .map_err(|e| e.to_string())?
-        .ok_or("That login isn't in Trek any more.")?;
+        .ok_or("That login isn't in Trek any more, or it was changed while you were asked.")?;
     let _ = vault.used(&saved.id, trek_passkeys::now());
     Ok(value)
 }

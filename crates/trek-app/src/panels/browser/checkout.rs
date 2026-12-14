@@ -7,6 +7,7 @@
 //! checkout pages never again while Trek runs.
 
 use super::*;
+use std::sync::Mutex;
 
 /// What an agent hears while the user is at a checkout.
 pub(super) const AT_CHECKOUT: &str = "The user is at a checkout in the Browser, which is theirs alone: no browser tool works until they're done there. End your turn, or go on with something else.";
@@ -17,13 +18,42 @@ pub(super) const THEIRS: &str = "This is a shop's checkout that the user opened 
 #[derive(Debug, Default)]
 pub(super) struct Checkouts {
     tabs: HashSet<u64>,
-    /// Every host those tabs have been at, for as long as Trek runs.
+    /// Who waits to hear that a checkout's tab is there.
+    opening: HashMap<u64, async_channel::Sender<()>>,
+    past: Arc<Mutex<Past>>,
+}
+
+/// Where checkouts and agents' scripts have been, for as long as Trek runs: closing the Browser
+/// and opening it again forgets none of it. Never on disk.
+#[derive(Debug, Default)]
+struct Past {
+    /// Every host a checkout's tab has been at.
     hosts: HashSet<String>,
     /// The hosts an agent has run a script at.
     scripted: HashSet<String>,
 }
 
 impl Checkouts {
+    /// A Browser's own, with what the ones before it knew.
+    pub(super) fn of_this_run() -> Self {
+        static PAST: std::sync::LazyLock<Arc<Mutex<Past>>> = std::sync::LazyLock::new(Arc::default);
+        Self {
+            past: PAST.clone(),
+            ..Self::default()
+        }
+    }
+
+    fn past(&self) -> std::sync::MutexGuard<'_, Past> {
+        self.past.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tab `tab` is in the Browser: whoever opened the checkout hears.
+    pub(super) fn there(&mut self, tab: u64) {
+        if let Some(opened) = self.opening.remove(&tab) {
+            let _ = opened.try_send(());
+        }
+    }
+
     pub(super) fn add(&mut self, tab: u64, url: &str) -> bool {
         self.tabs.insert(tab);
         self.went(tab, url)
@@ -42,13 +72,14 @@ impl Checkouts {
         let Some(host) = host_of(url).map(|h| h.to_ascii_lowercase()) else {
             return false;
         };
-        self.hosts.insert(host.clone()) && self.scripted.contains(&host)
+        let mut past = self.past();
+        past.hosts.insert(host.clone()) && past.scripted.contains(&host)
     }
 
     /// An agent is about to run a script in a page at `url`.
     pub(super) fn script_ran(&mut self, url: &str) {
         if let Some(host) = host_of(url) {
-            self.scripted.insert(host.to_ascii_lowercase());
+            self.past().scripted.insert(host.to_ascii_lowercase());
         }
     }
 
@@ -61,8 +92,10 @@ impl Checkouts {
         }
     }
 
+    /// Tab `tab` was closed, or never came to be.
     pub(super) fn closed(&mut self, tab: u64) {
         self.tabs.remove(&tab);
+        self.opening.remove(&tab);
     }
 
     /// Whether `url`, in a tab of an agent's, is a page of a checkout the user opened: anything at
@@ -71,7 +104,7 @@ impl Checkouts {
         let Some(host) = host_of(url) else {
             return false;
         };
-        if !self.hosts.contains(&host.to_ascii_lowercase()) {
+        if !self.past().hosts.contains(&host.to_ascii_lowercase()) {
             return false;
         }
         !self.tabs.is_empty() || is_checkout_path(url)
@@ -80,7 +113,7 @@ impl Checkouts {
     /// Whether a checkout of the user's has been at `url`'s shop. A script there can ask the shop
     /// for its checkout's pages from any other, so agents run none there while Trek runs.
     pub(super) fn been_at(&self, url: &str) -> bool {
-        host_of(url).is_some_and(|h| self.hosts.contains(&h.to_ascii_lowercase()))
+        host_of(url).is_some_and(|h| self.past().hosts.contains(&h.to_ascii_lowercase()))
     }
 }
 
@@ -130,14 +163,28 @@ impl BrowserPanel {
         (url, title)
     }
 
-    /// Open `url`, a checkout the user said to open, in a tab of its own in front.
-    pub fn open_checkout(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.new_tab_in(url, None, window, cx);
-        if self.checkouts.add(id, url) {
-            self.end_scripts_beside(url, cx);
-        }
+    /// Open `page`, a checkout the user said to open, in a tab of its own in front. `page` hears
+    /// once the tab is there.
+    pub fn open_checkout(
+        &mut self,
+        page: &crate::workspace::shop::Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The user's before it's made: no agent finds it first.
+        let id = next_tab_id();
+        self.checkouts.opening.insert(id, page.opened());
+        self.checkout_add(id, page.address(), cx);
+        self.open_tab(id, page.address(), None, None, window, cx);
         self.editing = false;
         cx.notify();
+    }
+
+    /// Tab `tab`, at `url`, is a checkout's: the one the user opened, or one it opened itself.
+    pub(super) fn checkout_add(&mut self, tab: u64, url: &str, cx: &App) {
+        if self.checkouts.add(tab, url) {
+            self.end_scripts_beside(url, cx);
+        }
     }
 
     /// Tab `tab`'s page is `url` now.
@@ -222,6 +269,24 @@ mod tests {
     }
 
     #[test]
+    fn a_checkout_is_open_once_its_tab_is_there() {
+        let mut c = Checkouts::default();
+        let (opened, heard) = async_channel::bounded(1);
+        c.opening.insert(7, opened);
+        c.there(8);
+        assert!(heard.try_recv().is_err());
+        c.there(7);
+        assert!(heard.try_recv().is_ok());
+        // A tab that couldn't be made: nobody says it opened, and the shop isn't held for it.
+        let (opened, heard) = async_channel::bounded(1);
+        c.opening.insert(9, opened);
+        c.add(9, "https://shop.example/cart/c/1");
+        c.closed(9);
+        assert_eq!(heard.try_recv(), Err(async_channel::TryRecvError::Closed));
+        assert!(!c.covers("https://shop.example/products/mug"));
+    }
+
+    #[test]
     fn a_script_from_before_the_checkout_is_ended() {
         let mut c = Checkouts::default();
         c.script_ran("https://Shop.example/products/mug");
@@ -235,6 +300,14 @@ mod tests {
         let reaches = |url| Checkouts::within_reach("https://shop.example/cart/c/1", url);
         assert!(reaches("https://SHOP.example/products/mug"));
         assert!(reaches("about:blank"));
+        // Another Browser, opened after this one closed, knows where they were.
+        let next = Checkouts {
+            past: c.past.clone(),
+            ..Checkouts::default()
+        };
+        assert!(next.been_at("https://shop.example/"));
+        assert!(next.covers("https://shop.example/cart"));
+        assert!(!next.covers("https://shop.example/products/mug"));
         assert!(!reaches("https://docs.example/"));
     }
 }

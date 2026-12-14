@@ -88,6 +88,15 @@ pub fn guard_named(probe: &Value) -> Value {
     guard
 }
 
+/// `guard` for the Enter that follows typing. The field may be called something else by now (a rich
+/// text field goes by its text, a combobox by the field in it); the button Enter presses may not.
+pub fn after_typing(mut guard: Value) -> Value {
+    if let Some(g) = guard.as_object_mut() {
+        g.remove("describe");
+    }
+    guard
+}
+
 /// A script that starts the agent's own `js` in the page (its own world: the script is there to
 /// read the page's variables), held under `id` until it settles (`take_script`). `expression`:
 /// `js` is an expression whose value is the answer; else statements that `return` it. An
@@ -1180,6 +1189,40 @@ mod tests {
                 .is_some_and(|e| e.contains("The page changed")),
             "{said}"
         );
+    }
+
+    /// Typing that ends in Enter, after the user said yes to it: an unchanged form takes both, and
+    /// one whose button has been called something else since isn't sent.
+    #[test]
+    fn typing_then_enter_is_held_to_the_button_enter_presses() {
+        let Some(asked) = in_a_page("", true, "JSON.parse(call('probe', 'e2', 'Enter', true))")
+        else {
+            return;
+        };
+        assert!(asked["presses"].is_string(), "{asked}");
+        let typed = guard_named(&asked);
+        let enter = after_typing(typed.clone());
+        let key = parse_key("Enter").unwrap();
+        // What `command` says once `first` has run on the page: whether it was held back.
+        let held = |first: &str, command: String| {
+            let steps = format!(
+                "{first}; (() => {{ try {{ return JSON.parse({command}); }} catch (e) {{ return {{ did: String(e) }}; }} }})()"
+            );
+            let said = in_a_page("", true, &steps).unwrap();
+            said["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("The page changed"))
+        };
+        let typing = format!("call('type', 'e2', 'ada', true, {typed}, false)");
+        let press = format!("call('press', {key}, 'e2', {enter})");
+        assert!(!held("0", typing));
+        assert!(!held("0", press.clone()));
+        let relabel = "for (const b of all) if (b.tagName === 'BUTTON') b.textContent = b.innerText = 'Pay now'";
+        assert!(held(relabel, press.clone()));
+        // The field's own name isn't what was approved: a rich text field goes by its text.
+        let renamed =
+            "all.find((e) => e.attrs['data-trek-ref'] === 'e2').attrs['aria-label'] = 'ada'";
+        assert!(!held(renamed, press));
     }
 
     /// The hole this closes: the commands lived at `window.__trekAgent`, and a script found one

@@ -282,15 +282,20 @@ impl RightPanel {
         }
     }
 
-    /// Open `url`, a checkout the user said to open, in the Browser: a tab no agent acts in.
-    pub fn open_checkout(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open `page`, a checkout the user said to open, in the Browser: a tab no agent acts in.
+    pub fn open_checkout(
+        &mut self,
+        page: &crate::workspace::shop::Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_tool(PanelTool::Browser, window, cx);
         if let Some(Tab {
             view: View::Browser(b),
             ..
         }) = self.active_tab()
         {
-            b.update(cx, |b, cx| b.open_checkout(url, window, cx));
+            b.update(cx, |b, cx| b.open_checkout(page, window, cx));
         }
     }
 

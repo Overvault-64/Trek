@@ -936,6 +936,8 @@ pub struct Checkout {
     pub currency: String,
     /// Each line: how many, what, and its total.
     pub items: Vec<(u64, String, Option<i64>)>,
+    /// Which variant each line is: two of a product can go by one name.
+    variants: Vec<String>,
     /// The totals under their own names, in the merchant's order.
     pub totals: Vec<(String, String, i64)>,
     pub messages: Vec<String>,
@@ -995,6 +997,13 @@ impl Checkout {
                 )
             })
             .collect();
+        let variants = list(&doc["line_items"])
+            .iter()
+            .map(|l| {
+                let id = l["item"]["id"].as_str().unwrap_or_default();
+                id.split('?').next().unwrap_or_default().to_string()
+            })
+            .collect();
         if items.is_empty() {
             return Err("That checkout has nothing in it.".into());
         }
@@ -1034,6 +1043,7 @@ impl Checkout {
                 .take(3)
                 .collect(),
             items,
+            variants,
             totals,
             messages: messages(doc),
             links,
@@ -1044,7 +1054,7 @@ impl Checkout {
     /// Whether it's still what `shown` was: the same things at the same prices, opening at the
     /// same place.
     pub fn still(&self, shown: &Checkout) -> bool {
-        self.card("") == shown.card("") && self.url == shown.url
+        self.card("") == shown.card("") && self.variants == shown.variants && self.url == shown.url
     }
 
     /// The address the Browser opens once the user said yes. It carries the checkout's key: not
@@ -1274,6 +1284,23 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[test]
+    fn a_checkout_that_changed_behind_the_card_isnt_what_was_shown() {
+        let key = key();
+        let read = |doc: &Value| Checkout::read("example.myshopify.com", doc).unwrap();
+        let shown = read(&checkout_doc(&key));
+        assert!(read(&checkout_doc(&key)).still(&shown));
+        // Another variant that goes by the same name, at the same price.
+        let mut doc = checkout_doc(&key);
+        doc["line_items"][0]["item"]["id"] = json!("gid://shopify/ProductVariant/8");
+        let other = read(&doc);
+        assert_eq!(other.card(""), shown.card(""));
+        assert!(!other.still(&shown));
+        let mut doc = checkout_doc(&key);
+        doc["totals"][2]["amount"] = json!(2001);
+        assert!(!read(&doc).still(&shown));
     }
 
     #[test]

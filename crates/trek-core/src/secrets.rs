@@ -133,6 +133,17 @@ pub fn too_short_to_scrub(value: &str) -> bool {
     value.len() < crate::session_secrets::MIN_SCRUBBED
 }
 
+/// What a kept sign-in is known by, without keeping it: whose, and where it's for.
+fn fingerprint(parts: &[&str]) -> String {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    for part in parts {
+        hasher.update(part.len().to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

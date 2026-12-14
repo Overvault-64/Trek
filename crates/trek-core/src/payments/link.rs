@@ -580,10 +580,11 @@ pub(crate) fn pinned(path: &Path, sha256: &str, checked: &Checked) -> Result<(),
     if hex::encode(hasher.finalize()) != sha256 {
         return Err("its checksum differs".into());
     }
-    // Remembered only if nothing changed it while it was read.
-    if let Some(before) = before
-        && stamp(path).is_ok_and(|s| s.as_ref() == Some(&before))
-    {
+    // What was read is what's there only if nothing changed it meanwhile.
+    if let Some(before) = before {
+        if stamp(path).map_err(|e| e.to_string())?.as_ref() != Some(&before) {
+            return Err("it changed while Trek checked it".into());
+        }
         *last = Some((path.to_path_buf(), before));
     }
     Ok(())

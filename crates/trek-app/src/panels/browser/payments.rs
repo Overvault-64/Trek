@@ -333,7 +333,8 @@ impl BrowserPanel {
             None => fill.token.iter().map(|t| (**t).clone()).collect(),
         };
         self.password_payment_filled(tab, secrets, cx);
-        cx.spawn(async move |_, _| {
+        let document = self.document_of(tab);
+        cx.spawn(async move |this, cx| {
             let mut filled: Vec<String> = vec![];
             for rx in answers {
                 let said = rx.recv().await.unwrap_or_default();
@@ -343,6 +344,9 @@ impl BrowserPanel {
             }
             filled.sort();
             filled.dedup();
+            if !filled.is_empty() {
+                let _ = this.update(cx, |p, _| p.purchase_filled(tab, document));
+            }
             let _ = reply.try_send(if filled.is_empty() {
                 Err("Trek found the checkout's frames but couldn't fill any field.".into())
             } else {

@@ -2284,7 +2284,7 @@ impl BrowserPanel {
             keeping,
             shown: false,
             agent_unseen: HashSet::new(),
-            checkouts: Default::default(),
+            checkouts: checkout::Checkouts::of_this_run(),
             save_due: false,
             suspending: HashSet::new(),
             suspend_queue: Default::default(),
@@ -2830,6 +2830,13 @@ impl BrowserPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 let view = cx.new(|cx| WebView::new(built, window, cx));
                 let popup = handed.then_some((opener, size));
+                // On its own or not, what a checkout opens is the user's alone.
+                if this.checkouts.holds(opener) {
+                    this.checkout_add(id, &url, cx);
+                }
+                if this.agent_unseen.contains(&opener) {
+                    this.agent_unseen.insert(id);
+                }
                 this.add_tab(id, view, &url, dark, popup, window, cx);
             });
         }));
@@ -2868,6 +2875,7 @@ impl BrowserPanel {
         cx: &mut Context<Self>,
     ) {
         let Some(parent) = ParentWindow::of(window) else {
+            self.checkouts.closed(id);
             self.unavailable = true;
             cx.notify();
             return;
@@ -2903,8 +2911,10 @@ impl BrowserPanel {
                     if let Some(t) = this.tab_mut(id) {
                         t.profile = profile;
                     }
+                    this.checkouts.there(id);
                 }
                 None => {
+                    this.checkouts.closed(id);
                     this.unavailable = true;
                     cx.notify();
                 }
@@ -2947,7 +2957,7 @@ impl BrowserPanel {
         }
         // What a checkout opens (Shop Pay's window) is the user's alone too.
         if popup.is_some_and(|(opener, _)| self.checkouts.holds(opener)) {
-            self.checkouts.add(id, url);
+            self.checkout_add(id, url, cx);
         }
         // A popup is in its opener's profile (WebKit and WebView2 made it from the opener's).
         let profile = popup.and_then(|(opener, _)| {
@@ -3589,7 +3599,7 @@ impl BrowserPanel {
                 } else if !url.is_empty() && url != "about:blank" {
                     let id = self.new_tab(&url, window, cx);
                     if from.is_some_and(|t| self.checkouts.holds(t)) {
-                        self.checkouts.add(id, &url);
+                        self.checkout_add(id, &url, cx);
                     }
                 }
             }

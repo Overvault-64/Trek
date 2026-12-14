@@ -19,6 +19,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use trek_core::secrets::doppler::{self, Doppler};
 use trek_core::secrets::grants::{self, Grant};
 use trek_core::secrets::infisical::{self, Infisical};
@@ -972,6 +974,9 @@ impl ManagerSheet {
     fn forget(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         let provider = self.provider;
         let listed = name.clone();
+        // Whether a token is still there (one of Doppler's several forgotten leaves the others).
+        let left = Arc::new(AtomicBool::new(false));
+        let some = left.clone();
         self.settings.update(cx, |s, cx| {
             s.managers_do(
                 move || {
@@ -984,7 +989,9 @@ impl ManagerSheet {
                         Provider::OnePassword => providers::one_password_forget_token(),
                         Provider::Bitwarden => providers::bitwarden_lock(),
                         Provider::BitwardenSecrets => providers::bitwarden_secrets_forget_token(),
-                        Provider::Doppler => doppler::forget(name.as_deref()),
+                        Provider::Doppler => {
+                            left.store(doppler::forget(name.as_deref()), Ordering::Release)
+                        }
                         Provider::Infisical => infisical::forget(),
                         Provider::Vault => {}
                     }
@@ -994,9 +1001,8 @@ impl ManagerSheet {
                     if let (Provider::Trek, Some(n)) = (provider, &listed) {
                         ws.settings.secrets.keychain.retain(|k| k != n);
                     }
-                    // Without its token or session, it can't be on (one of Doppler's several
-                    // gone leaves the others).
-                    if provider != Provider::Trek && listed.is_none() {
+                    // Without its token or session, it can't be on.
+                    if provider != Provider::Trek && !some.load(Ordering::Acquire) {
                         ws.settings.secrets.set_on(provider, false);
                     }
                     ws.save_settings(cx);
@@ -1452,10 +1458,7 @@ impl ManagerSheet {
                                 .disabled(busy)
                                 .label("Remove")
                                 .on_click(cx.listener({
-                                    let last = tokens.len() == 1;
-                                    move |this, _, _, cx| {
-                                        this.forget((!last).then(|| gone.clone()), cx)
-                                    }
+                                    move |this, _, _, cx| this.forget(Some(gone.clone()), cx)
                                 })),
                         )
                         .into_any_element()

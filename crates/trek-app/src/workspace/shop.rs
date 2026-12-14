@@ -25,6 +25,8 @@ pub fn is_card(request_id: &str) -> bool {
     request_id.starts_with(PREFIX)
 }
 
+/// How long the Browser has to open the page.
+const OPEN_WAIT: Duration = Duration::from_secs(20);
 /// How long the card waits for the user.
 const ASK_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long an agent may wait on one call: the card, mostly.
@@ -33,11 +35,19 @@ const TOOL_TIMEOUT_SECS: u64 = 20 * 60;
 /// The address a checkout opens at. It has a key in it: it goes to the Browser and nowhere else,
 /// so nothing prints it.
 #[derive(Clone)]
-pub struct Page(String);
+pub struct Page {
+    address: String,
+    opened: async_channel::Sender<()>,
+}
 
 impl Page {
     pub(crate) fn address(&self) -> &str {
-        &self.0
+        &self.address
+    }
+
+    /// Where the Browser says its tab is there. Every copy dropped without a word: it isn't.
+    pub fn opened(&self) -> async_channel::Sender<()> {
+        self.opened.clone()
     }
 }
 
@@ -190,8 +200,33 @@ impl Workspace {
                 },
                 false => None,
             };
+            // Open once its tab is there, which the Browser says.
+            let opened = yes && changed.is_none() && {
+                let (opened, there) = async_channel::bounded(1);
+                let page = Page {
+                    address: checkout.page().to_string(),
+                    opened,
+                };
+                let _ = this.update(cx, |_, cx| {
+                    cx.emit(super::WorkspaceEvent::OpenCheckout(page));
+                });
+                let asked = Instant::now();
+                loop {
+                    match there.try_recv() {
+                        Ok(()) => break true,
+                        Err(async_channel::TryRecvError::Closed) => break false,
+                        Err(async_channel::TryRecvError::Empty) if asked.elapsed() > OPEN_WAIT => {
+                            break false;
+                        }
+                        Err(async_channel::TryRecvError::Empty) => {}
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(50))
+                        .await;
+                }
+            };
             let said = this
-                .update(cx, |ws, cx| {
+                .update(cx, |ws, _| {
                     let by = if ws.remote.as_ref().is_some_and(|r| {
                         r.answered
                             .contains_key(&(thread.clone(), request.clone()))
@@ -205,12 +240,14 @@ impl Workspace {
                         return Err(why);
                     }
                     match decision {
+                        Some(Decision::Allow | Decision::AllowForSession) if !opened => {
+                            let no = "The user said yes, but Trek's Browser didn't open the page. Nothing was bought. Ask them to open Trek's main window, then call checkout_handoff again.";
+                            ws.shop_log(&thread, &checkout, audit::Kind::Failed, &by, &why);
+                            Err(no.into())
+                        }
                         Some(Decision::Allow | Decision::AllowForSession) => {
                             hold.opened();
                             ws.shop_log(&thread, &checkout, audit::Kind::CheckoutOpened, &by, &why);
-                            cx.emit(super::WorkspaceEvent::OpenCheckout(Page(
-                                checkout.page().to_string(),
-                            )));
                             Ok("The user opened the checkout in the Browser and finishes it there themselves. Whether they paid, Trek doesn't know: ask them. The Browser tools wait until they're done.")
                         }
                         Some(Decision::Deny) => {
@@ -276,7 +313,10 @@ mod tests {
 
     #[test]
     fn a_checkouts_address_isnt_printed() {
-        let page = Page("https://shop.example/cart/c/1?key=abc".into());
+        let page = Page {
+            address: "https://shop.example/cart/c/1?key=abc".into(),
+            opened: async_channel::bounded(1).0,
+        };
         assert!(!format!("{page:?}").contains("key"));
     }
 

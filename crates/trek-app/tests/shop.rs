@@ -307,11 +307,17 @@ fn an_agent_builds_a_checkout_and_the_user_opens_it() {
         // Its card: Shop's own figures, at Full access too, never for the session.
         let opened = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
         let seen = opened.clone();
+        let has_browser = std::rc::Rc::new(std::cell::Cell::new(false));
+        let browser = has_browser.clone();
         let workspace = trek.ws.clone();
         let _events = cx.update(|cx| {
             cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
                 if let WorkspaceEvent::OpenCheckout(page) = event {
                     seen.borrow_mut().push(format!("{page:?}"));
+                    // The Browser's part: its tab is there, unless it can't make one.
+                    if browser.get() {
+                        let _ = page.opened().try_send(());
+                    }
                 }
             })
         });
@@ -338,6 +344,14 @@ fn an_agent_builds_a_checkout_and_the_user_opens_it() {
             .await
             .unwrap_err();
         assert!(no.contains("in front of them"), "{no}");
+        // A Browser that can't open it: the agent hears so, and the checkout isn't spent.
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+        let no = finished(cx, waiting).await.unwrap_err();
+        assert!(no.contains("didn't open the page"), "{no}");
+        has_browser.set(true);
+        opened.borrow_mut().clear();
+        let waiting = start(&client, "checkout_handoff", handoff.clone());
+        let (request, ..) = card(&trek, cx, &id).await;
         trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
         let said = text_of(&finished(cx, waiting).await.unwrap());
         assert!(said.contains("Trek doesn't know"), "{said}");

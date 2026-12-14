@@ -1424,13 +1424,19 @@ impl Run<'_> {
             .await?;
         // What was just checked (and asked about, if it needed asking) is what's done: the
         // typing and the Enter after it each read the field again as they act.
-        let (guard, enter) = (self.guard(&probe), core::guard(&probe));
+        let guard = self.guard(&probe);
         let _guard = self.guard_forms();
         let filled = self.filled_in_front();
         let v = self
             .page_js(
                 "type",
-                &[json!(r), json!(text), json!(clear), guard, json!(filled)],
+                &[
+                    json!(r),
+                    json!(text),
+                    json!(clear),
+                    guard.clone(),
+                    json!(filled),
+                ],
             )
             .await?;
         let mut out = if filled {
@@ -1445,7 +1451,10 @@ impl Run<'_> {
         if submit {
             let (before, tabs) = (self.page()?, self.tab_ids()?);
             let key = core::parse_key("Enter")?;
-            let pressed = self.page_js("press", &[key, json!(r), enter]).await?;
+            let pressed = self
+                .page_js("press", &[key, json!(r), core::after_typing(guard)])
+                .await
+                .map_err(|e| format!("The text was typed, but Enter wasn't pressed. {e}"))?;
             out.push_str(&format!(" {}.", did(&pressed)));
             out.push_str(&self.aftermath(&before, &tabs).await?);
         }
@@ -1557,6 +1566,7 @@ impl Run<'_> {
         let said = self.recv(rx, EVAL_WAIT).await.unwrap_or_default();
         match (said.as_str(), field) {
             ("filled", _) | ("ok", _) => Ok(()),
+            ("cleared", _) => Err(format!("Trek put it in {r}, and the page emptied the field. Take a browser_snapshot to see what the page wants, or ask the user to sign in themselves.")),
             ("moved", _) => Err(format!("The page isn't at {origin} any more, so nothing was filled.")),
             ("scripted", _) => Err("An agent ran a script in this page, so Trek won't fill a sign-in into it until it reloads. Reload it (browser_reload), then ask again.".into()),
             ("copied", _) => Err(format!("More than one element on the page is {r} now. Take a browser_snapshot and use the field's new ref.")),

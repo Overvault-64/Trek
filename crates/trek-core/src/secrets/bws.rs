@@ -2,14 +2,14 @@
 //! access token. The token and the server it's for (Bitwarden's US or EU cloud, or the user's own)
 //! are one Keychain item, so no file on disk says where the token is sent.
 //!
-//! `bws` signs in afresh on every run unless it keeps its session, and Bitwarden limits how many
-//! one address may start, so Trek keeps that session (`bws` encrypts it with the token) in its own
-//! data folder instead of `~/.config/bws`, and deletes it with the token.
+//! `bws` is told its server on the command line, so no file it reads says where the token goes. It
+//! then signs in afresh on every run and keeps its session under its home, which is a folder made
+//! for the run (on Windows it goes by the account's own home, where Trek deletes it after the run).
 
 use super::Provider;
 use super::providers::{Alone, FETCH_TIMEOUT, STATUS_TIMEOUT, held, program, server};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -55,25 +55,6 @@ impl Access {
     }
 }
 
-fn state_dir() -> PathBuf {
-    crate::paths::data_dir().join("secret-tools").join("bws")
-}
-
-/// `bws`'s configuration for one run: its server, and where it keeps its session.
-fn config(server: &str, state: &Path) -> String {
-    // A JSON string is a TOML basic string.
-    let quoted = |s: &str| serde_json::Value::from(s).to_string();
-    let servers = if server.is_empty() {
-        "server_api = \"https://api.bitwarden.com\"\nserver_identity = \"https://identity.bitwarden.com\"\n".to_string()
-    } else {
-        format!("server_base = {}\n", quoted(server))
-    };
-    format!(
-        "[profiles.default]\n{servers}state_dir = {}\n",
-        quoted(&state.to_string_lossy())
-    )
-}
-
 fn run(
     bws: &Path,
     access: &Access,
@@ -82,30 +63,32 @@ fn run(
 ) -> Result<Zeroizing<String>, String> {
     super::remember_value("BWS_ACCESS_TOKEN", &access.token);
     let alone = Alone::new("bws")?;
-    let state = state_dir();
-    let file = alone.home().join("config.toml");
-    trek_private::create_dir(&state)
-        .and_then(|()| trek_private::write(&file, config(&access.server, &state).as_bytes()))
-        .map_err(|e| format!("Trek couldn't set up bws ({}).", e.kind()))?;
     let mut args = args.to_vec();
-    // Said outright too: it wins over the file, which another program of the user's could change
-    // in the moment before bws reads it.
     let server = if access.server.is_empty() {
         US
     } else {
         &access.server
     };
     args.extend(["--server-url", server, "--output", "json", "--color", "no"]);
-    alone.run(
+    let out = alone.run(
         bws,
         "BWS_",
         &args,
-        &[
-            ("BWS_ACCESS_TOKEN", &access.token),
-            ("BWS_CONFIG_FILE", &file.to_string_lossy()),
-        ],
+        &[("BWS_ACCESS_TOKEN", &access.token)],
         timeout,
-    )
+    );
+    #[cfg(windows)]
+    if let (Some(home), Some(id)) = (std::env::home_dir(), token_id(&access.token)) {
+        let _ = std::fs::remove_file(home.join(".config").join("bws").join("state").join(id));
+    }
+    out
+}
+
+/// The id in an access token (`0.<id>.<secret>:<key>`), which `bws` names its session's file by.
+#[cfg(any(windows, test))]
+fn token_id(token: &str) -> Option<String> {
+    let id = token.split('.').nth(1)?;
+    uuid::Uuid::parse_str(id).ok().map(|id| id.to_string())
 }
 
 fn projects(bws: &Path, access: &Access) -> Result<usize, String> {
@@ -146,22 +129,20 @@ pub fn save(token: &str, at: &str) -> Result<(), String> {
     };
     let bws = program(Provider::BitwardenSecrets)
         .ok_or("Bitwarden's Secrets Manager CLI (bws) isn't installed.")?;
-    forget_session();
+    forget_names();
     projects(&bws, &access).map_err(|e| format!("Bitwarden didn't take it: {e}"))?;
     let kept = Zeroizing::new(serde_json::to_string(&access).map_err(|e| e.to_string())?);
     crate::keychain::write(ACCOUNT, &kept).map_err(|e| e.to_string())
 }
 
-/// Forget the token, and the session `bws` kept with it: Bitwarden honours one for a while after
-/// its token is revoked.
+/// Forget the token.
 pub fn forget() {
     let _ = crate::keychain::delete(ACCOUNT);
-    forget_session();
+    forget_names();
 }
 
-fn forget_session() {
+fn forget_names() {
     NAMES.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let _ = std::fs::remove_dir_all(state_dir());
 }
 
 /// A secret's id and its name. `bws` lists the value too: nothing here reads it out of the JSON,
@@ -174,24 +155,26 @@ pub struct Name {
 
 /// How long a list of names is used again: each one is a call that carries every value.
 const NAMES_FRESH: Duration = Duration::from_secs(300);
-static NAMES: std::sync::Mutex<Option<(std::time::Instant, Vec<Name>)>> =
+static NAMES: std::sync::Mutex<Option<(String, std::time::Instant, Vec<Name>)>> =
     std::sync::Mutex::new(None);
 
 /// The secrets the machine account reaches, by name. Blocking (runs `bws`).
 pub fn names() -> Result<Vec<Name>, String> {
-    if let Some((at, names)) = &*NAMES.lock().unwrap_or_else(|e| e.into_inner())
+    let access = Access::read(&held(ACCOUNT, Provider::BitwardenSecrets)?);
+    let of = super::fingerprint(&[&access.server, &access.token]);
+    if let Some((had, at, names)) = &*NAMES.lock().unwrap_or_else(|e| e.into_inner())
+        && *had == of
         && at.elapsed() < NAMES_FRESH
     {
         return Ok(names.clone());
     }
     let bws = program(Provider::BitwardenSecrets)
         .ok_or("Bitwarden's Secrets Manager CLI (bws) isn't installed.")?;
-    let access = Access::read(&held(ACCOUNT, Provider::BitwardenSecrets)?);
     let out = run(&bws, &access, &["secret", "list"], STATUS_TIMEOUT)?;
     let names: Vec<Name> =
         serde_json::from_str(&out).map_err(|_| "Bitwarden's answer wasn't JSON.".to_string())?;
     *NAMES.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((std::time::Instant::now(), names.clone()));
+        Some((of, std::time::Instant::now(), names.clone()));
     Ok(names)
 }
 
@@ -230,17 +213,9 @@ mod tests {
         let new = Access::read(&kept);
         assert_eq!((new.server.as_str(), new.token.as_str()), (EU, "t"));
 
-        let us = config("", Path::new("/data/x \"y\""));
-        assert!(
-            us.contains("server_api = \"https://api.bitwarden.com\""),
-            "{us}"
-        );
-        assert!(us.contains(r#"state_dir = "/data/x \"y\"""#), "{us}");
-        let eu = config(EU, Path::new("/data"));
-        assert!(
-            eu.contains("server_base = \"https://vault.bitwarden.eu\"") && !eu.contains(".com"),
-            "{eu}"
-        );
+        let id = uuid::Uuid::new_v4().to_string();
+        assert_eq!(token_id(&format!("0.{id}.secret:key")), Some(id));
+        assert_eq!(token_id("0.../../x.secret:key"), None);
     }
 
     #[test]

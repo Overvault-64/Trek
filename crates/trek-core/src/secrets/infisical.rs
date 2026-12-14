@@ -48,8 +48,15 @@ impl Drop for Identity {
     }
 }
 
-/// The access token under way and when Trek got it.
-static TOKEN: Mutex<Option<(Instant, Zeroizing<String>)>> = Mutex::new(None);
+/// The access token under way: which identity and server it's for (`fingerprint`), when Trek got
+/// it, and the token. A sign-in that ends after the user connected another is never sent there.
+static TOKEN: Mutex<Option<(String, Instant, Zeroizing<String>)>> = Mutex::new(None);
+
+impl Identity {
+    fn fingerprint(&self) -> String {
+        super::fingerprint(&[&self.server, &self.client_id, &self.client_secret])
+    }
+}
 
 fn run(
     infisical: &Path,
@@ -99,17 +106,18 @@ fn sign_in(infisical: &Path, identity: &Identity) -> Result<Zeroizing<String>, S
         return Err("it didn't hand over an access token".into());
     }
     super::remember_value("INFISICAL_TOKEN", &token);
-    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), token.clone()));
+    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((identity.fingerprint(), Instant::now(), token.clone()));
     Ok(token)
 }
 
-fn kept_token() -> Option<Zeroizing<String>> {
+fn kept_token(of: &Identity) -> Option<Zeroizing<String>> {
     TOKEN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .filter(|(at, _)| at.elapsed() < SESSION)
-        .map(|(_, t)| t.clone())
+        .filter(|(who, at, _)| *who == of.fingerprint() && at.elapsed() < SESSION)
+        .map(|(.., t)| t.clone())
 }
 
 fn forget_token() {
@@ -134,7 +142,7 @@ pub fn status() -> Infisical {
     match identity(&kept) {
         Err(why) => Infisical::Identity(String::new(), Err(why)),
         Ok(who) => {
-            let took = match kept_token() {
+            let took = match kept_token(&who) {
                 Some(_) => Ok(()),
                 None => sign_in(&infisical, &who).map(|_| ()),
             };
@@ -207,7 +215,7 @@ pub(super) fn fetch(reference: &Reference) -> Result<Zeroizing<String>, String> 
         )
     };
     let signed_in = || sign_in(&infisical, &identity).map_err(|e| format!("Infisical: {e}."));
-    let out = match kept_token() {
+    let out = match kept_token(&identity) {
         // One that ran out, or was revoked: once more, signed in afresh.
         Some(token) => match get(&token) {
             Err(_) => get(&signed_in()?),
@@ -224,4 +232,30 @@ pub(super) fn fetch(reference: &Reference) -> Result<Zeroizing<String>, String> 
         ));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_is_used_for_the_identity_it_was_for_alone() {
+        let identity = |server: &str, secret: &str| Identity {
+            server: server.into(),
+            client_id: "client".into(),
+            client_secret: secret.into(),
+        };
+        let first = identity("https://eu.infisical.com", "a");
+        *TOKEN.lock().unwrap() = Some((
+            first.fingerprint(),
+            Instant::now(),
+            Zeroizing::new("session".into()),
+        ));
+        assert!(kept_token(&first).is_some());
+        // Another server, or another identity there: a token from before isn't sent.
+        assert!(kept_token(&identity("https://secrets.example.com", "a")).is_none());
+        assert!(kept_token(&identity("https://eu.infisical.com", "b")).is_none());
+        forget_token();
+        assert!(kept_token(&first).is_none());
+    }
 }
