@@ -1170,6 +1170,9 @@ nonisolated enum ClientMessage {
     case integrationIcon(integration: String?, bot: String?, pal: Int?)
 
     static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    /// What this app can do that an older one couldn't, where the Mac has to know: show one of
+    /// Muse's requests whole and allow it, so Muse can say it's answered here.
+    static let can = ["allow_muse"]
     /// The build (the number of commits it was built from, `install-device.sh`).
     static let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
 
@@ -1179,10 +1182,10 @@ nonisolated enum ClientMessage {
         switch self {
         case .pair(let code, let deviceId, let deviceName):
             o = ["type": "pair", "protocol": trekProtocolVersion, "code": code, "device_id": deviceId,
-                 "device_name": deviceName, "app_version": Self.appVersion, "platform": "ios"]
+                 "device_name": deviceName, "app_version": Self.appVersion, "platform": "ios", "can": Self.can]
         case .hello(let deviceId, let token):
             o = ["type": "hello", "protocol": trekProtocolVersion, "device_id": deviceId, "token": token,
-                 "app_version": Self.appVersion, "platform": "ios"]
+                 "app_version": Self.appVersion, "platform": "ios", "can": Self.can]
         case .subscribe(let threadId, let afterSeq, let limit):
             o = ["type": "subscribe", "thread_id": threadId, "after_seq": afterSeq.map { $0 as Any } ?? NSNull()]
             if let limit { o["limit"] = limit }

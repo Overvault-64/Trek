@@ -1043,6 +1043,7 @@ mod tests {
             last_seen_at: None,
             app_version: None,
             platform: platform.map(str::to_string),
+            can: vec![],
         };
         let (phones, machines) = phones_then_machines(vec![
             device("iphone", Some("ios")),

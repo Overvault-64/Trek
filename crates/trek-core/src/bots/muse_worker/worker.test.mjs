@@ -143,7 +143,7 @@ test('a line opened with a key that was then replaced can\'t put the old keys ba
 test('turning it off ends Muse\'s key, the socket and what\'s waiting at once', async () => {
   const w = setup({ waits: { take: 1000, answer: 5000 } });
   const t = await w.connect({ answer: () => null });
-  const waiting = w.call('start_thread', { project_id: 'p', prompt: 'x', request_id: 'r'.repeat(8) });
+  const waiting = w.call('start_thread', { project: 'p', prompt: 'x', request_id: 'r'.repeat(8) });
   await tick(10);
   assert.equal((await w.get('/trek', { method: 'DELETE', headers: { authorization: `Bearer ${w.muse}` } })).status, 401, 'Muse can\'t');
   assert.equal((await w.get('/trek', { method: 'DELETE', headers: { authorization: `Bearer ${w.trek}` } })).status, 204);
@@ -156,12 +156,12 @@ test('Trek closed, asleep or gone mid-call is said plainly, and a call given up 
   const w = setup();
   const first = await w.connect();
   first.s.close(1000);
-  assert.match((await w.call('list_projects')).content[0].text, /isn't connected/);
+  assert.match((await w.call('list_projects')).content[0].text, /^Trek is closed, or its computer is asleep or offline\.$/);
   // Asleep: the socket looks open and says nothing.
   const t = await w.connect({ take: false });
   const asleep = await w.call('start_thread', {});
   assert.equal(asleep.isError, true);
-  assert.match(asleep.content[0].text, /asleep.*Nothing was done/);
+  assert.match(asleep.content[0].text, /^Trek is closed, or its computer is asleep or offline, so nothing was done\.$/);
   // Awake again, it finds the old call in its queue and asks for it.
   const call = t.seen.find(f => f.type === 'call');
   await t.say({ type: 'take', id: call.id });
@@ -264,7 +264,7 @@ test('a call that never finishes arriving is given up on', async () => {
 });
 
 test('the tools say what they are, and none answers for the person', () => {
-  assert.deepEqual(TOOLS.map(t => t.name), ['list_projects', 'list_threads', 'read_thread', 'needs_you', 'start_thread', 'send_message', 'stop_thread']);
+  assert.deepEqual(TOOLS.map(t => t.name), ['list_threads', 'read_thread', 'needs_you', 'list_projects', 'start_thread', 'send_message', 'stop_thread']);
   for (const t of TOOLS) {
     const kind = t.description.split('.')[0];
     assert.ok(['Read', 'Write', 'Sensitive write'].includes(kind), t.name);

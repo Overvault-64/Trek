@@ -53,7 +53,7 @@ pub(crate) fn from_muse(ws: &Workspace, ix: usize, cx: &App) -> AnyElement {
 }
 
 /// How the line stands, in words, and whether that's good, wrong, or on its way.
-fn words(state: &State) -> (String, Option<bool>) {
+pub(crate) fn words(state: &State) -> (String, Option<bool>) {
     match state {
         State::Connecting => ("Connecting…".into(), None),
         State::Connected => ("Connected".into(), Some(true)),
@@ -332,6 +332,10 @@ impl BotsView {
             .collect();
         if projects.is_empty() {
             out.push(caption("Open a project in Trek first.", cx));
+        } else {
+            let sees =
+                "In those switched on, Muse can read thread titles and what your agents say.";
+            out.push(caption(sees, cx));
         }
         let line = cx.theme().foreground.opacity(0.08);
         for (n, (name, path)) in projects.into_iter().enumerate() {

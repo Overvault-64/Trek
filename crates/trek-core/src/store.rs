@@ -1713,6 +1713,22 @@ impl Store {
             .collect())
     }
 
+    /// The last `most` items of the transcript, in order: the end of a long one without the rest.
+    pub fn last_items(&self, thread_id: &str, most: usize) -> Result<Vec<Item>> {
+        self.with(|c| {
+            let mut st = c.prepare_cached(
+                "SELECT data FROM items WHERE thread_id = ?1 ORDER BY seq DESC LIMIT ?2",
+            )?;
+            let rows = st.query_map(params![thread_id, most as i64], |r| r.get::<_, String>(0))?;
+            let mut items: Vec<Item> = rows
+                .filter_map(|r| r.ok())
+                .filter_map(|data| serde_json::from_str(&data).ok())
+                .collect();
+            items.reverse();
+            Ok(items)
+        })
+    }
+
     /// The transcript with each item's stable id, in order.
     pub fn items_with_ids(&self, thread_id: &str) -> Result<Vec<(String, Item)>> {
         self.with(|c| {
@@ -2619,6 +2635,10 @@ mod tests {
 
         // Appending after a delete continues the order.
         s.append_items(&t.id, [("5", &said("five"))]).unwrap();
+        // The end of one, in order, and no other thread's.
+        let last = |n| s.last_items(&t.id, n).unwrap();
+        assert_eq!(last(2), [said("four"), said("five")]);
+        assert_eq!(last(9), s.items(&t.id).unwrap());
         assert_eq!(s.truncate_after(&t.id, "2").unwrap(), 2);
         assert_eq!(texts(&s, &t.id), ["one", "TWO"]);
         assert!(s.truncate_after(&t.id, "x").is_err());

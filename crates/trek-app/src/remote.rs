@@ -49,6 +49,7 @@ pub mod link;
 mod look;
 mod machines;
 mod media;
+mod muse;
 mod notes;
 pub mod phone_update;
 mod queue;
