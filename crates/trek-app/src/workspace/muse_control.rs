@@ -58,7 +58,7 @@ pub fn is_card(request: &str) -> bool {
 
 /// The most starts that came to nothing told of unasked.
 const UNDONE: usize = 3;
-/// How much of a thread's end is read for what it said last.
+/// How much of the end of a thread that isn't in memory is read for what it said last.
 const TAIL: usize = 60;
 
 /// How often a waiting call looks whether the person has answered.
@@ -1001,11 +1001,11 @@ impl Workspace {
         }
     }
 
-    /// What `thread`'s agent said last, and when its last turn ended: from its end only, however
-    /// long it is.
+    /// What `thread`'s agent said last, and when its last turn ended. One at work is in memory, and
+    /// may have said it hundreds of steps ago. Another is read from its end only, however long it
+    /// is: its answer is there.
     fn muse_last_words(&self, thread: &str) -> (Option<String>, Option<i64>) {
         let end = |items: &[Item]| {
-            let items = &items[items.len().saturating_sub(TAIL)..];
             let at = items.iter().rev().find_map(|i| match i {
                 Item::TurnEnd { at, .. } => Some(*at),
                 _ => None,

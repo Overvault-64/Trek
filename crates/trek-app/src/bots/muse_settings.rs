@@ -332,6 +332,10 @@ impl BotsView {
             .collect();
         if projects.is_empty() {
             out.push(caption("Open a project in Trek first.", cx));
+        } else {
+            let sees =
+                "In those switched on, Muse can read thread titles and what your agents say.";
+            out.push(caption(sees, cx));
         }
         let line = cx.theme().foreground.opacity(0.08);
         for (n, (name, path)) in projects.into_iter().enumerate() {
