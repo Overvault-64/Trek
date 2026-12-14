@@ -49,6 +49,11 @@ pub struct BotOfThread {
     pub access: Access,
     /// It may only read with its connections, here (the staff's lead, `super::bot_staff`).
     pub reads_only: bool,
+    /// No Allow rule of the owner's, in Trek or in the agent's settings, answers for them here
+    /// (`trek_agents::BotSession::asks_all`).
+    pub asks_all: bool,
+    /// Its session is kept off the web (`trek_agents::BotSession::offline`).
+    pub offline: bool,
 }
 
 /// What Trek says to one of a bot's calls to a connection.
@@ -188,13 +193,26 @@ impl Workspace {
     /// The Trek bot thread `thread` works for: one of its own conversations (its chat, a run of
     /// its routine, a chat app's), or its part in a group.
     pub fn thread_bot(&self, thread: &str) -> Option<BotOfThread> {
-        let b = self.bot(&self.bot_of_thread(thread)?)?;
-        let t = b.trek.as_ref()?;
+        let id = self.bot_of_thread(thread)?;
+        let Some((b, t)) = self.bot(&id).and_then(|b| Some((b, b.trek.as_ref()?))) else {
+            // Its bot is gone, and what it was given with it: never an ordinary thread, which
+            // would have everything of the owner's.
+            return Some(BotOfThread {
+                id,
+                name: "A bot that was removed".into(),
+                access: Access::safe(),
+                reads_only: true,
+                asks_all: true,
+                offline: true,
+            });
+        };
         let mut bot = BotOfThread {
             id: b.id.clone(),
             name: b.name.clone(),
             access: t.access.clone().unwrap_or_default(),
             reads_only: false,
+            asks_all: false,
+            offline: false,
         };
         self.staff_access(thread, &mut bot);
         Some(bot)
@@ -519,6 +537,8 @@ mod tests {
             name: "Maple".into(),
             access,
             reads_only: false,
+            asks_all: false,
+            offline: false,
         }
     }
 

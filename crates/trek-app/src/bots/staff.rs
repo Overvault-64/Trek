@@ -571,6 +571,7 @@ impl BotsView {
     /// Lines over the page: the pause, a day's limit reached, a message that didn't go.
     fn staff_notices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
+        let altered = self.workspace.read(cx).bots.staff.altered;
         let (paused, over) = {
             let ws = self.workspace.read(cx);
             let staff = ws.staff();
@@ -587,7 +588,15 @@ impl BotsView {
             }
             (staff.paused, over)
         };
-        if paused {
+        if paused && altered {
+            out.push(banner(
+                "staff-paused",
+                "The staff's file was changed outside Trek, so it's paused and no limit is raised. Check who is on it and what waits before you resume.",
+                None,
+                true,
+                cx,
+            ));
+        } else if paused {
             out.push(banner(
                 "staff-paused",
                 "Staff is paused. Every bot on it has stopped, and what they were doing waits for Resume staff.",
@@ -1028,7 +1037,7 @@ impl BotsView {
                                 el.child(quote(
                                     "task-answer",
                                     match t.outside {
-                                        true => format!("{name} answered, from outside this Mac"),
+                                        true => format!("{name} answered, from outside Trek"),
                                         false => format!("{name} answered"),
                                     },
                                     &t.answer,
@@ -1363,7 +1372,7 @@ impl BotsView {
                                         .bg(theme.foreground.opacity(0.06))
                                         .text_size(to_rems(text::META))
                                         .text_color(muted)
-                                        .child("From outside this Mac"),
+                                        .child("From outside Trek"),
                                 )
                             }),
                     )
@@ -1460,7 +1469,7 @@ impl BotsView {
                 None if on && editing && trek => {
                     format!("{} of {} today", dollars(*spent), dollars(*limit))
                 }
-                None if !trek => "A Grok Bot routine: its tasks leave this Mac".into(),
+                None if !trek => "A Grok Bot routine: its tasks leave Trek".into(),
                 None => b.role(),
             };
             let bid = b.id.clone();
@@ -1908,7 +1917,7 @@ fn task_standing(ws: &Workspace, r: &Request, t: &Task, cx: &App) -> Standing {
             mood: Mood::Happy,
             mark: dot(crate::palette::emerald(cx)),
             words: match t.outside {
-                true => "Answered, from outside this Mac".into(),
+                true => "Answered, from outside Trek".into(),
                 false => "Answered".into(),
             },
             color: muted,

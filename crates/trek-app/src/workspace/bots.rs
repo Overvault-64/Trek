@@ -692,9 +692,11 @@ impl Workspace {
     /// Forget a bot, its log and its credential. Trek bots' threads stay, as any thread.
     pub fn bot_remove(&mut self, id: &str, cx: &mut Context<Self>) {
         let trek = self.bot(id).is_some_and(|b| b.platform == Platform::Trek);
+        // It stops first, while Trek still knows which threads are its and what it may do there.
+        self.staff_drop_bot(id, cx);
+        self.bot_stop_everywhere(id, cx);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
-        self.staff_drop_bot(id, cx);
         // Its browser profile goes with it: no sign-in of the bot's is kept.
         if trek {
             crate::panels::browser::remove_bot_profile(id);

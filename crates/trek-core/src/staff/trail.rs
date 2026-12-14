@@ -2,16 +2,26 @@
 //! between staff bots, and everything that was refused, held or allowed on the way
 //! (`super::bus`). Kept as the connections' log is (`crate::secrets::audit`): private, each line
 //! carrying the hash of the one before, the newest line's hash in the Keychain, secrets taken
-//! out, a year kept, never sent anywhere.
+//! out, a year kept, never sent anywhere. Changed outside Trek, it says so from then on.
 
 use crate::secrets::audit::{self, Integrity};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+/// The Keychain's name for `what` the staff keeps there, in this data folder: the newest line's
+/// hash ([`head_account`]), or the state's ([`super::bus::seal_account`]).
+pub(super) fn account(what: &str) -> String {
+    let folder = audit::hash(&dir().to_string_lossy());
+    format!("audit:staff:{what}:{}", &folder[..12])
+}
+
 /// The Keychain's name for the newest line's hash.
-pub const HEAD_ACCOUNT: &str = "audit:staff";
+pub fn head_account() -> String {
+    account("trail")
+}
 
 /// How long lines are kept.
 pub const RETENTION_DAYS: i64 = 365;
@@ -47,6 +57,8 @@ pub enum Kind {
     Resumed,
     /// Who is on the staff changed.
     Changed,
+    /// Trek found its own files changed by something else.
+    Altered,
 }
 
 impl Kind {
@@ -64,6 +76,7 @@ impl Kind {
             Kind::Paused => "Paused",
             Kind::Resumed => "Resumed",
             Kind::Changed => "Staff changed",
+            Kind::Altered => "Changed outside Trek",
         }
     }
 }
@@ -110,13 +123,42 @@ pub fn file() -> PathBuf {
     dir().join("bus.jsonl")
 }
 
-/// One writer at a time, in this process.
-static WRITING: Mutex<()> = Mutex::new(());
+/// One writer at a time, in this process, and the hash of the last line it wrote, by file.
+static WRITING: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
-/// Add `entry` (its `at`, when unset, and `prev` are filled in), secrets taken out.
-pub fn append(mut entry: Entry) -> std::io::Result<()> {
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+/// Add `entry` (its `at`, when unset, and `prev` are filled in), secrets taken out. When the last
+/// line isn't the one Trek wrote, a line saying so goes first: going on from a changed trail would
+/// make it whole again.
+pub fn append(entry: Entry) -> std::io::Result<()> {
+    let mut last = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     trek_private::create_dir(&dir())?;
+    let path = file();
+    let newest = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .rfind(|l| !l.trim().is_empty())
+        .map(audit::hash);
+    let ours = last
+        .get(&path)
+        .cloned()
+        .or_else(|| crate::keychain::read(&head_account()).found());
+    if ours.is_some() && ours != newest {
+        let hash = write(Entry {
+            kind: Kind::Altered,
+            from: "trek".into(),
+            from_name: "Trek".into(),
+            text: "The trail was changed outside Trek. What stands before this line may not be all that happened.".into(),
+            ..Default::default()
+        })?;
+        last.insert(path.clone(), hash);
+    }
+    let hash = write(entry)?;
+    last.insert(path, hash);
+    Ok(())
+}
+
+/// Write one line, after whatever is there: its hash.
+fn write(mut entry: Entry) -> std::io::Result<String> {
     let path = file();
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     entry.prev = existing
@@ -155,8 +197,9 @@ pub fn append(mut entry: Entry) -> std::io::Result<()> {
         let mut f = std::fs::OpenOptions::new().append(true).open(&path)?;
         f.write_all(format!("{line}\n").as_bytes())?;
     }
-    let _ = crate::keychain::write(HEAD_ACCOUNT, &audit::hash(&line));
-    Ok(())
+    let hash = audit::hash(&line);
+    let _ = crate::keychain::write(&head_account(), &hash);
+    Ok(hash)
 }
 
 /// The newest `limit` entries, newest first, and whether the trail holds together.
@@ -165,7 +208,15 @@ pub fn read(limit: usize) -> (Vec<Entry>, Integrity) {
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let integrity = audit::check(&lines, &crate::keychain::read(HEAD_ACCOUNT));
+    let mut integrity = audit::check(&lines, &crate::keychain::read(&head_account()));
+    // Found changed once, it stays so: what went is gone.
+    if matches!(integrity, Integrity::Intact | Integrity::Unchecked)
+        && let Some(at) = lines
+            .iter()
+            .position(|l| serde_json::from_str::<Entry>(l).is_ok_and(|e| e.kind == Kind::Altered))
+    {
+        integrity = Integrity::Broken(at + 1);
+    }
     let entries = lines
         .iter()
         .rev()

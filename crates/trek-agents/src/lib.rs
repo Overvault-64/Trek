@@ -117,6 +117,51 @@ pub struct SessionConfig {
 pub struct BotSession {
     /// Permission rules for this bot alone, tried before the user's.
     pub rules: Vec<trek_core::permission_rules::PermissionRule>,
+    /// Every edit, command and fetch is the user's call: no rule of theirs, in Trek or in the
+    /// agent's own settings, waves one through (a staff bot whose task may carry words from
+    /// outside).
+    pub asks_all: bool,
+    /// Nothing reaches it from the web: no fetch, no search, and no shell to do it with where
+    /// the agent can read without one (the staff's lead).
+    pub offline: bool,
+}
+
+impl BotSession {
+    /// The rules its session is held to, `user`'s among them.
+    fn rules(
+        &self,
+        user: &[trek_core::permission_rules::PermissionRule],
+    ) -> Vec<trek_core::permission_rules::PermissionRule> {
+        use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
+        let mut rules: Vec<PermissionRule> = match self.offline {
+            true => [
+                (RuleKind::Fetch, "*"),
+                (RuleKind::Tool, "WebFetch"),
+                (RuleKind::Tool, "WebSearch"),
+            ]
+            .map(|(kind, pattern)| PermissionRule::new(kind, pattern, RuleAction::Deny))
+            .to_vec(),
+            false => vec![],
+        };
+        rules.extend(
+            self.rules
+                .iter()
+                .chain(user)
+                .filter(|r| !self.asks_all || r.action != RuleAction::Allow)
+                .cloned(),
+        );
+        rules
+    }
+}
+
+/// The permission rules for the session whose task is running, as [`SessionConfig::rules`] has
+/// them: for where an agent's code has no config at hand.
+pub(crate) fn session_rules() -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
+    let current = trek_core::permission_rules::current();
+    match SESSION_BOT.try_with(Clone::clone).ok().flatten() {
+        Some(b) => std::sync::Arc::new(b.rules(&current)),
+        None => current,
+    }
 }
 
 impl SessionConfig {
@@ -131,10 +176,8 @@ impl SessionConfig {
     pub fn rules(&self) -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
         let current = trek_core::permission_rules::current();
         match &self.bot {
-            Some(b) if !b.rules.is_empty() => {
-                std::sync::Arc::new(b.rules.iter().chain(current.iter()).cloned().collect())
-            }
-            _ => current,
+            Some(b) => std::sync::Arc::new(b.rules(&current)),
+            None => current,
         }
     }
 }
@@ -799,6 +842,13 @@ pub enum AgentEvent {
         tokens: TokenUsage,
         cost: Option<UsageCost>,
     },
+    /// What the running turn has used so far, all of it, in dollars at API prices, and the tokens
+    /// with no price known here. Only a bot's session says, where its agent does: a bot is held
+    /// to a day's limit while it works, not once it's done. [`AgentEvent::Usage`] takes its place.
+    Spending {
+        usd: f64,
+        unpriced: u64,
+    },
     /// How the session is billed, once the agent has said which login it uses.
     Billing(Billing),
     /// A sub-agent (keyed by the tool call that launched it) started, moved on, or finished.
@@ -973,6 +1023,8 @@ tokio::task_local! {
     /// Whether the session whose task is running can be reopened (`Reopens`), for an agent that
     /// says so only once it's up.
     static SESSION_REOPENS: Reopens;
+    /// The bot the session whose task is running works for (`session_rules`).
+    static SESSION_BOT: Option<BotSession>;
     /// The account the running task's agent processes sign in with (`on_account`).
     static ACCOUNT_HOME: Option<trek_core::accounts::AccountHome>;
 }
@@ -1259,22 +1311,25 @@ pub fn start_on(
     supervise(
         SESSION_LOG.scope(
             log.clone(),
-            SESSION_REOPENS.scope(reopens.clone(), async move {
-                on_account(account.as_ref(), async move {
-                    match &config.agent {
-                        AgentId::ClaudeCode => claude::run(config, cmd_rx, events).await,
-                        AgentId::Codex => codex::run(config, cmd_rx, events).await,
-                        AgentId::Direct(p) if trek_core::catalog::is_mock(p) => {
-                            mock::run(config, cmd_rx, events).await
+            SESSION_REOPENS.scope(
+                reopens.clone(),
+                SESSION_BOT.scope(config.bot.clone(), async move {
+                    on_account(account.as_ref(), async move {
+                        match &config.agent {
+                            AgentId::ClaudeCode => claude::run(config, cmd_rx, events).await,
+                            AgentId::Codex => codex::run(config, cmd_rx, events).await,
+                            AgentId::Direct(p) if trek_core::catalog::is_mock(p) => {
+                                mock::run(config, cmd_rx, events).await
+                            }
+                            AgentId::Direct(_) => direct::run(config, cmd_rx, events).await,
+                            AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => {
+                                acp::run(config, cmd_rx, events).await
+                            }
                         }
-                        AgentId::Direct(_) => direct::run(config, cmd_rx, events).await,
-                        AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => {
-                            acp::run(config, cmd_rx, events).await
-                        }
-                    }
-                })
-                .await
-            }),
+                    })
+                    .await
+                }),
+            ),
         ),
         ev_tx,
     );

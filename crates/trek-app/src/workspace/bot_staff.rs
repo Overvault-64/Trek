@@ -37,7 +37,7 @@ pub const ALERT: &str = "staff";
 const UNPRICED_PER_M: f64 = 5.;
 
 /// Why a task for a routine waits on the owner.
-const LEAVES: &str = "Waits for your OK: it leaves this Mac";
+const LEAVES: &str = "Waits for your OK before it leaves Trek";
 
 #[derive(Default)]
 pub struct StaffState {
@@ -46,8 +46,18 @@ pub struct StaffState {
     pub open: bool,
     /// What each bot spent today, in dollars ([`Workspace::staff_count_spend`]).
     spent: HashMap<String, f64>,
+    /// What each thread's running turn has used so far, in dollars, and when it was told
+    /// ([`Workspace::staff_running`]).
+    running: HashMap<String, (f64, i64)>,
     /// Threads Trek is stopping (a pause, a limit): what they were on waits to be sent again.
     stopping: HashSet<String>,
+    /// Threads whose session started, or was started again, after an answer came in: it asks
+    /// about everything ([`Workspace::staff_access`]).
+    narrowed: HashSet<String>,
+    /// Its file was changed outside Trek: it's paused until the owner has looked.
+    pub altered: bool,
+    /// Why the last refusal was, when it's in the trail already.
+    refused: Option<String>,
     /// The trail's newest entries, newest first, as last read.
     trail: Option<(Vec<Entry>, Integrity)>,
 }
@@ -107,7 +117,28 @@ impl Workspace {
     }
 
     pub(super) fn staff_load(&mut self) {
-        self.bots.staff.staff = bus::load();
+        let (staff, kept) = bus::load();
+        self.bots.staff.staff = staff;
+        if !kept {
+            self.bots.staff.altered = true;
+            self.staff_log(Entry {
+                kind: Kind::Altered,
+                from: "trek".into(),
+                text: "The staff's file was changed outside Trek. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
+                ..Default::default()
+            });
+            self.staff_save();
+        }
+        // What a quit cut off goes on from Staff, not from its threads.
+        let cut: Vec<String> = self
+            .interrupted
+            .keys()
+            .filter(|t| self.staff().whose(t).is_some())
+            .cloned()
+            .collect();
+        for t in cut {
+            self.forget_interrupted(&t);
+        }
         // A bot removed while this wasn't looking has no work.
         let gone: Vec<String> = self
             .staff()
@@ -189,6 +220,33 @@ impl Workspace {
         }
     }
 
+    /// Why `bot` can't lead, in words for the owner. `None`: it can. What comes from outside
+    /// reaches the lead as a quote and no other way, so it runs on an agent Trek can keep off the
+    /// web and to reading: the others search and fetch by themselves.
+    pub fn staff_cant_lead(&self, bot: &Bot) -> Option<String> {
+        let Some(t) = &bot.trek else {
+            return Some("The lead is one of Trek's own bots.".into());
+        };
+        let agent = t
+            .agent
+            .as_deref()
+            .map(AgentId::from_key)
+            .filter(|a| self.ready_agents().contains(a))
+            .unwrap_or_else(|| self.draft_prefs.agent.clone());
+        let held = match &agent {
+            AgentId::ClaudeCode | AgentId::Codex => true,
+            AgentId::Direct(p) => trek_core::catalog::is_mock(p),
+            _ => false,
+        };
+        (!held).then(|| {
+            format!(
+                "{} runs on {}. The lead runs on Claude Code or Codex, which Trek can keep to reading. Change its agent in its settings, or pick another lead.",
+                bot.name,
+                agent.display_name()
+            )
+        })
+    }
+
     /// Make `members` the staff, led by `lead`.
     pub fn staff_set(
         &mut self,
@@ -199,6 +257,9 @@ impl Workspace {
         self.bots_ensure(cx);
         if self.bot(lead).is_none_or(|b| b.platform != Platform::Trek) {
             return Err("The lead is one of Trek's own bots.".into());
+        }
+        if let Some(why) = self.bot(lead).and_then(|b| self.staff_cant_lead(b)) {
+            return Err(why);
         }
         if !members.iter().any(|m| m.bot == lead) || members.len() < 2 {
             return Err("Choose a lead and at least one other bot.".into());
@@ -266,6 +327,54 @@ impl Workspace {
         self.staff_pump(cx);
     }
 
+    /// Every thread bot `id` works in: its own, its groups', the staff's, and the chats it
+    /// answers.
+    fn bot_every_thread(&self, id: &str) -> Vec<String> {
+        let mut threads: Vec<String> = self
+            .bot(id)
+            .and_then(|b| b.trek.as_ref())
+            .map(|t| t.threads.clone())
+            .unwrap_or_default();
+        threads.extend(self.bot_group_threads(id));
+        threads.extend(self.bot_staff_threads(id));
+        threads.extend(
+            self.bots
+                .bots
+                .iter()
+                .filter_map(|b| b.link.as_ref())
+                .filter(|l| l.answers.as_deref() == Some(id))
+                .flat_map(|l| l.threads.values().cloned()),
+        );
+        threads.sort();
+        threads.dedup();
+        threads
+    }
+
+    /// Bot `id` is about to be removed: what it's doing stops, and its sessions can ask nothing
+    /// more of Trek. One that isn't in a turn ends now; one that is, when its turn has.
+    pub(super) fn bot_stop_everywhere(&mut self, id: &str, cx: &mut Context<Self>) {
+        for t in self.bot_every_thread(id) {
+            self.staff_interrupt(&t, cx);
+            self.retire_ipc_session(&t);
+            self.staff_end_session(&t);
+        }
+    }
+
+    /// End thread `t`'s session, so its next message starts one with what it may do by then.
+    /// Mid-turn, it ends when the turn does.
+    fn staff_end_session(&mut self, t: &str) {
+        let Some(live) = self.live.get_mut(t) else {
+            return;
+        };
+        if live.turn_started.is_some() {
+            live.relaunch = true;
+        } else if let Some(tx) = live.commands.take() {
+            let _ = tx.try_send(trek_agents::Command::Shutdown);
+            live._events = None;
+            live.relaunch = false;
+        }
+    }
+
     /// Open Bots on Staff.
     pub fn open_staff(&mut self, cx: &mut Context<Self>) {
         self.bots_ensure(cx);
@@ -283,32 +392,35 @@ impl Workspace {
 
     // ---------- what it may do there ----------
 
-    /// Whether `thread` is the lead's on one of the owner's requests.
+    /// Whether `thread` is the lead's on one of the owner's requests, over or not.
     pub(super) fn staff_leads(&self, thread: &str) -> bool {
-        self.staff()
-            .of_thread(thread)
-            .is_some_and(|(r, bot)| r.lead == bot)
+        self.staff().whose(thread).is_some_and(|(_, lead)| lead)
     }
 
     /// `bot`'s access in `thread`, where that's a staff thread: never more than its own. The
-    /// lead only reads, and has none of Trek's tools, since it's the one bot that reads what
-    /// came from outside. Anyone else keeps their own, but is asked about every edit and command
-    /// once something was answered on the request: the task may have been shaped by it.
+    /// lead only reads, off the web, with no connection and none of Trek's tools: what comes from
+    /// outside reaches it as a quote in an answer and no other way. Anyone else keeps their own,
+    /// but is asked about every edit and command once something was answered on the request: the
+    /// task may have been shaped by it.
     pub(super) fn staff_access(&self, thread: &str, bot: &mut BotOfThread) {
-        let Some((r, who)) = self.staff().of_thread(thread) else {
+        let Some((_, lead)) = self.staff().whose(thread) else {
             return;
         };
-        let lead = r.lead == who;
-        if !lead && !r.heard() {
+        // A request that's no longer kept had its answers.
+        let heard = self
+            .staff()
+            .of_thread(thread)
+            .is_none_or(|(r, _)| r.heard());
+        if !lead && !heard {
             return;
         }
         bot.access.level = HandHolding::Supervised;
         bot.access.rules.retain(|r| r.action != RuleAction::Allow);
+        bot.asks_all = true;
         if lead {
             bot.reads_only = true;
-            bot.access.connections.retain(|g| {
-                !matches!(g, bots::access::Grant::Connection(n) if bots::access::is_trek_tool(n))
-            });
+            bot.offline = true;
+            bot.access.connections.clear();
         }
     }
 
@@ -357,9 +469,14 @@ impl Workspace {
             let Some(b) = self.bot(&m.bot).filter(|b| b.trek.is_some()) else {
                 continue;
             };
-            let mut threads: Vec<String> = b.trek.iter().flat_map(|t| t.threads.clone()).collect();
-            threads.extend(self.bot_group_threads(&b.id));
-            threads.extend(self.bot_staff_threads(&b.id));
+            let threads = self.bot_every_thread(&b.id);
+            // Turns under way, as far as their agents have said.
+            let running: f64 = threads
+                .iter()
+                .filter_map(|t| self.bots.staff.running.get(t))
+                .filter(|(_, at)| *at >= since)
+                .map(|(usd, _)| usd)
+                .sum();
             let rows: Vec<UsageRow> = self
                 .store
                 .usage_of(&threads)
@@ -377,7 +494,8 @@ impl Workspace {
             spent.insert(
                 b.id.clone(),
                 s.models.iter().map(|m| m.usd).sum::<f64>()
-                    + unpriced as f64 / 1e6 * UNPRICED_PER_M,
+                    + unpriced as f64 / 1e6 * UNPRICED_PER_M
+                    + running,
             );
         }
         self.bots.staff.spent = spent;
@@ -488,9 +606,28 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A turn in `thread` reported what it used: say when a limit is near or reached, and stop
-    /// who reached one.
+    /// A turn in `thread` reported what it used, all told.
     pub(super) fn staff_usage_kept(&mut self, thread: &str, cx: &mut Context<Self>) {
+        self.bots.staff.running.remove(thread);
+        self.staff_hold_to_limits(thread, cx);
+    }
+
+    /// `thread`'s turn has used this much so far: a bot is stopped when it reaches its limit, not
+    /// when it's done.
+    #[doc(hidden)]
+    pub fn staff_running(&mut self, thread: &str, usd: f64, unpriced: u64, cx: &mut Context<Self>) {
+        let Some(t) = self.thread(thread) else { return };
+        let unpriced = if free(&t.agent) { 0 } else { unpriced };
+        let usd = usd + unpriced as f64 / 1e6 * UNPRICED_PER_M;
+        self.bots
+            .staff
+            .running
+            .insert(thread.to_string(), (usd, now_ms()));
+        self.staff_hold_to_limits(thread, cx);
+    }
+
+    /// `thread` used something: say when a limit is near or reached, and stop who reached one.
+    fn staff_hold_to_limits(&mut self, thread: &str, cx: &mut Context<Self>) {
         let Some(bot) = self.bot_of_thread(thread).filter(|b| self.staff().has(b)) else {
             return;
         };
@@ -563,24 +700,7 @@ impl Workspace {
     /// Stop what bot `id` is doing now, in every one of its threads. Its work for the staff is
     /// held, to be sent again.
     fn staff_stop_bot(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(b) = self.bot(id).filter(|b| b.trek.is_some()) else {
-            return;
-        };
-        let mut threads: Vec<String> = b.trek.iter().flat_map(|t| t.threads.clone()).collect();
-        threads.extend(self.bot_group_threads(id));
-        threads.extend(self.bot_staff_threads(id));
-        // A chat app's, that it answers.
-        threads.extend(
-            self.bots
-                .bots
-                .iter()
-                .filter_map(|b| b.link.as_ref())
-                .filter(|l| l.answers.as_deref() == Some(id))
-                .flat_map(|l| l.threads.values().cloned()),
-        );
-        threads.sort();
-        threads.dedup();
-        for t in threads {
+        for t in self.bot_every_thread(id) {
             self.staff_interrupt(&t, cx);
         }
         // Sent and not begun, or held at its provider's own limit: no turn will end for it.
@@ -622,6 +742,7 @@ impl Workspace {
             return;
         }
         self.bots.staff.staff.paused = paused;
+        self.bots.staff.altered &= paused;
         self.staff_save();
         self.staff_log(Entry {
             kind: if paused { Kind::Paused } else { Kind::Resumed },
@@ -875,6 +996,7 @@ impl Workspace {
                         Ok(()) => {
                             if let Some(q) = self.bots.staff.staff.request_mut(&id) {
                                 q.stage = LeadStage::Sent;
+                                q.lead_by = Some(now_ms() + bus::DEADLINE_MS);
                             }
                         }
                         Err(why) => {
@@ -902,13 +1024,9 @@ impl Workspace {
                     if !grok {
                         return None;
                     }
-                    // What the lead writes may hold what it read here, or in an answer.
-                    let reads = self
-                        .bot(&r.lead)
-                        .and_then(|b| b.trek.as_ref())
-                        .and_then(|t| t.access.as_ref())
-                        .is_some_and(|a| !a.connections.is_empty());
-                    if (r.heard() || reads) && !t.allowed {
+                    // What the lead writes may hold what it read here, or in an answer, and
+                    // what's sent can't be called back.
+                    if !t.allowed {
                         return Some(LEAVES.to_string());
                     }
                     let (runs, first) = self.staff_grok_hour();
@@ -988,6 +1106,12 @@ impl Workspace {
         let Some(trek) = b.trek.clone() else {
             return Err("It isn't one of Trek's bots.".into());
         };
+        // Its agent may have been changed since it was made the lead.
+        if self.staff().request(request).is_some_and(|r| r.lead == bot)
+            && let Some(why) = self.staff_cant_lead(&b)
+        {
+            return Err(why);
+        }
         let r = self
             .staff()
             .request(request)
@@ -1039,6 +1163,9 @@ impl Workspace {
         if let Some(r) = self.bots.staff.staff.request_mut(request) {
             r.threads.insert(bot.to_string(), thread.clone());
         }
+        if heard || lead {
+            self.bots.staff.narrowed.insert(thread.clone());
+        }
         self.staff_save();
         self.bot_note(bot, "Was given a task by the staff", false);
         self.send_to(&thread, first, vec![], cx);
@@ -1048,20 +1175,18 @@ impl Workspace {
     /// `thread` runs at what its bot may do there now: a level or rules narrowed since its
     /// session started (an answer came in) take a new session.
     fn staff_hold_to_access(&mut self, thread: &str, cx: &mut Context<Self>) {
-        let Some(level) = self.thread_bot(thread).map(|b| b.access.level()) else {
+        let Some(bot) = self.thread_bot(thread) else {
             return;
         };
-        if self.thread(thread).is_none_or(|t| t.hand_holding == level) {
+        let level = bot.access.level();
+        let other = self.thread(thread).is_some_and(|t| t.hand_holding != level);
+        // At the same level it may still hold what it was allowed for the session before.
+        let narrower = bot.asks_all && self.bots.staff.narrowed.insert(thread.to_string());
+        if !other && !narrower {
             return;
         }
         self.mutate_thread(thread, cx, |t| t.hand_holding = level);
-        if let Some(live) = self.live.get_mut(thread)
-            && let Some(tx) = live.commands.take()
-        {
-            let _ = tx.try_send(trek_agents::Command::Shutdown);
-            live._events = None;
-            live.relaunch = false;
-        }
+        self.staff_end_session(thread);
     }
 
     /// Start a run of Grok Bot routine `bot` with task `task`.
@@ -1314,6 +1439,7 @@ impl Workspace {
         if self.staff().requests.iter().all(|r| !r.open()) || self.staff().paused {
             return;
         }
+        self.staff_tick_leads(cx);
         // A new day clears what was spent.
         self.staff_count_spend();
         let now = now_ms();
@@ -1356,13 +1482,72 @@ impl Workspace {
         self.staff_pump(cx);
     }
 
+    /// A lead's turn has an hour too, or it could go on reading, and spending, without end.
+    fn staff_tick_leads(&mut self, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let due: Vec<(String, String)> = self
+            .staff()
+            .requests
+            .iter()
+            .filter(|r| r.open() && r.stage == LeadStage::Sent)
+            .filter(|r| r.lead_by.is_some_and(|by| by < now))
+            .filter_map(|r| Some((r.id.clone(), r.threads.get(&r.lead)?.clone())))
+            .collect();
+        for (request, thread) in due {
+            // It waits on the owner, or on its provider's limit.
+            if self.thread_state(&thread) == ThreadState::NeedsApproval
+                || self.thread(&thread).is_some_and(|t| t.paused.is_some())
+            {
+                if let Some(r) = self.bots.staff.staff.request_mut(&request) {
+                    r.lead_by = Some(now + 600_000);
+                }
+                continue;
+            }
+            self.staff_ended_badly(&request, "It didn't finish within an hour.", cx);
+            self.staff_interrupt(&thread, cx);
+        }
+    }
+
     // ---------- the lead's tools (`trek_ipc::staff`) ----------
 
     /// A `staff_*` call from `call.thread`'s agent. Only the lead, on a request, is answered;
     /// anyone else's hand-off is refused, and the trail says so.
     pub(super) fn staff_call(&mut self, call: Call, cx: &mut Context<Self>) {
         let result = self.staff_answer(&call.thread, &call.method, &call.params, cx);
+        self.staff_note_refusal(&call, &result);
         let _ = call.reply.try_send(Reply::Done(result));
+    }
+
+    /// A hand-off refused before it got as far as the rules ([`Staff::hand`], whose refusals are
+    /// logged with their task) is in the trail too.
+    fn staff_note_refusal(&mut self, call: &Call, result: &Result<Value, String>) {
+        let Err(why) = result else { return };
+        let Some(bot) = self.bot_of_thread(&call.thread) else {
+            return;
+        };
+        let said = self.bots.staff.refused.take();
+        if call.method != trek_ipc::staff::SEND || said.as_ref() == Some(why) {
+            return;
+        }
+        let text = |k: &str| {
+            call.params
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        self.staff_log(Entry {
+            kind: Kind::Refused,
+            request: self
+                .staff()
+                .of_thread(&call.thread)
+                .map(|(r, _)| r.id.clone())
+                .unwrap_or_default(),
+            from: bot,
+            text: format!("To {}: {}", short(&text("to"), 60), text("task")),
+            why: why.clone(),
+            ..Default::default()
+        });
     }
 
     fn staff_answer(
@@ -1419,6 +1604,7 @@ impl Workspace {
                             self.bot_note(&bot, "Tried to hand work on: Trek refused it", true);
                         }
                         cx.notify();
+                        self.bots.staff.refused = Some(no.why.clone());
                         return Err(no.why);
                     }
                 };

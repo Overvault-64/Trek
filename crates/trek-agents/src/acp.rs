@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use trek_core::catalog::{ACP_AGENTS, ModelInfo};
-use trek_core::permission_rules::{self, Call, PermissionRule};
+use trek_core::permission_rules::{Call, PermissionRule};
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost, detect};
 
 /// What `acp_probe` learns about an installed ACP agent.
@@ -392,7 +392,7 @@ impl FsPolicy {
                 // the one on its permission prompt, so only a deny is for here.)
                 let edit = Call::edit("fs/write_text_file", path.display().to_string());
                 if let Ruling::Refuse { message, .. } =
-                    crate::rules::ruling(&permission_rules::current(), &[edit], &self.cwd, false)
+                    crate::rules::ruling(&crate::session_rules(), &[edit], &self.cwd, false)
                 {
                     return Err((-32003, message));
                 }
@@ -1970,7 +1970,7 @@ impl Live {
             return Ok(vec![]);
         }
         self.turn.produced = true;
-        let rules = permission_rules::current();
+        let rules = crate::session_rules();
         match self.turn.permission_under(
             p,
             hand_holding,

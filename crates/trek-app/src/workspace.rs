@@ -6310,6 +6310,8 @@ impl Workspace {
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
                 rules: b.access.rules.clone(),
+                asks_all: b.asks_all,
+                offline: b.offline,
             }),
         });
         self.attach(id, handle, cx);
@@ -6650,6 +6652,8 @@ impl Workspace {
         let mut efforts: Option<(String, Vec<Effort>, Option<Effort>)> = None;
         // Tokens the agent reported (by the model it named) and their cost, kept once the batch
         // is through.
+        // What its running turn has used so far, where it says.
+        let mut spending: Option<(f64, u64)> = None;
         let mut used: Vec<(
             Option<String>,
             trek_core::TokenUsage,
@@ -7137,6 +7141,7 @@ impl Workspace {
                         tokens,
                         cost,
                     } => used.push((model, tokens, cost)),
+                    AgentEvent::Spending { usd, unpriced } => spending = Some((usd, unpriced)),
                     AgentEvent::Billing(b) => live.billing = Some(b),
                     AgentEvent::TurnComplete { error } => {
                         live.revived = false;
@@ -7366,6 +7371,8 @@ impl Workspace {
         if !used.is_empty() {
             self.record_usage(id, used);
             self.staff_usage_kept(id, cx);
+        } else if let Some((usd, unpriced)) = spending {
+            self.staff_running(id, usd, unpriced, cx);
         }
         if exited {
             self.retire_ipc_session(id);

@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(sent.messages[0].id, event);
         let asked = rec.last("/hooks/").unwrap();
         let body: serde_json::Value =
-            serde_json::from_slice(asked.body.as_deref().unwrap_or_default()).unwrap();
+            serde_json::from_slice(&asked.body.as_ref().unwrap().1).unwrap();
         assert_eq!(body["kind"], "task");
         assert_eq!(body["from"], "Maple");
         assert_eq!(body["request"], "r-1");

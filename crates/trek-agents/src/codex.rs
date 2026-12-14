@@ -932,7 +932,7 @@ struct Session {
     /// The rules to go by, in place of the ones in force.
     rules: Option<Vec<PermissionRule>>,
     /// A bot's own rules (`SessionConfig::bot`), tried before the user's.
-    bot_rules: Vec<PermissionRule>,
+    bot: Option<crate::BotSession>,
     /// `fileChange` item id → its paths, for the approval card.
     edits: HashMap<String, Vec<String>>,
     /// The thread's folder: edits inside it go ahead at Auto-accept edits.
@@ -995,11 +995,7 @@ impl Session {
             asked: HashSet::new(),
             read_only: config.read_only,
             rules: None,
-            bot_rules: config
-                .bot
-                .as_ref()
-                .map(|b| b.rules.clone())
-                .unwrap_or_default(),
+            bot: config.bot.clone(),
             fast: config.fast.clone(),
             plan: config.plan,
             mode: opened["collaborationMode"]["mode"]
@@ -1421,12 +1417,13 @@ impl Session {
     fn rules(&self) -> Vec<PermissionRule> {
         match &self.rules {
             Some(rules) => rules.clone(),
-            None => self
-                .bot_rules
-                .iter()
-                .chain(permission_rules::current().iter())
-                .cloned()
-                .collect(),
+            None => {
+                let current = permission_rules::current();
+                match &self.bot {
+                    Some(b) => b.rules(&current),
+                    None => current.to_vec(),
+                }
+            }
         }
     }
 
@@ -1814,6 +1811,16 @@ impl Session {
                     *c = c.zip(cost).map(|(a, b)| UsageCost::priced(a.usd + b.usd));
                 }
                 None => self.turn_tokens.push((model, used, cost)),
+            }
+            if self.bot.is_some() {
+                let (mut usd, mut unpriced) = (0., 0);
+                for (_, tokens, cost) in &self.turn_tokens {
+                    match cost {
+                        Some(c) => usd += c.usd,
+                        None => unpriced += tokens.total(),
+                    }
+                }
+                out.events.push(AgentEvent::Spending { usd, unpriced });
             }
         } else {
             out.events.push(AgentEvent::Usage {
@@ -2420,6 +2427,10 @@ pub async fn run(
             true => bot_config(servers, &own_server_names(&config.cwd).await),
             false => json!({ "mcp_servers": servers }),
         };
+    }
+    // Codex searches the web by itself, without asking.
+    if config.bot.as_ref().is_some_and(|b| b.offline) {
+        params["config"]["web_search"] = json!("disabled");
     }
     let mut lost = false;
     // The thread couldn't be cut back or forked where asked: a new one, with the recap.

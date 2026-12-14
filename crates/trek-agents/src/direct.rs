@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::catalog::{DirectProvider, ModelCaps, ModelInfo, Wire, direct_provider};
-use trek_core::permission_rules::{self, Call, PermissionRule, RuleKind};
+use trek_core::permission_rules::{Call, PermissionRule, RuleKind};
 use trek_core::settings::secrets;
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost};
 
@@ -3234,7 +3234,7 @@ fn is_read_only_command(cmd: &str) -> bool {
 }
 
 /// `is_read_only_command`, run in `cwd` (a leading glob is fine where no name starts with `-`).
-fn is_read_only_here(cmd: &str, cwd: &Path) -> bool {
+pub(crate) fn is_read_only_here(cmd: &str, cwd: &Path) -> bool {
     !cmd.trim_start().starts_with("cargo") && safe_line(cmd, &|| dashed_names(cwd))
 }
 
@@ -3545,7 +3545,7 @@ enum Permit {
 fn rule_speaks(tool: &str, target: &str, cwd: &Path) -> bool {
     let call = crate::rules::direct_call(tool, target);
     matches!(
-        crate::rules::ruling(&permission_rules::current(), &[call], cwd, false),
+        crate::rules::ruling(&crate::session_rules(), &[call], cwd, false),
         Ruling::Refuse { .. } | Ruling::Ask
     )
 }
@@ -3566,7 +3566,7 @@ async fn permitted(
     shutdown: &mut bool,
 ) -> Result<Permit> {
     permitted_under(
-        &permission_rules::current(),
+        &crate::session_rules(),
         tool,
         target,
         cwd,
@@ -3892,7 +3892,7 @@ async fn execute_tool(
                 return Ok((why, false, None));
             }
             // Every hop of a redirect answers to the user's rules, as the address asked for did.
-            let rules = permission_rules::current();
+            let rules = crate::session_rules();
             let cwd_owned = cwd.to_path_buf();
             let hop_allowed: web::HopCheck = std::sync::Arc::new(move |hop: &str| {
                 let call = crate::rules::direct_call("web_fetch", hop);
@@ -4009,7 +4009,7 @@ async fn execute_tool(
                 options.executor.clone(),
                 cwd.to_path_buf(),
                 options.command_timeout,
-                hand_holding != HandHolding::FullAccess || !permission_rules::current().is_empty(),
+                hand_holding != HandHolding::FullAccess || !crate::session_rules().is_empty(),
                 options.deadline,
                 to_session,
             ));

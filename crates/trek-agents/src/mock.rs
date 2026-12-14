@@ -133,7 +133,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use trek_core::HandHolding;
-use trek_core::permission_rules::{self, Call};
+use trek_core::permission_rules::Call;
 
 mod browser;
 
@@ -3874,7 +3874,7 @@ impl Session {
         // The user's rules apply here too, so the rules can be tried out on the mock.
         let call = Call::command("mock", command);
         let ruling = crate::rules::ruling(
-            &permission_rules::current(),
+            &crate::session_rules(),
             std::slice::from_ref(&call),
             Path::new("."),
             true,
