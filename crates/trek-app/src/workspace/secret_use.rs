@@ -123,6 +123,8 @@ struct FillInto {
 }
 
 #[derive(Debug, Clone)]
+// Only a Mac fills sign-ins so far.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct SavedLogin {
     id: String,
     /// The origin it was saved for: the page's, or another of its site.
@@ -161,6 +163,7 @@ impl FillReady {
 
 /// Where a use's outcome goes.
 #[derive(Clone)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum To {
     /// The agent's own call.
     Agent(async_channel::Sender<Reply>),
@@ -586,6 +589,7 @@ impl Workspace {
     }
 
     /// A fill's arguments, checked, as a use to ask about.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn secret_fill_ask(
         &self,
         thread: &str,
