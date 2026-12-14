@@ -155,7 +155,7 @@ pub fn file() -> PathBuf {
 /// One writer at a time, in this process, and the hash of the last line it wrote, by file.
 static WRITING: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
-fn hash(line: &str) -> String {
+pub(crate) fn hash(line: &str) -> String {
     hex::encode(Sha256::digest(line.as_bytes()))
 }
 
@@ -311,6 +311,31 @@ pub fn since(at: i64) -> (Vec<Event>, Integrity) {
     (events, integrity)
 }
 
+/// Whether `lines` follow from one another and end where `head` says: any log kept this way
+/// (the staff's trail too, `crate::staff::trail`), since only each line's `prev` is read.
+pub(crate) fn check(lines: &[&str], head: &crate::keychain::Lookup) -> Integrity {
+    #[derive(Deserialize)]
+    struct Link {
+        #[serde(default)]
+        prev: String,
+    }
+    for (i, pair) in lines.windows(2).enumerate() {
+        let prev = serde_json::from_str::<Link>(pair[1]).ok().map(|e| e.prev);
+        if prev.as_deref() != Some(hash(pair[0]).as_str()) {
+            return Integrity::Broken(i + 2);
+        }
+    }
+    match (lines.last(), head) {
+        (None, crate::keychain::Lookup::Missing) => Integrity::Empty,
+        (None, _) => Integrity::Truncated,
+        (Some(_), crate::keychain::Lookup::Locked) => Integrity::Unchecked,
+        (Some(last), crate::keychain::Lookup::Found(h)) if ends_at(Some(&hash(last)), h) => {
+            Integrity::Intact
+        }
+        (Some(_), _) => Integrity::Truncated,
+    }
+}
+
 /// Whether `lines` are as Trek left them, as far as what happened since `at` goes: found changed
 /// once, the log stays so (what went is gone), but a change before then took nothing from since.
 fn whole(lines: &[&str], at: i64) -> Integrity {
@@ -326,24 +351,6 @@ fn whole(lines: &[&str], at: i64) -> Integrity {
                 .is_ok_and(|e| e.kind == Some(Kind::Altered) && e.at >= at)
         })
         .map_or(integrity, |i| Integrity::Broken(i + 1))
-}
-
-fn check(lines: &[&str], head: &crate::keychain::Lookup) -> Integrity {
-    for (i, pair) in lines.windows(2).enumerate() {
-        let prev = serde_json::from_str::<Event>(pair[1]).ok().map(|e| e.prev);
-        if prev.as_deref() != Some(hash(pair[0]).as_str()) {
-            return Integrity::Broken(i + 2);
-        }
-    }
-    match (lines.last(), head) {
-        (None, crate::keychain::Lookup::Missing) => Integrity::Empty,
-        (None, _) => Integrity::Truncated,
-        (Some(_), crate::keychain::Lookup::Locked) => Integrity::Unchecked,
-        (Some(last), crate::keychain::Lookup::Found(h)) if ends_at(Some(&hash(last)), h) => {
-            Integrity::Intact
-        }
-        (Some(_), _) => Integrity::Truncated,
-    }
 }
 
 /// Every event as CSV, oldest first, for the user to keep.
