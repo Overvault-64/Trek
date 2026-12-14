@@ -113,6 +113,11 @@ fn id_in(said: &str) -> String {
     id.split_once(']').expect(said).0.to_string()
 }
 
+/// "the Mac", or what this computer is called on the system the test runs on.
+fn here() -> String {
+    trek_words::words().this_computer.replacen("this", "the", 1)
+}
+
 /// Whether what was asked for came to nothing, and Muse is told so.
 fn undone(said: Result<String, String>) -> bool {
     said.is_ok_and(|s| s.contains(" wasn't s"))
@@ -379,7 +384,10 @@ fn what_needs_the_person_is_told_and_never_answered() {
         .await;
         assert_eq!(
             sent.unwrap_err(),
-            "Nothing was sent. That thread waits for an answer first, in Trek on the Mac."
+            format!(
+                "Nothing was sent. That thread waits for an answer first, in Trek on {}.",
+                here()
+            )
         );
         trek.read(cx, |ws, _| {
             assert_eq!(ws.live[&id].permissions.len(), 1, "the agent's own card");
@@ -559,7 +567,7 @@ fn what_became_of_a_start_is_there_to_ask_after() {
         let rx = call(&trek, cx, "start_thread", args);
         let (id, ..) = card(&trek, cx).unwrap();
         let title = "“Muse: mock:say The readme is tidy”";
-        let place = "in Trek on the iPhone or the Mac";
+        let place = format!("in Trek on the iPhone or {}", here());
         assert_eq!(
             read(cx, &id).await,
             format!("{title} in {acorn} needs a yes to start, {place}. [id {id}]")
@@ -650,33 +658,34 @@ fn where_to_say_yes_is_where_it_can_be_said() {
         let args = start(&trek.project, "Fix it", "request-1");
         let _rx = call(&trek, cx, "start_thread", args);
         for (name, can, approval, yes) in [
-            ("", vec![], "the Mac", "the Mac"),
+            ("", vec![], "", ""),
             // An app from before this can answer an agent's card, and not allow one of Muse's.
-            ("iPhone", vec![], "the iPhone or the Mac", "the Mac"),
+            ("iPhone", vec![], "the iPhone or ", ""),
             (
                 "iPhone",
                 vec![tr::can::ALLOW_MUSE],
-                "the iPhone or the Mac",
-                "the iPhone or the Mac",
+                "the iPhone or ",
+                "the iPhone or ",
             ),
             (
                 "iPad",
                 vec![tr::can::ALLOW_MUSE],
-                "the iPad or the Mac",
-                "the iPad or the Mac",
+                "the iPad or ",
+                "the iPad or ",
             ),
         ] {
             if !name.is_empty() {
                 pair(&trek, cx, name, &can);
             }
             let said = ask(&trek, cx, "needs_you", json!({})).await.unwrap();
-            let head = |at: &str| format!("Waiting for an answer in Trek on {at}:\n");
+            let here = here();
+            let head = |at: &str| format!("Waiting for an answer in Trek on {at}{here}:\n");
             match approval == yes {
                 true => assert!(said.starts_with(&head(yes)), "{said}"),
                 false => {
                     let (a, b) = (
-                        format!("asks for an approval, in Trek on {approval}. ["),
-                        format!("needs a yes to start, in Trek on {yes}. ["),
+                        format!("asks for an approval, in Trek on {approval}{here}. ["),
+                        format!("needs a yes to start, in Trek on {yes}{here}. ["),
                     );
                     assert!(said.contains(&a) && said.contains(&b), "{said}");
                 }
@@ -1917,7 +1926,10 @@ fn it_can_only_ask_so_much_of_the_person() {
         let more = ask(&trek, cx, "start_thread", args).await;
         assert_eq!(
             more.unwrap_err(),
-            "Nothing was asked: 3 requests from Muse wait for a yes or a no already, in Trek on the Mac."
+            format!(
+                "Nothing was asked: 3 requests from Muse wait for a yes or a no already, in Trek on {}.",
+                here()
+            )
         );
         // And only so many calls at all: the rest are refused, and noted once.
         let mut refused = 0;
