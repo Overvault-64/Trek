@@ -63,35 +63,19 @@ pub struct Project {
     /// `owner/repo` from the origin remote, when there is one.
     pub remote: Option<String>,
     pub is_repo: bool,
-}
-
-/// `owner/repo` parsed from `.git/config`'s origin URL (https or ssh).
-pub fn git_remote(path: &Path) -> Option<String> {
-    let cfg = std::fs::read_to_string(path.join(".git/config")).ok()?;
-    let mut in_origin = false;
-    for line in cfg.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            in_origin = l == "[remote \"origin\"]";
-        } else if in_origin {
-            if let Some(url) = l.strip_prefix("url = ") {
-                let tail = url.trim_end_matches(".git").replace(':', "/");
-                let parts: Vec<&str> = tail.rsplit('/').take(2).collect();
-                if parts.len() == 2 {
-                    return Some(format!("{}/{}", parts[1], parts[0]));
-                }
-            }
-        }
-    }
-    None
+    /// `remote` may be out of date, or not known at all: the folder's files are only in the
+    /// cloud, and reading them would have waited (`repo_facts::fetch`).
+    pub in_the_cloud: bool,
 }
 
 impl Project {
     fn from_row(id: String, path: String, name: String, updated_at: i64) -> Project {
         let path = PathBuf::from(path);
+        let (facts, whole) = crate::repo_facts::of(&path);
         Project {
-            remote: git_remote(&path),
-            is_repo: path.join(".git").exists(),
+            remote: facts.remote,
+            is_repo: facts.is_repo,
+            in_the_cloud: !whole,
             id,
             path,
             name,

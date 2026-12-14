@@ -45,6 +45,7 @@ pub mod pricing;
 pub mod procs;
 pub mod recover;
 pub mod registry;
+pub mod repo_facts;
 pub mod restate;
 pub mod rewind;
 pub mod scrub;
