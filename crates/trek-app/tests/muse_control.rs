@@ -338,10 +338,10 @@ fn what_needs_the_person_is_told_and_never_answered() {
         trek.wait_needs_you(cx, &id).await;
         let needs = ask(&trek, cx, "needs_you", json!({})).await.unwrap();
         assert_eq!(needs["threads"][0]["id"], json!(id));
-        assert_eq!(needs["threads"][0]["needs"], "an approval");
-        assert!(
-            !needs.to_string().contains("migrate.sh"),
-            "not what it asks"
+        // What for, in a few words that say they're the agent's.
+        assert_eq!(
+            needs["threads"][0]["needs"],
+            "an approval, to run “./scripts/migrate.sh --apply” (its agent's words)"
         );
         // A message would be taken for the person's answer, so none goes while it waits.
         let sent = ask(
@@ -365,6 +365,7 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         let trek = open_with(cx, |s| {
             s.permissions.full_access_unlocked = true;
             s.general.hand_holding = HandHolding::FullAccess;
+            s.general.auto_title = true;
         });
         trek.update(cx, |ws, cx| {
             ws.set_hand_holding(None, HandHolding::FullAccess, cx)
@@ -384,6 +385,10 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         );
         assert!(detail.contains("\nAccess: Supervised\n"), "{detail}");
         assert!(trek.items(cx, &thread).is_empty(), "nothing runs yet");
+        // Called what any thread with that first line is.
+        let called =
+            |cx: &TestAppContext| trek.read(cx, |ws, _| ws.thread(&thread).unwrap().title.clone());
+        assert_eq!(called(cx), trek_core::import_title(prompt));
         assert!(first.try_recv().is_err(), "the call waits too");
 
         // A retry asks for nothing more, and gets the same answer.
@@ -407,6 +412,9 @@ fn a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses() {
         let late = ask(&trek, cx, "start_thread", args).await.unwrap();
         assert_eq!(late["thread_id"], json!(thread), "and no second thread");
         assert_eq!(threads(&trek, cx), before);
+
+        // Then it's named as they are.
+        assert_eq!(called(cx), "Say something");
 
         // It asks first, whatever anybody picks for it and however.
         let level = |trek: &Trek, cx: &TestAppContext| {

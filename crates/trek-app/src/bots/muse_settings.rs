@@ -267,6 +267,15 @@ impl BotsView {
                 cx,
             ),
             control_row(
+                "Always allow this site",
+                "Pick this when Muse asks to contact your address, or it asks every time. It covers only that address.",
+                div()
+                    .id("muse-always-allow")
+                    .test_support()
+                    .into_any_element(),
+                cx,
+            ),
+            control_row(
                 "Test",
                 match &test {
                     None => "Calls Trek as Muse would, with its key.".to_string(),

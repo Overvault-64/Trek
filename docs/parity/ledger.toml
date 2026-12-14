@@ -2550,6 +2550,12 @@ windows = "crates/trek-app/tests/muse_control.rs::a_project_can_let_it_start_una
 linux = "crates/trek-app/tests/muse_control.rs::a_project_can_let_it_start_unasked_and_its_threads_still_ask"
 
 [[feature.promise]]
+what = "What an approval is for reaches Muse in a few plain words at most, with no value, path or password-shaped word"
+macos = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+windows = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+linux = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+
+[[feature.promise]]
 what = "A message from Muse is asked about every time, with the access its thread has"
 macos = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
 windows = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"

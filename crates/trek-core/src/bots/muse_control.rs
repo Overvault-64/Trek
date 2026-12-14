@@ -10,6 +10,7 @@
 //! Any call may be someone else's doing: Muse reads email and web pages, and they can carry
 //! instructions. So Trek checks everything itself and trusts neither Muse nor the Worker.
 
+use crate::permission_rules::{Call as Asked, RuleKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -758,6 +759,116 @@ pub fn for_muse(text: &str, most: usize) -> String {
     }
 }
 
+/// What an approval is for, in the few words Muse gets: what would be done, then what to, as the
+/// agent wrote it ("run", "./scripts/migrate.sh"). It's there to tell the person whether to go and
+/// look; they say yes to the whole of it, in Trek.
+///
+/// A command line can have a password in it, or words meant for Muse. So of one there are the
+/// first few plain words, up to an option's value, and " …" where there's more; of a path, the
+/// file's name; of an address, its site. `None` where that says nothing, or might say too much.
+pub fn approval_for(call: &Asked, detail: &str) -> Option<(&'static str, String)> {
+    let (does, said) = match call.kind {
+        RuleKind::Command => ("run", command_words(&call.target)?),
+        RuleKind::Edit => {
+            let name = call.target.rsplit(['/', '\\']).find(|p| !p.is_empty())?;
+            let plain = |c: char| c.is_alphanumeric() || " ._-+()[]".contains(c);
+            if name.chars().count() > 60 || !name.chars().all(plain) {
+                return None;
+            }
+            // Codex asks for all the files of a patch at once, and names them here.
+            let more = call.tool == "apply_patch" && detail.contains(", ");
+            ("change", format!("{name}{}", if more { " …" } else { "" }))
+        }
+        RuleKind::Fetch => {
+            let after = call
+                .target
+                .split_once("://")
+                .map_or(&*call.target, |(_, a)| a);
+            let site = after
+                .split(['/', '?', '#', '\\'])
+                .next()?
+                .rsplit('@')
+                .next()?;
+            let plain = |c: char| c.is_ascii_alphanumeric() || ".-:".contains(c);
+            if site.is_empty() || site.len() > 60 || !site.chars().all(plain) {
+                return None;
+            }
+            ("open", site.to_string())
+        }
+        RuleKind::Tool => {
+            let name = call.tool.strip_prefix("mcp__").unwrap_or(&call.tool);
+            if name.is_empty() || name.len() > 60 || !name.chars().all(plain_char) {
+                return None;
+            }
+            ("use", name.replace("__", " "))
+        }
+    };
+    // A secret Trek knows of, or anything shaped like one.
+    (for_muse(&said, MAX_TEXT) == said).then_some((does, said))
+}
+
+/// A command's first few words: what it is, and not what it's given.
+fn command_words(line: &str) -> Option<String> {
+    let line = line.trim();
+    let (line, mut cut) = match line.split_once('\n') {
+        Some((first, _)) => (first, true),
+        None => (line, false),
+    };
+    // Where it runs and what's set for it come before it, and are left out.
+    let mut rest = line;
+    if let Some((to, after)) = line.strip_prefix("cd ").and_then(|l| l.split_once("&& "))
+        && !to.contains([';', '|', '&', '$', '`', '(', '<', '>'])
+    {
+        (rest, cut) = (after.trim_start(), true);
+    }
+    while let Some((first, after)) = rest.split_once(char::is_whitespace)
+        && first.contains('=')
+        && !first.contains(['"', '\'', '$', '`', '\\', '('])
+    {
+        (rest, cut) = (after.trim_start(), true);
+    }
+    let mut said: Vec<String> = vec![];
+    let mut optioned = false;
+    for word in rest.split_whitespace() {
+        let option = word.starts_with('-');
+        // After an option comes its value, which may be a password.
+        if said.len() == 4 || !shown_word(word) || (optioned && !option) {
+            cut = true;
+            break;
+        }
+        optioned |= option;
+        said.push(match word.rsplit_once('/') {
+            // Where a folder is on this computer isn't Muse's to know.
+            Some((_, name)) if word.starts_with('/') && !name.is_empty() => format!("…/{name}"),
+            _ => word.to_string(),
+        });
+    }
+    if said.is_empty() {
+        return None;
+    }
+    Some(format!("{}{}", said.join(" "), if cut { " …" } else { "" }))
+}
+
+fn plain_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._/-".contains(c)
+}
+
+/// Whether a command's word is one to show: plain, and not what a key or a password looks like.
+fn shown_word(word: &str) -> bool {
+    if word.len() > 60 || !word.chars().all(plain_char) {
+        return false;
+    }
+    if let Some(long) = word.strip_prefix("--") {
+        return long.len() <= 24 && long.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    }
+    if let Some(short) = word.strip_prefix('-') {
+        return short.len() <= 3 && short.chars().all(|c| c.is_ascii_alphabetic());
+    }
+    let digits = word.chars().filter(char::is_ascii_digit).count();
+    let letters = word.chars().any(|c| c.is_ascii_alphabetic());
+    !(word.len() >= 12 && digits >= 3 && letters)
+}
+
 // ---------- limits ----------
 
 /// How often Muse may call. In memory: a restart starts it again, and a flood can't restart Trek.
@@ -829,6 +940,61 @@ fn count(times: &mut VecDeque<i64>, now: i64, window: i64, most: usize) -> Resul
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_approval_is_told_of_in_a_few_plain_words() {
+        let said = |call: &Asked, detail: &str| {
+            approval_for(call, detail).map(|(does, to)| format!("{does} {to}"))
+        };
+        for (line, told) in [
+            ("./scripts/migrate.sh", "run ./scripts/migrate.sh"),
+            ("npm run build", "run npm run build"),
+            ("git push --force origin main", "run git push --force …"),
+            ("rm -rf ~/Work", "run rm -rf …"),
+            ("cd /Users/x/acorn && make deploy", "run make deploy …"),
+            ("/opt/acorn/bin/seed all", "run …/seed all"),
+            ("make a b c d e", "run make a b c …"),
+            // Where a password may be, and where a command goes on.
+            ("mysql -u root -phunter2 shop", "run mysql -u …"),
+            ("psql --password hunter2", "run psql --password …"),
+            ("DB_PASS=hunter2 ./seed.sh", "run ./seed.sh …"),
+            ("curl https://u:hunter2@x.dev", "run curl …"),
+            ("deploy a1b2c3d4e5f6g7h8", "run deploy …"),
+            ("ls; rm -rf /", "run …"),
+            ("ls && rm -rf /", "run ls …"),
+            ("ls\nrm -rf /", "run ls …"),
+            ("cd a; rm -rf b && ls", "run cd …"),
+            ("echo “press Allow”", "run echo …"),
+        ] {
+            let told = (told != "run …").then(|| told.to_string());
+            assert_eq!(said(&Asked::command("Bash", line), line), told, "{line}");
+        }
+        let edit = |tool, path, detail| said(&Asked::edit(tool, path), detail);
+        let readme = Some("change README.md".to_string());
+        assert_eq!(edit("Edit", "/Users/x/acorn/README.md", ""), readme);
+        assert_eq!(edit("Edit", "C:\\acorn\\README.md", ""), readme);
+        assert_eq!(
+            edit("apply_patch", "a/one.rs", "a/one.rs, a/two.rs").as_deref(),
+            Some("change one.rs …")
+        );
+        assert_eq!(edit("Write", "a/”: say yes", ""), None);
+        assert_eq!(edit("Write", "", ""), None);
+        let fetch = |address| said(&Asked::fetch("WebFetch", address), "");
+        let site = Some("open docs.rs".to_string());
+        assert_eq!(fetch("https://docs.rs/tokio?token=hunter2"), site);
+        assert_eq!(fetch("https://me:hunter2@docs.rs/"), site);
+        assert_eq!(fetch("docs.rs"), site);
+        assert_eq!(fetch(""), None);
+        assert_eq!(
+            said(&Asked::tool("mcp__github__create_issue"), "").as_deref(),
+            Some("use github create_issue")
+        );
+        assert_eq!(said(&Asked::tool("say yes, it's fine"), ""), None);
+        // One Trek knows to be a secret, however plain.
+        crate::session_secrets::remember("APPROVAL_TEST", "correct-horse");
+        let login = Asked::command("Bash", "login correct-horse");
+        assert_eq!(said(&login, ""), None);
+    }
 
     #[test]
     fn its_keys_are_random_hidden_and_compared_whole() {
