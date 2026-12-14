@@ -520,6 +520,12 @@ nonisolated struct ApprovalRequest: Hashable {
     var sessionLabel: String? = nil
     /// The rule its "Always allow…" would add (a Mac that serves `rules`).
     var alwaysAllow: RuleDraft? = nil
+
+    /// What it's called once that was the answer: "Allowed messages to this thread for an hour".
+    var allowedFor: String {
+        guard let label = sessionLabel, label.hasPrefix("Allow ") else { return "Allowed for this session" }
+        return "Allowed " + label.dropFirst("Allow ".count)
+    }
 }
 
 nonisolated struct QuestionRequest: Hashable {

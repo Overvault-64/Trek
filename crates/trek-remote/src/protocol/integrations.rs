@@ -188,7 +188,7 @@ pub struct MuseRow {
     pub state: MuseState,
     /// The state in the Mac's words.
     pub words: String,
-    /// What it may do, in the Mac's words ("Read only"). Empty while it's off: nothing.
+    /// What it may do, in the Mac's words ("Look only"). Empty while it's off: nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub may: String,
     /// Where. None while it's off.

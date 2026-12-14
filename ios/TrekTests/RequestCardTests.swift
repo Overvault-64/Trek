@@ -56,6 +56,8 @@ struct SessionApprovalTests {
         #expect(muse.sessionLabel == label)
         #expect(!ApprovalCard.offersSession(muse, macAllows: true))
         #expect(ApprovalCard.mustOpen(muse, isLong: true, expanded: false))
+        #expect(muse.allowedFor == "Allowed messages to this thread for an hour")
+        #expect(try approval().allowedFor == "Allowed for this session")
     }
 
     @Test func theHourSaysWhatIsLeftOfIt() throws {

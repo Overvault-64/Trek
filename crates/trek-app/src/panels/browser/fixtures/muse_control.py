@@ -13,7 +13,8 @@ Ends "Muse using Trek: all N checks passed." or what failed (exit 1).
 
 With --hold it stops once Muse is connected and may start work in a project, and is Muse for as long
 as it's told to, to look at by hand (on a phone paired with `control pair-device`). A line on stdin:
-`start <words>` asks for a thread, and `end`, or no more lines, ends it. Each note Trek sends the
+`start <words>` asks for a thread, `access <level>` and `message <words>` are for that one, and `end`,
+or no more lines, ends it. Each note Trek sends the
 phone is printed, to give a simulator as a push.
 """
 
@@ -374,12 +375,19 @@ def hold():
     press("muse-project#0")
     control("click", "muse-mode-pick#1")
     project = shared()
-    print("Muse is connected. start <words>, or end", flush=True)
+    print("Muse is connected. start <words>, access <level>, message <words>, or end", flush=True)
+    thread = ""
     for n, line in enumerate(sys.stdin):
         what, _, words = line.strip().partition(" ")
         if what == "end":
             return
-        said = call("start_thread", {"project": project, "prompt": words, "request_id": f"hold-request-{os.getpid()}-{n}"})
+        tool, args = {
+            "access": ("change_access", {"thread_id": thread, "access": words}),
+            "message": ("send_message", {"thread_id": thread, "message": words}),
+        }.get(what, ("start_thread", {"project": project, "prompt": words}))
+        said = call(tool, dict(args, request_id=f"hold-request-{os.getpid()}-{n}"))
+        if tool == "start_thread":
+            thread = (ids(said[0]) or [thread])[0]
         print(said, flush=True)
 
 

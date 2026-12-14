@@ -31,7 +31,7 @@ struct IntegrationsTests {
         #expect(list.pal(3) == "p3" && list.pal(4) == nil)
         let muse = try #require(list.muse)
         #expect(muse.id == "m1" && muse.avatar == "c3d4" && muse.state == .connected)
-        #expect(muse.mayHere == "Read and start work")
+        #expect(muse.mayHere == "Ask me first")
         #expect(muse.projects == [MuseProject(name: "trek"), MuseProject(name: "site")])
         #expect(muse.activity.map(\.failed) == [nil, true])
         #expect(muse.activity[0].at == 1_765_600_000_000)

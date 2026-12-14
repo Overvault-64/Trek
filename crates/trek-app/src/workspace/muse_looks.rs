@@ -755,11 +755,15 @@ fn step(item: &tr::Item, most: usize) -> String {
             title,
             detail,
             state,
+            session_label,
             ..
         } => {
             let went = match state {
                 tr::ApprovalState::Pending => "waits for the user",
                 tr::ApprovalState::Allowed => "allowed",
+                tr::ApprovalState::AllowedForSession if session_label.is_some() => {
+                    "allowed for an hour"
+                }
                 tr::ApprovalState::AllowedForSession => "allowed for the session",
                 tr::ApprovalState::Denied => "not allowed",
                 tr::ApprovalState::Resolved => "answered",
