@@ -336,6 +336,9 @@ impl BarAsk {
     }
 }
 
+/// What Trek filled, by tab (a tab's number is never used again in a run).
+type Filled = std::sync::Arc<std::sync::Mutex<HashMap<u64, Vec<Zeroizing<String>>>>>;
+
 /// The panel's saved-password state.
 #[derive(Default)]
 pub(super) struct State {
@@ -343,12 +346,28 @@ pub(super) struct State {
     bar: Option<(BarAsk, Instant)>,
     /// The passwords Trek filled into each tab, kept until Trek quits: no agent tool's answer
     /// carries one (`password_redact`), whatever page, or tab, shows it by then.
-    filled_secrets: HashMap<u64, Vec<Zeroizing<String>>>,
+    filled_secrets: Filled,
     /// The pages agents ran scripts in.
     scripts: Vec<Script>,
 }
 
 impl State {
+    /// A Browser's own, with what was filled in the ones before it: closing the Browser and
+    /// opening it again doesn't make a password the agent's.
+    pub(super) fn of_this_run() -> Self {
+        static FILLED: std::sync::LazyLock<Filled> = std::sync::LazyLock::new(Filled::default);
+        Self {
+            filled_secrets: FILLED.clone(),
+            ..Self::default()
+        }
+    }
+
+    fn filled(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Vec<Zeroizing<String>>>> {
+        self.filled_secrets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// An agent's script ran in tab `tab`'s page.
     fn script_ran(&mut self, tab: u64) {
         let entry = self.tabs.entry(tab).or_default();
@@ -437,7 +456,8 @@ impl State {
 
     /// Keep `value` to take it out of every agent tool's answer (`password_redact`).
     fn keep_out(&mut self, tab: u64, value: Zeroizing<String>) {
-        let kept = self.filled_secrets.entry(tab).or_default();
+        let mut all = self.filled();
+        let kept = all.entry(tab).or_default();
         if !kept.iter().any(|k| k.as_str() == value.as_str()) {
             kept.push(value);
         }
@@ -691,7 +711,7 @@ impl BrowserPanel {
     /// its history aren't kept on disk then.
     pub(super) fn password_in_address(&self, url: &str) -> bool {
         self.passwords
-            .filled_secrets
+            .filled()
             .values()
             .flatten()
             .filter(|s| s.chars().count() >= 4)
@@ -703,7 +723,7 @@ impl BrowserPanel {
     }
 
     pub(super) fn password_was_filled_in(&self, tab: u64) -> bool {
-        self.passwords.filled_secrets.contains_key(&tab)
+        self.passwords.filled().contains_key(&tab)
     }
 
     /// An agent is about to run a script in tab `tab`'s page: Trek won't fill that page until
@@ -854,7 +874,7 @@ impl BrowserPanel {
     pub(super) fn password_redact(&self, result: &mut Result<Value, String>) {
         let mut forms: Vec<Zeroizing<String>> = self
             .passwords
-            .filled_secrets
+            .filled()
             .values()
             .chain(self.passwords.tabs.values().map(|t| &t.names))
             .flatten()

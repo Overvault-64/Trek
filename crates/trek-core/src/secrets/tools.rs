@@ -277,6 +277,15 @@ pub fn program(provider: Provider) -> Option<PathBuf> {
     }
 }
 
+/// Whether `path` may be handed a token now: Trek's own copy of a CLI is checked again before
+/// each run, not once for several. (Any other program is the user's.)
+pub(super) fn still_whole(path: &Path) -> bool {
+    TOOLS
+        .iter()
+        .find(|t| dir(t).join(file_name(t.provider)) == path)
+        .is_none_or(|t| program(t.provider).is_some())
+}
+
 /// Download `provider`'s CLI into Trek's folder. Never from a test process. Blocking, off the
 /// main thread.
 pub fn install(provider: Provider) -> Result<(), String> {

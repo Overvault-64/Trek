@@ -168,6 +168,9 @@ struct Kept {
     opened: bool,
     /// Changes of an agent's on their way to Shop.
     changing: u32,
+    /// Shop never said whether a change went through: it could still make it, whatever the
+    /// checkout reads as now.
+    unsure: bool,
 }
 
 /// Every one of this run, its handle the place in the list.
@@ -205,6 +208,7 @@ fn keep(thread: &str, kind: Kind, shop: &str, id: &str, url: &str) -> String {
         shown: 0,
         opened: false,
         changing: 0,
+        unsure: false,
     });
     handle(kind, kept.len() - 1)
 }
@@ -248,12 +252,17 @@ pub fn hold(thread: &str, name: &str) -> Result<Hold, String> {
         .iter()
         .position(|k| k.thread == thread && k.kind == Kind::Checkout && k.id == known.id)
         .ok_or("That checkout isn't there any more.")?;
+    if all[at].unsure {
+        return Err(UNSURE.into());
+    }
     if all[at].changing > 0 {
         return Err("A change to that checkout is still on its way to the shop: wait for its answer, then hand it over.".into());
     }
     all[at].shown += 1;
     Ok(Hold { at })
 }
+
+const UNSURE: &str = "Shop never said whether the last change to that checkout went through, and could still make it, so the user isn't shown that checkout. Make another with create_checkout.";
 
 /// A change of an agent's to a checkout, while Shop makes it.
 struct Change {
@@ -270,8 +279,22 @@ impl Change {
         if all[at].shown > 0 || all[at].opened {
             return Err("The user has that checkout in front of them, so it isn't changed any more. Make another with create_checkout.".into());
         }
+        if all[at].unsure {
+            return Err(UNSURE.into());
+        }
         all[at].changing += 1;
         Ok(Change { at })
+    }
+
+    /// Shop didn't say whether it made it.
+    fn unsure(&self) {
+        if let Some(k) = KEPT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(self.at)
+        {
+            k.unsure = true;
+        }
     }
 }
 
@@ -555,14 +578,27 @@ fn shop_domain(text: &str) -> Result<String, String> {
 /// Until when Shop asked Trek to wait.
 static WAIT_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
-async fn post(method: &str, name: Option<&str>, mut params: Value) -> Result<Value, String> {
+/// Why Shop didn't answer, and whether it may have done what it was asked all the same.
+struct Failed {
+    why: String,
+    unsure: bool,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Self {
+        Self { why, unsure: false }
+    }
+}
+
+async fn post(method: &str, name: Option<&str>, mut params: Value) -> Result<Value, Failed> {
     if let Some(until) = *WAIT_UNTIL.lock().unwrap_or_else(|e| e.into_inner())
         && let Some(left) = until.checked_duration_since(Instant::now())
     {
         return Err(format!(
             "Shop asked Trek to slow down: try again in {} seconds.",
             left.as_secs() + 1
-        ));
+        )
+        .into());
     }
     let version = env!("CARGO_PKG_VERSION");
     params["_meta"] = json!({
@@ -586,19 +622,24 @@ async fn post(method: &str, name: Option<&str>, mut params: Value) -> Result<Val
     if let Some(name) = name {
         request = request.header("Mcp-Name", name);
     }
-    let cant = |e: reqwest::Error| {
-        if e.is_timeout() {
+    // Once it's on its way, only an answer says it wasn't done.
+    let cant = |e: reqwest::Error| Failed {
+        unsure: !e.is_connect(),
+        why: if e.is_timeout() {
             "Shop didn't answer in time.".to_string()
         } else {
             format!("Trek can't reach Shop: {}", e.without_url())
-        }
+        },
     };
     let mut answer = request.send().await.map_err(cant)?;
     let status = answer.status();
     let mut body = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(cant)? {
         if body.len() + chunk.len() > MAX_ANSWER {
-            return Err("Shop's answer was too long.".into());
+            return Err(Failed {
+                why: "Shop's answer was too long.".into(),
+                unsure: true,
+            });
         }
         body.extend_from_slice(&chunk);
     }
@@ -620,18 +661,25 @@ async fn post(method: &str, name: Option<&str>, mut params: Value) -> Result<Val
                     .unwrap_or("no reason given"),
                 400
             ))
-        )),
-        _ => Err(format!("Can't reach Shop (HTTP {}).", status.as_u16())),
+        )
+        .into()),
+        _ => Err(Failed {
+            why: format!("Can't reach Shop (HTTP {}).", status.as_u16()),
+            unsure: !status.is_client_error(),
+        }),
     }
 }
 
 /// Whether Shop answers, for its row in Settings.
 pub async fn status() -> Result<(), String> {
-    post("tools/list", None, json!({})).await.map(|_| ())
+    post("tools/list", None, json!({}))
+        .await
+        .map(|_| ())
+        .map_err(|e| e.why)
 }
 
 /// Ask Shop, and have its document.
-async fn ask(request: &Request) -> Result<Value, String> {
+async fn ask(request: &Request) -> Result<Value, Failed> {
     let result = post(
         "tools/call",
         Some(&request.tool),
@@ -659,7 +707,8 @@ async fn ask(request: &Request) -> Result<Value, String> {
             Some(Instant::now() + Duration::from_secs(after));
         why.push(format!("Try again in {after} seconds."));
     }
-    if code == "ambiguous_outcome" {
+    let unsure = code == "ambiguous_outcome";
+    if unsure {
         why.push("Shop can't say whether that went through: read it with get_cart or get_checkout before you change anything again.".into());
     }
     if why.is_empty() {
@@ -669,7 +718,10 @@ async fn ask(request: &Request) -> Result<Value, String> {
             code.replace('_', " ")
         });
     }
-    Err(format!("Shop didn't do it: {}", why.join(" ")))
+    Err(Failed {
+        why: format!("Shop didn't do it: {}", why.join(" ")),
+        unsure,
+    })
 }
 
 /// What a document's `messages` say, one line each.
@@ -686,14 +738,23 @@ fn messages(doc: &Value) -> Vec<String> {
 
 /// An agent's call, asked, with the answer as the agent reads it.
 pub async fn call(thread: &str, request: Request) -> Result<String, String> {
-    let _change = match request.tool.as_str() {
+    let change = match request.tool.as_str() {
         "update_checkout" => Some(Change::begin(
             thread,
             request.arguments["id"].as_str().unwrap_or_default(),
         )?),
         _ => None,
     };
-    let doc = ask(&request).await?;
+    let doc = match ask(&request).await {
+        Ok(doc) => doc,
+        Err(failed) => {
+            let Some(change) = change.filter(|_| failed.unsure) else {
+                return Err(failed.why);
+            };
+            change.unsure();
+            return Err(format!("{} {UNSURE}", failed.why));
+        }
+    };
     Ok(for_agent(thread, &request, doc))
 }
 
@@ -936,6 +997,8 @@ pub struct Checkout {
     pub currency: String,
     /// Each line: how many, what, and its total.
     pub items: Vec<(u64, String, Option<i64>)>,
+    /// The shop's own summary of an order that's ready to be placed, as text.
+    summary: String,
     /// Which variant each line is: two of a product can go by one name.
     variants: Vec<String>,
     /// The totals under their own names, in the merchant's order.
@@ -963,7 +1026,8 @@ pub async fn checkout(thread: &str, name: &str) -> Result<Checkout, String> {
         arguments: json!({ "id": known.id, "shop": known.shop }),
         shop: known.shop.clone(),
     })
-    .await?;
+    .await
+    .map_err(|e| e.why)?;
     Checkout::read(&known.shop, &doc)
 }
 
@@ -1025,6 +1089,10 @@ impl Checkout {
                 Some((title, no_keys(&line(url, 300))))
             })
             .collect();
+        let summary = match &doc["checkout_summary"] {
+            Value::String(s) => s.as_str(),
+            other => other["content"].as_str().unwrap_or_default(),
+        };
         let merchant = SELLERS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1043,6 +1111,7 @@ impl Checkout {
                 .take(3)
                 .collect(),
             items,
+            summary: no_keys(&line(&plain(summary), 20_000)),
             variants,
             totals,
             messages: messages(doc),
@@ -1054,7 +1123,10 @@ impl Checkout {
     /// Whether it's still what `shown` was: the same things at the same prices, opening at the
     /// same place.
     pub fn still(&self, shown: &Checkout) -> bool {
-        self.card("") == shown.card("") && self.variants == shown.variants && self.url == shown.url
+        self.card("") == shown.card("")
+            && self.variants == shown.variants
+            && self.summary == shown.summary
+            && self.url == shown.url
     }
 
     /// The address the Browser opens once the user said yes. It carries the checkout's key: not
@@ -1106,6 +1178,12 @@ impl Checkout {
         if !self.messages.is_empty() {
             lines.push("The shop says:".into());
             lines.extend(self.messages.iter().map(|m| format!("  {m}")));
+        }
+        if !self.summary.is_empty() {
+            lines.push(format!(
+                "The shop's summary: {}",
+                line(&self.summary, 4_000)
+            ));
         }
         for (name, url) in &self.links {
             lines.push(format!("{name}: {url}"));
@@ -1301,6 +1379,30 @@ mod tests {
         let mut doc = checkout_doc(&key);
         doc["totals"][2]["amount"] = json!(2001);
         assert!(!read(&doc).still(&shown));
+        // The shop's own words for the order, shown and held to whole.
+        let mut doc = checkout_doc(&key);
+        doc["checkout_summary"] = json!(format!("## Order\n2 mugs, ?key={key}"));
+        let summed = read(&doc);
+        let (_, detail) = summed.card("");
+        assert!(
+            detail.contains("The shop's summary: ## Order 2 mugs"),
+            "{detail}"
+        );
+        assert!(!detail.contains(&key));
+        assert!(read(&doc).still(&summed) && !summed.still(&shown));
+    }
+
+    #[test]
+    fn a_checkout_shop_may_still_change_isnt_handed_over() {
+        let thread = format!("t-{}", key());
+        let id = format!("gid://shopify/Checkout/{}", key());
+        let name = keep(&thread, Kind::Checkout, "a.myshopify.com", &id, "");
+        drop(Change::begin(&thread, &id).unwrap());
+        drop(hold(&thread, &name).unwrap());
+        // No answer to a change: it could still be made, however the checkout reads.
+        Change::begin(&thread, &id).unwrap().unsure();
+        assert_eq!(hold(&thread, &name).err().as_deref(), Some(UNSURE));
+        assert!(Change::begin(&thread, &id).is_err());
     }
 
     #[test]
@@ -1347,7 +1449,7 @@ mod tests {
                 &json!({ "query": "mechanical keyboard", "country": "US", "currency": "USD", "limit": 2 }),
             )
             .unwrap();
-            let doc = ask(&r).await.unwrap();
+            let doc = ask(&r).await.map_err(|e| e.why).unwrap();
             let v = &doc["products"][0]["variants"][0];
             let (id, shop) = (v["id"].clone(), v["seller"]["domain"].clone());
             let text = for_agent("live", &r, doc);

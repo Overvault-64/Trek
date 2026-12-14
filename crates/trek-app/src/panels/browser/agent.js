@@ -335,18 +335,21 @@
     return name ? role + ' "' + name + '"' : role;
   };
 
-  // What the page's buttons and links say, for Trek to know one that buys (`browser_eval`).
+  // What the page's buttons and links say, and whatever else it made clickable (as the snapshot
+  // tells), for Trek to know one that buys (`browser_eval`). `more`: the page holds more than this
+  // looked at.
+  const PRESSED = 'button, a, input[type=submit], input[type=button], input[type=image], [role=button], [role=link], [onclick], [tabindex]';
   A.buttons = () => {
     const out = new Set();
+    let looked = 0;
     for (const root of roots()) {
-      for (const el of root.querySelectorAll('button, a, input[type=submit], input[type=button], input[type=image], [role=button], [role=link], [onclick], [tabindex]')) {
-        if (ours(el)) continue;
-        const said = describe(el);
-        if (said.length < 200) out.add(said);
-        if (out.size >= 1500) return { buttons: Array.from(out) };
+      for (const el of root.querySelectorAll('*')) {
+        if (++looked > 60000 || out.size >= 6000) return { buttons: Array.from(out), more: true };
+        if (SKIP_TAGS.has(tag(el)) || ours(el)) continue;
+        if (el.matches(PRESSED) || clickable(el, styleOf(el))) out.add(describe(el).slice(0, 200));
       }
     }
-    return { buttons: Array.from(out) };
+    return { buttons: Array.from(out), more: false };
   };
 
   const deepActive = () => {
@@ -380,7 +383,7 @@
     if (t === 'TEXTAREA') return hide && el.value ? HIDDEN : clip(el.value, 300);
     if (t === 'SELECT') return clip(Array.from(el.selectedOptions).map((o) => o.label || o.text).join(', '), 120);
     if (t === 'PROGRESS' || t === 'METER') return String(el.value);
-    if (role === 'textbox' && el.isContentEditable) return clip(textOf(el), 300);
+    if (role === 'textbox' && el.isContentEditable) return hide && textOf(el) ? HIDDEN : clip(textOf(el), 300);
     const now = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow');
     return now == null ? undefined : clip(now, 60);
   };

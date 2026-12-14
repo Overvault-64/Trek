@@ -2275,7 +2275,7 @@ impl BrowserPanel {
             #[cfg(target_os = "macos")]
             passkeys: Vec::new(),
             #[cfg(target_os = "macos")]
-            passwords: Default::default(),
+            passwords: passwords::State::of_this_run(),
             area: Rc::default(),
             downloads: HashMap::new(),
             waiting: vec![],
@@ -2393,17 +2393,33 @@ impl BrowserPanel {
     }
 
     /// Whether the page in front holds the card of a purchase the user approved (`payments`), for
-    /// the one thing an agent does next there.
-    fn take_purchase(&mut self) -> bool {
+    /// the one thing an agent does next there: the tab, and the page in it (`holds_purchase`).
+    fn take_purchase(&mut self) -> Option<(u64, u64)> {
         #[cfg(target_os = "macos")]
         {
-            self.passwords
+            let tab = self.active;
+            let paid = self
+                .passwords
                 .tabs
-                .get_mut(&self.active)
-                .is_some_and(|t| std::mem::take(&mut t.paid))
+                .get_mut(&tab)
+                .is_some_and(|t| std::mem::take(&mut t.paid));
+            Some((tab, self.document_of(tab)?)).filter(|_| paid)
         }
         #[cfg(not(target_os = "macos"))]
-        false
+        None
+    }
+
+    /// Whether the page in front is still the one `take_purchase` was about.
+    fn holds_purchase(&self, paid: (u64, u64)) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            paid.0 == self.active && self.document_of(paid.0) == Some(paid.1)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = paid;
+            false
+        }
     }
 
     /// An agent is about to run a script in tab `tab` (`passwords.rs`: no fill there until a
@@ -3647,7 +3663,10 @@ impl BrowserPanel {
                     site,
                     kind,
                 };
-                let for_agent = self.agent.acting().then(|| ask.for_agent()).flatten();
+                // A checkout's dialog is the user's to read and answer, whatever an agent is at.
+                let for_agent = (self.agent.acting() && !self.checkouts.holds(tab))
+                    .then(|| ask.for_agent())
+                    .flatten();
                 if !self.tabs.iter().any(|t| t.id == tab) {
                     reply_to_page(id, &Reply::No);
                 } else if let Some((reply, told)) = for_agent {

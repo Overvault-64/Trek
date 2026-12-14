@@ -64,7 +64,7 @@ const document = {
 };
 const sandbox = {
   El, all, document, location, URL, WeakRef, console,
-  getComputedStyle: (el) => ({ display: 'block', visibility: 'visible', webkitTextSecurity: el.attrs.security || 'none', getPropertyValue() { return ''; } }),
+  getComputedStyle: (el) => ({ display: 'block', visibility: 'visible', cursor: el.attrs.cursor || 'auto', webkitTextSecurity: el.attrs.security || 'none', getPropertyValue() { return ''; } }),
   innerWidth: 0, innerHeight: 0,
 };
 sandbox.window = sandbox;

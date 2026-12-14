@@ -927,6 +927,10 @@ phrase); limits are set on the Mac only.
   alone, `retry_after` obeyed.
 - **Sign-in fields only.** `browser_fill_secret` refuses a field that isn't the kind named (a
   password, a user name, a code) instead of asking about it, and public sites must be https.
+- **Trek goes by a site's name, not where it answers from.** A fill can be allowed for a project only
+  at an `https://` name that isn't an address or a local one (`.local`, `.internal`, `.test`, `.lan`,
+  `.home.arpa`). A company's own service under an ordinary name counts as public: the grant is for
+  that one site either way.
 - **`vault://<site>` may leave the account out** when the Browser has one login for the site.
 - **Secrets aren't approved from a chat app.** A card to use a secret is answered in Trek, on the
   Mac or the phone.

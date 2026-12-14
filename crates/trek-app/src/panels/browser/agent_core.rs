@@ -88,8 +88,9 @@ pub fn guard_named(probe: &Value) -> Value {
     guard
 }
 
-/// `guard` for the Enter that follows typing. The field may be called something else by now (a rich
-/// text field goes by its text, a combobox by the field in it); the button Enter presses may not.
+/// `guard` for the Enter that follows typing. The field may be called something else by now (the page
+/// relabels it as it's typed in, or it's the one inside a combobox); the button Enter presses may
+/// not.
 pub fn after_typing(mut guard: Value) -> Value {
     if let Some(g) = guard.as_object_mut() {
         g.remove("describe");
@@ -831,14 +832,20 @@ pub fn purchase_ask(tool: &str, args: &Value, probe: Option<&Value>) -> Option<A
         let sells = probe["buttons"]
             .as_array()
             .is_some_and(|b| b.iter().filter_map(Value::as_str).any(says_it_buys));
-        if !sells && till(page) == Till::No {
+        // More there than was looked at: Trek can't say that nothing buys.
+        let more = probe["more"].as_bool() == Some(true);
+        if !sells && !more && till(page) == Till::No {
             return None;
         }
         let host = super::host_of(page).unwrap_or_else(|| "the page".into());
         return Some(Ask {
             kind: Sensitive::Purchase,
             title: format!("Run a script in {host}"),
-            detail: "Something on this page buys or pays, and a script could press it, so Trek asks every time.".into(),
+            detail: if sells || !more {
+                "Something on this page buys or pays, and a script could press it, so Trek asks every time.".into()
+            } else {
+                "Trek couldn't look through the whole page for something that buys or pays, which a script could press, so it asks.".into()
+            },
             site: site_of(page),
             hidden: 0,
         });
@@ -1174,6 +1181,23 @@ mod tests {
                 .contains(&json!("clickable \"Buy now\"")),
             "{v}"
         );
+        // One whose click the page's script listens for has nothing but its pointer to show it.
+        let quiet = "new El('div', { cursor: 'pointer', text: 'Buy now' });";
+        let found = in_a_page(quiet, true, "JSON.parse(call('buttons'))").unwrap();
+        assert!(
+            found["buttons"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("clickable \"Buy now\"")),
+            "{found}"
+        );
+        assert_eq!(found["more"], false);
+        // A page with more on it than Trek looks through is asked about.
+        let eval = |more: bool| {
+            let probe = json!({ "page": "https://shop.example.com/", "buttons": ["link \"Help\""], "more": more });
+            purchase_ask("browser_eval", &json!({}), Some(&probe)).is_some()
+        };
+        assert!(eval(true) && !eval(false));
 
         // The card said "Continue"; by the time it's allowed the page says "Pay now".
         let relabelled = |guard: &Value| {
@@ -1219,7 +1243,7 @@ mod tests {
         assert!(!held("0", press.clone()));
         let relabel = "for (const b of all) if (b.tagName === 'BUTTON') b.textContent = b.innerText = 'Pay now'";
         assert!(held(relabel, press.clone()));
-        // The field's own name isn't what was approved: a rich text field goes by its text.
+        // The field's own name isn't what was approved.
         let renamed =
             "all.find((e) => e.attrs['data-trek-ref'] === 'e2').attrs['aria-label'] = 'ada'";
         assert!(!held(renamed, press));

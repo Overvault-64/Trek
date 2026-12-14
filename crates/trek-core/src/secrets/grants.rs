@@ -241,7 +241,9 @@ pub fn fill_grantable(origin: &str) -> bool {
         || host.parse::<std::net::IpAddr>().is_ok()
         // A name with no dot is this computer's or its network's.
         || !host.contains('.')
-        || host.to_ascii_lowercase().ends_with(".local"))
+        || [".local", ".internal", ".test", ".lan", ".home.arpa"]
+            .iter()
+            .any(|end| host.to_ascii_lowercase().ends_with(end)))
 }
 
 /// What a use asks of grants.

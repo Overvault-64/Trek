@@ -344,15 +344,22 @@ impl BrowserPanel {
             }
             filled.sort();
             filled.dedup();
-            if !filled.is_empty() {
+            // A name or a postcode alone pays for nothing: the order is asked about as any other.
+            let pays = filled.iter().any(|f| f == "number" || f == "token");
+            if pays {
                 let _ = this.update(cx, |p, _| p.purchase_filled(tab, document));
             }
             let _ = reply.try_send(if filled.is_empty() {
                 Err("Trek found the checkout's frames but couldn't fill any field.".into())
             } else {
                 Ok(format!(
-                    "Filled {} on the checkout. Check the page, then place the order.",
-                    filled.join(", ")
+                    "Filled {} on the checkout. {}",
+                    filled.join(", "),
+                    if pays {
+                        "Check the page, then place the order."
+                    } else {
+                        "The card's number isn't in the page: look at what the checkout shows, and fill again once its card field is there."
+                    }
                 ))
             });
         })

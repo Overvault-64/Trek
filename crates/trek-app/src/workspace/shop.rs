@@ -25,6 +25,7 @@ pub fn is_card(request_id: &str) -> bool {
     request_id.starts_with(PREFIX)
 }
 
+const STOPPED: &str = "The turn was stopped, so Trek didn't open the checkout. Nothing was bought.";
 /// How long the Browser has to open the page.
 const OPEN_WAIT: Duration = Duration::from_secs(20);
 /// How long the card waits for the user.
@@ -132,6 +133,9 @@ impl Workspace {
             return;
         }
         let thread = call.thread.clone();
+        // The turn it's for: one the user stopped shows no card and opens nothing.
+        let turn = |ws: &Workspace, thread: &str| ws.live.get(thread).and_then(|l| l.turn_started);
+        let asked_in = turn(self, &thread);
         // From before Trek reads it: what the user is shown is what opens.
         let hold = match shop::hold(&thread, &name) {
             Ok(h) => h,
@@ -164,9 +168,12 @@ impl Workspace {
                 }
             };
             let (title, detail) = checkout.card(&why);
-            let Ok((request, answer)) = this.update(cx, |ws, cx| {
-                ws.browser_ask_as(PREFIX, &thread, title, detail, cx)
-            }) else {
+            let card = this.update(cx, |ws, cx| {
+                (turn(ws, &thread) == asked_in)
+                    .then(|| ws.browser_ask_as(PREFIX, &thread, title, detail, cx))
+            });
+            let Ok(Some((request, answer))) = card else {
+                let _ = reply.try_send(Reply::Done(Err(STOPPED.into())));
                 return;
             };
             let started = Instant::now();
@@ -199,6 +206,13 @@ impl Workspace {
                     Err(e) => Some(format!("Trek couldn't read the checkout again before opening it, so it didn't: {e}")),
                 },
                 false => None,
+            };
+            let goes_on = this
+                .read_with(cx, |ws, _| turn(ws, &thread) == asked_in)
+                .unwrap_or(false);
+            let changed = match changed {
+                None if yes && !goes_on => Some(STOPPED.to_string()),
+                changed => changed,
             };
             // Open once its tab is there, which the Browser says.
             let opened = yes && changed.is_none() && {

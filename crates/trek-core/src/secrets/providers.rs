@@ -258,6 +258,9 @@ impl Alone {
         env: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<Zeroizing<String>, String> {
+        if !super::tools::still_whole(program) {
+            return Err("Trek's copy of it was changed, so Trek removed it: the user installs it again in Settings › Connections.".into());
+        }
         let mut command = crate::procs::command(program);
         for (name, _) in std::env::vars_os() {
             if name

@@ -239,7 +239,7 @@ impl BrowserPanel {
                     call: &call,
                     stops,
                     submit_ok: false,
-                    paid: false,
+                    paid: None,
                     asked: false,
                     refound: vec![],
                 }
@@ -523,8 +523,8 @@ struct Run<'a> {
     /// form-submission guard (`super::form_guard`) stays down for it.
     submit_ok: bool,
     /// This is the first thing the agent does in a page since Trek filled in a purchase the user
-    /// approved there: placing the order is part of that purchase.
-    paid: bool,
+    /// approved there (its tab and document): placing the order is part of that purchase.
+    paid: Option<(u64, u64)>,
     /// The user said yes to a card for this action.
     asked: bool,
     /// What the reply says of refs whose elements the page had replaced, found again by their
@@ -580,9 +580,9 @@ impl Run<'_> {
             let paid = self
                 .this
                 .update(self.cx, |p, _| p.take_purchase())
-                .unwrap_or(false);
-            self.paid =
-                paid && matches!(self.call.method.as_str(), "browser_click" | "browser_press");
+                .unwrap_or_default();
+            self.paid = paid
+                .filter(|_| matches!(self.call.method.as_str(), "browser_click" | "browser_press"));
         }
         match self.call.method.as_str() {
             "browser_open" => {
@@ -1205,7 +1205,13 @@ impl Run<'_> {
         let mut ask = core::ask_for(tool, args, probe);
         // Buying is asked about on its own every time, whatever else the action is, unless it's
         // the purchase the user approved already and Trek filled in.
-        let buys = if self.paid {
+        // Another tab may have come to the front since, or that page gone.
+        self.paid = self.paid.filter(|paid| {
+            self.this
+                .read_with(self.cx, |p, _| p.holds_purchase(*paid))
+                .unwrap_or(false)
+        });
+        let buys = if self.paid.is_some() {
             None
         } else {
             core::purchase_ask(tool, args, probe)
@@ -1348,7 +1354,7 @@ impl Run<'_> {
 
     /// What the action is held to: what `probe` found, and the name the user's card gave it.
     fn guard(&self, probe: &Value) -> Value {
-        if self.asked {
+        if self.asked || self.paid.is_some() {
             core::guard_named(probe)
         } else {
             core::guard(probe)
@@ -1708,6 +1714,18 @@ impl Run<'_> {
         }
     }
 
+    /// What the page at `url` in front has that a script could press (`core::purchase_ask`).
+    async fn for_sale(&mut self, url: &str) -> Value {
+        if core::at_home(url) {
+            return json!({ "page": url });
+        }
+        match self.page_js("buttons", &[]).await {
+            Ok(v) => json!({ "page": url, "buttons": v["buttons"], "more": v["more"] }),
+            // It can't be read: not the same as nothing for sale.
+            Err(_) => json!({ "page": url, "more": true }),
+        }
+    }
+
     async fn eval(&mut self, js: &str) -> Result<Value, String> {
         if js.trim().is_empty() {
             return Err("Run what? Give the script in js.".into());
@@ -1718,21 +1736,9 @@ impl Run<'_> {
         self.this
             .update(self.cx, |p, cx| p.agent_script_mark(asked.tab, cx))
             .map_err(gone)?;
-        // Whether something there buys, which a script could press.
-        let buttons = if core::at_home(&asked.url) {
-            Value::Null
-        } else {
-            self.page_js("buttons", &[])
-                .await
-                .map(|v| v["buttons"].clone())
-                .unwrap_or_default()
-        };
-        self.approve(
-            "browser_eval",
-            &self.call.params.clone(),
-            Some(&json!({ "page": asked.url, "buttons": buttons })),
-        )
-        .await?;
+        let sold = self.for_sale(&asked.url).await;
+        self.approve("browser_eval", &self.call.params.clone(), Some(&sold))
+            .await?;
         let id = self
             .this
             .update(self.cx, |p, _| {
@@ -1749,6 +1755,13 @@ impl Run<'_> {
                 "The page in front changed while waiting ({} is in front now, not {}), so the script didn't run. Call browser_eval again for the page in front now.",
                 now.url, asked.url
             ));
+        }
+        // What's there may be another page of that site by now, or have more on it: one that sells
+        // is the user's to allow.
+        let buys =
+            |probe: &Value| core::purchase_ask("browser_eval", &Value::Null, Some(probe)).is_some();
+        if !buys(&sold) && buys(&self.for_sale(&now.url).await) {
+            return Err("The page changed while Trek was checking it, and something on it buys or pays now, so the script didn't run. Call browser_eval again, and Trek asks the user.".into());
         }
         // Nor is it the shop of a checkout the user opened meanwhile.
         let shopped = self
