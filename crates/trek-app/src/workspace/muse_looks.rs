@@ -1739,7 +1739,7 @@ async fn staff(this: &WeakEntity<Workspace>, cx: &mut AsyncApp, id: Option<&str>
         false => "",
     };
     Ok(format!(
-        "{paused}{} leads the user's staff, the bots of theirs that work together. Together they've {}.\n{}\n\n{asked}{}\n\nRoles: {}, or one in a few words.",
+        "{paused}{} leads the user's staff, the bots of theirs that work together. Together they've {}.\n{}\n\n{asked}{}\n\nRoles: {}, or a bot's own.",
         name(lead),
         money(staff.money),
         who.join("\n"),

@@ -279,7 +279,7 @@ export const TOOLS = [
       members: {
         type: "array",
         maxItems: 12,
-        items: shape({ bot: text("Its name."), role: text("What it's there for, in a few words. The one it has, if left out.") }, ["bot"]),
+        items: shape({ bot: text("Its name."), role: text("One of the roles look_at staff lists, or the bot's own. The one it has, if left out.") }, ["bot"]),
         description: "For set: every bot that's to be on the staff, the lead too. One left out leaves it.",
       },
       bot: text("For allow_more: the bot's name. All of them, if left out."),

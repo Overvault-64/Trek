@@ -848,6 +848,9 @@ impl Workspace {
         let Some(pause) = self.pause(id).cloned() else {
             return;
         };
+        if self.staff_holds_back(id, cx) {
+            return;
+        }
         // Never by itself for one no schedule may run: the pause ends, and what waited goes back
         // to the composer for the user to send.
         if self.held_from_schedules(id) {

@@ -571,7 +571,7 @@ impl BotsView {
     /// Lines over the page: the pause, a day's limit reached, a message that didn't go.
     fn staff_notices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
-        let altered = self.workspace.read(cx).bots.staff.altered;
+        let altered = self.workspace.read(cx).staff().altered;
         let (paused, over) = {
             let ws = self.workspace.read(cx);
             let staff = ws.staff();

@@ -25,7 +25,8 @@ use trek_core::bots::muse_control::{
     self as control, ASK_WAIT, About, Control, MAX_WAITING, MAX_WORKING, MESSAGES_FOR,
     State as Asked, Undo, said_by_muse,
 };
-use trek_core::bots::muse_says::{Kind, Wait, count, named, one_line, quoted};
+use trek_core::bots::muse_says::whole::{named, one_line, quoted};
+use trek_core::bots::muse_says::{Kind, Wait, count};
 use trek_core::bots::muse_tools::{
     BotAct, Change, ConnectAct, GitAct, Given, MAX_NOTE, Off, OnStaff, Place, Reply, Rule, Runs,
     Setting, Snooze, StaffAct, ThreadAct, TrekAct, Want,
@@ -45,6 +46,8 @@ use zeroize::Zeroizing;
 const CLOSING: &str = "Trek is closing.";
 /// The most characters of a name on a card.
 const NAME: usize = 200;
+/// The longest name Muse may give a bot.
+const BOT_NAME: usize = 40;
 /// The files a commit's card lists.
 const FILES: usize = 40;
 
@@ -2709,6 +2712,12 @@ impl Workspace {
         if name.trim().is_empty() {
             return Err("Give the bot a name.".into());
         }
+        // Bots that work with it read it as Trek's own words.
+        if name.chars().count() > BOT_NAME {
+            return Err(format!(
+                "Give the bot a name of at most {BOT_NAME} characters."
+            ));
+        }
         let instructions =
             (h.instructions.clone()).unwrap_or_else(|| role.instructions.to_string());
         let (schedule, routine) = (
@@ -2793,6 +2802,11 @@ impl Workspace {
 
     /// What runs `bot`, and what it may do.
     fn muse_bot_can(&self, bot: &Bot) -> Vec<String> {
+        self.muse_bot_at(bot, bot_access(bot).level())
+    }
+
+    /// The same, where it has `level` whatever its own.
+    fn muse_bot_at(&self, bot: &Bot, level: HandHolding) -> Vec<String> {
         let (Some(b), Platform::Trek) = (&bot.trek, bot.platform) else {
             return vec![format!("On: {}", bot.platform.label())];
         };
@@ -2800,7 +2814,7 @@ impl Workspace {
         let has: Vec<String> = access.connections.iter().map(given_name).collect();
         let mut can = vec![
             format!("Agent: {}", self.muse_bot_runs(b).display_name()),
-            format!("Access: {}", access.level().label()),
+            format!("Access: {}", level.label()),
         ];
         if !has.is_empty() {
             can.push(format!("It can use: {}", has.join(", ")));
@@ -2849,7 +2863,14 @@ impl Workspace {
             (staff.request(id).filter(|r| r.open()))
                 .ok_or("No such request is under way. look_at staff lists them.")
         };
-        let asked = |r: &bus::Request| format!("The request: {}", quoted(&r.text, 400));
+        let asked = |r: &bus::Request| {
+            let whose = if r.muse {
+                "Muse's request"
+            } else {
+                "The request"
+            };
+            format!("{whose}: {}", quoted(&r.text, 400))
+        };
         let deed = |req: S, what: &str, done: &str, card: &[String]| Deed {
             card: lines(card),
             ..Deed::of_trek(Step::Staff(req), what.into(), done.into())
@@ -2867,18 +2888,23 @@ impl Workspace {
                     ));
                 }
                 let lead = staff.lead.as_deref().unwrap_or_default();
-                let others: Vec<String> = (staff.members.iter())
+                let mut card = vec![format!(
+                    "Goes to: {}, who leads it and can hand parts to:",
+                    self.muse_bot_name(lead)
+                )];
+                // Each asks first on it, whatever it does elsewhere (`Request::care`).
+                let others = (staff.members.iter())
                     .filter(|m| m.bot != lead)
-                    .map(|m| {
-                        let name = self.muse_bot_name(&m.bot);
-                        format!("{name} as {}", quoted(&m.role, NAME))
-                    })
-                    .collect();
-                let card = [
-                    format!("Goes to: {}, who leads it", self.muse_bot_name(lead)),
-                    format!("Who can be given a part: {}", others.join(", ")),
-                    format!("\n{text}"),
-                ];
+                    .filter_map(|m| Some((m, self.bot(&m.bot)?)));
+                card.extend(others.map(|(m, b)| {
+                    format!(
+                        "{} as {}. {}",
+                        quoted(&b.name, NAME),
+                        quoted(&m.role, NAME),
+                        self.muse_bot_at(b, HandHolding::Supervised).join(", ")
+                    )
+                }));
+                card.push(format!("\n{text}"));
                 let req = S::Ask { text: text.clone() };
                 deed(
                     req,
@@ -2892,10 +2918,10 @@ impl Workspace {
                     return Err("The staff isn't paused.".into());
                 }
                 // What was found isn't Muse's to wave through.
-                if self.bots.staff.altered {
+                if staff.altered {
                     return Err("Something else changed the staff's file, so it stays paused until the user has looked at it: in Trek, Bots, Staff.".into());
                 }
-                let card = ["Its bots go on with what was under way.".to_string()];
+                let card = ["Its bots go on with what was under way, and take messages and run their schedules again.".to_string()];
                 deed(S::Resume, "resume the staff", "Resumed the staff.", &card)
             }
             StaffAct::AllowMore(name) => {
@@ -3008,8 +3034,24 @@ impl Workspace {
             }
             let role = match &m.role {
                 _ if bot.id == lead.id => LEAD_ROLE.into(),
-                Some(role) if role != LEAD_ROLE => role.clone(),
-                _ => (staff.role(&bot.id).filter(|r| *r != LEAD_ROLE))
+                Some(role) => {
+                    // As on the page. The lead reads them as Trek's own words, in every request
+                    // from then on, so none is Muse's to word.
+                    let own = crate::bots::staff::first_role(bot);
+                    (bus::ROLES.iter().copied())
+                        .chain([own.as_str()])
+                        .chain(staff.role(&bot.id).filter(|r| *r != LEAD_ROLE))
+                        .find(|r| r.eq_ignore_ascii_case(role.trim()))
+                        .map(str::to_string)
+                        .ok_or_else(|| {
+                            format!(
+                                "No such role for {}. There are: {}; or its own.",
+                                quoted(&bot.name, NAME),
+                                bus::ROLES.join("; ")
+                            )
+                        })?
+                }
+                None => (staff.role(&bot.id).filter(|r| *r != LEAD_ROLE))
                     .map_or_else(|| crate::bots::staff::first_role(bot), str::to_string),
             };
             all.push((bot, role));
@@ -3923,8 +3965,11 @@ impl Workspace {
                 }
             }
             Undo::Staff => {
-                if self.bots.staff.altered {
+                if self.staff().altered {
                     return Err("Look at it in Staff first.".into());
+                }
+                if !self.staff().muse_paused {
+                    return Err("The staff was resumed since, so it stays as it is.".into());
                 }
                 self.staff_pause(false, cx);
             }

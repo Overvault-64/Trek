@@ -258,6 +258,10 @@ impl Workspace {
             let up = rx.recv().await.unwrap_or(false);
             let _ = this.update(cx, |this, cx| {
                 this.limit_checks.remove(&id);
+                if this.staff_holds_back(&id, cx) {
+                    this.schedule_limits(cx);
+                    return;
+                }
                 // Called off, or carried on by hand, meanwhile.
                 let Some(pause) = this.pause(&id).filter(|p| p.offline && p.resume).cloned() else {
                     this.schedule_limits(cx);

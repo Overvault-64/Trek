@@ -596,6 +596,18 @@ fn server_names(listed: &str) -> Vec<String> {
         .collect()
 }
 
+/// How a bot's session may search the web. Codex does that by itself, without asking: not at all
+/// where nothing may come from there, and where every fetch is the user's call, or outside text
+/// began it, only in OpenAI's own index, whatever the user's config says, so that no search of it
+/// reaches a site. `None`: as the user has it.
+fn search_mode(bot: &crate::BotSession) -> Option<&'static str> {
+    match (bot.offline, bot.asks_all || bot.outside) {
+        (true, _) => Some("disabled"),
+        (false, true) => Some("cached"),
+        _ => None,
+    }
+}
+
 /// Codex's config for a bot's session (`SessionConfig::only_given_servers`): Trek's servers, every
 /// other server of its own config off, and no ChatGPT apps or plugins (each can bring tools of
 /// its own). Checked against Codex 0.176: `enabled = false` merges into the user's own entry.
@@ -2422,9 +2434,8 @@ pub async fn run(
             false => json!({ "mcp_servers": servers }),
         };
     }
-    // Codex searches the web by itself, without asking.
-    if config.bot.as_ref().is_some_and(|b| b.offline) {
-        params["config"]["web_search"] = json!("disabled");
+    if let Some(mode) = config.bot.as_ref().and_then(search_mode) {
+        params["config"]["web_search"] = json!(mode);
     }
     let mut lost = false;
     // The thread couldn't be cut back or forked where asked: a new one, with the recap.
@@ -2797,6 +2808,20 @@ mod tests {
         );
         assert!(left_out.is_empty());
         out
+    }
+
+    #[test]
+    fn a_held_bots_search_reaches_no_site() {
+        let bot = |offline, asks_all, outside| crate::BotSession {
+            offline,
+            asks_all,
+            outside,
+            ..Default::default()
+        };
+        assert_eq!(search_mode(&bot(false, false, false)), None);
+        assert_eq!(search_mode(&bot(false, true, false)), Some("cached"));
+        assert_eq!(search_mode(&bot(false, false, true)), Some("cached"));
+        assert_eq!(search_mode(&bot(true, true, false)), Some("disabled"));
     }
 
     #[test]

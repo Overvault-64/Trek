@@ -1183,7 +1183,7 @@ mod tests {
             .lines()
             .filter_map(|l| l.strip_prefix("    name: \"")?.strip_suffix("\","))
             .collect();
-        assert_eq!(names.len(), 21, "{names:?}");
+        assert_eq!(names.len(), 22, "{names:?}");
         let all = json!({});
         for name in names {
             let said = Call::parse(name, &all).err().unwrap_or_default();

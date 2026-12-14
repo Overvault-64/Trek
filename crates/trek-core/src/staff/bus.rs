@@ -73,6 +73,13 @@ pub struct Staff {
     pub members: Vec<Member>,
     #[serde(default)]
     pub paused: bool,
+    /// Muse paused it, so its Undo is what lifts that and not a pause of the owner's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muse_paused: bool,
+    /// Its file was changed outside Trek: it's paused until the owner has looked, over a relaunch
+    /// too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub altered: bool,
     /// The owner's requests, oldest first.
     #[serde(default)]
     pub requests: Vec<Request>,
@@ -168,6 +175,9 @@ pub struct Request {
     /// page it read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muse: bool,
+    /// It was open when the staff's file was changed outside Trek: whose words it has isn't known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub doubted: bool,
     /// Who led it.
     pub lead: String,
     /// What the lead is to read next, or has.
@@ -234,6 +244,8 @@ impl Request {
             Some("It was written after answers came in from others")
         } else if self.muse {
             Some("It began with Muse, the owner's assistant, which reads email and web pages")
+        } else if self.doubted {
+            Some("Something other than Trek changed its record of this request")
         } else {
             None
         }
@@ -665,9 +677,13 @@ impl Staff {
     /// What's here was changed outside Trek: what a change could loosen is set back.
     fn doubted(&mut self) {
         self.paused = true;
+        self.altered = true;
         self.raises.clear();
-        for t in self.requests.iter_mut().flat_map(|r| &mut r.tasks) {
-            t.allowed = false;
+        for r in &mut self.requests {
+            r.doubted |= r.open();
+            for t in &mut r.tasks {
+                t.allowed = false;
+            }
         }
     }
 
@@ -1343,6 +1359,12 @@ mod tests {
         s.raise(ALL, "2026-12-13");
         s.doubted();
         assert!(s.paused && s.raises.is_empty() && !s.request(&r).unwrap().tasks[0].allowed);
+        // Whose request it was may be what was changed, so its bots ask as for anyone's.
+        assert!(s.altered && s.request(&r).unwrap().care().is_some());
+        // Until the owner has looked, however often Trek is opened.
+        let text = serde_json::to_string(&s).unwrap();
+        let again: Staff = serde_json::from_str(&text).unwrap();
+        assert!(again.altered && again.request(&r).unwrap().care().is_some());
     }
 
     #[test]

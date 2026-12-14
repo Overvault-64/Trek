@@ -67,8 +67,6 @@ pub struct StaffState {
     /// Threads whose session started, or was started again, after an answer came in: it asks
     /// about everything ([`Workspace::staff_access`]).
     narrowed: HashSet<String>,
-    /// Its file was changed outside Trek: it's paused until the owner has looked.
-    pub altered: bool,
     /// Why the last refusal was, when it's in the trail already.
     refused: Option<String>,
     /// The trail's newest entries, newest first, as last read.
@@ -133,7 +131,6 @@ impl Workspace {
         let (staff, kept) = bus::load();
         self.bots.staff.staff = staff;
         if !kept {
-            self.bots.staff.altered = true;
             self.staff_log(Entry {
                 kind: Kind::Altered,
                 from: "trek".into(),
@@ -788,9 +785,45 @@ impl Workspace {
         if in_turn && self.staff().of_thread(t).is_some() {
             self.bots.staff.stopping.insert(t.to_string());
         }
+        self.staff_unpause(t, cx);
         if in_turn || paused || self.thread_state(t) == ThreadState::Working {
             self.interrupt(t, cx);
         }
+    }
+
+    /// What thread `t` waits to go on with, at its provider's limit or once the connection is
+    /// back, doesn't go by itself. What the owner wrote there meanwhile is theirs again; on a
+    /// staff thread it's Trek's own words, which are sent anew when the staff goes on.
+    fn staff_unpause(&mut self, t: &str, cx: &mut Context<Self>) {
+        let Some(offline) = self.pause(t).map(|p| p.offline) else {
+            return;
+        };
+        if self.staff().of_thread(t).is_some_and(|(r, _)| r.open()) {
+            self.update_pause(t, cx, |p| p.queued.clear());
+        }
+        match offline {
+            true => self.end_pause(t, false, cx),
+            false => self.cancel_resume(t, cx),
+        }
+    }
+
+    /// Whether a turn that's due to go on in thread `t` by itself doesn't: its bot does nothing
+    /// for now, or its request was stopped. Then it isn't due any more.
+    pub(super) fn staff_holds_back(&mut self, t: &str, cx: &mut Context<Self>) -> bool {
+        let stopped = (self.staff().of_thread(t)).is_some_and(|(r, _)| r.stopped.is_some());
+        let bot = self.bot_of_thread(t);
+        let halted = (bot.as_ref()).is_some_and(|b| self.staff_halted(b).is_some());
+        if !stopped && !halted {
+            return false;
+        }
+        self.staff_unpause(t, cx);
+        let request = (self.staff().of_thread(t)).map(|(r, bot)| (r.id.clone(), bot.to_string()));
+        if let Some((r, bot)) = request
+            && self.bots.staff.staff.take_back(&r, &bot)
+        {
+            self.staff_save();
+        }
+        true
     }
 
     /// Pause staff: every bot on it stops where it is, starts nothing, and takes no message.
@@ -799,8 +832,11 @@ impl Workspace {
         if self.staff().paused == paused {
             return;
         }
-        self.bots.staff.staff.paused = paused;
-        self.bots.staff.altered &= paused;
+        let muse = self.bots.staff.word != Word::Owner;
+        let staff = &mut self.bots.staff.staff;
+        staff.paused = paused;
+        staff.muse_paused = paused && muse;
+        staff.altered &= paused;
         self.staff_save();
         self.staff_log(Entry {
             kind: if paused { Kind::Paused } else { Kind::Resumed },
@@ -890,14 +926,15 @@ impl Workspace {
         self.staff_stop_as(id, "You stopped it.", cx);
     }
 
-    /// Muse was turned off: what it had asked of the staff stops, as the rest of its does.
-    pub(super) fn staff_stop_muses(&mut self, cx: &mut Context<Self>) {
+    /// Muse was turned off, or given another key (`why`): what it had asked of the staff stops, as
+    /// the rest of its does.
+    pub(super) fn staff_stop_muses(&mut self, why: &str, cx: &mut Context<Self>) {
         let its: Vec<String> = (self.staff().requests.iter())
             .filter(|r| r.muse && r.open())
             .map(|r| r.id.clone())
             .collect();
         for id in its {
-            self.staff_stop_as(&id, "Muse was turned off.", cx);
+            self.staff_stop_as(&id, why, cx);
         }
     }
 
@@ -906,6 +943,9 @@ impl Workspace {
             return;
         };
         let threads: Vec<String> = r.threads.values().cloned().collect();
+        for t in &threads {
+            self.staff_unpause(t, cx);
+        }
         self.bots.staff.staff.stop(id, why, now_ms());
         self.staff_save();
         self.staff_log(Entry {
@@ -921,6 +961,9 @@ impl Workspace {
             {
                 self.interrupt(&t, cx);
             }
+            // The thread was for this request alone, and its agent may have a command running
+            // that it never told Trek of. The owner's next word there opens a session again.
+            self.stop_session(&t, cx);
         }
         cx.notify();
     }

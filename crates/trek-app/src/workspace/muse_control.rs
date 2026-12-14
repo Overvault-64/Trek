@@ -383,9 +383,10 @@ impl Workspace {
 
     /// Everything Muse has at work stops, and nothing of it goes on later: whatever runs in a
     /// thread it started, and in the person's a turn its words began, with what that sent out.
-    fn muse_halt(&mut self, cx: &mut Context<Self>) {
+    /// `why`: what the staff's page says ended its requests there.
+    fn muse_halt(&mut self, why: &str, cx: &mut Context<Self>) {
         self.muse_recall(None, cx);
-        self.staff_stop_muses(cx);
+        self.staff_stop_muses(why, cx);
         // One a quit cut off isn't there to resume.
         for id in self.interrupted.keys().cloned().collect::<Vec<_>>() {
             if self.held_for_muse(&id) || self.muse_began(&id) {
@@ -528,7 +529,7 @@ impl Workspace {
         self.muse_hang_up();
         self.bots.muse.pace = Pace::default();
         self.muse_drop_waiting(false, cx);
-        self.muse_halt(cx);
+        self.muse_halt("Muse was turned off.", cx);
         if let (Some(keys), Some(worker)) = (keys, worker.filter(|w| !w.is_empty())) {
             trek_core::runtime().spawn(async move {
                 if !link::turn_off(Http::shared(), &worker, &keys).await {
@@ -560,7 +561,7 @@ impl Workspace {
         let _ = control::write_worker(&control::worker_dir(), &keys);
         self.bot_note(&id, "Replaced Muse's key", false);
         self.muse_drop_waiting(false, cx);
-        self.muse_halt(cx);
+        self.muse_halt("Muse's key was replaced.", cx);
         self.muse_connect(cx);
         cx.notify();
         Ok(())
