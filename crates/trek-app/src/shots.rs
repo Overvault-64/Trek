@@ -1850,7 +1850,8 @@ async fn browser(
         // `browser expect <crashed|failed[:<part of its address>]|loaded|why:<word>>…`: the active
         // tab as the panel has it: it heard its page's process end (`crashed`); it shows Trek's
         // page saying why a load failed (`failed`, of an address with that in it; `why`, with that
-        // word in its reason); or it shows the page itself, neither failed nor loading (`loaded`).
+        // word in its reason); or it shows the page itself, neither failed nor loading (`loaded`,
+        // which waits up to 20 s for one still on its way).
         //
         // For the Browser's security checks (the ledger's browser-local-files and
         // browser-pick-trusted): `asked:<part>` (the tab in front waits on the user's answer
@@ -1864,7 +1865,19 @@ async fn browser(
         // picked in the composer), `picked:<part>` (one or more, each on an address with that in
         // it).
         "expect" => {
-            let state = main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
+            let mut state =
+                main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
+            // A page from the network comes when it comes: one still on its way is waited for.
+            let asked = Instant::now();
+            while rest.split_whitespace().any(|want| want == "loaded")
+                && state["loading"] == true
+                && asked.elapsed() < Duration::from_secs(20)
+            {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                state = main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
+            }
             let url = state["url"].as_str().unwrap_or_default().to_string();
             // Every condition is checked, and every one that fails is said.
             let mut failed: Vec<String> = vec![];
