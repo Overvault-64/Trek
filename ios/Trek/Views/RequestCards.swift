@@ -119,7 +119,7 @@ struct ApprovalCard: View {
     /// "Allow for this session" is offered where the Mac takes it: its Settings › Phone allows it
     /// (`macAllows`, nil from a Mac that doesn't say), and it isn't asked about every time.
     static func offersSession(_ request: ApprovalRequest, macAllows: Bool?) -> Bool {
-        macAllows != false && request.askedBy == nil
+        macAllows != false && request.askedBy == nil && request.sessionLabel == nil
     }
 
     /// "Always allow…" is offered where the Mac has a rule for it to write, serves `rules`, and
@@ -177,7 +177,7 @@ struct ApprovalCard: View {
                     Button {
                         answer(.approval(.allow, read: !isLong || expanded))
                     } label: {
-                        PrimaryLabel(title: "Allow")
+                        PrimaryLabel(title: request.sessionLabel == nil ? "Allow" : "Allow once")
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Trek.ember)
@@ -187,7 +187,7 @@ struct ApprovalCard: View {
                     Button {
                         answer(.approval(.allow, read: !isLong || expanded))
                     } label: {
-                        Text("Allow").frame(maxWidth: .infinity)
+                        Text(request.sessionLabel == nil ? "Allow" : "Allow once").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glass)
                     .controlSize(.large)
@@ -214,6 +214,19 @@ struct ApprovalCard: View {
                     .disabled(confirming)
                     .accessibilityLabel("More options")
                 }
+            }
+
+            // An hour of Muse's messages here. No Face ID: whoever holds the phone can send them.
+            if let label = request.sessionLabel {
+                Button {
+                    answer(.approval(.allowForSession, read: !isLong || expanded))
+                } label: {
+                    Text(label).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
+                .accessibilityIdentifier("allow-for-longer")
             }
         }
         .onAppear { if Launch.sheet == "always-allow", offersRule { writingRule = true } }

@@ -8,7 +8,6 @@
 use crate::bots::muse_words;
 use crate::workspace::Workspace;
 use gpui_kit::Context;
-use trek_core::bots::muse_control::Mode;
 use trek_core::bots::muse_link::State;
 use trek_remote as tr;
 
@@ -41,14 +40,16 @@ impl Workspace {
             Some(_) => standing(self.bots.muse.state.as_ref()),
             None => (tr::MuseState::Off, "Off".into()),
         };
-        let projects = on.map(|c| {
-            (self.workspace_projects().into_iter())
+        let projects = on.map(|c| match c.all_projects {
+            true => vec![tr::MuseProject {
+                name: "All projects".into(),
+            }],
+            false => (self.workspace_projects().into_iter())
                 .filter(|p| c.allows(&p.path))
                 .map(|p| tr::MuseProject {
                     name: p.name.clone(),
-                    always: c.mode == Mode::Start && c.starts_freely(&p.path),
                 })
-                .collect()
+                .collect(),
         });
         let activity = self.bots.log(&bot.id).map(|log| {
             (log.recent_activity(NOTES).into_iter())

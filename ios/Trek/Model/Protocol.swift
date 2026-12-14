@@ -149,6 +149,8 @@ nonisolated enum ThreadAction: Hashable {
     case continueOnAccount(String?)
     /// "Stay on …": the switch waiting for the next message goes (`switch_preview`).
     case stayOnAgent
+    /// Muse asks again before each message there.
+    case endMuseHour
     var json: [String: Any] {
         switch self {
         case .pin: ["kind": "pin"]
@@ -179,6 +181,7 @@ nonisolated enum ThreadAction: Hashable {
         case .dismissFailedChecks: ["kind": "dismiss_failed_checks"]
         case .continueOnAccount(let account): account.map { ["kind": "continue_on_account", "account": $0] } ?? ["kind": "continue_on_account"]
         case .stayOnAgent: ["kind": "stay_on_agent"]
+        case .endMuseHour: ["kind": "end_muse_hour"]
         }
     }
 }
@@ -304,6 +307,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     var compactOffer: CompactOffer? = nil
     /// A move to another agent waits for its next message (`switch_preview`).
     var pendingSwitch: PendingSwitch? = nil
+    /// Till when (ms) Muse may message it without a card each time.
+    var museUntil: Int64? = nil
 }
 
 /// The approval behind a row's `needs`.
@@ -510,6 +515,9 @@ nonisolated struct ApprovalRequest: Hashable {
     /// It's Trek that always asks, and no rule of the user's: `askedBy` says about what. Nil from a
     /// Mac before it.
     var askedByTrek: Bool? = nil
+    /// What a yes to more than this alone is called, where that isn't "for this session": "Allow
+    /// messages to this thread for an hour". Nil from a Mac before it.
+    var sessionLabel: String? = nil
     /// The rule its "Always allow…" would add (a Mac that serves `rules`).
     var alwaysAllow: RuleDraft? = nil
 }
@@ -637,6 +645,7 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         var watch: WatchedMedia? = nil
         var askedBy: String? = nil
         var askedByTrek: Bool? = nil
+        var sessionLabel: String? = nil
         var subAgent: SubAgentLink? = nil
         var alwaysAllow: RuleDraft? = nil
     }
@@ -659,7 +668,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case "approval":
             body = .approval(ApprovalRequest(requestId: r.requestId ?? "", title: r.title ?? "", detail: r.detail ?? "",
                                              state: ApprovalState(rawValue: r.state ?? "") ?? .resolved,
-                                             askedBy: r.askedBy, askedByTrek: r.askedByTrek, alwaysAllow: r.alwaysAllow))
+                                             askedBy: r.askedBy, askedByTrek: r.askedByTrek, sessionLabel: r.sessionLabel,
+                                             alwaysAllow: r.alwaysAllow))
         case "question":
             body = .question(QuestionRequest(requestId: r.requestId ?? "", questions: r.questions ?? [],
                                              state: QuestionState(rawValue: r.state ?? "") ?? .resolved,
@@ -706,6 +716,7 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
             r.kind = "approval"; r.requestId = a.requestId; r.title = a.title; r.detail = a.detail; r.state = a.state.rawValue
             r.askedBy = a.askedBy
             r.askedByTrek = a.askedByTrek
+            r.sessionLabel = a.sessionLabel
             r.alwaysAllow = a.alwaysAllow
         case .question(let q): r.kind = "question"; r.requestId = q.requestId; r.questions = q.questions; r.state = q.state.rawValue; r.answers = q.answers
         case .plan(let p): r.kind = "plan"; r.requestId = p.requestId; r.markdown = p.markdown; r.state = p.state.rawValue

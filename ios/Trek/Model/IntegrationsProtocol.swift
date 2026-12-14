@@ -161,8 +161,6 @@ nonisolated struct MuseRow: Decodable, Hashable {
 
 nonisolated struct MuseProject: Decodable, Hashable {
     var name: String
-    /// It starts threads here without asking.
-    var always: Bool?
 }
 
 nonisolated struct MuseNote: Decodable, Hashable {

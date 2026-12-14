@@ -90,6 +90,27 @@ fn open_sign_in_page(url: &str, cx: &App) {
 static FROM_PHONE: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
     std::sync::Mutex::new(None);
 
+/// Sign-ins the person said yes to on a card of Muse's (`super::muse_deeds`), and when: the page
+/// opens in Trek's Browser, where the yes was given.
+static FOR_MUSE: std::sync::Mutex<Vec<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(vec![]);
+/// How long after the yes a sign-in may begin and still be that one.
+const MUSE_SIGN_IN: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub(super) fn sign_in_for_muse(name: &str) {
+    let mut all = FOR_MUSE.lock().unwrap_or_else(|e| e.into_inner());
+    all.push((name.to_string(), std::time::Instant::now()));
+}
+
+/// Whether the sign-in to `name` that's beginning is one of those, which it then was.
+fn is_for_muse(name: &str) -> bool {
+    let mut all = FOR_MUSE.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(_, at)| at.elapsed() < MUSE_SIGN_IN);
+    let before = all.len();
+    all.retain(|(n, _)| n != name);
+    all.len() < before
+}
+
 fn from_phone(name: &str, set: Option<bool>) -> bool {
     let mut names = FROM_PHONE.lock().unwrap_or_else(|e| e.into_inner());
     let names = names.get_or_insert_with(Default::default);
@@ -733,13 +754,22 @@ impl Workspace {
                     cx.notify();
                     match step {
                         Step::Browser(url) => {
-                            open_sign_in_page(&url, cx);
+                            match is_for_muse(&name) {
+                                true => cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone())),
+                                false => open_sign_in_page(&url, cx),
+                            }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Waiting { id, url });
                             return false;
                         }
                         Step::Code { url, code } => {
-                            if !from_phone(&name, None) {
+                            if is_for_muse(&name) {
+                                cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone()));
+                                cx.emit(super::WorkspaceEvent::Toast {
+                                    message: format!("Enter {code} to sign in"),
+                                    undo: None,
+                                });
+                            } else if !from_phone(&name, None) {
                                 open_sign_in_page(&url, cx);
                             }
                             this.mcp_sign_ins

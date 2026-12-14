@@ -742,6 +742,7 @@ fn allow_for_session_is_once_where_a_rule_asks_every_time() {
                 request_id,
                 asked_by,
                 asked_by_trek: false,
+                session_label: None,
                 ..
             } if request_id == "r2" => Some(asked_by.clone()),
             _ => None,

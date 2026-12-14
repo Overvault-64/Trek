@@ -2709,7 +2709,7 @@ impl BotsView {
                 .when(entries.is_empty(), |el| {
                     el.child(caption("Nothing yet.", cx))
                 })
-                .children(entries.iter().map(|e| {
+                .children(entries.iter().enumerate().map(|(n, e)| {
                     h_flex()
                         .gap(px(10.))
                         .items_start()
@@ -2729,6 +2729,35 @@ impl BotsView {
                                 .when(e.failed, |el| el.text_color(crate::palette::failed(cx)))
                                 .child(e.text.clone()),
                         )
+                        .when(e.undone, |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(text::LABEL))
+                                    .text_color(theme.muted_foreground)
+                                    .child("Undone"),
+                            )
+                        })
+                        .when(e.undo.is_some() && !e.undone, |el| {
+                            let entry = e.clone();
+                            el.child(
+                                Button::new(("activity-undo", n))
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Undo")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.workspace.update(cx, |ws, cx| {
+                                            if let Err(message) = ws.muse_undo(&entry, cx) {
+                                                cx.emit(
+                                                    crate::workspace::WorkspaceEvent::Failure {
+                                                        message,
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    })),
+                            )
+                        })
                 }))
                 .into_any_element(),
         );
@@ -3933,7 +3962,7 @@ pub(crate) fn bot_avatar(bot: &Bot, size: f32) -> AnyElement {
 }
 
 /// A bot's picture at `size`.
-fn avatar(bot: &Bot, size: f32) -> AnyElement {
+pub(crate) fn avatar(bot: &Bot, size: f32) -> AnyElement {
     avatar_of(&bot.avatar(), size)
 }
 

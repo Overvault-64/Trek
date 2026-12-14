@@ -456,6 +456,7 @@ fn every_item_state_round_trips() {
             state,
             asked_by: None,
             asked_by_trek: false,
+            session_label: None,
             always_allow: None,
         });
     }
@@ -466,6 +467,7 @@ fn every_item_state_round_trips() {
         state: ApprovalState::Pending,
         asked_by: Some("Ask before running ./deploy.sh".into()),
         asked_by_trek: false,
+        session_label: None,
         always_allow: None,
     });
     for state in [
@@ -564,6 +566,7 @@ fn every_item_state_round_trips() {
         state: ApprovalState::AllowedForSession,
         asked_by: None,
         asked_by_trek: false,
+        session_label: None,
         always_allow: None,
     }))
     .unwrap();
@@ -598,6 +601,7 @@ fn a_rule_that_always_asks_reaches_phones_old_and_new() {
             state: ApprovalState::Pending,
             asked_by: Some("Ask before running ./deploy.sh".into()),
             asked_by_trek: false,
+            session_label: None,
             always_allow: None,
         },
     })
@@ -627,6 +631,25 @@ fn what_trek_always_asks_about_is_told_apart_from_a_rule() {
     assert!(*asked_by_trek && asked_by.is_some());
     let v = serde_json::to_value(&item).unwrap();
     assert_eq!(v["asked_by_trek"], true);
+    assert!(
+        v.get("session_label").is_none(),
+        "nothing more to say yes to"
+    );
+}
+
+#[test]
+fn a_yes_to_more_is_called_what_it_is() {
+    let item: Item = serde_json::from_str(
+        r#"{"id":"r1","seq":1,"kind":"approval","request_id":"r1","title":"Muse wants to send this message","detail":"","state":"pending","session_label":"Allow messages to this thread for an hour"}"#,
+    )
+    .unwrap();
+    let ItemBody::Approval { session_label, .. } = &item.body else {
+        panic!("{item:?}");
+    };
+    let label = "Allow messages to this thread for an hour";
+    assert_eq!(session_label.as_deref(), Some(label));
+    let v = serde_json::to_value(&item).unwrap();
+    assert_eq!(v["session_label"], label);
 }
 
 #[test]

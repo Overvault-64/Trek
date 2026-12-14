@@ -135,7 +135,8 @@ pub fn approval(
                         Button::new("ai-allow-session")
                             .xsmall()
                             .outline()
-                            .label("Allow for session")
+                            .label(crate::workspace::muse_control::more_label(request_id))
+                            .disabled(unread)
                             .on_click(respond(Decision::AllowForSession)),
                     )
                 })
@@ -143,7 +144,12 @@ pub fn approval(
                     Button::new("ai-allow")
                         .xsmall()
                         .map(|b| crate::ui::ember_button(b, cx))
-                        .label("Allow")
+                        .label(
+                            match crate::workspace::muse_control::offers_hour(request_id) {
+                                true => "Allow once",
+                                false => "Allow",
+                            },
+                        )
                         .disabled(unread)
                         .on_click(respond(Decision::Allow)),
                 ),

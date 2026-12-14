@@ -99,12 +99,13 @@ impl Workspace {
             worktree: prefs.worktree,
             ..now.clone()
         };
-        self.live.entry(id).or_default().pending_switch = Some(PendingSwitch {
+        self.live.entry(id.clone()).or_default().pending_switch = Some(PendingSwitch {
             agent: prefs.agent,
             model: prefs.model,
             effort: prefs.effort,
             account: prefs.account,
         });
+        self.muse_look_at_hour(&id, cx);
         if thread_settings != now {
             self.set_prefs_in(scope, thread_settings, cx);
         }
@@ -116,6 +117,7 @@ impl Workspace {
         if let Some(live) = self.live.get_mut(id) {
             live.pending_switch = None;
         }
+        self.muse_look_at_hour(id, cx);
         self.switch_changed();
         cx.notify();
     }

@@ -112,6 +112,7 @@ fn long_transcript() -> Transcript {
         state: ApprovalState::Pending,
         asked_by: None,
         asked_by_trek: false,
+        session_label: None,
         always_allow: None,
     };
     items.push(Item {

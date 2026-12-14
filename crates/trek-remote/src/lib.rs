@@ -91,6 +91,7 @@
 
 pub mod client;
 pub mod host;
+pub mod muse_policy;
 pub mod pairing;
 pub mod protocol;
 pub mod server;

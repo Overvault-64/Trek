@@ -530,7 +530,7 @@ pub const ENTRIES: &[Entry] = &[
         },
         docs: "https://github.com/github/github-mcp-server",
         category: Category::Code,
-        asks: &[],
+        asks: &[Ask::bearer("Personal access token", "Bearer ")],
         note: None,
     },
     Entry {
@@ -598,7 +598,7 @@ pub const ENTRIES: &[Entry] = &[
         },
         docs: "https://render.com/docs/mcp-server",
         category: Category::Cloud,
-        asks: &[],
+        asks: &[Ask::bearer("API key", "Bearer ")],
         note: None,
     },
     Entry {

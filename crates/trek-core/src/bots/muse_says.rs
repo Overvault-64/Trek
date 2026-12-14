@@ -19,6 +19,8 @@ pub const MAX_BUSY: usize = 10;
 pub const MAX_LATELY: usize = 5;
 /// The most listed of those looked for by title.
 pub const MAX_FOUND: usize = 10;
+/// The most of Muse's own requests listed.
+const MAX_ASKED: usize = 20;
 /// How long a request that came to nothing is told of unasked.
 pub const ASKED_LATELY_MS: i64 = 24 * HOUR;
 
@@ -57,6 +59,8 @@ pub enum Kind {
     Start,
     Message,
     Stop,
+    /// Anything else: what it is, is in the request's own words.
+    Change,
 }
 
 /// What a thread waits for the person to do.
@@ -84,6 +88,18 @@ pub struct Asked {
     /// The thread's, which may be gone, and its project's name.
     pub title: String,
     pub project: String,
+    /// The thread its card is on.
+    pub thread: String,
+    /// For a change: what it is, as "pin “Fix the login”", and what came of it.
+    pub what: String,
+    pub came: String,
+}
+
+impl Asked {
+    /// Where its card opens, on the computer and on the phone.
+    fn link(&self) -> String {
+        format!("trek://thread/{}", self.thread)
+    }
 }
 
 /// What a thread is doing.
@@ -107,6 +123,8 @@ pub struct Thread {
     pub says: Option<String>,
     /// What Muse asked of it last, when that came to nothing.
     pub undone: Option<Asked>,
+    /// What it runs on and where, what waits in it: a sentence each, for when it's read by itself.
+    pub facts: Vec<String>,
 }
 
 impl Thread {
@@ -122,6 +140,7 @@ impl Thread {
                     Wait::Muse(Kind::Start) => "needs a yes to start".into(),
                     Wait::Muse(Kind::Message) => "needs a yes to a message from Muse".into(),
                     Wait::Muse(Kind::Stop) => "needs a yes to be stopped".into(),
+                    Wait::Muse(Kind::Change) => "needs a yes to what Muse asked there".into(),
                     Wait::Question => "asks a question".into(),
                     Wait::Plan => "has a plan to review".into(),
                     Wait::Secret => "asks for a secret, typed only into Trek".into(),
@@ -356,7 +375,10 @@ fn lines(all: &[&Thread], most: usize, line: impl Fn(&Thread) -> String) -> Stri
 
 /// One thread: how it stands, then `answer`, its agent's last words cut for Muse already.
 pub fn thread(t: &Thread, answer: Option<&str>, now: i64) -> String {
-    let head = format!("{} [id {}]", t.line(true, now), t.id);
+    let mut head = format!("{} [id {}]", t.line(true, now), t.id);
+    if !t.facts.is_empty() {
+        head.push_str(&format!("\n{}", t.facts.join(" ")));
+    }
     let answer = answer.filter(|a| !a.trim().is_empty());
     match (&t.doing, answer) {
         (Doing::Failed { .. }, _) => head,
@@ -386,19 +408,35 @@ pub fn outcome(r: &Asked, t: Option<&Thread>, place: Place, later: Place, now: i
     let id = t.map(|t| format!(" [id {}]", t.id)).unwrap_or_default();
     match (r.state, r.kind) {
         (State::Waiting, Kind::Start) => format!(
-            "Not started yet: {name} needs a yes first, {place}. It starts by itself after that, and read_thread says how it goes.{id}"
+            "Not started yet: {name} needs a yes first, {place}: {}. It starts by itself after that, and read_thread says how it goes.{id}",
+            r.link()
         ),
         (State::Waiting, Kind::Message) => format!(
-            "Not sent yet: the message to {name} needs a yes first, {place}. It goes by itself after that, and read_thread has the answer.{id}"
+            "Not sent yet: the message to {name} needs a yes first, {place}: {}. It goes by itself after that, and read_thread has the answer.{id}",
+            r.link()
         ),
         (State::Waiting, Kind::Stop) => {
-            format!("Not stopped yet: stopping {name} needs a yes first, {place}.{id}")
+            format!(
+                "Not stopped yet: stopping {name} needs a yes first, {place}: {}.{id}",
+                r.link()
+            )
         }
+        (State::Waiting, Kind::Change) => format!(
+            "Not done yet: to {} needs a yes first, {place}: {}. It's done by itself after that, and look_at requests says what came of it.",
+            r.what,
+            r.link()
+        ),
+        (State::Doing, _) => format!(
+            "Under way: {}. look_at requests says what came of it.",
+            r.doing(&name)
+        ),
+        (State::Done, Kind::Change) => r.came.clone(),
+        (State::Failed, _) => format!("Not done, to {}. {}", r.doing(&name), r.came),
         (State::Done, kind) => {
             let did = match kind {
                 Kind::Start => "Started",
                 Kind::Message => "Sent",
-                Kind::Stop => return format!("Stopped: {name}.{id}"),
+                Kind::Stop | Kind::Change => return format!("Stopped: {name}.{id}"),
             };
             match t {
                 None => format!("{did}. The thread isn't there for Muse any more."),
@@ -416,6 +454,59 @@ pub fn outcome(r: &Asked, t: Option<&Thread>, place: Place, later: Place, now: i
     }
 }
 
+impl Asked {
+    /// What it is, in a few words.
+    fn doing(&self, name: &str) -> String {
+        match self.kind {
+            Kind::Start => format!("start {name}"),
+            Kind::Message => format!("send a message to {name}"),
+            Kind::Stop => format!("stop {name}"),
+            Kind::Change => self.what.clone(),
+        }
+    }
+}
+
+/// What Muse asked for lately and what came of each, newest first.
+pub fn requests(all: &[Asked], now: i64) -> String {
+    if all.is_empty() {
+        return "Muse has asked for nothing in Trek yet.".into();
+    }
+    let said: Vec<String> = (all.iter().take(MAX_ASKED))
+        .map(|r| {
+            let what = r.doing(&named(&r.title, &r.project));
+            let when = ago(now - r.at);
+            let came = match r.state {
+                State::Waiting => format!("waits for a yes since {when}: {}", r.link()),
+                State::Doing => "under way".into(),
+                State::Done if r.came.is_empty() => format!("done {when}"),
+                State::Done => format!("done {when}. {}", r.came),
+                State::Failed => format!("went wrong {when}. {}", r.came),
+                State::Denied => format!("the answer in Trek was no, {when}"),
+                State::Dropped => format!("asked {when}, and nobody answered"),
+                State::Changed => {
+                    format!("allowed, but something had changed by then, {when}")
+                }
+            };
+            format!("- To {what}: {}.", came.trim_end_matches('.'))
+        })
+        .collect();
+    format!("What Muse asked for, newest first:\n{}", said.join("\n"))
+}
+
+/// What's changed since Muse last asked: what waits and what works in full, and what ended since.
+pub fn news(all: &[Thread], undone: &[Asked], since: Option<i64>, now: i64) -> String {
+    let ended = |t: &Thread| match t.doing {
+        Doing::Finished { at } | Doing::Failed { at } => since.is_none_or(|s| at >= s),
+        _ => true,
+    };
+    let new: Vec<Thread> = all.iter().filter(|t| ended(t)).cloned().collect();
+    let undone: Vec<Asked> = (undone.iter())
+        .filter(|r| since.is_none_or(|s| r.at >= s))
+        .cloned()
+        .collect();
+    threads(&new, &undone, None, now)
+}
+
 /// That request `r` came to nothing, and why. Without a `name`, for a thread just spoken of.
 fn undone(r: &Asked, name: Option<&str>, now: i64) -> String {
     let when = ago(now - r.at);
@@ -426,12 +517,18 @@ fn undone(r: &Asked, name: Option<&str>, now: i64) -> String {
         (Kind::Message, None) => "Muse's last message to it wasn't sent".into(),
         (Kind::Stop, Some(n)) => format!("{n} wasn't stopped"),
         (Kind::Stop, None) => "It wasn't stopped when Muse asked".into(),
+        (Kind::Change, _) => format!("Not done, to {}", r.what),
     };
     match r.state {
         State::Denied => format!("{what}: the answer in Trek was no, {when}."),
         State::Changed => format!(
-            "{what}: it was allowed, but the thread or what Muse may do had changed in Trek by then, {when}."
+            "{what}: it was allowed, but {} had changed in Trek by then, {when}.",
+            match r.kind {
+                Kind::Change => "what the card said or what Muse may do",
+                _ => "the thread or what Muse may do",
+            }
         ),
+        State::Failed => format!("{what}: {} {when}.", r.came),
         _ => format!("{what}: Muse asked {when}, and nobody answered in Trek."),
     }
 }
@@ -456,7 +553,7 @@ pub fn quoted(text: &str, most: usize) -> String {
     format!("“{}”", one_line(text, most))
 }
 
-fn one_line(text: &str, most: usize) -> String {
+pub fn one_line(text: &str, most: usize) -> String {
     // Enough to know a secret by that begins where it'll be cut.
     let some: String = text.chars().take(most * 20).collect();
     let plain = plain_preview(&scrubbed(&some), usize::MAX).replace(['“', '”'], "\"");
@@ -466,12 +563,12 @@ fn one_line(text: &str, most: usize) -> String {
     }
 }
 
-fn count(n: usize, one: &str, more: &str) -> String {
+pub fn count(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }
 
 /// "just now", "5 min ago", "2 h ago", "3 days ago".
-fn ago(ms: i64) -> String {
+pub fn ago(ms: i64) -> String {
     match ms {
         ..MINUTE => "just now".into(),
         _ => format!("{} ago", lasting(ms)),
@@ -479,7 +576,7 @@ fn ago(ms: i64) -> String {
 }
 
 /// "5 min", "2 h 5 min", "3 days". Less than a minute is for its callers to say.
-fn lasting(ms: i64) -> String {
+pub fn lasting(ms: i64) -> String {
     let days = |n: i64| format!("{n} day{}", if n == 1 { "" } else { "s" });
     match ms {
         ..HOUR => format!("{} min", ms / MINUTE),
@@ -514,6 +611,7 @@ mod tests {
             doing,
             says: Some(says.to_string()).filter(|s| !s.is_empty()),
             undone: None,
+            facts: vec![],
         }
     }
 
@@ -524,6 +622,9 @@ mod tests {
             at: NOW - mins * MINUTE,
             title: "Tidy the readme".into(),
             project: "acorn".into(),
+            thread: "t9".into(),
+            what: String::new(),
+            came: String::new(),
         }
     }
 
@@ -714,7 +815,7 @@ mod tests {
         let say = |r: &Asked, t: Option<&Thread>| outcome(r, t, BOTH, BOTH, NOW);
         assert_eq!(
             say(&start(State::Waiting), Some(&here)),
-            "Not started yet: “Tidy the readme” in acorn needs a yes first, in Trek on the iPhone or the Mac. It starts by itself after that, and read_thread says how it goes. [id t9]"
+            "Not started yet: “Tidy the readme” in acorn needs a yes first, in Trek on the iPhone or the Mac: trek://thread/t9. It starts by itself after that, and read_thread says how it goes. [id t9]"
         );
         assert_eq!(
             thread(&here, None, NOW),
@@ -754,6 +855,69 @@ mod tests {
                 format!("“Tidy the readme” in acorn wasn't started: {why}")
             );
         }
+    }
+
+    /// Anything else Muse asks for, through every way it can end.
+    #[test]
+    fn a_change_is_told_by_what_it_is_and_what_came_of_it() {
+        let change = |state, came: &str| Asked {
+            what: "push acorn's commits".into(),
+            came: came.into(),
+            ..asked(Kind::Change, state, 2)
+        };
+        let say = |state, came| outcome(&change(state, came), None, BOTH, BOTH, NOW);
+        assert_eq!(
+            say(State::Waiting, ""),
+            "Not done yet: to push acorn's commits needs a yes first, in Trek on the iPhone or the Mac: trek://thread/t9. It's done by itself after that, and look_at requests says what came of it."
+        );
+        assert!(say(State::Doing, "").starts_with("Under way: push acorn's commits."));
+        assert_eq!(say(State::Done, "Pushed acorn."), "Pushed acorn.");
+        assert_eq!(
+            say(State::Failed, "No upstream."),
+            "Not done, to push acorn's commits. No upstream."
+        );
+        assert_eq!(
+            say(State::Denied, ""),
+            "Not done, to push acorn's commits: the answer in Trek was no, 2 min ago."
+        );
+        let all = [
+            change(State::Waiting, ""),
+            change(State::Done, "Pushed acorn."),
+            asked(Kind::Start, State::Dropped, 60),
+        ];
+        assert_eq!(
+            requests(&all, NOW),
+            "What Muse asked for, newest first:\n\
+             - To push acorn's commits: waits for a yes since 2 min ago: trek://thread/t9.\n\
+             - To push acorn's commits: done 2 min ago. Pushed acorn.\n\
+             - To start “Tidy the readme” in acorn: asked 1 h ago, and nobody answered."
+        );
+    }
+
+    #[test]
+    fn whats_new_leaves_out_what_ended_before() {
+        let done = |id: &str, mins: i64| {
+            is(
+                id,
+                id,
+                Doing::Finished {
+                    at: NOW - mins * MINUTE,
+                },
+                "",
+            )
+        };
+        let all = [
+            is("t1", "t1", Doing::Works { since: None }, ""),
+            done("t2", 1),
+            done("t3", 30),
+        ];
+        let said = news(&all, &[], Some(NOW - 10 * MINUTE), NOW);
+        assert!(
+            said.contains("[id t1]") && said.contains("[id t2]"),
+            "{said}"
+        );
+        assert!(!said.contains("[id t3]"), "{said}");
+        assert!(news(&all, &[], None, NOW).contains("[id t3]"));
     }
 
     #[test]

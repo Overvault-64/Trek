@@ -193,7 +193,7 @@ impl ThreadView {
             );
             return true;
         }
-        if card.unread && key == CardKey::Allow {
+        if card.unread && matches!(key, CardKey::Allow | CardKey::AllowForSession) {
             crate::toast::push(
                 window,
                 "Scroll to the end of it first, then press the key again.",

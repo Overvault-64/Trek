@@ -308,11 +308,10 @@ impl BotsView {
     /// What it may do, and where.
     fn muse_access(&self, c: &Control, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ws = self.workspace.clone();
-        let modes = [Mode::Read, Mode::Start].map(|m| (m, m.label())).to_vec();
-        let starts = c.mode == Mode::Start;
+        let modes = Mode::ALL.map(|m| (m, m.label())).to_vec();
         let mut out = vec![
             section("Muse may", cx),
-            // In a row, so it's as wide as its two words.
+            // In a row, so it's as wide as its words.
             h_flex()
                 .id("muse-mode")
                 .test_support()
@@ -324,76 +323,96 @@ impl BotsView {
                     cx,
                 ))
                 .into_any_element(),
-            section("In these projects", cx),
+            caption(
+                match c.mode {
+                    Mode::Read => "It changes nothing in Trek.",
+                    Mode::Ask => "Whatever it wants done waits for your yes.",
+                    Mode::Run => {
+                        "What can be undone happens at once, with an Undo in Activity. Anything else waits for your yes."
+                    }
+                },
+                cx,
+            ),
+            section("Muse can read", cx),
+            caption(
+                "Threads and their changes, in the projects switched on. Also your usage, bots, connections and settings, without keys.",
+                cx,
+            ),
         ];
+        let all = Switch::new("muse-all-projects")
+            .checked(c.all_projects)
+            .small()
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.workspace
+                    .update(cx, |ws, cx| ws.muse_set_all_projects(on, cx));
+            }));
+        out.push(self.muse_row(
+            "muse-all-projects-row",
+            "All projects",
+            "Those you add later too. What Muse reads goes to Meta.",
+            all,
+            cx,
+        ));
         let projects: Vec<_> = (self.workspace.read(cx).workspace_projects())
             .into_iter()
             .map(|p| (p.name.clone(), p.path.clone()))
             .collect();
-        if projects.is_empty() {
-            out.push(caption("Open a project in Trek first.", cx));
-        } else {
-            let sees =
-                "In those switched on, Muse can read thread titles and what your agents say.";
-            out.push(caption(sees, cx));
-        }
-        let line = cx.theme().foreground.opacity(0.08);
+        // With all of them on there's nothing to pick; the picks are kept for when it's off.
         for (n, (name, path)) in projects.into_iter().enumerate() {
-            let (on, always) = (c.allows(&path), c.starts_freely(&path));
-            let (pick, free) = (path.clone(), path.clone());
-            let row = control_row(
-                name,
-                trek_core::paths::tildify(&path),
-                Switch::new(("muse-project", n))
-                    .checked(on)
-                    .small()
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+            if c.all_projects {
+                break;
+            }
+            let on = Switch::new(("muse-project", n))
+                .checked(c.allows(&path))
+                .small()
+                .on_click(cx.listener({
+                    let path = path.clone();
+                    move |this, on: &bool, _, cx| {
                         let on = *on;
                         this.workspace
-                            .update(cx, |ws, cx| ws.muse_set_project(&pick, on, cx));
-                    }))
-                    .into_any_element(),
-                cx,
-            );
-            out.push(
-                v_flex()
-                    .id(("muse-project-row", n))
-                    .test_support()
-                    .w_full()
-                    .gap(px(8.))
-                    .p(px(10.))
-                    .rounded(px(radius::CARD))
-                    .border_1()
-                    .border_color(line)
-                    .child(row)
-                    .when(on && starts, |el| {
-                        el.child(
-                            h_flex()
-                                .gap(px(16.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(text::LABEL))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Start threads without asking me"),
-                                )
-                                .child(
-                                    Switch::new(("muse-always", n))
-                                        .checked(always)
-                                        .small()
-                                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                            let on = *on;
-                                            this.workspace.update(cx, |ws, cx| {
-                                                ws.muse_set_always(&free, on, cx)
-                                            });
-                                        })),
-                                ),
-                        )
-                    })
-                    .into_any_element(),
-            );
+                            .update(cx, |ws, cx| ws.muse_set_project(&path, on, cx));
+                    }
+                }));
+            let place = trek_core::paths::tildify(&path);
+            out.push(self.muse_row(("muse-project-row", n), name, place, on, cx));
         }
+        let notes = Switch::new("muse-notes")
+            .checked(c.notes)
+            .small()
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.workspace
+                    .update(cx, |ws, cx| ws.muse_set_notes(on, cx));
+            }));
+        out.push(self.muse_row(
+            "muse-notes-row",
+            "Notes",
+            "What you keep in Trek's Notes.",
+            notes,
+            cx,
+        ));
         out
+    }
+
+    /// Something Muse may be let into, and its switch.
+    fn muse_row(
+        &self,
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        about: impl Into<SharedString>,
+        on: Switch,
+        cx: &App,
+    ) -> AnyElement {
+        v_flex()
+            .id(id)
+            .test_support()
+            .w_full()
+            .p(px(10.))
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(cx.theme().foreground.opacity(0.08))
+            .child(control_row(name, about, on.into_any_element(), cx))
+            .into_any_element()
     }
 }

@@ -87,7 +87,7 @@ pub(super) fn a_rule_asks(ws: &Workspace, thread: &str, request: &PendingPermiss
 fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::PermissionRule> {
     trek_agents::BotSession {
         rules: (ws.thread_bot(thread).map(|b| b.access.rules)).unwrap_or_default(),
-        outside: ws.is_muse_thread(thread),
+        outside: ws.held_for_muse(thread),
     }
     .rules_before(&ws.settings.permissions.rules)
 }
@@ -244,6 +244,10 @@ impl Workspace {
     /// Whether the card `request_id` of `id` may be allowed for the rest of the session: not when
     /// one of the user's rules asks about it every time (the session would never ask again).
     pub fn session_approval_offered(&self, id: &str, request_id: &str) -> bool {
+        // For Muse's message it's an hour (`Workspace::muse_hour`).
+        if super::muse_control::offers_hour(request_id) {
+            return true;
+        }
         // Nor what Trek asks about on every call (an App Store Connect release; a passkey may
         // still be allowed for the session).
         if super::browser_use::never_for_session(request_id) || self.asks_always_for_muse(id) {
@@ -263,7 +267,10 @@ impl Workspace {
             .permissions
             .iter()
             .find(|p| p.request_id == request_id)?;
-        if request_id.starts_with(super::browser_use::MUSE_PREFIX) {
+        if super::muse_control::offers_hour(request_id) {
+            return None;
+        }
+        if super::muse_control::is_card(request_id) {
             return Some(EveryTime::Trek(super::muse_control::EVERY_TIME_REASON));
         }
         if super::browser_use::is_bot_ask(request_id) {

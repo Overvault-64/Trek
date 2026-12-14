@@ -214,9 +214,6 @@ pub enum MuseState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuseProject {
     pub name: String,
-    /// It starts threads here without asking.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub always: bool,
 }
 
 /// A line of Muse's activity.
@@ -763,15 +760,13 @@ mod tests {
                 avatar: Some("c3d4".into()),
                 state: MuseState::Connected,
                 words: "Connected".into(),
-                may: "Read and start work".into(),
+                may: "Ask me first".into(),
                 projects: vec![
                     MuseProject {
                         name: "trek".into(),
-                        always: true,
                     },
                     MuseProject {
                         name: "site".into(),
-                        always: false,
                     },
                 ],
                 activity: vec![

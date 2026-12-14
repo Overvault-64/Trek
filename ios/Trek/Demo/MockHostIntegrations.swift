@@ -156,8 +156,8 @@ enum DemoIntegrations {
     }
 
     static var muse = MuseRow(
-        id: "bot-muse", name: "Muse", state: .connected, words: "Connected", may: "Read and start work",
-        projects: [MuseProject(name: "trek"), MuseProject(name: "website", always: true)],
+        id: "bot-muse", name: "Muse", state: .connected, words: "Connected", may: "Ask me first",
+        projects: [MuseProject(name: "trek"), MuseProject(name: "website")],
         activity: [
             MuseNote(at: RemoteCard.nowMs() - 4 * 60_000, text: "List what needs you: allowed"),
             MuseNote(at: RemoteCard.nowMs() - 3 * 3_600_000, text: "Start a thread “Fix the footer links”: you allowed it"),

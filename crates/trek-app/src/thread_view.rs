@@ -5005,6 +5005,8 @@ impl ThreadView {
             let hint = move |key: crate::keys::Id, cx: &App| keyed.then(|| key_cap(key, cx));
             // A purchase's card: Deny, or approve with the user's presence; never for the session.
             let purchase_card = crate::workspace::purchase::is_card(&p.request_id);
+            let hour = crate::workspace::muse_control::offers_hour(&p.request_id);
+            let more = crate::workspace::muse_control::more_label(&p.request_id);
             let secret_card = crate::workspace::secret_use::is_card(&p.request_id)
                 .then(|| crate::workspace::secret_use::card_info(&p.request_id))
                 .flatten();
@@ -5157,11 +5159,12 @@ impl ThreadView {
                                             Button::new("allow-session")
                                                 .small()
                                                 .map(|b| chip_button(b, cx))
-                                                .label("Allow for session")
+                                                .label(more)
                                                 .children(hint(
                                                     crate::keys::Id::AllowRequestForSession,
                                                     cx,
                                                 ))
+                                                .disabled(unread)
                                                 .on_click(respond(Decision::AllowForSession)),
                                         )
                                     })
@@ -5202,7 +5205,7 @@ impl ThreadView {
                                             })
                                             .label(if purchase_card {
                                                 SharedString::from(format!("Approve with {}", crate::presence::method()))
-                                            } else if secret_card.is_some() {
+                                            } else if secret_card.is_some() || hour {
                                                 SharedString::from("Allow once")
                                             } else {
                                                 SharedString::from("Allow")

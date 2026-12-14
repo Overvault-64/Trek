@@ -32,6 +32,7 @@ pub mod muse;
 pub mod muse_control;
 pub mod muse_link;
 pub mod muse_says;
+pub mod muse_tools;
 pub mod partner;
 pub mod profiles;
 pub mod reply;

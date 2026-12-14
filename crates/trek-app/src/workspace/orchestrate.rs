@@ -239,7 +239,7 @@ impl Workspace {
         // The server carries the transcript tools every session gets, and the sub-agent tools
         // when they're on. None for a thread of Muse's: they read other threads, and it asks for
         // the user's secrets (`handle_call` refuses it them all the same).
-        let of_muse = thread.is_some_and(|t| self.is_muse_thread(t));
+        let of_muse = thread.is_some_and(|t| self.held_for_muse(t));
         let transcript = (mock || bin.is_some()) && !of_muse;
         // A Google agent on a personal plan gets no sub-agent tools: their reports would come back
         // to it by themselves, Trek driving it (`trek_core::google`).
@@ -446,8 +446,9 @@ impl Workspace {
                 .unwrap_or_default()
                 .to_string()
         };
-        // A thread of Muse's has none of Trek's tools: what it finds out, Muse may be told.
-        if self.is_muse_thread(&call.thread) {
+        // A thread of Muse's has none of Trek's tools, unless the person let it: what it finds
+        // out, Muse may be told.
+        if self.held_for_muse(&call.thread) {
             let why = "This thread was started from Muse: it has none of Trek's tools.";
             let _ = call.reply.try_send(Reply::Done(Err(why.into())));
             return;
@@ -735,7 +736,7 @@ impl Workspace {
         child.parent_id = Some(caller.to_string());
         // An editor chat's sub-agents stay out of Agents' lists (and its search) with it.
         child.editor_chat = parent.editor_chat;
-        child.from_muse = parent.from_muse;
+        (child.from_muse, child.muse_allowed) = (parent.from_muse, parent.muse_allowed);
         self.store
             .save_thread(&child)
             .map_err(|e| format!("Couldn't start the sub-agent: {e}"))?;

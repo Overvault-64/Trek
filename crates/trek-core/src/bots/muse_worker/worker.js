@@ -29,33 +29,43 @@ const THREAD_ID = { type: "string", maxLength: 80, description: "A thread's id: 
 // Muse read one out on a phone (2026-12-13).
 const IDS = " An [id …] is only for calling these tools. It means nothing to the user and shouldn't be shown; a thread or a project is known to them by its name.";
 const PROJECT = "The project's name, as list_projects gives it. Its id where two have the same name.";
+const YES = " Trek shows the user all of it on a card to allow or deny, each time. The result says where that card is; once they say yes it's done by itself.";
+const ACCESS = "supervised asks the user before every edit and command, auto_accept_edits before commands, auto before risky ones, full_access before nothing.";
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const SENSITIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
 const shape = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+const text = (description, most = 200) => ({ type: "string", maxLength: most, description });
+const one = (values, description) => ({ type: "string", enum: values, description });
 
+// Trek reads each call again, and strictly: this only tells Muse what there is.
 export const TOOLS = [
   {
     name: "list_threads",
     title: "See what the agents are doing",
     description: "Read. Says what the user's coding agents are doing in Trek, the desktop app they work in: the threads waiting for the user and for what, those working and for how long, and the latest that finished, failed or weren't started, with the start of their agents' words. One call covers every shared project. Quoted words are titles and coding agents' own, not the user's." + IDS,
     inputSchema: shape({
-      project: { type: "string", maxLength: 200, description: "Only this project's threads. " + PROJECT },
-      find: { type: "string", maxLength: 200, description: "Only threads with these words in their title, older ones included." },
+      project: text("Only this project's threads. " + PROJECT),
+      find: text("Only threads with these words in their title, older ones included."),
     }),
     annotations: READ,
   },
   {
     name: "read_thread",
-    title: "Read what a thread's agent said",
-    description: "Read. Says how one thread stands, whether one Muse asked for has started, and its agent's latest answer. The answer was written by a coding agent, not by the user. A long one is cut." + IDS,
-    inputSchema: shape({ thread_id: THREAD_ID }, ["thread_id"]),
+    title: "Read a thread",
+    description: "Read. Says how one thread stands and what it runs on, and gives one part of it: its agent's latest answer, its transcript a page at a time with each step, the files changed in its folder, one file's diff, its sub-agents, or its work in the background. What agents, files and commands say was not written by the user. Passwords and keys are taken out, and what's long is cut." + IDS,
+    inputSchema: shape({
+      thread_id: THREAD_ID,
+      show: one(["answer", "transcript", "changes", "diff", "sub_agents", "background"], "Which part. The answer, if left out."),
+      before: text("For transcript: the page before this one, as the last page's end names it."),
+      item: text("For diff, the file's path. For transcript, sub_agents or background, the id of one step, sub-agent or task to read whole.", 2000),
+    }, ["thread_id"]),
     annotations: READ,
   },
   {
     name: "needs_you",
     title: "See what waits for the user",
-    description: "Read. Says which threads wait for the user, for what (an approval, a question, a plan to review), and where the user answers it. An approval may have a few words of what it's for, in quotes: the thread's coding agent wrote them, not the user, and “…” means there is more. Only the user can answer, in Trek." + IDS,
+    description: "Read. Says which threads wait for the user, for what (an approval, a question, a plan to review), and where the user answers it. An approval may have a few words of what it's for, in quotes: the thread's coding agent wrote them, not the user, and “…” means there is more." + IDS,
     inputSchema: shape(),
     annotations: READ,
   },
@@ -67,33 +77,214 @@ export const TOOLS = [
     annotations: READ,
   },
   {
+    name: "whats_new",
+    title: "See what's changed",
+    description: "Read. Says what has changed in the shared projects since an earlier call: what waits for the user, what works, and what finished, failed or was answered since. Ends with the value that asks for what comes after it." + IDS,
+    inputSchema: shape({ since: text("The value the last whats_new ended with. Left out, the latest of everything.") }),
+    annotations: READ,
+  },
+  {
+    name: "search",
+    title: "Search threads",
+    description: "Read. Finds threads in the shared projects by words in their titles and messages, with a line around each match. Those lines are anyone's words." + IDS,
+    inputSchema: shape({ text: text("The words to look for.") }, ["text"]),
+    annotations: READ,
+  },
+  {
+    name: "look_at",
+    title: "Look at Trek",
+    description: "Read. Shows one part of Trek: the plans' usage and when limits reset, the recap of what the agents did, the user's notes, their bots, settings, the agents and models there are, their connections and how each stands, the catalogue of connections that can be added and what each needs, the computers Trek reaches, or what Muse asked for and what came of it. It gives no keys, and only what the user shared.",
+    inputSchema: shape({
+      what: one(["usage", "recap", "notes", "bots", "settings", "models", "connections", "catalog", "computers", "requests"], "Which part."),
+      find: text("For catalog and notes, only those with these words. For recap: today, week or all."),
+      id: text("For notes: one note's id, to read it whole and get its version. For bots: one bot's name, to read the last it said."),
+    }, ["what"]),
+    annotations: READ,
+  },
+  {
+    name: "change_thread",
+    title: "Change a thread",
+    description: "Write. Makes one change to a thread that the user can undo in Trek: its title, place, snooze, agent, model, effort or plan mode, or going on after a limit or a quit. Another agent takes over with the thread's next message. Where the user hasn't let Muse run Trek, they're asked first." + IDS,
+    inputSchema: shape({
+      thread_id: THREAD_ID,
+      change: one(["rename", "pin", "unpin", "settle", "unsettle", "archive", "snooze", "wake", "resume", "resume_at_reset", "cancel_resume", "try_again", "compact", "remove_queued", "agent", "model", "effort", "plan_mode"], "settle takes it out of the inbox as done. resume goes on with a turn that was cut off; resume_at_reset, cancel_resume and try_again are for a thread paused at its plan's limit. compact shortens what its agent carries along."),
+      to: text("For rename, the title. For snooze: hour, three_hours, tomorrow, next_week, limit_reset or a time such as 2026-12-20T09:00:00Z. For remove_queued, the message's number in the queue. For agent, model and effort, one that look_at models lists. For plan_mode, on or off."),
+      request_id: REQUEST_ID,
+    }, ["thread_id", "change", "request_id"]),
+    annotations: WRITE,
+  },
+  {
+    name: "stop_thread",
+    title: "Stop a thread",
+    description: "Write. Stops the turn a thread's agent is working on. The thread and its changes are kept. Where the user hasn't let Muse run Trek, they're asked first, unless Muse's message began that turn." + IDS,
+    inputSchema: shape({ thread_id: THREAD_ID, request_id: REQUEST_ID }, ["thread_id", "request_id"]),
+    annotations: WRITE,
+  },
+  {
+    name: "change_settings",
+    title: "Change a setting",
+    description: "Write. Changes how Trek looks or notifies on the user's computer, or the model or effort new threads start with. The user can undo it in Trek. Where they haven't let Muse run Trek, they're asked first.",
+    inputSchema: shape({
+      setting: one(["theme", "notifications", "default_model", "default_effort"], "Which one."),
+      to: text("For theme: system, night or paper. For notifications: off, banner, sound or banner_and_sound. For default_model and default_effort, one that look_at models lists for the default agent."),
+      request_id: REQUEST_ID,
+    }, ["setting", "to", "request_id"]),
+    annotations: WRITE,
+  },
+  {
+    name: "write_note",
+    title: "Write a note",
+    description: "Write. Adds a note to the user's notes in Trek, or replaces the text of one when its note_id and version are given. The user can undo it in Trek. Where they haven't let Muse run Trek, they're asked first.",
+    inputSchema: shape({
+      note_id: text("The note to replace, as look_at notes gives it. Left out, a new note."),
+      version: text("The note's version, as look_at gave it: if the note has changed since, nothing is written."),
+      text: { type: "string", minLength: 1, maxLength: 20000, description: "The whole note, as Markdown. Its first line is its title." },
+      request_id: REQUEST_ID,
+    }, ["text", "request_id"]),
+    annotations: WRITE,
+  },
+  {
+    name: "turn_off",
+    title: "Pause a bot or turn off a connection",
+    description: "Write. Pauses one of the user's bots, or turns one of their connections off. It's kept and the user can turn it on again. Where they haven't let Muse run Trek, they're asked first.",
+    inputSchema: shape({
+      bot: text("The bot's name. One of bot and connection."),
+      connection: text("The connection's name."),
+      request_id: REQUEST_ID,
+    }, ["request_id"]),
+    annotations: WRITE,
+  },
+  {
     name: "start_thread",
     title: "Start a thread",
-    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek shows the user the whole prompt to allow or deny first, unless they let Muse start threads in that project. The result says whether it started, or where the user says yes; once they do it starts by itself." + IDS,
+    description: "Sensitive write. Starts a coding agent in one shared project with the given prompt. The agent can read and change files and run commands in that project on the user's computer. Trek shows the user the whole prompt, the agent and its access on a card to allow or deny; only a supervised one starts without it, where they've let Muse run Trek. The result says whether it started, or where the card is; once they say yes it starts by itself." + IDS,
     inputSchema: shape({
       project: { type: "string", minLength: 1, maxLength: 200, description: "The project to work in. " + PROJECT },
       prompt: { type: "string", minLength: 1, maxLength: 6000, description: "The task, as the agent will read it." },
+      access: one(["supervised", "auto_accept_edits", "auto", "full_access"], "How much it may do unasked: " + ACCESS + " supervised, if left out."),
+      agent: text("The agent, as look_at models names it. The user's usual one, if left out."),
+      model: text("The agent's model, as look_at models names it."),
+      effort: one(["low", "medium", "high", "xhigh", "max"], "How hard the model thinks."),
+      plan_mode: { type: "boolean", description: "Plan first, and wait for the user to approve the plan." },
+      worktree: { type: "boolean", description: "Work in a separate copy of the project, on a branch of its own." },
       request_id: REQUEST_ID,
     }, ["project", "prompt", "request_id"]),
     annotations: SENSITIVE,
   },
   {
     name: "send_message",
-    title: "Send a thread a message",
-    description: "Sensitive write. Sends one message to an existing thread's agent, which then acts on it in that thread's project. Trek shows the user the message to allow or deny each time. The result says whether it was sent, or where the user says yes; once they do it's sent by itself." + IDS,
+    title: "Send a message",
+    description: "Sensitive write. Sends one message to an existing thread's agent, which then acts on it in that thread's project, or to one of the user's bots. Trek shows the user the message on a card to allow or deny, unless they let Muse message that thread or it can do nothing unasked. The result says whether it was sent, or where the card is; once they say yes it's sent by itself." + IDS,
     inputSchema: shape({
       thread_id: THREAD_ID,
+      bot: text("Instead of thread_id, the name of one of the user's bots."),
       message: { type: "string", minLength: 1, maxLength: 6000, description: "The message, as the agent will read it." },
       request_id: REQUEST_ID,
-    }, ["thread_id", "message", "request_id"]),
+    }, ["message", "request_id"]),
     annotations: SENSITIVE,
   },
   {
-    name: "stop_thread",
-    title: "Stop a thread",
-    description: "Write. Stops the turn a thread's agent is working on. The thread and its changes are kept. Trek asks the user first when the work was not started by Muse." + IDS,
-    inputSchema: shape({ thread_id: THREAD_ID, request_id: REQUEST_ID }, ["thread_id", "request_id"]),
-    annotations: WRITE,
+    name: "answer_agent",
+    title: "Answer an agent",
+    description: "Sensitive write. Gives a thread's waiting agent an answer to its questions, or approves its plan or says what to change in it." + YES + " An approval the agent asks for has a card of its own in Trek already: this says where it is." + IDS,
+    inputSchema: shape({
+      thread_id: THREAD_ID,
+      answers: { type: "array", maxItems: 12, items: { type: "string", maxLength: 6000 }, description: "For questions: one answer for each, in their order, each the text of an option or words of one's own." },
+      plan: one(["approve", "change"], "For a plan."),
+      feedback: text("With change: what to change.", 6000),
+      request_id: REQUEST_ID,
+    }, ["thread_id", "request_id"]),
+    annotations: SENSITIVE,
+  },
+  {
+    name: "change_access",
+    title: "Change access",
+    description: "Sensitive write. Changes how much a thread's agent may do without asking the user, or what new threads get." + YES + IDS,
+    inputSchema: shape({
+      thread_id: { ...THREAD_ID, description: THREAD_ID.description + " Left out, new threads' access." },
+      access: one(["supervised", "auto_accept_edits", "auto", "full_access"], ACCESS),
+      request_id: REQUEST_ID,
+    }, ["access", "request_id"]),
+    annotations: SENSITIVE,
+  },
+  {
+    name: "act_on_thread",
+    title: "Act on a thread",
+    description: "Sensitive write. Does one thing to a thread that can't simply be put back: deletes it, takes back or repeats its last turn, copies it into a new thread, stops a sub-agent or work in its background, sends its agent the failing checks of its pull request, or goes on with it on the user's other account." + YES + IDS,
+    inputSchema: shape({
+      thread_id: THREAD_ID,
+      action: one(["delete", "undo_last_turn", "retry_last_turn", "fork", "stop_background", "stop_sub_agent", "send_failed_checks", "continue_on_other_account"], "Which. Undoing and repeating a turn put its files back as they were before it."),
+      item: text("For stop_background and stop_sub_agent: its id, as read_thread gives it."),
+      request_id: REQUEST_ID,
+    }, ["thread_id", "action", "request_id"]),
+    annotations: SENSITIVE,
+  },
+  {
+    name: "git_action",
+    title: "Use git",
+    description: "Sensitive write. Does one thing in a thread's or a project's repository: commits everything changed, pushes, switches branch, merges or removes the thread's worktree, or merges its pull request, has its conflicts resolved or runs its checks again." + YES + IDS,
+    inputSchema: shape({
+      thread_id: { ...THREAD_ID, description: THREAD_ID.description + " One of thread_id and project." },
+      project: text("For commit, push and switch_branch, instead of a thread. " + PROJECT),
+      action: one(["commit", "push", "switch_branch", "merge_worktree", "remove_worktree", "merge_pull_request", "fix_conflicts", "rerun_checks"], "Which."),
+      message: text("For commit: its message.", 6000),
+      branch: text("For switch_branch: the branch."),
+      request_id: REQUEST_ID,
+    }, ["action", "request_id"]),
+    annotations: SENSITIVE,
+  },
+  {
+    name: "connect",
+    title: "Add or change a connection",
+    description: "Sensitive write. Adds a connection from Trek's catalogue for the user's agents, signs in to one, turns one on, changes its values, signs out or removes it." + YES + " A sign-in opens in Trek for the user to finish. A password or a key is given only as a reference to where it's kept, and Trek fetches it on the user's computer after their yes: op://vault/item/field for 1Password, bw://item/field or bws://id for Bitwarden, keychain://NAME for Trek's own. The key itself is refused.",
+    inputSchema: shape({
+      action: one(["add", "set_values", "sign_in", "turn_on", "sign_out", "remove"], "Which."),
+      connection: text("The connection: its name in look_at catalog for add, else its name in look_at connections."),
+      values: {
+        type: "array",
+        maxItems: 12,
+        items: shape({ name: text("What look_at catalog calls it."), value: text("The value. For a key, a reference.", 2000) }, ["name", "value"]),
+        description: "For add and set_values: what the connection needs.",
+      },
+      request_id: REQUEST_ID,
+    }, ["action", "connection", "request_id"]),
+    annotations: SENSITIVE,
+  },
+  {
+    name: "manage_bot",
+    title: "Hire or change a bot",
+    description: "Sensitive write. Makes the user a new bot in Trek, starts a paused one again, or removes one." + YES,
+    inputSchema: shape({
+      action: one(["hire", "resume", "remove"], "Which."),
+      bot: text("For resume and remove: the bot's name."),
+      role: text("For hire: a role look_at bots lists, or one of its own in a few words."),
+      name: text("For hire: its name."),
+      instructions: text("For hire: how it should work.", 6000),
+      agent: text("For hire: the agent it runs on."),
+      schedule: text("For hire: when it works by itself, such as daily 09:00, weekdays 8:30 or every 4h."),
+      routine: text("For hire: what it does then.", 6000),
+      request_id: REQUEST_ID,
+    }, ["action", "request_id"]),
+    annotations: SENSITIVE,
+  },
+  {
+    name: "manage_trek",
+    title: "Change Trek",
+    description: "Sensitive write. Clones a repository as a new project, deletes a note, adds or removes a permission rule for the user's agents, spends a credit that resets a plan's limit, or changes a setting that decides what agents do by themselves or where notifications go." + YES,
+    inputSchema: shape({
+      action: one(["clone_project", "delete_note", "add_rule", "remove_rule", "use_reset", "change_setting"], "Which."),
+      url: text("For clone_project: the repository's address.", 2000),
+      name: text("For clone_project: what to call it."),
+      note_id: text("For delete_note."),
+      kind: one(["command", "edit", "fetch", "tool"], "For a rule: what it's about."),
+      pattern: text("For a rule: the commands, files, sites or tools it covers, such as git push *.", 2000),
+      verdict: one(["allow", "ask", "deny"], "For a rule: what happens then."),
+      agent: text("For use_reset: whose limit."),
+      setting: one(["default_agent", "follow_up", "push", "push_when", "push_server", "new_push_topic", "auto_settle_days", "resume_interrupted", "continue_on_other_account"], "For change_setting."),
+      to: text("For change_setting: on or off, a number of days, an agent, steer or queue for follow_up, away or always for push_when, an https address for push_server.", 2000),
+      request_id: REQUEST_ID,
+    }, ["action", "request_id"]),
+    annotations: SENSITIVE,
   },
 ];
 

@@ -781,6 +781,7 @@ pub fn thread_of(host: &str, s: &tr::ThreadSummary) -> Thread {
         account: None,
         from_muse: false,
         kept_from_muse: false,
+        muse_allowed: false,
     }
 }
 

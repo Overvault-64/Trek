@@ -49,6 +49,23 @@ struct SessionApprovalTests {
         #expect(ApprovalCard.everyTime(try approval()) == nil)
     }
 
+    /// An hour of Muse's messages has its own button, whatever the Mac says of sessions.
+    @Test func anHourOfMessagesIsCalledThat() throws {
+        let label = "Allow messages to this thread for an hour"
+        let muse = try approval(["request_id": "trek-browser-ask-each-time-no-session-bot-send-muse-hour-1", "session_label": label])
+        #expect(muse.sessionLabel == label)
+        #expect(!ApprovalCard.offersSession(muse, macAllows: true))
+        #expect(ApprovalCard.mustOpen(muse, isLong: true, expanded: false))
+    }
+
+    @Test func theHourSaysWhatIsLeftOfIt() throws {
+        let row = try row(["muse_until": 1_000_000])
+        #expect(row.museUntil == 1_000_000)
+        #expect(MuseHourBar.sentence(1_000_000, now: 1_000_000 - 3_000_000) == "Muse can message for 50 min")
+        #expect(MuseHourBar.sentence(1_000_000, now: 999_000) == "Muse can message for 1 min")
+        #expect(MuseHourBar.sentence(1_000_000, now: 1_000_000) == nil)
+    }
+
     @Test func aMacFromBeforeTheRuleOffersItAsBefore() throws {
         let old = try approval()
         #expect(old.askedBy == nil)

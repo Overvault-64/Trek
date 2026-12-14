@@ -304,6 +304,12 @@ pub struct LogEntry {
     /// One of many like it (what Muse only looked at): it makes room before the rest do.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub minor: bool,
+    /// What puts back the change this is of, where one can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<super::muse_control::Undo>,
+    /// And it has been put back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 /// A bot's messages and activity, as kept on disk.
@@ -346,20 +352,37 @@ impl Log {
     }
 
     pub fn note(&mut self, text: impl Into<String>, failed: bool) {
-        self.add_note(text.into(), failed, false);
+        self.add_note(text.into(), failed, false, None);
+    }
+
+    /// [`Self::note`] of a change that `undo` puts back.
+    pub fn note_change(
+        &mut self,
+        text: impl Into<String>,
+        undo: Option<super::muse_control::Undo>,
+    ) {
+        self.add_note(text.into(), false, false, undo);
     }
 
     /// [`Self::note`] of something minor ([`LogEntry::minor`]).
     pub fn note_minor(&mut self, text: impl Into<String>, failed: bool) {
-        self.add_note(text.into(), failed, true);
+        self.add_note(text.into(), failed, true, None);
     }
 
-    fn add_note(&mut self, text: String, failed: bool, minor: bool) {
+    fn add_note(
+        &mut self,
+        text: String,
+        failed: bool,
+        minor: bool,
+        undo: Option<super::muse_control::Undo>,
+    ) {
         self.activity.push(LogEntry {
             at: crate::store::now_ms(),
             text: crate::scrub::redact_secrets(&text),
             failed,
             minor,
+            undo,
+            undone: false,
         });
         while self.activity.len() > KEEP_LOG {
             let oldest = self.activity.iter().position(|e| e.minor).unwrap_or(0);

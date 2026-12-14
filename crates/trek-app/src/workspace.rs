@@ -20,6 +20,8 @@ mod lineage;
 mod mcp;
 mod media_setup;
 pub mod muse_control;
+mod muse_deeds;
+mod muse_looks;
 mod node_setup;
 mod orchestrate;
 mod paper;
@@ -4732,8 +4734,14 @@ impl Workspace {
 
     pub fn set_prefs_in(&mut self, scope: &Scope, prefs: Prefs, cx: &mut Context<Self>) {
         let mut prefs = prefs;
-        // A bot's thread stays on an agent that keeps to what the bot was given.
         let held = self.thread_id_in(scope).map(str::to_string);
+        // One Muse started asks first until the person says otherwise, as here.
+        if let Some(id) = &held
+            && prefs.hand_holding != HandHolding::Supervised
+        {
+            self.muse_let_go(id, cx);
+        }
+        // A bot's thread stays on an agent that keeps to what the bot was given.
         if let Some(id) = held
             && let Some(message) = self.held_from(&id, &prefs.agent)
             && let Some(t) = self.thread(&id)
@@ -4875,6 +4883,7 @@ impl Workspace {
                     self.hand_back_queued(&id, cx);
                 }
                 self.approve_covered_prompts(&id, prefs.hand_holding, cx);
+                self.muse_look_at_hour(&id, cx);
                 if let Some((agent, model, account)) = was {
                     // Another agent (or another account of it) picks the conversation up from a
                     // recap: the transcript says so, and a usage limit on the old one holds nothing
@@ -5276,7 +5285,7 @@ impl Workspace {
         t.cwd = cwd;
         t.account = account;
         t.title = "Side chat".into();
-        t.from_muse = self.is_muse_thread(&parent);
+        (t.from_muse, t.muse_allowed) = self.muse_passes_on(&parent);
         t.side_of = Some(parent);
         let _ = self.store.save_thread(&t);
         let id = t.id.clone();
@@ -6339,7 +6348,7 @@ impl Workspace {
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
                 rules: b.access.rules.clone(),
-                outside: self.is_muse_thread(id),
+                outside: self.held_for_muse(id),
             }),
         });
         self.attach(id, handle, cx);
@@ -9614,7 +9623,7 @@ impl Workspace {
         fork.editor_chat = thread.editor_chat;
         // With Muse's words in it, it's held as the thread is; with what Muse isn't to see in
         // it, it's kept from Muse as the thread is.
-        fork.from_muse = thread.from_muse;
+        (fork.from_muse, fork.muse_allowed) = (thread.from_muse, thread.muse_allowed);
         fork.kept_from_muse = self.kept_from_muse(&thread);
         // A thread in a worktree forks into the same one: its files are there, and so is the
         // agent's session (agents keep them per folder). The two share it from then on.
@@ -11233,9 +11242,9 @@ impl Workspace {
                     .into(),
             );
         }
-        // One Muse started asks first, for good.
-        if id.is_some_and(|id| self.is_muse_thread(id)) && level != HandHolding::Supervised {
-            return Err("Muse started this thread, so it always asks first.".into());
+        // One Muse started, as in `set_prefs_in`.
+        if let Some(id) = id.filter(|_| level != HandHolding::Supervised) {
+            self.muse_let_go(id, cx);
         }
         // A bot's thread runs at the bot's level, which only its settings change.
         if let Some(bot) = id.and_then(|id| self.thread_bot(id))
@@ -11259,6 +11268,7 @@ impl Workspace {
                     let _ = tx.try_send(Command::SetHandHolding(level));
                 }
                 self.approve_covered_prompts(id, level, cx);
+                self.muse_look_at_hour(id, cx);
             }
             None => self.draft_prefs.hand_holding = level,
         }

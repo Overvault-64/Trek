@@ -1265,6 +1265,10 @@ private struct ComposerArea: View {
                     SwitchBar(thread: thread, pending: switching)
                         .transition(.rise(motion))
                 }
+                if let thread, let until = thread.museUntil {
+                    MuseHourBar(thread: thread, until: until)
+                        .transition(.rise(motion))
+                }
                 if !commands.isEmpty {
                     CommandPicker(commands: listed, query: query ?? "") { cmd in
                         composer.draft = "/\(cmd.name) "

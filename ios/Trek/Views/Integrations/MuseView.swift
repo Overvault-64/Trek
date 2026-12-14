@@ -61,8 +61,7 @@ struct MuseView: View {
                             Text("None yet").foregroundStyle(Trek.muted)
                         }
                         ForEach(Array(muse.projects.enumerated()), id: \.offset) { _, project in
-                            SettingsLabel(title: project.name, subtitle: project.always == true ? "Starts threads without asking" : nil,
-                                          symbol: "folder")
+                            SettingsLabel(title: project.name, symbol: "folder")
                         }
                     }
                 }
