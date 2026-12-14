@@ -84,7 +84,7 @@ fn missing_key_words(platform: Platform) -> &'static str {
         Platform::Manus => "Needs its Manus API key",
         Platform::GrokBot => "Needs the routine's webhook key",
         Platform::Custom => "Needs its bearer token",
-        Platform::Trek | Platform::MausBot => "Needs its sign-in",
+        Platform::Trek | Platform::MausBot | Platform::Muse => "Needs its sign-in",
     }
 }
 
@@ -146,6 +146,8 @@ impl Workspace {
             .bots
             .bots
             .iter()
+            // Muse's chat is its own page, and it has an app of its own on the phone.
+            .filter(|b| b.platform != Platform::Muse)
             .map(|b| {
                 let caps = b.platform.capabilities();
                 let missing = self.bots.missing_keys.contains(&b.id);
@@ -214,6 +216,7 @@ impl Workspace {
             .collect();
         let platforms = Platform::ALL
             .into_iter()
+            .filter(|p| *p != Platform::Muse)
             .map(|p| tr::BotPlatform {
                 key: platform_key(p),
                 name: p.label().to_string(),
@@ -314,7 +317,9 @@ impl Workspace {
             }));
             return;
         }
-        let Some(platform) = platform_of(&req.platform).filter(|p| *p != Platform::Trek) else {
+        let Some(platform) =
+            platform_of(&req.platform).filter(|p| !matches!(p, Platform::Trek | Platform::Muse))
+        else {
             let _ = reply.send(Err(bad("Pick where the bot lives first.")));
             return;
         };

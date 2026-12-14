@@ -28,7 +28,9 @@ pub mod http;
 pub mod manus;
 pub mod mausbot;
 pub mod memory;
+pub mod muse;
 pub mod partner;
+pub mod profiles;
 pub mod reply;
 pub mod responses;
 pub mod schedule;
@@ -157,14 +159,17 @@ pub enum Platform {
     /// the person allows there.
     #[serde(rename = "mausbot")]
     MausBot,
+    /// Muse, Meta's assistant: its own page at muse.ai, where the person signs in.
+    Muse,
     /// Any bot behind an OpenAI-compatible endpoint (OpenClaw's gateway, a local server…).
     Custom,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 8] = [
+    pub const ALL: [Platform; 9] = [
         Platform::Trek,
         Platform::Telegram,
+        Platform::Muse,
         Platform::MausBot,
         Platform::Manus,
         Platform::Openai,
@@ -182,6 +187,7 @@ impl Platform {
             Platform::Manus => "Manus",
             Platform::GrokBot => "Grok Bot",
             Platform::MausBot => "MausBot",
+            Platform::Muse => "Muse",
             Platform::Custom => "Custom",
         }
     }
@@ -210,16 +216,20 @@ impl Platform {
             Platform::MausBot => {
                 "Your MausBot bots on this computer: message them and read what they say, once you allow Trek in MausBot."
             }
+            Platform::Muse => {
+                "Your Muse, with its connectors, approvals and files. You sign in once, on its own page."
+            }
             Platform::Custom => {
                 "Any bot behind an OpenAI-compatible endpoint: OpenClaw's gateway, Meta's Model API, a local server."
             }
         }
     }
 
-    /// What the credential is called where it's asked for; `None` for Trek's own.
+    /// What the credential is called where it's asked for; `None` for Trek's own, and for Muse,
+    /// which the person signs in to on its page.
     pub fn credential(self) -> Option<&'static str> {
         match self {
-            Platform::Trek => None,
+            Platform::Trek | Platform::Muse => None,
             Platform::Telegram => Some("Bot token from @BotFather"),
             Platform::Openai => Some("OpenAI API key"),
             Platform::Xai => Some("xAI API key"),
@@ -233,7 +243,7 @@ impl Platform {
     /// Where to get that credential.
     pub fn credential_page(self) -> Option<&'static str> {
         match self {
-            Platform::Trek => None,
+            Platform::Trek | Platform::Muse => None,
             Platform::Telegram => {
                 Some("https://core.telegram.org/bots/tutorial#obtain-your-bot-token")
             }
@@ -256,6 +266,7 @@ impl Platform {
             Platform::Manus => manus::CAPABILITIES,
             Platform::GrokBot => grok_bot::CAPABILITIES,
             Platform::MausBot => mausbot::CAPABILITIES,
+            Platform::Muse => muse::CAPABILITIES,
             Platform::Custom => custom::CAPABILITIES,
         }
     }
@@ -629,13 +640,14 @@ pub struct Sent {
     pub cursor: Option<String>,
 }
 
-/// The adapter for `platform` (`None` for Trek's own, which the app runs as threads).
+/// The adapter for `platform` (`None` for Trek's own, which the app runs as threads, and for
+/// Muse, which is its own page).
 pub fn provider(
     platform: Platform,
     transport: Arc<dyn http::Transport>,
 ) -> Option<Arc<dyn Provider>> {
     match platform {
-        Platform::Trek => None,
+        Platform::Trek | Platform::Muse => None,
         Platform::Telegram => Some(Arc::new(telegram::Telegram::new(transport))),
         Platform::Openai => Some(Arc::new(responses::Responses::openai(transport))),
         Platform::Xai => Some(Arc::new(responses::Responses::xai(transport))),
@@ -824,7 +836,7 @@ mod tests {
                     assert!(why.ends_with('.'), "{p:?}: {why}");
                 }
             }
-            assert!(p == Platform::Trek || p.credential().is_some());
+            assert!(matches!(p, Platform::Trek | Platform::Muse) || p.credential().is_some());
             assert!(p.blurb().ends_with('.') && p.pause_means().ends_with('.'));
         }
     }

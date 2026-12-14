@@ -484,6 +484,24 @@ fn no_app(
             let _ = tx.try_send(Msg::External { tab, url });
             return Ok(());
         }
+        // A link out of a site's page goes to the person's own browser (`site`). WebView2 doesn't
+        // say a link was followed, only that the user started it: a redirect isn't, nor is a
+        // form.
+        let mut started = BOOL::default();
+        let mut redirected = BOOL::default();
+        unsafe {
+            args.IsUserInitiated(&mut started)?;
+            args.IsRedirected(&mut redirected)?;
+        }
+        if started.as_bool()
+            && !redirected.as_bool()
+            && !posts(&args)
+            && super::site::leaves(tab, &text(|p| unsafe { webview.Source(p) }), &url)
+        {
+            unsafe { args.SetCancel(true)? };
+            let _ = tx.try_send(Msg::Outside(url));
+            return Ok(());
+        }
         // While an agent's action that wasn't approved as a submission runs in this tab, a form
         // POST to another site is refused: `agent.js` checks the element again before it acts,
         // but the page's own handlers can still move the form in between. WebView2 doesn't say

@@ -204,21 +204,24 @@ impl BrowserPanel {
                                         )
                                     }),
                             )
-                            .child(
-                                tool_button(
-                                    "browser-sheet-tab",
-                                    Lucide::Maximize2,
-                                    "Show as a tab",
+                            // A site's panel has no tabs to show it among.
+                            .when(self.site.is_none(), |el| {
+                                el.child(
+                                    tool_button(
+                                        "browser-sheet-tab",
+                                        Lucide::Maximize2,
+                                        "Show as a tab",
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            if let Some(tab) = this.tab_mut(id) {
+                                                tab.sheet = None;
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if let Some(tab) = this.tab_mut(id) {
-                                            tab.sheet = None;
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            )
+                            })
                             .child(
                                 tool_button("browser-sheet-close", Lucide::X, "Close").on_click(
                                     cx.listener(move |this, _, window, cx| {

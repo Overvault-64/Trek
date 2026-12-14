@@ -205,6 +205,12 @@ impl BrowserPanel {
 
     /// An agent's tool call: run after those before it.
     pub fn agent_call(&mut self, call: AgentCall, window: &mut Window, cx: &mut Context<Self>) {
+        // A site's page is the person's alone (`site`). The tools look in the tool panel only, so
+        // none gets here; this holds if one ever does.
+        if self.site.is_some() {
+            call.answer(Err("That page is the user's own.".into()));
+            return;
+        }
         if let Some(why) = self.agent.refused(&call) {
             call.answer(Err(why));
             return;

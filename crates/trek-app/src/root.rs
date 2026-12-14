@@ -2712,6 +2712,11 @@ impl Render for TrekWindow {
                     .max(px(120.))
                     + px(16.)
             }
+            // Over the header of a bot that is a web page, which would cover them lower down.
+            Route::Bots => match self.bots.read(cx).toasts_top(cx) {
+                Some(top) => (window.viewport_size().height - top + px(6.)).max(px(24.)),
+                None => px(24.),
+            },
             _ => px(24.),
         };
         place_toasts(toast_bottom, window, cx);

@@ -2488,6 +2488,37 @@ code = ["crates/trek-core/src/bots/mod.rs", "crates/trek-core/src/bots/mausbot.r
 tests = ["crates/trek-core/src/bots/telegram.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/manus.rs", "crates/trek-core/src/bots/responses.rs", "crates/trek-core/src/bots/custom.rs", "crates/trek-core/src/bots/grok_bot.rs", "crates/trek-core/src/bots/store.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/tests/bot_gateway.rs"]
 
 [[feature]]
+id = "bots-muse"
+area = "Notes"
+what = "Muse (Meta's agent) in Bots: muse.ai itself, full size in the bot's page, in a browser profile of its own that the person signs in to once; sign-in windows and redirects stay in Trek, links out open in the default browser, files come down and go up, the microphone is asked for, and it follows Trek's theme"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 4000", "count bot-row-* 1+", "count muse-page 1", "count muse-reload 1", "count browser-new-tab 0", "muse expect loaded", "click bot-settings-open", "wait 400", "count bot-settings 1", "click bot-settings-close"]
+how = { macos = "The profile is a WebKit data store of its own (macOS 14; on macOS 13 one that lasts until Trek quits). The bar over a sign-in page has the Browser's passkey and Passwords buttons.", windows = "The profile is a WebView2 data folder of its own, with no extensions. Passkeys are Windows Hello's, asked by WebView2 itself.", linux = "The profile is a WebKitGTK context with a data folder of its own. A sign-in window can't post back to the page that opened it (`window.opener`), as in the Browser; muse.ai signs in on its own page, and passkeys aren't offered there, as WebKitGTK has none." }
+note = "Only the stand-in page and the signed-out muse.ai are ever driven: Meta has no API to message Muse, and its terms rule out automating it."
+code = ["crates/trek-core/src/bots/muse.rs", "crates/trek-core/src/bots/profiles.rs", "crates/trek-app/src/bots/muse.rs", "crates/trek-app/src/panels/browser/site.rs", "crates/trek-app/src/workspace/bot_muse.rs"]
+tests = ["crates/trek-core/src/bots/muse.rs", "crates/trek-app/src/bots/muse.rs", "crates/trek-app/src/panels/browser/site.rs", "crates/trek-app/tests/bot_muse.rs"]
+
+[[feature.promise]]
+what = "No agent's browser tool reads or drives Muse's page, and its sign-in opens in no other tab"
+macos = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+windows = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+linux = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+
+[[feature.promise]]
+what = "Removing Muse deletes its sign-in here"
+macos = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_the_phone_lists_none"
+windows = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_the_phone_lists_none"
+linux = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_the_phone_lists_none"
+
+[[feature.promise]]
+what = "A link out of Muse's page opens in the default browser, and a sign-in page's links stay"
+macos = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+windows = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+linux = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+
+[[feature]]
 id = "bot-access"
 area = "Notes"
 what = "Each Trek bot has access of its own: a level (Supervised, Ask before edits or Auto; never Full access) that the composer doesn't change, only the Trek tools and connections the owner gave it (one account at a time, or every account of a kind such as Gmail, including ones added later), and rules for its threads alone; sending, submitting, deleting, spending and sharing ask the owner every time, and a send in the owner's name is answered in Trek on the Mac or phone, never from the bot's chat; a tool Trek can't classify is blocked, and handing in school work, submitting a job application and changing anything on LinkedIn are refused"

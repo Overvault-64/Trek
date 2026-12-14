@@ -20,6 +20,7 @@ mod cast;
 mod chat_app;
 mod group;
 mod memory;
+mod muse;
 mod portrait;
 pub(crate) use cast::Character;
 use portrait::{Mood, portrait};
@@ -202,6 +203,8 @@ pub struct BotsView {
     /// Trek bots' answers as markdown, by their text (theirs come from Trek's own agents, as any
     /// thread's do; other platforms' bots stay plain text).
     answers: std::cell::RefCell<HashMap<String, Entity<TextViewState>>>,
+    /// Muse's own page, once its bot was opened.
+    muse: Option<muse::Page>,
     _subs: Vec<Subscription>,
 }
 
@@ -264,7 +267,10 @@ impl BotsView {
                 InputState::new(window, cx).placeholder("tool mcp__github__* or command git push")
             }),
         };
-        let mut subs = vec![cx.observe(&workspace, |_, _, cx| cx.notify())];
+        let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
+            this.sync_muse(cx);
+            cx.notify()
+        })];
         subs.push(cx.subscribe_in(
             &fields.message,
             window,
@@ -306,6 +312,7 @@ impl BotsView {
             confirm_remove: None,
             pal_hover: None,
             answers: Default::default(),
+            muse: None,
             _subs: subs,
         }
     }
@@ -1010,11 +1017,13 @@ impl BotsView {
             .bots
             .bots
             .iter()
+            // Muse's chat is its own page, which is no column.
+            .filter(|b| b.platform != Platform::Muse)
             .map(|b| (ws.bot_last(b).map_or(b.created, |(at, _)| at), b.clone()))
             .collect();
         bots.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let mut out: Vec<Bot> = vec![];
-        if let Some(b) = self.selected(cx) {
+        if let Some(b) = self.selected(cx).filter(|b| b.platform != Platform::Muse) {
             out.push(b);
         }
         for (_, b) in bots {
@@ -1189,7 +1198,7 @@ impl BotsView {
                     .child(
                         ui::icon_button("bot-board", crate::assets::Lucide::Columns2, "Columns")
                             .selected(self.board)
-                            .disabled(empty)
+                            .disabled(self.board_bots(cx).is_empty())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.board = !this.board;
                                 this.adding = None;
@@ -1261,7 +1270,7 @@ impl BotsView {
             .and_then(|a| ws.bot(a))
             .map(|b| b.name.clone());
         let sub = match (bot.platform, answers) {
-            (Platform::Trek, _) => bot.role(),
+            (Platform::Trek | Platform::Muse, _) => bot.role(),
             (p, Some(a)) => format!("{} · {a} answers", p.label()),
             (p, None) if bot.role().is_empty() => p.label().to_string(),
             (p, None) => format!("{} · {}", bot.role(), p.label()),
@@ -1342,6 +1351,9 @@ impl BotsView {
                         cx.notify();
                     })),
                 )
+            })
+            .when(bot.platform == Platform::Muse, |el| {
+                el.children(self.muse_buttons(cx))
             })
             .child(
                 ui::icon_button(
@@ -2394,6 +2406,7 @@ impl BotsView {
                                         .text_color(theme.muted_foreground)
                                         .child(match bot.platform {
                                             Platform::Trek => "One of Trek's bots".to_string(),
+                                            Platform::Muse => bot.role(),
                                             p => format!("On {}", p.label()),
                                         }),
                                 ),
@@ -2642,6 +2655,8 @@ impl BotsView {
             "Remove",
             if trek {
                 "Trek forgets this bot. Its threads stay, as any thread."
+            } else if bot.platform == Platform::Muse {
+                "Trek forgets this bot and signs it out here. Muse itself stays as it is."
             } else {
                 "Trek forgets this bot and deletes its credential from the keychain. The bot itself stays on its platform."
             },
@@ -2705,17 +2720,20 @@ impl BotsView {
             .id("bot-settings-layer")
             .absolute()
             .inset_0()
-            .child(
-                div()
-                    .id("bot-settings-scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(black().opacity(0.18))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings = false;
-                        cx.notify();
-                    })),
-            )
+            // Muse's page stays in use beside its settings.
+            .when(bot.platform != Platform::Muse, |el| {
+                el.child(
+                    div()
+                        .id("bot-settings-scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(black().opacity(0.18))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings = false;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 v_flex()
                     .id("bot-settings")
@@ -2725,7 +2743,7 @@ impl BotsView {
                     .top_0()
                     .right_0()
                     .bottom_0()
-                    .w(px(440.))
+                    .w(self.settings_width(bot))
                     .max_w_full()
                     .bg(theme.background)
                     .border_l_1()
@@ -3289,6 +3307,9 @@ impl BotsView {
                                     ),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                if p == Platform::Muse {
+                                    return this.add_muse(cx);
+                                }
                                 if let Some(a) = this.adding.as_mut() {
                                     a.platform = Some(p);
                                     a.error = None;
@@ -3640,6 +3661,7 @@ impl BotsView {
 impl Render for BotsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.workspace.update(cx, |ws, cx| ws.bots_ensure(cx));
+        self.muse_undrawn();
         // A bot picked from elsewhere (an alert, the palette) leaves what the last one had open,
         // as a pick from the list does.
         let picks = self.workspace.read(cx).bots.picks;
@@ -3711,7 +3733,10 @@ impl Render for BotsView {
             self.group_view(g, window, cx)
         } else if let Some(b) = &bot {
             let header = self.header(b, cx);
-            let chat = self.chat(b, cx);
+            let chat = match b.platform {
+                Platform::Muse => self.muse_page(b, window, cx),
+                _ => self.chat(b, cx),
+            };
             v_flex()
                 .flex_1()
                 .min_w_0()
@@ -3735,8 +3760,10 @@ impl Render for BotsView {
             }
             _ => None,
         };
+        self.sync_muse(cx);
         // Columns take the whole width, as several chats need it.
         let list = (!(self.board && !empty)
+            && !self.muse_alone()
             && (!empty
                 || self.hiring.is_some()
                 || self.adding.is_some()
@@ -3868,6 +3895,9 @@ fn row_line(bot: &Bot, status: Status, last: Option<&str>, cx: &App) -> AnyEleme
                 .unwrap_or_else(|| "Scheduled".into()),
             theme.muted_foreground,
         ),
+        _ if bot.platform == Platform::Muse => {
+            ("Meta's assistant".to_string(), theme.muted_foreground)
+        }
         _ if said.is_empty() => ("Nothing yet".to_string(), theme.muted_foreground),
         _ => (said, theme.muted_foreground),
     };
