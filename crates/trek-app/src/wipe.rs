@@ -351,6 +351,8 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
             ]
             .map(String::from),
         );
+        named.push(trek_core::staff::trail::head_account());
+        named.push(trek_core::staff::bus::seal_account());
     }
     // The key the Browser's saved passwords are sealed under (the list itself is in the data
     // folder): with it gone, a copy of the list left anywhere can't be opened.

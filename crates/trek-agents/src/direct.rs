@@ -3238,7 +3238,7 @@ fn is_read_only_command(cmd: &str) -> bool {
 }
 
 /// `is_read_only_command`, run in `cwd` (a leading glob is fine where no name starts with `-`).
-fn is_read_only_here(cmd: &str, cwd: &Path) -> bool {
+pub(crate) fn is_read_only_here(cmd: &str, cwd: &Path) -> bool {
     !cmd.trim_start().starts_with("cargo") && safe_line(cmd, &|| dashed_names(cwd))
 }
 
@@ -9252,6 +9252,7 @@ mod tests {
             bot: Some(crate::BotSession {
                 rules: vec![PermissionRule::new(RuleKind::Command, "make", Deny)],
                 outside: false,
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -9297,6 +9298,7 @@ mod tests {
                     bot: Some(crate::BotSession {
                         rules: vec![],
                         outside,
+                        ..Default::default()
                     }),
                     ..Default::default()
                 };

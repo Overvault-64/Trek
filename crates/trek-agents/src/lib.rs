@@ -117,6 +117,13 @@ pub struct SessionConfig {
 pub struct BotSession {
     /// Permission rules for this bot alone, tried before the user's.
     pub rules: Vec<trek_core::permission_rules::PermissionRule>,
+    /// Every edit, command and fetch is the user's call: no rule of theirs, in Trek or in the
+    /// agent's own settings, waves one through (a staff bot whose task may carry words from
+    /// outside).
+    pub asks_all: bool,
+    /// Nothing reaches it from the web: no fetch, no search, and no shell to do it with where
+    /// the agent can read without one (the staff's lead).
+    pub offline: bool,
     /// Outside text started it (Muse's): what the user's rules allow without asking is asked
     /// about here. Those that ask or refuse still hold.
     pub outside: bool,
@@ -128,9 +135,22 @@ impl BotSession {
         &self,
         current: &[trek_core::permission_rules::PermissionRule],
     ) -> Vec<trek_core::permission_rules::PermissionRule> {
-        let allow = trek_core::permission_rules::RuleAction::Allow;
-        let theirs = (current.iter()).filter(|r| !self.outside || r.action != allow);
-        self.rules.iter().chain(theirs).cloned().collect()
+        use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
+        let mut rules: Vec<PermissionRule> = match self.offline {
+            true => [
+                (RuleKind::Fetch, "*"),
+                (RuleKind::Tool, "WebFetch"),
+                (RuleKind::Tool, "WebSearch"),
+            ]
+            .map(|(kind, pattern)| PermissionRule::new(kind, pattern, RuleAction::Deny))
+            .to_vec(),
+            false => vec![],
+        };
+        let waves = |r: &&PermissionRule| r.action == RuleAction::Allow;
+        let own = self.rules.iter().filter(|r| !self.asks_all || !waves(r));
+        let theirs = (current.iter()).filter(|r| !(self.asks_all || self.outside) || !waves(r));
+        rules.extend(own.chain(theirs).cloned());
+        rules
     }
 }
 
@@ -154,9 +174,7 @@ pub(crate) fn rules_for(
 ) -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
     let current = trek_core::permission_rules::current();
     match bot {
-        Some(b) if b.outside || !b.rules.is_empty() => {
-            std::sync::Arc::new(b.rules_before(&current))
-        }
+        Some(b) if *b != BotSession::default() => std::sync::Arc::new(b.rules_before(&current)),
         _ => current,
     }
 }
@@ -820,6 +838,13 @@ pub enum AgentEvent {
         model: Option<String>,
         tokens: TokenUsage,
         cost: Option<UsageCost>,
+    },
+    /// What the running turn has used so far, all of it, in dollars at API prices, and the tokens
+    /// with no price known here. Only a bot's session says, where its agent does: a bot is held
+    /// to a day's limit while it works, not once it's done. [`AgentEvent::Usage`] takes its place.
+    Spending {
+        usd: f64,
+        unpriced: u64,
     },
     /// How the session is billed, once the agent has said which login it uses.
     Billing(Billing),

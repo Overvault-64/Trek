@@ -30,7 +30,8 @@ pub(super) enum Mood {
 
 pub(super) fn mood(bot: &Bot, status: Status, ws: &Workspace) -> Mood {
     if let Some(t) = &bot.trek {
-        let groups = ws.bot_group_threads(&bot.id);
+        let mut groups = ws.bot_group_threads(&bot.id);
+        groups.extend(ws.bot_staff_threads(&bot.id));
         let ids = || t.threads.iter().rev().chain(groups.iter());
         if status == Status::Working
             && let Some(id) = ids().find(|id| ws.thread_state(id) == ThreadState::Working)

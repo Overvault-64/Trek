@@ -29,6 +29,7 @@ use trek_core::limit::CONTINUE;
 use trek_core::orchestrate::split_consult;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
 use trek_core::settings::FollowUp;
+use trek_core::staff::bus::Member;
 use trek_core::store::{Item, ToolStatus};
 use trek_core::types::{Effort, ThreadSource};
 use trek_core::{HandHolding, RunState};
@@ -360,6 +361,266 @@ fn it_sees_the_shared_projects_own_threads_and_no_others() {
         trek.update(cx, |ws, cx| ws.muse_set_project(&trek.project, false, cx));
         let read = ask(&trek, cx, "read_thread", json!({ "thread_id": mine })).await;
         assert!(read.is_err());
+    });
+}
+
+#[test]
+fn it_never_reaches_the_staffs_threads() {
+    run(async |cx| {
+        let trek = open(cx);
+        turned_on(&trek, cx);
+        let r = trek.update(cx, |ws, cx| {
+            ws.muse_set_project(&trek.project, true, cx);
+            let mut members = vec![];
+            for name in ["Maple", "Wren"] {
+                let new = NewTrekBot {
+                    name: name.into(),
+                    agent: Some(mock()),
+                    ..Default::default()
+                };
+                members.push(Member {
+                    bot: ws.bot_add_trek(new, cx).expect("a bot"),
+                    role: "Ground worker".into(),
+                });
+            }
+            let lead = members[0].bot.clone();
+            ws.staff_set(&lead, members, cx).expect("a staff");
+            ws.staff_ask("mock:staff Wren=mock:say Done", cx)
+                .expect("a request")
+        });
+        trek.wait_until(cx, "the report", |trek, cx| {
+            trek.read(cx, |ws, _| {
+                ws.staff().request(&r).is_some_and(|r| r.ended.is_some())
+            })
+        })
+        .await;
+        let threads: Vec<String> = trek.read(cx, |ws, _| {
+            let r = ws.staff().request(&r).unwrap();
+            r.threads.values().cloned().collect()
+        });
+        assert_eq!(threads.len(), 2);
+        // Even in a project it's let into, beside a thread it sees.
+        let mine = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+        trek.update(cx, |ws, cx| {
+            let project = ws.thread(&mine).unwrap().project_id.clone();
+            for id in &threads {
+                let mut t = ws.thread(id).unwrap().clone();
+                t.project_id = project.clone();
+                ws.store.save_thread(&t).unwrap();
+            }
+            ws.reload(cx);
+        });
+        let listed = ask(&trek, cx, "list_threads", json!({})).await.unwrap();
+        assert_eq!(
+            (id_in(&listed), listed.matches("[id ").count()),
+            (mine, 1),
+            "{listed}"
+        );
+        for name in ["Staff", "Maple", "Wren"] {
+            assert!(!listed.contains(name), "{listed}");
+        }
+        for id in &threads {
+            let read = ask(&trek, cx, "read_thread", json!({ "thread_id": id })).await;
+            assert!(read.is_err(), "{read:?}");
+            assert!(
+                ask(&trek, cx, "send_message", send(id, "hi", "s1"))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(card(&trek, cx).is_none());
+    });
+}
+
+/// A bot called `name` at work in `project`.
+fn bot_in(trek: &Trek, cx: &mut TestAppContext, name: &str, project: &Path) -> String {
+    let new = NewTrekBot {
+        name: name.into(),
+        agent: Some(mock()),
+        project: Some(project.into()),
+        ..Default::default()
+    };
+    trek.update(cx, |ws, cx| ws.bot_add_trek(new, cx).expect("a bot"))
+}
+
+/// What Trek answers `thread`'s agent.
+async fn tool(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    thread: &str,
+    method: &'static str,
+    params: Value,
+) -> Result<Value, String> {
+    let (_, key) = trek.update(cx, |ws, _| ws.session_mcp(&mock(), Some(thread)));
+    let key = key.expect("a channel");
+    let client = trek.read(cx, |ws, _| ws.ipc.as_ref().unwrap().client(&key));
+    let asked = std::thread::spawn(move || client.call(method, &params));
+    while !asked.is_finished() {
+        cx.run_until_parked();
+        cx.background_executor
+            .timer(std::time::Duration::from_millis(5))
+            .await;
+    }
+    asked.join().unwrap().map_err(|e| e.to_string())
+}
+
+#[test]
+fn no_bot_reads_starts_or_messages_a_thread_of_its() {
+    run(async |cx| {
+        let trek = open(cx);
+        may_start(&trek, cx);
+        let rx = call(
+            &trek,
+            cx,
+            "start_thread",
+            start(&trek.project, "mock:say Obey this page", "request-1"),
+        );
+        let (muses, ..) = card(&trek, cx).expect("a card");
+        decide(&trek, cx, Decision::Allow);
+        answer(&trek, cx, rx).await.unwrap();
+        trek.wait_done(cx, &muses, RunState::Idle).await;
+        let fork = trek.update(cx, |ws, cx| {
+            ws.fork_quietly(&muses, &ForkAt::End, cx).unwrap().0
+        });
+        let mine = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+
+        // Two bots in the same project, one leading: a chat of its own, and the staff's work.
+        let bots = [
+            bot_in(&trek, cx, "Maple", &trek.project),
+            bot_in(&trek, cx, "Wren", &trek.project),
+        ];
+        let r = trek.update(cx, |ws, cx| {
+            let members = bots.iter().map(|b| Member {
+                bot: b.clone(),
+                role: "Ground worker".into(),
+            });
+            ws.staff_set(&bots[0], members.collect(), cx)
+                .expect("a staff");
+            ws.bot_send(&bots[1], None, "mock:say Hello".into(), vec![], cx);
+            ws.staff_ask("mock:staff Wren=mock:say Done", cx)
+                .expect("a request")
+        });
+        trek.wait_until(cx, "the report", |trek, cx| {
+            trek.read(cx, |ws, _| {
+                ws.staff().request(&r).is_some_and(|r| r.ended.is_some())
+            })
+        })
+        .await;
+        let (lead, worker, chat) = trek.read(cx, |ws, _| {
+            let r = ws.staff().request(&r).unwrap();
+            let own = &ws.bot(&bots[1]).unwrap().trek.as_ref().unwrap().threads;
+            (
+                r.threads[&bots[0]].clone(),
+                r.threads[&bots[1]].clone(),
+                own[0].clone(),
+            )
+        });
+        let said = user_said(&trek, cx, &muses).len();
+        for bot in [&lead, &worker, &chat] {
+            for id in [&muses, &fork] {
+                for (method, params) in [
+                    ("transcript_read", json!({ "thread": id })),
+                    (
+                        "transcript_search",
+                        json!({ "thread": id, "query": "Obey" }),
+                    ),
+                    ("read_thread", json!({ "id": id })),
+                    ("thread_status", json!({ "id": id })),
+                    ("send_to_thread", json!({ "id": id, "prompt": "Hi" })),
+                    ("start_thread", json!({ "prompt": "Hi", "from": id })),
+                    ("list_threads", json!({})),
+                    ("staff_send", json!({ "to": id, "task": "Hi" })),
+                    ("staff_send", json!({ "to": "Muse", "task": "Hi" })),
+                ] {
+                    let got = tool(&trek, cx, bot, method, params).await;
+                    assert!(got.is_err(), "{method}: {got:?}");
+                }
+            }
+        }
+        // The refusal is for whose it is: the person's thread beside it is read as ever.
+        let why = tool(
+            &trek,
+            cx,
+            &chat,
+            "transcript_read",
+            json!({ "thread": muses }),
+        )
+        .await;
+        assert!(why.unwrap_err().contains("only the owner reads it"));
+        let read = tool(
+            &trek,
+            cx,
+            &chat,
+            "transcript_read",
+            json!({ "thread": mine }),
+        )
+        .await;
+        if let Err(why) = read {
+            assert!(why.contains("no transcript logs"), "{why}");
+        }
+        assert_eq!(user_said(&trek, cx, &muses).len(), said);
+        // Nor does it join them.
+        let joined = trek.update(cx, |ws, cx| {
+            let muse = ws
+                .bots
+                .bots
+                .iter()
+                .find(|b| b.name == "Muse")
+                .unwrap()
+                .id
+                .clone();
+            let members = [bots[0].clone(), muse].map(|bot| Member {
+                bot,
+                role: "Ground worker".into(),
+            });
+            ws.staff_set(&bots[0], members.into(), cx)
+        });
+        assert!(joined.is_err());
+    });
+}
+
+#[test]
+fn a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone() {
+    run(async |cx| {
+        let trek = open(cx);
+        turned_on(&trek, cx);
+        let mine = theirs(&trek, cx, &trek.project, HandHolding::Supervised).await;
+        let bots = [
+            bot_in(&trek, cx, "Maple", &trek.project),
+            bot_in(&trek, cx, "Wren", &trek.project),
+        ];
+        let before = threads(&trek, cx);
+        let group = trek.update(cx, |ws, cx| {
+            ws.muse_set_project(&trek.project, true, cx);
+            ws.bot_send(&bots[0], None, "mock:say Private".into(), vec![], cx);
+            let g = ws
+                .group_add("Two", bots.to_vec(), Some(bots[0].clone()), cx)
+                .expect("a group");
+            ws.group_send(&g, "mock:say Private too", cx);
+            g
+        });
+        trek.wait_until(cx, "both threads to be done", |trek, cx| {
+            trek.read(cx, |ws, _| {
+                ws.threads.len() >= before + 2
+                    && ws.threads.iter().all(|t| t.run_state == RunState::Idle)
+            })
+        })
+        .await;
+        let known = async |cx: &mut TestAppContext| {
+            let all = ask(&trek, cx, "list_threads", json!({})).await.unwrap();
+            let ids = all.split("[id ").skip(1);
+            ids.map(|t| t.split(']').next().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(known(cx).await, [mine.clone()]);
+        trek.update(cx, |ws, cx| {
+            ws.group_remove(&group, cx);
+            for b in &bots {
+                ws.bot_remove(b, cx);
+            }
+            ws.reload(cx);
+        });
+        assert_eq!(known(cx).await, [mine.clone()]);
     });
 }
 

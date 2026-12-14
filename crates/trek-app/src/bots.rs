@@ -24,6 +24,7 @@ mod muse;
 mod muse_deploy;
 mod muse_settings;
 mod portrait;
+mod staff;
 pub(crate) use cast::Character;
 use portrait::{Mood, portrait};
 
@@ -165,6 +166,7 @@ pub struct BotsView {
     adding: Option<Adding>,
     hiring: Option<Hiring>,
     grouping: Option<Grouping>,
+    staff: staff::StaffPage,
     /// The memory note being edited in the settings sheet.
     memory_editing: Option<String>,
     /// The group chat's scroll, and how many lines it had when last drawn (it follows new ones
@@ -298,6 +300,7 @@ impl BotsView {
             adding: None,
             hiring: None,
             grouping: None,
+            staff: Default::default(),
             memory_editing: None,
             group_scroll: ScrollHandle::new(),
             group_seen_lines: None,
@@ -354,6 +357,7 @@ impl BotsView {
         self.adding = None;
         self.hiring = None;
         self.grouping = None;
+        self.staff.leave();
         self.memory_editing = None;
         self.settings = false;
         self.confirm_remove = None;
@@ -511,6 +515,9 @@ impl BotsView {
         if let Some(g) = self.shown_group(cx) {
             self.send_group(&g.id, window, cx);
             return;
+        }
+        if self.shown_staff(cx) {
+            return self.send_staff(window, cx);
         }
         let Some(bot) = self.selected(cx) else { return };
         let text = self.fields.message.read(cx).value().to_string();
@@ -1068,7 +1075,7 @@ impl BotsView {
             .collect();
         // Newest first, as a messages app has them.
         bots.sort_by_key(|b| std::cmp::Reverse(ws.bot_last(b).map_or(b.created, |(at, _)| at)));
-        let showing_group = ws.bots.group.is_some() || self.grouping.is_some();
+        let elsewhere = ws.bots.group.is_some() || self.grouping.is_some() || self.shown_staff(cx);
         let mut rows: Vec<(i64, AnyElement)> = bots
             .into_iter()
             .map(|bot| {
@@ -1079,7 +1086,7 @@ impl BotsView {
                 let active = selected.as_deref() == Some(&bot.id)
                     && self.adding.is_none()
                     && self.hiring.is_none()
-                    && !showing_group;
+                    && !elsewhere;
                 let id = bot.id.clone();
                 let said = ws.muse_trouble(bot).or(last.as_ref().map(|l| l.1.as_str()));
                 let line = row_line(bot, status, said, cx);
@@ -1178,6 +1185,7 @@ impl BotsView {
         rows.extend(self.group_rows(ws, &query, cx));
         rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let rows: Vec<AnyElement> = rows.into_iter().map(|(_, r)| r).collect();
+        let staff = self.staff_row(&query, cx);
         let empty = ws.bots.bots.is_empty();
         let has_search = !query.is_empty();
         v_flex()
@@ -1233,6 +1241,7 @@ impl BotsView {
                             ),
                     ),
             )
+            .children(staff)
             .child(
                 v_flex()
                     .id("bot-rows")
@@ -3691,6 +3700,7 @@ impl Render for BotsView {
             && self.hiring.is_none()
             && self.grouping.is_none()
             && self.shown_group(cx).is_none()
+            && !self.shown_staff(cx)
         {
             self.fill(b, window, cx);
             if self.named_for.as_deref() != Some(&b.id) {
@@ -3735,6 +3745,14 @@ impl Render for BotsView {
                 s.set_placeholder("Message the group · @ names a bot", window, cx)
             });
         }
+        let shown_staff = self.shown_staff(cx);
+        if shown_staff && self.named_for.as_deref() != Some("staff") {
+            self.named_for = Some("staff".into());
+            let words = self.staff_placeholder(cx);
+            self.fields
+                .message
+                .update(cx, |s, cx| s.set_placeholder(words, window, cx));
+        }
         let main = if self.hiring.is_some() {
             self.hire_view(cx)
         } else if self.adding.is_some() {
@@ -3747,6 +3765,8 @@ impl Render for BotsView {
             let gid = g.id.clone();
             self.workspace.update(cx, |ws, cx| ws.group_seen(&gid, cx));
             self.group_view(g, window, cx)
+        } else if shown_staff {
+            self.staff_view(cx)
         } else if let Some(b) = &bot {
             let header = self.header(b, cx);
             let chat = match b.platform {
@@ -3770,7 +3790,8 @@ impl Render for BotsView {
                     && self.adding.is_none()
                     && self.hiring.is_none()
                     && self.grouping.is_none()
-                    && shown_group.is_none() =>
+                    && shown_group.is_none()
+                    && !shown_staff =>
             {
                 Some(self.settings_sheet(b, cx))
             }

@@ -10,6 +10,7 @@ pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;
 mod bot_muse;
+pub mod bot_staff;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
@@ -6324,7 +6325,8 @@ impl Workspace {
             },
             plan,
             // A sub-agent that only advises can't change anything, nor can a chat in Ask mode.
-            read_only: self.advising(id) || asking,
+            // Nor can the staff's lead: it reads what came from outside (`bot_staff`).
+            read_only: self.advising(id) || asking || self.staff_leads(id),
             resume,
             resume_at,
             fork,
@@ -6339,6 +6341,8 @@ impl Workspace {
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
                 rules: b.access.rules.clone(),
+                asks_all: b.asks_all,
+                offline: b.offline,
                 outside: self.is_muse_thread(id),
             }),
         });
@@ -6681,6 +6685,8 @@ impl Workspace {
         let mut efforts: Option<(String, Vec<Effort>, Option<Effort>)> = None;
         // Tokens the agent reported (by the model it named) and their cost, kept once the batch
         // is through.
+        // What its running turn has used so far, where it says.
+        let mut spending: Option<(f64, u64)> = None;
         let mut used: Vec<(
             Option<String>,
             trek_core::TokenUsage,
@@ -7171,6 +7177,7 @@ impl Workspace {
                         tokens,
                         cost,
                     } => used.push((model, tokens, cost)),
+                    AgentEvent::Spending { usd, unpriced } => spending = Some((usd, unpriced)),
                     AgentEvent::Billing(b) => live.billing = Some(b),
                     AgentEvent::TurnComplete { error } => {
                         live.revived = false;
@@ -7399,6 +7406,9 @@ impl Workspace {
         }
         if !used.is_empty() {
             self.record_usage(id, used);
+            self.staff_usage_kept(id, cx);
+        } else if let Some((usd, unpriced)) = spending {
+            self.staff_running(id, usd, unpriced, cx);
         }
         if exited {
             self.retire_ipc_session(id);
@@ -7584,6 +7594,11 @@ impl Workspace {
             }
             // A bot's turn in a group chat: its answer goes to the group.
             self.group_turn_ended(id, interrupted, paused, cx);
+            // A bot's turn on the staff's work: its answer goes to the lead, the lead's to the
+            // owner. One Trek is taking up again hasn't ended yet.
+            if recovery.is_none() {
+                self.staff_turn_ended(id, interrupted, paused, cx);
+            }
             // A chat app's thread: its answer goes to the chat.
             self.gateway_turn_ended(id, interrupted, paused, cx);
             self.verification_turn_ended(id, !interrupted && !paused, cx);
@@ -9766,6 +9781,15 @@ impl Workspace {
         if crate::machines::is_remote(id) {
             return self.machine_thread_action(id, trek_remote::ThreadAction::Archive, cx);
         }
+        self.archive_quietly(id, cx);
+        cx.emit(WorkspaceEvent::Toast {
+            message: "Archived".into(),
+            undo: Some(UndoAction::Unarchive(id.into())),
+        });
+    }
+
+    /// [`Self::archive`] for a thread of this machine's, with no word of it on screen.
+    pub(crate) fn archive_quietly(&mut self, id: &str, cx: &mut Context<Self>) {
         self.split_lost(id, cx);
         let sub_agents = self.archive_children(id, cx);
         // Closed on purpose: it isn't offered back.
@@ -9826,10 +9850,6 @@ impl Workspace {
         if matches!(&self.route, Route::Thread(open) if sub_agents.contains(open)) {
             self.new_thread(cx);
         }
-        cx.emit(WorkspaceEvent::Toast {
-            message: "Archived".into(),
-            undo: Some(UndoAction::Unarchive(id.into())),
-        });
     }
 
     /// Bring an archived thread back into the lists (with its sub-agents), and its project when

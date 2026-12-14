@@ -2307,7 +2307,10 @@ pub fn reveal_thread(workspace: &Entity<Workspace>, thread: &str, cx: &mut App) 
 fn reveal_now(workspace: &Entity<Workspace>, thread: &str, cx: &mut App) {
     // A bot's alert opens Bots on it.
     if let Some(bot) = thread.strip_prefix(crate::workspace::bots::ALERT_PREFIX) {
-        workspace.update(cx, |ws, cx| ws.open_bot(bot, cx));
+        workspace.update(cx, |ws, cx| match bot {
+            crate::workspace::bot_staff::ALERT => ws.open_staff(cx),
+            bot => ws.open_bot(bot, cx),
+        });
         return show_main(workspace.clone(), cx);
     }
     if workspace.read(cx).thread(thread).is_none() {

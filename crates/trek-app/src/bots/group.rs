@@ -1174,7 +1174,7 @@ fn trek_note(i: usize, s: &str, cx: &App) -> AnyElement {
 }
 
 /// Bots' characters overlapping, in a square of `size`: up to three.
-fn stack(bots: &[Bot], size: f32) -> AnyElement {
+pub(super) fn stack(bots: &[Bot], size: f32) -> AnyElement {
     match bots {
         [] => div().size(px(size)).flex_none().into_any_element(),
         [one] => avatar(one, size),

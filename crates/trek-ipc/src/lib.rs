@@ -45,6 +45,7 @@ pub mod remote;
 #[cfg(any(feature = "server", test))]
 pub mod server;
 pub mod simtest;
+pub mod staff;
 #[cfg(windows)]
 mod windows;
 
@@ -81,7 +82,8 @@ pub const ENV_TOKEN: &str = "TREK_IPC_TOKEN";
 /// Which session is asking (Trek maps it to the thread the session belongs to).
 pub const ENV_SESSION: &str = "TREK_IPC_SESSION";
 /// Which of the tools `trek-mcp orchestrate` offers: [`TRANSCRIPT_ONLY`] for the transcript
-/// tools alone (sub-agent tools are off in Trek's settings), anything else (or nothing) for all.
+/// tools alone (sub-agent tools are off in Trek's settings), [`staff::TOOLS`] for a lead bot's,
+/// anything else (or nothing) for all but the lead's.
 pub const ENV_TOOLS: &str = "TREK_MCP_TOOLS";
 pub const TRANSCRIPT_ONLY: &str = "transcript";
 /// The tools every agent Trek runs gets, whatever its settings: its thread's transcript.
