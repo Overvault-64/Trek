@@ -22,7 +22,8 @@ pub struct Store {
     pub sent: Vec<Text>,
     /// Every request, in order.
     pub asked: Vec<Request>,
-    made: usize,
+    /// How many it has made, for their ids.
+    pub made: usize,
 }
 
 impl Default for Store {

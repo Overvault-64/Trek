@@ -197,6 +197,15 @@ impl Workspace {
                 trek_core::bots::access::is_trek_tool(&s.name)
                     && a.has(trek_core::bots::access::Conn::named(&s.name))
             });
+            // Nor does its Computer use open Messages.
+            for s in servers.iter_mut().filter(|s| s.name == COMPUTER_SERVER) {
+                if let McpTransport::Stdio { env, .. } = &mut s.transport {
+                    env.push((
+                        trek_ipc::ENV_COMPUTER_KEEP_OFF.to_string(),
+                        super::bot_access::KEPT_OFF.clone(),
+                    ));
+                }
+            }
         }
         let own = servers.len();
         // The mock talks to Trek itself; a real agent needs the server binary.
@@ -261,6 +270,15 @@ impl Workspace {
         let app_store = self.app_store_connect_tools()
             && (mock || bin.is_some())
             && given(trek_core::app_store_connect::SERVER);
+        // The owner's messages, contacts, calendar, reminders and school, each on its own: a
+        // bot's that was given it, and nobody else's.
+        let ground: Vec<&'static str> = match bot.is_some() && (mock || bin.is_some()) {
+            true => (trek_core::ground::SERVERS.into_iter())
+                .filter(|s| given(s))
+                .filter(|s| trek_core::ground::part(s).is_none() || crate::apple::available())
+                .collect(),
+            false => vec![],
+        };
         // Paying is never a bot's: Link isn't among what a bot can be given.
         let link = self.link_tools() && (mock || bin.is_some()) && bot.is_none();
         // Nor is shopping.
@@ -279,6 +297,7 @@ impl Workspace {
                 || app_store
                 || link
                 || shop
+                || !ground.is_empty()
                 || behind.is_some()
                 || !through_trek.is_empty()
                 || !guarded.is_empty()
@@ -358,6 +377,16 @@ impl Workspace {
                     .unwrap_or_else(|| "trek-mcp".into()),
                 ipc.env(&key),
             ));
+        }
+        for name in ground {
+            let bin = bin
+                .as_ref()
+                .map_or("trek-mcp".into(), |b| b.display().to_string());
+            servers.push(McpServer {
+                // Time for the owner's card on top of the call.
+                tool_timeout_secs: Some(super::bot_access::TOOL_TIMEOUT_SECS),
+                ..super::mcp::remote_server(name, &bin, ipc.env(&key))
+            });
         }
         if link {
             servers.push(super::purchase::server(

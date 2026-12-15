@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use trek_agents::mcp_oauth::{self, Begun};
 use trek_agents::mcp_remote::{self, Target};
 use trek_agents::{McpServer, McpTransport};
+use trek_core::ground::elsewhere::{self, Look, Now};
 use trek_core::settings::{McpServerConfig, SignInClient};
+use trek_core::staff;
 
 /// What a check found of a server that signs in but hasn't.
 const NOT_SIGNED_IN: &str = "Not signed in yet.";
@@ -137,7 +139,7 @@ fn is_trek_channel(name: &str) -> bool {
 /// (`mcp__trek-computer__click`) and Trek hands some of them a session's channel, so a server of
 /// the user's (pasted, or written into the settings by an agent) can't take one: it's left out of
 /// every session.
-pub const RESERVED_SERVERS: [&str; 10] = [
+pub const RESERVED_SERVERS: [&str; 15] = [
     super::orchestrate::COMPUTER_SERVER,
     "trek-simulator",
     trek_core::android::SERVER,
@@ -148,6 +150,11 @@ pub const RESERVED_SERVERS: [&str; 10] = [
     trek_core::app_store_connect::SERVER,
     trek_core::payments::link::SERVER,
     trek_core::payments::shop::SERVER,
+    trek_core::ground::CONTACTS,
+    trek_core::ground::CALENDAR,
+    trek_core::ground::REMINDERS,
+    trek_core::ground::MESSAGES,
+    trek_core::ground::SCHOOL,
 ];
 
 /// Whether `name` is one of Trek's own servers' (in any case, with space around it or not).
@@ -275,7 +282,7 @@ fn target_of(s: &McpServerConfig) -> Option<Target> {
 }
 
 /// Where answers too long for the channel's frame are written for `trek-mcp remote` to read.
-fn answers_dir() -> std::path::PathBuf {
+pub(super) fn answers_dir() -> std::path::PathBuf {
     trek_core::paths::data_dir().join("ipc-answers")
 }
 
@@ -334,6 +341,10 @@ impl Workspace {
             }
             return self.shop_call(call, cx);
         }
+        // The owner's messages, contacts, calendar, reminders and school: a bot's alone.
+        if trek_core::ground::is_server(name) {
+            return self.ground_call(call, cx);
+        }
         let Some(config) = self.user_server(name).filter(|s| s.is_http()).cloned() else {
             return fail(format!(
                 "{name} isn't one of Trek's servers any more, or is switched off (Settings › Connections)."
@@ -365,30 +376,82 @@ impl Workspace {
         // A bot's call: Trek reads it first, and the owner's card comes before one that reaches
         // outside (`super::bot_access`).
         let guard = bot.as_ref().map(|_| name.to_string());
-        if let Some(b) = bot.filter(|_| !listing) {
-            let thread = call.thread.clone();
-            let server = name.to_string();
-            let (asked, args) = (tool.clone(), arguments.clone());
-            return self.bot_ruled(
-                &thread,
-                &b,
-                &server,
-                &asked,
-                &args,
-                cx,
-                move |ok| match ok {
-                    Ok(()) => ask_server(config, false, tool, arguments, reply, None),
-                    Err(why) => fail(why),
-                },
-            );
-        }
-        ask_server(config, listing, tool, arguments, reply, guard);
+        let Some(b) = bot.filter(|_| !listing) else {
+            return ask_server(config, listing, tool, arguments, reply, guard);
+        };
+        let thread = call.thread.clone();
+        let server = name.to_string();
+        // A change to a calendar's event by its id: the event itself goes on the card, and has to
+        // be the same after the yes.
+        let asks = matches!(
+            super::bot_access::ruling(&b, self.conn(name), &tool, &arguments, None),
+            super::bot_access::BotRuling::Ask { .. }
+        );
+        let look = match elsewhere::look(&tool, &arguments) {
+            Look::Ask { tool, arguments } if asks => (tool, arguments),
+            Look::Cant if asks => return fail(elsewhere::UNSEEN.into()),
+            _ => {
+                let (asked, args) = (tool.clone(), arguments.clone());
+                return self.bot_ruled(&thread, &b, &server, &asked, &args, None, cx, {
+                    move |ok| match ok {
+                        Ok(()) => ask_server(config, false, tool, arguments, reply, guard),
+                        Err(why) => fail(why),
+                    }
+                });
+            }
+        };
+        let (tx, rx) = async_channel::bounded(1);
+        read_event(config.clone(), look.clone(), tx);
+        cx.spawn(async move |this, cx| {
+            let Some(now) = rx.recv().await.ok().flatten() else {
+                return fail(elsewhere::UNSEEN.into());
+            };
+            let _ = this.update(cx, |ws, cx| {
+                let (asked, args) = (tool.clone(), arguments.clone());
+                let before = now.clone();
+                ws.bot_ruled(&thread, &b, &server, &asked, &args, Some(&now), cx, {
+                    move |ok| match ok {
+                        Ok(()) => {
+                            let (tx, rx) = async_channel::bounded(1);
+                            read_event(config.clone(), look, tx);
+                            trek_core::runtime().spawn(async move {
+                                match rx.recv().await.ok().flatten() == Some(before) {
+                                    true => {
+                                        ask_server(config, false, tool, arguments, reply, guard)
+                                    }
+                                    false => fail(elsewhere::CHANGED.into()),
+                                }
+                            });
+                        }
+                        Err(why) => fail(why),
+                    }
+                });
+            });
+        })
+        .detach();
     }
+}
+
+/// Have the owner's server `config` say what an event is now (`look`: the tool that reads it and
+/// its arguments), to `tell`. `None`: it couldn't be read.
+fn read_event(
+    config: McpServerConfig,
+    (tool, arguments): (String, Value),
+    tell: async_channel::Sender<Option<Now>>,
+) {
+    trek_core::runtime().spawn(async move {
+        let target = tokio::task::spawn_blocking(move || target_of(&config)).await;
+        let now = match target.ok().flatten() {
+            Some(t) => mcp_remote::call(&t, &tool, arguments).await.ok(),
+            None => None,
+        };
+        let _ = tell.send(now.as_ref().and_then(elsewhere::now)).await;
+    });
 }
 
 /// Ask the user's remote server `config` for its tools (`listing`) or to run `tool`, and reply
 /// with its answer. `guard`: a bot's session, whose list leaves out what Trek can't read and
-/// what's never a bot's (`trek_core::staff`).
+/// what's never a bot's (`trek_core::staff`), and which reads a calendar's words as a quote.
 fn ask_server(
     config: McpServerConfig,
     listing: bool,
@@ -424,11 +487,28 @@ fn ask_server(
                                 .as_str()
                                 .is_some_and(|n| config.tool_on(n) && offered(n))
                         })
+                        .map(|t| {
+                            let name = t["name"].as_str().unwrap_or_default();
+                            match &guard {
+                                Some(g) if staff::is_calendar(g, name) => elsewhere::listed(t),
+                                _ => t,
+                            }
+                        })
                         .collect();
                     json!({ "tools": on })
                 })
             } else {
-                mcp_remote::call(&target, &tool, arguments).await
+                let said = mcp_remote::call(&target, &tool, arguments).await;
+                match guard.filter(|g| staff::is_calendar(g, &tool)) {
+                    Some(g) => match said {
+                        Ok(answer) => Ok(elsewhere::quoted(&g, answer)),
+                        Err(e) => Ok(elsewhere::quoted(
+                            &g,
+                            json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+                        )),
+                    },
+                    None => said,
+                }
             };
             let answer = match answer {
                 Ok(answer) => tokio::task::spawn_blocking(move || {

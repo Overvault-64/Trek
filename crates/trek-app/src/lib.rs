@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod add_agent;
 pub mod agent_updates;
+pub mod apple;
 pub mod artifact;
 pub use trek_assets::assets;
 pub mod attachments;

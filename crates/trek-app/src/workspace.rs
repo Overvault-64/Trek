@@ -16,6 +16,7 @@ mod browser_use;
 pub mod compact_offer;
 mod diff_notes;
 mod follow_ups;
+pub mod ground;
 mod limits;
 mod lineage;
 mod mcp;
@@ -2266,6 +2267,8 @@ pub struct Workspace {
     pub study: study::StudyDraft,
     /// Bots from other platforms and Trek's own (`bots`).
     pub bots: bots::BotsState,
+    /// What a bot can be given of the owner's day (`ground`).
+    pub ground: ground::GroundState,
     pub updater: crate::updater::Updater,
     /// The agent CLIs' versions and updates asked for.
     pub agent_updates: crate::agent_updates::AgentUpdates,
@@ -2879,6 +2882,7 @@ impl Workspace {
             draft_prefs,
             study: Default::default(),
             bots: Default::default(),
+            ground: Default::default(),
             updater: Default::default(),
             agent_updates: Default::default(),
             sidebar_collapsed: false,
@@ -6449,7 +6453,7 @@ impl Workspace {
             script: false,
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
-                rules: b.access.rules.clone(),
+                rules: b.rules(),
                 asks_all: b.asks_all,
                 offline: b.offline,
                 outside: self.held_for_muse(id),

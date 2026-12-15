@@ -731,6 +731,7 @@ impl Workspace {
             .is_some_and(|b| matches!(b.platform, Platform::Trek | Platform::Muse));
         self.muse_forget(id, cx);
         self.secret_forget_bot(id, cx);
+        self.ground_drop_bot(id);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.
@@ -1464,6 +1465,7 @@ impl Workspace {
         }
         self.gateway_ensure_watch(cx);
         self.staff_tick(cx);
+        self.school_tick(cx);
     }
 
     /// Read what came in for bot `id`.
