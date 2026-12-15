@@ -16,6 +16,7 @@ pub mod plan;
 pub mod progress;
 pub mod review;
 pub mod tasks;
+pub mod words;
 
 /// The study folder of whoever is studying now (`learners::active`): the root for the first
 /// learner, `learners/<slug>/` inside it for the others.
@@ -1016,12 +1017,15 @@ impl Question {
     /// quotes, trailing commas, comments), curly quotes, LaTeX with its backslashes not doubled
     /// (`"$\frac{1}{2}$"`, which as JSON is a form feed and "rac"), a line break inside a string,
     /// a quote inside a string left bare, other names for the fields (`question`, `choices`, `type`),
-    /// options as objects or lettered ("A. …"), the whole in a list. `None` when there's no prompt.
+    /// options as objects or lettered ("A. …"), the whole in a list. JSON broken some other way (a
+    /// comma or a bracket missing, words around it) is read as a chart's is
+    /// (`visualization::lenient`). `None` when there's no prompt.
     pub fn read(data: &str) -> Option<Question> {
         let json = as_json(data.trim());
         let value: serde_json::Value = serde_json::from_str(&json)
             .or_else(|_| serde_json::from_str(&closed_json(&json)))
-            .ok()?;
+            .ok()
+            .or_else(|| Some(words::read(data)?.value()))?;
         Question::from_value(&value)
     }
 
@@ -1808,7 +1812,11 @@ fn expand(text: &str, done: bool) -> Option<String> {
                 }
                 Ok(q) => out.push_str(&q.markdown()),
                 // Not a question Trek can read: what it says, as text.
-                Err(body) => out.push_str(body.trim()),
+                Err(body) => out.push_str(
+                    words::words(body)
+                        .as_deref()
+                        .unwrap_or(words::UNREADABLE),
+                ),
             }
             copied = end;
             changed = true;

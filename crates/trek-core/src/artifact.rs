@@ -18,6 +18,7 @@
 //! app owns the web view.
 
 pub mod net;
+pub mod watch;
 
 use std::fmt::Write as _;
 
@@ -455,7 +456,8 @@ pub fn document_with(html: &str, theme_css: &str, csp: &str) -> String {
 /// tagged with the secret: the content's height as it changes (`h`, debounced to a frame), that
 /// the page took the pointer or the keys (`focus`, so Trek's shortcuts stand aside), an Esc the
 /// page didn't use (`esc`, so the keys go back to Trek), a load the page's policy stopped
-/// (`blocked`, so the card can ask about its host), and a wheel it had no use for (`w`, so the
+/// (`blocked`, so the card can ask about its host), how the page is getting on (`watch::WATCH_JS`,
+/// so a page that fails or stays blank gets a word), and a wheel it had no use for (`w`, so the
 /// answer scrolls on past it). It also gives the page `trek.send` and `trek.copy` (`ACTIONS_JS`),
 /// heard only within `GESTURE_WINDOW` of the user's own click or key.
 ///
@@ -516,6 +518,7 @@ pub fn bootstrap_with(nonce: &str, extras: &Extras) -> String {
         .replace("</", "<\\/");
     BOOTSTRAP
         .replace("__ACTIONS__", ACTIONS_JS)
+        .replace("__WATCH__", watch::WATCH_JS)
         .replace("__REPLIES__", &replies)
         .replace(
             "__DICTATE__",
@@ -689,20 +692,9 @@ const BOOTSTRAP: &str = r#"(() => {
     const dx = e.deltaX * k, dy = e.deltaY * k;
     if (!scrolls(e.target, dx, dy)) post({ t: 'w', x: dx, y: dy });
   }, { passive: true });
-  // A load the policy stopped, as the engine reports it (a report the page makes up isn't
-  // trusted): the card asks the user about its host. Each site once, a few dozen sites a page.
-  let reports = 0;
-  const reported = make(null);
-  document.addEventListener('securitypolicyviolation', (e) => {
-    if (!e.isTrusted || reports >= 40) return;
-    const u = e.blockedURI;
-    if (typeof u !== 'string' || u.length > 2048 || !/^(https|wss):\/\/[^\/?#]/.test(u)) return;
-    const site = /^[a-z]+:\/\/[^\/?#]*/.exec(u)[0];
-    if (reported[site]) return;
-    reported[site] = true;
-    reports++;
-    post({ t: 'blocked', u });
-  }, true);
+  // What the card says of the page (`watch`): a load the policy stopped, a script that failed, or
+  // nothing to see.
+  (__WATCH__)(post);
   // No WebRTC: a peer connection reaches any server it's given, past the policy.
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'RTCSctpTransport', 'RTCDtlsTransport']) {
     try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (_) {}
@@ -721,6 +713,8 @@ pub enum Message {
     /// The page's policy stopped a load from this address (https or wss, at most 2 KB; the
     /// host is read by `net::host_of`), as the engine reported it.
     Blocked(String),
+    /// How the page is getting on: it shows something, or not yet, or part of it failed.
+    Health(watch::Report),
     /// A wheel the page didn't use, in CSS px (positive: right, down), for the answer around it.
     Wheel(f32, f32),
     /// `trek.dictate(on)`: start Trek's dictation into the page (`true`), or end the take
@@ -774,6 +768,7 @@ pub fn parse_message(body: &str, nonce: &str) -> Option<Message> {
             let text = object.get("text")?.as_str()?;
             (text.len() <= MAX_KEPT_BYTES).then(|| Message::Keep(text.to_string()))
         }
+        "state" | "trouble" => watch::report(object).map(Message::Health),
         _ => None,
     }
 }

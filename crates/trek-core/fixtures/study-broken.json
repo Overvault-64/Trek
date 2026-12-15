@@ -1,0 +1,15 @@
+[
+  {"name": "as it should be", "block": "{\"kind\":\"check\",\"prompt\":\"What is 2 + 2?\",\"options\":[\"3\",\"4\"],\"answer\":\"B\",\"explanation\":\"SECRET\"}", "asked": true, "words": "What is 2 + 2?\n\nA. 3\n\nB. 4"},
+  {"name": "a comma missing between two fields", "block": "{\"kind\":\"check\" \"prompt\":\"What is 2 + 2?\",\"options\":[\"3\",\"4\"],\"answer\":\"SECRET\"}", "asked": true, "words": "What is 2 + 2?\n\nA. 3\n\nB. 4"},
+  {"name": "a comma missing between options", "block": "{\"prompt\":\"Which is prime?\",\"options\":[\"4\" \"5\"],\"answer\":\"B\"}", "asked": true, "words": "Which is prime?\n\nA. 4\n\nB. 5"},
+  {"name": "a bracket never closed", "block": "{\"prompt\":\"Which is prime?\",\"options\":[\"4\",\"5\",\"answer\":\"B\"}", "asked": true, "words": "Which is prime?\n\nA. 4\n\nB. 5"},
+  {"name": "no opening brace", "block": "\"prompt\": \"Which is prime?\", \"options\": [\"4\", \"5\"]}", "asked": true, "words": "Which is prime?\n\nA. 4\n\nB. 5"},
+  {"name": "words around the object", "block": "Here it is:\n{\"prompt\":\"Which is prime?\",\"options\":[\"4\",\"5\"],\"answer\":\"B\"}\nGood luck!", "asked": true, "words": "Which is prime?\n\nA. 4\n\nB. 5"},
+  {"name": "no prompt", "block": "{\"kind\":\"check\",\"title\":\"Pick the prime.\",\"options\":[\"4\",\"5\"],\"answer\":\"SECRET\",\"explanation\":\"SECRET\"}", "asked": false, "words": "Pick the prime.\n\nA. 4\n\nB. 5"},
+  {"name": "only options, the right one marked", "block": "{\"choices\":[{\"text\":\"4\",\"correct\":false},{\"text\":\"5\",\"correct\":true,\"explanation\":\"SECRET\"}]}", "asked": false, "words": "A. 4\n\nB. 5"},
+  {"name": "the prompt under a name of its own", "block": "{\"kind\":\"problem\",\"task\":{\"ask\":\"Find the median.\",\"solution\":\"SECRET\"},\"modelSolution\":\"SECRET\"}", "asked": false, "words": "Find the median."},
+  {"name": "plain words", "block": "What is 2 + 2?\nA: 3\nB: 4", "asked": false, "words": "What is 2 + 2?\nA: 3\nB: 4"},
+  {"name": "plain words with the answer after", "block": "What is 2 + 2?\n\nCorrect answer: SECRET\nBecause SECRET", "asked": false, "words": "What is 2 + 2?"},
+  {"name": "only the answer", "block": "{\"kind\":\"check\",\"answer\":\"SECRET\",\"explanation\":\"SECRET\"}", "asked": false, "words": null},
+  {"name": "nothing", "block": "{}", "asked": false, "words": null}
+]

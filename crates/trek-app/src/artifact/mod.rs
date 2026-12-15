@@ -28,7 +28,7 @@ use crate::assets::Lucide;
 use crate::scale::{radius, text};
 use crate::visualization::{Look, header, shell, summary_text, title_text};
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -189,6 +189,8 @@ enum Block {
         bytes: usize,
         source: Arc<str>,
         written: Arc<str>,
+        /// A tutor's question, not a page.
+        question: bool,
         /// The page as far as it got, for an answer that ended before it did: `None` when
         /// there's nothing on it yet, or it's too big to run.
         ended: OnceLock<Option<Arc<Doc>>>,
@@ -203,9 +205,9 @@ enum Block {
         bytes: usize,
         source: Arc<str>,
     },
-    /// A tutor's question (`trek-study`) that isn't one Trek can draw.
+    /// A tutor's question (`trek-study`) that isn't one Trek can draw: what it says, as text.
     Unreadable {
-        source: Arc<str>,
+        words: Arc<str>,
     },
 }
 
@@ -260,7 +262,7 @@ impl MarkdownPlugin for ArtifactPlugin {
         };
         let block = if question && card.is_none() && core::fence_closed(source) {
             Block::Unreadable {
-                source: source.into(),
+                words: question_words(&code.value),
             }
         } else if !core::fence_closed(source) {
             Block::Building {
@@ -268,6 +270,7 @@ impl MarkdownPlugin for ArtifactPlugin {
                 bytes: html.len(),
                 source: source.into(),
                 written: code.value.as_str().into(),
+                question,
                 ended: OnceLock::new(),
             }
         } else if !core::shows(html) {
@@ -307,8 +310,17 @@ impl MarkdownPlugin for ArtifactPlugin {
             Some(Block::Ready(doc)) if on => card(doc, key, window, cx),
             // Nothing to run and nothing to read: no card, rather than an empty one.
             Some(Block::Blank { empty: true, .. }) => return div().into_any_element(),
+            Some(Block::Blank { source, .. }) if on => {
+                folded("This page has nothing on it.", source, key, self.size, window, cx)
+            }
             Some(Block::Blank { source, .. }) => as_code(source, key, self.size, cx),
             Some(Block::Ready(doc)) => as_code(&doc.source, key, self.size, cx),
+            // A question the answer ended inside, from elsewhere: as far as it got.
+            Some(Block::Building {
+                question: true,
+                written,
+                ..
+            }) if !self.live => question_text(&question_words(written), key, self.size, cx),
             Some(Block::Building { source, .. }) if !on => as_code(source, key, self.size, cx),
             Some(Block::Building { title, bytes, .. }) if self.live => {
                 building(title.as_deref(), *bytes, key, window, cx)
@@ -353,24 +365,16 @@ impl MarkdownPlugin for ArtifactPlugin {
                     )
                     .into_any_element()
             }
-            Some(Block::TooBig { bytes, source }) => note(
-                &format!(
-                    "it's {} KB, past the {} KB Trek runs",
-                    bytes / 1024,
-                    core::MAX_BYTES / 1024
-                ),
+            Some(Block::TooBig { source, .. }) if !on => as_code(source, key, self.size, cx),
+            Some(Block::TooBig { bytes, source }) => folded(
+                &too_big(*bytes),
                 source,
                 key,
                 self.size,
+                window,
                 cx,
             ),
-            Some(Block::Unreadable { source }) => note(
-                "the question isn't JSON with a prompt",
-                source,
-                key,
-                self.size,
-                cx,
-            ),
+            Some(Block::Unreadable { words }) => question_text(words, key, self.size, cx),
             None => return div().into_any_element(),
         };
         // Padding, not margin: a margin here collapses through the Markdown block it sits in.
@@ -454,44 +458,135 @@ fn as_code(source: &str, key: usize, size: Pixels, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// A block that can't run: a short note saying why, over it as written.
-fn note(reason: &str, source: &str, key: usize, size: Pixels, cx: &App) -> AnyElement {
+/// "This page is too big to run here (3.1 MB; Trek runs pages up to 2 MB)."
+fn too_big(bytes: usize) -> String {
+    format!(
+        "This page is too big to run here ({:.1} MB; Trek runs pages up to {} MB).",
+        // Never "2.0 MB, up to 2 MB".
+        (bytes as f64 / (1024. * 1024.) * 10.).ceil() / 10.,
+        core::MAX_BYTES / (1024 * 1024)
+    )
+}
+
+/// The words of a tutor's question Trek can't ask, or that there was one.
+fn question_words(data: &str) -> Arc<str> {
+    use trek_core::study::words;
+    words::words(data)
+        .unwrap_or_else(|| words::UNREADABLE.to_string())
+        .into()
+}
+
+/// A question as the text it is, like the answer around it.
+fn question_text(words: &str, key: usize, size: Pixels, cx: &App) -> AnyElement {
+    crate::md::keyed(
+        SharedString::from(format!("artifact-question-{key}")),
+        words.to_string(),
+        None,
+        None,
+        size,
+        false,
+        false,
+        None,
+        cx,
+    )
+    .into_any_element()
+}
+
+/// The most of a block's code shown under its line; "Copy code" has all of it.
+const SHOWN_CODE: usize = 64 * 1024;
+
+/// A block there's nothing to run of: one quiet line saying why, and its code a click away.
+fn folded(
+    text: &str,
+    source: &str,
+    key: usize,
+    size: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let look = Look::of(cx);
-    let text = format!("Couldn't run this interactive artifact: {reason}");
+    let open = window.use_keyed_state(
+        SharedString::from(format!("artifact-code-open-{key}")),
+        cx,
+        |_, _| false,
+    );
+    let shown = *open.read(cx);
+    let whole = trek_core::artifact::unfenced(source).to_string();
+    // Enough to see what it is: a block of megabytes set as code takes seconds to draw.
+    let first = (0..=source.len().min(SHOWN_CODE))
+        .rev()
+        .find(|i| source.is_char_boundary(*i))
+        .unwrap_or(0);
+    let part = if first < source.len() {
+        format!("{}\n…", &source[..first])
+    } else {
+        source.to_string()
+    };
     v_flex()
-        .id(SharedString::from(format!("artifact-note-{key}")))
-        .aria_label(text.clone())
-        .test_support()
         .w_full()
         .gap(px(6.))
         .child(
             h_flex()
+                .id(SharedString::from(format!("artifact-note-{key}")))
+                .aria_label(text.to_string())
+                .test_support()
                 .w_full()
-                .items_start()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(radius::BUTTON))
-                .border_1()
-                .border_color(look.hairline)
-                .bg(crate::palette::caution(cx).opacity(if look.dark { 0.06 } else { 0.07 }))
+                .flex_wrap()
+                .gap_x(px(10.))
+                .gap_y(px(2.))
                 .text_size(px(text::LABEL))
                 .line_height(relative(1.45))
-                .child(
-                    div()
-                        .flex_none()
-                        .h(px(12. * 1.45))
-                        .flex()
-                        .items_center()
-                        .child(
-                            Icon::new(IconName::TriangleAlert)
-                                .size(px(13.))
-                                .text_color(crate::palette::caution(cx)),
-                        ),
-                )
-                .child(div().flex_1().min_w_0().text_color(look.muted).child(text)),
+                .text_color(look.muted)
+                .child(div().child(text.to_string()))
+                .child(quiet_button(
+                    SharedString::from(format!("artifact-copy-code-{key}")),
+                    "Copy code",
+                    &look,
+                    move |window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(whole.clone()));
+                        crate::toast::push(window, "Page source copied", cx);
+                    },
+                ))
+                .child(quiet_button(
+                    SharedString::from(format!("artifact-show-code-{key}")),
+                    if shown { "Hide code" } else { "Show code" },
+                    &look,
+                    move |_, cx| {
+                        open.update(cx, |open, cx| {
+                            *open = !*open;
+                            cx.notify();
+                        });
+                        crate::visualization::relayout(cx);
+                        cx.refresh_windows();
+                    },
+                )),
         )
-        .child(as_code(source, key, size, cx))
+        .when(shown, |el| el.child(as_code(&part, key, size, cx)))
+        .into_any_element()
+}
+
+/// A word to click in a quiet line: no box, its ink a step up from the line's.
+fn quiet_button(
+    id: SharedString,
+    label: &'static str,
+    look: &Look,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (fg, hover) = (look.fg, look.fg.opacity(0.06));
+    h_flex()
+        .id(id)
+        .test_support()
+        .aria_label(label)
+        .flex_none()
+        .h(px(22.))
+        .px(px(6.))
+        .rounded(px(crate::fluent::control(radius::CONTROL)))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .text_size(px(text::LABEL))
+        .text_color(fg.opacity(0.85))
+        .child(label)
+        .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
 }
 
@@ -1067,7 +1162,7 @@ fn card(doc: &Arc<Doc>, key: usize, window: &mut Window, cx: &mut App) -> AnyEle
     });
     let group = SharedString::from(format!("artifact-group-{key}"));
     let actions = {
-        let (reload, expand, html) = (state.clone(), doc.clone(), doc.html.to_string());
+        let (reload, expand, html) = (state.clone(), doc.clone(), doc.html.clone());
         let bar = h_flex()
             .flex_none()
             .gap(px(2.))
@@ -1117,7 +1212,7 @@ fn card(doc: &Arc<Doc>, key: usize, window: &mut Window, cx: &mut App) -> AnyEle
                     "Copy source",
                     &look,
                     move |window, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(html.clone()));
+                        cx.write_to_clipboard(ClipboardItem::new_string(html.to_string()));
                         crate::toast::push(window, "Artifact source copied", cx);
                     },
                 ))
@@ -1146,6 +1241,9 @@ fn card(doc: &Arc<Doc>, key: usize, window: &mut Window, cx: &mut App) -> AnyEle
     };
     let ask = ask_strip(doc, key, &look, cx);
     let link = link_ask_strip(doc, key, &look, cx);
+    let health = health_line(&state, key, ask.is_some() || held, &look, cx);
+    let foot = health.is_some();
+    state.update(cx, |s, _| s.foot = foot);
     shell(
         SharedString::from(format!("trek-artifact-{key}")),
         &look,
@@ -1174,7 +1272,90 @@ fn card(doc: &Arc<Doc>, key: usize, window: &mut Window, cx: &mut App) -> AnyEle
     .children(ask)
     .children(link)
     .child(body)
+    .children(health)
     .into_any_element()
+}
+
+/// The line under a page that failed, or that has nothing to see yet: what's the matter in Trek's
+/// own words (`core::watch::Health::line`), a way to run it again, and the page's own words folded
+/// away behind "Details". Nothing of the page's is in the line itself. `None` for a page that's
+/// fine, and while the card asks about a site (`asking`): that's the word then.
+fn health_line(
+    state: &Entity<ArtifactState>,
+    key: usize,
+    asking: bool,
+    look: &Look,
+    cx: &App,
+) -> Option<AnyElement> {
+    let s = state.read(cx);
+    if asking || s.doc.is_video() {
+        return None;
+    }
+    let line = s.health.line()?;
+    let (details, open) = (s.health.details(), s.details);
+    let (again, fold) = (state.clone(), state.clone());
+    Some(
+        v_flex()
+            .id(("artifact-health", key))
+            .test_support()
+            .aria_label(line)
+            .w_full()
+            .px_4()
+            .py(px(6.))
+            .gap(px(4.))
+            .border_t_1()
+            .border_color(look.hairline)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_x(px(4.))
+                    .child(
+                        div()
+                            .mr(px(6.))
+                            .text_size(px(text::LABEL))
+                            .line_height(relative(1.45))
+                            .text_color(look.muted)
+                            .child(line),
+                    )
+                    .child(quiet_button(
+                        SharedString::from(format!("artifact-again-{key}")),
+                        "Run again",
+                        look,
+                        move |_, cx| again.update(cx, |s, cx| s.reload(cx)),
+                    ))
+                    .when(!details.is_empty(), |row| {
+                        row.child(quiet_button(
+                            SharedString::from(format!("artifact-details-{key}")),
+                            if open { "Hide details" } else { "Details" },
+                            look,
+                            move |_, cx| {
+                                fold.update(cx, |s, cx| {
+                                    s.details = !s.details;
+                                    s.resized(cx);
+                                })
+                            },
+                        ))
+                    }),
+            )
+            .when(open && !details.is_empty(), |el| {
+                el.child(
+                    v_flex()
+                        .id(("artifact-details-text", key))
+                        .test_support()
+                        .aria_label(details.join("\n"))
+                        .w_full()
+                        .pb(px(4.))
+                        .gap(px(2.))
+                        .font_family(look.mono.clone())
+                        .text_size(px(text::META))
+                        .line_height(relative(1.45))
+                        .text_color(look.muted)
+                        .children(details.iter().map(|d| div().w_full().child(d.clone()))),
+                )
+            })
+            .into_any_element(),
+    )
 }
 
 /// A page that asks to be drawn without the card's frame (`<meta name="trek-bare">` in its head):
@@ -1295,6 +1476,7 @@ fn expand_artifact(doc: &Arc<Doc>, window: &mut Window, cx: &mut App) {
         // dialog.
         let ask = ask_strip(&doc, usize::MAX, &look, cx);
         let link = link_ask_strip(&doc, usize::MAX, &look, cx);
+        let health = health_line(&state, usize::MAX, ask.is_some(), &look, cx);
         dialog
             .w(w)
             .margin_top(px(56.))
@@ -1322,6 +1504,7 @@ fn expand_artifact(doc: &Arc<Doc>, window: &mut Window, cx: &mut App) {
                         state: state.clone(),
                     }),
             )
+            .children(health)
     });
 }
 
@@ -1470,6 +1653,16 @@ pub struct ArtifactState {
     /// No view could be made: why.
     unavailable: Option<String>,
     loaded: bool,
+    /// How its page is getting on, which the line under it says (`health_line`).
+    health: core::watch::Health,
+    /// The page's own words are folded out under that line.
+    details: bool,
+    /// The page has said something since it was last started.
+    heard: bool,
+    /// Waits for its first word (`await_word`).
+    waiting: Option<Task<()>>,
+    /// There's a line under the page, so its bottom corners aren't the card's.
+    foot: bool,
     pub height: f32,
     shot: Option<Snap>,
     snapping: bool,
@@ -1524,6 +1717,9 @@ impl ArtifactState {
             .get(&doc.hash)
             .copied()
             .unwrap_or(core::DEFAULT_HEIGHT);
+        // What was last said of it, until its page speaks again: the answer doesn't jump.
+        let mut health = registry.health.get(&doc.hash).cloned().unwrap_or_default();
+        health.restarted();
         // Used again: it's the last to go.
         let shot = registry.shots.get(&doc.hash).cloned();
         Self {
@@ -1540,6 +1736,11 @@ impl ArtifactState {
             surface: None,
             unavailable: None,
             loaded: false,
+            health,
+            details: false,
+            heard: false,
+            waiting: None,
+            foot: false,
             height,
             shot,
             snapping: false,
@@ -1622,6 +1823,8 @@ impl ArtifactState {
                 .unwrap_or(core::DEFAULT_HEIGHT);
             self.shot = None;
             self.height_changes = 0;
+            self.health = Default::default();
+            self.details = false;
         }
         let restyle = !new_doc && !self.css.is_empty() && css != self.css;
         // The first policy is the one the view is made with: nothing to load again.
@@ -1645,6 +1848,7 @@ impl ArtifactState {
                 self.video_ready = false;
                 self.height_changes = 0;
                 surface.reload();
+                self.started_again(cx);
             } else if restyle {
                 surface.eval(&core::theme_update_script(&self.css));
                 if self.background != background {
@@ -1671,8 +1875,59 @@ impl ArtifactState {
             self.video_ready = false;
             self.height_changes = 0;
             surface.reload();
-            cx.notify();
+            self.started_again(cx);
         }
+    }
+
+    /// The page was told to load again: what was said of its last run goes.
+    fn started_again(&mut self, cx: &mut Context<Self>) {
+        self.health = Default::default();
+        self.details = false;
+        self.await_word(cx);
+        self.resized(cx);
+    }
+
+    /// The card is taller or shorter by what's under its page.
+    fn resized(&mut self, cx: &mut Context<Self>) {
+        let health = &mut cx.default_global::<Registry>().health;
+        if self.health.line().is_some() {
+            health.insert(self.doc.hash, self.health.clone());
+        } else {
+            health.remove(&self.doc.hash);
+        }
+        cx.notify();
+        crate::visualization::relayout(cx);
+        // The expanded card's dialog redraws with the window.
+        cx.refresh_windows();
+    }
+
+    /// A page whose script never lets go says nothing at all, not even that it's loading: after
+    /// a while with its view on screen, the card says so. A page that's only slow is heard from
+    /// (`core::watch::WATCH_JS`).
+    fn await_word(&mut self, cx: &mut Context<Self>) {
+        self.heard = false;
+        if self.doc.is_video() {
+            return;
+        }
+        self.waiting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(core::watch::SILENT_AFTER)
+                .await;
+            while this
+                .update(cx, |this, cx| {
+                    if !this.heard && this.surface.is_some() && this.live {
+                        if this.health.unanswered() {
+                            this.resized(cx);
+                        }
+                        return false;
+                    }
+                    !this.heard && this.surface.is_some()
+                })
+                .unwrap_or(false)
+            {
+                cx.background_executor().timer(SETTLE).await;
+            }
+        }));
     }
 
     /// Make the view (the card is near the screen and the window is in front).
@@ -1750,6 +2005,8 @@ impl ArtifactState {
                 }
                 self.surface = Some(surface);
                 self.loaded = false;
+                self.health.restarted();
+                self.await_word(cx);
                 self._events = Some(cx.spawn_in(window, async move |this, cx| {
                     while let Ok(event) = rx.recv().await {
                         if this
@@ -1820,8 +2077,27 @@ impl ArtifactState {
                 }
             }
             native::Event::Wants { url, engine } => self.open_link(&url, engine, cx),
+            native::Event::Ended => {
+                tracing::warn!("artifact: the page's process ended");
+                self.heard = true;
+                if !self.doc.is_video() && self.health.ended() {
+                    self.resized(cx);
+                }
+            }
             native::Event::Message(body) => match core::parse_message(&body, &self.nonce) {
-                Some(core::Message::Height(h)) => self.set_height(h, cx),
+                Some(core::Message::Health(report)) => {
+                    self.heard = true;
+                    if !self.doc.is_video() && self.health.heard(report) {
+                        self.resized(cx);
+                    }
+                }
+                Some(core::Message::Height(h)) => {
+                    self.heard = true;
+                    if self.health.answered() {
+                        self.resized(cx);
+                    }
+                    self.set_height(h, cx)
+                }
                 Some(core::Message::Focus) => {
                     if !self.has_keys {
                         self.has_keys = true;
@@ -2366,6 +2642,7 @@ impl ArtifactState {
                 body: g.body,
                 clip,
                 round_bottom: self.mode == Mode::Inline
+                    && !self.foot
                     && clip.bottom() >= g.body.bottom() - px(0.5),
             }),
             _ => None,
@@ -2566,6 +2843,9 @@ struct Registry {
     /// Documents' heights as they last said, so a card made again (scrolled back, the thread
     /// shown again) takes its height at once and the transcript doesn't jump.
     heights: HashMap<u64, f32>,
+    /// What was last said under each document's page (`ArtifactState::health`), while something
+    /// was: a card made again says it until its page speaks.
+    health: HashMap<u64, core::watch::Health>,
     /// Snapshots by document, the least recently taken or used going first (`SHOTS_BUDGET`).
     shots: crate::budget::ByteLru<u64, Snap>,
     /// Snapshots no longer kept, to take out of the sprite atlas at the next frame.
@@ -2601,6 +2881,7 @@ impl Default for Registry {
     fn default() -> Self {
         Self {
             windows: HashMap::new(),
+            health: HashMap::new(),
             heights: HashMap::new(),
             shots: crate::budget::ByteLru::new(SHOTS_BUDGET, SHOT_CAP),
             retired: Vec::new(),
@@ -3158,9 +3439,20 @@ pub fn outbound(cx: &App) -> (Vec<String>, Vec<String>) {
         .unwrap_or_default()
 }
 
+/// Every test view's page in the window loses its process, as the engine would report it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn end_all(window: &mut Window, cx: &mut App) {
+    tell_all(window, || native::Event::Ended, cx);
+}
+
 /// Tell every test view in the window that its page has loaded, as the engine would.
 #[cfg(any(test, feature = "test-support"))]
 pub fn load_all(window: &mut Window, cx: &mut App) {
+    tell_all(window, || native::Event::Loaded, cx);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn tell_all(window: &mut Window, event: impl Fn() -> native::Event, cx: &mut App) {
     let Some(entry) = cx
         .try_global::<Registry>()
         .and_then(|r| r.windows.get(&window.window_handle().window_id()))
@@ -3171,7 +3463,7 @@ pub fn load_all(window: &mut Window, cx: &mut App) {
     for state in states {
         state.update(cx, |s, cx| {
             if s.surface.is_some() {
-                s.on_event(native::Event::Loaded, window, cx);
+                s.on_event(event(), window, cx);
             }
         });
     }

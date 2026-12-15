@@ -350,6 +350,84 @@
   font-size: 12px;
 }
 
+/* ---------------------------------------------------------------- A page (page-card.js) */
+
+.viz-page .viz-head {
+  padding: 12px 14px 12px;
+}
+
+.viz-page .viz-kind {
+  align-self: flex-start;
+}
+
+.viz-page-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: -8px 14px 0 48px;
+  padding-bottom: 10px;
+}
+
+.viz .viz-page-foot p {
+  flex: 1 1 220px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.viz-page-foot .viz-csv {
+  margin: 0;
+  padding: 4px 0;
+}
+
+.viz-code {
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 10px;
+}
+
+.viz-code[hidden] {
+  display: none;
+}
+
+.viz .viz-code pre {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--viz-edge);
+  border-radius: 8px;
+  background: var(--viz-inset);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.viz-words {
+  padding: 12px 14px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.viz .viz-words p {
+  margin: 0 0 6px;
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.viz .viz-words p:last-child {
+  margin: 0;
+}
+
 /* ---------------------------------------------------------------- Bar */
 
 .viz-bar-rows {

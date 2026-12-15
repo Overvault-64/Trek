@@ -1,6 +1,6 @@
 // Answers drawn beyond plain Markdown, as the Mac and the iPhone draw them: ```trek-viz blocks
-// become charts and diagrams (viz-spec.js reads them, viz-card.js draws them), and TeX math is
-// typeset (viz-math.js).
+// become charts and diagrams (viz-spec.js reads them, viz-card.js draws them), ```trek-html pages
+// a card that says where they run (page-card.js), and TeX math is typeset (viz-math.js).
 //
 // The transcript draws an answer's Markdown again each time it changes (an answer streaming in),
 // and this runs after each drawing, so it does little each time: a block already drawn for the
@@ -9,7 +9,9 @@
 
 import * as routes from '../routes.js';
 import { parsePartial, read, unnest } from './viz-spec.js';
+import { questionWords } from './viz-read.js';
 import { card, pending } from './viz-card.js';
+import { pageCard, questionCard } from './page-card.js';
 import { markdownMath, typesetMath } from './viz-math.js';
 
 /** The marked extension that hands formulas to `typesetMath` whole (see viz-math.js). */
@@ -62,9 +64,20 @@ const chartWidth = (root) => Math.max((root.clientWidth || 360) - 30, 200);
 /** A second fence models sometimes open inside the block (```json), while it's being written. */
 const INNER = /^\s*(?:```|~~~)[^\n]*\n/;
 
+/** What draws a block, by its fence's language as marked writes it. A tutor's question
+ * (`trek-study`) is spelt as models spell it. */
+const KINDS = {
+  viz: /(?:^|\s)language-trek-viz(?:\s|$)/,
+  page: /(?:^|\s)language-trek-html(?:\s|$)/,
+  study: /(?:^|\s)language-trek[-_]?study(?:\s|$)/i,
+};
+
 /** A block's card, or its skeleton while there's nothing whole to draw. `open`: its fence is
  * still being written; a finished one always draws (viz-read.js). */
-function build(json, open, width) {
+function build(kind, json, open, width) {
+  if (kind === 'page') return pageCard(json, { open });
+  // Its JSON holds the answer: nothing of it shows until the question does.
+  if (kind === 'study') return open ? pageCard('<title>Question</title>', { open }) : questionCard(questionWords(json));
   if (!open) {
     const { viz, notes, whole } = read(json);
     return card(viz, { width, notes, whole, source: json });
@@ -74,27 +87,31 @@ function build(json, open, width) {
   return pending(partial.kind, partial.title);
 }
 
-/** Every ```trek-viz block in `root` (marked's `pre > code.language-trek-viz`) as its card. */
+/** Every ```trek-viz and ```trek-html block in `root` (marked's `pre > code.language-…`) as its
+ * card. */
 export function drawVisualizations(root, ctx = {}) {
-  const codes = root.querySelectorAll('pre > code.language-trek-viz');
+  const codes = root.querySelectorAll('pre > code[class*="language-trek" i]');
   if (!codes.length) return;
   const live = ctx.live ?? streaming(root);
   const width = chartWidth(root);
   for (const code of codes) {
+    const kind = Object.keys(KINDS).find((k) => KINDS[k].test(code.className));
+    if (!kind) continue;
     const pre = code.parentElement;
     const json = code.textContent;
+    const key = kind === 'viz' ? json : `${kind}\n${json}`;
     // A fence still open runs to the end of the answer, so only the last block can be one.
     const atEnd = lastBlock(pre, root);
     const open = live && atEnd;
     const which = open ? 'open' : 'closed';
-    let node = take(which, json);
+    let node = take(which, key);
     try {
       if (node) {
         node.classList.remove('enter');
         node.vizFit?.(width);
       } else {
-        node = build(json, open, width);
-        keep(which, json, node);
+        node = build(kind, json, open, width);
+        keep(which, key, node);
       }
     } catch {
       // A block this can't draw stays as code rather than costing the answer its drawing.
