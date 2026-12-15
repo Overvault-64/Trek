@@ -1,4 +1,4 @@
-//! The platform's own words on the screens: Notifications, Appearance, API Keys and the pages
+//! The platform's own words on the screens: Notifications, Appearance, Models and the pages
 //! that name "this Mac" say Windows things on Windows and today's words on a Mac. The test run
 //! pretends to be each platform (`words::pretend`), whatever it is really on.
 
@@ -488,7 +488,7 @@ fn a_mac_reads_as_it_always_has() {
         );
         assert_eq!(
             page_blurb(SettingsPage::Models),
-            "Models beyond your agents' subscriptions: paid for by the key, or running free on this Mac."
+            "Models beyond the subscriptions in Agents: paid by the key, or running free on this Mac."
         );
         let theme = commands(&trek, cx, "Theme");
         assert!(theme.iter().any(|c| c == "Theme: Match macOS"), "{theme:?}");

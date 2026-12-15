@@ -245,8 +245,9 @@ fn a_key_the_provider_refuses_says_so_beside_it() {
             Some(("Saved, not checked".to_string(), false))
         );
         // Removed meanwhile: a late answer says nothing.
+        trek.update(cx, |ws, cx| ws.remove_api_key("mistral", cx).detach());
+        cx.run_until_parked();
         trek.update(cx, |ws, cx| {
-            ws.remove_api_key("mistral", cx).unwrap();
             ws.key_checked("mistral", trek_agents::KeyCheck::Refused(401), cx)
         });
         assert_eq!(trek.read(cx, |ws, _| ws.key_check_note("mistral")), None);

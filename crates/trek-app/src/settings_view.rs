@@ -80,7 +80,7 @@ use trek_core::AgentId;
 use trek_core::catalog::DIRECT_PROVIDERS;
 use trek_core::detect::Availability;
 use trek_core::import::{ImportedThread, Skip};
-use trek_core::settings::{Settings, secrets};
+use trek_core::settings::Settings;
 
 /// What the iOS Simulator section says where there's no Mac: Windows, Linux.
 fn simulator_needs_a_mac() -> String {
@@ -230,7 +230,7 @@ pub fn page_blurb(p: SettingsPage) -> std::borrow::Cow<'static, str> {
         SettingsPage::Snapshots => crate::keys::localize("Screenshots you attach from the composer’s + menu or with ⌘⇧S."),
         SettingsPage::Plugins => "Looks, companions, sounds and screens of your own: Trek as you'd have it.".into(),
         SettingsPage::Agents => "Trek runs each vendor's own agent with the login you already have, so your subscriptions just work. Trek never reads or stores those credentials.".into(),
-        SettingsPage::Models => format!("Models beyond your agents' subscriptions: paid for by the key, or running free on {}.", w.this_computer).into(),
+        SettingsPage::Models => format!("Models beyond the subscriptions in Agents: paid by the key, or running free on {}.", w.this_computer).into(),
         SettingsPage::Permissions => "How much each agent may do without asking.".into(),
         SettingsPage::Skills => "Instructions your agents can load on demand. Turn a skill off and every agent stops seeing it; turn it on to bring it back.".into(),
         SettingsPage::Connections => "Other apps your agents can use. What's on here goes to every new thread.".into(),
@@ -392,7 +392,13 @@ pub(crate) const LOCKED_KEYS_NOTE: &str = "Some saved keys are locked: an earlie
 /// What the Keychain holds for a provider, as its row on Models shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SavedKey {
+    /// Not read yet: the Keychain is asked off the main thread.
+    Reading,
     None,
+    /// Save was clicked: the Keychain is writing it.
+    Saving,
+    /// Remove was clicked: the Keychain is deleting it.
+    Removing,
     Saved,
     /// Saved by an earlier copy of Trek: macOS wants the user's say before Trek reads it.
     Locked,
@@ -414,10 +420,14 @@ pub struct SettingsView {
     workspace: Entity<Workspace>,
     key_inputs: HashMap<&'static str, Entity<InputState>>,
     saved_keys: HashMap<&'static str, SavedKey>,
+    /// The providers with a key when Models was opened, which its list starts with.
+    keys_first: Option<Vec<&'static str>>,
     /// Every provider's row shows, not just the ones in use and the best known.
     all_api_keys: bool,
     /// Anthropic organization keys need a workspace id (`wrkspc_…`) with the key.
     anthropic_workspace: Entity<InputState>,
+    /// A workspace id is saved, as last read or written (never read while drawing).
+    anthropic_workspace_saved: bool,
     /// Connections' one field: an app to look for, or a server of the user's own to add.
     mcp_find: Entity<InputState>,
     /// The server being edited, in its details: what it runs or its address.
@@ -676,14 +686,10 @@ impl SettingsView {
                         .placeholder("Paste key")
                 }),
             );
-            // What the Keychain holds, not a shell variable: Remove can only remove the former.
-            // A quiet read: a key an earlier copy of Trek saved shows as locked, no prompt.
-            saved_keys.insert(p.id, SavedKey::of(&secrets::stored_api_key_lookup(p.id)));
+            saved_keys.insert(p.id, SavedKey::Reading);
         }
         let anthropic_workspace = cx.new(|cx| InputState::new(window, cx).placeholder("wrkspc_…"));
-        if let Some(id) = secrets::anthropic_workspace() {
-            anthropic_workspace.update(cx, |s, cx| s.set_value(id, window, cx));
-        }
+        Self::read_saved_keys(window, cx);
         let subs = vec![cx.observe(&workspace, |_, _, cx| cx.notify())];
         let mut subs = subs;
         // Return in a key's field saves it, as Save does.
@@ -789,6 +795,7 @@ impl SettingsView {
             }
             if route != Route::Settings(SettingsPage::Models) {
                 this.local.invalidate();
+                this.keys_first = None;
             }
             if route != Route::Settings(SettingsPage::Project) {
                 this.icon_file.invalidate();
@@ -957,7 +964,9 @@ impl SettingsView {
             workspace,
             key_inputs,
             saved_keys,
+            keys_first: None,
             all_api_keys: false,
+            anthropic_workspace_saved: false,
             anthropic_workspace,
             mcp_find,
             mcp_command,

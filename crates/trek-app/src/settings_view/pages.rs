@@ -1008,32 +1008,47 @@ impl SettingsView {
         /// Best-known providers shown before "Show all", whatever's set.
         const SHOWN: usize = 4;
         let muted = cx.theme().muted_foreground;
-        let in_use = |this: &Self, p: &trek_core::catalog::DirectProvider| {
-            this.saved_keys
-                .get(p.id)
-                .is_some_and(|s| *s != SavedKey::None)
-                || p.env_key
-                    .is_some_and(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()))
+        // The ones in use as the page was opened: a row stays where it is while its key is saved
+        // or removed, rather than moving from under the pointer.
+        let first = match &self.keys_first {
+            Some(first) => first.clone(),
+            None => {
+                let in_use = |p: &&trek_core::catalog::DirectProvider| {
+                    self.saved_keys
+                        .get(p.id)
+                        .is_some_and(|s| !matches!(s, SavedKey::None | SavedKey::Reading))
+                        || p.env_key
+                            .is_some_and(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()))
+                };
+                let first: Vec<&'static str> = DIRECT_PROVIDERS
+                    .iter()
+                    .filter(|p| !p.local)
+                    .filter(in_use)
+                    .map(|p| p.id)
+                    .collect();
+                if self.saved_keys.values().all(|s| *s != SavedKey::Reading) {
+                    self.keys_first = Some(first.clone());
+                }
+                first
+            }
         };
-        type Listed = Vec<&'static trek_core::catalog::DirectProvider>;
-        let (used, unused): (Listed, Listed) = DIRECT_PROVIDERS
-            .iter()
-            .filter(|p| !p.local)
-            .partition(|p| in_use(self, p));
+        let mut listed: Vec<&'static trek_core::catalog::DirectProvider> =
+            DIRECT_PROVIDERS.iter().filter(|p| !p.local).collect();
+        listed.sort_by_key(|p| !first.contains(&p.id));
         let show = if self.all_api_keys {
-            unused.len()
+            listed.len()
         } else {
-            SHOWN.saturating_sub(used.len()).max(1).min(unused.len())
+            SHOWN.max(first.len() + 1).min(listed.len())
         };
         // One left over is a row either way: its own.
-        let show = if unused.len() - show == 1 {
-            unused.len()
+        let show = if listed.len() - show == 1 {
+            listed.len()
         } else {
             show
         };
-        let folded = unused[show..].to_vec();
+        let folded = listed.split_off(show);
         let mut rows: Vec<AnyElement> = vec![];
-        for p in used.into_iter().chain(unused.into_iter().take(show)) {
+        for p in listed {
             let Some(input) = self.key_inputs.get(p.id).cloned() else {
                 continue;
             };
@@ -1062,6 +1077,9 @@ impl SettingsView {
                 (SavedKey::None, Some(k)) => {
                     (Tone::Good, format!("Using ${k} from your shell").into())
                 }
+                (SavedKey::Reading, _) => (Tone::Quiet, "Checking…".into()),
+                (SavedKey::Saving, _) => (Tone::Quiet, "Saving…".into()),
+                (SavedKey::Removing, _) => (Tone::Quiet, "Removing…".into()),
                 (SavedKey::None, None) => (Tone::Quiet, "Not set".into()),
             };
             let status: AnyElement = if state == SavedKey::None && from_env.is_none() {
@@ -1117,24 +1135,7 @@ impl SettingsView {
                             .ghost()
                             .label("Copy")
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                match secrets::stored_api_key_lookup(id) {
-                                    trek_core::keychain::Lookup::Found(key) => {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(key));
-                                        crate::toast::push(window, "Key copied", cx);
-                                    }
-                                    trek_core::keychain::Lookup::Locked => {
-                                        this.saved_keys.insert(id, SavedKey::Locked);
-                                        crate::toast::push(
-                                            window,
-                                            "This key is locked: click Allow access first",
-                                            cx,
-                                        );
-                                    }
-                                    trek_core::keychain::Lookup::Missing => {
-                                        this.saved_keys.insert(id, SavedKey::None);
-                                        crate::toast::push(window, "No key is saved", cx);
-                                    }
-                                }
+                                this.copy_key(id, window, cx)
                             })),
                     )
                     .child(
@@ -1143,24 +1144,7 @@ impl SettingsView {
                             .ghost()
                             .label("Remove")
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                match this
-                                    .workspace
-                                    .update(cx, |ws, cx| ws.remove_api_key(id, cx))
-                                {
-                                    // An earlier copy's locked key can't be removed by this one:
-                                    // it shows again as locked (Keychain Access can remove it).
-                                    Ok(()) => {
-                                        this.saved_keys.insert(
-                                            id,
-                                            SavedKey::of(&secrets::stored_api_key_lookup(id)),
-                                        );
-                                    }
-                                    Err(e) => crate::toast::push(
-                                        window,
-                                        format!("Couldn't remove the key: {e}"),
-                                        cx,
-                                    ),
-                                }
+                                this.remove_key(id, window, cx)
                             })),
                     )
                     .into_any_element()
@@ -1174,6 +1158,7 @@ impl SettingsView {
                             .small()
                             .outline()
                             .label("Save")
+                            .disabled(matches!(state, SavedKey::Saving | SavedKey::Removing))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.save_key(id, window, cx)
                             })),
@@ -1199,7 +1184,7 @@ impl SettingsView {
             // Only an organization's key needs one, so there's nothing to fill in before a key.
             if id == "anthropic" && (saved || from_env.is_some()) {
                 let input = self.anthropic_workspace.clone();
-                let has = trek_core::settings::secrets::anthropic_workspace().is_some();
+                let has = self.anthropic_workspace_saved;
                 let control = h_flex()
                     .gap(px(6.))
                     .w(px(380.))
@@ -1220,18 +1205,7 @@ impl SettingsView {
                                 .ghost()
                                 .label("Remove")
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    if let Err(e) =
-                                        trek_core::settings::secrets::delete_anthropic_workspace()
-                                    {
-                                        crate::toast::push(
-                                            window,
-                                            format!("Couldn't remove the workspace: {e}"),
-                                            cx,
-                                        );
-                                    } else {
-                                        this.anthropic_workspace
-                                            .update(cx, |s, cx| s.set_value("", window, cx));
-                                    }
+                                    this.remove_anthropic_workspace(window, cx)
                                 })),
                         )
                     })
@@ -1310,13 +1284,143 @@ impl SettingsView {
             crate::toast::push(window, "Paste a workspace ID first", cx);
             return;
         }
-        match self
+        let saved = self
             .workspace
-            .update(cx, |ws, cx| ws.save_anthropic_workspace(&id, cx))
-        {
-            Ok(()) => crate::toast::push(window, "Workspace saved", cx),
-            Err(e) => crate::toast::push(window, format!("Couldn't save the workspace: {e}"), cx),
-        }
+            .update(cx, |ws, cx| ws.save_anthropic_workspace(&id, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match saved {
+                    Ok(()) => {
+                        this.anthropic_workspace_saved = true;
+                        crate::toast::push(window, "Workspace saved", cx)
+                    }
+                    Err(e) => {
+                        let why = format!("Couldn't save the workspace: {e}");
+                        crate::toast::push(window, why, cx)
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_anthropic_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let delete = cx.background_spawn(async { secrets::delete_anthropic_workspace() });
+        cx.spawn_in(window, async move |this, cx| {
+            let deleted = delete.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match deleted {
+                    Ok(()) => {
+                        this.anthropic_workspace_saved = false;
+                        this.anthropic_workspace
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                    Err(e) => {
+                        let why = format!("Couldn't remove the workspace: {e}");
+                        crate::toast::push(window, why, cx)
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Read what the Keychain holds, off the main thread: a call for each provider, which macOS
+    /// can take seconds to answer, and the window waited for them all. It's what is saved there,
+    /// not a shell variable (Remove can only remove the former), and the reads are quiet: a key an
+    /// earlier copy of Trek saved shows as locked, with no prompt. A key saved, removed or
+    /// unlocked meanwhile keeps what that said.
+    pub(super) fn read_saved_keys(window: &mut Window, cx: &mut Context<Self>) {
+        let read = cx.background_spawn(async {
+            let keys: Vec<(&'static str, SavedKey)> = DIRECT_PROVIDERS
+                .iter()
+                .filter(|p| !p.local)
+                .map(|p| (p.id, SavedKey::of(&secrets::stored_api_key_lookup(p.id))))
+                .collect();
+            (keys, secrets::anthropic_workspace())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (keys, workspace) = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for (id, found) in keys {
+                    if let Some(state) = this.saved_keys.get_mut(id)
+                        && *state == SavedKey::Reading
+                    {
+                        *state = found;
+                    }
+                }
+                if let Some(id) = workspace {
+                    this.anthropic_workspace_saved = true;
+                    this.anthropic_workspace.update(cx, |s, cx| {
+                        if s.value().is_empty() {
+                            s.set_value(id, window, cx)
+                        }
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Copy `id`'s saved key. A quiet read, as everywhere: a key another copy of Trek saved says
+    /// so instead of bringing up macOS's prompt.
+    fn copy_key(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        use trek_core::keychain::Lookup;
+        let read = cx.background_spawn(async move { secrets::stored_api_key_lookup(id) });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saved_keys.insert(id, SavedKey::of(&found));
+                let said = match found {
+                    Lookup::Found(key) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(key));
+                        "Key copied"
+                    }
+                    Lookup::Locked => "This key is locked: click Allow access first",
+                    Lookup::Missing => "No key is saved",
+                };
+                crate::toast::push(window, said, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Remove `id`'s saved key. An earlier copy's locked key can't be removed by this one: it
+    /// shows again as locked (Keychain Access can remove it).
+    fn remove_key(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.saved_keys.insert(id, SavedKey::Removing);
+        cx.notify();
+        let removed = self
+            .workspace
+            .update(cx, |ws, cx| ws.remove_api_key(id, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let removed = removed.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let now = match removed {
+                    Ok(left) => {
+                        if id == "anthropic" {
+                            this.anthropic_workspace_saved = false;
+                            this.anthropic_workspace
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                        SavedKey::of(&left)
+                    }
+                    Err(e) => {
+                        let why = format!("Couldn't remove the key: {e}");
+                        crate::toast::push(window, why, cx);
+                        SavedKey::Saved
+                    }
+                };
+                this.saved_keys.insert(id, now);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Save the key typed for `id` (Save, or Return in the field): into the platform's secret
@@ -1335,21 +1439,40 @@ impl SettingsView {
             crate::toast::push(window, "Paste a key first", cx);
             return;
         }
-        match self
-            .workspace
-            .update(cx, |ws, cx| ws.save_api_key(id, &key, cx))
-        {
-            Ok(()) => {
-                self.saved_keys.insert(id, SavedKey::Saved);
-                input.update(cx, |s, cx| s.set_value("", window, cx));
-                crate::toast::push(
-                    window,
-                    format!("Saved to {}", crate::words::words().your_credential_store),
-                    cx,
-                );
-            }
-            Err(e) => crate::toast::push(window, format!("Couldn't save the key: {e}"), cx),
+        let before = self.saved_keys.get(id).copied();
+        // Return in the field while the last one is still being saved, or removed.
+        if matches!(before, Some(SavedKey::Saving | SavedKey::Removing)) {
+            return;
         }
+        self.saved_keys.insert(id, SavedKey::Saving);
+        cx.notify();
+        let saved = self
+            .workspace
+            .update(cx, |ws, cx| ws.save_api_key(id, &key, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match saved {
+                    Ok(()) => {
+                        this.saved_keys.insert(id, SavedKey::Saved);
+                        input.update(cx, |s, cx| s.set_value("", window, cx));
+                        crate::toast::push(
+                            window,
+                            format!("Saved to {}", crate::words::words().your_credential_store),
+                            cx,
+                        );
+                    }
+                    Err(e) => {
+                        // What was there before, or nothing known if it hadn't been read yet.
+                        let was = before.filter(|s| *s != SavedKey::Reading);
+                        this.saved_keys.insert(id, was.unwrap_or(SavedKey::None));
+                        crate::toast::push(window, format!("Couldn't save the key: {e}"), cx)
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Allow access to `id`'s locked key: macOS asks the user's login password (Trek's note
@@ -1368,14 +1491,7 @@ impl SettingsView {
                 let now = SavedKey::of(&found);
                 this.saved_keys.insert(id, now);
                 if now == SavedKey::Saved {
-                    this.workspace.update(cx, |ws, cx| {
-                        ws.forget_keyed_providers();
-                        if !ws.settings.api_providers.iter().any(|p| p == id) {
-                            ws.settings.api_providers.push(id.to_string());
-                            ws.save_settings(cx);
-                        }
-                        ws.fetch_direct_models(id, cx);
-                    });
+                    this.workspace.update(cx, |ws, cx| ws.api_key_added(id, cx));
                 }
                 cx.notify();
             });

@@ -328,6 +328,16 @@ pub struct PendingPermission {
     pub call: Option<trek_core::permission_rules::Call>,
 }
 
+/// The cloud providers with a key in the environment or the platform's secret store. One call to
+/// the store for each: never on the main thread.
+fn providers_with_a_key() -> Vec<&'static str> {
+    catalog::DIRECT_PROVIDERS
+        .iter()
+        .filter(|p| !p.local && trek_core::settings::secrets::api_key(p.id).is_some())
+        .map(|p| p.id)
+        .collect()
+}
+
 /// How long a new title takes to animate in.
 pub const TITLE_REVEAL: Duration = Duration::from_millis(380);
 
@@ -2288,10 +2298,10 @@ pub struct Workspace {
     /// The work of each sign-in under way, to give it up.
     mcp_sign_in_work: HashMap<String, tokio::task::AbortHandle>,
     pub detecting: bool,
-    /// The cloud providers the user has a key for, found once (each is a Keychain read, and
-    /// `ready_agents` runs while drawing). Forgotten when a key is saved or removed and when the
-    /// agents are found again.
-    pub keyed_providers: std::cell::RefCell<Option<Vec<&'static str>>>,
+    /// The cloud providers the user has a key for, as last read (each is a Keychain read, and
+    /// `ready_agents` runs while drawing). Kept up as keys are saved and removed, and read again
+    /// when the agents are looked for.
+    pub keyed_providers: Vec<&'static str>,
     pub importing: bool,
     pub import_summary: Option<ImportSummary>,
     /// Worktrees other apps keep, on offer and brought over (`worktree_apps`).
@@ -2906,7 +2916,7 @@ impl Workspace {
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
             detecting: false,
-            keyed_providers: std::cell::RefCell::new(None),
+            keyed_providers: vec![],
             importing: false,
             import_summary: None,
             worktree_apps: worktree_apps::WorktreeApps::load(&store_for_loads),
@@ -5415,43 +5425,51 @@ impl Workspace {
         Some(id)
     }
 
-    /// The cloud providers with a key in the environment or the Keychain, read once until
-    /// `forget_keyed_providers`.
+    /// The cloud providers with a key in the environment or the Keychain, as last read
+    /// when the agents were looked for, off the main thread: this runs while drawing, and each key
+    /// is a call to the system's secret store, which can take seconds to answer.
     pub fn keyed_providers(&self) -> Vec<&'static str> {
-        self.keyed_providers
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                catalog::DIRECT_PROVIDERS
-                    .iter()
-                    .filter(|p| !p.local && trek_core::settings::secrets::api_key(p.id).is_some())
-                    .map(|p| p.id)
-                    .collect()
-            })
-            .clone()
+        self.keyed_providers.clone()
     }
 
-    /// A key was saved or removed: read the providers' keys again next time.
-    pub fn forget_keyed_providers(&self) {
-        *self.keyed_providers.borrow_mut() = None;
-    }
-
-    /// Save `key` for API provider `id` in the platform's secret store, turn the provider on and
-    /// list its models (Settings › Models and onboarding).
-    pub fn save_api_key(
-        &mut self,
-        id: &str,
-        key: &str,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        trek_core::settings::secrets::set_api_key(id, key)?;
-        self.forget_keyed_providers();
+    /// Provider `id` has a key now: turn it on and list its models.
+    pub fn api_key_added(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(p) = catalog::direct_provider(id)
+            && !self.keyed_providers.contains(&p.id)
+        {
+            self.keyed_providers.push(p.id);
+        }
+        // A look for agents under way may have read the keys before this one was there.
+        self.detect_again |= self.detecting;
         if !self.settings.api_providers.iter().any(|p| p == id) {
             self.settings.api_providers.push(id.to_string());
         }
         self.save_settings(cx);
         self.fetch_direct_models(id, cx);
-        self.check_api_key(id, key, cx);
-        Ok(())
+        cx.notify();
+    }
+
+    /// Save `key` for API provider `id` in the platform's secret store, turn the provider on and
+    /// list its models (Settings › Models and onboarding). The store is written off the main
+    /// thread: macOS's can take seconds, and the whole window waited for it.
+    pub fn save_api_key(
+        &mut self,
+        id: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let (id, key) = (id.to_string(), key.to_string());
+        let write = cx.background_spawn({
+            let (id, key) = (id.clone(), key.clone());
+            async move { trek_core::settings::secrets::set_api_key(&id, &key) }
+        });
+        cx.spawn(async move |this, cx| {
+            write.await?;
+            this.update(cx, |this, cx| {
+                this.api_key_added(&id, cx);
+                this.check_api_key(&id, &key, cx);
+            })
+        })
     }
 
     /// Ask the provider whether the key just saved is valid, with its model list (nothing is
@@ -5465,10 +5483,11 @@ impl Workspace {
         let (id, key) = (id.to_string(), key.to_string());
         let (tx, rx) = async_channel::bounded(1);
         let asked = id.clone();
-        let workspace = (id == "anthropic")
-            .then(trek_core::settings::secrets::anthropic_workspace)
-            .flatten();
         trek_core::runtime().spawn(async move {
+            // Read here, not on the main thread: the Keychain can take its time.
+            let workspace = (asked == "anthropic")
+                .then(trek_core::settings::secrets::anthropic_workspace)
+                .flatten();
             let _ = tx
                 .send(trek_agents::check_api_key(&asked, &key, workspace.as_deref()).await)
                 .await;
@@ -5527,24 +5546,47 @@ impl Workspace {
         ))
     }
 
-    /// Remove provider `id`'s key and turn it off. A key that is already gone (removed in
-    /// Keychain Access) counts as removed.
-    pub fn remove_api_key(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+    /// Remove provider `id`'s key, off the main thread, and turn it off. A key that is already
+    /// gone (removed in Keychain Access) counts as removed. What the store holds under its name
+    /// afterwards comes back: a key an earlier copy of Trek saved stays, locked.
+    pub fn remove_api_key(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<trek_core::keychain::Lookup>> {
         use trek_core::settings::secrets;
-        if let Err(e) = secrets::delete_api_key(id) {
-            if secrets::stored_api_key(id).is_some() {
-                return Err(e);
+        let id = id.to_string();
+        let delete = cx.background_spawn({
+            let id = id.clone();
+            async move {
+                let deleted = secrets::delete_api_key(&id);
+                let left = secrets::stored_api_key_lookup(&id);
+                if let Err(e) = deleted
+                    && matches!(left, trek_core::keychain::Lookup::Found(_))
+                {
+                    return Err(e);
+                }
+                if id == "anthropic" {
+                    let _ = secrets::delete_anthropic_workspace();
+                }
+                // Still there from the shell's environment: the provider stays offered.
+                Ok((left, secrets::api_key(&id).is_some()))
             }
-        }
-        if id == "anthropic" {
-            let _ = secrets::delete_anthropic_workspace();
-        }
-        self.forget_keyed_providers();
-        self.settings.api_providers.retain(|p| p != id);
-        self.direct_models.remove(id);
-        self.key_checks.remove(id);
-        self.save_settings(cx);
-        Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            let (left, from_env) = delete.await?;
+            this.update(cx, |this, cx| {
+                if !from_env {
+                    this.keyed_providers.retain(|p| *p != id);
+                }
+                this.detect_again |= this.detecting;
+                this.settings.api_providers.retain(|p| *p != id);
+                this.direct_models.remove(&id);
+                this.key_checks.remove(&id);
+                this.save_settings(cx);
+            })?;
+            Ok(left)
+        })
     }
 
     /// Save Anthropic's workspace id and ask again, so an organization key can be checked.
@@ -5552,13 +5594,22 @@ impl Workspace {
         &mut self,
         id: &str,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        trek_core::settings::secrets::set_anthropic_workspace(id)?;
-        if let Some(key) = trek_core::settings::secrets::api_key("anthropic") {
-            self.check_api_key("anthropic", &key, cx);
-        }
-        cx.notify();
-        Ok(())
+    ) -> Task<anyhow::Result<()>> {
+        use trek_core::settings::secrets;
+        let id = id.to_string();
+        let write = cx.background_spawn(async move {
+            secrets::set_anthropic_workspace(&id)?;
+            anyhow::Ok(secrets::api_key("anthropic"))
+        });
+        cx.spawn(async move |this, cx| {
+            let key = write.await?;
+            this.update(cx, |this, cx| {
+                if let Some(key) = key {
+                    this.check_api_key("anthropic", &key, cx);
+                }
+                cx.notify();
+            })
+        })
     }
 
     /// The agents that can answer now: installed and signed in, a provider with a key, a local
@@ -10877,16 +10928,17 @@ impl Workspace {
         self.detecting = true;
         let (tx, rx) = async_channel::bounded(1);
         trek_core::runtime().spawn(async move {
-            let _ = tx.send(trek_core::detect::detect_all().await).await;
+            let agents = trek_core::detect::detect_all().await;
+            let _ = tx.send((agents, providers_with_a_key())).await;
             // OpenCode 1.x opens the history OpenCode 2 started, in a terminal too.
             trek_agents::share_opencode_history().await;
         });
         let task = cx.spawn(async move |this, cx| {
-            if let Ok(agents) = rx.recv().await {
+            if let Ok((agents, keyed)) = rx.recv().await {
                 let _ =
                     this.update(cx, |this, cx| {
                         this.agents = agents;
-                        this.forget_keyed_providers();
+                        this.keyed_providers = keyed;
                         this.detecting = false;
                         if this.agents.iter().any(|a| {
                             a.agent == AgentId::Codex && a.availability == Availability::Ready
@@ -10896,10 +10948,8 @@ impl Workspace {
                         for p in this.settings.api_providers.clone() {
                             this.fetch_direct_models(&p, cx);
                         }
-                        for p in catalog::DIRECT_PROVIDERS {
-                            if !p.local && trek_core::settings::secrets::api_key(p.id).is_some() {
-                                this.fetch_direct_models(p.id, cx);
-                            }
+                        for p in this.keyed_providers() {
+                            this.fetch_direct_models(p, cx);
                         }
                         // Not again for the agents read since launch (`refresh_usage` at launch).
                         this.refresh_usage(cx);

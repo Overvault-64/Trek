@@ -463,6 +463,8 @@ pub struct Onboarding {
     /// Windows, as in Settings.
     pair_in_browser: bool,
     key_inputs: HashMap<&'static str, Entity<InputState>>,
+    /// The providers whose key is being saved.
+    saving_keys: HashSet<&'static str>,
     glass_slider: Entity<gpui_kit::component::slider::SliderState>,
     /// What each permission was when last looked (every second while the step is open).
     perms: HashMap<Permission, Status>,
@@ -565,6 +567,7 @@ impl Onboarding {
             all_providers: false,
             pair_in_browser: !crate::words::is_mac(),
             key_inputs,
+            saving_keys: HashSet::new(),
             glass_slider,
             perms: HashMap::new(),
             asked: HashSet::new(),

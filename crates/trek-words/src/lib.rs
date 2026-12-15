@@ -36,7 +36,7 @@ pub struct Words {
 
     /// Where Trek keeps API keys and locked values, as the end of "kept in ...": "your Keychain".
     pub your_credential_store: &'static str,
-    /// The API Keys page's blurb: says where the keys live.
+    /// What Models says under API keys: where they live.
     pub api_keys_note: &'static str,
     /// What the system checks before a purchase is approved, as "Approve with ...": "Touch ID".
     pub presence_check: &'static str,
