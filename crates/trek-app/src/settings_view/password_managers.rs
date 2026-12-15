@@ -885,10 +885,12 @@ impl SettingsView {
 
     /// The managers not in use yet, each with its next step.
     pub(crate) fn open_managers_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = self.managers_in_use(cx).1;
         self.managers.probe.invalidate();
         self.probe_password_managers(cx);
         let view = cx.entity();
         let sheet = cx.new(|cx| ManagersSheet {
+            listed,
             _sub: cx.observe(&view, |_, _, cx| cx.notify()),
             settings: view,
         });
@@ -1060,6 +1062,9 @@ fn confirm_remove_key(
 
 /// "Choose a password manager": the ones not in use yet, as the rows they'd have on the page.
 struct ManagersSheet {
+    /// The ones not in use when it opened: one set up here stays in sight with its switch,
+    /// though it has a row on the page now.
+    listed: Vec<Provider>,
     settings: Entity<SettingsView>,
     _sub: Subscription,
 }
@@ -1067,11 +1072,9 @@ struct ManagersSheet {
 impl Render for ManagersSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.settings.update(cx, |settings, cx| {
-            // The one just set up stays in sight with its switch, though it has a row now.
-            Provider::ALL
-                .into_iter()
-                .filter(|p| *p != Provider::Trek)
-                .map(|p| settings.manager_row(p, cx))
+            self.listed
+                .iter()
+                .map(|p| settings.manager_row(*p, cx))
                 .collect::<Vec<_>>()
         });
         v_flex()

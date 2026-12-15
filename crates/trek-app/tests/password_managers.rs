@@ -578,6 +578,16 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         );
         trek.click(cx, "secrets-sheet-done");
 
+        // Choosing another: the ones that have no row yet, so 1Password is named once.
+        trek.click(cx, "secrets-more-managers");
+        let choosing = said(&trek, cx);
+        assert!(trek.visible(cx, "secrets-managers-sheet"));
+        for name in ["1Password", "Doppler", "Infisical"] {
+            let named = choosing.iter().filter(|t| *t == name).count();
+            assert_eq!(named, 1, "{name} in {choosing:?}");
+        }
+        trek.click(cx, "secrets-managers-done");
+
         // Activity: the log and the grants.
         trek.click(cx, "secrets-activity");
         assert!(trek.visible(cx, "secrets-activity-sheet"));
