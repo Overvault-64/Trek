@@ -16,7 +16,7 @@
 //! Only what a paired person writes reaches an agent. Everyone else's words are kept and shown,
 //! as before, and start nothing.
 
-use super::bots::ALERT_PREFIX;
+use super::bots::{ALERT_PREFIX, By};
 use super::{ThreadState, Workspace, WorkspaceEvent};
 use gpui_kit::{AppContext as _, Context, Task};
 use std::collections::{HashMap, HashSet};
@@ -267,10 +267,10 @@ impl Workspace {
     }
 
     /// Whether someone other than the owner has written in `thread`, one of a Trek bot's own:
-    /// whoever reaches it from a chat app (the owner too: the app can't say who that is), or a
-    /// plugin. Once so it stays so, as their words stay in what the bot goes on from.
+    /// whoever reaches it from a chat app (the owner too: the app can't say who that is), a
+    /// plugin, or an event it was started by. Once so it stays so, as their words stay in what the bot goes on from.
     pub(super) fn bot_hears_others(&self, thread: &str) -> bool {
-        if self.bot_thread_chat(thread).is_some() {
+        if self.bot_thread_chat(thread).is_some() || self.event_thread(thread) {
             return true;
         }
         let marked = (self.bots.bots.iter())
@@ -987,7 +987,7 @@ impl Workspace {
             }
             None => {
                 let brief = gateway::brief(bot.platform.label(), &said.name);
-                self.bot_start_thread_briefed(&answers.id, &text, images, false, &brief, cx)
+                self.bot_start_thread_briefed(&answers.id, &text, images, By::Owner, &brief, cx)
             }
         };
         let Some(thread) = thread else {

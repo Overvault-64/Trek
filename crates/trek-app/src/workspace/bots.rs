@@ -20,7 +20,7 @@ use trek_core::bots::{
 };
 use trek_core::store::Item;
 use trek_core::store::now_ms;
-use trek_core::{AgentId, Effort};
+use trek_core::{AgentId, Effort, HandHolding};
 
 /// How often bots that receive messages are read, and schedules checked.
 const TICK: Duration = Duration::from_secs(20);
@@ -96,6 +96,8 @@ pub struct BotsState {
     transcripts: std::cell::RefCell<HashMap<String, (i64, Arc<Vec<Item>>)>>,
     /// Chat apps as a way in to a Trek bot (`super::bot_gateway`).
     pub gateway: super::bot_gateway::GatewayState,
+    /// Work bots start on when something happens (`super::bot_events`).
+    pub events: super::bot_events::EventsState,
     /// Muse using Trek (`super::muse_control`).
     pub muse: super::muse_control::MuseState,
     /// Bots whose credential wasn't in the keychain when they were read (or given since): they
@@ -128,6 +130,16 @@ pub struct NewTrekBot {
     pub project: Option<PathBuf>,
     /// Its access level and connections (`None`: the safe set).
     pub access: Option<bots::access::Access>,
+}
+
+/// What starts one of a Trek bot's conversations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum By {
+    /// The owner, or someone in a chat app.
+    Owner,
+    Routine,
+    /// Something happened that it watches for (`super::bot_events`).
+    Event,
 }
 
 impl Workspace {
@@ -733,6 +745,7 @@ impl Workspace {
         self.secret_forget_bot(id, cx);
         self.ground_drop_bot(id);
         self.desk_drop_bot(id);
+        self.events_drop_bot(id);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.
@@ -1105,7 +1118,8 @@ impl Workspace {
         routine: bool,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.bot_start_thread_briefed(id, ask, images, routine, "", cx)
+        let by = if routine { By::Routine } else { By::Owner };
+        self.bot_start_thread_briefed(id, ask, images, by, "", cx)
     }
 
     /// `bot_start_thread`, with `brief` said after what the bot remembers (a chat app's thread
@@ -1115,20 +1129,27 @@ impl Workspace {
         id: &str,
         ask: &str,
         images: Vec<PathBuf>,
-        routine: bool,
+        by: By,
         brief: &str,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let bot = self.bot(id)?.clone();
         let trek = bot.trek.clone()?;
-        let prefs = self.bot_thread_prefs(id, &trek, cx)?;
+        let mut prefs = self.bot_thread_prefs(id, &trek, cx)?;
+        if by == By::Event {
+            prefs.hand_holding = HandHolding::Supervised;
+        }
         let mut memory = self.bot_memory_brief(id);
         let held = (trek.access.as_ref()).is_some_and(|a| self.bot_held(a));
         let how = if held { trek_core::desk::HOW } else { "" };
         for more in [how, brief].into_iter().filter(|b| !b.is_empty()) {
             memory = format!("{}\n\n{more}", memory.trim_end());
         }
-        let first = trek.first_message_remembering(&bot.name, &memory, ask);
+        let mut first = trek.first_message_remembering(&bot.name, &memory, ask);
+        if by == By::Event {
+            // Nothing is learned there (`bot_memory_turn_ended`), so it isn't told how.
+            first = first.replacen(bots::memory::HOW, "", 1);
+        }
         let title = format!("{}: {}", bot.name, trek_core::import_title(ask));
         // In the study folder (a Study partner), it's a study session: in no project, as
         // Study's own are (`study_partner::start_thread`).
@@ -1162,20 +1183,20 @@ impl Workspace {
             && let Some(t) = b.trek.as_mut()
         {
             t.threads.push(thread.clone());
-            if routine {
-                t.last_run = Some(now_ms());
+            match by {
+                By::Routine => t.last_run = Some(now_ms()),
+                // Before anything is sent: it's held from its first word.
+                By::Event => (t.events.get_or_insert_default().threads).push(thread.clone()),
+                By::Owner => {}
             }
         }
         self.bots_save();
-        self.bot_note(
-            id,
-            if routine {
-                "Ran its routine"
-            } else {
-                "Started a conversation"
-            },
-            false,
-        );
+        match by {
+            By::Routine => self.bot_note(id, "Ran its routine", false),
+            By::Owner => self.bot_note(id, "Started a conversation", false),
+            // Said with what happened.
+            By::Event => {}
+        }
         self.send_to(&thread, first, images, cx);
         Some(thread)
     }
@@ -1443,6 +1464,7 @@ impl Workspace {
             self.bot_start_thread(&id, &routine, vec![], true, cx);
         }
         self.weekly_tick(now, cx);
+        self.events_tick(now, cx);
         let reading: Vec<String> = self
             .bots
             .bots

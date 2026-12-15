@@ -6,6 +6,7 @@ mod agent_updates;
 pub mod app_store_connect;
 pub mod attention;
 pub mod bot_access;
+pub mod bot_events;
 pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;

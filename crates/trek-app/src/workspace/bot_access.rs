@@ -409,6 +409,7 @@ impl Workspace {
             searches: false,
         };
         self.staff_access(thread, &mut bot);
+        self.events_access(thread, &mut bot);
         self.desk_access(thread, &mut bot);
         Some(bot)
     }

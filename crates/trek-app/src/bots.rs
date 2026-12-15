@@ -21,6 +21,7 @@ mod cast;
 mod chat_app;
 mod desk;
 mod digest;
+mod events;
 mod fold;
 mod ground;
 mod group;
@@ -168,6 +169,8 @@ struct Fields {
     feed_address: Entity<InputState>,
     /// What work the owner is looking for, on a bot's CV and drafts page.
     criteria: Field,
+    /// What a bot does when something happens, one for each thing (`events::at`).
+    events: [Field; 4],
 }
 
 pub struct BotsView {
@@ -312,6 +315,7 @@ impl BotsView {
                 window,
                 cx,
             ),
+            events: [(); 4].map(|()| text("What the bot does", 2, window, cx)),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);
@@ -329,6 +333,11 @@ impl BotsView {
         ));
         subs.push(cx.observe(&fields.search, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&fields.vendor, |_, _, cx| cx.notify()));
+        for f in &fields.events {
+            if let Field::Text(f) = f {
+                subs.push(cx.observe(f, |_, _, cx| cx.notify()));
+            }
+        }
         // What's typed after an @ changes the names suggested.
         subs.push(cx.observe(&fields.message, |_, _, cx| cx.notify()));
         BotsView {
@@ -559,6 +568,7 @@ impl BotsView {
             .set(bot.replies.as_deref().unwrap_or_default(), window, cx);
         let worker = bot.control.as_ref().map(|c| c.worker.as_str());
         f.worker.set(worker.unwrap_or_default(), window, cx);
+        self.events_fill(bot, window, cx);
         self.note = None;
         self.replies_error = None;
     }
@@ -2653,6 +2663,8 @@ impl BotsView {
         if trek {
             let access = self.access_section(bot, cx);
             body.extend(access);
+            let events = self.events_section(bot, cx);
+            body.extend(events);
             let memory = self.memory_section(bot, cx);
             body.extend(memory);
             let reached = self.reached_section(bot, cx);

@@ -17,7 +17,9 @@ use gpui_kit::Context;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use trek_apple::{Answer, Calendar, Event, Failure, Outcome, Part, Permissions, Request};
+use trek_apple::{
+    AccountKind, Answer, Calendar, Event, Failure, Outcome, Part, Permissions, Reminder, Request,
+};
 use trek_core::bots::access::{self, Conn};
 use trek_core::ground::feeds::{self, Feed, Item, School};
 use trek_core::ground::{self, Connected, Known, Wanted};
@@ -114,6 +116,72 @@ fn events(request: Request) -> Result<Vec<Event>, String> {
         Answer::Events(e) => Some(e),
         _ => None,
     })
+}
+
+/// What a bot may be started on of the owner's next days (`super::bot_events`).
+#[derive(Debug, Default)]
+pub(super) struct Day {
+    /// All that's in the calendars.
+    pub events: Vec<Event>,
+    /// What of it the owner would be at: not what's in a calendar they only follow.
+    pub going: Vec<Event>,
+    pub reminders: Vec<Reminder>,
+}
+
+/// The calendars, the reminders, or both, between `from` and `to` (seconds). Blocking, and it
+/// never has macOS ask the owner. Calendars the bot reaches through a connection too are read
+/// here: it has them either way, and nothing is listed twice.
+pub(super) fn day(calendar: bool, reminders: bool, from: i64, to: i64) -> Result<Day, String> {
+    let allowed = |part: Part, outcome: Outcome| match outcome {
+        Err(Failure::Permission(..)) => Err(format!(
+            "macOS doesn't let Trek Bots use {} yet. Allow it in Your day.",
+            match part {
+                Part::Calendar => "Calendar",
+                _ => "Reminders",
+            }
+        )),
+        Err(f) => Err(ground::failed(&f)),
+        Ok(a) => Ok(a),
+    };
+    let other = || "Trek Bots answered something else.".to_string();
+    let mut out = Day::default();
+    if calendar {
+        let all = match allowed(Part::Calendar, apple::ask(Request::Calendars))? {
+            Answer::Calendars(c) => c,
+            _ => return Err(other()),
+        };
+        // None to look in isn't all of them.
+        if !all.is_empty() {
+            let asked = Request::Events {
+                calendars: all.iter().map(|c| c.id.clone()).collect(),
+                from,
+                to,
+            };
+            out.events = match allowed(Part::Calendar, apple::ask(asked))? {
+                Answer::Events(e) => e,
+                _ => return Err(other()),
+            };
+        }
+        let followed: HashSet<&str> = (all.iter())
+            .filter(|c| matches!(c.kind, AccountKind::Subscribed | AccountKind::Birthdays))
+            .map(|c| c.id.as_str())
+            .collect();
+        out.going = (out.events.iter())
+            .filter(|e| !followed.contains(e.calendar_id.as_str()))
+            .cloned()
+            .collect();
+    }
+    if reminders {
+        let asked = Request::Reminders {
+            lists: vec![],
+            done: false,
+        };
+        out.reminders = match allowed(Part::Reminders, apple::ask(asked))? {
+            Answer::Reminders(r) => r,
+            _ => return Err(other()),
+        };
+    }
+    Ok(out)
 }
 
 /// Why calendar `c` can't be used here: the bot has another way to it.
@@ -733,7 +801,7 @@ impl Workspace {
     }
 
     /// Have `feeds` read (again, where it's been a while), then `then`.
-    fn feeds_fresh(
+    pub(super) fn feeds_fresh(
         &mut self,
         feeds: &[Feed],
         cx: &mut Context<Self>,
@@ -769,7 +837,7 @@ impl Workspace {
     }
 
     /// What `feeds` have between `from` and `to`, the soonest first, and what couldn't be read.
-    fn school_items(
+    pub(super) fn school_items(
         &self,
         feeds: &[Feed],
         from: i64,
