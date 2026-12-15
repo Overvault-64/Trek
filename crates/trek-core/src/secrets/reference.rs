@@ -103,9 +103,7 @@ impl Provider {
     /// Its name, as Settings and the card show it.
     pub fn name(self) -> &'static str {
         match self {
-            Provider::Trek if cfg!(windows) => "Trek's Credential Manager",
-            Provider::Trek if cfg!(target_os = "macos") => "Trek's Keychain",
-            Provider::Trek => "Trek's keyring",
+            Provider::Trek => "Saved in Trek",
             Provider::OnePassword => "1Password",
             Provider::Bitwarden => "Bitwarden",
             Provider::BitwardenSecrets => "Bitwarden Secrets Manager",

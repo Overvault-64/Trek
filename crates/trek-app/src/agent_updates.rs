@@ -573,7 +573,7 @@ pub fn not_checked(ws: &Workspace) -> Vec<NotChecked> {
 }
 
 /// "A", "A and B", "A, B and C".
-fn and_list(names: &[&str]) -> String {
+pub(crate) fn and_list(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),

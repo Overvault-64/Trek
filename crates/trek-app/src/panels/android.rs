@@ -1023,7 +1023,7 @@ impl AndroidPanel {
             .border_color(theme.border)
             .bg(theme.foreground.opacity(0.025))
             .child(
-                Icon::new(Lucide::Smartphone)
+                Icon::new(Lucide::Tablet)
                     .small()
                     .text_color(theme.muted_foreground),
             )

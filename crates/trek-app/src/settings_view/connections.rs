@@ -1,13 +1,14 @@
-//! Settings › Connections: the other apps and MCP servers agents are handed. Every one is a row
-//! of the same shape (`SettingsView::integration`): its mark, its name, what agents do with it,
-//! one status line (`SettingsView::status_line`) and its next step as the control at its end.
+//! Settings › Connections: the other apps and MCP servers agents are handed, in one list. Every
+//! one that's connected is a row of the same shape (`SettingsView::integration`): its mark, its
+//! name, one status line (`SettingsView::status_line`), its next step, Details and its switch.
+//! What isn't there yet is a tile under "Add a connection" (`mcp_servers.rs`).
 //!
-//! Paper comes first: its desktop app has a local MCP server Trek finds by the app and by what
-//! the server says of itself (`trek_core::paper`), and its row opens a sheet that walks through
-//! connecting it, after Paper's own "Connect your agent". Figma's desktop app has a local server
-//! too; its remote server signs in only clients in Figma's MCP catalog, which Trek isn't (and
-//! must never pose as), so Trek sets that up through Claude Code and Codex, which are. Below
-//! them, the user's own MCP servers and what each agent already loads (`mcp_sections`).
+//! Three apps Trek connects itself (`OwnApp`), each with a sheet of its own. Paper's desktop app
+//! has a local MCP server Trek finds by the app and by what the server says of itself
+//! (`trek_core::paper`); its sheet walks through connecting it, after Paper's own "Connect your
+//! agent". Figma's desktop app has a local server too; its remote server signs in only clients
+//! in Figma's MCP catalog, which Trek isn't (and must never pose as), so Trek sets that up
+//! through Claude Code and Codex, which are. App Store Connect is in `app_store_connect.rs`.
 
 use super::SettingsView;
 use crate::palette;
@@ -26,6 +27,102 @@ use gpui_kit::*;
 use trek_core::AgentId;
 use trek_core::paper::Paper;
 use trek_core::settings::{FIGMA_DESKTOP_SERVER, FIGMA_DESKTOP_URL};
+
+/// An app Trek connects itself, with a sheet of its own, beside the listed MCP servers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum OwnApp {
+    Figma,
+    Paper,
+    AppStoreConnect,
+}
+
+impl OwnApp {
+    const ALL: [OwnApp; 3] = [OwnApp::Figma, OwnApp::Paper, OwnApp::AppStoreConnect];
+
+    /// The ones this computer can have: asc-mcp is a Swift program for the Mac.
+    fn offered() -> impl Iterator<Item = OwnApp> {
+        Self::ALL
+            .into_iter()
+            .filter(|a| cfg!(target_os = "macos") || *a != OwnApp::AppStoreConnect)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            OwnApp::Figma => "Figma",
+            OwnApp::Paper => "Paper",
+            OwnApp::AppStoreConnect => "App Store Connect",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            OwnApp::Figma => "figma",
+            OwnApp::Paper => "paper",
+            OwnApp::AppStoreConnect => "asc",
+        }
+    }
+
+    /// What agents do with it, for its tile's tip and its sheet.
+    pub(super) fn about(self) -> &'static str {
+        match self {
+            OwnApp::Figma => "Agents read your designs: frames, variables and components.",
+            OwnApp::Paper => {
+                "Agents design on Paper's canvas: they read what's open, draw frames, and edit text and styles."
+            }
+            OwnApp::AppStoreConnect => {
+                "Agents check builds, TestFlight and review status, and draft versions and metadata."
+            }
+        }
+    }
+
+    /// The ones a search in Connections' field names.
+    pub(super) fn matching(query: &str) -> Vec<OwnApp> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return vec![];
+        }
+        let also = |app: OwnApp| match app {
+            OwnApp::AppStoreConnect => "app store connect testflight apple",
+            OwnApp::Figma => "figma design",
+            OwnApp::Paper => "paper design",
+        };
+        Self::offered()
+            .filter(|a| also(*a).split(' ').any(|w| w.starts_with(&q)) || also(*a).contains(&q))
+            .collect()
+    }
+}
+
+/// Figma's one status line, from its desktop app's server (`on`: Trek hands it to agents;
+/// `running`: it answers, `None` while that's asked) and the agents signed in to its remote one.
+fn figma_status(
+    on: bool,
+    running: Option<bool>,
+    agents: &[&'static str],
+) -> (Tone, String, Option<String>) {
+    let through = match agents {
+        [] => None,
+        [one] => Some(format!("In {one}")),
+        [one, two, ..] => Some(format!("In {one} and {two}")),
+    };
+    match (on, running, through) {
+        (true, Some(true), through) => (
+            Tone::Good,
+            "Connected".into(),
+            Some(match through {
+                Some(through) => format!("Its desktop app · {through}"),
+                None => "Its desktop app".into(),
+            }),
+        ),
+        (_, _, Some(through)) => (Tone::Good, through, None),
+        (true, Some(false), None) => (
+            Tone::Quiet,
+            "Not open".into(),
+            Some("Open a design file in Figma to connect".into()),
+        ),
+        (_, None, None) => (Tone::Quiet, "Checking…".into(), None),
+        (false, _, None) => (Tone::Quiet, "Off".into(), None),
+    }
+}
 
 /// How an integration stands, for the dot on its status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +158,7 @@ pub(super) fn paper_status(
         return (
             Tone::Quiet,
             "Replaced by your own server".into(),
-            Some("An MCP server of yours below is named paper, so sessions get that one".into()),
+            Some("A server of yours is named paper, so sessions get that one".into()),
         );
     }
     match status.found {
@@ -249,32 +346,34 @@ impl SettingsView {
                     .size(px(6.))
                     .rounded_full()
                     .bg(dot),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .when(tone == Tone::Quiet, |el| el.text_color(muted))
-                    .child(words),
             );
-        match detail {
-            Some(detail) => {
-                let all: SharedString = detail.into();
-                line.child(
-                    div()
-                        .min_w_0()
-                        .text_color(muted)
-                        // What's connected lists what it has, on one line (all of it in the
-                        // tip); what isn't says what to do, in full.
-                        .when(tone == Tone::Good, |el| {
-                            el.text_ellipsis().whitespace_nowrap().overflow_hidden()
-                        })
-                        .child(all.clone()),
-                )
-                .tip(all)
-                .into_any_element()
-            }
-            None => line.into_any_element(),
-        }
+        let state = div()
+            .flex_none()
+            .when(tone == Tone::Quiet, |el| el.text_color(muted))
+            .child(words);
+        let Some(detail) = detail else {
+            return line.child(state).into_any_element();
+        };
+        let all: SharedString = detail.into();
+        let detail = div().text_color(muted).child(all.clone());
+        // What's connected lists what it has, on one line (all of it in the tip); what isn't says
+        // what to do in full, below its state where there's no room beside it.
+        let words = h_flex().flex_1().min_w_0().items_start().gap_x(px(7.));
+        let words = if tone == Tone::Good {
+            words.child(state).child(
+                detail
+                    .min_w_0()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .overflow_hidden(),
+            )
+        } else {
+            words
+                .flex_wrap()
+                .child(state)
+                .child(detail.min_w_0().flex_1().flex_basis(px(170.)))
+        };
+        line.w_full().child(words).tip(all).into_any_element()
     }
 
     /// A row's mark: a logo or an icon in a tile of one size, so every row's words line up.
@@ -293,6 +392,16 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// A picture that is the whole of a row's mark (an app icon), its corners rounded like the
+    /// tile's: the tile clips to a square.
+    pub(super) fn picture_mark(path: impl Into<SharedString>, cx: &App) -> AnyElement {
+        let picture = img(path.into())
+            .size(px(28.))
+            .flex_none()
+            .rounded(px(radius::CONTROL));
+        Self::mark(picture, true, cx)
+    }
+
     /// An app's logo as a row's mark. `filled`: the picture is the whole tile (an app icon).
     pub(super) fn logo_mark(name: &str, filled: bool, cx: &App) -> AnyElement {
         let theme = if cx.theme().mode.is_dark() {
@@ -300,12 +409,13 @@ impl SettingsView {
         } else {
             "light"
         };
-        let size = if filled { 28. } else { 16. };
+        let path = format!("logos/{theme}/{name}.png");
+        if filled {
+            return Self::picture_mark(path, cx);
+        }
         Self::mark(
-            img(SharedString::from(format!("logos/{theme}/{name}.png")))
-                .size(px(size))
-                .flex_none(),
-            filled,
+            img(SharedString::from(path)).size(px(16.)).flex_none(),
+            false,
             cx,
         )
     }
@@ -336,7 +446,8 @@ impl SettingsView {
         h_flex()
             .w_full()
             .min_h(px(52.))
-            .items_start()
+            // A longer row reads from its top; one of a name and its state sits level.
+            .when(!about.is_empty(), |el| el.items_start())
             .gap(px(12.))
             .py(px(14.))
             .child(mark)
@@ -359,6 +470,48 @@ impl SettingsView {
                     .child(status),
             )
             .child(h_flex().flex_none().min_h(px(28.)).gap_2().child(controls))
+            .into_any_element()
+    }
+
+    /// A row with a mark that isn't about a connection's state: its name and one line.
+    pub(super) fn plain_row(
+        mark: AnyElement,
+        name: impl Into<SharedString>,
+        about: impl Into<SharedString>,
+        controls: impl IntoElement,
+        cx: &App,
+    ) -> AnyElement {
+        let (name, about): (SharedString, SharedString) = (name.into(), about.into());
+        #[cfg(any(test, feature = "test-support"))]
+        super::shown::title_and(&name, &about);
+        h_flex()
+            .id(SharedString::from(format!("setting-row-{name}")))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .w_full()
+            .min_h(px(52.))
+            .gap(px(12.))
+            .py(px(12.))
+            .child(mark)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(div().text_size(px(text::TITLE)).font_medium().child(name))
+                    .when(!about.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .max_w(px(460.))
+                                .text_size(px(text::BODY))
+                                .line_height(relative(1.5))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(about),
+                        )
+                    }),
+            )
+            .child(div().flex_none().child(controls))
             .into_any_element()
     }
 
@@ -479,23 +632,24 @@ impl SettingsView {
         }
     }
 
-    /// Paper's row: its state, its next step, and (once it's here) its switch. Its Set up opens
-    /// the sheet.
+    /// Paper's row: its state, its next step and its switch. Details opens the sheet.
     fn paper_row(&self, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let status = self.paper.value.as_ref();
         let found = status.map(|s| s.found);
         let replaced = crate::workspace::paper_replaced(&self.workspace.read(cx).settings.tools);
         let (tone, words, detail) = paper_status(status, on, replaced);
         let view = cx.entity();
-        let connected = found == Some(Paper::Running);
         let controls = h_flex()
-            .gap_2()
-            .children(Self::paper_step(&view, "paper-step", found, false))
+            .gap_1()
+            .children(
+                Self::paper_step(&view, "paper-step", found, false)
+                    .map(|step| div().pr_1().child(step)),
+            )
             .child(
                 Button::new("paper-setup")
                     .small()
                     .ghost()
-                    .label(if connected { "Details" } else { "Set up" })
+                    .label("Details")
                     .on_click(cx.listener(|this, _, window, cx| this.open_paper_sheet(window, cx))),
             )
             // Nothing to switch before Paper is on this computer.
@@ -509,7 +663,7 @@ impl SettingsView {
         Self::integration(
             Self::logo_mark("paper", true, cx),
             "Paper",
-            "Agents design on Paper's canvas: they read what's open, draw frames, and edit text and styles.",
+            "",
             Self::status_line("paper-status", tone, words, detail, cx),
             controls,
             cx,
@@ -873,11 +1027,63 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// Figma's rows: its desktop app's server, then its remote server through each agent that
-    /// may sign in to it.
-    fn figma_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let s = self.workspace.read(cx).settings.clone();
-        let on = s.tools.figma_desktop;
+    /// The agents signed in to Figma's remote server, once that's been read.
+    fn figma_agents(&self) -> Option<Vec<&'static str>> {
+        let links = &self.tools.value.as_ref()?.figma;
+        Some(
+            links
+                .iter()
+                .filter(|(_, l)| *l == FigmaLink::Connected)
+                .map(|(a, _)| match a {
+                    AgentId::ClaudeCode => "Claude Code",
+                    _ => "Codex",
+                })
+                .collect(),
+        )
+    }
+
+    /// Figma's row, however it's connected: through its desktop app, through the agents that
+    /// may sign in to it, or both. Details opens the sheet with each.
+    fn figma_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.workspace.read(cx).settings.tools.figma_desktop;
+        let running = self.figma_desktop.value;
+        let agents = self.figma_agents().unwrap_or_default();
+        let (tone, words, detail) = figma_status(on, running, &agents);
+        // The switch is Trek's own hand-off, of the desktop app's server: what an agent signed
+        // in to by itself is that agent's.
+        let switches = on || running == Some(true) || agents.is_empty();
+        let controls = h_flex()
+            .gap_1()
+            .child(
+                Button::new("figma-setup")
+                    .small()
+                    .ghost()
+                    .label("Details")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_own_app(OwnApp::Figma, window, cx)
+                    })),
+            )
+            .when(switches, |el| {
+                el.child(
+                    div()
+                        .pl_1()
+                        .child(self.switch("figma-on", on, |s, v| s.tools.figma_desktop = v)),
+                )
+            });
+        Self::integration(
+            Self::logo_mark("figma", false, cx),
+            "Figma",
+            "",
+            Self::status_line("figma-status", tone, words, detail, cx),
+            controls,
+            cx,
+        )
+    }
+
+    /// The two ways to Figma, for its sheet: its desktop app's server, then its remote server
+    /// through each agent that may sign in to it.
+    fn figma_ways(&mut self, cx: &mut Context<Self>) -> (AnyElement, Vec<AnyElement>) {
+        let on = self.workspace.read(cx).settings.tools.figma_desktop;
         let running = self.figma_desktop.value;
         let checking = self.figma_desktop.loading();
         let (tone, words, detail): (Tone, &str, Option<String>) = match running {
@@ -891,132 +1097,349 @@ impl SettingsView {
             Some(false) => (
                 Tone::Quiet,
                 "Not open",
-                Some("In Figma, open a design file, press Shift-D, and turn on Enable desktop MCP server".into()),
+                Some(
+                    "In Figma, open a design file, press Shift-D, and turn on Enable desktop MCP server"
+                        .into(),
+                ),
             ),
         };
-        let desktop_controls = h_flex()
+        let controls = h_flex()
             .gap_2()
             .when(running == Some(false), |el| {
                 el.child(
-                    Button::new("figma-desktop-check")
-                        .small()
-                        .outline()
+                    ui::icon_button("figma-desktop-check", IconName::RefreshCw, "Check again")
                         .loading(checking)
-                        .icon(IconName::RefreshCw)
-                        .label("Check again")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.figma_desktop.invalidate();
+                            this.probe_figma_desktop(cx);
                             cx.notify();
                         })),
                 )
             })
-            .child(
-                div()
-                    .pl_1()
-                    .child(self.switch("figma-desktop", on, |s, v| s.tools.figma_desktop = v)),
-            );
-        let mut rows = vec![Self::integration(
+            .child(self.switch("figma-desktop", on, |s, v| s.tools.figma_desktop = v));
+        let desktop = Self::integration(
             Self::logo_mark("figma", false, cx),
-            "Figma",
-            "Agents read the design open in Figma's desktop app: frames, variables and components. Needs a Dev or Full seat.",
+            "Figma's desktop app",
+            "Every agent reads the design you have open. Needs a Dev or Full seat.",
             Self::status_line("figma-desktop-status", tone, words, detail, cx),
-            desktop_controls,
+            controls,
             cx,
-        )];
+        );
 
         let links = self.tools.value.as_ref().map(|p| p.figma.clone());
-        for agent in [AgentId::ClaudeCode, AgentId::Codex] {
-            let link = links
-                .as_ref()
-                .and_then(|l| l.iter().find(|(a, _)| *a == agent).map(|(_, l)| *l));
-            let claude = agent == AgentId::ClaudeCode;
-            let (name, title) = if claude {
-                ("Claude Code", "Figma in Claude Code")
-            } else {
-                ("Codex", "Figma in Codex")
-            };
-            let about = if claude {
-                "Figma's remote server, signed in with your Figma account in Claude Code. After connecting, type /mcp there, choose figma, and Authenticate."
-            } else {
-                "Figma's remote server, signed in with your Figma account in Codex. Connecting opens Figma's sign-in in your browser."
-            };
-            let (tone, words): (Tone, String) = match link {
-                None => (Tone::Quiet, "Checking…".into()),
-                // Its server is in the agent's setup; whether it's signed in there is the
-                // agent's to say.
-                Some(FigmaLink::Connected) => (Tone::Good, format!("Set up in {name}")),
-                Some(FigmaLink::NotConnected) => (Tone::Quiet, "Not connected".into()),
-                Some(FigmaLink::NotInstalled) => (Tone::Quiet, format!("{name} isn't installed")),
-            };
-            let key = agent.key();
-            let controls: AnyElement = match link {
-                Some(FigmaLink::NotConnected) => h_flex()
-                    .gap_2()
-                    .when(claude, |el| {
-                        el.child(Button::new("figma-claude-plugin").small().ghost().label("Use the plugin").tooltip("Figma's plugin for Claude Code: the remote server plus Figma's skills").on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.workspace.update(cx, |_, cx| cx.emit(WorkspaceEvent::RunInTerminal { command: CLAUDE_PLUGIN.into(), cwd: None }));
-                                this.tools.invalidate();
-                                crate::toast::push(window, "Then, in Claude Code, type /mcp, choose figma, and Authenticate.", cx);
-                            },
-                        )))
-                    })
-                    .child(Button::new(SharedString::from(format!("figma-connect-{key}"))).small().outline().icon(IconName::Plus).label("Connect").on_click(cx.listener({
-                        let agent = agent.clone();
-                        move |this, _, window, cx| {
-                            let Some(command) = connect_command(&agent) else { return };
-                            this.workspace.update(cx, |_, cx| cx.emit(WorkspaceEvent::RunInTerminal { command, cwd: None }));
-                            // It's set up once the command has run: the page reads it again when shown.
-                            this.tools.invalidate();
-                            if agent == AgentId::ClaudeCode {
-                                crate::toast::push(window, "Then, in Claude Code, type /mcp, choose figma, and Authenticate.", cx);
-                            }
-                        }
-                    })))
-                    .into_any_element(),
-                _ => div().into_any_element(),
-            };
-            rows.push(Self::integration(
-                Self::mark(ui::agent_logo(&agent, px(16.), cx), false, cx),
-                title,
-                about,
-                Self::status_line(
-                    SharedString::from(format!("figma-{key}")),
-                    tone,
-                    words,
-                    None,
+        let agents = [AgentId::ClaudeCode, AgentId::Codex]
+            .into_iter()
+            .map(|agent| {
+                let link = links
+                    .as_ref()
+                    .and_then(|l| l.iter().find(|(a, _)| *a == agent).map(|(_, l)| *l));
+                let claude = agent == AgentId::ClaudeCode;
+                let name = if claude { "Claude Code" } else { "Codex" };
+                let about = if claude {
+                    "After connecting, type /mcp in Claude Code, choose figma, and Authenticate."
+                } else {
+                    "Connecting opens Figma's sign-in in your browser."
+                };
+                let (tone, words): (Tone, String) = match link {
+                    None => (Tone::Quiet, "Checking…".into()),
+                    // Its server is in the agent's setup; whether it's signed in there is the
+                    // agent's to say.
+                    Some(FigmaLink::Connected) => (Tone::Good, format!("Set up in {name}")),
+                    Some(FigmaLink::NotConnected) => (Tone::Quiet, "Not connected".into()),
+                    Some(FigmaLink::NotInstalled) => {
+                        (Tone::Quiet, format!("{name} isn't installed"))
+                    }
+                };
+                let key = agent.key();
+                // Each runs in the terminal, which this sheet would cover.
+                let run = |this: &mut Self, command: String, window: &mut Window, cx: &mut Context<Self>| {
+                    window.close_dialog(cx);
+                    this.workspace.update(cx, |_, cx| {
+                        cx.emit(WorkspaceEvent::RunInTerminal { command, cwd: None })
+                    });
+                    // It's set up once the command has run: the page reads it again when shown.
+                    this.tools.invalidate();
+                };
+                const THEN: &str =
+                    "Then, in Claude Code, type /mcp, choose figma, and Authenticate.";
+                let controls: AnyElement = match link {
+                    Some(FigmaLink::NotConnected) => h_flex()
+                        .gap_2()
+                        .when(claude, |el| {
+                            el.child(
+                                Button::new("figma-claude-plugin")
+                                    .small()
+                                    .ghost()
+                                    .label("Use the plugin")
+                                    .tooltip("Figma's plugin for Claude Code: the same server plus Figma's skills")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        run(this, CLAUDE_PLUGIN.into(), window, cx);
+                                        crate::toast::push(window, THEN, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!("figma-connect-{key}")))
+                                .small()
+                                .outline()
+                                .label("Connect")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let Some(command) = connect_command(&agent) else {
+                                        return;
+                                    };
+                                    run(this, command, window, cx);
+                                    if claude {
+                                        crate::toast::push(window, THEN, cx);
+                                    }
+                                })),
+                        )
+                        .into_any_element(),
+                    _ => div().into_any_element(),
+                };
+                let logo = if claude {
+                    AgentId::ClaudeCode
+                } else {
+                    AgentId::Codex
+                };
+                Self::integration(
+                    Self::mark(ui::agent_logo(&logo, px(16.), cx), false, cx),
+                    name,
+                    about,
+                    Self::status_line(
+                        SharedString::from(format!("figma-{key}")),
+                        tone,
+                        words,
+                        None,
+                        cx,
+                    ),
+                    controls,
                     cx,
-                ),
-                controls,
-                cx,
-            ));
-        }
-        rows
+                )
+            })
+            .collect();
+        (desktop, agents)
     }
 
-    /// Settings › Connections: apps, then the user's MCP servers and what agents already have.
-    pub(super) fn connections_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let on = self.workspace.read(cx).settings.tools.paper;
-        let mut apps = vec![self.paper_row(on, cx)];
-        apps.extend(self.figma_rows(cx));
-        // asc-mcp is a Swift program for the Mac.
-        if cfg!(target_os = "macos") {
-            apps.push(self.app_store_connect_row(cx));
+    /// The sheet that connects Figma, drawn from the view's last read of it each time.
+    fn open_figma_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.figma_desktop.invalidate();
+        self.probe_figma_desktop(cx);
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let (desktop, agents) = view.update(cx, |this, cx| this.figma_ways(cx));
+            let muted = cx.theme().muted_foreground;
+            let title = |words: &'static str| {
+                div()
+                    .pt(px(18.))
+                    .pb(px(4.))
+                    .text_size(px(text::BODY))
+                    .font_semibold()
+                    .child(words)
+            };
+            dialog
+                .title("Connect Figma")
+                .w(px(560.))
+                .child(
+                    v_flex()
+                        .id("figma-sheet")
+                        .test_support()
+                        .w_full()
+                        .child(
+                            div()
+                                .text_size(px(text::BODY))
+                                .text_color(muted)
+                                .child(OwnApp::Figma.about()),
+                        )
+                        .child(title("From its desktop app"))
+                        .child(desktop)
+                        .child(title("Or with your Figma account, in each agent"))
+                        .children(agents)
+                        .child(
+                            div()
+                                .pt(px(8.))
+                                .text_size(px(text::LABEL))
+                                .line_height(relative(1.5))
+                                .text_color(muted)
+                                .child("On a View or Collab seat, Figma allows 20 calls a month."),
+                        ),
+                )
+                .footer(
+                    gpui_kit::component::dialog::DialogFooter::new().child(
+                        Button::new("figma-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+        });
+    }
+
+    /// Whether `app` is on this computer or in use; `None` until it's been looked for.
+    fn own_app_here(&mut self, app: OwnApp, cx: &mut Context<Self>) -> Option<bool> {
+        let here = match app {
+            OwnApp::Figma => {
+                let on = self.workspace.read(cx).settings.tools.figma_desktop;
+                let agents = self.figma_agents();
+                if on
+                    || self.figma_desktop.value == Some(true)
+                    || agents.as_ref().is_some_and(|a| !a.is_empty())
+                {
+                    Some(true)
+                } else {
+                    (agents.is_some() && self.figma_desktop.value.is_some()).then_some(false)
+                }
+            }
+            OwnApp::Paper => self
+                .paper
+                .value
+                .as_ref()
+                .map(|s| s.found != Paper::NotInstalled),
+            OwnApp::AppStoreConnect => self.app_store_connect_here(cx),
+        };
+        if here == Some(true) {
+            self.apps_listed.insert(app);
         }
-        let mut out = vec![
-            Self::first_heading("Apps", cx),
-            ui::group(apps, cx),
-            div()
-                .pt_3()
-                .child(Self::note(
-                    "Figma lets only apps it has approved sign in to its remote server, so Trek connects it through Claude Code and Codex. On a View or Collab seat, Figma allows 20 calls a month.",
-                    cx,
-                ))
-                .into_any_element(),
-        ];
-        out.extend(self.password_managers_section(cx));
+        // One switched off here stays in its place until the page is left.
+        if self.apps_listed.contains(&app) {
+            Some(true)
+        } else {
+            here
+        }
+    }
+
+    /// Open the sheet that connects `app`.
+    pub(super) fn open_own_app(
+        &mut self,
+        app: OwnApp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match app {
+            OwnApp::Figma => self.open_figma_sheet(window, cx),
+            OwnApp::Paper => self.open_paper_sheet(window, cx),
+            OwnApp::AppStoreConnect => self.open_app_store_connect_sheet(window, cx),
+        }
+    }
+
+    /// The tile of an app that isn't connected yet: pressing it opens its sheet.
+    pub(super) fn own_app_tile(
+        app: OwnApp,
+        on_open: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        let corner = px(radius::CONTROL);
+        let logo = match app {
+            OwnApp::AppStoreConnect => div()
+                .size(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(corner)
+                .bg(cx.theme().foreground.opacity(0.06))
+                .child(
+                    Icon::new(crate::assets::Lucide::Rocket)
+                        .size(px(14.))
+                        .text_color(cx.theme().muted_foreground),
+                ),
+            _ => {
+                let theme = if cx.theme().mode.is_dark() {
+                    "dark"
+                } else {
+                    "light"
+                };
+                let whole = app == OwnApp::Paper;
+                div()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(corner)
+                    .overflow_hidden()
+                    .when(!whole, |el| el.bg(cx.theme().foreground.opacity(0.06)))
+                    .child(
+                        img(SharedString::from(format!(
+                            "logos/{theme}/{}.png",
+                            app.key()
+                        )))
+                        .size(px(if whole { 24. } else { 14. })),
+                    )
+            }
+        }
+        .flex_none()
+        .into_any_element();
+        let on_open = std::rc::Rc::new(on_open);
+        let add = ui::icon_button(
+            SharedString::from(format!("{}-tile-add", app.key())),
+            IconName::Plus,
+            format!("Connect {}", app.name()),
+        )
+        .on_click({
+            let on_open = on_open.clone();
+            move |_, window, cx| {
+                cx.stop_propagation();
+                on_open(window, cx)
+            }
+        })
+        .into_any_element();
+        super::marketplace::plain_tile(
+            format!("{}-tile", app.key()),
+            logo,
+            app.name(),
+            app.about(),
+            add,
+            move |window, cx| on_open(window, cx),
+            cx,
+        )
+    }
+
+    /// Settings › Connections: what's connected in one list, what there is to add, payments,
+    /// and what agents already have.
+    pub(super) fn connections_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![];
+        let mut to_add = vec![];
+        for app in OwnApp::offered() {
+            match self.own_app_here(app, cx) {
+                Some(true) => rows.push(match app {
+                    OwnApp::Figma => self.figma_row(cx),
+                    OwnApp::Paper => {
+                        let on = self.workspace.read(cx).settings.tools.paper;
+                        self.paper_row(on, cx)
+                    }
+                    OwnApp::AppStoreConnect => self.app_store_connect_row(cx),
+                }),
+                Some(false) => to_add.push(app),
+                None => {}
+            }
+        }
+        rows.extend(self.mcp_server_rows(cx));
+        let mut out = vec![];
+        let none = rows.is_empty();
+        if !none {
+            out.push(Self::first_heading("Connected", cx));
+            let servers = self.workspace.read(cx).settings.tools.mcp_servers.clone();
+            let locked: Vec<String> = servers
+                .iter()
+                .flat_map(|m| {
+                    m.locked_secrets()
+                        .into_iter()
+                        .map(move |n| format!("{}: {n}", m.name))
+                })
+                .collect();
+            out.extend(self.locked_banner(
+                "mcp-locked",
+                locked,
+                move || {
+                    for m in &servers {
+                        m.unlock_secrets();
+                    }
+                },
+                cx,
+            ));
+            out.push(ui::group(rows, cx));
+        }
+        out.extend(self.add_connection_section(none, to_add, cx));
         out.extend(self.payments_section(cx));
-        out.extend(self.mcp_sections(cx));
+        out.extend(self.agents_own_section(cx));
         out
     }
 }
@@ -1024,7 +1447,10 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
-    use super::{FigmaLink, Tone, connect_command, figma_links, paper_status, paper_tools};
+    use super::{
+        FigmaLink, OwnApp, Tone, connect_command, figma_links, figma_status, paper_status,
+        paper_tools,
+    };
     use crate::paper::{Status, Tool};
     use trek_core::AgentId;
     use trek_core::paper::Paper;
@@ -1060,6 +1486,36 @@ mod tests {
                 (AgentId::Codex, FigmaLink::NotConnected)
             ]
         );
+    }
+
+    #[test]
+    fn figma_is_one_line_whichever_way_its_connected() {
+        let both = ["Claude Code", "Codex"];
+        assert_eq!(
+            figma_status(false, Some(false), &both),
+            (Tone::Good, "In Claude Code and Codex".into(), None)
+        );
+        assert_eq!(figma_status(false, None, &both[1..]).1, "In Codex");
+        assert_eq!(
+            figma_status(true, Some(true), &both[..1]),
+            (
+                Tone::Good,
+                "Connected".into(),
+                Some("Its desktop app · In Claude Code".into())
+            )
+        );
+        assert_eq!(figma_status(true, Some(false), &[]).1, "Not open");
+        assert_eq!(figma_status(true, None, &[]).1, "Checking…");
+        assert_eq!(figma_status(false, Some(true), &[]).1, "Off");
+    }
+
+    #[test]
+    fn the_field_finds_the_apps_trek_connects_itself() {
+        assert_eq!(OwnApp::matching("Figma"), [OwnApp::Figma]);
+        assert_eq!(OwnApp::matching(" pap"), [OwnApp::Paper]);
+        assert!(OwnApp::matching("").is_empty() && OwnApp::matching("linear").is_empty());
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(OwnApp::matching("app store").len(), usize::from(mac));
     }
 
     #[test]

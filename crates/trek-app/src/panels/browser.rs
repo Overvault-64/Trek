@@ -1464,7 +1464,7 @@ pub fn set_passkeys(on: bool) {
     passkeys::set_enabled(on);
 }
 
-/// Saved passwords in the Browser on or off (Settings › Passwords & Passkeys), for tabs opened
+/// Saved passwords in the Browser on or off (Settings › Passwords & Keys), for tabs opened
 /// from now on.
 #[cfg(target_os = "macos")]
 pub fn set_passwords(on: bool) {
@@ -5311,7 +5311,7 @@ impl BrowserPanel {
             Some(
                 ui::menu_row("browser-block-trackers", false, cx)
                     .test_support()
-                    .child(Icon::new(Lucide::ShieldCheck).small().text_color(muted))
+                    .child(Icon::new(Lucide::Shield).small().text_color(muted))
                     .child(div().flex_1().child(label))
                     .when(blocking, |el| {
                         el.child(
@@ -5394,21 +5394,18 @@ impl BrowserPanel {
                     },
                 ))
             })
-            // Trek's own passwords and passkeys (macOS): the lists, import and the switches are
-            // in Settings.
+            // The passwords and passkeys it signs in with (macOS): the lists are in Settings.
             .when(cfg!(target_os = "macos"), |el| {
                 el.child(row(
                     "browser-passkeys",
-                    Icon::new(Lucide::KeyRound),
-                    "Passwords & Passkeys…",
+                    Icon::new(crate::icons::Mark::Passwords),
+                    "Passwords…",
                     true,
                     cx,
                     |this, cx| {
                         this.workspace.update(cx, |ws, cx| {
-                            ws.navigate(
-                                crate::workspace::Route::Settings(
-                                    crate::workspace::SettingsPage::Passwords,
-                                ),
+                            ws.open_settings(
+                                crate::workspace::SettingsSection::WebsitePasswords,
                                 cx,
                             )
                         });
@@ -5419,7 +5416,11 @@ impl BrowserPanel {
                 el.child(
                     ui::menu_row("browser-extensions-open", false, cx)
                         .test_support()
-                        .child(Icon::new(Lucide::Puzzle).small().text_color(muted))
+                        .child(
+                            Icon::new(crate::icons::Mark::Extensions)
+                                .small()
+                                .text_color(muted),
+                        )
                         .child(div().flex_1().child("Extensions…"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.set_menu_open(false, cx);
@@ -5484,7 +5485,7 @@ impl BrowserPanel {
         let icon: AnyElement = if page.loading && !page.is_start() {
             Spinner::new().xsmall().color(muted).into_any_element()
         } else if page.is_start() {
-            Icon::new(Lucide::Sparkle)
+            Icon::new(Lucide::Globe)
                 .xsmall()
                 .text_color(crate::palette::accent(cx))
                 .into_any_element()
@@ -5679,7 +5680,7 @@ impl BrowserPanel {
             Some(
                 tool_button(
                     "browser-passkey-offer",
-                    Lucide::Key,
+                    crate::icons::Mark::Passkeys,
                     format!("Sign in to {site} with a passkey Trek keeps"),
                 )
                 .selected(true)

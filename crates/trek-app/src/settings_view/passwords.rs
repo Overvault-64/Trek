@@ -1,18 +1,21 @@
-//! Settings › Passwords & Passkeys (macOS): what Trek's Browser keeps.
+//! Settings › Passwords & Keys › Website passwords and Passkeys (macOS): what Trek's Browser
+//! signs in with.
 //!
-//! - **Saved passwords**: search, and for each Show, Copy, Edit and Delete. Show, Copy and Edit
+//! - **Website passwords**: the switch, and once there are any: search, and for each Show, Copy, Edit and Delete. Show, Copy and Edit
 //!   (which shows the password in its field) ask for Touch ID or the password first; a shown
 //!   password hides itself again after [`SHOWN_FOR`], and a copied one is marked concealed (so
 //!   clipboard managers leave it) and cleared from the clipboard after [`COPIED_FOR`] if it's
 //!   still there.
 //! - **Export**: every saved password as CSV, after Touch ID, to a file only the user can read.
-//! - **Passkeys**: the list, with where each key is kept, and Delete.
+//! - **Passkeys**: the list, once there are any, with where each key is kept, and Delete. Whether
+//!   the Browser makes them is its own setting (Tools › Browser).
 //!
 //! Nothing here reaches an agent: the page is Trek's own, and no tool or transcript reads it.
 
 use super::{SettingsView, relative_ago};
 use crate::scale::text;
 use crate::ui;
+use crate::workspace::SettingsSection;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{
@@ -136,30 +139,6 @@ pub(crate) fn copy_concealed(text: &str) {
 }
 
 impl SettingsView {
-    /// Tools › Browser: where the passwords and passkeys went.
-    pub(super) fn passwords_link_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ws = self.workspace.downgrade();
-        Self::row(
-            "Passwords & Passkeys",
-            "The passwords and passkeys Trek's Browser signs in with.",
-            Button::new("tools-passwords")
-                .small()
-                .outline()
-                .label("Open")
-                .on_click(move |_, _, cx| {
-                    let _ = ws.update(cx, |ws, cx| {
-                        ws.navigate(
-                            crate::workspace::Route::Settings(
-                                crate::workspace::SettingsPage::Passwords,
-                            ),
-                            cx,
-                        )
-                    });
-                }),
-            cx,
-        )
-    }
-
     /// Read the list again, off the main thread.
     pub(super) fn passwords_refresh(&mut self, cx: &mut Context<Self>) {
         self.passwords.read_after = CHANGED.load(Ordering::Relaxed);
@@ -369,53 +348,89 @@ impl SettingsView {
         });
     }
 
-    fn passwords_list_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What the Browser signs in with: the switch, then the saved passwords when there are any.
+    pub(super) fn website_passwords_section(
+        &mut self,
+        s: &Settings,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let q = self.passwords.search.read(cx).value().to_lowercase();
-        let mut out = vec![];
-        if self.passwords.list.is_some()
-            && self.passwords.reading.is_none()
-            && self.passwords.read_after != CHANGED.load(Ordering::Relaxed)
+        if self.passwords.reading.is_none()
+            && (self.passwords.list.is_none()
+                || self.passwords.read_after != CHANGED.load(Ordering::Relaxed))
         {
             self.passwords_refresh(cx);
         }
-        let list = match &self.passwords.list {
-            None => {
-                if self.passwords.reading.is_none() {
-                    self.passwords_refresh(cx);
-                }
-                out.push(Self::heading("Saved passwords", cx));
-                out.push(Self::note("Reading…", cx));
-                return out;
-            }
-            Some(Err(e)) => {
-                out.push(Self::heading("Saved passwords", cx));
-                out.push(
-                    div()
-                        .id("passwords-error")
-                        .text_size(px(text::BODY))
-                        .text_color(theme.red)
-                        .child(e.clone())
-                        .into_any_element(),
-                );
-                return out;
-            }
-            Some(Ok(list)) => list.clone(),
+        let on = !s.browser.passwords_off;
+        let (about, list) = match &self.passwords.list {
+            None => ("Reading…".to_string(), vec![]),
+            Some(Err(_)) => ("Trek couldn't read them.".to_string(), vec![]),
+            Some(Ok(list)) => (about_saved(on, list.len()), list.clone()),
         };
-        out.push(Self::heading(
-            &format!("Saved passwords ({})", list.len()),
-            cx,
-        ));
+        let failed = match &self.passwords.list {
+            Some(Err(why)) => Some(
+                div()
+                    .id("passwords-error")
+                    .pt(px(4.))
+                    .text_size(px(text::BODY))
+                    .text_color(theme.red)
+                    .child(why.clone())
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
+        let mut out = vec![
+            self.section(
+                Some(SettingsSection::WebsitePasswords),
+                "Website passwords",
+                "What Trek's Browser signs you in with.",
+                cx,
+            ),
+            ui::group(
+                vec![Self::row_with(
+                    "Save and fill passwords",
+                    about,
+                    failed,
+                    self.switch("browser-passwords", on, |s, v| {
+                        s.browser.passwords_off = !v;
+                        crate::panels::browser::set_passwords(v);
+                    }),
+                    cx,
+                )],
+                cx,
+            ),
+        ];
+        // What an export or a delete just said stays, the list empty by now or not.
+        let said = self.passwords.said.as_ref().map(|(said, bad)| {
+            div()
+                .id("passwords-said")
+                .pt(px(10.))
+                .max_w(px(560.))
+                .text_size(px(text::BODY))
+                .text_color(if *bad {
+                    theme.red
+                } else {
+                    theme.muted_foreground
+                })
+                .child(said.clone())
+                .into_any_element()
+        });
+        if list.is_empty() {
+            out.extend(said);
+            return out;
+        }
+        let q = self.passwords.search.read(cx).value().to_lowercase();
         let export = Button::new("passwords-export")
             .small()
             .outline()
             .label("Export…")
-            .disabled(list.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.passwords_export(window, cx)));
         out.push(
             h_flex()
+                .pt(px(14.))
                 .pb(px(10.))
                 .gap(px(8.))
+                .justify_between()
                 .child(
                     div().flex_1().max_w(px(360.)).child(
                         Input::new(&self.passwords.search).small().prefix(
@@ -428,29 +443,7 @@ impl SettingsView {
                 .child(export)
                 .into_any_element(),
         );
-        if let Some((said, bad)) = &self.passwords.said {
-            out.push(
-                div()
-                    .id("passwords-said")
-                    .pb(px(10.))
-                    .max_w(px(560.))
-                    .text_size(px(text::BODY))
-                    .text_color(if *bad {
-                        theme.red
-                    } else {
-                        theme.muted_foreground
-                    })
-                    .child(said.clone())
-                    .into_any_element(),
-            );
-        }
-        if list.is_empty() {
-            out.push(Self::note(
-                "None yet. Sign in to a site in the Browser: Trek offers to save the password.",
-                cx,
-            ));
-            return out;
-        }
+        out.extend(said);
         let matching: Vec<&Entry> = list
             .iter()
             .filter(|e| {
@@ -629,31 +622,23 @@ impl SettingsView {
         out.push(ui::group(rows, cx));
         out
     }
+}
 
-    /// The page: the switch, the saved passwords and Export, and the passkeys.
-    pub(super) fn passwords_page(
-        &mut self,
-        s: &Settings,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut out = vec![ui::group(
-            vec![Self::row(
-                "Save and fill passwords",
-                format!(
-                    "Offer to save the passwords you sign in with in the Browser, and fill the ones kept here: only on the site each belongs to, never in a frame, and only after Touch ID or your password. They stay on {}, sealed under a key in your login keychain. Applies to new tabs.",
-                    crate::words::words().this_computer
-                ),
-                self.switch("browser-passwords", !s.browser.passwords_off, |s, v| {
-                    s.browser.passwords_off = !v;
-                    crate::panels::browser::set_passwords(v);
-                }),
-                cx,
-            )],
-            cx,
-        )];
-        out.extend(self.passwords_list_section(cx));
-        out.extend(self.passkeys_section(s, cx));
-        out
+/// What the switch's row says of the passwords kept, `n` of them.
+fn about_saved(on: bool, n: usize) -> String {
+    let kept = match n {
+        0 if on => return "None saved yet. Trek offers when you sign in to a site.".into(),
+        0 => return "None saved, and Trek won't offer to save one.".into(),
+        1 => "1 saved".to_string(),
+        n => format!("{n} saved"),
+    };
+    if on {
+        format!(
+            "{kept}. Trek fills one only on the site it belongs to, after Touch ID or your password. They stay on {}.",
+            crate::words::words().this_computer
+        )
+    } else {
+        format!("{kept}, and none filled while this is off.")
     }
 }
 

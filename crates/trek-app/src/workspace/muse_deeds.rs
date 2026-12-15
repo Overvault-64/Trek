@@ -3327,7 +3327,7 @@ impl Workspace {
                 (true, Some(r)) => {
                     if !self.settings.secrets.on(r.provider) {
                         return Err(format!(
-                            "{} is off in Trek. The user turns it on: Settings, Connections, Password managers.",
+                            "{} is off in Trek. The user turns it on in Settings › Passwords & Keys.",
                             r.provider.name()
                         ));
                     }

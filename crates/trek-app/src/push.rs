@@ -590,17 +590,14 @@ impl Workspace {
 
     /// "Continue on your phone": a notification on the phone that opens thread `id` there when
     /// tapped (Trek has no other way to put a thread in front of the phone). Without phone
-    /// notifications, says how to turn them on and opens Settings › Phone & Machines.
+    /// notifications, says how to turn them on and opens Settings › Notifications.
     pub fn send_thread_to_phone(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.can_send_to_phone() {
             cx.emit(WorkspaceEvent::Toast {
                 message: "Turn on phone notifications first: the thread goes to your phone as one, which opens it when tapped.".into(),
                 undo: None,
             });
-            self.navigate(
-                crate::workspace::Route::Settings(crate::workspace::SettingsPage::Mobile),
-                cx,
-            );
+            self.open_settings(crate::workspace::SettingsSection::PhoneAlerts, cx);
             return;
         }
         let m = self.settings.mobile.clone();

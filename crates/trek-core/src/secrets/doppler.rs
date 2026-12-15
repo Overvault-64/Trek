@@ -293,7 +293,7 @@ pub(super) fn fetch(reference: &Reference) -> Result<Zeroizing<String>, String> 
         program(Provider::Doppler).ok_or("Doppler's CLI isn't installed on this computer.")?;
     let tokens = parse(&held(ACCOUNT, Provider::Doppler)?);
     let token = token_for(&tokens, project, config).ok_or_else(|| {
-        format!("Trek has no Doppler token for {project}/{config}. The user adds a service token for it in Settings › Connections › Doppler.")
+        format!("Trek has no Doppler token for {project}/{config}. The user adds a service token for it in Settings › Passwords & Keys.")
     })?;
     run(
         &doppler,

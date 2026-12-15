@@ -663,16 +663,16 @@ impl TrekWindow {
         }
         // TREK_OPEN_SETTINGS=updates (or any page label, dashes for spaces) opens that settings
         // page at launch, for design review of states that are hard to reach by hand.
-        if let Some(page) = std::env::var("TREK_OPEN_SETTINGS")
+        if let Some(place) = std::env::var("TREK_OPEN_SETTINGS")
             .ok()
-            .and_then(|n| crate::settings_view::page_named(&n))
+            .and_then(|n| crate::settings_view::place_named(&n))
         {
             // The project page opens on the project on screen.
             workspace.update(cx, |ws, cx| {
-                if page == SettingsPage::Project {
+                if place.page == SettingsPage::Project {
                     ws.open_project_settings(None, cx)
                 } else {
-                    ws.navigate(Route::Settings(page), cx)
+                    ws.open_settings(place, cx)
                 }
             });
         }

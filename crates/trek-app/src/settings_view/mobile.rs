@@ -8,6 +8,7 @@ use crate::fluent;
 use crate::palette;
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
+use crate::workspace::SettingsSection;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -16,9 +17,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::settings::{Reach, Settings};
 
-/// What the page says of Trek's iPhone app before the phone server runs: it isn't on the App Store
-/// yet, and an Android phone's browser does the same meanwhile (the web remote is for Android).
-const PHONE_APP_NOTE: &str = "Trek on iPhone shows every thread and what it needs from you, and lets you answer approvals and questions, review plans, send follow-ups and start threads, while the agents keep running here. It isn't on the App Store yet. Meanwhile an Android phone can do the same in its browser: turn this on and pair a phone's browser.";
+/// What the page says before the phone server runs: where each kind of phone gets Trek.
+const PHONE_APP_NOTE: &str = "An iPhone or iPad uses Trek from the App Store. An Android phone uses it in its browser. Turn this on, then pair it.";
+
+/// Trek on the App Store.
+const PHONE_APP_URL: &str = "https://apps.apple.com/app/trek-coding-agent-inbox/id6844135022";
 
 /// The paired devices as the page lists them: the iPhone app's pairings (one from before devices
 /// said what they are is a phone's, as the sidebar has it), then the machines that paired with
@@ -69,10 +72,10 @@ fn qr_code(code: Result<qrcode::QrCode, qrcode::types::QrError>, module: f32) ->
 }
 
 impl SettingsView {
-    /// Notifications on the phone: on its own switch. They go to each phone whose web remote asked
+    /// Settings › Notifications › Alerts on your phone: on its own switch. They go to each phone whose web remote asked
     /// for them (its browser's push service; no account, no other app), and through the ntfy app
     /// for whoever sets that up as well.
-    fn push_section(&mut self, s: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn push_section(&mut self, s: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let this = crate::words::words().this_computer;
         let theme = cx.theme().clone();
         let m = &s.mobile;
@@ -81,10 +84,15 @@ impl SettingsView {
         let needs_server = if m.enabled {
             ""
         } else {
-            " A phone's browser gets them only while Let your phone connect is on."
+            " A phone's browser gets them only while Let your phone connect is on, in Phone & Machines."
         };
         let mut out = vec![
-            Self::heading("Notifications on your phone", cx),
+            self.section(
+                Some(SettingsSection::PhoneAlerts),
+                "Alerts on your phone",
+                "",
+                cx,
+            ),
             ui::group(
                 vec![Self::row(
                     "Tell my phone when a thread needs me",
@@ -218,14 +226,14 @@ impl SettingsView {
                         .id("push-web-off")
                         .test_support()
                         .text_color(muted)
-                        .child("No phone gets them while Let your phone connect is off. Turn it on above, then pair a phone's browser with Show pairing code › A phone's browser.")
+                        .child("No phone gets them while Let your phone connect is off. Turn it on in Phone & Machines, then pair a phone's browser there.")
                         .into_any_element()
                 } else if phones.is_empty() {
                     div()
                         .id("push-web-none")
                         .test_support()
                         .text_color(muted)
-                        .child("No phone gets them yet. Pair Trek's web remote on an Android phone with Show pairing code › A phone's browser, add it to the phone's home screen, and in its Settings tap Turn on notifications.")
+                        .child("No phone gets them yet. In Phone & Machines, pair Trek's web remote on an Android phone with Show pairing code › A phone's browser. Add it to the phone's home screen, and in its Settings tap Turn on notifications.")
                         .into_any_element()
                 } else {
                     div()
@@ -422,13 +430,23 @@ impl SettingsView {
         } else if starting {
             out.push(Self::note("Starting…", cx));
         }
-        out.extend(self.push_section(s, cx));
         let Some((offer, addresses, advertise, routes, devices, connected)) = running else {
             // The paired phones stay listed with the server off, so a lost one can be unpaired
             // without letting phones connect first.
             let devices = self.workspace.read(cx).paired_devices();
             out.push(div().h(px(16.)).into_any_element());
             out.push(Self::note(PHONE_APP_NOTE, cx));
+            out.push(
+                h_flex()
+                    .pt(px(8.))
+                    .child(ui::web_link(
+                        "phone-app-store",
+                        "Trek on the App Store",
+                        PHONE_APP_URL.into(),
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
             let phone_update = self.phone_update_section(&[], cx);
             out.extend(self.paired_sections(devices, &Default::default(), false, cx));
             out.extend(phone_update);

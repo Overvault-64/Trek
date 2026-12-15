@@ -1,12 +1,13 @@
-//! The hand-built settings pages: General, Appearance, Notifications, Shortcuts, API keys,
+//! The hand-built settings pages: General, Appearance, Notifications, Shortcuts, Models' API keys,
 //! Permissions, Updates and About. The rest live in settings_view.rs.
 
+use super::connections::Tone;
 use super::{LOCKED_KEYS_NOTE, SavedKey, SettingsView};
 use crate::palette;
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
 use crate::ui::Tip as _;
-use crate::workspace::{Route, UpdateAction};
+use crate::workspace::{Route, SettingsPage, SettingsSection, UpdateAction};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -651,15 +652,15 @@ impl SettingsView {
                         )
                     }),
                     Some(Self::row(
-                        "Onboarding",
-                        "Appearance, permissions, your agents and keys, local models and your phone, one step at a time. Nothing is reset.",
-                        Button::new("show-onboarding")
+                        "Setup",
+                        "Your agents, keys, permissions and phone, in any order. Nothing is reset.",
+                        Button::new("show-setup")
                             .small()
                             .outline()
-                            .label("Show onboarding again")
+                            .label("Go through setup again")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace
-                                    .update(cx, |ws, cx| ws.open_onboarding(None, cx))
+                                    .update(cx, |ws, cx| ws.open_settings(SettingsPage::GetSetUp, cx))
                             })),
                         cx,
                     )),
@@ -934,13 +935,120 @@ impl SettingsView {
                 cx,
             ),
         ])
+        .chain(self.push_section(s, cx))
         .collect()
     }
 
-    pub(super) fn api_keys_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// A model provider's side of its row (Settings › Models): its logo, its name, and how it
+    /// stands.
+    pub(super) fn model_title(
+        agent: &AgentId,
+        name: impl Into<SharedString>,
+        status: AnyElement,
+        cx: &App,
+    ) -> AnyElement {
+        h_flex()
+            .w_full()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ui::agent_logo(agent, px(20.), cx)),
+            )
+            .child(
+                // Wraps, rather than running under the controls (a locked key's line is long).
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(text::TITLE))
+                            .font_medium()
+                            .child(name.into()),
+                    )
+                    .child(status),
+            )
+            .into_any_element()
+    }
+
+    /// Where `id`'s saved key can be found outside Trek, for its status line's tip.
+    fn key_kept_at(id: &str) -> String {
+        // Keychain Access lists it by its service name, not "Trek".
+        if cfg!(target_os = "macos") {
+            format!(
+                "In your login Keychain (Keychain Access › login › {})", // words: ok, macOS only
+                trek_core::keychain::SERVICE
+            )
+        // Credential Manager lists it under Windows Credentials by its target name, which the
+        // keyring crate makes `<account>.<service>`.
+        } else if cfg!(windows) {
+            format!(
+                "In {} (Windows Credentials › {id}.{})",
+                crate::words::words().your_credential_store,
+                trek_core::keychain::SERVICE
+            )
+        // The Secret Service keeps it under the attributes the keyring crate gives it: what
+        // Passwords and Keys (Seahorse) or `secret-tool search service …` find.
+        } else {
+            format!(
+                "In {} (service {}, account {id})",
+                crate::words::words().your_credential_store,
+                trek_core::keychain::SERVICE
+            )
+        }
+    }
+
+    /// Settings › Models, its first half: the providers paid by the key. The ones in use come
+    /// first, then the best known; the rest are one row until asked for.
+    pub(super) fn api_keys_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        /// Best-known providers shown before "Show all", whatever's set.
+        const SHOWN: usize = 4;
         let muted = cx.theme().muted_foreground;
-        let mut rows = vec![];
-        for p in DIRECT_PROVIDERS.iter().filter(|p| !p.local) {
+        // The ones in use as the page was opened: a row stays where it is while its key is saved
+        // or removed, rather than moving from under the pointer.
+        let first = match &self.keys_first {
+            Some(first) => first.clone(),
+            None => {
+                let in_use = |p: &&trek_core::catalog::DirectProvider| {
+                    self.saved_keys
+                        .get(p.id)
+                        .is_some_and(|s| !matches!(s, SavedKey::None | SavedKey::Reading))
+                        || p.env_key
+                            .is_some_and(|k| std::env::var(k).is_ok_and(|v| !v.is_empty()))
+                };
+                let first: Vec<&'static str> = DIRECT_PROVIDERS
+                    .iter()
+                    .filter(|p| !p.local)
+                    .filter(in_use)
+                    .map(|p| p.id)
+                    .collect();
+                if self.saved_keys.values().all(|s| *s != SavedKey::Reading) {
+                    self.keys_first = Some(first.clone());
+                }
+                first
+            }
+        };
+        let mut listed: Vec<&'static trek_core::catalog::DirectProvider> =
+            DIRECT_PROVIDERS.iter().filter(|p| !p.local).collect();
+        listed.sort_by_key(|p| !first.contains(&p.id));
+        let show = if self.all_api_keys {
+            listed.len()
+        } else {
+            SHOWN.max(first.len() + 1).min(listed.len())
+        };
+        // One left over is a row either way: its own.
+        let show = if listed.len() - show == 1 {
+            listed.len()
+        } else {
+            show
+        };
+        let folded = listed.split_off(show);
+        let mut rows: Vec<AnyElement> = vec![];
+        for p in listed {
             let Some(input) = self.key_inputs.get(p.id).cloned() else {
                 continue;
             };
@@ -952,96 +1060,73 @@ impl SettingsView {
             let id = p.id;
             // What asking the provider about a key just saved found.
             let check = self.workspace.read(cx).key_check_note(id).filter(|_| saved);
-            let status: SharedString = match (state, from_env) {
-                // Where to find it: Keychain Access lists it by its service name, not "Trek".
-                (SavedKey::Saved, _) if cfg!(target_os = "macos") => format!(
-                    "Saved in your login Keychain (Keychain Access › login › {})", // words: ok, macOS only
-                    trek_core::keychain::SERVICE
-                )
-                .into(),
-                // Credential Manager lists it under Windows Credentials by its target name, which
-                // the keyring crate makes `<account>.<service>`.
-                (SavedKey::Saved, _) if cfg!(windows) => format!(
-                    "Saved in {} (Windows Credentials › {id}.{})",
-                    crate::words::words().your_credential_store,
-                    trek_core::keychain::SERVICE
-                )
-                .into(),
-                // The Secret Service keeps it under the attributes the keyring crate gives it:
-                // what Passwords and Keys (Seahorse) or `secret-tool search service …` find.
-                (SavedKey::Saved, _) if cfg!(target_os = "linux") => format!(
-                    "Saved in {} (service {}, account {id})",
-                    crate::words::words().your_credential_store,
-                    trek_core::keychain::SERVICE
-                )
-                .into(),
-                (SavedKey::Saved, _) => {
-                    format!("Saved in {}", crate::words::words().your_credential_store).into()
+            let (tone, status): (Tone, SharedString) = match (state, from_env) {
+                (SavedKey::Saved, _) => match &check {
+                    Some((note, true)) => (Tone::Bad, note.clone().into()),
+                    Some((note, false)) => (Tone::Good, note.clone().into()),
+                    None => (Tone::Good, "Saved".into()),
+                },
+                (SavedKey::Locked, _) => (
+                    Tone::NeedsYou,
+                    "Saved key is locked: paste it again, or Allow access".into(),
+                ),
+                (SavedKey::Unlocking, _) => (
+                    Tone::NeedsYou,
+                    "Waiting for macOS: enter your login password".into(),
+                ),
+                (SavedKey::None, Some(k)) => {
+                    (Tone::Good, format!("Using ${k} from your shell").into())
                 }
-                (SavedKey::Locked, _) => {
-                    "Saved key is locked: paste it again, or Allow access".into()
-                }
-                (SavedKey::Unlocking, _) => "Waiting for macOS: enter your login password".into(),
-                (SavedKey::Reading, _) => "Checking…".into(),
-                (SavedKey::Saving, _) => "Saving…".into(),
-                (SavedKey::Removing, _) => "Removing…".into(),
-                (SavedKey::None, Some(k)) => format!("Using ${k} from your shell").into(),
-                (SavedKey::None, None) => "Not set".into(),
+                (SavedKey::Reading, _) => (Tone::Quiet, "Checking…".into()),
+                (SavedKey::Saving, _) => (Tone::Quiet, "Saving…".into()),
+                (SavedKey::Removing, _) => (Tone::Quiet, "Removing…".into()),
+                (SavedKey::None, None) => (Tone::Quiet, "Not set".into()),
             };
-            #[cfg(any(test, feature = "test-support"))]
-            super::shown::text(&status);
-            let title = h_flex()
-                .w_full()
-                .gap(px(10.))
-                .child(ui::agent_logo(
-                    &AgentId::Direct(p.id.to_string()),
-                    px(18.),
-                    cx,
-                ))
-                .child(
-                    // Wraps, rather than running under the controls (a locked key's line is long).
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            h_flex()
-                                .gap(px(10.))
-                                .child(div().text_size(px(text::TITLE)).font_medium().child(p.name))
-                                .children(crate::onboarding::key_page(id).filter(|_| !saved).map(
-                                    |url| {
-                                        ui::web_link(
-                                            SharedString::from(format!("key-page-{id}")),
-                                            "Get a key",
-                                            url.to_string(),
-                                            cx,
-                                        )
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(text::LABEL))
-                                .text_color(muted)
-                                .child(status),
-                        )
-                        .children(check.map(|(note, bad)| {
-                            div()
-                                .id(SharedString::from(format!("key-check-{id}")))
-                                .test_support()
-                                .text_size(px(text::LABEL))
-                                .text_color(if bad { palette::red(cx) } else { muted })
-                                .child(note)
-                        })),
-                );
+            let status: AnyElement = if state == SavedKey::None && from_env.is_none() {
+                #[cfg(any(test, feature = "test-support"))]
+                super::shown::text(&status);
+                // Nothing to have a state: where to get one is what helps.
+                h_flex()
+                    .gap(px(6.))
+                    .text_size(px(text::BODY))
+                    .line_height(relative(1.5))
+                    .text_color(muted)
+                    .child(status)
+                    .children(crate::onboarding::key_page(id).map(|url| {
+                        h_flex().gap(px(6.)).child("·").child(ui::web_link(
+                            SharedString::from(format!("key-page-{id}")),
+                            "Get a key",
+                            url.to_string(),
+                            cx,
+                        ))
+                    }))
+                    .into_any_element()
+            } else {
+                let kept = saved.then(|| Self::key_kept_at(id));
+                #[cfg(any(test, feature = "test-support"))]
+                super::shown::text(kept.as_deref().unwrap_or_default());
+                div()
+                    .id(SharedString::from(format!("key-kept-{id}")))
+                    .when_some(kept, |el, kept| el.tip(kept))
+                    .child(Self::status_line(
+                        SharedString::from(format!("key-check-{id}")),
+                        tone,
+                        status,
+                        None,
+                        cx,
+                    ))
+                    .into_any_element()
+            };
+            let title = Self::model_title(
+                &AgentId::Direct(p.id.to_string()),
+                // "Anthropic API": on this page they all are.
+                p.name.trim_end_matches(" API").to_string(),
+                status,
+                cx,
+            );
             let control = if saved {
                 h_flex()
                     .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(text::BODY))
-                            .text_color(muted)
-                            .child("••••••••"),
-                    )
                     .child(
                         // A quiet read, as everywhere: a key another copy of Trek saved says so
                         // instead of bringing up macOS's prompt.
@@ -1096,7 +1181,8 @@ impl SettingsView {
                     .into_any_element()
             };
             rows.push(Self::row(title, "", control, cx));
-            if id == "anthropic" {
+            // Only an organization's key needs one, so there's nothing to fill in before a key.
+            if id == "anthropic" && (saved || from_env.is_some()) {
                 let input = self.anthropic_workspace.clone();
                 let has = self.anthropic_workspace_saved;
                 let control = h_flex()
@@ -1132,7 +1218,53 @@ impl SettingsView {
                 ));
             }
         }
-        let mut out = vec![];
+        if !folded.is_empty() {
+            let names: Vec<&str> = folded.iter().map(|p| p.name).collect();
+            rows.push(Self::row(
+                h_flex()
+                    .w_full()
+                    .gap(px(12.))
+                    .child(h_flex().flex_none().gap(px(8.)).children(
+                        folded.iter().map(|p| {
+                            ui::agent_logo(&AgentId::Direct(p.id.to_string()), px(18.), cx)
+                        }),
+                    ))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(text::TITLE))
+                                    .font_medium()
+                                    .child(format!("{} more", folded.len())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(text::BODY))
+                                    .line_height(relative(1.5))
+                                    .text_color(muted)
+                                    .child(crate::agent_updates::and_list(&names)),
+                            ),
+                    ),
+                "",
+                Button::new("api-keys-all")
+                    .small()
+                    .outline()
+                    .label("Show all")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.all_api_keys = true;
+                        cx.notify();
+                    })),
+                cx,
+            ));
+        }
+        let mut out = vec![self.first_section(
+            Some(SettingsSection::ApiKeys),
+            "API keys",
+            crate::words::words().api_keys_note,
+            cx,
+        )];
         // Said before macOS asks anything: why, and what Allow access will bring up.
         if self
             .saved_keys
@@ -1393,6 +1525,7 @@ impl SettingsView {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .gap(px(3.))
                             .child(
                                 div()

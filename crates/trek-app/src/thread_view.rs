@@ -3854,10 +3854,10 @@ impl ThreadView {
                     }
                 });
                 let icon = match link.link {
-                    Link::Started => crate::assets::Lucide::MessageSquarePlus,
-                    Link::StartedBy => crate::assets::Lucide::CornerDownRight,
+                    Link::Started => Icon::new(crate::icons::Mark::NewThread),
+                    Link::StartedBy => Icon::new(crate::assets::Lucide::CornerDownRight),
                     Link::ContinuedIn | Link::ContinuedFrom => {
-                        crate::assets::Lucide::ArrowLeftRight
+                        Icon::new(crate::assets::Lucide::ArrowLeftRight)
                     }
                 };
                 let tip = match (link.open, link.link) {
@@ -3884,10 +3884,7 @@ impl ThreadView {
                             .size(px(22.))
                             .child(match &link.agent {
                                 Some(a) => crate::ui::agent_logo(a, px(22.), cx),
-                                None => Icon::new(icon)
-                                    .size(px(18.))
-                                    .text_color(muted)
-                                    .into_any_element(),
+                                None => icon.size(px(18.)).text_color(muted).into_any_element(),
                             })
                             .child(
                                 div()
@@ -3974,7 +3971,7 @@ impl ThreadView {
                                         .hover(|s| s.bg(theme.list_hover))
                                         .on_click(go)
                                 })
-                                .child(Icon::new(icon).xsmall().text_color(muted))
+                                .child(icon.xsmall().text_color(muted))
                                 .child(link.link.label())
                                 .child(
                                     div()

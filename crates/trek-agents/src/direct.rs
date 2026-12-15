@@ -148,7 +148,7 @@ fn unreachable(host: Option<&str>, connect: bool, raw: &str) -> String {
 /// What a key the provider turned down (a 401, or a 400 or 403 that says the key isn't valid)
 /// adds to its words: where to put that right.
 const KEY_REFUSED: &str =
-    "Check the key in Settings → API Keys, or paste a new one there if it was revoked.";
+    "Check the key in Settings → Models, or paste a new one there if it was revoked.";
 
 fn key_refused(status: u16, message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
@@ -772,7 +772,7 @@ pub async fn run_with(
         None => match secrets::api_key_lookup(provider.id) {
             trek_core::keychain::Lookup::Found(k) => Some(k),
             trek_core::keychain::Lookup::Locked if !provider.local => bail!(
-                "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → API Keys to allow access or paste it again.",
+                "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → Models to allow access or paste it again.",
                 provider.name
             ),
             _ => None,
@@ -780,7 +780,7 @@ pub async fn run_with(
     };
     if !provider.local && key.is_none() {
         bail!(
-            "No API key for {}. Add one in Settings → API Keys.",
+            "No API key for {}. Add one in Settings → Models.",
             provider.name
         );
     }
@@ -6364,7 +6364,7 @@ mod tests {
             &reqwest::header::HeaderMap::new(),
             "400 Bad Request: max_tokens: too large".into(),
         );
-        assert!(!e.to_string().contains("API Keys"));
+        assert!(!e.to_string().contains("Settings → Models"));
     }
 
     /// No connection says which host and what to check, not reqwest's "error sending request for
@@ -6811,7 +6811,7 @@ mod tests {
         let (events_tx, _events) = async_channel::unbounded();
         let err = run(config, commands_rx, events_tx).await.unwrap_err();
         assert!(
-            err.to_string().contains("locked") && err.to_string().contains("Settings → API Keys"),
+            err.to_string().contains("locked") && err.to_string().contains("Settings → Models"),
             "{err}"
         );
     }

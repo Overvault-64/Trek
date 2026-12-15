@@ -149,7 +149,7 @@ colours and fonts. JSON in a file, or the same as a TOML table.
   `music`, `headphones`, `coffee`, `gamepad-2`, `book-open`, `notebook-pen`, `list-todo`,
   `square-kanban`, `blocks`, `puzzle`, `terminal`, `bug`, `rocket`, `sparkles`, `hand`, `eye`,
   `pin`, `inbox`, `archive`, `users`, `image`, `link`, `git-branch`, `chart-bar-big`,
-  `chart-spline`, `sun`, `moon`, `cloud`, `leaf`; one Trek doesn't carry shows a puzzle piece).
+  `chart-spline`, `sun`, `moon`, `cloud`, `leaf`; one Trek doesn't carry shows blocks).
 - `button` (`text`, `on`: an action).
 - `meter` (`value`, `max`), `spark` (`values`: a path to a list of numbers), `image` (`src`: a
   file in the plugin), `spacer`, `divider`.
