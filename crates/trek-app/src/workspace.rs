@@ -47,6 +47,7 @@ pub mod secret_use;
 pub use secret_use::FillPage;
 pub mod shop;
 pub mod split;
+pub mod staff_digest;
 pub(crate) mod study;
 pub mod sub_agents;
 pub mod switching;
@@ -3112,6 +3113,7 @@ impl Workspace {
             this.persist_all();
             // What's typed and what's queued behind a turn comes back with the thread.
             this.save_unsent();
+            trek_core::staff::writer::flush();
             // Every way out ends what Trek started (the menu's Quit, the Dock, a logout): agents
             // and language servers sit in process groups of their own, which no hang-up reaches.
             this.shutdown_sessions();

@@ -265,7 +265,7 @@ pub fn remote_server(name: &str, trek_mcp: &str, env: Vec<(String, String)>) -> 
 
 /// The remote server `s` as Trek asks it: its own headers read back from the Keychain (so off
 /// the main thread), and whether its sign-in goes along.
-fn target_of(s: &McpServerConfig) -> Option<Target> {
+pub(super) fn target_of(s: &McpServerConfig) -> Option<Target> {
     Some(Target {
         name: s.name.clone(),
         url: s.url.clone()?,

@@ -141,7 +141,7 @@ fn lower_escapes(text: &str) -> String {
 }
 
 /// Every byte outside letters, digits and `kept` as `%XX` (a space as `+`, with `plus`).
-fn percent_encode(value: &str, kept: &str, plus: bool) -> String {
+pub(crate) fn percent_encode(value: &str, kept: &str, plus: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
         if b.is_ascii_alphanumeric() || b.is_ascii() && kept.contains(b as char) {

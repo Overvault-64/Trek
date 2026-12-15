@@ -1,0 +1,539 @@
+//! The product digest on the Staff page (its Digest tab): what Trek reads about the owner's
+//! product, when, who gets it, and whether it waits for an OK. And the posts the marketing lead
+//! drafted, over the requests: the text, Copy, and a button that opens where it goes. Trek posts
+//! none of them. The rules are `trek_core::staff::{digest, drafts}`;
+//! `crate::workspace::staff_digest` does the work.
+
+use super::{
+    BotsView, avatar, caption, clock, control_row, next_words, one_line, section,
+};
+use crate::scale::{radius, text, to_rems};
+use crate::workspace::staff_digest::Options;
+use crate::workspace::{Route, SettingsPage};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use trek_core::bots::Platform;
+use trek_core::bots::schedule::Schedule;
+use trek_core::staff::digest::{Pick, Reading, Source};
+use trek_core::staff::drafts::Draft;
+
+/// The hours a digest can be made at.
+const HOURS: std::ops::RangeInclusive<u32> = 5..=22;
+
+/// What's picked in the menu of days.
+#[derive(Clone, Copy, PartialEq)]
+enum Days {
+    All,
+    Weekdays,
+    Asked,
+}
+
+impl Days {
+    const ALL: [Days; 3] = [Days::All, Days::Weekdays, Days::Asked];
+
+    fn of(s: Option<Schedule>) -> Days {
+        match s {
+            Some(Schedule::Weekday { .. }) => Days::Weekdays,
+            Some(_) => Days::All,
+            None => Days::Asked,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Days::All => "Every day",
+            Days::Weekdays => "Weekdays",
+            Days::Asked => "Only when I ask",
+        }
+    }
+
+    fn at(self, hour: u32) -> Option<Schedule> {
+        match self {
+            Days::All => Some(Schedule::Day { hour, minute: 0 }),
+            Days::Weekdays => Some(Schedule::Weekday { hour, minute: 0 }),
+            Days::Asked => None,
+        }
+    }
+}
+
+fn hour_of(s: Option<Schedule>) -> u32 {
+    match s {
+        Some(Schedule::Day { hour, .. } | Schedule::Weekday { hour, .. }) => hour,
+        _ => 8,
+    }
+}
+
+/// What the button that opens a draft's place says.
+fn opens_label(d: &Draft) -> String {
+    let place = d.known().map_or(d.place.as_str(), |p| p.name());
+    match d.answers() {
+        true => format!("Open the post on {place}"),
+        false => format!("Open {place}"),
+    }
+}
+
+impl BotsView {
+    /// The Digest tab is opened: its one field says what's saved.
+    pub(super) fn digest_opened(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let vendor = {
+            let ws = self.workspace.read(cx);
+            ws.staff().digest.reading(Source::AppStore).vendor
+        };
+        self.fields
+            .vendor
+            .update(cx, |s, cx| s.set_value(vendor, window, cx));
+    }
+
+    pub(super) fn digest_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let ws = self.workspace.read(cx);
+        let digest = ws.staff().digest.clone();
+        let reader = ws.staff().marketing().and_then(|b| ws.bot(b)).cloned();
+        let (cant, busy) = (ws.digest_cant(), ws.digest_busy());
+        let offered: Vec<Source> = Source::ALL
+            .into_iter()
+            .filter(|s| !ws.digest_connections(*s).is_empty())
+            .collect();
+        let who = reader.as_ref().map_or("your bot".into(), |b| b.name.clone());
+        let mut out = vec![caption(
+            format!(
+                "How your product is doing, for {who} to work from. Trek reads it on this computer and takes out names, addresses and keys before {who} gets it."
+            ),
+            cx,
+        )];
+
+        // What it reads.
+        out.push(section("What it reads", cx));
+        let rows: Vec<AnyElement> = offered
+            .iter()
+            .enumerate()
+            .map(|(i, s)| self.source_row(i, *s, digest.reading(*s), cx))
+            .collect();
+        if !rows.is_empty() {
+            out.push(
+                v_flex()
+                    .id("digest-sources")
+                    .test_support()
+                    .rounded(px(radius::CARD))
+                    .border_1()
+                    .border_color(theme.foreground.opacity(0.08))
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+        if offered.len() < Source::ALL.len() {
+            out.push(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .when(offered.is_empty(), |el| {
+                        el.child(caption("It reads the accounts connected to Trek.", cx))
+                    })
+                    .child(
+                        Button::new("digest-connect")
+                            .small()
+                            .map(|b| match offered.is_empty() {
+                                true => b.outline(),
+                                false => b.ghost(),
+                            })
+                            .label("Add a connection")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+                                })
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        // When, and to whom.
+        out.push(section("When", cx));
+        out.push(control_row(
+            "Make one",
+            match digest.next(trek_core::store::now_ms()) {
+                Some(at) if cant.is_none() => format!("The next is {}.", next_words(at)),
+                _ => "It's skipped when there's nothing new.".into(),
+            },
+            self.when_picker(digest.schedule, cx),
+            cx,
+        ));
+        if reader
+            .as_ref()
+            .is_some_and(|b| b.platform == Platform::GrokBot)
+        {
+            out.push(control_row(
+                "Send without asking",
+                format!("{who} runs outside Trek. Off, each digest waits for your OK."),
+                Switch::new("digest-unasked")
+                    .checked(digest.unasked)
+                    .small()
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.workspace
+                            .update(cx, |ws, cx| ws.digest_unasked(on, cx));
+                    }))
+                    .into_any_element(),
+                cx,
+            ));
+        }
+        let said = match (&cant, busy, &digest.note) {
+            (_, true, _) => Some("Reading…".to_string()),
+            (Some(why), ..) => Some(why.clone()),
+            (None, _, Some((at, note))) => Some(format!("{}: {note}", clock(*at))),
+            _ => None,
+        };
+        out.push(
+            h_flex()
+                .flex_wrap()
+                .pt(px(8.))
+                .gap(px(10.))
+                .child(
+                    Button::new("digest-make")
+                        .small()
+                        .outline()
+                        .label("Make one now")
+                        .loading(busy)
+                        .disabled(cant.is_some() || busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let made = this.workspace.update(cx, |ws, cx| ws.digest_make(cx));
+                            if let Err(why) = made {
+                                this.staff.say(why, true);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .when(reader.is_none(), |el| {
+                    el.child(
+                        Button::new("digest-who")
+                            .small()
+                            .ghost()
+                            .label("Choose the staff")
+                            .on_click(cx.listener(|this, _, _, cx| this.staff_choose(cx))),
+                    )
+                })
+                .when_some(said, |el, words| {
+                    el.child(
+                        div()
+                            .id("digest-said")
+                            .test_support()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .text_size(px(text::LABEL))
+                            .text_color(theme.muted_foreground)
+                            .child(words),
+                    )
+                })
+                .into_any_element(),
+        );
+        out
+    }
+
+    /// One place it reads: its switch and, on, what's asked about there.
+    fn source_row(&self, i: usize, s: Source, r: Reading, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let options = self.workspace.read(cx).digest_options(s).cloned();
+        let failed = match &options {
+            Some(Options::Failed(why)) => Some(format!("It couldn't be listed: {why}")),
+            _ => r.failed.clone(),
+        };
+        v_flex()
+            .id(("digest-source", i))
+            .test_support()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(9.))
+            .when(i > 0, |el| {
+                el.border_t_1().border_color(theme.foreground.opacity(0.06))
+            })
+            .child(control_row(
+                s.name(),
+                s.reads(),
+                Switch::new(("digest-on", i))
+                    .checked(r.on)
+                    .small()
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.workspace
+                            .update(cx, |ws, cx| ws.digest_switch(s, on, cx));
+                    }))
+                    .into_any_element(),
+                cx,
+            ))
+            .when(r.on, |el| {
+                el.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(self.pick_menu(i, s, &r, options, cx))
+                        .when(s == Source::AppStore, |el| el.child(self.vendor_field(&r, cx))),
+                )
+                .when_some(failed, |el, why| {
+                    el.child(
+                        div()
+                            .id(("digest-failed", i))
+                            .test_support()
+                            .text_size(px(text::LABEL))
+                            .text_color(crate::palette::failed(cx))
+                            .child(why),
+                    )
+                })
+            })
+            .into_any_element()
+    }
+
+    /// Which of the owner's projects, apps or repositories.
+    fn pick_menu(
+        &self,
+        i: usize,
+        s: Source,
+        r: &Reading,
+        options: Option<Options>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let now = r.pick.clone();
+        let listed: Vec<Pick> = match &options {
+            Some(Options::Listed(l)) => l.clone(),
+            _ => vec![],
+        };
+        let empty = matches!(&options, Some(Options::Listed(l)) if l.is_empty());
+        let label = match (&now, &options) {
+            (Some(p), _) => one_line(&p.label, 40),
+            (None, Some(Options::Listing)) => "Looking…".into(),
+            (None, _) if empty => format!("No {} found", s.what()),
+            (None, _) => format!("Choose the {}", s.what()),
+        };
+        // Listed again when there's nothing to choose from: after a relaunch, or a failure.
+        if listed.is_empty() {
+            return Button::new(("digest-pick", i))
+                .small()
+                .outline()
+                .label(label)
+                .disabled(matches!(options, Some(Options::Listing)))
+                .tooltip(format!("Look for your {}s", s.what()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace.update(cx, |ws, cx| ws.digest_list(s, cx))
+                }))
+                .into_any_element();
+        }
+        let ws = self.workspace.downgrade();
+        Button::new(("digest-pick", i))
+            .small()
+            .outline()
+            .label(label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                for p in &listed {
+                    let (ws, pick) = (ws.clone(), p.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(p.label.clone())
+                            .checked(now.as_ref() == Some(p))
+                            .on_click(move |_, _, cx| {
+                                let _ = ws.update(cx, |ws, cx| ws.digest_pick(s, pick.clone(), cx));
+                            }),
+                    );
+                }
+                menu.scrollable(true).max_h(px(320.))
+            })
+            .into_any_element()
+    }
+
+    /// The number App Store Connect gives sales reports by.
+    fn vendor_field(&self, r: &Reading, cx: &mut Context<Self>) -> AnyElement {
+        let typed = self.fields.vendor.read(cx).value().trim().to_string();
+        h_flex()
+            .id("digest-vendor")
+            .test_support()
+            .flex_1()
+            .min_w(px(230.))
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.fields.vendor).small()),
+            )
+            .when(typed != r.vendor, |el| {
+                el.child(
+                    Button::new("digest-vendor-save")
+                        .small()
+                        .outline()
+                        .label("Save")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let typed = this.fields.vendor.read(cx).value().to_string();
+                            this.workspace
+                                .update(cx, |ws, cx| ws.digest_vendor(&typed, cx));
+                            this.digest_opened(window, cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The days, and the hour.
+    fn when_picker(&self, now: Option<Schedule>, _: &Context<Self>) -> AnyElement {
+        let (days, hour) = (Days::of(now), hour_of(now));
+        let set = |ws: WeakEntity<crate::workspace::Workspace>, to: Option<Schedule>| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = ws.update(cx, |ws, cx| ws.digest_schedule(to, cx));
+            }
+        };
+        let (ws, again) = (self.workspace.downgrade(), self.workspace.downgrade());
+        h_flex()
+            .flex_none()
+            .gap(px(6.))
+            .child(
+                Button::new("digest-days")
+                    .small()
+                    .outline()
+                    .label(days.label())
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for d in Days::ALL {
+                            menu = menu.item(
+                                PopupMenuItem::new(d.label())
+                                    .checked(d == days)
+                                    .on_click(set(ws.clone(), d.at(hour))),
+                            );
+                        }
+                        menu
+                    }),
+            )
+            .when(days != Days::Asked, |el| {
+                el.child(
+                    Button::new("digest-hour")
+                        .small()
+                        .outline()
+                        .label(format!("{hour:02}:00"))
+                        .dropdown_caret(true)
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for h in HOURS {
+                                menu = menu.item(
+                                    PopupMenuItem::new(format!("{h:02}:00"))
+                                        .checked(h == hour)
+                                        .on_click(set(again.clone(), days.at(h))),
+                                );
+                            }
+                            menu.scrollable(true).max_h(px(320.))
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    // ---------- drafts ----------
+
+    /// The posts waiting for the owner, newest first.
+    pub(super) fn draft_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let drafts = self.workspace.read(cx).staff().drafts.clone();
+        drafts
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, d)| self.draft_card(i, d, cx))
+            .collect()
+    }
+
+    fn draft_card(&self, i: usize, d: &Draft, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let bot = self.workspace.read(cx).bot(&d.from).cloned();
+        let name = bot.as_ref().map_or("A bot".into(), |b| b.name.clone());
+        let place = d.known().map_or(d.place.clone(), |p| p.name().to_string());
+        let what = match d.answers() {
+            true => format!("{name} wrote an answer for {place}"),
+            false => format!("{name} wrote a post for {place}"),
+        };
+        let copied = self.staff.copied.as_deref() == Some(&d.id);
+        let (text, id, gone, opens) = (d.text.clone(), d.id.clone(), d.id.clone(), d.opens());
+        v_flex()
+            .id(("draft", i))
+            .test_support()
+            .w_full()
+            .px(px(16.))
+            .py(px(12.))
+            .gap(px(10.))
+            .rounded(px(radius::CARD))
+            .border_1()
+            .border_color(crate::palette::needs_you(cx).opacity(0.35))
+            .child(
+                h_flex()
+                    .gap(px(9.))
+                    .children(bot.as_ref().map(|b| avatar(b, 24.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(text::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(what),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(to_rems(text::META))
+                            .text_color(theme.muted_foreground)
+                            .child(clock(d.at)),
+                    ),
+            )
+            .child(
+                // As text, whatever is in it.
+                div()
+                    .id(("draft-text", i))
+                    .test_support()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(px(radius::BUTTON))
+                    .bg(theme.foreground.opacity(0.04))
+                    .text_size(px(text::BODY))
+                    .line_height(relative(1.5))
+                    .child(SharedString::from(d.text.clone())),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(6.))
+                    .child(
+                        Button::new(("draft-done", i))
+                            .small()
+                            .ghost()
+                            .label("Done")
+                            .tooltip("Take it off this list")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.staff_draft_done(&gone, cx);
+                                });
+                            })),
+                    )
+                    .child(
+                        Button::new(("draft-copy", i))
+                            .small()
+                            .outline()
+                            .label(if copied { "Copied" } else { "Copy" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                this.staff.copied = Some(id.clone());
+                                cx.notify();
+                            })),
+                    )
+                    .when_some(opens, |el, to| {
+                        el.child(
+                            Button::new(("draft-open", i))
+                                .small()
+                                .outline()
+                                .label(opens_label(d))
+                                .on_click(move |_, _, cx| cx.open_url(&to)),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}

@@ -19,6 +19,7 @@ mod access;
 mod activity;
 mod cast;
 mod chat_app;
+mod digest;
 mod fold;
 mod group;
 mod memory;
@@ -158,6 +159,8 @@ struct Fields {
     memory_edit: Entity<InputState>,
     /// A rule for one bot alone, as typed in its Access.
     bot_rule: Entity<InputState>,
+    /// The vendor number the product digest's sales are asked for with.
+    vendor: Entity<InputState>,
 }
 
 pub struct BotsView {
@@ -281,6 +284,9 @@ impl BotsView {
             bot_rule: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("tool mcp__github__* or command git push")
             }),
+            vendor: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Vendor number, for downloads and proceeds")
+            }),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);
@@ -297,6 +303,7 @@ impl BotsView {
             },
         ));
         subs.push(cx.observe(&fields.search, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&fields.vendor, |_, _, cx| cx.notify()));
         // What's typed after an @ changes the names suggested.
         subs.push(cx.observe(&fields.message, |_, _, cx| cx.notify()));
         BotsView {
