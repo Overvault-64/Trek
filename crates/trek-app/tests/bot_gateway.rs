@@ -263,6 +263,95 @@ fn a_message_starts_a_thread_and_the_answer_comes_back_to_the_chat() {
     });
 }
 
+/// The owner lets Quill use a secret unasked. What a chat app's people write to it is still asked
+/// about, each time, and so is all that follows in a chat they've written in.
+#[test]
+fn a_bots_secret_is_asked_about_in_a_chat_apps_thread_whatever_the_owner_granted() {
+    use serde_json::json;
+    use trek_core::secrets::grants::{self, Grant, Length};
+    run(async |cx| {
+        let value = format!("k{}", uuid::Uuid::new_v4().simple());
+        let account = trek_core::secrets::providers::keychain_account("CHAT_KEY");
+        trek_core::keychain::write(&account, &value).expect("kept");
+        let trek = open(cx);
+        let s = setup(&trek, cx);
+        pair(&trek, cx, &s).await;
+        let granted = Grant {
+            project: String::new(),
+            bot: Some(s.quill.clone()),
+            pattern: "keychain://CHAT_KEY".into(),
+            modes: vec![trek_core::secrets::Mode::File],
+            hosts: None,
+            until: None,
+            made: 0,
+            seal: String::new(),
+            exact: None,
+        };
+        grants::make(granted, Length::UntilQuit).unwrap();
+        // Whether its use in `thread` put a card up, and why it always does.
+        let asks = async |cx: &mut TestAppContext, thread: &str| {
+            let (reply, told) = async_channel::bounded(1);
+            let call = trek_app::ipc::Call {
+                thread: thread.to_string(),
+                method: trek_ipc::USE_SECRET.into(),
+                params: json!({ "reference": "keychain://CHAT_KEY", "why": "a config needs it" }),
+                reply,
+            };
+            trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+            trek.wait(cx, "a card, or the secret's use", |ws| {
+                !told.is_empty() || !ws.live[thread].permissions.is_empty()
+            })
+            .await;
+            trek.update(cx, |ws, cx| {
+                let request = ws.live[thread].permissions.first()?.request_id.clone();
+                assert!(!ws.session_approval_offered(thread, &request));
+                let why = ws.rule_asking(thread, &request).unwrap().line();
+                ws.respond(thread, &request, Decision::Deny, cx);
+                Some(why)
+            })
+        };
+        let done = async |cx: &mut TestAppContext, thread: &str| {
+            let t = thread.to_string();
+            trek.wait(cx, "the turn to end", move |ws| {
+                ws.thread_state(&t) == ThreadState::Finished
+            })
+            .await;
+        };
+
+        s.tg.says(TOBY, "Toby", "mock:say Hello.");
+        said(&trek, cx, &s, "Hello.").await;
+        let chats = thread(&trek, cx, &s).unwrap();
+        done(cx, &chats).await;
+        let why = asks(cx, &chats).await.expect("a card, granted or not");
+        assert!(why.contains("someone else writes in"), "{why}");
+        // The owner's own message there doesn't take what was written before it away.
+        trek.update(cx, |ws, cx| {
+            let text = "mock:say Mine.".to_string();
+            ws.bot_send(&s.quill, Some(chats.clone()), text, vec![], cx)
+        });
+        done(cx, &chats).await;
+        assert!(asks(cx, &chats).await.is_some(), "the owner's turn there");
+        // Nor does the chat moving on to another thread, or its bot being removed.
+        s.tg.says(TOBY, "Toby", "/new");
+        said(&trek, cx, &s, "new thread").await;
+        assert!(asks(cx, &chats).await.is_some(), "a chat's old thread");
+        trek.update(cx, |ws, cx| ws.bot_remove(&s.helper, cx));
+        assert!(asks(cx, &chats).await.is_some(), "its bot gone");
+
+        // The owner's own chat with Quill, where the grant answers.
+        trek.update(cx, |ws, cx| {
+            ws.bot_new_chat(&s.quill, "mock:say Own.".into(), vec![], cx)
+        });
+        let own = trek.read(cx, |ws, _| {
+            let quill = ws.bot(&s.quill).unwrap().trek.as_ref().unwrap();
+            quill.threads.last().unwrap().clone()
+        });
+        assert_ne!(own, chats);
+        done(cx, &own).await;
+        assert_eq!(asks(cx, &own).await, None);
+    });
+}
+
 #[test]
 fn an_approval_is_answered_from_the_chat_or_in_trek_whichever_comes_first() {
     run(async |cx| {

@@ -5103,6 +5103,18 @@ impl ThreadView {
                                         .child(why.line()),
                                 )
                             })
+                            // What a longer yes gives a bot: always in view, and not at the end
+                            // of what scrolls.
+                            .children(secret_card.as_ref().and_then(|i| i.longer.clone()).map(
+                                |words| {
+                                    div()
+                                        .id("secret-for-bot")
+                                        .test_support()
+                                        .text_size(to_rems(text::META))
+                                        .text_color(theme.muted_foreground)
+                                        .child(trek_core::approval_text::shown(&words))
+                                },
+                            ))
                             .children(writing)
                             .child(
                                 h_flex()
@@ -5118,18 +5130,23 @@ impl ThreadView {
                                             .children(hint(crate::keys::Id::DenyRequest, cx))
                                             .on_click(respond(Decision::Deny)),
                                     )
-                                    // A secret's card: allowed in this project for a while,
-                                    // as a grant, rather than for the session.
+                                    // A secret's card: allowed for a while in this project, or
+                                    // for the bot whose thread it is, as a grant, rather than
+                                    // for the session.
                                     .when_some(secret_card.clone().filter(|i| i.grants), |el, info| {
                                         let lengths = crate::workspace::secret_use::lengths(&info.references);
                                         let (ws, thread, rid) = (ws_grant.clone(), id_grant.clone(), rid_grant.clone());
+                                        let (button, label, menu_label) = match &info.bot {
+                                            Some(bot) => ("allow-bot", "Allow for this bot…", format!("Allow for {bot}")),
+                                            None => ("allow-project", "Allow in this project…", "Allow in this project".to_string()),
+                                        };
                                         el.child(
-                                            Button::new("allow-project")
+                                            Button::new(button)
                                                 .small()
                                                 .map(|b| chip_button(b, cx))
-                                                .label("Allow in this project…")
+                                                .label(label)
                                                 .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
-                                                    menu = menu.min_w(px(200.)).label("Allow in this project");
+                                                    menu = menu.min_w(px(200.)).label(menu_label.clone());
                                                     for length in lengths.clone() {
                                                         let (ws, thread, rid) = (ws.clone(), thread.clone(), rid.clone());
                                                         let label = match length {
@@ -5137,7 +5154,7 @@ impl ThreadView {
                                                             l => l.label(),
                                                         };
                                                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                                                            ws.update(cx, |ws, cx| ws.secret_allow_in_project(&thread, &rid, length, cx));
+                                                            ws.update(cx, |ws, cx| ws.secret_allow_for(&thread, &rid, length, cx));
                                                         }));
                                                     }
                                                     menu

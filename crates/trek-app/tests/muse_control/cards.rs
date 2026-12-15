@@ -747,7 +747,7 @@ fn an_answer_is_muses_in_the_thread_and_to_a_secret_the_person_granted() {
         let request = request.expect("the first one asks");
         trek.update(cx, |ws, cx| {
             let hour = trek_core::secrets::grants::Length::Hour;
-            ws.secret_allow_in_project(&id, &request, hour, cx)
+            ws.secret_allow_for(&id, &request, hour, cx)
         });
         trek.wait(cx, "what it asked for", |_| !told.is_empty())
             .await;

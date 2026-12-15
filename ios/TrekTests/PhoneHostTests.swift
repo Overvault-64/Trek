@@ -559,6 +559,42 @@ struct PhoneSharingTests {
         gate.release()
     }
 
+    /// A server of the user's own keeps its agent when its address is changed: the yes was for the
+    /// old address.
+    @Test func aQueuedMessageDoesntFollowAServerToANewAddress() async throws {
+        let gate = GateProvider()
+        let h = Harness()
+        h.host.provider = { _ in gate }
+        var address = "a.local"
+        h.host.recipient = { _ in address }
+        h.host.mayShare = { _ in address == "a.local" }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("writing") { h.rows.contains { $0.activity == "Writing" } }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.send(threadId: tid, text: "two", mode: .queue, images: []), id: "q")
+        address = "b.local"
+        gate.release()
+        try await h.until("idle") { h.rows.last { $0.id == tid }?.runState == .idle }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(gate.calls == 1)
+    }
+
+    /// An effort the next model doesn't take would be refused on every turn, with no way to see why.
+    @Test func anotherModelGetsAnEffortItTakes() async throws {
+        let h = Harness()
+        let few = AgentOption(key: "direct:few", name: "Few", defaultModel: "few", models: [
+            ModelOption(id: "few", label: "Few", efforts: ["low", "high"]), ModelOption(id: "none", label: "None"),
+        ])
+        h.host.agents = { [agent, few] }
+        let tid = try await h.start("hi")
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: nil, effort: "max", access: nil, plan: nil), id: "p0")
+        h.host.send(.setPrefs(threadId: tid, agent: few.key, model: "few", effort: nil, access: nil, plan: nil), id: "p1")
+        try await h.until("high") { h.rows.last { $0.id == tid }?.effort == "high" }
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "none", effort: nil, access: nil, plan: nil), id: "p2")
+        try await h.until("none") { let r = h.rows.last { $0.id == tid }; return r?.model == "none" && r?.effort == nil }
+    }
+
     @Test func aQueuedPictureAModelCantSeeDoesntHoldUpWhatFollows() async throws {
         let gate = GateProvider()
         let h = Harness()

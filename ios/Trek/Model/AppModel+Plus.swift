@@ -22,11 +22,27 @@ extension AppModel {
 
     // MARK: Models on this phone
 
-    /// Whether `agent` run on `link` is a model on this phone other than Apple's on-device one
-    /// (`PlusFeature.deviceModels`). Agents on a computer never are.
+    /// Whether `agent` run on `link` is a model on this phone that comes with Plus
+    /// (`PlusFeature.deviceModels`): any but Apple's on-device one and the user's ChatGPT plan.
+    /// Agents on a computer never are.
+    ///
+    /// ChatGPT plan use stays free, with no exception to be made here: OpenAI opens it to
+    /// open-source apps, and those terms don't cover selling it (docs/PHONE_STANDALONE.md,
+    /// "ChatGPT plan").
     nonisolated static func isDeviceModel(_ agent: String?, onPhone: Bool) -> Bool {
         guard onPhone, let agent, !agent.isEmpty else { return false }
-        return agent != PhoneAgents.onDevice
+        return agent != PhoneAgents.onDevice && agent != PhoneAgents.chatGPT
+    }
+
+    /// Whether a thread may be started with `agent` on `link` now. Starting one is Plus
+    /// (`PlusFeature.newThreads`), except on the user's own ChatGPT plan.
+    func mayStart(_ agent: String?, on link: HostLink?) -> Bool {
+        (link?.isPhone == true && agent == PhoneAgents.chatGPT) || allows(.newThreads)
+    }
+
+    /// This phone, when the user's ChatGPT plan is ready on it: where free Trek starts threads.
+    var chatGPTLink: HostLink? {
+        links.first { $0.isPhone && $0.agents.contains { $0.key == PhoneAgents.chatGPT } }
     }
 
     /// Whether a thread on `link` may run `agent` now.

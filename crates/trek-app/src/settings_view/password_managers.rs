@@ -30,7 +30,7 @@ use gpui_kit::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use trek_core::secrets::doppler::{self, Doppler};
-use trek_core::secrets::grants::{self, Grant};
+use trek_core::secrets::grants::Grant;
 use trek_core::secrets::infisical::{self, Infisical};
 use trek_core::secrets::providers::{self, Bitwarden, BitwardenSecrets, OnePassword};
 use trek_core::secrets::{Provider, audit, bws};
@@ -442,17 +442,29 @@ fn or_list(names: &[&str]) -> String {
 /// What a key's row says: where agents may use it without asking, and when one last did.
 fn about_key(name: &str, grants: &[Grant], events: &[audit::Event]) -> String {
     let reference = format!("keychain://{name}");
-    let mut places: Vec<&str> = grants
-        .iter()
-        .filter(|g| g.pattern == reference)
-        .map(|g| g.project.as_str())
-        .collect();
-    places.sort_unstable();
-    places.dedup();
-    let allowed = match places.len() {
-        0 => "Asks you before each use".to_string(),
-        1 => "Allowed in 1 project".to_string(),
-        n => format!("Allowed in {n} projects"),
+    // A bot's grant is that bot's alone, in no project.
+    let given = |bot: bool| {
+        let whose = |g: &Grant| match bot {
+            true => g.bot.clone(),
+            false => g.bot.is_none().then(|| g.project.clone()),
+        };
+        grants
+            .iter()
+            .filter(|g| g.pattern == reference)
+            .filter_map(whose)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    };
+    let count = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    let allowed = match (count(given(false), "project"), count(given(true), "bot")) {
+        (None, None) => "Asks you before each use".to_string(),
+        (Some(projects), None) => format!("Allowed in {projects}"),
+        (None, Some(bots)) => format!("Allowed for {bots}"),
+        (Some(projects), Some(bots)) => format!("Allowed in {projects} and for {bots}"),
     };
     let used = events
         .iter()
@@ -812,16 +824,7 @@ impl SettingsView {
             .as_ref()
             .and_then(|p| p.keychain.iter().find(|(n, _)| *n == name))
             .map(|(_, has)| *has);
-        let mut grants = grants::in_memory();
-        grants.extend(
-            self.workspace
-                .read(cx)
-                .settings
-                .secrets
-                .grants
-                .iter()
-                .cloned(),
-        );
+        let grants = self.workspace.read(cx).secret_grants(None);
         let about = match has {
             Some(Some(false)) => format!(
                 "Missing from {}. Replace it, or remove it here.",
@@ -2122,30 +2125,12 @@ impl Render for ActivitySheet {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let ws = self.workspace.read(cx);
-        let mut grants_now: Vec<Grant> = grants::in_memory();
-        grants_now.extend(ws.settings.secrets.grants.iter().cloned());
-        let project_name = |id: &str| {
-            ws.projects
-                .iter()
-                .find(|p| p.id == id)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "a project".into())
-        };
+        let grants_now: Vec<Grant> = ws.secret_grants(None);
         let grant_rows: Vec<AnyElement> = grants_now
             .iter()
             .enumerate()
             .map(|(i, g)| {
-                let how = match (g.until, g.seal.is_empty()) {
-                    (Some(_), _) => "for an hour",
-                    (None, true) => "until Trek quits",
-                    (None, false) => "always",
-                };
-                let to = match &g.hosts {
-                    Some(h) if h.is_empty() => " · to no host a command names".to_string(),
-                    Some(h) => format!(" · to {}", h.join(", ")),
-                    None => String::new(),
-                };
-                let line = format!("{} in {} · {how}{to}", g.pattern, project_name(&g.project));
+                let line = ws.secret_grant_line(g, true);
                 let grant = g.clone();
                 let workspace = self.workspace.clone();
                 h_flex()
@@ -2276,7 +2261,7 @@ impl Render for ActivitySheet {
                 div()
                     .text_size(px(text::LABEL))
                     .text_color(muted)
-                    .child("None. A card's \"Allow in this project…\" makes one.")
+                    .child("None. A card's \"Allow in this project…\" makes one, or \"Allow for this bot…\" in a bot's thread.")
                     .into_any_element()
             } else {
                 v_flex().children(grant_rows).into_any_element()
@@ -2410,12 +2395,14 @@ mod tests {
         use super::about_key;
         let grant = |project: &str, pattern: &str| super::Grant {
             project: project.into(),
+            bot: None,
             pattern: pattern.into(),
             modes: vec![],
             hosts: None,
             until: None,
             made: 0,
             seal: String::new(),
+            exact: None,
         };
         assert_eq!(
             about_key("GITHUB_TOKEN", &[], &[]),
@@ -2440,6 +2427,23 @@ mod tests {
         assert_eq!(
             about_key("GITHUB_TOKEN_2", &grants, &[used]),
             "Allowed in 1 project · not used yet"
+        );
+        // One bot's, beside a project's and alone.
+        let for_bot = |id: &str| Grant {
+            bot: Some(id.into()),
+            ..grant("", "keychain://GITHUB_TOKEN")
+        };
+        assert_eq!(
+            about_key("GITHUB_TOKEN", &[for_bot("x"), for_bot("x")], &[]),
+            "Allowed for 1 bot · not used yet"
+        );
+        assert_eq!(
+            about_key(
+                "GITHUB_TOKEN",
+                &[grants[0].clone(), for_bot("x"), for_bot("y")],
+                &[]
+            ),
+            "Allowed in 1 project and for 2 bots · not used yet"
         );
     }
 

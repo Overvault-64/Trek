@@ -11,13 +11,19 @@
 //! - **Allow in this project…**: for an hour, until Trek quits, or always (one exact reference
 //!   only). On the phone and in the editor's card that is "Allow for session", which makes a grant
 //!   until Trek quits (the phone asks for Face ID first, and only when the Mac lets phones do it).
+//! - **Allow for this bot…**, in a bot's thread: the same lengths, for that bot alone and in no
+//!   project's name. It answers in the owner's own chats with the bot and on its schedule's runs.
+//!   Where someone else's words begin the work (a chat app, a group, the staff, Muse, a plugin),
+//!   each use asks ([`Workspace::secret_each_time`]).
 //!
 //! Only after a yes does Trek fetch the value (a Keychain read, or the provider's own CLI), off the
 //! main thread; it is registered for scrubbing, used, and dropped. A command Trek
 //! runs is still subject to the user's deny rules, and one that a rule asks about, or that the
 //! thread's level would ask about (below Auto), or that Codex's sandbox would have held (below
-//! Full access), gets its card even under a grant. Every request, answer and outcome goes to the
-//! audit log (`secrets::audit`).
+//! Full access), gets its card even under a grant. A bot is never at Full access and asks first
+//! unless its owner says otherwise, so there its grant is for the one command the card showed, to
+//! the letter: that's been asked about, and any other still is. Every request, answer and outcome
+//! goes to the audit log (`secrets::audit`).
 
 use super::{Item, Workspace};
 use crate::ipc::{Call, Reply};
@@ -27,7 +33,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use trek_agents::Decision;
-use trek_core::secrets::grants::{self, Grant, Length};
+use trek_core::secrets::grants::{self, Exact, Grant, Length, Whose};
 use trek_core::secrets::{Mode, Provider, Reference, audit, hosts, providers, run};
 use trek_core::{AgentId, HandHolding};
 use zeroize::Zeroizing;
@@ -50,8 +56,8 @@ pub fn is_card(request_id: &str) -> bool {
     request_id.starts_with(PREFIX)
 }
 
-/// The length the user picked on a card's "Allow in this project…" menu, by its request id: the
-/// card then answers "allow for session", and the grant lasts this long.
+/// The length the user picked on a card's "Allow in this project…" or "Allow for this bot…" menu,
+/// by its request id: the card then answers "allow for session", and the grant lasts this long.
 static CHOSEN: LazyLock<Mutex<HashMap<String, Length>>> = LazyLock::new(Default::default);
 
 /// An agent's reason as a card shows it: one line, with nothing in it that draws nothing or turns
@@ -87,12 +93,24 @@ pub struct CardInfo {
     /// Why it's asked every time in this thread, as `EveryTime::Trek` names it
     /// ([`Workspace::secret_each_time`]).
     pub each_time: Option<&'static str>,
+    /// The bot it would be allowed for, by name; `None`: the thread's project.
+    pub bot: Option<String>,
+    /// What allowing it for that bot gives it, said beside the choice.
+    pub longer: Option<String>,
 }
 
 /// What a card for a secret says Trek always asks about, when Muse's words are behind it.
 const MUSE_REASON: &str = "a secret in work Muse asked for";
-/// And when a bot asks.
+/// When a bot that was removed asks.
 const BOT_REASON: &str = "a secret a bot uses";
+/// When a bot asks in a group: the others' words are in what it's told.
+const GROUP_REASON: &str = "a secret a bot uses in a group";
+/// When it's the staff's work: its lead, not the owner, says what to do.
+const STAFF_REASON: &str = "a secret a bot uses in the staff's work";
+/// When a chat app's people, or a plugin, write in the bot's thread.
+const OTHERS_REASON: &str = "a secret in a bot's chat that someone else writes in";
+/// When there's no saying what a yes for longer would cover.
+const UNREAD_REASON: &str = "a bot's command when it can't tell where a secret goes";
 
 /// The references on each open card, by request id.
 static CARDS: LazyLock<Mutex<HashMap<String, CardInfo>>> = LazyLock::new(Default::default);
@@ -106,11 +124,20 @@ pub(super) fn each_time(request_id: &str) -> Option<&'static str> {
     CARDS.lock().unwrap().get(request_id)?.each_time
 }
 
+/// The bot that asks, in a thread of its own.
+#[derive(Debug, Clone)]
+struct ForBot {
+    id: String,
+    name: String,
+}
+
 /// A use being asked about.
 struct Ask {
     thread: String,
     title: String,
     project: Option<String>,
+    /// The bot whose thread it is: its grants count here, and the project's don't.
+    bot: Option<ForBot>,
     agent: String,
     mode: Mode,
     /// `(variable, reference)`.
@@ -119,6 +146,8 @@ struct Ask {
     cwd: std::path::PathBuf,
     timeout: Duration,
     hosts: Result<BTreeSet<String>, String>,
+    /// A bot's command: allowed for longer, it's this one alone.
+    only_exact: bool,
     why: String,
     /// What it fills (`Mode::Fill`).
     fill: Option<FillInto>,
@@ -229,6 +258,15 @@ impl Ask {
                 grants::fill_grantable(&f.origin) && f.sends.is_empty() && !f.scripted
             })
     }
+
+    /// Whose grants answer for it.
+    fn whose(&self) -> Option<Whose<'_>> {
+        match &self.bot {
+            Some(bot) => Some(Whose::Bot(&bot.id)),
+            None => self.project.as_deref().map(Whose::Project),
+        }
+    }
+
     fn references(&self) -> Vec<String> {
         self.secrets.iter().map(|(_, r)| r.text.clone()).collect()
     }
@@ -339,13 +377,34 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
     }
     detail.push_str(&format!("Why: {}", ask.why));
     if new_here {
+        let whose = if ask.bot.is_some() { "bot" } else { "project" };
+        detail.push_str(&format!("\nNew for this {whose}"));
         detail.push_str(if ask.mode == Mode::Fill {
-            "\nNew for this project on this page."
+            " on this page."
         } else {
-            "\nNew for this project."
+            "."
         });
     }
     (title, detail)
+}
+
+/// What "Allow for this bot…" gives the bot that asks, in words on the card that offers it.
+fn longer_for_bot(ask: &Ask) -> Option<String> {
+    let bot = &ask.bot.as_ref().filter(|_| ask.grantable())?.name;
+    let may = match (ask.mode, &ask.hosts) {
+        (Mode::Run, Ok(h)) if !ask.only_exact => format!(
+            "run any command that sends it only to {}",
+            h.iter().cloned().collect::<Vec<_>>().join(", ")
+        ),
+        (Mode::Run, _) => "run this exact command again, and no other,".to_string(),
+        (Mode::File, _) => {
+            "have it in a file again, where Trek can't see what it does with it,".to_string()
+        }
+        (Mode::Fill, _) => "fill it into this field of this site again".to_string(),
+    };
+    Some(format!(
+        "Allowed for this bot, {bot} may {may} without asking, in your chats with it and on its schedule. That holds even if something it read, such as a web page, put it up to it."
+    ))
 }
 
 /// The most secrets of one manager `list_secrets` names: an agent's context isn't a directory.
@@ -425,7 +484,8 @@ impl Workspace {
         }
     }
 
-    /// What this thread's project may use, as `list_secrets` tells the agent: never a value.
+    /// What this thread's project (or its bot) may use, as `list_secrets` tells the agent: never a
+    /// value.
     fn list_secrets(&self, thread: &str) -> String {
         let s = &self.settings.secrets;
         let project = self.thread(thread).and_then(|t| t.project_id.clone());
@@ -445,26 +505,44 @@ impl Workspace {
             }
         }
         let mut known: BTreeSet<String> = BTreeSet::new();
-        if let Some(project) = &project {
+        let bot = self.thread_bot(thread);
+        let whose = match &bot {
+            Some(bot) => Some(Whose::Bot(&bot.id)),
+            None => project.as_deref().map(Whose::Project),
+        };
+        if let Some(whose) = whose {
             let saved = grants::verified(
                 &s.grants,
                 (!s.grants.is_empty()).then(grants::key).flatten().as_ref(),
             );
             for g in grants::in_memory().iter().chain(saved.iter()) {
-                if &g.project == project {
-                    known.insert(format!("{} (granted)", g.pattern));
+                if g.is(whose) {
+                    let one = match &g.exact {
+                        Some(one) => format!(
+                            ", in {} for this command alone: {}",
+                            one.variable, one.command
+                        ),
+                        None => String::new(),
+                    };
+                    known.insert(format!("{} (granted{one})", g.pattern));
                 }
             }
             let (events, _) = audit::read(500);
-            for e in events
-                .iter()
-                .filter(|e| &e.project == project && e.kind == Some(audit::Kind::Used))
-            {
+            for e in events.iter().filter(|e| {
+                e.kind == Some(audit::Kind::Used)
+                    && match whose {
+                        Whose::Project(project) => e.project == project,
+                        Whose::Bot(id) => self.bot_of_thread(&e.thread).as_deref() == Some(id),
+                    }
+            }) {
                 known.extend(e.references.iter().cloned());
             }
         }
         if !known.is_empty() {
-            out.push_str("\nUsed or granted in this project before:\n");
+            out.push_str(match &bot {
+                Some(_) => "\nUsed by or granted to this bot before:\n",
+                None => "\nUsed or granted in this project before:\n",
+            });
             for r in known {
                 out.push_str(&format!("- {r}\n"));
             }
@@ -476,9 +554,10 @@ impl Workspace {
             if trek_ipc::browser::FILLS {
                 out.push_str(", or browser_fill_secret to sign in on a page in the Browser");
             }
-            out.push_str(match self.secret_each_time(thread) {
-                Some(_) => ". Each use asks the user in this thread, whatever they granted.",
-                None => ". Each use asks the user unless they granted it for this project.",
+            out.push_str(match (self.secret_each_time(thread), &bot) {
+                (Some(_), _) => ". Each use asks the user in this thread, whatever they granted.",
+                (None, None) => ". Each use asks the user unless they granted it for this project.",
+                (None, Some(_)) => ". Each use asks the user unless they granted it for this bot. One granted for a command alone asks for any other, so write that command the same way each time, to the letter, and run it in the same folder.",
             });
         }
         out
@@ -577,10 +656,11 @@ impl Workspace {
         } else {
             Ok(BTreeSet::new())
         };
-        Ok(Ask {
+        let mut ask = Ask {
             thread: call.thread.clone(),
             title: thread.title.clone(),
             project: thread.project_id.clone(),
+            bot: self.secret_for_bot(&call.thread),
             agent: thread.agent.display_name(),
             mode,
             secrets,
@@ -588,10 +668,18 @@ impl Workspace {
             cwd,
             timeout,
             hosts,
+            only_exact: false,
             why,
             fill: None,
             each_time: self.secret_each_time(&call.thread),
-        })
+        };
+        if ask.mode == Mode::Run && ask.bot.is_some() && ask.each_time.is_none() {
+            match self.secret_bots_command(&ask) {
+                Ok(only) => ask.only_exact = only,
+                Err(why) => ask.each_time = Some(why),
+            }
+        }
+        Ok(ask)
     }
 
     /// `browser_fill_secret` from `thread`'s agent: ask the user, then fetch what `reference`
@@ -690,6 +778,7 @@ impl Workspace {
             thread: thread.to_string(),
             title: t.title.clone(),
             project: t.project_id.clone(),
+            bot: self.secret_for_bot(thread),
             agent: t.agent.display_name(),
             mode: Mode::Fill,
             secrets: vec![(format!("FILLED_{}", field.to_uppercase()), r)],
@@ -697,6 +786,7 @@ impl Workspace {
             cwd: std::path::PathBuf::new(),
             timeout: Duration::ZERO,
             hosts: Ok(BTreeSet::from([grants::fill_target(origin, field)])),
+            only_exact: false,
             why,
             fill: Some(FillInto {
                 origin: origin.to_string(),
@@ -740,17 +830,102 @@ impl Workspace {
         }
     }
 
-    /// Why each use of a secret is asked about in `thread`, whatever the user granted its
-    /// project, if it is. "Allow in this project" is their word for their own work: it doesn't
-    /// answer a bot, nor what Muse's words set going. That's a turn they began or answered a
+    /// Why each use of a secret is asked about in `thread`, whatever the user granted its project
+    /// or its bot, if it is. A grant is their word for their own work: it doesn't answer what
+    /// Muse's words set going, nor a bot where someone else says what to do
+    /// ([`Self::secret_asks_bot`]).
+    fn secret_each_time(&self, thread: &str) -> Option<&'static str> {
+        (self.secret_muse_behind(thread).then_some(MUSE_REASON))
+            .or_else(|| self.secret_asks_bot(thread))
+    }
+
+    /// Why a bot is asked each time in `thread`, if it is one of a bot's. Its grants answer only
+    /// in its own conversations, where the owner's message or its schedule began the turn: not in
+    /// a group (the other bots' words are in what it's told), in the staff's work (its lead gives
+    /// the task), or in a chat that people reach from a chat app, or a plugin writes in. Trek
+    /// knows those people by a code they were given, not as the owner, so the owner's own phone
+    /// there asks too.
+    fn secret_asks_bot(&self, thread: &str) -> Option<&'static str> {
+        let id = self.bot_of_thread(thread)?;
+        if self.staff().whose(thread).is_some() {
+            return Some(STAFF_REASON);
+        }
+        if self.bot_group_threads(&id).iter().any(|t| t == thread) {
+            return Some(GROUP_REASON);
+        }
+        let own = (self.bot(&id).and_then(|b| b.trek.as_ref()))
+            .is_some_and(|t| t.threads.iter().any(|t| t == thread));
+        if !own {
+            return Some(BOT_REASON);
+        }
+        self.bot_hears_others(thread).then_some(OTHERS_REASON)
+    }
+
+    /// The bot whose grants count in `thread`, when it's a bot's.
+    fn secret_for_bot(&self, thread: &str) -> Option<ForBot> {
+        self.thread_bot(thread).map(|b| ForBot {
+            id: b.id,
+            name: b.name,
+        })
+    }
+
+    /// Whether the level of `thread` would ask about a command before it ran, or Codex's sandbox
+    /// would have held it: Trek runs a secret's command outside the agent's sandbox.
+    fn secret_level_asks(&self, thread: &str) -> bool {
+        self.thread(thread).is_none_or(|t| match t.hand_holding {
+            HandHolding::FullAccess => false,
+            HandHolding::Auto => t.agent == AgentId::Codex,
+            _ => true,
+        })
+    }
+
+    /// What a bot's grant for `ask`'s command would be for: any that sends the secret to the same
+    /// hosts (`false`), or this one alone, where the bot's level asks about commands, or this one
+    /// names no host. `Err`: neither says where the secret goes, so it's asked each time. That's
+    /// a command Trek can't read, or one that names no host while the bot's level asks about
+    /// commands and not edits: it may run a script the bot has changed since.
+    fn secret_bots_command(&self, ask: &Ask) -> Result<bool, &'static str> {
+        let hosts = ask.hosts.as_ref().map_err(|_| UNREAD_REASON)?;
+        let Some(thread) = self.thread(&ask.thread) else {
+            return Err(BOT_REASON);
+        };
+        let levels = [
+            Some(thread.hand_holding),
+            self.thread_bot(&ask.thread).map(|b| b.access.level()),
+        ];
+        let is = |level| levels.contains(&Some(level));
+        let asks = self.secret_level_asks(&ask.thread)
+            || is(HandHolding::Supervised)
+            || is(HandHolding::AutoAcceptEdits);
+        if hosts.is_empty() && asks && !levels.iter().all(|l| *l == Some(HandHolding::Supervised)) {
+            return Err(UNREAD_REASON);
+        }
+        Ok(asks || hosts.is_empty())
+    }
+
+    /// The command of `ask`, as a grant for it and the secret in `variable` alone names it. A
+    /// thread in no project has a new folder of its own, so that one is left out: the bot's next
+    /// run is in another.
+    fn secret_command(&self, ask: &Ask, variable: &str) -> Exact {
+        let own = ask.project.is_none()
+            && trek_core::paths::is_chat_dir(&ask.cwd)
+            && (self.thread(&ask.thread)).is_some_and(|t| t.cwd.as_deref() == Some(&*ask.cwd));
+        Exact {
+            command: ask.command.clone(),
+            variable: variable.to_string(),
+            folder: match own {
+                true => String::new(),
+                false => ask.cwd.to_string_lossy().into_owned(),
+            },
+        }
+    }
+
+    /// Whether Muse's words set going what `thread` does: a turn they began or answered a
     /// question in, and any thread started or carried on from one Muse has written in (its agent's
     /// words are all that one has, and it can be sent more of them).
-    fn secret_each_time(&self, thread: &str) -> Option<&'static str> {
-        if self.thread_bot(thread).is_some() {
-            return Some(match self.is_muse_thread(thread) {
-                true => MUSE_REASON,
-                false => BOT_REASON,
-            });
+    fn secret_muse_behind(&self, thread: &str) -> bool {
+        if self.is_muse_thread(thread) && self.thread_bot(thread).is_some() {
+            return true;
         }
         let mut seen: Vec<String> = vec![];
         let mut next = vec![thread.to_string()];
@@ -759,12 +934,12 @@ impl Workspace {
                 continue;
             }
             if self.muse_had_a_say(&id) {
-                return Some(MUSE_REASON);
+                return true;
             }
             if let Some(t) = self.thread(&id) {
                 for from in [&t.started_by, &t.continued_from].into_iter().flatten() {
                     if self.muse_wrote_in(from) {
-                        return Some(MUSE_REASON);
+                        return true;
                     }
                     next.push(from.clone());
                 }
@@ -772,7 +947,14 @@ impl Workspace {
             }
             seen.push(id);
         }
-        None
+        false
+    }
+
+    /// The rules a command of `thread`'s is held to: its bot's own, the user's, and Trek's.
+    fn secret_rules(&self, thread: &str) -> Vec<trek_core::permission_rules::PermissionRule> {
+        trek_core::permission_rules::with_built_in(&super::permission_requests::thread_rules(
+            self, thread,
+        ))
     }
 
     /// Whether the user's grants cover all of `ask` without a card, and which grant if so.
@@ -782,8 +964,10 @@ impl Workspace {
             return None;
         }
         let thread = self.thread(&ask.thread)?;
-        // Below Auto, typing a password asks, and so does having Trek type one.
+        // Below Auto, typing a password asks, and so does having Trek type one. A bot's grant is
+        // the answer to that very question: this field, of this site, for this bot.
         if ask.mode == Mode::Fill
+            && ask.bot.is_none()
             && !matches!(
                 thread.hand_holding,
                 HandHolding::Auto | HandHolding::FullAccess
@@ -793,17 +977,12 @@ impl Workspace {
         }
         if ask.mode == Mode::Run {
             // A grant never runs what the thread's level would ask about, or what Codex's
-            // sandbox would have held: Trek runs it outside the agent's sandbox.
-            let level = thread.hand_holding;
-            if !matches!(level, HandHolding::Auto | HandHolding::FullAccess) {
-                return None;
-            }
-            if thread.agent == AgentId::Codex && level != HandHolding::FullAccess {
+            // sandbox would have held. A bot's may, for the one command it was made for (`exact`).
+            if ask.bot.is_none() && self.secret_level_asks(&ask.thread) {
                 return None;
             }
             let call = run::rules_call(&ask.command);
-            let rules =
-                trek_core::permission_rules::with_built_in(&self.settings.permissions.rules);
+            let rules = self.secret_rules(&ask.thread);
             if trek_core::permission_rules::decide(&rules, &call, Some(&ask.cwd))
                 .is_some_and(|v| v.action != trek_core::permission_rules::RuleAction::Allow)
             {
@@ -815,29 +994,27 @@ impl Workspace {
         let mut all = grants::in_memory();
         all.extend(grants::verified(saved, key.as_ref()));
         let mut used = vec![];
-        for (_, r) in &ask.secrets {
+        for (variable, r) in &ask.secrets {
+            let command = self.secret_command(ask, variable);
             let g = grants::covering(
                 &all,
                 &grants::Use {
-                    project: ask.project.as_deref(),
+                    whose: ask.whose(),
                     reference: r,
                     mode: ask.mode,
                     hosts: Some(&ask.hosts),
+                    command: Some(&command),
+                    only_exact: ask.only_exact,
                 },
             )?;
-            let how = match g.until {
-                Some(_) => "for an hour",
-                None if g.seal.is_empty() => "until Trek quits",
-                None => "always",
-            };
-            used.push(format!("grant {} ({how})", g.pattern));
+            used.push(format!("grant {} ({})", g.pattern, g.length().words()));
         }
         Some(used.join(", "))
     }
 
-    /// Whether `ask` is new for its project: no grant names any of its references. Saved grants
-    /// count only with their seal, as for `secret_granted`: one an agent wrote into the settings
-    /// file doesn't take "New for this project" off the card.
+    /// Whether `ask` is new for its project, or its bot: no grant names any of its references.
+    /// Saved grants count only with their seal, as for `secret_granted`: one an agent wrote into
+    /// the settings file doesn't take "New for this project" off the card.
     fn secret_new_here(&self, ask: &Ask) -> bool {
         let saved = &self.settings.secrets.grants;
         let key = (!saved.is_empty()).then(grants::key).flatten();
@@ -846,21 +1023,14 @@ impl Workspace {
             .fill
             .as_ref()
             .map(|f| grants::fill_target(&f.origin, &f.field));
-        !grants::names_any(
-            ask.project.as_deref(),
-            &references,
-            to.as_deref(),
-            saved,
-            key.as_ref(),
-        )
+        !grants::names_any(ask.whose(), &references, to.as_deref(), saved, key.as_ref())
     }
 
     fn secret_use(&mut self, ask: Ask, to: To, cx: &mut Context<Self>) {
         // The user's deny rules hold for what Trek runs, as for the agent's own commands.
         if ask.mode == Mode::Run {
             let call = run::rules_call(&ask.command);
-            let rules =
-                trek_core::permission_rules::with_built_in(&self.settings.permissions.rules);
+            let rules = self.secret_rules(&ask.thread);
             if let Some(v) = trek_core::permission_rules::decide(&rules, &call, Some(&ask.cwd))
                 && v.action == trek_core::permission_rules::RuleAction::Deny
             {
@@ -885,6 +1055,8 @@ impl Workspace {
                 references: ask.references(),
                 grants: ask.grantable(),
                 each_time: ask.each_time,
+                bot: ask.bot.as_ref().map(|b| b.name.clone()),
+                longer: longer_for_bot(&ask),
             },
         );
         cx.spawn(async move |this, cx| {
@@ -943,8 +1115,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Grants for `ask`'s references in its project, lasting `length` (what each length allows:
-    /// "always" only for exact references). What the thread's note says.
+    /// Grants for `ask`'s references in its project, or for its bot, lasting `length` (what each
+    /// length allows: "always" only for exact references). What the thread's note says.
     fn secret_make_grants(
         &mut self,
         ask: &Ask,
@@ -952,9 +1124,16 @@ impl Workspace {
         by: &str,
         cx: &mut Context<Self>,
     ) -> String {
-        let Some(project) = ask.project.clone() else {
-            return "allowed once (this thread has no project to grant it in)".into();
-        };
+        match &ask.bot {
+            // Removed while its card was up.
+            Some(bot) if self.bot(&bot.id).is_none() => {
+                return "allowed once (the bot was removed)".into();
+            }
+            None if ask.project.is_none() => {
+                return "allowed once (this thread has no project to grant it in)".into();
+            }
+            _ => {}
+        }
         if ask.each_time.is_some() {
             return "allowed once (Trek asks each time here)".into();
         }
@@ -970,24 +1149,25 @@ impl Workspace {
             (Mode::File, _) => None,
         };
         let mut saved = false;
-        for (_, r) in &ask.secrets {
+        for (variable, r) in &ask.secrets {
             let grant = Grant {
-                project: project.clone(),
+                project: match &ask.bot {
+                    Some(_) => String::new(),
+                    None => ask.project.clone().unwrap_or_default(),
+                },
+                bot: ask.bot.as_ref().map(|b| b.id.clone()),
                 pattern: r.text.clone(),
                 modes: vec![ask.mode],
                 hosts: hosts.clone(),
                 until: None,
                 made: 0,
                 seal: String::new(),
+                exact: (ask.only_exact).then(|| self.secret_command(ask, variable)),
             };
             match grants::make(grant, length) {
                 Ok(Some(sealed)) => {
                     let list = &mut self.settings.secrets.grants;
-                    list.retain(|g| {
-                        !(g.project == sealed.project
-                            && g.pattern == sealed.pattern
-                            && g.modes == sealed.modes)
-                    });
+                    list.retain(|g| !g.same_scope(&sealed));
                     list.push(sealed);
                     saved = true;
                 }
@@ -1006,10 +1186,15 @@ impl Workspace {
             Some(h) => format!(", to {}", h.join(", ")),
             None => String::new(),
         };
-        let note = format!(
-            "allowed in this project {}{to}",
-            length.label().to_lowercase()
-        );
+        let whose = match &ask.bot {
+            Some(bot) => format!("for {}", bot.name),
+            None => "in this project".into(),
+        };
+        let one = match ask.only_exact {
+            true => ", for this command alone",
+            false => "",
+        };
+        let note = format!("allowed {whose} {}{one}{to}", length.words());
         log(ask.event(audit::Kind::Granted, by, note.clone()));
         note
     }
@@ -1161,8 +1346,8 @@ impl Workspace {
         }
     }
 
-    /// The card's menu: allow `request_id` in this project for `length`.
-    pub fn secret_allow_in_project(
+    /// The card's menu: allow `request_id` for `length`, in this project or for this bot.
+    pub fn secret_allow_for(
         &mut self,
         thread: &str,
         request_id: &str,
@@ -1181,19 +1366,84 @@ impl Workspace {
         if grant.seal.is_empty() {
             grants::revoke_in_memory(grant);
         } else {
-            self.settings.secrets.grants.retain(|g| {
-                !(g.project == grant.project && g.pattern == grant.pattern && g.made == grant.made)
-            });
+            self.settings.secrets.grants.retain(|g| !g.same(grant));
             self.save_settings(cx);
         }
+        self.secret_log_revoked(
+            grant,
+            format!("{} (this computer)", crate::remote::computer_name()),
+        );
+        cx.notify();
+    }
+
+    fn secret_log_revoked(&self, grant: &Grant, by: String) {
         log(audit::Event {
             kind: Some(audit::Kind::Revoked),
             project: grant.project.clone(),
             references: vec![grant.pattern.clone()],
-            by: format!("{} (this computer)", crate::remote::computer_name()),
+            by,
+            detail: (grant.bot.as_ref())
+                .map(|_| format!("for {}", self.secret_grant_for(grant)))
+                .unwrap_or_default(),
             ..Default::default()
         });
-        cx.notify();
+    }
+
+    /// Bot `id` is being removed: what it was allowed goes with it.
+    pub(super) fn secret_forget_bot(&mut self, id: &str, cx: &mut Context<Self>) {
+        let its = self.secret_grants(Some(id));
+        for grant in &its {
+            self.secret_log_revoked(grant, "the bot was removed".into());
+            grants::revoke_in_memory(grant);
+        }
+        let saved = &mut self.settings.secrets.grants;
+        let before = saved.len();
+        saved.retain(|g| !g.is(Whose::Bot(id)));
+        if saved.len() != before {
+            self.save_settings(cx);
+        }
+    }
+
+    /// The grants there are now, in memory then saved: all of them, or bot `bot`'s.
+    pub fn secret_grants(&self, bot: Option<&str>) -> Vec<Grant> {
+        let mut all = grants::in_memory();
+        all.extend(self.settings.secrets.grants.iter().cloned());
+        all.retain(|g| bot.is_none_or(|b| g.is(Whose::Bot(b))));
+        all
+    }
+
+    /// `grant` in a line, as it's listed beside its Revoke: what, for whom (left out where the
+    /// page is that bot's own), how long, and what it's held to.
+    pub fn secret_grant_line(&self, grant: &Grant, whose: bool) -> String {
+        let mut line = grant.pattern.clone();
+        if whose {
+            let to = if grant.bot.is_some() { "for" } else { "in" };
+            line.push_str(&format!(" {to} {}", self.secret_grant_for(grant)));
+        }
+        line.push_str(&format!(" · {}", grant.length().words()));
+        match &grant.hosts {
+            Some(h) if h.is_empty() && grant.exact.is_some() => {}
+            Some(h) if h.is_empty() => line.push_str(" · to no host a command names"),
+            Some(h) => line.push_str(&format!(" · to {}", h.join(", "))),
+            None => {}
+        }
+        if grant.modes.contains(&Mode::File) {
+            line.push_str(" · in a file");
+        }
+        if let Some(one) = &grant.exact {
+            let command = trek_core::approval_text::shown(&one.command);
+            line.push_str(&format!(" · only to run: {command}"));
+        }
+        line
+    }
+
+    /// Whom `grant` is for, by name.
+    pub fn secret_grant_for(&self, grant: &Grant) -> String {
+        match &grant.bot {
+            Some(id) => (self.bot(id)).map_or("a bot that was removed".into(), |b| b.name.clone()),
+            None => (self.projects.iter().find(|p| p.id == grant.project))
+                .map_or("a project".into(), |p| p.name.clone()),
+        }
     }
 }
 
@@ -1481,6 +1731,7 @@ mod tests {
             thread: "t".into(),
             title: "T".into(),
             project: Some("p".into()),
+            bot: None,
             agent: "Claude Code".into(),
             mode: Mode::Run,
             secrets: vec![(
@@ -1494,6 +1745,7 @@ mod tests {
                 "curl -u $STRIPE_KEY: https://api.stripe.com/v1/balance",
                 &["STRIPE_KEY".into()],
             ),
+            only_exact: false,
             why: "Check the test balance".into(),
             fill: None,
             each_time: None,
@@ -1565,6 +1817,7 @@ mod tests {
             thread: "t".into(),
             title: "T".into(),
             project: Some("p".into()),
+            bot: None,
             agent: "Claude Code".into(),
             mode: Mode::Fill,
             secrets: vec![(
@@ -1575,6 +1828,7 @@ mod tests {
             cwd: "/".into(),
             timeout: run::DEFAULT_TIMEOUT,
             hosts: Ok(BTreeSet::new()),
+            only_exact: false,
             why: "Sign in to read the invoice".into(),
             fill: Some(FillInto {
                 origin: "https://login.example.com".into(),
@@ -1727,6 +1981,7 @@ mod tests {
             thread: "t".into(),
             title: "T".into(),
             project: None,
+            bot: None,
             agent: "Codex".into(),
             mode: Mode::Run,
             secrets: vec![("K".into(), Reference::parse("keychain://K").unwrap())],
@@ -1734,6 +1989,7 @@ mod tests {
             cwd: "/".into(),
             timeout: run::DEFAULT_TIMEOUT,
             hosts: Err("it's built as it runs".into()),
+            only_exact: false,
             why: "x".into(),
             fill: None,
             each_time: None,

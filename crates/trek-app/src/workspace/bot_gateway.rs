@@ -266,6 +266,45 @@ impl Workspace {
         Some(format!("{} · {}", bot.platform.label(), bot.name))
     }
 
+    /// Whether someone other than the owner has written in `thread`, one of a Trek bot's own:
+    /// whoever reaches it from a chat app (the owner too: the app can't say who that is), or a
+    /// plugin. Once so it stays so, as their words stay in what the bot goes on from.
+    pub(super) fn bot_hears_others(&self, thread: &str) -> bool {
+        if self.bot_thread_chat(thread).is_some() {
+            return true;
+        }
+        let marked = (self.bots.bots.iter())
+            .filter_map(|b| b.trek.as_ref())
+            .any(|t| t.others.iter().any(|t| t == thread));
+        // One from before they were marked, whose chat app's bot is gone: its first message says.
+        let first = |items: &[Item]| {
+            (items.iter().find_map(|i| match i {
+                Item::User { text, .. } => Some(gateway::briefed(text)),
+                _ => None,
+            }))
+            .unwrap_or(false)
+        };
+        marked
+            || match self.live.get(thread).filter(|l| l.loaded) {
+                Some(l) => first(&l.items),
+                // One that can't be read isn't known to be the owner's alone.
+                None => (self.store.items(thread)).map_or(true, |i: Vec<Item>| first(&i)),
+            }
+    }
+
+    /// Someone other than the owner writes in `thread`: kept, when it's one of a Trek bot's own.
+    pub(crate) fn bot_others_write(&mut self, thread: &str) {
+        let its = (self.bots.bots.iter_mut())
+            .filter_map(|b| b.trek.as_mut())
+            .find(|t| t.threads.iter().any(|t| t == thread));
+        if let Some(trek) = its
+            && !trek.others.iter().any(|t| t == thread)
+        {
+            trek.others.push(thread.to_string());
+            self.bots_save();
+        }
+    }
+
     /// Try to reach `id`'s chat app now, rather than when the next try is due.
     pub fn bot_retry(&mut self, id: &str, cx: &mut Context<Self>) {
         self.gateway_reset(id);
@@ -942,6 +981,7 @@ impl Workspace {
                         cx,
                     );
                 }
+                self.bot_others_write(&thread);
                 self.send_to(&thread, text, images, cx);
                 Some(thread)
             }
@@ -960,6 +1000,7 @@ impl Workspace {
                 .unwrap_or_else(|| format!("{} couldn't start a thread.", answers.name));
             return self.gateway_say(id, &said.chat, Say::plain(words::cant_start(&why)), cx);
         };
+        self.bot_others_write(&thread);
         if let Some(link) = self.link_mut(id)
             && link.threads.get(&said.chat) != Some(&thread)
         {

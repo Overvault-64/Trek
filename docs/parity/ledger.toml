@@ -2016,14 +2016,25 @@ tests = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/refere
 [[feature]]
 id = "secret-grants-and-activity"
 area = "Agents"
-what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule, and never for a bot or work Muse asked for, which ask each time; every request, answer, use and grant is in Settings › Passwords & Keys › Activity, whose log is hash-chained and exports as CSV"
+what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule, and never for work Muse asked for, which asks each time. In a bot's thread the card allows it for that bot alone: in the owner's chats with it and on its schedule, below Auto only the exact command shown, never in a group, the staff's work or a chat app's conversation, and gone when the bot is removed; every request, answer, use and grant is in Settings › Passwords & Keys › Activity, whose log is hash-chained and exports as CSV"
 macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["route settings:passwords", "wait 400", "reveal secrets-activity", "click secrets-activity", "wait 400", "count secrets-activity-sheet 1", "key escape", "wait 400", "count secrets-activity-sheet 0"]
 how = { macos = "Grants for an hour or until Trek quits live in memory; an \"always\" grant is saved in the settings, sealed with an HMAC under a key in the Keychain, so one written there by hand doesn't count. The log is `audit/connections.jsonl` in Trek's data folder, each line holding the hash of the one before and the last hash kept in the Keychain, so an edit or a cut is said on the Activity page; lines older than a year go.", windows = "As on the Mac, with Credential Manager holding the seal's key and the log's last hash.", linux = "As on the Mac, with the Secret Service." }
-code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-core/src/settings.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/thread_view.rs"]
-tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-app/tests/password_managers.rs"]
+code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-core/src/settings.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/thread_view.rs"]
+tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-app/tests/bot_secrets.rs", "crates/trek-app/tests/bot_gateway.rs", "crates/trek-app/tests/bot_staff.rs"]
+
+[[feature]]
+id = "bot-secret-grants"
+area = "Notes"
+what = "A secret's card in a bot's thread can allow it for that bot alone, for an hour, until Trek quits or always: in the owner's chats with it and on its schedule, below Auto only the exact command shown. A group, the staff's work, a conversation a chat app or a plugin wrote in and work Muse asked for ask each time. It's revoked in the bot's settings or in Settings › Passwords & Keys › Activity, and goes with the bot"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "click bot-open-*", "wait 600", "click deny", "wait 400", "secret-use-demo", "wait 800", "count allow-bot 1", "count secret-for-bot 1", "count allow-project 0", "click allow-bot", "wait 400", "key down", "key down", "key enter", "wait 1500", "count deny 0", "secret-use-demo", "wait 1500", "count deny 0", "route bots", "wait 400", "bots group", "wait 400", "click group-open*", "wait 600", "secret-use-demo", "wait 800", "count deny 1", "count allow-bot 0", "count secret-for-bot 0", "click deny", "wait 400", "route bots", "wait 400", "bots pick 2", "wait 400", "click bot-header", "wait 600", "reveal-in bot-settings bot-secrets", "click bot-secret-revoke#0", "wait 400", "count bot-secrets 0", "click bot-settings-close", "wait 300"]
+code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/thread_view.rs"]
+tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-app/tests/bot_secrets.rs", "crates/trek-app/tests/bot_gateway.rs", "crates/trek-app/tests/bot_staff.rs"]
 
 [[feature]]
 id = "link-payments"

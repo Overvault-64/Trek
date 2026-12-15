@@ -13,12 +13,14 @@ nonisolated enum PlusFeature: String, CaseIterable, Sendable, Identifiable {
     case liveActivityRows
     /// Home Screen and Lock Screen widgets.
     case widgets
-    /// Starting a thread from the phone, on a computer or on the phone itself.
+    /// Starting a thread from the phone, on a computer or on the phone itself. One on the user's
+    /// ChatGPT plan never asks for it (`AppModel.mayStart`).
     case newThreads
     /// Running a thread on the phone itself with any model but Apple's on-device one: a provider
     /// (a key, or OpenRouter's sign-in) or a model downloaded from Hugging Face. Seeing them, in
     /// the picker and in Settings, is free; choosing one to run, adding a key or downloading one
-    /// is Plus. Apple Intelligence is never asked about.
+    /// is Plus. Apple Intelligence and the user's ChatGPT plan are never asked about
+    /// (`AppModel.isDeviceModel`).
     case deviceModels
     /// Asking Trek by voice, from Shortcuts or the Action button (the App Intents). Dictation in
     /// the composer is free.
@@ -212,7 +214,7 @@ extension PlusFeature {
         case .liveActivityRows: "A row for each thread in the Live Activity, not just the first."
         case .widgets: "Your threads at a glance on the Home Screen, as they come."
         case .newThreads: "On a computer, or on the \(ThisDevice.noun) itself, with the agent and model you pick."
-        case .deviceModels: "Claude, GPT, Gemini and hundreds more with your own key or OpenRouter, and open models that run on the \(ThisDevice.noun) itself."
+        case .deviceModels: "Claude, GPT, Gemini and hundreds more with your own key, a server of your own, and open models that run on the \(ThisDevice.noun) itself."
         case .voice: "Hear what needs you, what's running and what your agent did. Answer it, allow it, approve its plan, stop it, or start a thread with any agent and model. From Shortcuts or the Action button."
         case .themes: "Trek's themes, the Lavender and Glass icons, and the background paintings."
         case .pets: "A companion on the trail, when they come to the \(ThisDevice.noun)."
@@ -238,8 +240,8 @@ extension PlusFeature {
         case .moreComputers: "Free Trek connects one computer. Plus pairs as many as you use."
         case .liveActivityRows: "Free Trek shows one thread in the Live Activity. Plus shows them all."
         case .widgets: "Widgets come with Trek Plus."
-        case .newThreads: "Starting threads from your \(ThisDevice.noun) comes with Trek Plus."
-        case .deviceModels: "Models other than Apple Intelligence on this \(ThisDevice.noun) come with Trek Plus."
+        case .newThreads: "Starting threads from your \(ThisDevice.noun) comes with Trek Plus. On your ChatGPT plan it's free."
+        case .deviceModels: "Models other than Apple Intelligence and your ChatGPT plan come with Trek Plus on this \(ThisDevice.noun)."
         case .voice: "Asking Trek by voice comes with Trek Plus."
         case .themes: "Themes, icons and art come with Trek Plus."
         case .pets: "Pets come with Trek Plus."

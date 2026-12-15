@@ -126,6 +126,12 @@ fn goes_on(text: &str) -> bool {
     [CONTINUE, RESUME_MESSAGE].contains(&text) || is_wake(text)
 }
 
+/// Whether `text`, a message a thread was sent, is Muse's: by itself, or after who the bot is, in
+/// the first message of one of a bot's conversations (`TrekBot::first_message_remembering`).
+fn its_words(text: &str) -> bool {
+    said_by_muse(text).is_some() || (text.starts_with("You are ") && control::tells_muse(text))
+}
+
 /// Whether the last turn in `items` began with Muse's words (`Workspace::muse_began`), for a
 /// thread none has started in since it was opened. A turn can end with nothing to show for it, so
 /// the one after it may be taken for part of it.
@@ -136,7 +142,7 @@ fn began(items: &[Item]) -> bool {
             Item::User {
                 text, aside: false, ..
             } => {
-                muse = said_by_muse(text).is_some() || (muse && (open || goes_on(text)));
+                muse = its_words(text) || (muse && (open || goes_on(text)));
                 open = true;
             }
             i if ends_turn(i) => open = false,
@@ -156,7 +162,7 @@ fn had_a_say(items: &[Item]) -> bool {
                     muse &= open || goes_on(text);
                     open = true;
                 }
-                muse |= said_by_muse(text).is_some();
+                muse |= its_words(text);
             }
             i if ends_turn(i) => open = false,
             _ => {}
@@ -362,7 +368,7 @@ impl Workspace {
 
     /// Whether Muse has written in `thread`, in this turn or one before.
     pub(super) fn muse_wrote_in(&self, thread: &str) -> bool {
-        let its = |i: &Item| matches!(i, Item::User { text, .. } if said_by_muse(text).is_some());
+        let its = |i: &Item| matches!(i, Item::User { text, .. } if its_words(text));
         match self.live.get(thread).filter(|l| l.loaded) {
             Some(l) => l.items.iter().any(its),
             None => (self.store.items(thread)).is_ok_and(|i: Vec<Item>| i.iter().any(its)),
@@ -375,7 +381,7 @@ impl Workspace {
     pub(super) fn muse_begins(&self, thread: &str, text: &str) -> bool {
         let resumed =
             (self.interrupted.get(thread)).is_some_and(|o| o.state == ResumeState::Resuming);
-        said_by_muse(text).is_some()
+        its_words(text)
             || ((resumed || goes_on(text)) && self.muse_began(thread))
             || (self.live.get(thread)).is_some_and(|l| l.muse_turn.is_none())
                 && (self.delegations.get(thread)).is_some_and(|d| self.muse_began(&d.parent))

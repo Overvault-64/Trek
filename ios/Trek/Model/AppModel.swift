@@ -1269,16 +1269,16 @@ final class AppModel {
                    effort: String? = nil, access: Access? = nil, plan: Bool = false, images: [ImageUpload] = [],
                    files: [String] = [], study: StudyKind? = nil, failed: ((ErrorCode) -> Void)? = nil,
                    opened: @escaping (String) -> Void) {
-        // The sheet shows the paywall instead; this stops any other way in (AppModel+Plus.swift).
-        guard allows(.newThreads) else {
-            // What sent it stops waiting (its Send comes back) as for any refusal.
-            failed?(.notSent)
-            return askForPlus(.newThreads)
-        }
         let message = ClientMessage.newThread(projectId: project, agent: agent, model: model, text: text, worktree: worktree,
                                               effort: effort, access: access, plan: plan, images: images, files: files,
                                               study: study?.rawValue)
         let link = route(message)
+        // The sheet shows the paywall instead; this stops any other way in (AppModel+Plus.swift).
+        guard mayStart(agent, on: link) else {
+            // What sent it stops waiting (its Send comes back) as for any refusal.
+            failed?(.notSent)
+            return askForPlus(.newThreads)
+        }
         request(message) { [weak self, weak link] reply in
             if case .error(_, let code, let text) = reply {
                 self?.show(text, error: true)

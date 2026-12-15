@@ -3485,6 +3485,16 @@ fn secret_closed(text: &str) -> Option<String> {
     ))
 }
 
+/// What card `p` says on a phone: its detail, and what a yes for longer gives a bot, which the
+/// computer's card says beside its buttons.
+pub fn detail_for_phone(p: &crate::workspace::PendingPermission) -> String {
+    let longer = crate::workspace::secret_use::card_info(&p.request_id).and_then(|i| i.longer);
+    match longer {
+        Some(words) => format!("{}\n\n{words}", p.detail),
+        None => p.detail.clone(),
+    }
+}
+
 /// The requests open in thread `id`, as cards, by request id.
 fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
     let Some(live) = ws.live.get(id) else {
@@ -3500,7 +3510,7 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                     // Drawn as the Mac's card draws them: nothing in them reads as something else.
                     title: clip_text_to(&trek_core::approval_text::shown(&p.title), 64 << 10),
                     detail: clip_text_to(
-                        &trek_core::approval_text::shown(&p.detail),
+                        &trek_core::approval_text::shown(&detail_for_phone(p)),
                         MAX_PHONE_ITEM_TEXT - (64 << 10),
                     ),
                     state: tr::ApprovalState::Pending,

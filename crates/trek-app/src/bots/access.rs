@@ -1,5 +1,6 @@
 //! A Trek bot's Access in its settings (`bot-access`): its own level, the connections it's
-//! given, and rules for its threads alone (`trek_core::bots::access`). A bot moved to the safe
+//! given, rules for its threads alone (`trek_core::bots::access`), and the secrets a card let it
+//! use without asking, each to take back (`crate::workspace::secret_use`). A bot moved to the safe
 //! set shows what changed until the owner says they've seen it.
 
 use super::{BotsView, caption, section};
@@ -430,7 +431,78 @@ impl BotsView {
                 ))
                 .into_any_element(),
         );
+        out.extend(self.secrets_allowed(bot, cx));
         out
+    }
+
+    /// The secrets a card's "Allow for this bot…" lets `bot` use unasked, each with its Revoke;
+    /// nothing where it has none.
+    fn secrets_allowed(&mut self, bot: &Bot, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let ws = self.workspace.read(cx);
+        let its: Vec<_> = (ws.secret_grants(Some(&bot.id)).into_iter())
+            .map(|g| (ws.secret_grant_line(&g, false), g))
+            .collect();
+        if its.is_empty() {
+            return None;
+        }
+        let mut rows: Vec<AnyElement> = vec![];
+        for (i, (line, grant)) in its.into_iter().enumerate() {
+            rows.push(
+                h_flex()
+                    .id(("bot-secret", i))
+                    .test_support()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .when(i > 0, |el| {
+                        el.border_t_1().border_color(theme.foreground.opacity(0.06))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(text::LABEL))
+                            .child(line),
+                    )
+                    .child(
+                        Button::new(("bot-secret-revoke", i))
+                            .xsmall()
+                            .ghost()
+                            .label("Revoke")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.workspace
+                                    .update(cx, |ws, cx| ws.secret_revoke(&grant, cx));
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        Some(
+            v_flex()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child("Secrets it may use without asking"),
+                )
+                .child(
+                    v_flex()
+                        .id("bot-secrets")
+                        .test_support()
+                        .rounded(px(radius::CARD))
+                        .border_1()
+                        .border_color(theme.foreground.opacity(0.08))
+                        .children(rows),
+                )
+                .child(caption(
+                    "In your chats with it and on its schedule. In groups, the staff's work, work Muse asked for, and chats where a chat app or a plugin wrote, Trek asks each time.",
+                    cx,
+                ))
+                .into_any_element(),
+        )
     }
 
     /// Change bot `id`'s access with `f`.

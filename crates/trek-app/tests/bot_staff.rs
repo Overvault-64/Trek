@@ -650,6 +650,54 @@ fn nobody_on_the_staff_shops_and_the_lead_reaches_no_secret() {
     });
 }
 
+/// The owner lets Wren use a secret unasked. A task of the staff's is the lead's word, not
+/// theirs: there it asks each time.
+#[test]
+fn a_bots_secret_is_asked_about_in_the_staffs_work_whatever_the_owner_granted() {
+    use trek_core::secrets::grants::{self, Grant, Length};
+    run(async |cx| {
+        let value = format!("k{}", uuid::Uuid::new_v4().simple());
+        let account = trek_core::secrets::providers::keychain_account("STAFF_KEY");
+        trek_core::keychain::write(&account, &value).expect("kept");
+        let trek = open(cx);
+        let ids = staff(&trek, cx, &["Maple", "Wren"]);
+        let r = ask(&trek, cx, "mock:staff Wren=mock:say done");
+        wait(&trek, cx, &r, "Wren's answer", |r| r.done() == (1, 1)).await;
+        let thread = request(&trek, cx, &r).threads[&ids[1]].clone();
+        let granted = Grant {
+            project: String::new(),
+            bot: Some(ids[1].clone()),
+            pattern: "keychain://STAFF_KEY".into(),
+            modes: vec![trek_core::secrets::Mode::File],
+            hosts: None,
+            until: None,
+            made: 0,
+            seal: String::new(),
+            exact: None,
+        };
+        grants::make(granted, Length::UntilQuit).unwrap();
+        let (reply, told) = async_channel::bounded(1);
+        let call = trek_app::ipc::Call {
+            thread: thread.clone(),
+            method: trek_ipc::USE_SECRET.into(),
+            params: json!({ "reference": "keychain://STAFF_KEY", "why": "a config needs it" }),
+            reply,
+        };
+        trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+        trek.wait(cx, "a card, or the secret's use", |ws| {
+            !told.is_empty() || !ws.live[&thread].permissions.is_empty()
+        })
+        .await;
+        trek.read(cx, |ws, _| {
+            let card = ws.live[&thread].permissions.first();
+            let request = &card.expect("a card, granted or not").request_id;
+            assert!(!ws.session_approval_offered(&thread, request));
+            let why = ws.rule_asking(&thread, request).unwrap().line();
+            assert!(why.contains("the staff's work"), "{why}");
+        });
+    });
+}
+
 #[test]
 fn another_bots_words_never_go_on_to_a_bot() {
     run(async |cx| {

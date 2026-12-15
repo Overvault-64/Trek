@@ -1,4 +1,4 @@
-//! Password managers (Settings › Connections): agents name a secret by reference
+//! Password managers (Settings › Passwords & Keys): agents name a secret by reference
 //! (`op://vault/item/field`), Trek asks on the thread's card, fetches the value with the
 //! provider's own CLI, runs the command itself and takes the value out of what comes back. A
 //! grant in a project skips the card for what it covers (the same hosts, at Auto or Full
@@ -226,7 +226,7 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
         );
         let (request, ..) = card(&trek, cx, &id).await;
         trek.update(cx, |ws, cx| {
-            ws.secret_allow_in_project(&id, &request, Length::Hour, cx)
+            ws.secret_allow_for(&id, &request, Length::Hour, cx)
         });
         assert!(answer(cx, &rx).await.unwrap().contains("key="));
         let rx = call(
@@ -410,7 +410,7 @@ async fn asks_each_time(trek: &Trek, cx: &mut TestAppContext, id: &str, whose: &
             assert!(why.line().contains("secret"), "{}", why.line());
         });
         trek.update(cx, |ws, cx| {
-            ws.secret_allow_in_project(id, &request, Length::Hour, cx)
+            ws.secret_allow_for(id, &request, Length::Hour, cx)
         });
         answer(cx, &rx).await.unwrap();
         assert_eq!(
@@ -422,9 +422,10 @@ async fn asks_each_time(trek: &Trek, cx: &mut TestAppContext, id: &str, whose: &
 }
 
 /// "Allow in this project" is the person's word for their own work. Where Muse's words began the
-/// turn, in what that turn sets going, and in a bot's thread, each use is asked about.
+/// turn, and in what that turn sets going, each use is asked about. (A bot's threads:
+/// `bot_secrets.rs`.)
 #[test]
-fn a_grant_is_for_the_persons_own_turns_and_not_muses_or_a_bots() {
+fn a_grant_is_for_the_persons_own_turns_and_not_muses() {
     let _one = one_at_a_time();
     run(async |cx| {
         let value = made_up_value();
@@ -477,7 +478,7 @@ fn a_grant_is_for_the_persons_own_turns_and_not_muses_or_a_bots() {
                     .grants
             );
             trek.update(cx, |ws, cx| {
-                ws.secret_allow_in_project(&id, &request, Length::Hour, cx)
+                ws.secret_allow_for(&id, &request, Length::Hour, cx)
             });
             answer(cx, &rx).await.unwrap();
         }
@@ -519,35 +520,6 @@ fn a_grant_is_for_the_persons_own_turns_and_not_muses_or_a_bots() {
         });
         trek.wait_done(cx, &id, RunState::Idle).await;
         unasked(cx, &id).await;
-
-        // A bot's thread in the same project, even at the person's level.
-        let bot = trek.update(cx, |ws, cx| {
-            let new = trek_app::workspace::bots::NewTrekBot {
-                name: "Quill".into(),
-                agent: Some(common::mock()),
-                ..Default::default()
-            };
-            let bot = ws.bot_add_trek(new, cx).expect("a bot");
-            ws.bot_send(&bot, None, "mock:say hello".into(), vec![], cx);
-            bot
-        });
-        let b = bot.clone();
-        trek.wait(cx, "its thread", move |ws| {
-            let trek = ws.bot(&b).and_then(|b| b.trek.as_ref());
-            trek.is_some_and(|t| !t.threads.is_empty())
-        })
-        .await;
-        let its = trek.read(cx, |ws, _| {
-            ws.bot(&bot).unwrap().trek.as_ref().unwrap().threads[0].clone()
-        });
-        trek.wait_done(cx, &its, RunState::Idle).await;
-        trek.update(cx, |ws, _| {
-            let project = ws.thread(&id).unwrap().project_id.clone();
-            let t = ws.threads.iter_mut().find(|t| t.id == its).unwrap();
-            t.project_id = project;
-            t.hand_holding = HandHolding::FullAccess;
-        });
-        asks_each_time(&trek, cx, &its, "a bot's thread").await;
 
         for g in trek_core::secrets::grants::in_memory() {
             trek.update(cx, |ws, cx| ws.secret_revoke(&g, cx));
@@ -759,7 +731,7 @@ fn a_sign_in_is_filled_after_the_card_for_the_page_it_names() {
         let rx = fill(&trek, cx, REFERENCE, page, "password");
         let (request, ..) = card(&trek, cx, &id).await;
         trek.update(cx, |ws, cx| {
-            ws.secret_allow_in_project(&id, &request, Length::Hour, cx)
+            ws.secret_allow_for(&id, &request, Length::Hour, cx)
         });
         assert!(fill_answer(cx, &rx).await.is_ok());
         let rx = fill(&trek, cx, REFERENCE, page, "password");

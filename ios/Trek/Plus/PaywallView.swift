@@ -49,7 +49,10 @@ struct PaywallView: View {
                 VStack(spacing: 22) {
                     header
                     if entitlements.plus { status }
+                    // Asked for a thread or a model: the way that's free comes before the price.
+                    if planFirst { chatGPTPlan }
                     features
+                    if !planFirst { chatGPTPlan }
                     if !offered.isEmpty { plans }
                     // What a purchase or a restore came to, with Plus or without.
                     if let note = store.note {
@@ -172,6 +175,40 @@ struct PaywallView: View {
                 .font(.ui(.footnote))
                 .foregroundStyle(Trek.muted)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var planFirst: Bool {
+        !entitlements.plus && (feature == .newThreads || feature == .deviceModels) && ChatGPTAccounts.shared.active == nil
+    }
+
+    /// With Plus or without: the user's own ChatGPT plan, which Trek doesn't charge for.
+    private var chatGPTPlan: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                AgentGlyph(key: "openai", size: 22)
+                    .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Use your ChatGPT plan").font(.ui(.subheadline).weight(.semibold)).foregroundStyle(Trek.foreground)
+                    Text("Free in Trek, with or without Plus. Threads on this \(ThisDevice.noun) use the usage included in your ChatGPT plan or credits.")
+                        .font(.ui(.footnote)).foregroundStyle(Trek.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            BesideOrOver(spacing: 18) {
+                if ChatGPTAccounts.shared.active == nil {
+                    NavigationLink("Set it up") { ChatGPTView() }
+                        .accessibilityIdentifier("plus-chatgpt")
+                }
+                Link("Learn more", destination: ChatGPTEndpoints.help)
+            }
+            .font(.ui(.footnote).weight(.semibold))
+            .tint(Trek.link)
+            .padding(.leading, 42)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)

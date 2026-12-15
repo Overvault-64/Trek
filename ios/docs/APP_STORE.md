@@ -19,7 +19,7 @@ The build itself: `ios/scripts/testflight.sh` (README, "For the App Store").
 | Mac-installed updates | Compiled out of a store build (`TREK_APP_STORE` from `AppStore.xcconfig`), and a build without `embedded.mobileprovision` counts as a store build anyway | `Model/AppSigning.swift` |
 | Trek Driver | Not in the archive (a project of its own) | |
 | Live Activity in the store build | `testflight.sh` builds the extension and puts it inside the archived app; its version and build match the app's | `scripts/testflight.sh` |
-| Usable without a Mac | Threads on the device (Apple's on-device model, or the user's Anthropic key), and **Explore the demo** on the first, empty thread list: a Mac with 13 threads, played inside the app | `Phone/`, `Demo/MockHost.swift`, `Views/ThreadsView.swift` |
+| Usable without a Mac | Threads on the device (Apple's on-device model, open models from Hugging Face, the user's ChatGPT plan, or a provider with the user's own key), and **Explore the demo** on the first, empty thread list: a Mac with 13 threads, played inside the app | `Phone/`, `Demo/MockHost.swift`, `Views/ThreadsView.swift` |
 | Says "iPad" on an iPad | Text that names the device says iPad there (`ThisDevice.noun`) | `Design/Readable.swift` |
 
 ## The iPad layout
@@ -44,8 +44,9 @@ phone:
 
 ## App Review notes
 
-In App Store Connect, App Review Information › Notes (version 0.4.81, set through the API on
-2026-12-10; App Store Connect allows 4,000 characters). No sign-in is needed, so the demo account
+For App Store Connect, App Review Information › Notes (4,000 characters at most). Version 0.4.81
+has the notes set on 2026-12-10; those below also cover ChatGPT plans, the user's own servers and
+Hugging Face, for the next version. No sign-in is needed, so the demo account
 is empty. The contact is the one TestFlight's beta review uses.
 
 > No sign-in is needed: leave the demo account empty.
@@ -53,21 +54,22 @@ is empty. The contact is the one TestFlight's beta review uses.
 > Trek is the companion app for Trek, a free desktop app (trekdesktop.com) that runs coding agents on the user's own Mac. This app shows those agents' threads and lets the user answer their approvals, questions and plans while the work keeps running on the computer. It can also run threads on the device itself.
 >
 > HOW TO REVIEW WITHOUT A MAC
-> The app opens on an empty thread list with "Pair with your Mac" and "Explore the demo". Tap "Explore the demo" (also in Settings). It plays a Mac with sample threads, every Trek Plus feature on. Then try:
+> The app opens on an empty thread list with "Pair with your Mac", "Set up this iPhone" and "Explore the demo". Tap "Explore the demo" (also in Settings). It plays a Mac with sample threads, Plus on. Try:
 > 1. "Migrate the schema" (Needs you): it asks to run ./migrate. Tap Allow or Deny.
 > 2. "Rate limit the /login endpoint": the agent asks a question. Pick an answer.
 > 3. "Migrate settings to the v2 schema": a plan to approve or send back.
 > 4. Send a message in any thread: the demo agent answers.
 > 5. The Basecamp, Notes, Search and Settings tabs (on iPad, in the sidebar).
-> 6. Shortcuts > Library > Trek lists What Needs Me, Is My Agent Done, Allow Request, Deny Request, Start a Thread, Answer the Agent, What Did My Agent Do, Stop a Thread, Read Me the Plan and What's Running; or say "What needs me in Trek". On a locked phone each asks to unlock first.
+> 6. Shortcuts > Library > Trek lists its shortcuts; or say "What needs me in Trek". On a locked phone each asks to unlock first.
 > To leave the demo: Settings > Pair with a Mac.
 >
-> TREK PLUS (in-app purchases, new in this version)
-> Free: one paired computer, its threads, answering approvals, questions and plans, notifications, dictation. Trek Plus adds more paired computers, a Live Activity row per working thread, starting threads (on a computer or the device), models other than Apple's on the device, voice and Shortcuts, themes and icons. Products: Trek Plus Yearly and Monthly (auto-renewable, group "Trek Plus", one-week free trial as Apple's introductory offer) and Trek Plus Lifetime (non-consumable).
-> Outside the demo, Settings > Trek Plus opens the paywall, as do New thread, Add a machine..., a key or model download when they need Plus. It shows each price and the trial's terms, Restore Purchases, Redeem Code (Apple's offer code sheet, also in Settings > Trek Plus), Terms of Use (Apple's standard EULA) and the privacy policy. A sandbox purchase turns Plus on at once. Purchases go only to Apple through StoreKit; the app sends nothing about them. People who got the app from the App Store at 0.4.80 or earlier keep everything free.
+> TREK PLUS (in-app purchases)
+> Free: one paired computer, its threads, answering approvals, questions and plans, notifications, dictation. Trek Plus adds more paired computers, a Live Activity row per working thread, starting threads (on a computer or the device), models on the device other than Apple's and the ChatGPT plan, voice and Shortcuts, themes and icons. Products: Trek Plus Yearly and Monthly (auto-renewable, group "Trek Plus", one-week free trial as Apple's introductory offer) and Trek Plus Lifetime (non-consumable).
+> Outside the demo, Settings > Trek Plus opens the paywall, as do New thread, Add a machine..., a key or model download when they need Plus. It shows each price and the trial's terms, Restore Purchases, Redeem Code (Apple's offer code sheet, also in Settings > Trek Plus), Terms of Use (Apple's standard EULA) and the privacy policy. A sandbox purchase turns Plus on at once. People who got the app from the App Store at 0.4.80 or earlier keep everything free.
 >
-> THREADS ON THE DEVICE (no Mac needed, Trek Plus)
-> New thread runs on the device (Settings > This iPhone > Models): Apple's on-device model (the default), open models from Hugging Face run on the device, or a cloud provider with the user's own key (Keychain) or OpenRouter sign-in, sent straight to its API.
+> THREADS ON THE DEVICE (no Mac needed)
+> Settings > This iPhone. With Trek Plus: Apple's on-device model, open models from Hugging Face run on the device, a provider with the user's own key or sign-in, or the user's own server.
+> Free, with no Plus: the user's ChatGPT plan ("Continue with ChatGPT", OpenAI's documented sign-in for open-source apps, in the system browser). It needs the reviewer's own ChatGPT account and is optional. Trek sells nothing there and takes no payment for it.
 >
 > PAIRING WITH A REAL MAC (optional for review)
 > Trek on a Mac (Settings > Phone & Machines > Let your phone connect) shows a QR code. The phone connects straight to that Mac over the local network or the user's own Tailscale network. No Trek accounts, no Trek servers.
@@ -107,7 +109,7 @@ or keywords (guideline 2.3.7); the description names the agents it works with, a
   > - Basecamp: what needs you, what finished, and what it cost
   > - Notes, shared with Trek on your Mac
   > - A Live Activity, and Siri: "What needs me in Trek"
-  > - Threads of its own on the device, with Apple's on-device model or your own Anthropic API key
+  > - Threads of its own on the device: with your ChatGPT plan, Apple's on-device model, open models that run offline, your own API key, or a server of your own
   > - On iPad, the list and the thread side by side
   >
   > Trek works with the agents you already use, such as Claude Code, Codex, OpenCode, Cursor and GitHub Copilot, and with local models.
@@ -116,7 +118,7 @@ or keywords (guideline 2.3.7); the description names the agents it works with, a
   >
   > Pair it with Trek on a Mac, free from trekdesktop.com. No Mac yet? Start a thread on the device, or explore the demo.
   >
-  > Trek Plus adds more than one computer, a Live Activity row for each working thread, new threads and voice from your phone, any model on the device itself, and themes: monthly or yearly with a free week, or once for good. One computer and answering your agents stay free.
+  > Trek Plus adds more than one computer, a Live Activity row for each working thread, new threads and voice from your phone, any model on the device itself, and themes: monthly or yearly with a free week, or once for good. One computer, answering your agents and threads on your ChatGPT plan are free.
   >
   > Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
   > Privacy Policy: https://trekdesktop.com/privacy/
@@ -147,9 +149,10 @@ or keywords (guideline 2.3.7); the description names the agents it works with, a
   - User Content › Customer Support (the feedback message).
   - Diagnostics › Other Diagnostic Data (app and iOS version and architecture in feedback, unless turned off).
 - Messages, code and transcripts go from the device to the user's own computer, not to the developer,
-  so they are not "collected". Threads on the device with the user's own Anthropic key go straight to
-  Anthropic under the user's account; the developer has no access, so they aren't either (the privacy
-  page says so).
+  so they are not "collected". Threads on the device go straight to the service the user set up
+  (OpenAI for a ChatGPT plan or a key, Anthropic, Hugging Face and the other providers, or the user's
+  own server) under the user's account; the developer has no access, so they aren't either. The
+  privacy page has to name each of them before a build with them is released.
 - Notifications through iCloud live in the user's own private iCloud database (Apple's, which
   the developer can't read), so they are not "collected" either.
 - The app has no usage analytics and no crash reporter (Sentry and PostHog usage events are the

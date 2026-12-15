@@ -111,7 +111,8 @@ struct ModelPickerSheet: View {
         let rail = CGFloat(agents.count) * 56 + 8
         let list = CGFloat(agents.map(\.models.count).max() ?? 0) * 52 + 40
         let effort: CGFloat = currentEfforts.isEmpty ? 16 : 128
-        return min(96 + max(rail, list) + effort, 640)
+        let plan: CGFloat = agents.contains { $0.key == PhoneAgents.chatGPT } ? 44 : 0
+        return min(96 + max(rail, list + plan) + effort, 640)
     }
 
     var body: some View {
@@ -214,6 +215,11 @@ struct ModelPickerSheet: View {
                         .foregroundStyle(Trek.muted)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
+                    if shown.key == PhoneAgents.chatGPT {
+                        ChatGPTPlanRow()
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                    }
                     if shown.models.isEmpty {
                         Text("No models on offer.").font(.ui(.subheadline)).foregroundStyle(Trek.muted).padding(12)
                     }

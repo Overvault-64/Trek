@@ -1299,7 +1299,10 @@ pub fn send_to_thread(
         ),
     );
     let (id, text) = (thread.to_string(), text.to_string());
-    ws.update(cx, |ws, cx| ws.send_to(&id, text, Vec::new(), cx));
+    ws.update(cx, |ws, cx| {
+        ws.bot_others_write(&id);
+        ws.send_to(&id, text, Vec::new(), cx)
+    });
     Ok(())
 }
 

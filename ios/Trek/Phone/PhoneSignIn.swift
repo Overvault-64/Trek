@@ -7,8 +7,8 @@ import Foundation
 /// (`trek-openrouter://callback`); the app trades it, with the secret only it holds, for a key
 /// on the user's own account, kept like a pasted one.
 ///
-/// The other subscriptions can't be used here: Anthropic and Google forbid other apps from using
-/// Claude and Gemini plan sign-ins, ChatGPT's is open only to partners OpenAI approves, and
+/// ChatGPT's plan has its own (`ChatGPT.swift`). The other subscriptions can't be used here:
+/// Anthropic and Google forbid other apps from using Claude and Gemini plan sign-ins, and
 /// Copilot's needs a server running GitHub's CLI (docs/PHONE_STANDALONE.md, "Subscription
 /// sign-ins").
 nonisolated enum OpenRouterSignIn {
@@ -131,6 +131,14 @@ nonisolated enum PhoneKeyCheck: Equatable, Sendable {
                 let s = (r as? HTTPURLResponse)?.statusCode ?? 0
                 if [401, 403].contains(s) { return .refused("OpenRouter refused this key.") }
                 guard s == 200 else { return .unchecked("OpenRouter answered \(s) about the key; it's saved and will be tried when you send.") }
+            }
+            // So does Hugging Face's.
+            if p.id == HuggingFace.id {
+                var who = URLRequest(url: HuggingFace.site.appending(path: "api/whoami-v2"), timeoutInterval: 15)
+                who.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+                let s = (try await session.data(for: who, delegate: StayPut()).1 as? HTTPURLResponse)?.statusCode ?? 0
+                if [401, 403].contains(s) { return .refused("Hugging Face refused this token.") }
+                guard s == 200 else { return .unchecked("Hugging Face answered \(s) about the token; it's saved and will be tried when you send.") }
             }
             let models = PhoneCatalog.models(from: data, provider: p.id)
             if !models.isEmpty, keep() { PhoneModelLists.store(models, for: p.id) }
