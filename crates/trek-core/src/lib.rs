@@ -20,6 +20,7 @@ pub mod feeds;
 pub mod file_kind;
 pub mod git;
 pub mod google;
+pub mod ground;
 pub mod handover;
 pub mod hunks;
 pub mod import;

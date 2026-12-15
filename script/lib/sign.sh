@@ -80,6 +80,17 @@ trek_codesign_bundle() {
     [[ "${exe:t}" == "$main" ]] && continue
     codesign --force "${extra[@]}" --sign "$id" "$exe"
   done
+  # The apps inside it, each before what holds it: Trek Bots, with the entitlements for what macOS
+  # asks the owner about, and none of Trek's (script/bundle.sh lays it out).
+  local -a bots_extra=()
+  if trek_is_developer_id "$id"; then
+    bots_extra=(--options runtime --timestamp --entitlements "$TREK_SIGN_LIB/trek-bots.entitlements")
+  fi
+  local inner
+  for inner in "$app"/Contents/Helpers/*.app(N); do
+    xattr -cr "$inner"
+    codesign --force "${bots_extra[@]}" --sign "$id" "$inner"
+  done
   # In a synced folder (iCloud Documents) the file provider can put Finder metadata back on the
   # bundle between clearing it and signing, and codesign refuses "detritus": clear it, try again.
   local attempt
