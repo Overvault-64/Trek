@@ -11,8 +11,10 @@
 //! see what an agent is about to do, never what a program does once it runs.
 //!
 //! Trek adds rules of its own under the user's ([`built_in`]), which no one removes: an agent's
-//! command never reads Trek's Keychain items ([`own_secrets`]).
+//! command never reads Trek's Keychain items ([`own_secrets`]). A bot's threads have one more
+//! ([`own_apps`]): no command drives the owner's messages, contacts, calendar or reminders.
 
+pub mod own_apps;
 mod own_secrets;
 pub mod shell;
 
@@ -86,8 +88,8 @@ pub struct PermissionRule {
 impl PermissionRule {
     /// "Deny command “rm”", for where a backtick would show as one.
     pub fn shown(&self) -> String {
-        if self.is_built_in() {
-            return BUILT_IN_NAME.to_string();
+        if let Some(name) = self.built_in_name() {
+            return name.to_string();
         }
         format!(
             "{} {} “{}”",
@@ -107,15 +109,27 @@ impl PermissionRule {
 
     /// Whether this is one of Trek's own rules ([`built_in`]) rather than one the user wrote.
     pub fn is_built_in(&self) -> bool {
-        self.kind == RuleKind::Command
-            && self.action == RuleAction::Deny
-            && self.pattern == own_secrets::PATTERN
+        self.built_in_name().is_some()
+    }
+
+    /// What one of Trek's own rules is called wherever a rule is named.
+    fn built_in_name(&self) -> Option<&'static str> {
+        if self.kind != RuleKind::Command || self.action != RuleAction::Deny {
+            return None;
+        }
+        match self.pattern.as_str() {
+            own_secrets::PATTERN => Some("Trek's own rule: no reading Trek's Keychain items"),
+            own_apps::PATTERN => Some(
+                "Trek's own rule: no command of a bot's uses your messages, contacts, calendar or reminders",
+            ),
+            _ => None,
+        }
     }
 
     /// "Deny command `rm`".
     pub fn describe(&self) -> String {
-        if self.is_built_in() {
-            return BUILT_IN_NAME.to_string();
+        if let Some(name) = self.built_in_name() {
+            return name.to_string();
         }
         format!(
             "{} {} `{}`",
@@ -125,9 +139,6 @@ impl PermissionRule {
         )
     }
 }
-
-/// What Trek's own rule is called wherever a rule is named.
-const BUILT_IN_NAME: &str = "Trek's own rule: no reading Trek's Keychain items";
 
 /// Trek's own rules, in force under the user's at every level and never removed: an agent's
 /// command can't read or change the secrets Trek keeps in the Keychain (`own_secrets`).
@@ -285,7 +296,10 @@ fn catches(
         RuleKind::Tool => (call.tool.is_empty()
             || glob(&rule.pattern.to_lowercase(), &call.tool.to_lowercase()))
         .then_some((None, None)),
-        RuleKind::Command if rule.is_built_in() => own_secrets::catches(line?, &call.target),
+        RuleKind::Command if rule.is_built_in() => match rule.pattern == own_apps::PATTERN {
+            true => own_apps::catches(line?, &call.target),
+            false => own_secrets::catches(line?, &call.target),
+        },
         RuleKind::Command => {
             let line = line?;
             let pattern = command_pattern(&rule.pattern);
@@ -770,6 +784,9 @@ impl Outcome {
 
 /// What a refused agent is told: why, and not to look for a way round.
 pub fn refusal(rule: &PermissionRule) -> String {
+    if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
+        return "Refused by Trek: a bot's commands may not use the owner's Messages, Contacts, Calendar or Reminders. If the owner gave you Trek's tools for one of these, use those: they ask the owner when they should. Otherwise say what you wanted to do. Don't try another way round.".to_string();
+    }
     if rule.is_built_in() {
         return "Refused by Trek: an agent's commands may not read or change the secrets Trek keeps in the Keychain (its services dev.trek.Trek and dev.trek.Trek.shared), which hold the user's sign-ins and tokens. This holds at every access level and no rule overrides it. Don't try another way to do this: say what you wanted to do, and let the user decide.".to_string();
     }
@@ -793,6 +810,11 @@ pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
     } else {
         ""
     };
+    if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
+        return format!(
+            "Trek stopped `{shown}{cut}`: a bot's commands don't use your messages, contacts, calendar or reminders."
+        );
+    }
     if rule.is_built_in() {
         return format!(
             "Trek stopped `{shown}{cut}`: agents don't read Trek's own Keychain items."
