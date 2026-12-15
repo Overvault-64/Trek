@@ -9,7 +9,8 @@
 //! - [`store`]: the CV, the drafts and the saved jobs, in Trek's data folder;
 //! - [`facts`]: what a draft says that its sources don't;
 //! - [`github`]: the owner's profile, on their own repository alone;
-//! - [`page`]: reading a page for a bot.
+//! - [`page`]: reading a page for a bot;
+//! - [`mail`]: what's new in a mailbox, for what starts on an event.
 
 use crate::ground::{Args, DATA, tool};
 use crate::staff::bus::quote_outside;
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 
 pub mod facts;
 pub mod github;
+pub mod mail;
 pub mod page;
 pub mod store;
 

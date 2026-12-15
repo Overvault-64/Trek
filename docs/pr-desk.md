@@ -83,6 +83,35 @@ What's left:
   Its sending still asks, as any connection's does.
 - A bot that was given a mailbox and a chat app answers about mail there unasked, as before.
 
+## For the phases after this one
+
+Work that starts on an event (phase 6: a recruiter's email) needs to know that a letter came, with no
+agent running. This is all there is to call, in `workspace::desk`:
+
+| Call | Answers |
+| --- | --- |
+| `bot_mailboxes(bot)` | The Gmail accounts that bot was given and can be read this way, by connection name. Empty for the staff's lead. Offer the event only where it isn't. |
+| `bot_new_mail(bot, mailbox, since, cx)` | `desk::mail::New`: the letters since then, oldest first, and whether there were `more` than it reads at once (200 conversations; what's missing is older). |
+
+A `desk::mail::Letter` is an id, the sender's address and name, the subject and when it came. Never
+the text or a piece of it: a bot that's started reads the letter through its own connection, where
+it's quoted and the rules above hold.
+
+What it does: one search of the inbox through the owner's connection, off the main thread. It
+changes nothing, not even read or unread. A conversation the owner answered last isn't new. The
+grant is checked before the call and again after it.
+
+What's the caller's: how often to ask, the rule that says what a recruiter's letter is, and keeping
+the ids it has acted on (an id is the same each time, so a letter can be handed over twice). The
+address, name and subject are the sender's own words, on one line and with nothing hidden in them:
+quote them (`staff::bus::quote_outside`) where an agent reads them, and don't take the name for who
+it is.
+
+Outlook isn't here: its server runs as a command, only inside a bot's session.
+
+In tests, `desk::stand_in_mail` is the mailbox. Without one there's none, so no test or isolated app
+reaches a real one.
+
 ## Job search: why there's no connector
 
 - A claude.ai connector can't be given by itself. Claude Code takes one only by loading the
@@ -97,7 +126,8 @@ opens up, it's an entry in the catalog: the classifier already refuses submittin
 
 ## Tests
 
-`trek_core::desk` (parsing, quoting, the fact check, addresses, GitHub against a made-up one),
+`trek_core::desk` (parsing, quoting, the fact check, addresses, what's new in a mailbox, GitHub
+against a made-up one),
 `trek_core::staff` (mail, addresses, tools that run others), `permission_rules::desk_paths` (every
 spelling of the CV's folder), `trek-mcp` (a mailbox that runs as a command), `tests/bot_desk.rs` (grants,
 cards, a draft changed after the yes, a second repository, the weekly check). Nothing in a test or

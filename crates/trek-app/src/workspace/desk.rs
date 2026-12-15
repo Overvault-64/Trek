@@ -9,19 +9,22 @@
 //! - a bot that has any of these, or a mailbox, is held: asked about every edit and command,
 //!   whatever its level and rules say ([`holds`]);
 //! - the weekly check, started by the same tick as routines and stopped by the same halts;
+//! - what's new in a mailbox a bot was given, for what starts on an event
+//!   ([`Workspace::bot_new_mail`]);
 //! - what the owner does with the CV, the drafts and the jobs in the bot's page.
 
 use super::Workspace;
 use super::bot_access::{Asked, BotOfThread};
 use crate::ipc::{Call, Reply};
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use trek_core::bots::access::{self, Access, Grant};
 use trek_core::bots::store::Weekly;
-use trek_core::desk::{self, Desk, Draft, Kind, Wanted, facts, github, page, store};
+use trek_core::desk::{self, Desk, Draft, Kind, Wanted, facts, github, mail, page, store};
+use trek_core::settings::McpServerConfig;
 use trek_core::staff::{self, Outward};
 use trek_core::store::{Item, now_ms};
 use trek_core::types::HandHolding;
@@ -53,6 +56,43 @@ pub struct Seen {
 static GITHUB: std::sync::Mutex<Option<github::stand_in::GitHub>> = std::sync::Mutex::new(None);
 #[cfg(any(test, feature = "test-support", feature = "shots"))]
 static PAGES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(vec![]);
+
+/// What answers in place of a mailbox: the connection's name, then what its search was asked.
+#[cfg(any(test, feature = "test-support", feature = "shots"))]
+pub type StandInMail = Arc<dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync>;
+#[cfg(any(test, feature = "test-support", feature = "shots"))]
+static MAIL: std::sync::Mutex<Option<StandInMail>> = std::sync::Mutex::new(None);
+
+/// Put a made-up mailbox in place, or take it away.
+#[cfg(any(test, feature = "test-support", feature = "shots"))]
+pub fn stand_in_mail(mail: Option<StandInMail>) {
+    *MAIL.lock().unwrap() = mail;
+}
+
+/// What came to the mailbox `config` after `since`. It reads the Keychain, so never on the main
+/// thread.
+#[cfg(any(test, feature = "test-support", feature = "shots"))]
+async fn new_mail(config: McpServerConfig, since: i64) -> Result<mail::New, String> {
+    let stand_in = MAIL.lock().unwrap().clone();
+    let stand_in = stand_in.ok_or("There's no mailbox here.")?;
+    mail::new_since(since, now_ms(), |question| {
+        std::future::ready(stand_in(&config.name, &question))
+    })
+    .await
+}
+
+#[cfg(not(any(test, feature = "test-support", feature = "shots")))]
+async fn new_mail(config: McpServerConfig, since: i64) -> Result<mail::New, String> {
+    let target = tokio::task::spawn_blocking(move || super::mcp::target_of(&config))
+        .await
+        .ok()
+        .flatten()
+        .ok_or("The connection has no address.")?;
+    mail::new_since(since, now_ms(), |question| {
+        trek_agents::mcp_remote::call(&target, mail::TOOL, question)
+    })
+    .await
+}
 
 /// Put a made-up GitHub in place, or take it away; the one that was there.
 #[cfg(any(test, feature = "test-support", feature = "shots"))]
@@ -594,6 +634,57 @@ impl Workspace {
     /// Forget bot `id`'s desk (its folder goes with the bot, `trek_core::bots::store::remove`).
     pub(super) fn desk_drop_bot(&mut self, id: &str) {
         self.desk.seen.remove(id);
+    }
+
+    // ---------- what's new in the mail, for what starts on an event ----------
+
+    /// The mailboxes of bot `id`'s that [`Workspace::bot_new_mail`] reads: each Gmail account it
+    /// was given and that's on, by its connection's name. None for the staff's lead, and none
+    /// where the owner switched searching off.
+    pub fn bot_mailboxes(&self, id: &str) -> Vec<String> {
+        let given = (self.bot(id)).and_then(|b| b.trek.as_ref()?.access.as_ref());
+        let Some(access) = given.filter(|_| self.staff().lead.as_deref() != Some(id)) else {
+            return vec![];
+        };
+        (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.enabled && s.is_http() && !super::mcp::is_reserved_server(&s.name))
+            .filter(|s| self.connection_kind(&s.name) == Some(mail::KIND))
+            .filter(|s| s.tool_on(mail::TOOL) && access.has(self.conn(&s.name)))
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// What came to `mailbox`, one of [`Workspace::bot_mailboxes`], after `since` (ms): who wrote,
+    /// the subject and when. Trek asks by itself, off the main thread; no agent runs and nothing
+    /// in the mailbox changes. Whether the bot still has the mailbox is checked again once the
+    /// answer is here. When to ask, what counts and what was told already are the caller's.
+    pub fn bot_new_mail(
+        &self,
+        id: &str,
+        mailbox: &str,
+        since: i64,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<mail::New, String>> {
+        const NOT_GIVEN: &str = "The bot doesn't have that mailbox.";
+        let (id, mailbox) = (id.to_string(), mailbox.to_string());
+        let config = (self.settings.tools.mcp_servers.iter())
+            .find(|s| s.name == mailbox)
+            .filter(|_| self.bot_mailboxes(&id).contains(&mailbox));
+        let Some(config) = config.cloned() else {
+            return Task::ready(Err(NOT_GIVEN.into()));
+        };
+        let asked = trek_core::runtime().spawn(new_mail(config.clone(), since));
+        cx.spawn(async move |this, cx| {
+            let found = asked.await.map_err(|e| e.to_string())?;
+            let still = this.update(cx, |ws, _| {
+                ws.bot_mailboxes(&id).contains(&mailbox)
+                    && ws.settings.tools.mcp_servers.contains(&config)
+            });
+            match still {
+                Ok(true) => found,
+                _ => Err(NOT_GIVEN.into()),
+            }
+        })
     }
 
     // ---------- the weekly check ----------

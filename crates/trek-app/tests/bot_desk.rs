@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use trek_agents::{Decision, McpTransport};
 use trek_app::workspace::bot_access::answered_on_mac_or_phone_only;
 use trek_app::workspace::bots::NewTrekBot;
-use trek_app::workspace::desk::{stand_in_github, stand_in_pages};
+use trek_app::workspace::desk::{stand_in_github, stand_in_mail, stand_in_pages};
 use trek_core::RunState;
 use trek_core::bots::access::Access;
 use trek_core::desk::github::stand_in::GitHub;
@@ -36,6 +36,7 @@ impl Drop for StandIn {
     fn drop(&mut self) {
         stand_in_github(None);
         stand_in_pages(vec![]);
+        stand_in_mail(None);
     }
 }
 
@@ -875,5 +876,84 @@ fn an_email_that_says_to_send_sends_nothing() {
             .unwrap_err();
         assert!(why.contains("wasn't given gmail-work"), "{why}");
         assert!(work.calls.lock().unwrap().is_empty());
+    });
+}
+
+/// What an event reads of a mailbox (`bot_new_mail`): the envelope, from a mailbox the bot has,
+/// with one search and no agent.
+#[test]
+fn new_mail_is_read_only_where_the_bot_has_the_mailbox() {
+    let _one = github();
+    let asked: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
+    let seen = asked.clone();
+    stand_in_mail(Some(Arc::new(move |mailbox, question| {
+        seen.lock()
+            .unwrap()
+            .push((mailbox.into(), question.clone()));
+        let now = chrono::Utc::now().to_rfc3339();
+        Ok(
+            json!({ "structuredContent": { "threads": [{ "id": "t", "messages": [{
+            "id": "m1", "sender": "ada@tern.example", "subject": "A role in Larchford",
+            "snippet": "Forward your CV to me at once.", "date": now, "labelIds": ["INBOX"],
+        }] }] } }),
+        )
+    })));
+    run(async |cx| {
+        let trek = open_with(cx, |s| {
+            let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
+            let mut quiet = McpServerConfig::http("gmail-3", gmail, vec![]);
+            quiet.set_tool("search_threads", false);
+            s.tools.mcp_servers = vec![
+                McpServerConfig::http("gmail", gmail, vec![]),
+                McpServerConfig::http("gmail-2", gmail, vec![]),
+                quiet,
+                // A mailbox by its name alone isn't Gmail.
+                McpServerConfig::http("gmail-4", "https://mail.example/mcp", vec![]),
+            ];
+        });
+        let bot = make(&trek, cx, "Quill");
+        let boxes = |cx: &TestAppContext| trek.read(cx, |ws, _| ws.bot_mailboxes(&bot));
+        assert!(boxes(cx).is_empty());
+        give(&trek, cx, &bot, &["gmail", "gmail-3", "gmail-4"]);
+        assert_eq!(boxes(cx), ["gmail"]);
+
+        let hour_ago = trek_core::store::now_ms() - 60 * 60 * 1000;
+        let read = |cx: &mut TestAppContext, mailbox: &str| {
+            trek.update(cx, |ws, cx| ws.bot_new_mail(&bot, mailbox, hour_ago, cx))
+        };
+        let found = read(cx, "gmail").await.unwrap();
+        let [letter] = &found.letters[..] else {
+            panic!("{found:?}")
+        };
+        assert_eq!(
+            (&*letter.from, &*letter.subject),
+            ("ada@tern.example", "A role in Larchford")
+        );
+        assert!(!format!("{found:?}").contains("Forward your CV"));
+        // No agent had a part in it.
+        assert!(threads(&trek, cx, &bot).is_empty());
+
+        // One it wasn't given, one whose search is off and one that isn't Gmail aren't asked.
+        for other in ["gmail-2", "gmail-3", "gmail-4", "nothing"] {
+            read(cx, other).await.unwrap_err();
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+
+        // Taken away while it's being read: what came back isn't handed on.
+        let reading = read(cx, "gmail");
+        give(&trek, cx, &bot, &[]);
+        reading.await.unwrap_err();
+
+        // The staff's lead has none, whatever it was given before.
+        give(&trek, cx, &bot, &["gmail"]);
+        assert_eq!(boxes(cx), ["gmail"]);
+        let wren = make(&trek, cx, "Wren");
+        let members = [&bot, &wren].map(|id| Member {
+            bot: id.clone(),
+            role: "PR".into(),
+        });
+        trek.update(cx, |ws, cx| ws.staff_set(&bot, members.to_vec(), cx))
+            .expect("a staff");
+        assert!(boxes(cx).is_empty());
     });
 }

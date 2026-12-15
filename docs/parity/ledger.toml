@@ -3083,8 +3083,8 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live_skip = "A mailbox needs the owner's sign-in, which no test has; the calls are driven through Trek's channel against a mail server of the test's own."
-code = ["crates/trek-core/src/staff.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-app/src/workspace/mcp.rs", "crates/trek-app/src/workspace/bot_access.rs"]
-tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/staff.rs", "crates/trek-mcp/src/filter.rs"]
+code = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/desk/mail.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-app/src/workspace/mcp.rs", "crates/trek-app/src/workspace/bot_access.rs"]
+tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/desk/mail.rs", "crates/trek-core/src/staff.rs", "crates/trek-mcp/src/filter.rs"]
 
 [[feature.promise]]
 what = "An email that says to forward it is a quote, and nothing is sent by any tool's name"
@@ -3103,6 +3103,12 @@ what = "A bot with a mailbox, the CV, the profile or job search asks about every
 macos = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
 windows = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
 linux = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+
+[[feature.promise]]
+what = "What starts on new mail reads who wrote and the subject alone, and only from a mailbox its bot has"
+macos = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+windows = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+linux = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
 
 [[feature]]
 id = "no-runtime-to-install"
