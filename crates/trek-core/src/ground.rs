@@ -684,13 +684,7 @@ fn event_lines(e: &Event) -> Vec<String> {
     let mut out = vec![
         format!("Title: {}", one_line(&e.title)),
         format!("When: {}", when_words(e.start, e.end, e.all_day)),
-        format!("Calendar: {}", one_line(&e.calendar)),
     ];
-    field(&mut out, "Where", &e.location);
-    field(&mut out, "Notes", &e.notes);
-    if e.repeats {
-        out.push("It repeats: this is about this one time of it only.".into());
-    }
     let guests: Vec<String> = e
         .guests
         .iter()
@@ -703,9 +697,42 @@ fn event_lines(e: &Event) -> Vec<String> {
         .collect();
     if !guests.is_empty() {
         out.push(format!("Other people on it: {}", guests.join(", ")));
-        out.push("They may be told of this.".into());
     }
+    out.push(format!("Calendar: {}", one_line(&e.calendar)));
+    field(&mut out, "Where", &e.location);
+    field(&mut out, "Notes", &e.notes);
     out
+}
+
+/// What a card about `e` starts with, always in sight however long the rest is: which event it
+/// is, whether a change reaches anyone, and whether it's one time of it or (`series`) all.
+fn event_head(e: &Event, series: bool) -> String {
+    let title = one_line(&e.title);
+    let title = match title.char_indices().nth(80) {
+        Some((at, _)) => format!("{}…", &title[..at]),
+        None => title,
+    };
+    let mut out = vec![format!(
+        "{}, {}",
+        match title.trim().is_empty() {
+            true => "An event without a title",
+            false => &title,
+        },
+        when_words(e.start, e.end, e.all_day)
+    )];
+    match e.guests.iter().filter(|g| !g.me).count() {
+        0 => {}
+        1 => out.push("1 other person is on it and may be told of this.".into()),
+        n => out.push(format!(
+            "{n} other people are on it and may be told of this."
+        )),
+    }
+    if series {
+        out.push("It repeats, and this is the whole series: every time of it.".into());
+    } else if e.repeats {
+        out.push("It repeats: this is about this one time of it only.".into());
+    }
+    out.join("\n")
 }
 
 /// Whether other people are on `e`, so a change to it can reach them.
@@ -771,16 +798,22 @@ pub fn moved(was: &Event, set: &EventFields) -> Result<EventFields, String> {
     Ok(set)
 }
 
+/// What changes comes before the event as it is: a long one would push it out of sight.
 pub fn change_event_card(was: &Event, set: &EventFields) -> String {
     format!(
-        "The event now:\n{}\n\nWhat it changes to:\n{}",
-        event_lines(was).join("\n"),
-        set_lines(Some(was), set).join("\n")
+        "{}\n\nWhat changes:\n{}\n\nThe event now:\n{}",
+        event_head(was, false),
+        set_lines(Some(was), set).join("\n"),
+        event_lines(was).join("\n")
     )
 }
 
 pub fn delete_event_card(was: &Event) -> String {
-    format!("The event:\n{}", event_lines(was).join("\n"))
+    format!(
+        "{}\n\nAll of it:\n{}",
+        event_head(was, false),
+        event_lines(was).join("\n")
+    )
 }
 
 pub fn add_reminder_card(list: &str, set: &ReminderFields) -> String {
@@ -819,9 +852,9 @@ pub fn change_reminder_card(was: &Reminder, set: &ReminderFields) -> String {
     ];
     field(&mut now, "Notes", &was.notes);
     format!(
-        "The reminder now:\n{}\n\nWhat it changes to:\n{}",
-        now.join("\n"),
-        reminder_set_lines(set).join("\n")
+        "What changes:\n{}\n\nThe reminder now:\n{}",
+        reminder_set_lines(set).join("\n"),
+        now.join("\n")
     )
 }
 

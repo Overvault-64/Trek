@@ -5,7 +5,7 @@
 //! The same for both ways a connection runs: asked by Trek itself (`workspace::mcp`), or a
 //! command behind `trek-mcp filter --guard`.
 
-use super::{DATA, event_lines, one_line};
+use super::{DATA, event_head, event_lines, one_line};
 use crate::approval_text::shown;
 use crate::staff::bus::quote_outside;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Utc};
@@ -29,6 +29,9 @@ pub const UNSEEN: &str = "Trek couldn't read that event to show the owner what w
 /// What it's refused with when the event isn't what the card showed any more.
 pub const CHANGED: &str = "The event changed while the owner was being asked, so nothing was done. Read it again, then ask again.";
 
+/// What the card starts with for an event Trek has only as its connection wrote it.
+const UNREAD: &str = "Trek can't tell who else is on this event, or whether it's one time of it or every time. Others may be told of this.";
+
 /// How to read the event that a call of `tool` of connection `server` with `arguments` would
 /// change.
 pub fn look(server: &str, tool: &str, arguments: &Value) -> Look {
@@ -42,7 +45,7 @@ pub fn look(server: &str, tool: &str, arguments: &Value) -> Look {
             "create" | "add" | "insert" | "schedule" | "book" | "quick" | "new"
         )
     });
-    let by_id = || match !adds && names_by_id(arguments) {
+    let by_id = || match names_by_id(arguments, adds, 0) {
         true => Look::Cant,
         false => Look::Nothing,
     };
@@ -88,18 +91,57 @@ pub fn look(server: &str, tool: &str, arguments: &Value) -> Look {
     }
 }
 
-/// Whether `arguments` name something by its id, however that's spelled (`event_id`,
-/// `calendarId`, `ids`): on a card it says nothing to the owner.
-fn names_by_id(arguments: &Value) -> bool {
-    arguments.as_object().into_iter().flatten().any(|(k, v)| {
-        let last = crate::staff::words(k).pop().unwrap_or_default();
-        !v.is_null() && matches!(last.as_str(), "id" | "ids" | "uid" | "event" | "events")
+/// Whether `arguments` name something by its id or address, however that's spelled (`event_id`,
+/// `calendarId`, `ids`, `href`) and however deep: on a card it says nothing to the owner. With
+/// `adds`, only an event counts: a new one goes in a calendar, and can have links of its own.
+fn names_by_id(arguments: &Value, adds: bool, depth: usize) -> bool {
+    // Deeper than any real call nests.
+    if depth > 64 {
+        return true;
+    }
+    let deeper = |v: &Value| names_by_id(v, adds, depth + 1);
+    let map = match arguments {
+        Value::Array(items) => return items.iter().any(deeper),
+        Value::Object(map) => map,
+        _ => return false,
+    };
+    map.iter().any(|(k, v)| {
+        let words = crate::staff::words(k);
+        let last = words.last().map(String::as_str).unwrap_or_default();
+        let id = matches!(last, "id" | "ids" | "uid" | "uids");
+        let link = matches!(last, "url" | "urls" | "uri" | "uris" | "href" | "link");
+        let of_event = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "event" | "events" | "meeting" | "appointment" | "instance" | "series"
+            )
+        });
+        let plain = match v {
+            Value::String(s) => !s.trim().is_empty(),
+            Value::Array(a) => a.iter().any(|v| v.is_string() || v.is_number()),
+            v => v.is_number(),
+        };
+        let named = match adds {
+            // `event: "abc"` names one; `event: { … }` is the new one itself.
+            true => {
+                plain
+                    && ((id || link) && (of_event || words.len() == 1 && id)
+                        || EVENT.contains(&last))
+            }
+            false => !v.is_null() && (id || link || EVENT.contains(&last)),
+        };
+        named || deeper(v)
     })
 }
+
+/// What an argument that is the event, or names it, is called.
+const EVENT: &[&str] = &["event", "events"];
 
 /// The event a call is about, as its connection gave it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Now {
+    /// What the card starts with: which event, who hears of it, one time of it or all.
+    pub head: String,
     /// The card's lines about it.
     pub lines: String,
     /// Other people are on it, so a change can reach them.
@@ -145,21 +187,22 @@ pub fn now(answer: &Value) -> Option<Now> {
     Some(match found {
         Some((e, series)) => {
             let others = super::reaches_others(&e);
-            let mut lines = event_lines(&e);
-            if series {
-                lines.push("It repeats, and this is the whole series: every time of it.".into());
-            }
             Now {
-                lines: lines.join("\n"),
+                head: event_head(&e, series),
+                lines: event_lines(&e).join("\n"),
                 others,
                 raw,
             }
         }
         // Not as it's known to write them: as it came, then, and as if others were on it.
         None => {
-            let cut: String = raw.chars().take(2000).collect();
+            let lines = match raw.char_indices().nth(2000) {
+                Some((at, _)) => format!("{}… (cut short here)", shown(&raw[..at])),
+                None => shown(&raw),
+            };
             Now {
-                lines: shown(&cut),
+                head: UNREAD.into(),
+                lines,
                 others: true,
                 raw,
             }
@@ -365,8 +408,31 @@ mod tests {
             ),
             ("cancel_meeting", json!({ "meetingIds": ["abc"] })),
             ("delete-calendar", json!({ "calendarId": "abc" })),
+            (
+                "add_attendee",
+                json!({ "event_id": "abc", "email": "ann@x.example" }),
+            ),
+            ("add_attendee", json!({ "id": "abc" })),
+            ("add_attendee", json!({ "event": "abc" })),
+            ("delete_event", json!({ "params": { "event_id": "abc" } })),
+            (
+                "delete_event",
+                json!({ "event_url": "https://x.example/e" }),
+            ),
+            ("delete_event", json!({ "items": [{ "href": "/e.ics" }] })),
         ] {
             assert_eq!(look("calendar", tool, &arguments), Look::Cant, "{tool}");
+        }
+        // A new one names the calendar it goes in, and what's on its card is all of it.
+        for arguments in [
+            json!({ "calendar_id": "c", "summary": "x", "url": "https://x.example", "colorId": "3" }),
+            json!({ "event": { "summary": "x", "attachments": [{ "fileUrl": "https://x.example" }] } }),
+        ] {
+            assert_eq!(
+                look("calendar", "create_event", &arguments),
+                Look::Nothing,
+                "{arguments}"
+            );
         }
         // Not a calendar's: its card is its own.
         assert_eq!(
@@ -384,7 +450,7 @@ mod tests {
             for (k, v) in more.as_object().unwrap() {
                 e[k] = v.clone();
             }
-            now(&answered(e)).unwrap().lines
+            now(&answered(e)).unwrap().head
         };
         for whole in [
             json!({ "recurrence": ["RRULE:FREQ=WEEKLY"] }),
@@ -459,6 +525,9 @@ mod tests {
         let odd =
             now(&json!({ "content": [{ "type": "text", "text": "Event \u{202e}x" }] })).unwrap();
         assert!(odd.others && odd.lines.contains("<U+202E>"));
+        assert!(odd.head.contains("can't tell who else"), "{}", odd.head);
+        let long = json!({ "content": [{ "type": "text", "text": "x".repeat(5000) }] });
+        assert!(now(&long).unwrap().lines.ends_with("(cut short here)"));
     }
 
     #[test]

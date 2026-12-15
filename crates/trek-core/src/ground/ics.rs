@@ -17,6 +17,16 @@ const MOST_STEPS: usize = 20_000;
 const MOST_WORK: usize = 1_000_000;
 /// The most a rule's lists hold (every weekday of a month by its place is 35).
 const MOST_LISTED: usize = 64;
+/// The most dates an event leaves out, and the most it adds to its rule's.
+const MOST_WITHOUT: usize = 2000;
+const MOST_ALSO: usize = 500;
+/// The longest a name, a place or an address is kept, and an event's notes: every time of an event
+/// that repeats has its own copy.
+const LONGEST_LINE: usize = 500;
+const LONGEST_URL: usize = 2000;
+const LONGEST_NOTES: usize = 4000;
+/// The longest a property's name with its parameters is.
+const LONGEST_HEAD: usize = 4000;
 /// The longest an event lasts, in seconds.
 const LONGEST: i64 = 10 * 366 * 86_400;
 /// The years a time may be in. Reckoning with one further off can run off the end of the calendar.
@@ -146,7 +156,11 @@ pub fn entries(text: &str, from: i64, to: i64) -> Vec<Entry> {
             _ => vec![start],
         };
         let also = r.also.iter().filter_map(|a| a.seconds());
+        let mut had = HashSet::new();
         for start in times.into_iter().chain(also) {
+            if !had.insert(start) {
+                continue;
+            }
             let end = start + length;
             if start >= to || end < from || (end == from && length > 0) {
                 continue;
@@ -199,6 +213,9 @@ fn property(line: &str) -> Option<(String, Vec<(String, String)>, &str)> {
         *c == ':' && !quoted
     })?;
     let (head, value) = (&line[..colon.0], &line[colon.0 + 1..]);
+    if head.len() > LONGEST_HEAD {
+        return None;
+    }
     let mut parts = vec![];
     let (mut cur, mut quoted) = (String::new(), false);
     for c in head.chars() {
@@ -220,7 +237,15 @@ fn property(line: &str) -> Option<(String, Vec<(String, String)>, &str)> {
     Some((name, params, value))
 }
 
-fn unescape(text: &str) -> String {
+/// `text` up to its `most`th character.
+fn cut(text: &str, most: usize) -> &str {
+    text.char_indices()
+        .nth(most)
+        .map_or(text, |(at, _)| &text[..at])
+}
+
+fn unescape(text: &str, most: usize) -> String {
+    let text = cut(text, most);
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -274,20 +299,30 @@ fn read(text: &str) -> Vec<Raw> {
         let Some(r) = cur.as_mut().filter(|_| inner == 0) else {
             continue;
         };
-        let at = |v: &str| time(v, &params);
+        // Once for the line, which can hold any number of dates.
+        let zone = (params.iter())
+            .find(|(k, _)| k == "TZID")
+            .map_or(Zone::Here, |(_, id)| zone(id));
+        let at = |v: &str| time(v, zone);
         match name.as_str() {
-            "UID" => r.uid = value.trim().to_string(),
-            "SUMMARY" => r.title = unescape(value),
-            "LOCATION" => r.location = unescape(value),
-            "DESCRIPTION" => r.notes = unescape(value),
-            "URL" => r.url = value.trim().to_string(),
+            "UID" => r.uid = cut(value.trim(), LONGEST_LINE).to_string(),
+            "SUMMARY" => r.title = unescape(value, LONGEST_LINE),
+            "LOCATION" => r.location = unescape(value, LONGEST_LINE),
+            "DESCRIPTION" => r.notes = unescape(value, LONGEST_NOTES),
+            "URL" => r.url = cut(value.trim(), LONGEST_URL).to_string(),
             "DTSTART" => r.start = at(value),
             "DTEND" => r.end = at(value),
             "DUE" => r.due = at(value),
             "DURATION" => r.length = duration(value.trim()),
             "RRULE" => r.rule = Some(value.trim().to_string()),
-            "EXDATE" => r.without.extend(value.split(',').filter_map(at)),
-            "RDATE" if r.also.len() < 500 => r.also.extend(value.split(',').filter_map(at)),
+            "EXDATE" => {
+                let room = MOST_WITHOUT - r.without.len();
+                r.without.extend(value.split(',').take(room).filter_map(at));
+            }
+            "RDATE" => {
+                let room = MOST_ALSO - r.also.len();
+                r.also.extend(value.split(',').take(room).filter_map(at));
+            }
             "RECURRENCE-ID" => r.instead_of = at(value),
             "STATUS" => {
                 r.cancelled = what == "CANCELLED";
@@ -299,8 +334,8 @@ fn read(text: &str) -> Vec<Raw> {
     out
 }
 
-/// `20261218T150000Z`, `20261218T150000` in the zone its TZID names, or `20261218`.
-fn time(value: &str, params: &[(String, String)]) -> Option<At> {
+/// `20261218T150000Z`, `20261218T150000` in `zone`, or `20261218`.
+fn time(value: &str, zone: Zone) -> Option<At> {
     let v = value.trim();
     if let Ok(day) = NaiveDate::parse_from_str(v, "%Y%m%d") {
         if !YEARS.contains(&day.year()) {
@@ -319,10 +354,9 @@ fn time(value: &str, params: &[(String, String)]) -> Option<At> {
     let naive = NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
         .ok()
         .filter(|t| YEARS.contains(&t.year()))?;
-    let zone = match params.iter().find(|(k, _)| k == "TZID") {
-        _ if utc => Zone::Named(Tz::UTC),
-        Some((_, id)) => zone(id),
-        None => Zone::Here,
+    let zone = match utc {
+        true => Zone::Named(Tz::UTC),
+        false => zone,
     };
     Some(At {
         naive,
@@ -454,7 +488,7 @@ fn repeats(
                 .map(|n| r.every = n)
                 .is_some(),
             "COUNT" => v.parse().map(|n| r.count = Some(n)).is_ok(),
-            "UNTIL" => time(v, &[])
+            "UNTIL" => time(v, Zone::Here)
                 .and_then(|t| match (t.day, t.zone) {
                     // A day: all of it.
                     (true, _) => first.with(t.naive + Duration::days(1)).map(|t| t - 1),
@@ -769,7 +803,23 @@ mod tests {
         ));
         let never = "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:19000101T000000Z\r\nRRULE:FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\n";
         let _ = all(&never.repeat(MOST_EVENTS));
+        // A zone's name as long as the dates that are all in it.
+        let (slashes, dates) = ("/".repeat(2_000_000), "20260101T000000,".repeat(120_000));
+        let _ = all(&format!(
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260101T000000Z\r\nEXDATE;TZID={slashes}:{dates}\r\nRDATE;TZID={slashes}:{dates}\r\nEND:VEVENT"
+        ));
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        // One long note, over and over: cut, and once for each time.
+        let (notes, again) = ("é".repeat(1_000_000), "20260102T000000Z,".repeat(5000));
+        let found = all(&format!(
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260101T000000Z\r\nDESCRIPTION:{notes}\r\nRDATE:{again}\r\nEND:VEVENT"
+        ));
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .all(|e| e.notes.chars().count() == LONGEST_NOTES)
+        );
         assert!(!is_calendar("<html>"));
         assert!(is_calendar("\u{feff}begin:vcalendar\r\n"));
         assert!(!is_calendar("BEGIN:VCALENDé"));

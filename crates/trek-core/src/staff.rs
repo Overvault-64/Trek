@@ -722,17 +722,18 @@ pub fn classify(server: &str, tool: &str, input: &Value) -> Class {
     {
         class = Class::Ask(kind);
     }
-    // A calendar: every change to it is asked about, and answering an invitation or having
-    // other people on an event reaches them.
+    // A calendar: every change to it is asked about, and answering an invitation, having other
+    // people on an event or sharing the calendar reaches them.
     if is_calendar(server, tool)
         && let Class::Change | Class::Ask(_) = class
-        && (class != Class::Ask(Outward::Share) || names_recipients(input))
     {
         let answers = any(
             &w,
             &["accept", "decline", "tentative", "tentatively", "respond"],
         );
-        let sends = class == Class::Ask(Outward::Send) || answers || names_recipients(input);
+        let sends = matches!(class, Class::Ask(Outward::Send | Outward::Share))
+            || answers
+            || names_recipients(input);
         class = Class::Ask(match sends {
             true => Outward::Send,
             false => Outward::Calendar,
@@ -1164,6 +1165,14 @@ mod tests {
                 "googlecalendar",
                 "share_calendar",
                 &json!({ "calendarId": "c", "emails": ["ann@x.example"] })
+            ),
+            Class::Ask(Outward::Send)
+        );
+        assert_eq!(
+            classify(
+                "googlecalendar",
+                "share_calendar",
+                &json!({ "calendarId": "c", "scope": { "type": "user", "value": "ann" } })
             ),
             Class::Ask(Outward::Send)
         );

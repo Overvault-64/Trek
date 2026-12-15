@@ -38,7 +38,8 @@ pub(super) const ASK_WAIT: Duration = Duration::from_secs(15 * 60);
 pub(super) const TOOL_TIMEOUT_SECS: u64 = 20 * 60;
 
 /// The apps a bot's Computer use is kept off, as `trek_ipc::ENV_COMPUTER_KEEP_OFF` has them:
-/// the owner's Messages, Contacts, Calendar and Reminders, which a bot has tools for that ask;
+/// the owner's Messages, Contacts, Calendar and Reminders, which a bot has tools for that ask; the
+/// iPhone on the Mac's screen, which has all of them and Trek's own cards, and calls;
 /// whatever runs a command or a script, where its rules for commands aren't read; and macOS's own
 /// questions, which are the owner's to answer. By each name macOS may show for them.
 pub(super) static KEPT_OFF: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -57,6 +58,9 @@ const KEPT_OFF_SYSTEM: &[&str] = &[
     "/System/Applications/Contacts.app",
     "/System/Applications/Calendar.app",
     "/System/Applications/Reminders.app",
+    "/System/Applications/iPhone Mirroring.app",
+    "/System/Applications/FaceTime.app",
+    "/System/Applications/Phone.app",
     "/System/Applications/Shortcuts.app",
     "/System/Applications/Automator.app",
     "/System/Applications/Utilities/Terminal.app",
@@ -71,6 +75,9 @@ const KEPT_OFF_APPS: &[&str] = &[
     "com.apple.AddressBook",
     "com.apple.iCal",
     "com.apple.reminders",
+    "com.apple.ScreenContinuity",
+    "com.apple.FaceTime",
+    "com.apple.mobilephone",
     "com.apple.shortcuts",
     "com.apple.Automator",
     "com.apple.Terminal",
@@ -297,7 +304,8 @@ pub fn ruling(
                 }
             })
             .map(|d| match about {
-                Some(now) => format!("{d}\n\nThe event now:\n{}", now.lines),
+                // What Trek has to say about it comes first, where it's always in sight.
+                Some(now) => format!("{}\n\n{d}\n\nThe event now:\n{}", now.head, now.lines),
                 None => d,
             })
             .filter(|d| d.chars().count() <= CARD_SHOWN + 500)

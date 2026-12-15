@@ -90,7 +90,49 @@ const OF_TREK: &[&str] = &[
     "trek_data_dir=",
     "dev.trek.trek/bots/bots.json",
     "dev.trek.trek/mobile",
+    "mobile/devices.json",
+    "../bots.json",
 ];
+
+/// Whether `text` (flat) names one of Apple's folders in the owner's Library, and not a file of a
+/// project's that only starts alike (`src/library/messages.ts`).
+fn plain(text: &str) -> bool {
+    PLAIN.iter().any(|p| {
+        text.match_indices(p).any(|(at, _)| {
+            let next = text[at + p.len()..].chars().next();
+            !p.starts_with("library/")
+                || !next.is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        })
+    })
+}
+
+/// Whether a command after a `cd` into Trek's own folders goes on from there: to its executable,
+/// or to what it has of its bots and phones.
+fn from_inside(line: &Line, all: &str) -> bool {
+    let names_them = |text: &str| {
+        text.split([' ', '/', '>', '<', ';', '&', '|'])
+            .any(|w| matches!(w, "mobile" | "bots.json"))
+    };
+    let (mut app, mut data) = (false, false);
+    line.parts.iter().any(|part| {
+        let words = flat(&part.display());
+        let program = part.program().unwrap_or_default();
+        if matches!(program.as_str(), "cd" | "pushd") {
+            let to = words.trim_end_matches('/');
+            app |= to.ends_with("trek.app/contents/macos");
+            data |= to.ends_with("dev.trek.trek") || to.ends_with("dev.trek.trek/bots");
+            return false;
+        }
+        let starts = part.words.iter().any(|w| program_name(&w.text) == "trek");
+        // Text alone does nothing to a file unless it's written to one, which only the whole
+        // line has the name of.
+        let touches = match part.writes {
+            true => names_them(all),
+            false => !ONLY_TEXT.contains(&program.as_str()) && names_them(&words),
+        };
+        app && starts || data && touches
+    })
+}
 
 /// Whether `word` is Trek's own executable in its app.
 fn is_trek(word: &str) -> bool {
@@ -164,7 +206,11 @@ pub(super) fn catches(line: &Line, raw: &str) -> Option<(Option<String>, Option<
         if runs
             || opens
             || part.words.iter().any(|w| is_trek(&w.text))
-            || (PLAIN.iter().chain(OF_TREK)).any(|p| words.contains(p) || code.contains(p))
+            || plain(&words)
+            || plain(&code)
+            || OF_TREK
+                .iter()
+                .any(|p| words.contains(p) || code.contains(p))
             || scripts(&words)
             || scripts(&code)
         {
@@ -174,6 +220,10 @@ pub(super) fn catches(line: &Line, raw: &str) -> Option<(Option<String>, Option<
     // A script that comes down a pipe or from a here-document, or a line that can't all be
     // followed: by all of its words, if anything in it runs scripts.
     let all = flat(raw);
+    let of_trek = OF_TREK.iter().any(|p| all.contains(p));
+    if from_inside(line, &all) || of_trek && line.parts.iter().any(|p| p.writes) {
+        return caught(None);
+    }
     let runs_scripts = ["osascript", "osakit", "scriptingbridge", "nsapplescript"]
         .iter()
         .any(|w| all.contains(w));
@@ -182,8 +232,9 @@ pub(super) fn catches(line: &Line, raw: &str) -> Option<(Option<String>, Option<
             .parts
             .iter()
             .all(|p| ONLY_TEXT.contains(&p.program().unwrap_or_default().as_str()));
-    let named = scripts(&all) || PLAIN.iter().any(|p| all.contains(p));
-    match !only_text && named && (runs_scripts || line.opaque.is_some()) {
+    let named = scripts(&all) || plain(&all);
+    let opaque = line.opaque.is_some();
+    match !only_text && (named && (runs_scripts || opaque) || of_trek && opaque) {
         true => caught(None),
         false => None,
     }
@@ -253,6 +304,12 @@ mod tests {
             "open -a Trek --env HOME=/tmp/x",
             "cp x.json ~/Library/Application\\ Support/dev.trek.Trek/mobile/devices.json",
             "tee '/Users/me/Library/Application Support/dev.trek.Trek/bots/bots.json' < x",
+            "echo '[]' > ~/Library/Application\\ Support/dev.trek.Trek/mobile/devices.json",
+            "cd ~/Library/Application\\ Support/dev.trek.Trek && cp /tmp/d.json mobile/devices.json",
+            "cd ~/Library/Application\\ Support/dev.trek.Trek; mv /tmp/m mobile",
+            "cd ~/Library/Application\\ Support/dev.trek.Trek/bots/ && echo '[]' > bots.json",
+            "cp /tmp/b.json ../bots.json",
+            "cd /Applications/Trek.app/Contents/MacOS && HOME=/Users/me/x ./trek",
         ] {
             assert!(refused(line), "{line}");
         }
@@ -262,6 +319,9 @@ mod tests {
     fn what_only_names_them_passes() {
         for line in [
             "ls calendar",
+            "cat src/library/messages.ts",
+            "cd ~/Library/Application\\ Support/dev.trek.Trek/worktrees/x && cat mobile/a.rs > b",
+            "cd mobile && npm run build > out.txt",
             "cat src/messages.rs",
             "open -a Trek",
             "/Applications/Trek.app/Contents/MacOS/trek-mcp --version",

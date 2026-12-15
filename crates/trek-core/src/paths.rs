@@ -64,13 +64,21 @@ pub fn moved() -> bool {
 /// own signed app on a folder it made up (`TREK_DATA_DIR`, `HOME`), with bots, settings and paired
 /// phones of its own making: that one isn't to reach what the owner allowed theirs.
 pub fn owners_own() -> bool {
-    !moved() && account_home().is_some_and(|h| under(&data_dir(), &h))
+    let Some(said) = directories::BaseDirs::new() else {
+        return false;
+    };
+    !moved() && account_home().is_some_and(|h| usual(&data_dir(), said.home_dir(), &h))
 }
 
-/// Whether `dir` is in `home` as it really is, links followed.
-fn under(dir: &std::path::Path, home: &std::path::Path) -> bool {
-    match (dir.canonicalize(), home.canonicalize()) {
-        (Ok(d), Ok(h)) => d.starts_with(&h) && d != h,
+/// Whether `dir`, Trek's folder when the home folder is said to be `said`, is the one it has in
+/// `home`, the real one, links followed. Being somewhere in `home` isn't enough: anyone can make
+/// a folder there and call it theirs.
+fn usual(dir: &std::path::Path, said: &std::path::Path, home: &std::path::Path) -> bool {
+    let Ok(within) = dir.strip_prefix(said) else {
+        return false;
+    };
+    match (dir.canonicalize(), home.join(within).canonicalize()) {
+        (Ok(d), Ok(u)) => d == u,
         _ => false,
     }
 }
@@ -473,18 +481,22 @@ mod tests {
         let home = super::account_home().expect("this account has a home folder");
         assert!(home.is_dir());
         let root = std::env::temp_dir().join(format!("trek-own-{}", std::process::id()));
-        let (mine, other) = (root.join("me/data"), root.join("me-too/data"));
-        std::fs::create_dir_all(&mine).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        let me = root.join("me");
-        assert!(super::under(&mine, &me));
-        assert!(!super::under(&other, &me) && !super::under(&me, &me));
-        assert!(!super::under(&me.join("never-was"), &me));
-        // A link out of the home folder is where it leads.
+        let (me, other) = (root.join("me"), root.join("me-too"));
+        // A home folder made up inside the real one, which `HOME` can name too.
+        let inside = me.join("x");
+        for h in [&me, &other, &inside] {
+            std::fs::create_dir_all(h.join("data/trek")).unwrap();
+        }
+        let usual = |said: &std::path::Path| super::usual(&said.join("data/trek"), said, &me);
+        assert!(usual(&me));
+        assert!(!usual(&other) && !usual(&inside));
+        assert!(!super::usual(&me.join("never-was"), &me, &me));
+        assert!(!super::usual(&other.join("data/trek"), &me, &me));
+        // A link is where it leads.
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(&other, me.join("link")).unwrap();
-            assert!(!super::under(&me.join("link"), &me));
+            std::os::unix::fs::symlink(&me, root.join("link")).unwrap();
+            assert!(usual(&root.join("link")));
         }
         let _ = std::fs::remove_dir_all(root);
     }

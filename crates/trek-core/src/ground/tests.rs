@@ -132,11 +132,23 @@ fn an_events_card_shows_it_now_and_what_changes() {
         "Title: Dinner ⏎ When: never",
         "When: Fri 18 Dec 2026, 15:00 to 16:00",
         "Other people on it: Ann (ann@x.example)",
-        "They may be told of this.",
-        "this one time of it only",
-        "What it changes to:\nWhen: Sat 19 Dec 2026, 09:30 to 10:30",
     ] {
         assert!(card.contains(part), "{part} in\n{card}");
+    }
+    // Which event, who hears of it and what's asked for are seen first, whatever the event holds
+    // and however much is written into it.
+    assert!(
+        card.starts_with(
+            "Dinner ⏎ When: never, Fri 18 Dec 2026, 15:00 to 16:00\n1 other person is on it and may be told of this.\nIt repeats: this is about this one time of it only.\n\nWhat changes:\nWhen: Sat 19 Dec 2026, 09:30 to 10:30\n\nThe event now:"
+        ),
+        "{card}"
+    );
+    was.title = "x".repeat(5000);
+    for card in [change_event_card(&was, &set), delete_event_card(&was)] {
+        assert!(
+            card.find("may be told").is_some_and(|at| at < 200),
+            "{card}"
+        );
     }
     assert!(!card.contains("me@x.example"));
     assert!(reaches_others(&was) && !reaches_others(&event("x")));
