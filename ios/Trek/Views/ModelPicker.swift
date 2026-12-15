@@ -91,7 +91,12 @@ struct ModelPickerSheet: View {
     var efforts: (_ agent: String, _ model: String?) -> [String]
     var pickModel: (_ agent: String, _ model: String) -> Void
     var pickEffort: (String) -> Void
+    /// What an agent's models need Plus for here, or nil when they can be picked.
+    var plusFor: (_ agent: String) -> PlusFeature? = { _ in nil }
+    /// Without Plus, what it would add to this list: under the models that can be picked.
+    var offers: [PlusOffer] = []
 
+    @Environment(AppModel.self) private var model
     @State private var rail: String?
     /// Narrows a long list (OpenRouter's hundreds) by name or id.
     @State private var query = ""
@@ -112,7 +117,8 @@ struct ModelPickerSheet: View {
         let list = CGFloat(agents.map(\.models.count).max() ?? 0) * 52 + 40
         let effort: CGFloat = currentEfforts.isEmpty ? 16 : 128
         let plan: CGFloat = agents.contains { $0.key == PhoneAgents.chatGPT } ? 44 : 0
-        return min(96 + max(rail, list + plan) + effort, 640)
+        let more: CGFloat = offers.isEmpty ? 0 : CGFloat(offers.count) * 62 + 40
+        return min(96 + max(rail, list + plan + more) + effort, 640)
     }
 
     var body: some View {
@@ -191,12 +197,15 @@ struct ModelPickerSheet: View {
                                         .symbolRenderingMode(.palette)
                                         .foregroundStyle(Trek.background, Trek.foreground)
                                         .offset(x: 2, y: 2)
+                                } else if plusFor(a.key) != nil {
+                                    // The tile doesn't grow with the text, so nor does what's on it.
+                                    PlusMark().dynamicTypeSize(...DynamicTypeSize.large).offset(x: 5, y: 3)
                                 }
                             }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(a.name)
+                    .accessibilityLabel(plusFor(a.key) == nil ? a.name : "\(a.name). Trek Plus")
                     .accessibilityAddTraits(browsing ? .isSelected : [])
                 }
             }
@@ -210,13 +219,16 @@ struct ModelPickerSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 if let shown {
-                    Text(shown.name)
-                        .font(.ui(.footnote).weight(.semibold))
-                        .foregroundStyle(Trek.muted)
+                    HStack(spacing: 8) {
+                        Text(shown.name)
+                            .font(.ui(.footnote).weight(.semibold))
+                            .foregroundStyle(Trek.muted)
+                        if plusFor(shown.key) != nil { PlusMark() }
+                    }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
                     if shown.key == PhoneAgents.chatGPT {
-                        ChatGPTPlanRow()
+                        ChatGPTPlanRow(compact: true)
                             .padding(.horizontal, 12)
                             .padding(.bottom, 8)
                     }
@@ -242,6 +254,7 @@ struct ModelPickerSheet: View {
                     ForEach(Self.filter(shown.models, shown.models.count > Self.searchFrom ? query : "")) { m in
                         modelRow(m, of: shown)
                     }
+                    if plusFor(shown.key) == nil, !offers.isEmpty { offered }
                 }
             }
             .padding(.horizontal, 10)
@@ -251,6 +264,48 @@ struct ModelPickerSheet: View {
         .transition(.opacity)
         // Another provider's list (picked in the rail, or the thread's agent changed): its own search.
         .onChange(of: shown?.key) { query = "" }
+    }
+
+    /// What Plus adds here, each opening the paywall at it.
+    private var offered: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text("More to run on").font(.ui(.footnote).weight(.semibold)).foregroundStyle(Trek.muted)
+                PlusMark()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(offers) { o in
+                Button { model.askForPlus(o.feature) } label: {
+                    HStack(spacing: 10) {
+                        Group {
+                            if let machine = o.machine {
+                                MachineMark(kind: machine, size: 15)
+                            } else {
+                                Image(systemName: o.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Trek.muted)
+                            }
+                        }
+                        .frame(width: 22)
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(o.name).font(.ui(.subheadline).weight(.medium)).foregroundStyle(Trek.foreground)
+                            Text(o.words).font(.ui(.caption)).foregroundStyle(Trek.muted)
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(o.name). \(o.words). Trek Plus")
+                .accessibilityIdentifier("plus-offer-\(o.id)")
+            }
+        }
     }
 
     /// The models whose name or id has every word of `query`.
@@ -267,7 +322,8 @@ struct ModelPickerSheet: View {
         let selected = a.key == agentKey && current.map { ModelNaming.same($0.id, m.id) } == true
         let isDefault = ModelNaming.defaultModel(a)?.id == m.id
         return Button {
-            pickModel(a.key, m.id)
+            // Without Plus: the paywall over the picker, and what was picked stays.
+            if let feature = plusFor(a.key) { model.askForPlus(feature) } else { pickModel(a.key, m.id) }
         } label: {
             HStack(spacing: 10) {
                 BesideOrOver(spacing: 6) {
@@ -319,6 +375,40 @@ struct ModelPickerSheet: View {
         .padding(.top, 14)
         .padding(.bottom, 18)
         .overlay(alignment: .top) { Rectangle().fill(Trek.border).frame(height: 0.5) }
+    }
+}
+
+/// Something Plus adds to what a thread can run on, shown where that's chosen.
+struct PlusOffer: Identifiable {
+    var id: String
+    var name: String
+    var words: String
+    var symbol = ""
+    /// A paired computer: its mark instead of a symbol.
+    var machine: MachineKind? = nil
+    var feature: PlusFeature
+}
+
+extension AppModel {
+    /// Without Plus, what it adds to the picker of a thread on this phone (nothing on a computer's,
+    /// whose agents are all there): the other models and, for a new thread, the computers paired.
+    func plusOffers(on link: HostLink?, starting: Bool) -> [PlusOffer] {
+        guard link?.isPhone == true else { return [] }
+        var offers: [PlusOffer] = []
+        if !allows(.deviceModels) {
+            offers.append(PlusOffer(id: "providers", name: "Claude, GPT, Gemini and more", words: "With your own API key",
+                                    symbol: "key", feature: .deviceModels))
+            offers.append(PlusOffer(id: "local", name: "Models from Hugging Face", words: "They run on this \(ThisDevice.noun), offline",
+                                    symbol: "arrow.down.circle", feature: .deviceModels))
+        }
+        if starting, !allows(.newThreads) {
+            for l in links where !l.isPhone {
+                let agents = l.agents.prefix(2).map(\.name)
+                offers.append(PlusOffer(id: l.id, name: l.name, words: agents.isEmpty ? "The agents on it" : "\(agents.joined(separator: ", ")) and what else is on it",
+                                        machine: l.kind, feature: .newThreads))
+            }
+        }
+        return offers
     }
 }
 

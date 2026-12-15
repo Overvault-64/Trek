@@ -175,6 +175,15 @@ enum Launch {
     static var pairNow: String? { UserDefaults.standard.string(forKey: "TrekPair") }
     /// Debug builds: a Mac paired at this address, saved before boot (`-TrekSeedPaired host:port`).
     static var seedPaired: String? { UserDefaults.standard.string(forKey: "TrekSeedPaired") }
+    /// Debug builds: the demo Mac beside this device, as a paired computer outside the demo, where
+    /// what's free and what's Plus holds (`-TrekDemoComputer YES`).
+    static var demoComputer: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "TrekDemoComputer")
+        #else
+        false
+        #endif
+    }
     /// A demo machine shown as unreachable, with its banner (debug builds): its id or name.
     static var demoOffline: String? {
         #if DEBUG

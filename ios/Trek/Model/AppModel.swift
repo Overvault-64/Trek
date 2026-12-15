@@ -325,7 +325,11 @@ final class AppModel {
     /// on threads, not on pairing.
     func attachPhone() {
         guard link(id: PhoneHost.hostId) == nil else { return }
-        attach(HostLink(paired: .phone, backend: PhoneHost()))
+        let phone = PhoneHost()
+        // Read as each turn starts: Plus bought mid-thread counts from the next message.
+        phone.tools = { [weak self] in self?.phoneTools ?? [] }
+        attach(HostLink(paired: .phone, backend: phone))
+        if Launch.demoComputer { attach(HostLink(paired: .demo, backend: MockHost())) }
         mode = .live
     }
 
