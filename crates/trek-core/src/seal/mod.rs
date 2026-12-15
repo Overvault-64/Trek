@@ -142,6 +142,9 @@ pub enum Standing {
 struct State {
     standing: Standing,
     record: Record,
+    /// The same as this Trek knows it: without what another on this folder wrote since, so that
+    /// what it has of old isn't taken for a change.
+    view: Record,
     /// What was last read or written, and its hash: a second Trek on this folder may have written
     /// since, and only what changed here goes over that.
     base: Record,
@@ -154,6 +157,8 @@ struct State {
     writing: bool,
     /// The last save failed.
     failed: bool,
+    /// The list was started by this Trek, where there was none.
+    started: bool,
     /// The profile is being deleted: nothing more is written.
     closed: bool,
 }
@@ -231,12 +236,14 @@ impl Seals {
             state: Mutex::new(State {
                 standing: Standing::Checking,
                 record: Record::default(),
+                view: Record::default(),
                 base: Record::default(),
                 hash: String::new(),
                 unpaired: vec![],
                 dirty: false,
                 writing: false,
                 failed: false,
+                started: false,
                 closed: false,
             }),
             changed: Condvar::new(),
@@ -312,6 +319,7 @@ impl Seals {
             let gone = std::mem::take(&mut s.unpaired);
             s.record.phones.retain(|p| !gone.contains(&p.id));
         }
+        s.view = s.record.clone();
         let differs = s.record != s.base;
         s.standing = standing;
         self.changed.notify_all();
@@ -371,14 +379,18 @@ impl Seals {
     /// saved until [`Self::settle`].
     pub fn put(self: &Arc<Self>, change: impl FnOnce(&mut Record)) {
         let mut s = self.state();
-        match s.standing {
-            Standing::Checking => return,
-            Standing::Doubted(_) | Standing::First => return change(&mut s.record),
-            _ => {}
+        if s.standing == Standing::Checking {
+            return;
         }
-        let before = s.record.clone();
-        change(&mut s.record);
-        if s.record != before {
+        let knew = s.view.clone();
+        change(&mut s.view);
+        if s.view == knew {
+            return;
+        }
+        let now = s.view.clone().over(&knew, &s.record);
+        let changed = now != s.record;
+        s.record = now;
+        if changed && !matches!(s.standing, Standing::Doubted(_) | Standing::First) {
             self.save_soon(s);
         }
     }
@@ -390,6 +402,12 @@ impl Seals {
             if s.standing == Standing::Checking {
                 s.unpaired.push(id.to_string());
                 return;
+            }
+            // Also one that another Trek on this folder paired.
+            if let Some(p) = s.record.phones.iter().find(|p| p.id == id).cloned()
+                && !s.view.phones.contains(&p)
+            {
+                s.view.phones.push(p);
             }
         }
         self.put(|r| r.phones.retain(|p| p.id != id));
@@ -405,7 +423,9 @@ impl Seals {
                 let _ = trek_private::write(&self.dir.join(DOUBTED), &b);
             }
         }
+        s.started = s.standing == Standing::First;
         s.standing = Standing::Kept;
+        s.view = record.clone();
         s.record = record;
         self.changed.notify_all();
         self.save_soon(s);
@@ -416,6 +436,7 @@ impl Seals {
     pub fn go_by(&self, record: Record) {
         let mut s = self.state();
         s.standing = Standing::Unsealed;
+        s.view = record.clone();
         s.record = record;
         s.closed = true;
         self.changed.notify_all();
@@ -458,13 +479,14 @@ impl Seals {
             };
             let saved = self.save(&record);
             let mut s = self.state();
-            s.failed = saved.is_err();
-            let Err(e) = saved.map(|(now, hash)| {
-                // With another Trek's changes in it, and what was put here since.
+            let Err(e) = saved.and_then(|(now, hash, listed)| {
+                // With another Trek's changes in it, and what was put here since. Also when the
+                // list itself couldn't be written: what the hash is of is what was last saved.
                 let mine = std::mem::take(&mut s.record);
                 s.record = mine.over(&record, &now);
                 s.base = now;
                 s.hash = hash;
+                listed
             }) else {
                 if s.standing == Standing::Unsealed {
                     s.standing = Standing::Kept;
@@ -472,12 +494,14 @@ impl Seals {
                 wait = RETRY;
                 continue;
             };
+            s.failed = true;
             s.dirty = true;
             self.changed.notify_all();
             tracing::warn!("seal: couldn't save: {e:#}");
             // Nothing was ever kept here, and nothing can be: it's as it was before there was a
             // list, until something changes.
-            if s.hash.is_empty()
+            if s.started
+                && s.hash.is_empty()
                 && (self.names.iter()).all(|a| self.vault.read(a) == Lookup::Missing)
             {
                 for f in [FILE, COPY] {
@@ -498,8 +522,8 @@ impl Seals {
         }
     }
 
-    /// Save `record`: what was saved, and its hash.
-    fn save(&self, record: &Record) -> anyhow::Result<(Record, String)> {
+    /// Save `record`: what was saved, its hash, and whether the list itself could be written.
+    fn save(&self, record: &Record) -> anyhow::Result<(Record, String, anyhow::Result<()>)> {
         let [account, begun] = &self.names;
         let (base, hash) = {
             let s = self.state();
@@ -523,11 +547,11 @@ impl Seals {
         if self.vault.read(begun).found().is_none() {
             let _ = self.vault.replace(begun, "1");
         }
-        write_over(&self.dir.join(FILE), &bytes)?;
         if let Err(e) = copied {
             tracing::warn!("seal: couldn't write the copy: {e}");
         }
-        Ok((record, new))
+        let listed = write_over(&self.dir.join(FILE), &bytes);
+        Ok((record, new, listed.map_err(Into::into)))
     }
 
     /// Wait until what changed is saved, at most `most`: for quitting.

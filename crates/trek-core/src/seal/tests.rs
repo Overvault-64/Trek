@@ -480,6 +480,62 @@ fn a_second_trek_that_started_earlier_puts_nothing_back() {
     let ada = now.bots[0].trek.as_ref().unwrap();
     assert_eq!(ada.instructions, "Only read");
     assert_eq!(now.bots[1], wren);
+    // Its own list of threads is still as it was when it started: saying all of it again, as it
+    // does, changes only what it changed.
+    let mut knows = had.threads.clone();
+    knows.set("t2", HandHolding::Supervised, false);
+    knows.set("t3", HandHolding::Auto, false);
+    knows.set("t4", HandHolding::Auto, false);
+    two.put(|r| r.threads = knows.clone());
+    saved(&two);
+    let now = f.launch().record().threads;
+    assert!(now.full.is_empty(), "t1 stays lowered: {now:?}");
+    assert!(now.auto.contains("t4"));
+}
+
+/// A list that can be read and not written over, as a locked file is.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_list_doesnt_bring_an_unpaired_phone_back() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    let s = f.launch();
+    let lock = |flag: &str| {
+        let ok = std::process::Command::new("/usr/bin/chflags")
+            .arg(flag)
+            .arg(f.file(FILE))
+            .status();
+        assert!(ok.unwrap().success());
+    };
+    lock("uchg");
+    s.put(|r| r.phones.push(phone("sold")));
+    saved(&s);
+    s.unpaired("sold");
+    for _ in 0..100 {
+        saved(&s);
+        if f.launch().record() == phones(&["mine"]) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let now = f.launch().record();
+    lock("nouchg");
+    assert_eq!(now, phones(&["mine"]));
+    s.forget();
+}
+
+#[test]
+fn a_list_isnt_removed_after_a_doubt() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    f.safe.items().clear();
+    let s = f.launch();
+    assert_eq!(s.standing(), Standing::Doubted(Doubt::Gone));
+    f.safe.saves(Some(0));
+    s.settle(phones(&["mine"]));
+    saved(&s);
+    assert!(f.file(FILE).exists());
+    s.forget();
 }
 
 #[test]
@@ -677,8 +733,30 @@ fn the_owner_reads_that_theres_more_than_whats_named() {
         ..Default::default()
     });
     let said = facts::bot_changes(&mine, &theirs);
-    assert_eq!(said.len(), 2, "{said:?}");
-    assert_eq!(said[1], more);
+    assert_eq!(said[2..], [more], "{said:?}");
+    // Somebody else by the same name, and an agent taken out.
+    let person = |user: &str| Person {
+        user: user.into(),
+        name: "Ana".into(),
+        handle: None,
+        at: 0,
+    };
+    let link = |people: Vec<Person>| {
+        let mut b = mine.clone();
+        b.link = Some(Link {
+            people,
+            ..Default::default()
+        });
+        b
+    };
+    let (one, other) = (link(vec![person("1")]), link(vec![person("2")]));
+    assert_eq!(facts::bot_changes(&one, &other), [more]);
+    let both = link(vec![person("1"), person("2")]);
+    assert_eq!(facts::bot_changes(&one, &both), [more]);
+    assert_eq!(facts::bot_changes(&both, &one), [more]);
+    let mut on = mine.clone();
+    on.trek.as_mut().unwrap().project = Some("/tmp/work".into());
+    assert_eq!(facts::bot_changes(&on, &mine), [more]);
     // A rule of the owner's that held it back, gone.
     let without = mine.clone();
     let mut mine = mine;

@@ -199,7 +199,7 @@ impl Workspace {
 
     pub(super) fn bots_save(&self) {
         // Nothing has been read: an empty list would go over what's there.
-        if self.seal_pending() {
+        if self.seal_pending() || self.second_here() {
             return;
         }
         if let Err(e) = bots::store::save(&self.bots_for_the_file()) {
@@ -1417,7 +1417,7 @@ impl Workspace {
     // ---------- the watch ----------
 
     fn bots_ensure_ticker(&mut self, cx: &mut Context<Self>) {
-        if self.bots.ticker.is_some() || cfg!(test) {
+        if self.bots.ticker.is_some() || cfg!(test) || self.second_here() {
             return;
         }
         self.bots.ticker = Some(cx.spawn(async move |this, cx| {

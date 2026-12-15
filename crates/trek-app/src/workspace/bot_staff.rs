@@ -164,6 +164,9 @@ impl Workspace {
     }
 
     fn staff_save(&self) {
+        if self.second_here() {
+            return;
+        }
         if let Err(e) = bus::save(self.staff()) {
             tracing::warn!("couldn't save the staff: {e}");
         }

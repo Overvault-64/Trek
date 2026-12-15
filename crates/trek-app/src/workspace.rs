@@ -2677,7 +2677,7 @@ impl Workspace {
             settings
                 .guard
                 .block("another Trek is using this data folder");
-            launch_toasts.push("Another Trek is using this data folder, so settings changed in this one aren't saved.".into());
+            launch_toasts.push("Another Trek is using this data folder. Settings and bots changed in this one aren't saved, and your bots run in the other.".into());
         }
         // Side chats an earlier run started from a draft can't be reopened: they go before any
         // opens. Their file checkpoints go in the background, with those of threads put away

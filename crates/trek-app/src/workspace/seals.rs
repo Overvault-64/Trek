@@ -233,7 +233,7 @@ impl Workspace {
         if first {
             let mut record = self.seal_record(&seals);
             record.phones = looked.phones;
-            match self.seal.no_database {
+            match self.seal.no_database || self.settings.guard.blocked().is_some() {
                 true => seals.go_by(record),
                 false => seals.settle(record),
             }

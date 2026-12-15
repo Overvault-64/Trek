@@ -170,14 +170,15 @@ program to the Keychain after each build, and asks then.
 Each save writes a copy of the list, the hash, then the list: cut off anywhere, one of the two
 matches, and an older list never does. If the list can't be written at all, the hash changes anyway:
 the next start asks, rather than going by what the owner has changed since. Two Treks on one folder
-each write only what changed in them, phone by phone, bot by bot and thread by thread.
+each write only what changed in them, phone by phone and thread by thread; the one that came second
+neither runs the bots nor saves them or the settings.
 
 **The first time.** Trek 0.4.82 starts the list from what the files say: phones and bots carry on,
 and nothing is asked. Whatever was planted before that is taken as the owner's, so look once at
 Settings › Phone & Machines and at Bots. The phone server's private keys move out of the data folder
 then and stay the same, so a copy taken earlier stays good until phones are paired anew. On a Mac a
 data folder kept somewhere else (`TREK_DATA_DIR`) asks once, as any program could have made it. If
-the database can't be opened on that first start, nothing is kept until one when it can.
+the database or the settings can't be read on that first start, nothing is kept until one when it can.
 
 **While Trek starts** and looks at the list, off the main thread, no bot runs, no phone gets in,
 threads ask before commands and no setting lets anything through. Sessions of other apps come in

@@ -6,6 +6,7 @@
 
 use crate::bots::Config;
 use crate::bots::access::{self, Access, Grant};
+use crate::bots::gateway::Person;
 use crate::bots::group::Group;
 use crate::bots::store::Bot;
 use crate::permission_rules::{PermissionRule, RuleAction};
@@ -328,7 +329,7 @@ pub fn bot_may(b: &Bot) -> Vec<String> {
             } else {
                 ""
             };
-            format!("{} may write to it{more}", p.name)
+            format!("{} may write to it{more}", p.label())
         }));
     }
     if b.control.as_ref().is_some_and(|c| c.on) {
@@ -365,8 +366,13 @@ pub fn bot_changes(mine: &Bot, theirs: &Bot) -> Vec<String> {
     rest.name.clone_from(&mine.name);
     if let (Some(r), Some(m)) = (&mut rest.trek, &mine.trek) {
         r.instructions.clone_from(&m.instructions);
-        r.agent.clone_from(&m.agent);
-        r.project.clone_from(&m.project);
+        // (One taken out has no line.)
+        if r.agent.is_some() {
+            r.agent.clone_from(&m.agent);
+        }
+        if r.project.is_some() {
+            r.project.clone_from(&m.project);
+        }
         if let (Some(r), Some(m)) = (&mut r.access, &m.access) {
             let before = r.before.take();
             r.clone_from(m);
@@ -374,7 +380,15 @@ pub fn bot_changes(mine: &Bot, theirs: &Bot) -> Vec<String> {
         }
     }
     if let (Some(r), Some(m)) = (&mut rest.link, &mine.link) {
-        r.people.clone_from(&m.people);
+        // Somebody else by the same name reads the same.
+        let unseen = |a: &[Person], b: &[Person]| {
+            a.iter().any(|p| {
+                !b.iter().any(|x| x.user == p.user) && b.iter().any(|x| x.label() == p.label())
+            })
+        };
+        if !unseen(&r.people, &m.people) && !unseen(&m.people, &r.people) {
+            r.people.clone_from(&m.people);
+        }
         r.approve = m.approve;
     }
     if deciding(&rest) != deciding(mine) {

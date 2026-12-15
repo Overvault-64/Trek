@@ -101,6 +101,20 @@ impl Store {
         for set in [&mut allowed.auto, &mut allowed.full, &mut allowed.muse] {
             set.retain(|id| there.contains(id));
         }
+        // Lowered since the list was last saved: the list isn't to let it up again.
+        let was = allowed.clone();
+        for id in &was.full {
+            if !disk.full.contains(id) {
+                allowed.full.remove(id);
+                if disk.auto.contains(id) {
+                    allowed.auto.insert(id.clone());
+                }
+            }
+        }
+        (allowed.auto).retain(|id| disk.auto.contains(id) || disk.full.contains(id));
+        if allowed != was {
+            keep(&allowed);
+        }
         let rows = (disk.auto.iter().map(|id| (id, HandHolding::Auto)))
             .chain(disk.full.iter().map(|id| (id, HandHolding::FullAccess)));
         let held: BTreeMap<String, HandHolding> = rows
@@ -229,6 +243,23 @@ mod tests {
         let now = s.thread(&t.id).unwrap().unwrap().hand_holding;
         assert_eq!(now, HandHolding::AutoAcceptEdits);
         assert!(s.allowed_levels().full.is_empty());
+    }
+
+    #[test]
+    fn a_thread_lowered_while_the_list_was_away_comes_off_it() {
+        let s = Store::in_memory().unwrap();
+        let (a, b) = (at(&s, HandHolding::Auto), at(&s, HandHolding::Supervised));
+        let mut had = Threads::default();
+        had.set(&a.id, HandHolding::FullAccess, false);
+        had.set(&b.id, HandHolding::FullAccess, false);
+        let told = Arc::new(Mutex::new(vec![]));
+        let hears = told.clone();
+        let keep = move |l: &Threads| hears.lock().unwrap().push(l.clone());
+        assert_eq!(s.keep_levels(had, keep).unwrap(), 0);
+        let mut now = Threads::default();
+        now.set(&a.id, HandHolding::Auto, false);
+        assert_eq!(s.allowed_levels(), now);
+        assert_eq!(*told.lock().unwrap(), [now]);
     }
 
     #[test]

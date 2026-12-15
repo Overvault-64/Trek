@@ -14,7 +14,7 @@ use trek_core::store::Item;
 
 impl Workspace {
     pub(super) fn groups_save(&self) {
-        if self.seal_pending() {
+        if self.seal_pending() || self.second_here() {
             return;
         }
         if let Err(e) = group::save(&self.groups_for_the_file()) {
