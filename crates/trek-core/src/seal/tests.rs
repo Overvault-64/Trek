@@ -680,10 +680,11 @@ fn the_owner_reads_that_theres_more_than_whats_named() {
     assert_eq!(said.len(), 2, "{said:?}");
     assert_eq!(said[1], more);
     // A rule of the owner's that held it back, gone.
+    let without = mine.clone();
     let mut mine = mine;
     let deny = PermissionRule::new(RuleKind::Command, "rm *", RuleAction::Deny);
     access(&mut mine, &|a| a.rules.push(deny.clone()));
-    let said = facts::bot_changes(&mine, &ada());
+    let said = facts::bot_changes(&mine, &without);
     assert_eq!(
         said,
         [format!("No longer: A rule of its own: {}", deny.shown())]

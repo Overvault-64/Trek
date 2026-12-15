@@ -22,10 +22,6 @@ fn held_for_muse(t: &Thread) -> bool {
     t.from_muse && !t.muse_allowed
 }
 
-fn unasked(level: HandHolding) -> bool {
-    matches!(level, HandHolding::Auto | HandHolding::FullAccess)
-}
-
 impl Levels {
     /// `t` as it may run, whatever its row says.
     pub(super) fn read(&self, mut t: Thread) -> Thread {
