@@ -1,0 +1,58 @@
+import Foundation
+import Security
+
+/// Small records with tokens in them, one Keychain item each, on this device only: never synced,
+/// never in a backup that another device could read.
+nonisolated struct KeychainBox: Sendable {
+    var service: String
+
+    func read<T: Decodable>(_ account: String, as type: T.Type = T.self) -> T? {
+        var query = base(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Every record whose name starts with `prefix`.
+    func all<T: Decodable>(_ prefix: String, as type: T.Type = T.self) -> [T] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }.sorted().compactMap { read($0) }
+    }
+
+    /// Writes the record whole, in place: what's there stays until the new one is in. False when
+    /// the Keychain didn't take it.
+    @discardableResult
+    func write(_ value: some Encodable, _ account: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        let updated = SecItemUpdate(base(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
+        var item = base(account)
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// False when the Keychain kept it.
+    @discardableResult
+    func remove(_ account: String) -> Bool {
+        let s = SecItemDelete(base(account) as CFDictionary)
+        return s == errSecSuccess || s == errSecItemNotFound
+    }
+
+    private func base(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account,
+         kSecAttrSynchronizable as String: false]
+    }
+}

@@ -1,7 +1,8 @@
 # Trek on the phone, with no Mac
 
-Status: plan, 2026-12-07. Phase 1 is built on `trek/phone-stands-on-its-own-feet`; later phases
-wait for a go.
+Status: plan, 2026-12-07. Phases 1 and 2a are on main since 2026-12-11; phase 2b (ChatGPT plans,
+the user's own servers, finding models on Hugging Face and its sign-in) was built on 2026-12-14.
+Later phases wait for a go.
 
 Today the iPhone and iPad app (`ios/`, TestFlight "Trek: Coding Agent Inbox") is a remote for Trek
 on a computer: every thread, transcript and answer comes over `crates/trek-remote`'s protocol from
@@ -67,12 +68,15 @@ and tool list. Wires:
 | Google Gemini | OpenAI-compatible endpoint (as `catalog.rs` uses) | Grounding with Search via the native API later if needed. |
 | OpenRouter | OpenAI Chat | Sign-in with OpenRouter's OAuth PKCE (made for apps: the user's key comes back without copying). |
 | DeepSeek, xAI, Mistral, Groq | OpenAI Chat | Same table as `catalog::DIRECT_PROVIDERS`. |
-| Any OpenAI-compatible URL | OpenAI Chat | Ollama, LM Studio, llama.cpp on the LAN or over Tailscale. Needs the Local Network permission the app already asks for; plain `http://` needs an ATS exception for local addresses only (`NSAllowsLocalNetworking`). |
+| Hugging Face Inference Providers | OpenAI Chat (built) | Not one of the Mac's providers. A token, or Sign in with Hugging Face. |
+| ChatGPT plan | Responses API, SSE (built) | "ChatGPT plans" below. Not the OpenAI row above: another bill, another consent, no key. |
+| Any OpenAI-compatible URL | OpenAI Chat (built) | Ollama, LM Studio, llama.cpp on the LAN or over Tailscale, or a company's gateway. "Servers of the user's own" below. |
 | Apple on-device | Foundation Models (iOS 26) | Phase 1. Free, offline, private; small context (4k tokens), so it gets a short system prompt and few tools. Shown only when `SystemLanguageModel.default.availability == .available`. |
 
-The provider list (ids, names, URLs, wires) is `PhoneCatalog.providers`, the cloud rows of
-`trek_core::catalog::DIRECT_PROVIDERS` in the same order; `PhoneModelsTests` reads `catalog.rs`
-and fails when the two disagree. Models come live from each provider's `/models`, as the Mac
+The provider list (ids, names, URLs, wires) is `PhoneCatalog.desktop`, the cloud rows of
+`trek_core::catalog::DIRECT_PROVIDERS` in the same order, then the phone's own Hugging Face row;
+`PhoneModelsTests` reads `catalog.rs` and fails when the two disagree. The Mac has no
+Anthropic-compatible custom address, so the phone has none either. Models come live from each provider's `/models`, as the Mac
 lists them (`parse_direct_models`), cached between launches.
 
 Keys live in the iOS Keychain, one item per provider, this device only
@@ -82,20 +86,61 @@ never go to a Mac, to CloudKit, to Trek or into logs.
 
 ### Subscription sign-ins: what the terms allow
 
-Checked again on 2026-12-11 against each provider's own pages (`docs/DECISIONS.md` §2 and
-`docs/google-agents.md` hold the earlier sources). On the phone there is no vendor CLI to drive,
+Checked against each provider's own pages: Claude, ChatGPT and Hugging Face on 2026-12-14, the rest
+on 2026-12-11 (`docs/DECISIONS.md` §2 and `docs/google-agents.md` hold the earlier sources). On the phone there is no vendor CLI to drive,
 so every row that depends on a CLI is out.
 
 | Sign-in | On the phone | Why |
 |---|---|---|
 | Claude Pro/Max (Claude.ai login) | No | Claude Code's legal page: "Anthropic does not permit third-party developers to offer Claude.ai login or to route requests through Free, Pro, or Max plan credentials on behalf of their users." API key only. |
-| ChatGPT ("Sign in with ChatGPT") | Not yet | OpenAI offers it to "selected commercial partners through a limited trial": an OAuth app registered in an OpenAI Platform organisation and approved by OpenAI, with a Universal Link redirect on iOS. Trek isn't approved; reusing Codex CLI's client id isn't that. Revisit if OpenAI accepts Trek. |
+| ChatGPT (plan usage) | Yes (built) | OpenAI documents it for open-source apps: no application and no client secret, the first sign-in registers the app itself (`developers.openai.com/siwc`, "Token sharing for open source"). Trek is public and Apache-2.0. Free in Trek, always ("ChatGPT plans" below). Paid or hosted apps go through OpenAI's interest form instead. Never Codex's client id. |
 | Gemini / Gemini CLI / Antigravity plans | No | Google's terms make using that OAuth from other software a breach that can suspend the account (google-agents.md). AI Studio key only. |
 | GitHub Copilot | No | The Copilot SDK drives the Copilot CLI on a server the app runs; the phone has none and Trek runs no server. GitHub Models (key-based) was retired on 2026-07-30. |
 | xAI (SuperGrok / X Premium) | No | Subscription sign-in exists only for xAI's chosen partners (OpenClaw; Grok Build OAuth for select partners). API key only. |
 | Mistral Le Chat Pro | Through the key | No OAuth, but a Le Chat Pro plan's API allowance covers its own API keys, so the key path is the subscription path. |
 | OpenRouter OAuth PKCE | Yes (built) | Documented for third-party apps; returns a normal key on the user's account. |
-| Ollama / LM Studio / any self-hosted endpoint | Yes (later) | The user's own server. |
+| Hugging Face | Yes (built) | A public OAuth app with PKCE; the `inference-api` scope is made for running models on the user's own account and credits. |
+| Ollama / LM Studio / any self-hosted endpoint | Yes (built) | The user's own server. |
+
+### ChatGPT plans
+
+Why it's free: OpenAI's open-source route doesn't cover offering plan usage as a paid feature. So
+everything on it is outside Trek Plus: signing in, starting a thread with it, every message, every
+model, switching accounts. `PlusTests.theUsersChatGPTPlanIsNeverBehindPlus` holds that. Where a
+thread is asked for without Plus, the paywall shows the plan first, as the free way.
+
+- **Sign-in** (`ChatGPT.swift`): the first one goes out as `client_id=dynamic_agent_client` with
+  `agent_name_hint=Trek`; OpenAI answers with a client id issued to this device's Trek, kept and
+  used from then on. `ext_agent_host_id` is made once per device and says nothing about the user.
+  PKCE, `state` and `nonce` every time; the ID token's signature, issuer, audience, dates and nonce
+  are checked (`IDToken.swift`) before anything is kept.
+- **The callback** must be `http://127.0.0.1:<port>/auth/callback`. `LoopbackListener` listens on
+  127.0.0.1 only, for one sign-in, while `ASWebAuthenticationSession` is up, and answers only a
+  request carrying that sign-in's `state`. Proved in the iOS 27.2 simulator, after 50 seconds with
+  the app in the background too.
+- **Tokens** are in the Keychain, this device only: never synced, never in logs, CloudKit or on a
+  paired computer. Renewed shortly before they end, once however many turns ask (a refresh token
+  is good once). Signing out clears them here first, then revokes at OpenAI, and says so if OpenAI
+  couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew.
+- **Accounts**: several can be kept. Turns run on the one chosen; when its session ends nothing
+  else takes over, so one account's plan is never spent in place of another's.
+- **The wire** (`ResponsesProvider.swift`): `store: false`, `stream: true`, the whole conversation
+  each time with encrypted reasoning sent back to the account it came from, instructions in their
+  own field, tools inside a namespace, none of the fields that route refuses.
+- **The words** are OpenAI's: "Continue with ChatGPT", the one-time "You're using your ChatGPT
+  plan", "Using ChatGPT plan" with Manage usage, "Usage limit reached".
+- It is its own agent (`phone:chatgpt`) with its own consent, apart from an OpenAI API key's.
+
+### Servers of the user's own
+
+`CustomServers.swift` and `CustomServerView.swift`, the phone's version of the desktop's custom
+endpoint: a name, an address, an optional key. What's typed is completed (`192.168.1.20:11434` is
+`http://192.168.1.20:11434/v1`, `llm.example.com` is `https://llm.example.com/v1`). The test reads
+the server's model list and says what's wrong in words someone can act on; where there's no list, a
+model id is typed. Plain http is only for this device, private networks, `.local` and similar
+names, and Tailscale (100.64.0.0/10, its IPv6 range, `*.ts.net`); Info.plist has the matching ATS
+exceptions, and nothing else may use it. A key goes only to the scheme, host and port it was given
+for. Each address has its own consent, so a changed address asks again.
 
 ### Models that run on the phone
 
@@ -113,6 +158,13 @@ so there rather than fail.
   doesn't fit says how much it needs and can't be downloaded.
 - Downloads: only the files MLX reads, at the pinned commit, Wi-Fi only unless the user allows
   cellular, resumable per file, out of iCloud Backup, with progress; delete gives the space back.
+- Finding more (`HubSearch.swift`): a search of the Hub for MLX builds. Shown only when the
+  architecture is one the bundled runtime knows and there's a chat template; with name, owner, size,
+  licence and whether it fits. The ones that fit come first, the rest are folded away. Each is pinned
+  to the commit seen in the search and follows the same download, storage and delete rules. The 14
+  stay as the recommended ones.
+- Gated models need a Hugging Face account whose owner was let in: the row says so and links to the
+  model's page, and the account's token goes only to huggingface.co.
 - Tools: `web_fetch` for families whose tool-call format MLX parses (Qwen, Llama, SmolLM3);
   others chat without tools.
 - App Review 2.5.2: weights are data read by the runtime compiled into the app; nothing
@@ -215,7 +267,8 @@ Notes follow the same split (CloudKit between Apple devices, the protocol to com
 |---|---|---|
 | 1 | `PhoneHost` behind the `Backend` protocol, local thread store, "This iPhone" in the machine list from first launch, standalone composer, Anthropic (key in Keychain, streaming, images), Apple on-device model, consent wording for direct providers, tests. | M (~3 days) — built |
 | 2a | Every cloud provider of the Mac's (key, optional iCloud Keychain sync), OpenRouter sign-in, the Swift tool loop with web fetch, Hugging Face models on the device with MLX, the model picker's search. | built (below) |
-| 2 | The rest: web search, workspace files + Files/iCloud folders, phone notes as tools, OpenAI-compatible URLs (LAN/Tailscale), pricing JSON, approvals for phone tools. | L (~1 week) |
+| 2b | ChatGPT plans, the user's own servers, search on Hugging Face, Sign in with Hugging Face and its Inference Providers. | built (below) |
+| 2 | The rest: web search, workspace files + Files/iCloud folders, phone notes as tools, pricing JSON, approvals for phone tools. | L (~1 week) |
 | 3 | Remote MCP over HTTP with the Mac's catalog and sign-ins; GitHub (sign-in, repos, files, branches, PRs, CI) as tools and cards. | L (~2 weeks) |
 | 4 | Handoff phone → Mac/Windows/Linux (`adopt_thread`) and back; CloudKit sync between Apple devices (after the push thread lands); SSH host; one cloud sandbox. | L (~2 weeks), SSH/sandbox M each |
 | 5 | iPad workspace column, Shortcuts/Siri intents for phone threads, Live Activity for phone turns. | M |
@@ -292,3 +345,25 @@ the app a companion; they need the standalone story (on-device first, then keys,
   catalogue and downloader rules, the picker's search) and new cases in `PhoneHostTests.swift`
   (a tool round trip, the round cap, old threads still read). `script/site/test/openrouter.test.mjs`
   for the callback.
+
+## Phase 2b as built
+
+- Settings › This iPhone, in this order: the ChatGPT plan; on this iPhone (Apple Intelligence,
+  models from Hugging Face); other services (those set up, Add a provider, Add your own server). The
+  empty Threads screen opens the same page with "Set up this iPhone".
+- ChatGPT: `ChatGPT.swift` (accounts, sign-in, tokens, sign out), `ChatGPTAccounts.swift` (what the
+  screens show), `ChatGPTView.swift`, `ResponsesProvider.swift`, `IDToken.swift`,
+  `LoopbackListener.swift`, `LoopbackSignIn.swift`, `KeychainBox.swift`, `BackgroundWork.swift`.
+- Hugging Face: `HuggingFace.swift` (sign-in, or a pasted token; Inference Providers is the ninth
+  row of `PhoneCatalog.providers`), `HubSearch.swift`. Its client id is the address of a metadata
+  file on the site, `trekdesktop.com/.well-known/oauth-cimd`, so there's no registration and no
+  secret. **The sign-in works only once that file is live**; a pasted token works without it.
+- Plus: as in 2a for everything but ChatGPT. Own servers and Hugging Face are `deviceModels`.
+- Trying it without an account: `ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and
+  Responses API, and for a model server of the user's own (ios/README.md).
+- Tests: `ChatGPTTests.swift` (sign-in, ID tokens, renewal, sign out, accounts, the wire, limits),
+  `OwnModelsTests.swift` (addresses, the server test, the Hub search, Hugging Face's sign-in) and new
+  cases in `PhoneModelsTests.swift`, `PlusTests.swift` and `SharingConsentTests.swift`.
+- Only a real iPhone or iPad can show: a downloaded model answering (MLX doesn't run in the
+  Simulator), the 127.0.0.1 callback outside the Simulator, the local-network question, and a server
+  over Wi-Fi or Tailscale.

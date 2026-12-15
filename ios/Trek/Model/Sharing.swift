@@ -20,13 +20,21 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
     var local = false
     /// Sent by this phone itself, straight to the provider (`PhoneHost`), with no computer between.
     var direct = false
-    /// Apple's model on this phone: nothing leaves it.
+    /// Apple's model on this phone, or one downloaded to it: nothing leaves it.
     var onDevice = false
+    /// On the user's ChatGPT plan, not an API key: its own yes, as the account is another.
+    var chatGPT = false
+    /// A server the user added: its host and port. A yes is for that address.
+    var server: String? = nil
+    /// That server is on the user's own network.
+    var nearby = false
 
     /// What a yes is kept under: one per company, one for the computer's own model servers, and
     /// one for every agent the phone can't place (they all get the same general words).
     var id: String {
         if local { return Self.localID }
+        if chatGPT { return Self.directPrefix + Self.chatGPTID }
+        if let server { return Self.directPrefix + Self.serverPrefix + server }
         let base = company.map { $0.lowercased() } ?? Self.otherID
         // A yes to a computer's agent isn't one to this phone's own calls, nor the other way round.
         return direct ? Self.directPrefix + base : base
@@ -36,6 +44,8 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
 
     static let localID = "local"
     static let otherID = "other"
+    static let chatGPTID = "chatgpt"
+    static let serverPrefix = "server:"
 
     /// The recipient for an agent by its key on the computer (`AgentId::key` in trek-core:
     /// `claude-code`, `codex`, `acp:<registry id>`, `direct:<provider id>`). Only keys that say
@@ -56,6 +66,7 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
         case "direct:xai": "xAI"
         case "direct:mistral": "Mistral"
         case "direct:groq": "Groq"
+        case "direct:huggingface": "Hugging Face"
         default: nil
         }
         return SharingRecipient(agent: name, company: company)
@@ -65,7 +76,11 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
 
     /// The recipient for an agent this phone runs itself (`PhoneAgents`).
     static func onPhone(key: String?, name: String?) -> SharingRecipient {
-        if key == PhoneAgents.onDevice { return SharingRecipient(agent: name, onDevice: true) }
+        if key == PhoneAgents.onDevice || key == PhoneAgents.local { return SharingRecipient(agent: name, onDevice: true) }
+        if key == PhoneAgents.chatGPT { return SharingRecipient(agent: name, company: "OpenAI", direct: true, chatGPT: true) }
+        if let server = CustomServers.server(agent: key) {
+            return SharingRecipient(agent: server.name, direct: true, server: server.place, nearby: server.isNearby)
+        }
         var r = of(key: key, name: name)
         r.direct = true
         return r
@@ -74,8 +89,11 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
     /// How a kept yes names it in Settings.
     static func label(id: String) -> String {
         if id.hasPrefix(directPrefix) { return "\(label(id: String(id.dropFirst(directPrefix.count)))) from this \(ThisDevice.noun)" }
+        if id.hasPrefix(serverPrefix) { return String(id.dropFirst(serverPrefix.count)) }
         return switch id {
         case localID: "models on your computer"
+        case chatGPTID: "ChatGPT"
+        case "hugging face": "Hugging Face"
         case otherID: "other agents"
         case "openai": "OpenAI"
         case "openrouter": "OpenRouter"
@@ -148,11 +166,30 @@ nonisolated struct SharingWords: Equatable, Sendable {
     init(_ recipient: SharingRecipient, machine: String, dictationOnDevice: Bool = true) {
         let agent = recipient.agent
         title = agent.map { "Send to \($0)?" } ?? "Send to your agent?"
+        if recipient.direct, recipient.chatGPT || recipient.server != nil {
+            let what = "What you type, dictate or attach in this thread goes from this \(ThisDevice.noun) straight to"
+            if let server = recipient.server {
+                title = "Send to \(agent ?? server)?"
+                computer = "\(what) \(server), \(recipient.nearby ? "a server on your own network" : "a server you added")."
+                self.agent = "Whoever runs that server decides what it keeps and where it sends it."
+                trek = "Trek has no servers in between and keeps no copy on servers of its own. If the server has a key, it stays in this \(ThisDevice.noun)'s Keychain."
+            } else {
+                title = "Send to ChatGPT?"
+                computer = "\(what) OpenAI, a cloud AI service, on your ChatGPT plan."
+                self.agent = "OpenAI answers it under your ChatGPT account and its own privacy terms. It counts towards your plan's usage."
+                trek = "Trek has no servers in between and keeps no copy on servers of its own. Your sign-in stays in this \(ThisDevice.noun)'s Keychain."
+            }
+            dictation = dictationOnDevice ? nil
+                : "Dictation in your language isn't done on this \(ThisDevice.noun): Apple turns your speech into text."
+            return
+        }
         if recipient.direct {
             let company = recipient.company ?? "the service you set up"
             title = "Send to \(company)?"
-            computer = "What you type, dictate or attach in this thread goes from this \(ThisDevice.noun) straight to \(company), a cloud AI service, with your own API key."
-            self.agent = "\(company) answers it under that key's account and its own privacy terms."
+            computer = "What you type, dictate or attach in this thread goes from this \(ThisDevice.noun) straight to \(company), a cloud AI service, \(company == "Hugging Face" ? "on your Hugging Face account" : "with your own API key")."
+            self.agent = company == "Hugging Face"
+                ? "Hugging Face passes it to the company that runs the model you picked, and each has its own privacy terms."
+                : "\(company) answers it under that key's account and its own privacy terms."
             trek = "Trek has no servers in between and keeps no copy on servers of its own. Your key stays in this \(ThisDevice.noun)'s Keychain."
             dictation = dictationOnDevice ? nil
                 : "Dictation in your language isn't done on this \(ThisDevice.noun): Apple turns your speech into text."

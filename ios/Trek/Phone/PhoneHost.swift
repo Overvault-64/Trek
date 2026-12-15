@@ -23,7 +23,10 @@ final class PhoneHost: Backend {
     /// stopping), each with the agent the thread had when it was sent: the one the user agreed
     /// to send it to.
     private var pending: [String: [Pending]] = [:]
-    private struct Pending { var text: String; var images: [ImageUpload]; var agent: String }
+    private struct Pending { var text: String; var images: [ImageUpload]; var recipient: String }
+    /// Who an agent of this phone's sends to, as a yes names them: a server of the user's own is its
+    /// address, which can change while the agent stays (tests give their own).
+    var recipient: (_ agent: String) -> String = { SharingRecipient.onPhone(key: $0, name: nil).id }
     /// Whether the user has agreed to send to an agent of this phone's (`SharingConsent`; tests
     /// give their own).
     var mayShare: (_ agent: String) -> Bool = { key in
@@ -32,7 +35,11 @@ final class PhoneHost: Backend {
     }
     /// Reads the model lists of providers that have a key but no list yet (a key synced from
     /// another device): true when one was read (tests give their own).
-    var refreshLists: () async -> Bool = { await PhoneModelLists.refreshMissing() }
+    var refreshLists: () async -> Bool = {
+        async let chatGPT = ChatGPTAccounts.refreshModels()
+        async let keys = PhoneModelLists.refreshMissing()
+        return await (chatGPT, keys) != (false, false)
+    }
     private var refreshing: Task<Void, Never>?
     /// Stopped: turns still wind down, but nothing more is written (a new host may own the store).
     private var retired = false
@@ -158,7 +165,7 @@ final class PhoneHost: Backend {
             guard let turn = running[tid] else { return begin(tid, text: text, images: images) }
             // Sent while it answers: it waits for the answer to end. Steering stops the answer where
             // it is, so the message is answered next with it in view (no tools to steer between).
-            pending[tid, default: []].append(Pending(text: text, images: images, agent: threads[tid]?.summary.agent.key ?? ""))
+            pending[tid, default: []].append(Pending(text: text, images: images, recipient: recipient(threads[tid]?.summary.agent.key ?? "")))
             if mode != .queue { turn.cancel() }
         case .interrupt(let tid):
             ack(id)
@@ -177,6 +184,8 @@ final class PhoneHost: Backend {
                     t.summary.modelLabel = self.agents().first { $0.key == t.summary.agent.key }?.models.first { $0.id == model }?.label
                 }
                 if let effort { t.summary.effort = effort }
+                // Another model may not take the effort the last one had.
+                if agentKey != nil || model != nil { t.summary.effort = self.effort(for: t) }
             }
         case .threadAction(let tid, let action):
             threadAction(tid, action, id: id)
@@ -364,7 +373,7 @@ final class PhoneHost: Backend {
     private func begin(_ tid: String, text: String, images: [ImageUpload] = [], keeping kept: [String] = []) {
         // One turn a thread: anything sent meanwhile waits its turn.
         if running[tid] != nil {
-            pending[tid, default: []].append(Pending(text: text, images: images, agent: threads[tid]?.summary.agent.key ?? ""))
+            pending[tid, default: []].append(Pending(text: text, images: images, recipient: recipient(threads[tid]?.summary.agent.key ?? "")))
             return
         }
         var names = kept
@@ -390,11 +399,12 @@ final class PhoneHost: Backend {
             return
         }
         guard let provider = provider(agentKey) else {
-            let words = agentKey == PhoneAgents.onDevice
-                ? "Apple Intelligence isn't available on this \(ThisDevice.noun) right now."
-                : agentKey == PhoneAgents.local
-                ? "No local model is ready on this \(ThisDevice.noun). Download one in Settings › \(ThisDevice.name) › Models."
-                : "There's no key for \(t.summary.agent.name). Add one in Settings › \(ThisDevice.name) › Models."
+            let words = switch agentKey {
+            case PhoneAgents.onDevice: "Apple Intelligence isn't available on this \(ThisDevice.noun) right now."
+            case PhoneAgents.local: "No local model is ready on this \(ThisDevice.noun). Download one in Settings › \(ThisDevice.name)."
+            case PhoneAgents.chatGPT: ChatGPTService.signedOut.message
+            default: "\(t.summary.agent.name) isn't set up on this \(ThisDevice.noun) any more. Add it again in Settings › \(ThisDevice.name)."
+            }
             appendItem(tid, .error(words))
             settle(tid, failed: true)
             next(tid)
@@ -402,7 +412,7 @@ final class PhoneHost: Backend {
         }
         let messages = conversation(t)
         let model = t.summary.model ?? ""
-        let effort = t.summary.effort
+        let effort = effort(for: t)
         let started = Date()
         let tools = agentKey == PhoneAgents.onDevice ? [] : self.tools
         running[tid] = Task { [weak self] in
@@ -529,14 +539,14 @@ final class PhoneHost: Backend {
         next(tid)
     }
 
-    /// What was sent while the thread answered, next. One sent to another agent than the thread
-    /// has now goes only if the user agreed to send to that one too; else it's handed back.
+    /// What was sent while the thread answered, next. One written for another recipient than the
+    /// thread has now goes only if the user agreed to send there too; else it's handed back.
     private func next(_ tid: String) {
         guard running[tid] == nil, !retired, var waiting = pending[tid], !waiting.isEmpty else { return }
         let message = waiting.removeFirst()
         pending[tid] = waiting.isEmpty ? nil : waiting
         let now = threads[tid]?.summary.agent
-        if let now, now.key != message.agent, !mayShare(now.key) {
+        if let now, recipient(now.key) != message.recipient, !mayShare(now.key) {
             let words = message.text.isEmpty ? "" : "\n\n\(message.text)"
             appendItem(tid, .error("Not sent: this thread changed to \(now.name) after you wrote this, and you haven't agreed to send messages there. Send it again to be asked.\(words)"))
             return next(tid)
@@ -701,7 +711,13 @@ final class PhoneHost: Backend {
     static func effort(_ asked: String?, of model: ModelOption?) -> String? {
         guard let efforts = model?.efforts else { return nil }
         if let asked, efforts.contains(asked) { return asked }
-        return "high"
+        return efforts.contains("high") ? "high" : efforts.last
+    }
+
+    /// The thread's effort as its model takes it; as it is while the model's facts aren't known.
+    private func effort(for t: PhoneThread) -> String? {
+        guard let model = agents().first(where: { $0.key == t.summary.agent.key })?.models.first(where: { $0.id == t.summary.model }) else { return t.summary.effort }
+        return Self.effort(t.summary.effort, of: model)
     }
 
     static var notSaved: String { "This \(ThisDevice.noun) couldn't save the note. Is its storage full?" }

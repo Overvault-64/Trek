@@ -107,7 +107,7 @@ nonisolated struct LocalModelProvider: PhoneProvider {
             let task = Task {
                 do {
                     guard let model = LocalModels.entry(id), LocalModelStore.isDownloaded(model) else {
-                        throw PhoneProviderError(message: "That model isn't on this \(ThisDevice.noun) any more. Download it again in Settings › \(ThisDevice.name) › Models › Local models.")
+                        throw PhoneProviderError(message: "That model isn't on this \(ThisDevice.noun) any more. Download it again in Settings › \(ThisDevice.name) › Models from Hugging Face.")
                     }
                     #if targetEnvironment(simulator)
                     // MLX needs the device's Metal GPU, which the Simulator doesn't have.

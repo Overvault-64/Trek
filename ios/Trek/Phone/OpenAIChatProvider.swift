@@ -2,12 +2,15 @@ import Foundation
 
 /// The OpenAI Chat Completions wire, streamed: what the desktop's Direct loop speaks to OpenAI,
 /// Google's OpenAI-compatible endpoint, OpenRouter, DeepSeek, xAI, Mistral and Groq
-/// (`Wire::OpenAiChat`). Text, reasoning (`reasoning_content`, `reasoning`) and tool calls come
+/// (`Wire::OpenAiChat`), and what Hugging Face and the user's own servers speak. Text, reasoning (`reasoning_content`, `reasoning`) and tool calls come
 /// back as `PhoneEvent`s.
 nonisolated struct OpenAIChatProvider: PhoneProvider {
     var provider: PhoneProviderInfo
+    /// Empty: none is sent (a server of the user's own may want none).
     var key: String
     var session: URLSession = .shared
+    /// A sign-in's token as it is now, in place of `key`.
+    var renewed: (@Sendable () async throws -> String?)? = nil
 
     var endpoint: URL { URL(string: provider.baseURL + "/chat/completions")! }
 
@@ -15,7 +18,7 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.timeoutInterval = 600
-        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         if provider.id == "openrouter" {
@@ -68,7 +71,7 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
         if let effort, !effort.isEmpty {
             switch provider.id {
             case "openrouter": body["reasoning"] = ["effort": effort]
-            case "openai", "google": body["reasoning_effort"] = effort
+            case "openai", "google", HuggingFace.id: body["reasoning_effort"] = effort
             default: break
             }
         }
@@ -88,17 +91,29 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let req = try request(model: model, effort: effort, system: system, messages: messages, tools: tools, final: final)
-                    let (bytes, response) = try await session.bytes(for: req)
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if status != 200 {
+                    var me = self
+                    if let renewed, let key = try await renewed() { me.key = key }
+                    var offered = tools
+                    var bytes: URLSession.AsyncBytes
+                    while true {
+                        let req = try me.request(model: model, effort: effort, system: system, messages: messages, tools: offered, final: final)
+                        let response: URLResponse
+                        (bytes, response) = try await session.bytes(for: req, delegate: StayPut())
+                        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                        if status == 200 { break }
                         // At most 20 kB of it, however it's split into lines.
                         var body = Data()
                         for try await byte in bytes {
                             body.append(byte)
                             if body.count >= Self.maxErrorBytes { break }
                         }
-                        throw PhoneProviderError(message: Self.explain(provider: provider, status: status, body: String(decoding: body, as: UTF8.self)))
+                        let said = String(decoding: body, as: UTF8.self)
+                        // A model that takes no tools (many on one's own server) answers without.
+                        if status == 400 || status == 422, !offered.isEmpty, Self.refusesTools(said) {
+                            offered = []
+                            continue
+                        }
+                        throw PhoneProviderError(message: Self.explain(provider: provider, status: status, body: said))
                     }
                     var parser = OpenAIChatStream()
                     for try await line in bytes.lines {
@@ -115,7 +130,10 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
                 } catch let e as URLError where e.code == .cancelled {
                     continuation.finish(throwing: CancellationError())
                 } catch let e as URLError {
-                    continuation.finish(throwing: PhoneProviderError(message: "\(name) couldn't be reached: \(e.localizedDescription)"))
+                    let own = URL(string: provider.baseURL)?.host().flatMap { host in
+                        provider.id.hasPrefix(CustomServers.prefix) ? CustomServerCheck.words(e, place: provider.blurb, host: host) : nil
+                    }
+                    continuation.finish(throwing: PhoneProviderError(message: own ?? "\(name) couldn't be reached: \(e.localizedDescription)"))
                 } catch {
                     continuation.finish(throwing: error)
                 }
@@ -126,16 +144,40 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
 
     static let maxErrorBytes = 20_000
 
+    /// "… does not support tools", as Ollama, vLLM and Hugging Face's providers say it.
+    static func refusesTools(_ body: String) -> Bool {
+        let l = body.lowercased()
+        return (l.contains("tool") || l.contains("function call"))
+            && ["not support", "n't support", "unsupported", "not enabled", "--jinja", "--enable-auto-tool-choice"].contains { l.contains($0) }
+    }
+
     /// An error answer in words (`direct/failure.rs`'s classes).
     static func explain(provider: PhoneProviderInfo, status: Int, body: String) -> String {
         let json = try? JSONSerialization.jsonObject(with: Data(body.utf8))
         // `{"error":{"message":…}}`, `{"message":…}`, `{"detail":…}`, or Google's
         // `[{"error":{"message":…}}]`.
         let obj = (json as? [String: Any]) ?? (json as? [[String: Any]])?.first
-        let detail = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? (obj?["message"] as? String) ?? (obj?["detail"] as? String) ?? ""
+        let detail = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? (obj?["error"] as? String) ?? (obj?["message"] as? String) ?? (obj?["detail"] as? String) ?? ""
         let name = provider.name
+        if provider.id.hasPrefix(CustomServers.prefix) {
+            switch status {
+            case 401, 403: return "\(name) refused the key, or wants one. Check it in Settings › \(ThisDevice.name). \(detail)"
+            case 404: return "\(name) doesn't have that model. Pick another in the model menu. \(detail)"
+            case 400, 422: return detail.isEmpty ? "\(name) refused the request." : "\(name): \(detail)"
+            case 500...599: return "\(name) answered with an error of its own (\(status)). \(detail)"
+            default: break
+            }
+        }
+        if provider.id == HuggingFace.id {
+            switch status {
+            case 401: return "Hugging Face refused the sign-in. Connect it again in Settings › \(ThisDevice.name)."
+            case 402: return "Your Hugging Face credits for this month are used up. Add credits in your Hugging Face settings. \(detail)"
+            case 403: return "Your Hugging Face token may not run models. Make one that can, or sign in, in Settings › \(ThisDevice.name). \(detail)"
+            default: break
+            }
+        }
         switch status {
-        case 401: return "\(name) refused the API key. Check it in Settings › \(ThisDevice.name) › Models."
+        case 401: return "\(name) refused the API key. Check it in Settings › \(ThisDevice.name)."
         case 402: return "\(name) says the account is out of credit. \(detail)"
         case 403: return "This key isn't allowed to do that on \(name). \(detail)"
         case 404: return "\(name) doesn't know that model on this key. \(detail)"
