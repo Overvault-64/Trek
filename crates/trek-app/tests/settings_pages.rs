@@ -6,6 +6,7 @@ mod common;
 use common::runs;
 use common::{Trek, open, run};
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt;
 use std::time::Duration;
 use trek_app::workspace::{Route, SettingsPage};
 use trek_core::AgentId;
@@ -80,24 +81,62 @@ fn signing_in_is_forgotten_once_the_agent_is_signed_in() {
 }
 
 #[test]
-fn the_agents_a_key_makes_ready_are_found_once_until_a_key_changes() {
+fn the_agents_a_key_makes_ready_follow_the_keys_saved_and_removed() {
     run(async |cx| {
         let trek = open(cx);
-        let ready = |trek: &Trek, cx: &mut TestAppContext| {
-            trek.read(cx, |ws, _| {
-                ws.ready_agents()
-                    .contains(&AgentId::Direct("openrouter".into()))
-            })
-        };
-        assert!(!ready(&trek, cx));
-        // What was found is what the pages (drawn often) use...
-        trek.read(cx, |ws, _| {
-            *ws.keyed_providers.borrow_mut() = Some(vec!["openrouter"])
+        let openrouter = AgentId::Direct("openrouter".into());
+        let ready = |trek: &Trek, cx: &mut TestAppContext| trek.read(cx, |ws, _| ws.ready_agents());
+        assert!(!ready(&trek, cx).contains(&openrouter));
+        // Saved behind Trek's back: drawing doesn't ask the Keychain, so nothing changes until
+        // the agents are looked for again.
+        trek_core::settings::secrets::set_api_key("openrouter", "sk-test-ready").unwrap();
+        trek.render(cx);
+        assert!(!ready(&trek, cx).contains(&openrouter), "never asked here");
+        // What Trek saves and removes itself shows at once.
+        trek.update(cx, |ws, cx| {
+            ws.save_api_key("openrouter", "sk-test-ready", cx).detach()
         });
-        assert!(ready(&trek, cx), "the Keychain isn't asked again");
-        // ...until a key is saved or removed.
-        trek.read(cx, |ws, _| ws.forget_keyed_providers());
-        assert!(!ready(&trek, cx));
+        cx.run_until_parked();
+        assert!(ready(&trek, cx).contains(&openrouter));
+        trek.update(cx, |ws, cx| ws.remove_api_key("openrouter", cx).detach());
+        cx.run_until_parked();
+        assert!(!ready(&trek, cx).contains(&openrouter));
+        assert_eq!(trek_core::settings::secrets::api_key("openrouter"), None);
+    });
+}
+
+/// The Keychain can take seconds to answer (6.6 in one report), so removing a key says so and the
+/// window goes on drawing, instead of both waiting for it.
+#[test]
+fn the_window_never_waits_for_the_keychain() {
+    run(async |cx| {
+        trek_core::settings::secrets::set_api_key("groq", "sk-test-slow").unwrap();
+        let trek = open(cx);
+        // Tall enough for every provider's row without scrolling.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+        );
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, "del-groq"), "the saved key");
+        // Not `trek.click` and `trek.render`, which let the background work finish first.
+        trek.window(cx, |window, cx| {
+            window.click("del-groq", cx);
+        });
+        trek_app::settings_view::shown::take();
+        trek.window(cx, |window, cx| window.render_frame(cx));
+        assert!(
+            trek_app::settings_view::shown::take()
+                .iter()
+                .any(|t| t.contains("Removing…")),
+            "drawn while the key is being removed"
+        );
+        trek.render(cx);
+        assert!(!trek.visible(cx, "del-groq"));
+        assert_eq!(trek_core::settings::secrets::api_key("groq"), None);
     });
 }
 
