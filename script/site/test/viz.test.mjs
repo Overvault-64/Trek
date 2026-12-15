@@ -6,6 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   MAX_MARKS,
   MAX_MOCK_DEPTH,
@@ -18,23 +19,24 @@ import {
   formatExact,
   formatNumber,
   formatTick,
-  looseNumber,
   niceScale,
   pack,
   parse,
   parsePartial,
   progressFraction,
+  read,
   squarify,
   tableCsv,
   tableMarkdown,
-  unwrapInnerFence,
+  unnest,
+  validate,
   withUnit,
 } from '../../../site/remote/js/features/viz-spec.js';
 import { hideMath, markdownMath, mathRegions, regionTex, restoreMath } from '../../../site/remote/js/features/viz-math.js';
 import { Marked } from '../../../site/remote/vendor/marked.mjs';
 import { colour, lookStyle } from '../../../site/remote/js/features/look-mac.js';
+import { GOOD, common, slips } from './viz-slips.mjs';
 
-const common = (kind, body) => `{"version":1,"title":"Demo","summary":"Useful summary","type":"${kind}",${body}}`;
 const ok = (kind, body) => parse(common(kind, body));
 /** The whole error, as the Mac's `to_string()` reads. */
 function err(kind, body) {
@@ -50,7 +52,7 @@ const reason = (payload) => {
   try {
     parse(payload);
   } catch (e) {
-    return e.reason;
+    return e.message;
   }
   assert.fail('parsed');
 };
@@ -82,14 +84,14 @@ test('every type parses, and its wire name is its own', () => {
 test('bad shapes, values and fields are refused', () => {
   assert.match(err('heatmap', '"x_labels":["A","B"],"y_labels":["C"],"values":[[1]]'), /one value per x label/);
   assert.match(err('treemap', '"items":[{"label":"none","weight":0}]'), /must be positive/);
-  assert.throws(() => ok('bar', '"bars":[{"label":"huge","value":1000000000001}]'));
+  assert.throws(() => ok('bar', '"bars":[{"label":"huge","value":1000000000000001}]'));
   assert.match(err('bar', '"bars":[{"label":"x","value":1}],"script":"alert(1)"'), /unknown field `script`/);
-  assert.match(err('bar', '"bars":[{"label":"x","value":1,"color":"#fff"}]'), /unknown field `color`/);
+  assert.equal(ok('bar', '"bars":[{"label":"x","value":1,"color":"#fff"}]').bars[0].tone, undefined, 'a colour is never the block’s to say');
   assert.match(err('scatter', '"items":[]'), /unsupported visualization type/);
 });
 
 test('payload, text, count and depth are bounded', () => {
-  assert.equal(reason(' '.repeat(MAX_PAYLOAD_BYTES + 1)), 'it’s 32.0 KiB, over the 32 KiB limit');
+  assert.equal(reason(' '.repeat(MAX_PAYLOAD_BYTES + 1)), 'visualization payload is 32769 bytes; maximum is 32768');
   const long = 'x'.repeat(MAX_TEXT_CHARS + 1);
   assert.match(reason(`{"version":1,"title":"${long}","summary":"s","type":"bar","bars":[{"label":"x","value":1}]}`), /maximum is 256/);
   const bars = Array.from({ length: MAX_MARKS + 1 }, (_, i) => `{"label":"${i}","value":1}`).join(',');
@@ -101,8 +103,8 @@ test('payload, text, count and depth are bounded', () => {
 
 test('a wrong version reads plainly', () => {
   const v2 = common('bar', '"bars":[{"label":"x","value":1}]').replace('"version":1', '"version":2');
-  assert.equal(reason(v2), 'schema version 2 isn’t supported (expected 1)');
-  assert.equal(reason(common('bar', '"bars":[{"label":"x","value":1}],"html":"<b>"')), 'unknown field `html` (a bar takes `bars`, `x_label`, `y_label`, `unit`)');
+  assert.equal(reason(v2), 'unsupported visualization schema version 2; expected 1');
+  assert.equal(reason(common('bar', '"bars":[{"label":"x","value":1}],"html":"<b>"')), 'invalid visualization JSON: unknown field `html` (a bar takes `bars`, `x_label`, `y_label`, `unit`)');
 });
 
 test('the minutes timeline a user hit still parses', () => {
@@ -155,13 +157,21 @@ test('numeric strings are numbers, without touching ordinal ticks or table cells
   const ordinal = ok('timeline', '"ticks":["2025","2026"],"events":[{"label":"A","start":"2025","end":2026}]');
   assert.deepEqual([ordinal.events[0].start, ordinal.events[0].end], ['2025', '2026']);
   assert.deepEqual(ok('table', '"columns":["ID"],"rows":[["001"]]').rows[0].cells, ['001']);
-  assert.equal(looseNumber('$3.2k'), 3200);
-  assert.equal(looseNumber('1,200'), 1200);
-  assert.equal(looseNumber('-1,234.5'), -1234.5);
-  assert.equal(looseNumber('45%'), 45);
-  assert.equal(looseNumber('1,2,3'), null);
-  assert.equal(looseNumber('NaN'), null);
-  assert.equal(looseNumber('2m'), null);
+  // A number someone dressed up, where what's left is still one number.
+  const value = (text) => read(common('bar', `"bars":[{"label":"A","value":"${text}"}]`)).viz;
+  for (const [text, number, unit] of [
+    ['$3.2k', 3200, '$'],
+    ['1,200', 1200],
+    ['-1,234.5', -1234.5],
+    ['45%', 45, '%'],
+    ['4.2M', 4200000],
+    ['340 ms', 340, 'ms'],
+    ['2m', 2, 'm'],
+  ]) {
+    const viz = value(text);
+    assert.deepEqual([viz.bars[0].value, viz.unit], [number, unit], text);
+  }
+  for (const text of ['1,2,3', 'NaN', '~5', '3 of 5', '12:30']) assert.deepEqual(value(text).rows[0].cells, ['A', text], text);
 });
 
 test('type aliases have their meanings', () => {
@@ -198,15 +208,13 @@ test('type aliases have their meanings', () => {
     if (alias === 'area') assert.equal(viz.area, true);
   }
   assert.equal(ok('Bar Chart', body.bar).type, 'bar');
-  assert.match(err('area', '"x_labels":["a","b"],"series":[{"label":"A","values":[1,2]}],"area":false'), /conflicts/);
 });
 
-test('colour words are tones; CSS colours stay errors', () => {
+test('colour words are tones; CSS colours are nothing', () => {
   for (const spelling of ['color', 'colour']) assert.equal(ok('bar', `"bars":[{"label":"A","value":1,"${spelling}":"positive"}]`).bars[0].tone, 'positive');
   assert.doesNotThrow(() => ok('mockup', '"nodes":[{"kind":"badge","text":"OK","colour":"positive"}]'));
   assert.equal(ok('table', '"columns":["a"],"rows":[{"cells":[1],"color":"info"}]').rows[0].tone, 'info');
-  assert.match(err('bar', '"bars":[{"label":"A","value":1,"colour":"#f00"}]'), /unknown field/);
-  assert.match(err('bar', '"bars":[{"label":"A","value":1,"tone":"#fff"}]'), /`tone` must be one of/);
+  for (const css of ['"colour":"#f00"', '"tone":"#fff"', '"color":"url(x)"']) assert.deepEqual(ok('bar', `"bars":[{"label":"A","value":1,${css}}]`).bars, [{ label: 'A', value: 1 }]);
 });
 
 test('missing metadata is taken only from what was given', () => {
@@ -215,7 +223,8 @@ test('missing metadata is taken only from what was given', () => {
   assert.equal(parse('{"summary":"Build","bars":[{"label":"A","value":1}]}').title, 'Build');
   assert.equal(ok('flow', '"nodes":[{"id":"api"}]').nodes[0].label, 'api');
   assert.throws(() => parse('{"bars":[{"label":"A","value":1}]}'), 'no invented title');
-  assert.throws(() => parse('{"title":"A","nodes":[{"id":"api"}]}'), 'ambiguous type');
+  assert.equal(parse('{"title":"A","nodes":[{"id":"api"}]}').type, 'flow');
+  assert.equal(parse('{"title":"A","nodes":[{"kind":"button","text":"Go"}]}').type, 'mockup');
 });
 
 test('ambiguous coercions and conflicting aliases still fail', () => {
@@ -225,8 +234,6 @@ test('ambiguous coercions and conflicting aliases still fail', () => {
     ['bar', '"bar":[{"label":"A","value":1}],"bars":[{"label":"B","value":2}]'],
     ['bar', '"bars":[{"label":"A","value":"1,2,3"}]'],
     ['bar', '"bars":[{"label":"A","value":"NaN"}]'],
-    ['bar', '"bars":[{"label":"A","value":1,"color":"positive","tone":"negative"}]'],
-    ['line', '"x_labels":[["a","b"],"c"],"series":[{"label":"A","values":[1,2]}]'],
   ]) {
     assert.throws(() => ok(kind, body), `${kind}: ${body}`);
   }
@@ -234,7 +241,7 @@ test('ambiguous coercions and conflicting aliases still fail', () => {
 
 test('the slips models make parse, or fail clearly', () => {
   for (const [kind, body] of [
-    ['bar', '"data":[{"name":"Build","value":"1,200"},{"x":"Test","y":"45%"}]'],
+    ['bar', '"data":[{"name":"Build","value":"1,200"},{"x":"Test","y":"450"}]'],
     ['bar', '"Bars":[{"Label":"A","Value":"$3.2k"}]'],
     ['donut', '"slices":[{"name":"Rust","value":"62%"},{"name":"Other","value":38}],"units":"%"'],
     ['line', '"labels":["Mon","Tue"],"data":{"label":"p95","values":["1,000","2.5k"]},"y_axis":"ms"'],
@@ -269,12 +276,8 @@ test('the slips models make parse, or fail clearly', () => {
   ]);
   for (const [kind, body, needle] of [
     ['flow', '"data":[{"id":"a","label":"A"}]', 'unknown field `data`'],
-    ['bar', '"data":[{"label":"A","value":1}],"bars":[{"label":"A","value":2}]', 'conflicting'],
-    ['timeline', '"ticks":"minutes","events":[{"label":"A","start":"Monday"}]', 'must be an array of axis labels'],
-    ['bar', '"bars":[{"label":"A","value":1,"tone":"#fff"}]', '`tone` must be one of'],
-    ['bar', '"bars":[{"label":"A","value":1,"color":"chartreuse"}]', 'unknown field `color`'],
-    ['mockup', '"nodes":[{"kind":"carousel"}]', 'isn’t a mockup kind'],
-    ['mockup', '"nodes":[{"kind":"frame","device":"watch"}]', 'isn’t a mockup device'],
+    ['bar', '"data":[{"label":"A","value":1}],"bars":[{"label":"A","value":2}]', 'unknown field `data`'],
+    ['timeline', '"ticks":"minutes","events":[{"label":"A","start":"Monday"}]', 'expected a sequence'],
     ['bar', '"bars":[{"label":"A","value":1}],"footnote":"x"', 'unknown field `footnote`'],
     ['bar', '"bars":[{"label":"A","values":[1,2]}]', 'unknown field `values`'],
   ]) {
@@ -290,7 +293,8 @@ test('date endpoints become ordinal ticks, in order', () => {
   assert.equal(viz.events[1].end, '2026-04');
   assert.deepEqual(ok('timeline', '"events":[{"label":"B","start":"March","end":"May"},{"label":"A","start":"January","end":"March"}]').ticks, ['January', 'March', 'May']);
   assert.deepEqual(ok('timeline', '"events":[{"label":"A","start":"alpha","end":"beta"},{"label":"B","start":"gamma"}]').ticks, ['alpha', 'beta', 'gamma']);
-  assert.match(err('timeline', '"events":[{"label":"A","start":"May","end":"Jan"}]'), /ends before it starts/);
+  // Into the next year: in the order it's written, not the calendar's.
+  assert.deepEqual(ok('timeline', '"events":[{"label":"A","start":"Nov","end":"Feb"}]').ticks, ['Nov', 'Feb']);
 });
 
 test('comments, trailing commas and a fence inside the fence are forgiven', () => {
@@ -307,8 +311,8 @@ test('comments, trailing commas and a fence inside the fence are forgiven', () =
   }`;
   assert.equal(parse(body).bars.length, 2);
   // Markdown ends the block at the inner fence's closing line, so only its opening is left.
-  assert.equal(parse(unwrapInnerFence(`\`\`\`json\n${body}`)).bars.length, 2);
-  assert.equal(parse(unwrapInnerFence(`\`\`\`json\n${body}\n\`\`\``)).bars.length, 2);
+  assert.equal(parse(`\`\`\`json\n${body}`).bars.length, 2);
+  assert.equal(parse(`\`\`\`json\n${body}\n\`\`\``).bars.length, 2);
   assert.doesNotThrow(() => ok('bar', '"bars":[{"label":"https://x","value":1}]'));
 });
 
@@ -324,13 +328,13 @@ test('lines line up with their axis', () => {
 });
 
 test('donuts and stats stay small', () => {
-  assert.match(err('donut', '"parts":[{"label":"none","value":0}]'), /must be positive/);
+  assert.match(err('donut', '"parts":[{"label":"none","value":0}]'), /above 0/);
   assert.match(err('donut', '"parts":[]'), /1 to 12 parts/);
   assert.deepEqual(ok('stats', '"tiles":[{"label":"Success","value":"99.94%","delta":"+0.2 pts","trend":[1,2,3],"tone":"positive"}]').tiles[0].trend, [1, 2, 3]);
-  assert.match(err('stats', '"tiles":[{"label":"a","value":"1","trend":[1]}]'), /2 to 64 values/);
+  assert.match(err('stats', '"tiles":[{"label":"a","value":"1","trend":[1]}]'), /2 to 256 values/);
   assert.equal(ok('stats', '"tiles":[{"label":"a","value":1}]').tiles[0].value, '1');
   assert.match(err('stats', `"tiles":[{"label":"a","value":"${'9'.repeat(49)}"}]`), /maximum is 48/);
-  assert.match(err('stats', '"tiles":[]'), /1 to 12 tiles/);
+  assert.match(err('stats', '"tiles":[]'), /1 to 24 tiles/);
 });
 
 test('tables are rectangles of text and numbers', () => {
@@ -338,8 +342,9 @@ test('tables are rectangles of text and numbers', () => {
   assert.deepEqual(viz.rows[0].cells, ['API', 120.5]);
   assert.equal(viz.rows[1].tone, 'warning');
   assert.match(err('table', '"columns":["a","b"],"rows":[["x"]]'), /one cell per column/);
-  assert.match(err('table', '"columns":["a"],"rows":[]'), /1 to 64 rows/);
-  assert.match(err('table', '"columns":["a"],"rows":[[true]]'), /invalid/);
+  assert.match(err('table', '"columns":["a"],"rows":[]'), /1 to 100 rows/);
+  assert.deepEqual(ok('table', '"columns":["a"],"rows":[[true]]').rows[0].cells, ['true']);
+  assert.deepEqual(ok('table', '"columns":["","Free"],"rows":[["Price",0]]').columns, ['', 'Free'], 'a blank corner');
   assert.match(err('table', '"columns":["a"],"rows":[{"cells":["x"],"href":"y"}]'), /invalid/);
 });
 
@@ -347,49 +352,128 @@ test('timelines take numbers or their own ticks', () => {
   assert.doesNotThrow(() => ok('timeline', '"events":[{"label":"Design","start":0,"end":2,"lane":"UI"},{"label":"Ship","start":4}],"unit":"wk"'));
   assert.doesNotThrow(() => ok('timeline', '"ticks":["Oct","Nov","Dec"],"events":[{"label":"Beta","start":"Oct","end":"Nov","tone":"info"},{"label":"GA","start":"Dec"}]'));
   assert.match(err('timeline', '"events":[{"label":"x","start":3,"end":1}]'), /ends before it starts/);
-  assert.match(err('timeline', '"ticks":["Oct"],"events":[{"label":"x","start":"Jan"}]'), /not one of the ticks/);
-  assert.match(err('timeline', '"events":[{"label":"x","start":0},{"label":"y","start":"Jan"}]'), /needs `ticks`/);
+  assert.match(err('timeline', '"ticks":["Beta"],"events":[{"label":"x","start":"GA"}]'), /not one of the ticks/);
   assert.match(err('timeline', '"ticks":["Oct"],"events":[{"label":"x","start":1}]'), /must name a tick/);
-  assert.match(err('timeline', '"ticks":["Oct","Oct"],"events":[{"label":"x","start":"Oct"}]'), /repeats/);
-  const lanes = Array.from({ length: 9 }, (_, i) => `{"label":"e","start":1,"lane":"l${i}"}`).join(',');
-  assert.match(err('timeline', `"events":[${lanes}]`), /more than 8 lanes/);
+  assert.deepEqual(ok('timeline', '"ticks":["Oct","Oct"],"events":[{"label":"x","start":"Oct"}]').ticks, ['Oct']);
+  const lanes = Array.from({ length: 25 }, (_, i) => `{"label":"e","start":1,"lane":"l${i}"}`).join(',');
+  assert.match(err('timeline', `"events":[${lanes}]`), /more than 24 lanes/);
 });
 
 test('flows reference only their own nodes', () => {
   const viz = ok('flow', '"nodes":[{"id":"ui","label":"Composer","group":"App"},{"id":"core","label":"Workspace","detail":"routes turns","tone":"accent"}],"edges":[{"from":"ui","to":"core","label":"send"}]');
   assert.deepEqual([viz.nodes.length, viz.edges.length], [2, 1]);
   assert.doesNotThrow(() => ok('flow', '"nodes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"a"}]'), 'cycles are drawn');
-  assert.match(err('flow', '"nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"ghost"}]'), /names no node `ghost`/);
+  assert.deepEqual(
+    ok('flow', '"nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"ghost"}]').nodes.map((n) => n.label),
+    ['A', 'ghost'],
+    'a box named only by its arrow',
+  );
   assert.match(err('flow', '"nodes":[{"id":"a","label":"A"},{"id":"a","label":"B"}]'), /not unique/);
-  assert.match(err('flow', '"nodes":[{"id":"a b","label":"A"}]'), /letters, digits/);
+  assert.equal(ok('flow', '"nodes":[{"id":"a b","label":"A"}]').nodes[0].id, 'n1', 'an id nobody sees');
   assert.match(err('flow', '"nodes":[{"id":"a","label":"A"}],"edges":[{"from":"a","to":"a"}]'), /to itself/);
-  const grouped = Array.from({ length: 7 }, (_, i) => `{"id":"n${i}","label":"N","group":"g${i}"}`).join(',');
-  assert.match(err('flow', `"nodes":[${grouped}]`), /more than 6 groups/);
 });
 
 test('mockups: their kinds, values and device frames', () => {
   const tree = '"nodes":[{"kind":"frame","device":"phone","text":"Release","children":[{"kind":"nav","text":"Trek","children":[{"kind":"avatar","text":"Ada Lovelace"}]},{"kind":"tabs","value":"Health","children":[{"kind":"text","text":"Health"},{"kind":"text","text":"Deploys"}]},{"kind":"input","text":"Search services","value":"workers"},{"kind":"toggle","text":"Auto-rollback","value":"on"},{"kind":"progress","text":"Rollout","value":"64%","tone":"info"},{"kind":"image","text":"Latency chart","value":"wide"},{"kind":"list","children":[{"kind":"text","text":"API"},{"kind":"text","text":"Workers"}]}]}]';
   assert.equal(ok('mockup', tree).nodes[0].device, 'phone');
   for (const [node, message] of [
-    ['{"kind":"frame"}', 'every frame needs one'],
-    ['{"kind":"card","device":"phone"}', 'belongs on a frame'],
-    ['{"kind":"frame","device":"watch"}', 'invalid'],
-    ['{"kind":"frame","device":"phone","children":[{"kind":"frame","device":"browser"}]}', 'cannot nest'],
-    ['{"kind":"tabs","children":[{"kind":"button","text":"x"}]}', 'must be text nodes'],
     ['{"kind":"tabs","value":"Z","children":[{"kind":"text","text":"A"}]}', 'name one of its tabs'],
-    ['{"kind":"tabs"}', '1 to 8 text children'],
+    ['{"kind":"tabs"}', '1 to 12 text children'],
     ['{"kind":"toggle","text":"x","value":"maybe"}', '`on` or `off`'],
     ['{"kind":"progress","value":"140%"}', '0 to 100'],
     ['{"kind":"progress"}', '0 to 100'],
     ['{"kind":"image","value":"https://example.com/a.png"}', 'must be one of'],
-    ['{"kind":"input"}', 'text is required'],
     ['{"kind":"avatar","text":"A","value":"x"}', 'cannot have a value'],
-    ['{"kind":"input","text":"x","children":[{"kind":"divider"}]}', 'cannot have children'],
     ['{"kind":"image","src":"x"}', 'unknown field `src`'],
   ]) {
     assert.ok(err('mockup', `"nodes":[${node}]`).includes(message), node);
   }
   assert.equal(progressFraction(' 64 % '), 0.64);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Every finished block draws
+
+/** The cases the Mac, the iPhone and the web are all held to (crates/trek-core/fixtures). */
+const broken = JSON.parse(readFileSync(new URL('../../../crates/trek-core/fixtures/viz-broken.json', import.meta.url)));
+
+test('broken blocks draw, the same as on the Mac and the iPhone', () => {
+  assert.ok(broken.length > 80);
+  for (const { name, block, viz, notes, whole, asked } of broken) {
+    const drawn = read(block);
+    assert.deepEqual({ viz: drawn.viz, notes: drawn.notes, whole: drawn.whole }, { viz, notes, whole }, name);
+    // As the Markdown hands it over, with the newline that ends its last line.
+    assert.deepEqual(read(`${block}\n`), drawn, name);
+    let strict = true;
+    try {
+      parse(block);
+    } catch {
+      strict = false;
+    }
+    assert.equal(strict, asked, `${name}: only what loses nothing parses`);
+  }
+});
+
+/** What was drawn keeps every limit the renderers rely on. Only `read` leaves gaps and blank
+ * titles, and only it makes a `text`. */
+function drawable({ viz, notes, whole }, why) {
+  assert.ok(notes.length <= 6 && notes.every((n) => n && n.length < 400), why);
+  assert.ok(whole.every(([cut, all]) => cut.endsWith('…') && all.length > cut.length - 1), why);
+  if (viz.type === 'text') {
+    assert.ok(viz.text.length <= 4000 && (viz.text || notes.length), why);
+    return;
+  }
+  const filled = structuredClone(viz);
+  filled.title ||= '-';
+  filled.summary ||= '-';
+  for (const list of [filled.series?.map((s) => s.values), filled.values]) for (const row of list ?? []) row.forEach((v, i) => (row[i] = v ?? 0));
+  try {
+    validate(filled);
+  } catch (e) {
+    assert.fail(`${why}: ${e.message}`);
+  }
+}
+
+test('nothing done to a good block stops it drawing', () => {
+  let slowest = 0;
+  for (const [kind, body] of Object.entries(GOOD)) {
+    const block = common(kind, body);
+    assert.equal(parse(block).type, kind);
+    for (const slip of slips(block)) {
+      const start = performance.now();
+      const drawn = read(slip);
+      slowest = Math.max(slowest, performance.now() - start);
+      drawable(drawn, slip.slice(0, 600));
+    }
+  }
+  assert.ok(slowest < 1000, `${slowest} ms`);
+});
+
+test('hostile blocks end quickly', () => {
+  const n = 300_000;
+  for (const text of [
+    '{'.repeat(n),
+    '['.repeat(n),
+    '"'.repeat(n),
+    '{"a":'.repeat(n / 5),
+    '[{"label":"'.repeat(n / 11),
+    '"a" '.repeat(n / 4),
+    '\\'.repeat(n),
+    '/*'.repeat(n / 2),
+    `{"type":"flow","edges":[${'["a","b"],'.repeat(n / 10)}]}`,
+    `{"type":"flow","edges":[${Array.from({ length: n / 20 }, (_, i) => `["a${i}","b${i}"]`).join(',')}]}`,
+    `{"type":"table","rows":[${Array.from({ length: n / 20 }, (_, i) => `{"a${i}":${i}}`).join(',')}]}`,
+    `{"type":"line","series":[${Array.from({ length: n / 20 }, (_, i) => `[${i},${i}]`).join(',')}]}`,
+    `{"type":"mockup","nodes":${'[{"kind":"card","children":'.repeat(n / 27)}`,
+    `{"type":"bar","bars":{${Array.from({ length: n / 12 }, (_, i) => `"b${i}":${i}`).join(',')}}}`,
+    Array.from({ length: n / 8 }, (_, i) => `"${i}\n`).join(''),
+    `{${Array.from({ length: n / 12 }, (_, i) => `"k${i}":${i}`).join(',')}}`,
+  ]) {
+    const start = performance.now();
+    drawable(read(text), text.slice(0, 60));
+    const took = performance.now() - start;
+    assert.ok(took < 1500, `${text.slice(0, 60)}: ${took} ms`);
+  }
 });
 
 test('a block still arriving draws only its whole marks', () => {
@@ -420,7 +504,12 @@ test('numbers read as the Mac writes them', () => {
   assert.equal(formatNumber(42000), '42K');
   assert.equal(formatNumber(99.94), '99.94');
   assert.equal(formatNumber(1.5), '1.5');
-  assert.equal(formatNumber(-0.001), '0.00', 'no minus on a zero');
+  assert.equal(formatNumber(0.0004), '0.0004', 'what isn’t zero never reads as zero');
+  assert.equal(formatNumber(-0.001), '-0.001');
+  assert.equal(formatNumber(0.00999), '0.01');
+  assert.equal(formatNumber(2.5e-9), '2.5e-9');
+  assert.equal(formatNumber(4e-7), '4e-7');
+  assert.equal(formatNumber(-0), '0', 'no minus on a zero');
   assert.equal(formatExact(1284000), '1,284,000');
   assert.equal(formatExact(0.02), '0.02');
   assert.equal(formatTick(0.5, 0.5), '0.5');
@@ -613,4 +702,34 @@ test('a look’s faces, sizes and corners, within the Mac’s ranges', () => {
   // Trek's own sends no colours; an unknown face or a corner that isn't a number changes nothing.
   assert.deepEqual(lookStyle({ theme: { id: 'trek', name: 'Trek', ui_font: 'comic', corners: 'round' } }, true), {});
   assert.deepEqual(lookStyle(null, true), {});
+});
+
+test('a ```json fence inside the block takes nothing after it with it', () => {
+  const block = common('bar', '"bars":[{"label":"a","value":1}]');
+  const marked = new Marked({ gfm: true, breaks: false }, markdownMath, { hooks: { preprocess: unnest } });
+  for (const md of [
+    `Before.\n\n\`\`\`trek-viz\n\`\`\`json\n${block}\n\`\`\`\n\`\`\`\n\nAfter **it**.`,
+    `Before.\n\n\`\`\`trek-viz\n\n\`\`\`json\n${block}\n\`\`\`\n\n\`\`\`\n\nAfter **it**.`,
+  ]) {
+    const html = marked.parse(md);
+    assert.equal(html.match(/<pre>/g).length, 1, html);
+    assert.ok(html.includes('<p>After <strong>it</strong>.</p>'), html);
+    assert.ok(!html.includes('```'), html);
+  }
+  const plain = `\`\`\`trek-viz\n${block}\n\`\`\`\n\nAfter.\n\n\`\`\`json\n{}\n\`\`\`\n`;
+  assert.equal(unnest(plain), plain, 'a block without one is left alone');
+  const hostile = '```trek-viz\n```json\n'.repeat(20000);
+  const t = performance.now();
+  unnest(hostile);
+  unnest('```trek-viz\n```json\n' + '{\n'.repeat(100000));
+  assert.ok(performance.now() - t < 500);
+});
+
+test('the iPhone reads blocks with this same reader', () => {
+  const file = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+  assert.equal(
+    file('ios/Trek/Resources/viz-read.js'),
+    file('site/remote/js/features/viz-read.js'),
+    'copy site/remote/js/features/viz-read.js over ios/Trek/Resources/viz-read.js',
+  );
 });

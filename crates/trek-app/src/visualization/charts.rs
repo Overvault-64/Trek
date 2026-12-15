@@ -2,7 +2,7 @@
 
 use super::layout::{Rect, Scale, squarify};
 use super::{
-    Frame, Look, format_number, format_tick, inset, readout, series_color, tone, with_unit,
+    Frame, Look, NONE, format_number, format_tick, inset, readout, series_color, tone, with_unit,
 };
 use crate::scale::{radius, text};
 use crate::ui::Tip as _;
@@ -113,6 +113,17 @@ fn caption(text: String, look: &Look) -> Div {
         .child(text)
 }
 
+/// An axis's name with the unit its values are in, whichever of them there is.
+fn axis_name(label: Option<&str>, unit: Option<&str>) -> Option<String> {
+    match (label.filter(|label| !label.is_empty()), unit) {
+        (Some(label), Some(unit)) => Some(format!("{label} ({unit})")),
+        (label, unit) => label.or(unit).map(str::to_string),
+    }
+}
+
+/// The tallest a list of rows runs on down an answer: past it, it scrolls in place.
+const TALL: f32 = 480.;
+
 // ---------- bar ----------
 
 const BAR_ROW: f32 = 26.;
@@ -132,11 +143,29 @@ pub(super) fn bars(
     let scale = Scale::nice(lo, hi, if frame.narrow() { 3 } else { 5 });
     let zero = scale.frac(0.);
     let ticks = scale.ticks();
-    let label_w = if frame.narrow() {
-        relative(0.32)
-    } else {
-        relative(0.26)
+    let label_share = if frame.narrow() { 0.32 } else { 0.26 };
+    let label_w = relative(label_share);
+    // A short unit goes on each value, a long one once, on the axis.
+    let long = unit.is_some_and(|unit| unit.chars().count() > 5);
+    let values: Vec<String> = bars
+        .iter()
+        .map(|bar| with_unit(format_number(bar.value), unit.filter(|_| !long)))
+        .collect();
+    // Room either side of the bars for the values written at their ends.
+    let track = (frame.width - 70. - (frame.width * label_share).min(180.)).max(60.);
+    let room = |negative: bool| {
+        bars.iter()
+            .zip(&values)
+            .filter(|(bar, _)| (bar.value < 0.) == negative)
+            .map(|(bar, text)| {
+                let end = scale.frac(bar.value);
+                let spare = if negative { end } else { 1. - end };
+                text.chars().count() as f32 * 7.2 + 12. - spare * track
+            })
+            .fold(0., f32::max)
+            .min(track * 0.4)
     };
+    let (before, after) = (room(true), room(false).max(32.) + 12.);
     let labels = v_flex()
         .w(label_w)
         .max_w(px(180.))
@@ -151,12 +180,16 @@ pub(super) fn bars(
                 .pr_3()
                 .on_hover(frame.on_hover(ix))
                 .child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .text_size(px(text::LABEL))
-                        .text_color(look.fg.opacity(0.86 * frame.presence(ix)))
-                        .child(bar.label.clone()),
+                    frame.named(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_size(px(text::LABEL))
+                            .text_color(look.fg.opacity(0.86 * frame.presence(ix))),
+                        "barname",
+                        ix,
+                        &bar.label,
+                    ),
                 )
         }));
     let grid_ticks = ticks.clone();
@@ -165,6 +198,7 @@ pub(super) fn bars(
         .relative()
         .flex_1()
         .min_w_0()
+        .ml(px(before))
         .child(
             canvas(
                 |_, _, _| {},
@@ -207,7 +241,8 @@ pub(super) fn bars(
                         .when(!negative, |el| el.left(relative(right)).pl(px(6.)))
                         .when(negative, |el| el.right(relative(1. - left)).pr(px(6.)))
                         .opacity(grown)
-                        .child(with_unit(format_number(bar.value), unit));
+                        .whitespace_nowrap()
+                        .child(values[ix].clone());
                     div()
                         .id(frame.id("bar", ix))
                         .test_support()
@@ -235,6 +270,7 @@ pub(super) fn bars(
             div()
                 .relative()
                 .flex_1()
+                .ml(px(before))
                 .h(px(14.))
                 .children(ticks.iter().map(|t| {
                     centred_at(scale.frac(*t), 64.).child(
@@ -255,20 +291,40 @@ pub(super) fn bars(
             el.child(caption(label, look))
         })
         .child(
-            inset(look).p_3().pr(px(44.)).child(
+            inset(look).p_3().pr(px(after)).child(
                 v_flex()
                     .gap(px(6.))
                     .child(h_flex().items_start().child(labels).child(tracks))
                     .child(axis),
             ),
         )
-        .when_some(x_label.map(str::to_string), |el, label| {
-            el.child(caption(label, look).text_center())
-        })
+        .when_some(
+            if long {
+                axis_name(x_label, unit)
+            } else {
+                x_label.map(str::to_string)
+            },
+            |el, label| el.child(caption(label, look).text_center()),
+        )
         .into_any_element()
 }
 
 // ---------- line ----------
+
+/// The places in `values` with a value, in unbroken runs: nothing is drawn across a gap.
+fn runs(values: &[Option<f64>]) -> Vec<Vec<(usize, f64)>> {
+    let mut out: Vec<Vec<(usize, f64)>> = Vec::new();
+    let mut open = false;
+    for (i, value) in values.iter().enumerate() {
+        match (value, open) {
+            (Some(v), true) => out.last_mut().expect("an open run").push((i, *v)),
+            (Some(v), false) => out.push(vec![(i, *v)]),
+            (None, _) => {}
+        }
+        open = value.is_some();
+    }
+    out
+}
 
 /// A row of legend chips: each switches its series on or off, and hovering one picks it out.
 fn legend(labels: &[(String, Hsla)], frame: &Frame, line: bool) -> AnyElement {
@@ -315,6 +371,8 @@ fn legend(labels: &[(String, Hsla)], frame: &Frame, line: bool) -> AnyElement {
                             look.fg.opacity(0.85)
                         })
                         .when(off, |el| el.line_through())
+                        .max_w(px(240.))
+                        .truncate()
                         .child(label.clone()),
                 )
         }))
@@ -325,6 +383,7 @@ pub(super) fn line(
     x_labels: &[String],
     series: &[LineSeries],
     area: bool,
+    x_label: Option<&str>,
     y_label: Option<&str>,
     unit: Option<&str>,
     frame: &Frame,
@@ -338,10 +397,12 @@ pub(super) fn line(
         .collect();
     let (min, max) = visible
         .iter()
-        .flat_map(|i| series[*i].values.iter())
+        .flat_map(|i| series[*i].values.iter().flatten())
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
             (lo.min(*v), hi.max(*v))
         });
+    // Every line with values may be switched off, leaving one that has none.
+    let (min, max) = if min <= max { (min, max) } else { (0., 1.) };
     // Include zero unless the values sit far from it: a line's shape matters more than its base.
     let lo = if min >= 0. && min <= max * 0.5 {
         0.
@@ -361,7 +422,7 @@ pub(super) fn line(
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
     let paint = {
         let bounds = bounds.clone();
-        let data: Vec<(Vec<f64>, Hsla, f32)> = visible
+        let data: Vec<(Vec<Option<f64>>, Hsla, f32)> = visible
             .iter()
             .map(|i| {
                 let strength = match frame.hover {
@@ -406,9 +467,15 @@ pub(super) fn line(
                 size(b.size.width * reveal + px(16.), b.size.height + px(16.)),
             );
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                for (values, color, strength) in &data {
-                    let pts: Vec<Point<Pixels>> =
-                        values.iter().enumerate().map(|(i, v)| at(i, *v)).collect();
+                for (run, color, strength) in data.iter().flat_map(|(values, color, k)| {
+                    runs(values).into_iter().map(move |r| (r, color, k))
+                }) {
+                    let pts: Vec<Point<Pixels>> = run.iter().map(|(i, v)| at(*i, *v)).collect();
+                    if let [alone] = pts[..] {
+                        // A gap on either side: there is no line to show it.
+                        dot(window, alone, px(3.), color.opacity(*strength));
+                        continue;
+                    }
                     if area || single {
                         let mut fillp = PathBuilder::fill();
                         fillp.move_to(point(pts[0].x, base));
@@ -439,7 +506,8 @@ pub(super) fn line(
                     let x = b.origin.x + b.size.width * (ix as f32 / (n - 1) as f32);
                     vline(window, x, b.origin.y, b.size.height, hairline.opacity(2.2));
                     for (values, color, strength) in &data {
-                        let c = at(ix, values[ix]);
+                        let Some(value) = values[ix] else { continue };
+                        let c = at(ix, value);
                         dot(window, c, px(6.), gap);
                         dot(window, c, px(4.), color.opacity(strength.max(0.5)));
                     }
@@ -447,7 +515,10 @@ pub(super) fn line(
                 _ if reveal >= 1. => {
                     // The latest value, marked at each line's end.
                     for (values, color, strength) in &data {
-                        let c = at(n - 1, values[n - 1]);
+                        let Some(last) = values.iter().rposition(Option::is_some) else {
+                            continue;
+                        };
+                        let c = at(last, values[last].unwrap_or_default());
                         dot(window, c, px(5.), gap);
                         dot(window, c, px(3.), color.opacity(*strength));
                     }
@@ -504,7 +575,10 @@ pub(super) fn line(
                                 .font_family(look.mono.clone())
                                 .font_semibold()
                                 .text_color(look.fg)
-                                .child(with_unit(format_number(series[*i].values[ix]), unit)),
+                                .child(match series[*i].values[ix] {
+                                    Some(value) => with_unit(format_number(value), unit),
+                                    None => NONE.to_string(),
+                                }),
                         )
                         .child(
                             div()
@@ -536,6 +610,14 @@ pub(super) fn line(
         .floor()
         .max(2.) as usize;
     let every = n.div_ceil(room.min(n)).max(1);
+    // What each may take of the axis, so a long one doesn't run into the next.
+    let step = (frame.width - axis_w - 40.) * every as f32 / (n - 1) as f32;
+    let middle = (step - 4.).clamp(40., 160.);
+    let edge = if n <= 2 * every {
+        (step / 2. - 4.).max(40.)
+    } else {
+        (step - middle / 2. - 4.).clamp(40., 160.)
+    };
     let x_axis = h_flex().child(div().w(px(axis_w)).flex_none()).child(
         div().relative().flex_1().h(px(14.)).children(
             (0..n)
@@ -550,30 +632,34 @@ pub(super) fn line(
                         } else {
                             look.muted
                         })
-                        .whitespace_nowrap()
+                        .truncate()
                         .child(x_labels[i].clone());
                     if i == 0 {
-                        div().absolute().top_0().left_0().child(label)
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .max_w(px(edge))
+                            .child(label)
                     } else if i == n - 1 {
-                        div().absolute().top_0().right_0().child(label)
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .max_w(px(edge))
+                            .child(label)
                     } else {
-                        centred_at(frac, 80.).child(label)
+                        centred_at(frac, middle).child(label)
                     }
                 }),
         ),
     );
+    let name = axis_name(y_label, unit);
     let header = h_flex()
         .justify_between()
         .items_end()
         .gap_3()
-        .child(caption(
-            with_unit(y_label.unwrap_or("").to_string(), None)
-                + &unit
-                    .filter(|_| y_label.is_some())
-                    .map(|u| format!(" ({u})"))
-                    .unwrap_or_default(),
-            &look,
-        ))
+        .child(caption(name.clone().unwrap_or_default(), &look).min_w_0())
         .when(series.len() > 1, |el| {
             el.child(legend(
                 &series
@@ -590,7 +676,7 @@ pub(super) fn line(
         .test_support()
         .w_full()
         .gap(px(8.))
-        .when(series.len() > 1 || y_label.is_some(), |el| el.child(header))
+        .when(series.len() > 1 || name.is_some(), |el| el.child(header))
         .child(
             inset(&look).p_3().pl_1().child(
                 v_flex()
@@ -599,6 +685,9 @@ pub(super) fn line(
                     .child(x_axis),
             ),
         )
+        .when_some(x_label.map(str::to_string), |el, label| {
+            el.child(caption(label, &look).text_center())
+        })
         .into_any_element()
 }
 
@@ -740,7 +829,13 @@ pub(super) fn donut(
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_size(px(text::DISPLAY_S))
+                        .text_size(px(if center.0.chars().count() > 10 {
+                            text::LABEL
+                        } else {
+                            text::DISPLAY_S
+                        }))
+                        .max_w(px(d - thick * 2. - 8.))
+                        .truncate()
                         .font_semibold()
                         .text_color(look.fg)
                         .child(center.0),
@@ -799,14 +894,18 @@ pub(super) fn donut(
                     colors[ix]
                 }))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(text::LABEL))
-                        .text_color(look.fg)
-                        .when(off, |el| el.line_through())
-                        .child(part.label.clone()),
+                    frame.named(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(text::LABEL))
+                            .text_color(look.fg)
+                            .when(off, |el| el.line_through()),
+                        "partname",
+                        ix,
+                        &part.label,
+                    ),
                 )
                 .child(
                     div()
@@ -978,11 +1077,15 @@ pub(super) fn stats(tiles: &[StatTile], frame: &Frame, cx: &App) -> AnyElement {
                     v_flex()
                         .gap(px(4.))
                         .child(
-                            div()
-                                .truncate()
-                                .text_size(px(text::LABEL))
-                                .text_color(look.muted)
-                                .child(tile.label.clone()),
+                            frame.named(
+                                div()
+                                    .truncate()
+                                    .text_size(px(text::LABEL))
+                                    .text_color(look.muted),
+                                "statname",
+                                ix,
+                                &tile.label,
+                            ),
                         )
                         .child(
                             h_flex()
@@ -991,16 +1094,28 @@ pub(super) fn stats(tiles: &[StatTile], frame: &Frame, cx: &App) -> AnyElement {
                                 .gap_x(px(8.))
                                 .gap_y(px(2.))
                                 .child(
-                                    div()
-                                        .text_size(px(text::DISPLAY_S))
-                                        .font_semibold()
-                                        .line_height(relative(1.2))
-                                        .text_color(look.fg)
-                                        .child(tile.value.clone()),
+                                    frame.named(
+                                        div()
+                                            // Words, or a long figure: smaller, and on as many
+                                            // lines as it takes.
+                                            .text_size(px(if tile.value.chars().count() > 10 {
+                                                text::BODY
+                                            } else {
+                                                text::DISPLAY_S
+                                            }))
+                                            .max_w_full()
+                                            .font_semibold()
+                                            .line_height(relative(1.2))
+                                            .text_color(look.fg),
+                                        "statvalue",
+                                        ix,
+                                        &tile.value,
+                                    ),
                                 )
                                 .when_some(tile.delta.clone(), |el, delta| {
                                     el.child(
                                         h_flex()
+                                            .max_w_full()
                                             .gap(px(2.))
                                             .h(px(18.))
                                             .px(px(6.))
@@ -1022,6 +1137,8 @@ pub(super) fn stats(tiles: &[StatTile], frame: &Frame, cx: &App) -> AnyElement {
                                                 div()
                                                     .text_size(px(text::META))
                                                     .font_medium()
+                                                    .min_w_0()
+                                                    .truncate()
                                                     .child(delta),
                                             ),
                                     )
@@ -1055,7 +1172,7 @@ pub(super) fn table_view(
     cx: &App,
 ) -> AnyElement {
     let look = frame.look.clone();
-    let numeric: Vec<bool> = (0..columns.len()).map(|c| rows.iter().any(|r| matches!(r.0.get(c), Some(TableCell::Number(_)))) && rows.iter().all(|r| !matches!(r.0.get(c), Some(TableCell::Text(t)) if !t.is_empty() && t != "—"))).collect();
+    let numeric: Vec<bool> = (0..columns.len()).map(|c| rows.iter().any(|r| matches!(r.0.get(c), Some(TableCell::Number(_)))) && rows.iter().all(|r| !matches!(r.0.get(c), Some(TableCell::Text(t)) if !t.is_empty() && t != NONE))).collect();
     // Columns share the width by what they hold (a long name column, short figures), and the
     // table scrolls sideways rather than wrapping a number.
     let widths: Vec<f32> = (0..columns.len())
@@ -1085,16 +1202,23 @@ pub(super) fn table_view(
     let header = h_flex()
         .w_full()
         .py(px(7.))
+        .items_end()
         .border_b_1()
         .border_color(look.hairline)
         .children(columns.iter().enumerate().map(|(c, name)| {
-            cell(c, div())
-                .truncate()
-                .text_size(px(text::META))
-                .font_medium()
-                .text_color(look.muted)
-                .child(name.clone())
+            frame.named(
+                cell(c, div())
+                    .line_clamp(3)
+                    .text_size(px(text::META))
+                    .font_medium()
+                    .text_color(look.muted),
+                &format!("{part}head"),
+                c,
+                name,
+            )
         }));
+    // Headings that are all blank take no row.
+    let headed = columns.iter().any(|name| !name.trim().is_empty());
     let body = rows.iter().enumerate().map(|(ix, (cells, row_tone))| {
         let tint = row_tone.map(|t| tone(Some(t), cx));
         h_flex()
@@ -1125,7 +1249,7 @@ pub(super) fn table_view(
                     TableCell::Number(n) => super::format_exact(*n),
                     TableCell::Text(t) => t.clone(),
                 };
-                cell(c, div())
+                let el = cell(c, div())
                     .text_size(px(text::LABEL))
                     .line_height(px(17.))
                     .text_color(if c == 0 {
@@ -1137,8 +1261,8 @@ pub(super) fn table_view(
                         el.whitespace_nowrap()
                             .font_family(look.mono.clone())
                             .text_size(px(text::LABEL))
-                    })
-                    .child(text)
+                    });
+                frame.named(el, &format!("{part}cell{c}"), ix, &text)
             }))
     });
     // Wider than the column: it scrolls sideways, and a fade at the edge says so.
@@ -1158,8 +1282,15 @@ pub(super) fn table_view(
                         .min_w(min_w)
                         .px_1()
                         .pb_1()
-                        .child(header)
-                        .children(body),
+                        .when(headed, |el| el.child(header))
+                        .child(
+                            // Past a screenful or two it scrolls in place, under its headings.
+                            v_flex()
+                                .id(frame.id(&format!("{part}body"), 0))
+                                .w_full()
+                                .when(rows.len() > 100, |el| el.h(px(TALL)).overflow_y_scroll())
+                                .children(body),
+                        ),
                 ),
         )
         .when(overflows, |el| {
@@ -1186,7 +1317,8 @@ pub(super) fn table_view(
 pub(super) fn heatmap(
     x_labels: &[String],
     y_labels: &[String],
-    values: &[Vec<f64>],
+    values: &[Vec<Option<f64>>],
+    unit: Option<&str>,
     frame: &Frame,
     cx: &App,
 ) -> AnyElement {
@@ -1194,9 +1326,15 @@ pub(super) fn heatmap(
     let (min, max) = values
         .iter()
         .flatten()
+        .flatten()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
             (lo.min(*v), hi.max(*v))
         });
+    let (min, max) = if min <= max { (min, max) } else { (0., 0.) };
+    let read = |value: Option<f64>| match value {
+        Some(value) => with_unit(format_number(value), unit),
+        None => NONE.to_string(),
+    };
     // Values on both sides of zero diverge from it (two hues, nothing at zero); otherwise one
     // hue, light to dark.
     let diverging = min < 0. && max > 0.;
@@ -1212,59 +1350,73 @@ pub(super) fn heatmap(
         }
     };
     let label_w = if frame.narrow() { 64. } else { 88. };
-    let cols = x_labels.len();
-    let cell_w = (frame.width - 32. - label_w) / cols as f32;
-    let every = (40. / cell_w.max(1.)).ceil().max(1.) as usize;
+    let cols = x_labels.len().max(1);
+    // Cells keep a size that can be told apart and pointed at: past it the grid scrolls sideways.
+    let cell_w = ((frame.width - 26. - label_w) / cols as f32 - 3.).max(14.);
+    let every = (40. / (cell_w + 3.)).ceil().max(1.) as usize;
     let numbers = cell_w >= 40.;
     let hovered = frame.hover.map(|h| (h / cols, h % cols));
     let header = h_flex()
         .gap(px(3.))
         .child(div().w(px(label_w)).flex_none())
-        .children(x_labels.iter().enumerate().map(|(c, label)| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_center()
-                .truncate()
-                .text_size(px(text::META))
-                .text_color(if hovered.is_some_and(|h| h.1 == c) {
-                    look.fg
-                } else {
-                    look.muted
-                })
-                .child(if c % every == 0 {
-                    label.clone()
-                } else {
-                    String::new()
-                })
-        }));
+        // Where not every column has room for its name, each takes the columns it skips.
+        .children(
+            x_labels
+                .iter()
+                .enumerate()
+                .step_by(every)
+                .map(|(c, label)| {
+                    let el = if every > 1 {
+                        let over = every.min(cols - c) as f32;
+                        div().flex_none().w(px(over * (cell_w + 3.) - 3.))
+                    } else {
+                        div().flex_1().min_w(px(14.)).text_center()
+                    };
+                    let el = el.truncate().text_size(px(text::META)).text_color(
+                        if hovered.is_some_and(|h| h.1 == c) {
+                            look.fg
+                        } else {
+                            look.muted
+                        },
+                    );
+                    frame.named(el, "xname", c, label)
+                }),
+        );
     let rows = values.iter().enumerate().map(|(r, row)| {
         let label = y_labels.get(r).cloned().unwrap_or_default();
         h_flex()
             .gap(px(3.))
             .child(
-                div()
-                    .w(px(label_w))
-                    .flex_none()
-                    .pr_2()
-                    .truncate()
-                    .text_size(px(text::META))
-                    .text_color(if hovered.is_some_and(|h| h.0 == r) {
-                        look.fg
-                    } else {
-                        look.muted
-                    })
-                    .child(label.clone()),
+                frame.named(
+                    div()
+                        .w(px(label_w))
+                        .flex_none()
+                        .pr_2()
+                        .truncate()
+                        .text_size(px(text::META))
+                        .text_color(if hovered.is_some_and(|h| h.0 == r) {
+                            look.fg
+                        } else {
+                            look.muted
+                        }),
+                    "yname",
+                    r,
+                    &label,
+                ),
             )
             .children(row.iter().enumerate().map(|(c, v)| {
-                let (color, strength) = paint(*v);
+                let (color, strength) = v.map_or((look.gap, 0.), paint);
                 let ix = r * cols + c;
                 let arrive = frame.arrive(c, cols);
                 let tip = format!(
                     "{} · {}: {}",
                     label,
                     x_labels.get(c).map(String::as_str).unwrap_or(""),
-                    format_number(*v)
+                    if v.is_some() {
+                        read(*v)
+                    } else {
+                        "no value".into()
+                    }
                 );
                 let alpha = (0.07 + strength.clamp(0., 1.) * 0.85) * arrive;
                 let on_dark = look.dark == (strength < 0.55);
@@ -1272,14 +1424,18 @@ pub(super) fn heatmap(
                     .id(frame.id("cell", ix))
                     .test_support()
                     .flex_1()
-                    .min_w(px(8.))
+                    .min_w(px(14.))
                     .h(px(24.))
                     .rounded(px(radius::TAG))
-                    .bg(color.opacity(alpha))
+                    // A cell with no value is a gap, not the palest colour.
+                    .when(v.is_none(), |el| {
+                        el.border_1().border_dashed().border_color(look.hairline)
+                    })
+                    .when(v.is_some(), |el| el.bg(color.opacity(alpha)))
                     .when(frame.hover == Some(ix), |el| {
                         el.border_1().border_color(look.fg.opacity(0.7))
                     })
-                    .when(numbers, |el| {
+                    .when_some(v.filter(|_| numbers), |el, v| {
                         el.flex()
                             .items_center()
                             .justify_center()
@@ -1290,7 +1446,7 @@ pub(super) fn heatmap(
                             } else {
                                 gpui_kit::black().opacity(0.8)
                             })
-                            .child(format_number(*v))
+                            .child(format_number(v))
                     })
                     .on_hover(frame.on_hover(ix))
                     .tip(tip.clone())
@@ -1315,18 +1471,37 @@ pub(super) fn heatmap(
         .font_family(look.mono.clone())
         .text_size(px(text::META))
         .text_color(look.muted)
-        .child(format_number(if diverging { -reach } else { min }))
+        .child(read(Some(if diverging { -reach } else { min })))
         .child(div().w(px(112.)).h(px(6.)).rounded_full().bg(legend_bar))
-        .child(format_number(if diverging { reach } else { max }));
+        .child(read(Some(if diverging { reach } else { max })));
     v_flex()
         .id(frame.id("heatmap", 0))
         .test_support()
         .w_full()
         .gap(px(8.))
         .child(
-            inset(&look)
-                .p_3()
-                .child(v_flex().gap(px(3.)).child(header).children(rows)),
+            inset(&look).child(
+                div()
+                    .id(frame.id("heatscroll", 0))
+                    .w_full()
+                    .p_3()
+                    .overflow_x_scroll()
+                    .child(
+                        v_flex()
+                            .min_w(px(label_w + cols as f32 * 17.))
+                            .gap(px(3.))
+                            .child(header)
+                            .child(
+                                v_flex()
+                                    .id(frame.id("heatrows", 0))
+                                    .gap(px(3.))
+                                    .when(values.len() > 60, |el| {
+                                        el.h(px(TALL)).overflow_y_scroll()
+                                    })
+                                    .children(rows),
+                            ),
+                    ),
+            ),
         )
         .child(scale)
         .into_any_element()
@@ -1334,7 +1509,12 @@ pub(super) fn heatmap(
 
 // ---------- treemap ----------
 
-pub(super) fn treemap(items: &[TreemapItem], frame: &Frame, cx: &App) -> AnyElement {
+pub(super) fn treemap(
+    items: &[TreemapItem],
+    unit: Option<&str>,
+    frame: &Frame,
+    cx: &App,
+) -> AnyElement {
     let look = frame.look.clone();
     let w = (frame.width - 2.).max(120.);
     let h = if frame.narrow() {
@@ -1382,8 +1562,10 @@ pub(super) fn treemap(items: &[TreemapItem], frame: &Frame, cx: &App) -> AnyElem
             let (tw, th) = (r.w - 3., r.h - 3.);
             let tip = format!(
                 "{} · {} · {:.1}%",
-                item.label,
-                format_number(item.weight),
+                frame
+                    .whole(&item.label)
+                    .unwrap_or_else(|| item.label.clone()),
+                with_unit(format_number(item.weight), unit),
                 share
             );
             div()
@@ -1442,7 +1624,8 @@ pub(super) fn treemap(items: &[TreemapItem], frame: &Frame, cx: &App) -> AnyElem
                                         .child(
                                             div()
                                                 .text_color(look.fg.opacity(0.8))
-                                                .child(format_number(item.weight)),
+                                                .truncate()
+                                                .child(with_unit(format_number(item.weight), unit)),
                                         )
                                         .when(tw > 96., |el| {
                                             el.child(

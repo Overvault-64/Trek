@@ -18,14 +18,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, serve } from '../serve.mjs';
-import { quit } from './quit.mjs';
+import { findChrome, openChrome } from './browser.mjs';
 
 const TOLERANCE = 0.005;
 const WIDTHS = [390, 768, 1024, 1440, 1700];
@@ -153,70 +151,17 @@ function stretched(list, where) {
   return { bad, measured };
 }
 
-function findChrome() {
-  const named = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
-    join(process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)', 'Google\\Chrome\\Application\\chrome.exe')];
-  for (const dir of (process.env.PATH || '').split(delimiter)) for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) named.push(join(dir, name));
-  return named.find((p) => p && existsSync(p)) || null;
-}
-
-/** Headless Chrome over its DevTools socket: { open(url, width, scheme) -> measurements, close() }. */
+/** Headless Chrome: { open(url, width, scheme) -> measurements, close() }. */
 async function chrome(path) {
-  const profile = mkdtempSync(join(tmpdir(), 'trek-site-test-'));
-  const child = spawn(path, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
-    '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  try {
-    const address = await new Promise((ok, fail) => {
-      let err = '';
-      const timer = setTimeout(() => fail(new Error('Chrome did not start in 30 s')), 30000);
-      child.stderr.on('data', (d) => {
-        err += d;
-        const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
-        if (m) { clearTimeout(timer); ok(m[1]); }
-      });
-      child.on('error', fail);
-      child.on('exit', () => fail(new Error('Chrome left before it could be reached')));
-    });
-    const ws = new WebSocket(address);
-    await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error("Chrome's DevTools socket did not open")); });
-    let id = 0;
-    const waiting = new Map();
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (!m.id || !waiting.has(m.id)) return;
-      const [ok, fail] = waiting.get(m.id);
-      waiting.delete(m.id);
-      if (m.error) fail(new Error(m.error.message));
-      else ok(m.result);
-    };
-    const send = (method, params = {}, sessionId) => Promise.race([
-      new Promise((ok, fail) => { const i = ++id; waiting.set(i, [ok, fail]); ws.send(JSON.stringify({ id: i, method, params, sessionId })); }),
-      new Promise((_, fail) => setTimeout(() => fail(new Error(`${method} took over 30 s`)), 30000).unref()),
-    ]);
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    const run = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
-    return {
-      name: 'Chrome',
-      async open(url, width, scheme) {
-        await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 700 }, sessionId);
-        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: 'reduce' }] }, sessionId);
-        await send('Page.navigate', { url }, sessionId);
-        // The page asked for, loaded: asked of the page itself, so an earlier page's load can't answer.
-        const there = `location.href.split('#')[0] === ${JSON.stringify(url)} && document.readyState === 'complete'`;
-        for (let i = 0; !(await run(there).catch(() => false)); i++) {
-          if (i > 400) throw new Error(`${url} did not load in 20 s`);
-          await new Promise((r) => setTimeout(r, 50));
-        }
-        return JSON.parse(await run(MEASURE));
-      },
-      async close() { try { ws.close(); } catch { /* already gone */ } await quit(child, profile); },
-    };
-  } catch (e) {
-    await quit(child, profile);
-    throw e;
-  }
+  const browser = await openChrome(path);
+  return {
+    name: 'Chrome',
+    async open(url, width, scheme) {
+      await browser.go(url, width, scheme);
+      return JSON.parse(await browser.run(MEASURE));
+    },
+    close: browser.close,
+  };
 }
 
 /** WebKit through Playwright, when SITE_TEST_PLAYWRIGHT says where it is installed. */

@@ -177,6 +177,8 @@ impl Mock<'_> {
                 .when(node.text.is_some(), |el| {
                     el.child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(text::BODY))
                             .font_semibold()
                             .text_color(look.fg)
@@ -187,6 +189,8 @@ impl Mock<'_> {
                 .children(node.children.iter().map(|child| {
                     match child.kind {
                         MockNodeKind::Text => div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(text::LABEL))
                             .text_color(look.muted)
                             .child(child.text.clone().unwrap_or_default())
@@ -210,10 +214,12 @@ impl Mock<'_> {
                         let label = tab.text.clone().unwrap_or_default();
                         let on = active.as_ref() == Some(&label);
                         v_flex()
+                            .min_w_0()
                             .gap(px(7.))
                             .pt(px(4.))
                             .child(
                                 div()
+                                    .truncate()
                                     .text_size(px(text::LABEL))
                                     .when(on, |el| el.font_medium())
                                     .text_color(if on { look.fg } else { look.muted })
@@ -260,7 +266,7 @@ impl Mock<'_> {
                 let primary = matches!(node.tone, None | Some(SemanticTone::Accent));
                 let neutral = node.tone == Some(SemanticTone::Neutral);
                 h_flex()
-                    .flex_none()
+                    .max_w_full()
                     .justify_center()
                     .px(px(12.))
                     .h(px(30.))
@@ -269,7 +275,7 @@ impl Mock<'_> {
                     .font_medium()
                     .when(primary, |el| {
                         el.bg(color)
-                            .text_color(gpui_kit::white())
+                            .text_color(cx.theme().primary_foreground)
                             .shadow(fluent::card_shadow(vec![BoxShadow {
                                 color: color.opacity(0.3),
                                 offset: point(px(0.), px(1.)),
@@ -286,13 +292,13 @@ impl Mock<'_> {
                     .when(!primary && !neutral, |el| {
                         el.bg(color.opacity(0.12)).text_color(color)
                     })
-                    .child(text)
+                    .child(div().min_w_0().truncate().child(text))
                     .into_any_element()
             }
             MockNodeKind::Badge => {
                 let color = self.color(node, cx);
                 h_flex()
-                    .flex_none()
+                    .max_w_full()
                     .gap(px(5.))
                     .px(px(8.))
                     .h(px(20.))
@@ -301,8 +307,8 @@ impl Mock<'_> {
                     .text_size(px(text::META))
                     .font_medium()
                     .text_color(color)
-                    .child(div().size(px(5.)).rounded_full().bg(color))
-                    .child(text)
+                    .child(div().flex_none().size(px(5.)).rounded_full().bg(color))
+                    .child(div().min_w_0().truncate().child(text))
                     .into_any_element()
             }
             MockNodeKind::Divider => div()
@@ -344,10 +350,14 @@ impl Mock<'_> {
                             )
                             .child(match typed {
                                 Some(v) => div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(text::LABEL))
                                     .text_color(look.fg)
                                     .child(v),
                                 None => div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(text::LABEL))
                                     .text_color(look.muted.opacity(0.8))
                                     .child(text),
@@ -357,6 +367,7 @@ impl Mock<'_> {
             }
             MockNodeKind::Toggle => {
                 let on = node.value.as_deref() == Some("on");
+                let accent = matches!(node.tone, None | Some(SemanticTone::Accent));
                 let color = self.color(node, cx);
                 h_flex()
                     .w_full()
@@ -364,6 +375,7 @@ impl Mock<'_> {
                     .gap_3()
                     .child(
                         div()
+                            .min_w_0()
                             .text_size(px(text::BODY))
                             .text_color(look.fg)
                             .child(text),
@@ -382,7 +394,12 @@ impl Mock<'_> {
                                 div()
                                     .size(px(16.))
                                     .rounded_full()
-                                    .bg(gpui_kit::white())
+                                    // The accent may itself be near white.
+                                    .bg(if on && accent {
+                                        cx.theme().primary_foreground
+                                    } else {
+                                        gpui_kit::white()
+                                    })
                                     .shadow(fluent::card_shadow(vec![BoxShadow {
                                         color: gpui_kit::black().opacity(0.25),
                                         offset: point(px(0.), px(1.)),
@@ -406,6 +423,7 @@ impl Mock<'_> {
                             .justify_between()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_size(px(text::LABEL))
                                     .text_color(look.fg)
                                     .child(text),

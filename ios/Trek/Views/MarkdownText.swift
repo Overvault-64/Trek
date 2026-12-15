@@ -95,7 +95,7 @@ struct MarkdownBlockView: View {
         case .table(let header, let align, let rows):
             MarkdownTable(header: header, align: align, rows: rows, size: size)
         case .viz(let block):
-            VizBlockView(block: block, live: live, size: size)
+            VizBlockView(block: block, live: live)
         case .images(let pictures):
             AnswerImages(pictures: pictures, size: size)
         case .video(let link):

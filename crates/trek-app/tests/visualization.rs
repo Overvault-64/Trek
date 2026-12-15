@@ -166,7 +166,6 @@ fn visualization_timeline_with_string_ticks_draws_a_numeric_axis() {
         let ids = on_screen(&trek, cx);
         assert!(find(&ids, "viz-timeline-").is_some(), "{ids:?}");
         assert!(find(&ids, "viz-event-").is_some(), "{ids:?}");
-        assert!(find(&ids, "viz-invalid-").is_none(), "{ids:?}");
     });
 }
 
@@ -183,44 +182,71 @@ fn labels(trek: &Trek, cx: &mut TestAppContext, prefix: &str) -> Vec<String> {
 }
 
 #[test]
-fn an_invalid_block_says_why_with_its_json_folded_away() {
+fn a_block_with_something_wrong_draws_and_says_what_is_missing() {
+    run(async |cx| {
+        let trek = open(cx);
+        // The block that started this: a table whose first column has no heading.
+        answered(
+            &trek,
+            cx,
+            r#"```trek-viz
+{"version":1,"title":"Free and Plus","summary":"What each has.","type":"table","columns":["","Free","Plus"],"rows":[["Your own plan","All of it","All of it"],["Computers","1","All of them"]]}
+```
+"#,
+        );
+        let ids = on_screen(&trek, cx);
+        assert!(find(&ids, "viz-table-").is_some(), "{ids:?}");
+        assert!(
+            find(&ids, "viz-note-").is_none(),
+            "nothing is missing: {ids:?}"
+        );
+
+        // A value that isn't there, and a field nobody knows.
+        answered(
+            &trek,
+            cx,
+            "```trek-viz\n{\"version\":1,\"title\":\"Build times\",\"summary\":\"Linking dominates.\",\"type\":\"bar\",\"bars\":[{\"label\":\"Link\",\"value\":41},{\"label\":\"Check\"}],\"html\":\"<b>\"}\n```\n",
+        );
+        let ids = on_screen(&trek, cx);
+        assert_eq!(
+            ids.iter().filter(|id| id.starts_with("viz-bar-")).count(),
+            1,
+            "a bar with no value is not drawn as zero: {ids:?}"
+        );
+        assert_eq!(
+            labels(&trek, cx, "viz-note-").concat(),
+            "“Check” had no value · Not shown: “html”"
+        );
+
+        // Nothing to draw a chart from: what it says, under its title, and never an error.
+        answered(
+            &trek,
+            cx,
+            "```trek-viz\nthe numbers did not come through\n```\n",
+        );
+        let ids = on_screen(&trek, cx);
+        assert!(
+            find(&ids, "trek-viz-").is_some() && find(&ids, "viz-text-").is_some(),
+            "{ids:?}"
+        );
+    });
+}
+
+#[test]
+fn a_fence_inside_the_block_takes_nothing_after_it_with_it() {
     run(async |cx| {
         let trek = open(cx);
         answered(
             &trek,
             cx,
-            "Here:\n\n```trek-viz\n{\"version\":1,\"title\":\"Build times\",\"summary\":\"Linking dominates.\",\"type\":\"bar\",\"bars\":[],\"html\":\"<b>\"}\n```\n",
+            "```trek-viz\n```json\n{\"version\":1,\"title\":\"x\",\"summary\":\"y\",\"type\":\"bar\",\"bars\":[{\"label\":\"a\",\"value\":1}]}\n```\n```\n\nAfter it.\n",
         );
         let ids = on_screen(&trek, cx);
-        assert!(find(&ids, "trek-viz-").is_none(), "{ids:?}");
-        assert!(find(&ids, "viz-invalid-").is_some(), "{ids:?}");
-        // The spec's own words still show as plain text: the answer keeps its message.
-        let words = labels(&trek, cx, "viz-invalid-").concat();
-        assert!(words.contains("Build times"), "{words}");
-        assert!(words.contains("Linking dominates."), "{words}");
-        // No code block (or its copy button) is mounted until the disclosure opens.
-        assert!(find(&ids, "viz-raw-").is_none(), "{ids:?}");
-        assert!(!ids.iter().any(|id| id == "copy"), "{ids:?}");
-        let toggle = find(&ids, "viz-invalid-toggle-").expect("a JSON disclosure");
-        trek.click(cx, gpui_kit::SharedString::from(toggle.clone()));
-        let ids = on_screen(&trek, cx);
-        assert!(find(&ids, "viz-raw-").is_some(), "{ids:?}");
-        assert!(ids.iter().any(|id| id == "copy"), "{ids:?}");
-        trek.click(cx, gpui_kit::SharedString::from(toggle));
-        assert!(find(&on_screen(&trek, cx), "viz-raw-").is_none());
-        let note = labels(&trek, cx, "viz-invalid-").concat();
+        assert!(find(&ids, "viz-bar-").is_some(), "{ids:?}");
         assert!(
-            note.contains("Couldn't draw this visualization: unknown field `html`"),
-            "{note}"
+            !ids.iter().any(|id| id == "copy"),
+            "no code block is left behind: {ids:?}"
         );
-        // An over-limit block reads as such, not as a JSON error.
-        let big = format!(
-            "```trek-viz\n{{\"version\":1,\"title\":\"{}\",\"summary\":\"y\",\"type\":\"bar\",\"bars\":[{{\"label\":\"a\",\"value\":1}}]}}\n```",
-            "x".repeat(40_000)
-        );
-        answered(&trek, cx, &big);
-        let note = labels(&trek, cx, "viz-invalid-").concat();
-        assert!(note.contains("over the 32 KiB limit"), "{note}");
     });
 }
 
@@ -305,7 +331,7 @@ fn a_block_still_arriving_shows_its_frame_then_its_chart() {
 }
 
 #[test]
-fn a_block_left_open_when_the_answer_ends_says_so() {
+fn a_block_left_open_when_the_answer_ends_draws_what_came() {
     run(async |cx| {
         let trek = open(cx);
         answered(
@@ -318,10 +344,10 @@ fn a_block_left_open_when_the_answer_ends_says_so() {
             find(&ids, "viz-pending-").is_none() && find(&ids, "viz-drawing-").is_none(),
             "nothing still arriving: {ids:?}"
         );
-        assert!(
-            labels(&trek, cx, "viz-invalid-")
-                .concat()
-                .contains("ended before the block was finished")
+        assert_eq!(
+            ids.iter().filter(|id| id.starts_with("viz-bar-")).count(),
+            1,
+            "{ids:?}"
         );
     });
 }
