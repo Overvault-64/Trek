@@ -29,8 +29,8 @@ pub use claude::Replay as ClaudeReplay;
 pub use codex::SANDBOX_SETUP_NOTICE as CODEX_SANDBOX_SETUP_NOTICE;
 pub use codex::list_models as codex_models;
 pub use direct::{
-    KeyCheck, cache_direct_models, cached_direct_models, check_api_key, direct_provider_models,
-    level_would_ask, load_all_cached_direct_models,
+    KeyCheck, NeedsWorkspace, cache_direct_models, cached_direct_models, check_api_key,
+    direct_provider_models, level_would_ask, load_all_cached_direct_models,
 };
 /// The Direct harness's agent loop with its options exposed: a key given rather than read from
 /// the keychain, another endpoint, the tools run elsewhere (`ToolExecutor`), and an `Observer`
@@ -1140,23 +1140,32 @@ pub fn instructions_prompt(instructions: &str, text: &str) -> String {
 
 /// Whether `name` is a server of Trek's that asks the user itself before it does what the
 /// thread's level wants asked: sub-agents and threads (which run at the asker's own level) and
-/// the browser (its own cards for passwords, submitting and downloads). Computer use, the
+/// the browser (its own cards for passwords, submitting and downloads), and a bot's way to the
+/// owner's messages, contacts, calendar, reminders and school (`trek_core::ground`: reading was
+/// the owner's to give, and each change is on a card). Computer use, the
 /// Simulator and the iPhone have no cards of their own, so their tools are asked about like any
 /// other server's; Claude Code is answered the same way (`claude::trek_tool_allowed`).
 pub(crate) fn asks_for_itself(name: &str) -> bool {
-    name == trek_core::orchestrate::SERVER || name == trek_ipc::browser::SERVER
+    name == trek_core::orchestrate::SERVER
+        || name == trek_ipc::browser::SERVER
+        || trek_core::ground::is_server(name)
 }
 
 /// Trek's own MCP servers, by the name Trek gives each, and what each is for in
 /// `tool_search_note`'s words.
 const TREK_TOOLS: &[(&str, &str)] = &[
     ("trek-browser", "the browser"),
+    (trek_core::ground::CALENDAR, "the user's calendar"),
     (COMPUTER_SERVER, "computer use"),
+    (trek_core::ground::CONTACTS, "the user's contacts"),
     (trek_core::paper::SERVER, "Paper designs"),
     ("trek-phone", "the user's iPhone"),
+    (trek_core::ground::REMINDERS, "the user's reminders"),
+    (trek_core::ground::SCHOOL, "school deadlines"),
     ("trek-simulator", "the iOS Simulator"),
     (trek_core::media::VIDEO_SERVER, "watching video"),
     (trek_core::orchestrate::SERVER, "sub-agents and threads"),
+    (trek_core::ground::MESSAGES, "texting someone for the user"),
 ];
 
 /// No listed integration (`trek_core::mcp_catalog`) takes the name of one of Trek's own servers:

@@ -831,6 +831,18 @@ pub fn quoted(who: &str, task: &str, outside: bool, text: &str) -> String {
     )
 }
 
+/// What came from outside Trek (an event, a contact, a feed) as any bot reads it: every line
+/// marked as a quote, nothing in it able to close the quote or pass for a note of Trek's.
+pub fn quote_outside(from: &str, text: &str) -> String {
+    let text = not_trek(&clean(text)).replace('<', "‹");
+    let lines: Vec<String> = text.trim_end().lines().map(|l| format!("> {l}")).collect();
+    format!(
+        "<outside from=\"{}\">\n{}\n</outside>",
+        attribute(from),
+        lines.join("\n")
+    )
+}
+
 /// A name that can't end the attribute it's in.
 fn attribute(name: &str) -> String {
     name.chars()
