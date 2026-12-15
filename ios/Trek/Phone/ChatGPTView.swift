@@ -11,6 +11,8 @@ struct ChatGPTView: View {
     /// Accounts with a session, then those kept to sign in to again.
     private var signedIn: [ChatGPTAccount] { accounts.all.filter(\.signedIn) }
     private var signedOut: [ChatGPTAccount] { accounts.all.filter { !$0.signedIn } }
+    /// With nobody signed in, Continue with ChatGPT is the last one's way back.
+    private var others: [ChatGPTAccount] { signedIn.isEmpty ? signedOut.filter { $0.id != accounts.last?.id } : signedOut }
 
     var body: some View {
         List {
@@ -43,15 +45,17 @@ struct ChatGPTView: View {
 
             if !accounts.all.isEmpty {
                 Section {
-                    if !signedIn.isEmpty {
-                        ForEach(signedOut) { a in
-                            Button("Sign in to \(accounts.label(a))") { signIn(a) }
-                                .swipeActions { Button("Forget", role: .destructive) { accounts.forget(a) } }
-                                .contextMenu { Button("Forget This Account", systemImage: "trash", role: .destructive) { accounts.forget(a) } }
-                        }
+                    ForEach(others) { a in
+                        Button("Sign in to \(accounts.label(a))") { signIn(a) }
+                            .swipeActions { Button("Forget", role: .destructive) { accounts.forget(a) } }
+                            .contextMenu { Button("Forget This Account", systemImage: "trash", role: .destructive) { accounts.forget(a) } }
                     }
                     Button("Use a different account") { signIn(nil) }
                         .accessibilityIdentifier("chatgpt-another")
+                    if signedIn.isEmpty, let last = accounts.last {
+                        Button("Forget \(accounts.label(last))", role: .destructive) { accounts.forget(last) }
+                            .accessibilityIdentifier("chatgpt-forget")
+                    }
                 }
                 .disabled(accounts.signingIn)
             }
@@ -119,7 +123,7 @@ struct ChatGPTSection: View {
 
     var body: some View {
         let signedIn = accounts.all.contains(where: \.signedIn)
-        let last = accounts.all.first
+        let last = accounts.last
         Section {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 12) {

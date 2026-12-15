@@ -113,6 +113,12 @@ nonisolated struct ChatGPTVault: Sendable {
         return able.first { $0.id == chosen }
     }
 
+    /// The account Continue with ChatGPT signs in to again: the last one used, else any kept.
+    func last() -> ChatGPTAccount? {
+        let all = accounts(), chosen = UserDefaults.standard.string(forKey: activeKey)
+        return all.first { $0.id == chosen } ?? all.first
+    }
+
     func setActive(_ id: String) { UserDefaults.standard.set(id, forKey: activeKey) }
 
     /// This device's `ext_agent_host_id`: made once, before the first sign-in, then the same for

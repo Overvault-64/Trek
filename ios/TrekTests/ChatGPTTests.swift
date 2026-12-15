@@ -205,7 +205,7 @@ struct ChatGPTTests {
         var ended = work
         ended.clearTokens()
         v.save(ended)
-        #expect(v.active() == nil, "not the other one")
+        #expect(v.active() == nil && v.last()?.id == work.id, "not the other one, and it's the one to sign in to again")
         v.forget(work.id)
         #expect(v.active() == nil)
         v.setActive(own.id)

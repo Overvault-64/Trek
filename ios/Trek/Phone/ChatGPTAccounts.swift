@@ -9,6 +9,8 @@ final class ChatGPTAccounts {
 
     private(set) var all: [ChatGPTAccount] = []
     private(set) var active: ChatGPTAccount?
+    /// The one Continue with ChatGPT signs in to again.
+    private(set) var last: ChatGPTAccount?
     private(set) var signingIn = false
     /// Account ids whose sign-out is under way.
     private(set) var leaving: Set<String> = []
@@ -33,6 +35,7 @@ final class ChatGPTAccounts {
     func reload() {
         all = vault.accounts()
         active = vault.active()
+        last = vault.last()
     }
 
     /// The phone's agents changed: its host lists them again.
