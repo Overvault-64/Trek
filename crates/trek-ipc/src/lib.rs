@@ -112,7 +112,8 @@ pub const VERSION: u64 = 1;
 pub const ENV_COMPUTER_MODE: &str = "TREK_COMPUTER_MODE";
 pub const COMPUTER_BACKGROUND: &str = "background";
 /// Apps `trek-mcp computer` keeps off, by the names the system shows, with a `/` between them
-/// (no app's name has one): a bot's session is kept off Messages.
+/// (no app's name has one): a bot's session is kept off Messages, terminals and
+/// more (`workspace::bot_access::KEPT_OFF`).
 pub const ENV_COMPUTER_KEEP_OFF: &str = "TREK_COMPUTER_KEEP_OFF";
 /// What `trek-mcp computer` tells Trek it is doing in the background, after each tool call, so
 /// Trek can show it (its picture-in-picture window): `{action, detail, window: {id, pid, app,

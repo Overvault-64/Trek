@@ -620,7 +620,7 @@ fn verb_at(words: &[String], i: usize, set: &[&str]) -> bool {
 
 /// Whether the arguments name someone else who'd get something, at any depth (`{"event":
 /// {"attendees": [..]}}`, a batch of messages).
-fn names_recipients(input: &Value) -> bool {
+pub fn names_recipients(input: &Value) -> bool {
     names_recipients_within(input, 0)
 }
 
@@ -726,7 +726,7 @@ pub fn classify(server: &str, tool: &str, input: &Value) -> Class {
     // other people on an event reaches them.
     if is_calendar(server, tool)
         && let Class::Change | Class::Ask(_) = class
-        && class != Class::Ask(Outward::Share)
+        && (class != Class::Ask(Outward::Share) || names_recipients(input))
     {
         let answers = any(
             &w,
@@ -738,8 +738,10 @@ pub fn classify(server: &str, tool: &str, input: &Value) -> Class {
             false => Outward::Calendar,
         });
     }
-    // Mail to a school's system is handing something in.
-    if class == Class::Ask(Outward::Send) && mails_school(input, false, 0) {
+    // Mail to a school's system is handing something in, and a draft of it is the same on its way.
+    if let Class::Change | Class::Ask(_) = class
+        && mails_school(input, false, 0)
+    {
         return Class::Refuse(SCHOOL);
     }
     // LinkedIn is the owner's own voice: reading is all a bot does there.
@@ -1151,6 +1153,32 @@ mod tests {
             assert_eq!(c("cloudflare", tool), Class::Unknown, "{tool}");
             assert!(!c("cloudflare", tool).offered());
         }
+    }
+
+    /// Sharing a calendar with someone reaches them, so it's answered where sending is; and a
+    /// draft to a school's system is never made, since sending it later names nobody.
+    #[test]
+    fn sharing_a_calendar_sends_and_a_draft_to_school_is_refused() {
+        assert_eq!(
+            classify(
+                "googlecalendar",
+                "share_calendar",
+                &json!({ "calendarId": "c", "emails": ["ann@x.example"] })
+            ),
+            Class::Ask(Outward::Send)
+        );
+        assert!(matches!(
+            classify(
+                "gmail",
+                "create_draft",
+                &json!({ "to": ["submit@x.instructure.com"], "body": "My essay" })
+            ),
+            Class::Refuse(_)
+        ));
+        assert_eq!(
+            classify("gmail", "create_draft", &json!({ "body": "Notes" })),
+            Class::Change
+        );
     }
 
     #[test]

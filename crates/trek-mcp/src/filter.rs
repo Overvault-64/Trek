@@ -619,7 +619,11 @@ fn relay(
                             });
                             // The event it would change, for the card: the same again after the
                             // yes, or it isn't done.
-                            let event = || match elsewhere::look(name, &arguments) {
+                            let event = || match elsewhere::look(
+                                held_guard(&wrapped).as_str().unwrap_or_default(),
+                                name,
+                                &arguments,
+                            ) {
                                 Look::Nothing => Ok(None),
                                 Look::Ask { tool, arguments } => {
                                     look(&server, &tool, &arguments, &listing)

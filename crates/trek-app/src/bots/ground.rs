@@ -466,7 +466,8 @@ impl BotsView {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // By name: all of `super` brings in gpui's own `test`.
+    use super::{Needs, Part, Permission, Permissions, needs};
 
     #[test]
     fn a_row_says_what_to_do_about_macos() {

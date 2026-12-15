@@ -12,8 +12,15 @@ use std::collections::{HashMap, HashSet};
 /// The most events one file is read for, and the most one look gives.
 const MOST_EVENTS: usize = 5000;
 const MOST_FOUND: usize = 2000;
-/// The most steps one repeating event is followed for.
+/// The most steps one repeating event is followed for, and the most work all of a file's take.
 const MOST_STEPS: usize = 20_000;
+const MOST_WORK: usize = 1_000_000;
+/// The most a rule's lists hold (every weekday of a month by its place is 35).
+const MOST_LISTED: usize = 64;
+/// The longest an event lasts, in seconds.
+const LONGEST: i64 = 10 * 366 * 86_400;
+/// The years a time may be in. Reckoning with one further off can run off the end of the calendar.
+const YEARS: std::ops::RangeInclusive<i32> = 1900..=2200;
 
 /// One event or to-do, at one time.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,7 +62,7 @@ impl At {
             zone.from_local_datetime(&t)
                 .earliest()
                 .or_else(|| {
-                    zone.from_local_datetime(&(t + Duration::hours(1)))
+                    zone.from_local_datetime(&t.checked_add_signed(Duration::hours(1))?)
                         .earliest()
                 })
                 .map(|t| t.timestamp())
@@ -107,7 +114,11 @@ pub fn entries(text: &str, from: i64, to: i64) -> Vec<Entry> {
         }
     }
     let mut out = vec![];
+    let mut work = MOST_WORK;
     for r in &raws {
+        if out.len() >= MOST_FOUND {
+            break;
+        }
         if r.cancelled || r.done {
             continue;
         }
@@ -123,11 +134,15 @@ pub fn entries(text: &str, from: i64, to: i64) -> Vec<Entry> {
             (_, None, Some(l)) => l,
             (_, None, None) if first.day => 86_400,
             _ => 0,
-        };
+        }
+        .min(LONGEST);
         let none = HashSet::new();
         let gone = replaced.get(r.uid.as_str()).unwrap_or(&none);
         let times = match (&r.rule, r.instead_of) {
-            (Some(rule), None) => repeats(&first, rule, &r.without, gone, from - length, to),
+            (Some(rule), None) => {
+                let within = (from.saturating_sub(length), to);
+                repeats(&first, rule, &r.without, gone, within, &mut work)
+            }
             _ => vec![start],
         };
         let also = r.also.iter().filter_map(|a| a.seconds());
@@ -288,6 +303,9 @@ fn read(text: &str) -> Vec<Raw> {
 fn time(value: &str, params: &[(String, String)]) -> Option<At> {
     let v = value.trim();
     if let Ok(day) = NaiveDate::parse_from_str(v, "%Y%m%d") {
+        if !YEARS.contains(&day.year()) {
+            return None;
+        }
         return Some(At {
             naive: day.and_time(NaiveTime::MIN),
             zone: Zone::Here,
@@ -298,7 +316,9 @@ fn time(value: &str, params: &[(String, String)]) -> Option<At> {
         Some(v) => (v, true),
         None => (v, false),
     };
-    let naive = NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S").ok()?;
+    let naive = NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
+        .ok()
+        .filter(|t| YEARS.contains(&t.year()))?;
     let zone = match params.iter().find(|(k, _)| k == "TZID") {
         _ if utc => Zone::Named(Tz::UTC),
         Some((_, id)) => zone(id),
@@ -403,8 +423,8 @@ fn repeats(
     rule: &str,
     without: &[At],
     replaced: &HashSet<i64>,
-    from: i64,
-    to: i64,
+    (from, to): (i64, i64),
+    work: &mut usize,
 ) -> Vec<i64> {
     let Some(start) = first.seconds() else {
         return vec![];
@@ -479,10 +499,15 @@ fn repeats(
             "WKST" => true,
             _ => false,
         };
-        if !ok {
+        let long = r.days.len().max(r.month_days.len()).max(r.months.len()) > MOST_LISTED;
+        if !ok || long {
             return vec![start];
         }
     }
+    r.months.sort_unstable();
+    r.months.dedup();
+    // What one time round costs.
+    let each = (1 + r.days.len() + r.month_days.len()) * r.months.len().max(1);
     let day0 = first.naive.date();
     let at_time = first.naive.time();
     let excluded: HashSet<i64> = without
@@ -496,6 +521,10 @@ fn repeats(
     let mut out = vec![];
     let mut given = 0usize;
     for step in 0..MOST_STEPS as i64 {
+        *work = work.saturating_sub(each);
+        if *work == 0 {
+            break;
+        }
         let Some(mut days) = period(&freq, &r, day0, step) else {
             break;
         };
@@ -522,20 +551,22 @@ fn repeats(
 /// off the calendar.
 fn period(freq: &str, r: &Rule, day0: NaiveDate, step: i64) -> Option<Vec<NaiveDate>> {
     let n = step.checked_mul(r.every)?;
+    let near = |d: NaiveDate| YEARS.contains(&d.year()).then_some(d);
     let listed = |d: &NaiveDate| r.days.is_empty() || r.days.iter().any(|(_, w)| *w == d.weekday());
     Some(match freq {
         "DAILY" => {
-            let d = day0.checked_add_signed(Duration::try_days(n)?)?;
+            let d = near(day0.checked_add_signed(Duration::try_days(n)?)?)?;
             match listed(&d) {
                 true => vec![d],
                 false => vec![],
             }
         }
         "WEEKLY" => {
-            let monday = day0 - Duration::days(day0.weekday().num_days_from_monday().into());
-            let monday = monday.checked_add_signed(Duration::try_weeks(n)?)?;
+            let into_week = Duration::days(day0.weekday().num_days_from_monday().into());
+            let that_week = near(day0.checked_add_signed(Duration::try_weeks(n)?)?)?;
+            let monday = that_week.checked_sub_signed(into_week)?;
             match r.days.is_empty() {
-                true => vec![day0.checked_add_signed(Duration::try_weeks(n)?)?],
+                true => vec![that_week],
                 false => (0..7)
                     .filter_map(|i| monday.checked_add_signed(Duration::days(i)))
                     .filter(listed)
@@ -568,7 +599,7 @@ fn period(freq: &str, r: &Rule, day0: NaiveDate, step: i64) -> Option<Vec<NaiveD
 }
 
 fn in_month(r: &Rule, day0: NaiveDate, year: i32, month: u32) -> Option<Vec<NaiveDate>> {
-    let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+    let first = NaiveDate::from_ymd_opt(year, month, 1).filter(|d| YEARS.contains(&d.year()))?;
     let all: Vec<NaiveDate> = first
         .iter_days()
         .take_while(|d| d.month() == month)
@@ -723,9 +754,22 @@ mod tests {
             "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260101T000000Z\r\nDURATION:P99999999999999999999W\r\nEND:VEVENT",
             "END:VEVENT\r\nBEGIN:VEVENT\r\nBEGIN:VEVENT\r\n;;;:::\r\n\"",
             "BEGIN:VEVENT\r\nUID:x\r\nDTSTART;TZID=\"\":20260101T000000\r\nEND:VEVENT",
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260101T000000Z\r\nRRULE:FREQ=DAILY;UNTIL=+262142 1231\r\nEND:VEVENT",
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:+262142 1231\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VEVENT",
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:-262143 0101\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VEVENT",
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260101T000000Z\r\nDURATION:P15250284452471W\r\nRRULE:FREQ=WEEKLY;INTERVAL=1000\r\nEND:VEVENT",
         ] {
             let _ = all(body);
         }
+        // Rules made to be slow: a list without end, and thousands that never come round.
+        let started = std::time::Instant::now();
+        let long = vec!["1MO"; 200_000].join(",");
+        let _ = all(&format!(
+            "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20260101T000000Z\r\nRRULE:FREQ=MONTHLY;BYDAY={long}\r\nEND:VEVENT"
+        ));
+        let never = "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:19000101T000000Z\r\nRRULE:FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\n";
+        let _ = all(&never.repeat(MOST_EVENTS));
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
         assert!(!is_calendar("<html>"));
         assert!(is_calendar("\u{feff}begin:vcalendar\r\n"));
         assert!(!is_calendar("BEGIN:VCALENDé"));

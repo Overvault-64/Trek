@@ -660,7 +660,7 @@ fn names_kept_off(name: &str) -> bool {
 /// Said when a session asks for an app Trek keeps it off.
 fn kept_off_words(app: &str) -> String {
     format!(
-        "{app} is off limits to this session: the owner's messages are only for the tools they gave you, which ask them first. Nothing was done."
+        "{app} is off limits to this session: what's in it is only for the tools the owner gave you, which ask them first. Nothing was done."
     )
 }
 
@@ -997,7 +997,9 @@ impl Computer {
     }
 
     fn list_windows(&mut self) -> ToolResult {
-        let windows = self.desktop.windows()?;
+        let mut windows = self.desktop.windows()?;
+        // Their titles say who the owner is writing to.
+        windows.retain(|w| !kept_off(&w.owner));
         for w in &windows {
             self.known.insert(w.id, (w.owner.clone(), w.title.clone()));
         }
@@ -4038,6 +4040,20 @@ mod tests {
         assert!(!names_kept_off("Kept Offline") && !names_kept_off(""));
         assert!(off_words("Kept Off", OWN_WINDOW).contains("Kept Off is off limits"));
         assert_eq!(off_words("Trek", OWN_WINDOW), OWN_WINDOW);
+        // Nor is it told of that app's windows, whose titles say who the owner writes to.
+        let messages = Recording {
+            windows: Ok(vec![
+                window("Kept Off", 0.0, 0.0, 700.0, 900.0),
+                window("Safari", 0.0, 0.0, 700.0, 900.0),
+            ]),
+            ..Recording::new()
+        };
+        let listed = on(&messages).call("list_windows", &json!({})).unwrap();
+        let listed = serde_json::to_string(&listed).unwrap();
+        assert!(
+            listed.contains("Safari") && !listed.contains("Kept Off"),
+            "{listed}"
+        );
         // The windows can't be listed: nothing is done unchecked.
         let blind = Recording {
             windows: Err("no window list".into()),

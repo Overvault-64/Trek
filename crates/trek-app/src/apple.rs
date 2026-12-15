@@ -113,6 +113,13 @@ mod helper {
     }
 
     pub fn ask(request: &Request) -> Outcome {
+        // What macOS allows is for the owner's Trek, which asks them. One started on a folder made
+        // up for it, by an agent's shell say, has nobody to ask.
+        if !trek_core::paths::owners_own() {
+            return Err(Failure::Other(
+                "This Trek isn't running on its usual data folder, so it can't use Contacts, Calendar, Reminders or Messages.".into(),
+            ));
+        }
         // A build run outside its bundle has no helper, as one that isn't signed has none that
         // answers.
         let bin = binary().ok_or(Failure::NotTrek)?;

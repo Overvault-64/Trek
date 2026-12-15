@@ -197,9 +197,17 @@ impl Workspace {
                 trek_core::bots::access::is_trek_tool(&s.name)
                     && a.has(trek_core::bots::access::Conn::named(&s.name))
             });
-            // Nor does its Computer use open Messages.
+            // Nor does its Computer use reach Messages, a terminal and the rest of `KEPT_OFF`. On a
+            // Mac it works in one window behind, whatever the owner's setting: in front, its
+            // picture of the whole screen and its keys would take them in.
             for s in servers.iter_mut().filter(|s| s.name == COMPUTER_SERVER) {
                 if let McpTransport::Stdio { env, .. } = &mut s.transport {
+                    env.retain(|(k, _)| k != trek_ipc::ENV_COMPUTER_MODE);
+                    env.extend(super::trek_mcp_env(
+                        "computer",
+                        true,
+                        crate::words::is_windows(),
+                    ));
                     env.push((
                         trek_ipc::ENV_COMPUTER_KEEP_OFF.to_string(),
                         super::bot_access::KEPT_OFF.clone(),

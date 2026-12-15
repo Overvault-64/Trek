@@ -387,7 +387,7 @@ impl Workspace {
             super::bot_access::ruling(&b, self.conn(name), &tool, &arguments, None),
             super::bot_access::BotRuling::Ask { .. }
         );
-        let look = match elsewhere::look(&tool, &arguments) {
+        let look = match elsewhere::look(name, &tool, &arguments) {
             Look::Ask { tool, arguments } if asks => (tool, arguments),
             Look::Cant if asks => return fail(elsewhere::UNSEEN.into()),
             _ => {

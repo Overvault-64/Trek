@@ -110,6 +110,54 @@ fn open(url: &reqwest::Url) -> bool {
             .any(|l| host.ends_with(l))
 }
 
+/// Finds a host's addresses, leaving out this computer's and its network's, whatever name they
+/// go by.
+struct OpenInternet;
+
+impl reqwest::dns::Resolve for OpenInternet {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| public(a.ip()))
+                .collect();
+            match found.is_empty() {
+                true => Err("It has no address on the internet".into()),
+                false => Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs),
+            }
+        })
+    }
+}
+
+/// Whether `ip` is on the open internet.
+fn public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_documentation()
+                || a == 0
+                || a >= 224
+                // Shared by a provider's customers, and kept for tests between networks.
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 198 && matches!(b, 18 | 19))
+                || (a == 192 && b == 0 && c == 0))
+        }
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => public(IpAddr::V4(v4)),
+            // 2000::/3 is all of the open internet, less what carries an IPv4 address inside it
+            // (6to4, Teredo).
+            None => {
+                let s = v6.segments();
+                s[0] & 0xe000 == 0x2000 && s[0] != 0x2002 && !(s[0] == 0x2001 && s[1] < 0x200)
+            }
+        },
+    }
+}
+
 /// Where a feed's address is in the Keychain.
 fn account(id: &str) -> String {
     format!("bot-school:{id}")
@@ -142,6 +190,9 @@ pub async fn fetch(address: &str) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .user_agent("Trek")
+        // The address is a secret: a site it sends Trek on to isn't told it.
+        .referer(false)
+        .dns_resolver(std::sync::Arc::new(OpenInternet))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() > 5 || !open(attempt.url()) {
                 attempt.stop()
@@ -383,6 +434,32 @@ mod tests {
             "my calendar",
         ] {
             assert!(address(no).is_err(), "{no}");
+        }
+    }
+
+    /// A name that leads to this computer or its network is no way in.
+    #[test]
+    fn only_addresses_on_the_open_internet_are_connected_to() {
+        for yes in ["93.184.215.14", "2606:4700::1111", "::ffff:93.184.215.14"] {
+            assert!(public(yes.parse().unwrap()), "{yes}");
+        }
+        for no in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.100.1.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:127.0.0.1",
+            "2002:7f00:1::",
+        ] {
+            assert!(!public(no.parse().unwrap()), "{no}");
         }
     }
 

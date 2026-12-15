@@ -161,6 +161,11 @@ fn times_are_read_strictly_and_days_are_whole() {
         ("2026-12-18", "2026-12-18T10:00"),
         ("2026-12-18T10:00", "2026-12-18T09:00"),
         ("tomorrow", "2026-12-18"),
+        // So far off that the day after it is no date at all.
+        ("2026-12-18", "+262142-12-31"),
+        ("-262143-01-01", "2026-12-18"),
+        ("2026-12-18T10:00", "+262142-12-31T23:59"),
+        ("2026-12-18T10:00", "9999-12-31T23:59:59Z"),
     ] {
         let a = json!({ "calendar": "c", "title": "t", "start": start, "end": end });
         assert!(read(CALENDAR, "create_event", &a).is_err(), "{start} {end}");

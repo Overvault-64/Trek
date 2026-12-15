@@ -978,7 +978,25 @@ fn a_bots_computer_use_keeps_off_messages() {
             assert!(!cfg!(target_os = "macos"));
             return;
         };
-        assert!(bots.unwrap().contains("com.apple.MobileSMS"));
+        let bots = bots.unwrap();
+        for app in [
+            "Messages",
+            "com.apple.MobileSMS",
+            "Calendar",
+            "Terminal",
+            "iTerm2",
+        ] {
+            assert!(bots.split('/').any(|a| a == app), "{app}: {bots}");
+        }
+        // Behind, though the owner has it work in front: never a picture of the whole screen.
+        trek.update(cx, |ws, _| ws.settings.tools.computer_background = false);
+        let (servers, _) = trek.update(cx, |ws, _| ws.session_mcp(&mock, Some(&thread)));
+        let env = servers.iter().find(|s| s.name == computer).unwrap().env();
+        let mode: Vec<&str> = (env.iter())
+            .filter(|(k, _)| k == trek_ipc::ENV_COMPUTER_MODE)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(mode, [trek_ipc::COMPUTER_BACKGROUND]);
         assert_eq!(kept_off(&trek, cx, None), Some(None));
     });
 }

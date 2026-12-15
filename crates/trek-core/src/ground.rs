@@ -8,7 +8,7 @@
 
 use crate::approval_text::shown;
 use crate::staff::bus::quote_outside;
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use trek_apple::{
@@ -373,7 +373,10 @@ impl<'a> Args<'a> {
 fn when(text: &str) -> Result<(i64, bool), String> {
     let text = text.trim();
     if let Ok(t) = DateTime::parse_from_rfc3339(text) {
-        return Ok((t.timestamp(), false));
+        return match YEARS.contains(&t.year()) {
+            true => Ok((t.timestamp(), false)),
+            false => Err(TOO_FAR.into()),
+        };
     }
     for form in [
         "%Y-%m-%dT%H:%M:%S",
@@ -394,7 +397,14 @@ fn when(text: &str) -> Result<(i64, bool), String> {
     ))
 }
 
+/// The years a time may be in. Reckoning with one further off can run off the end of the calendar.
+const YEARS: std::ops::RangeInclusive<i32> = 1900..=2200;
+const TOO_FAR: &str = "That year is too far off.";
+
 fn local(t: NaiveDateTime) -> Result<i64, String> {
+    if !YEARS.contains(&t.year()) {
+        return Err(TOO_FAR.into());
+    }
     // A time the clocks skip is read as the one an hour on.
     Local
         .from_local_datetime(&t)

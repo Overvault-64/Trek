@@ -38,15 +38,64 @@ pub(super) const ASK_WAIT: Duration = Duration::from_secs(15 * 60);
 pub(super) const TOOL_TIMEOUT_SECS: u64 = 20 * 60;
 
 /// The apps a bot's Computer use is kept off, as `trek_ipc::ENV_COMPUTER_KEEP_OFF` has them:
-/// Messages, by each name macOS may show for it. A yes on a card is the one way a bot sends a
-/// text.
+/// the owner's Messages, Contacts, Calendar and Reminders, which a bot has tools for that ask;
+/// whatever runs a command or a script, where its rules for commands aren't read; and macOS's own
+/// questions, which are the owner's to answer. By each name macOS may show for them.
 pub(super) static KEPT_OFF: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let shown = crate::system::app_shown_name("/System/Applications/Messages.app");
-    format!(
-        "Messages/com.apple.MobileSMS/{}",
-        shown.unwrap_or_default().trim_end_matches(".app")
-    )
+    let mut names: Vec<String> = KEPT_OFF_APPS.iter().map(|a| a.to_string()).collect();
+    for path in KEPT_OFF_SYSTEM {
+        let own = path.rsplit('/').next().unwrap_or(path);
+        let shown = crate::system::app_shown_name(path).unwrap_or_default();
+        names.extend([own, &shown].map(|n| n.trim_end_matches(".app").to_string()));
+    }
+    names.join("/")
 });
+
+/// macOS's own, which go by another name in another language.
+const KEPT_OFF_SYSTEM: &[&str] = &[
+    "/System/Applications/Messages.app",
+    "/System/Applications/Contacts.app",
+    "/System/Applications/Calendar.app",
+    "/System/Applications/Reminders.app",
+    "/System/Applications/Shortcuts.app",
+    "/System/Applications/Automator.app",
+    "/System/Applications/Utilities/Terminal.app",
+    "/System/Applications/Utilities/Script Editor.app",
+    "/System/Library/CoreServices/Spotlight.app",
+    "/System/Library/CoreServices/NotificationCenter.app",
+    "/System/Library/CoreServices/UserNotificationCenter.app",
+];
+
+const KEPT_OFF_APPS: &[&str] = &[
+    "com.apple.MobileSMS",
+    "com.apple.AddressBook",
+    "com.apple.iCal",
+    "com.apple.reminders",
+    "com.apple.shortcuts",
+    "com.apple.Automator",
+    "com.apple.Terminal",
+    "com.apple.ScriptEditor2",
+    "com.apple.Spotlight",
+    "Notification Center",
+    "Notification Centre",
+    "SecurityAgent",
+    "iTerm",
+    "iTerm2",
+    "com.googlecode.iterm2",
+    "Ghostty",
+    "com.mitchellh.ghostty",
+    "Warp",
+    "dev.warp.Warp-Stable",
+    "kitty",
+    "net.kovidgoyal.kitty",
+    "Alacritty",
+    "org.alacritty",
+    "WezTerm",
+    "wezterm-gui",
+    "com.github.wez.wezterm",
+    "Hyper",
+    "co.zeit.hyper",
+];
 
 /// What the card says about why it asks every time.
 pub const EVERY_CALL_REASON: &str = "what a bot sends, submits, deletes, buys or shares";
@@ -102,6 +151,13 @@ const CARD_SHOWN: usize = 6000;
 
 /// What a bot's call too long for its card is refused with.
 pub const TOO_LONG: &str = "That call is too long for the owner's approval card to show whole, and they can't allow what they can't read, so nothing was done. Send less at once (a shorter body, fewer people).";
+
+/// What sending a draft by its id alone is refused with: the card couldn't say who gets it or
+/// what it says, and either could change after the yes.
+pub const DRAFT_UNSEEN: &str = "Trek can't show the owner who that draft goes to or what it says, so it wasn't sent. Send the message itself, with who it's to and its whole text.";
+
+/// What a card opens with when the call sends something and names nobody.
+const WHO_UNSAID: &str = "This call doesn't say who gets it.";
 
 /// Arguments that say whom a call reaches: the card shows them first.
 const WHOM: &[&str] = &[
@@ -220,7 +276,25 @@ pub fn ruling(
             bot.name
         )),
         Class::Change => BotRuling::Pass,
+        Class::Ask(staff::Outward::Send)
+            if about.is_none()
+                && !staff::names_recipients(arguments)
+                && staff::words(tool)
+                    .iter()
+                    .any(|w| w == "draft" || w == "drafts") =>
+        {
+            BotRuling::Refuse(DRAFT_UNSEEN.to_string())
+        }
         Class::Ask(kind) => match card_detail(server, tool, arguments)
+            .map(|d| {
+                let unsaid = kind == staff::Outward::Send
+                    && about.is_none()
+                    && !staff::names_recipients(arguments);
+                match unsaid {
+                    true => format!("{WHO_UNSAID}\n\n{d}"),
+                    false => d,
+                }
+            })
             .map(|d| match about {
                 Some(now) => format!("{d}\n\nThe event now:\n{}", now.lines),
                 None => d,
@@ -481,7 +555,7 @@ impl Workspace {
         // The event it would change, as `trek-mcp` read it. It can't be asked about unseen.
         let about = call.params.get("about").and_then(elsewhere::now);
         if about.is_none()
-            && elsewhere::look(&tool, &arguments) != Look::Nothing
+            && elsewhere::look(&server, &tool, &arguments) != Look::Nothing
             && let Class::Ask(_) = staff::classify(&server, &tool, &arguments)
         {
             let _ = reply.try_send(Reply::Done(Err(elsewhere::UNSEEN.into())));
@@ -733,6 +807,32 @@ mod tests {
         ] {
             assert!(detail.contains(part), "{part} in {detail}");
         }
+    }
+
+    /// A draft's id says nothing to the owner, and what's in it can change after the yes. A reply
+    /// that names nobody is asked about, and says so first.
+    #[test]
+    fn a_draft_is_never_sent_unseen_and_a_send_to_nobody_named_says_so() {
+        let of = |tool: &str, args: Value| {
+            ruling(&bot(&["gmail"]), Conn::named("gmail"), tool, &args, None)
+        };
+        assert_eq!(
+            of("send_draft", json!({ "draftId": "r-1" })),
+            BotRuling::Refuse(DRAFT_UNSEEN.into())
+        );
+        let BotRuling::Ask { detail, .. } =
+            of("reply", json!({ "messageId": "m-1", "body": "Yes, at 3" }))
+        else {
+            panic!("it should ask");
+        };
+        assert!(detail.starts_with(WHO_UNSAID), "{detail}");
+        let BotRuling::Ask { detail, .. } = of(
+            "send_message",
+            json!({ "to": "ann@x.example", "body": "Hi" }),
+        ) else {
+            panic!("it should ask");
+        };
+        assert!(!detail.contains(WHO_UNSAID), "{detail}");
     }
 
     /// Whom it goes to is on the card before anything else, so a long body can't push it out of

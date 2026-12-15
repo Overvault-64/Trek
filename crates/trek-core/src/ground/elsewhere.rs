@@ -8,7 +8,7 @@
 use super::{DATA, event_lines, one_line};
 use crate::approval_text::shown;
 use crate::staff::bus::quote_outside;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 use trek_apple::{Event, Guest};
 
@@ -29,8 +29,23 @@ pub const UNSEEN: &str = "Trek couldn't read that event to show the owner what w
 /// What it's refused with when the event isn't what the card showed any more.
 pub const CHANGED: &str = "The event changed while the owner was being asked, so nothing was done. Read it again, then ask again.";
 
-/// How to read the event that a call of `tool` with `arguments` would change.
-pub fn look(tool: &str, arguments: &Value) -> Look {
+/// How to read the event that a call of `tool` of connection `server` with `arguments` would
+/// change.
+pub fn look(server: &str, tool: &str, arguments: &Value) -> Look {
+    if !crate::staff::is_calendar(server, tool) {
+        return Look::Nothing;
+    }
+    // Adding one names none, beyond the calendar it goes in.
+    let adds = crate::staff::words(tool).first().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "create" | "add" | "insert" | "schedule" | "book" | "quick" | "new"
+        )
+    });
+    let by_id = || match !adds && names_by_id(arguments) {
+        true => Look::Cant,
+        false => Look::Nothing,
+    };
     let given = |name: &str| {
         arguments
             .get(name)
@@ -38,7 +53,7 @@ pub fn look(tool: &str, arguments: &Value) -> Look {
             .cloned()
     };
     let Some(event) = given("eventId") else {
-        return Look::Nothing;
+        return by_id();
     };
     let calendar = given("calendarId");
     // Google's own names (`update_event`, `respond_to_event`), then ms-365-mcp-server's.
@@ -69,8 +84,17 @@ pub fn look(tool: &str, arguments: &Value) -> Look {
             tool: "get-calendar-event".into(),
             arguments: json!({ "eventId": event }),
         },
-        false => Look::Nothing,
+        false => by_id(),
     }
+}
+
+/// Whether `arguments` name something by its id, however that's spelled (`event_id`,
+/// `calendarId`, `ids`): on a card it says nothing to the owner.
+fn names_by_id(arguments: &Value) -> bool {
+    arguments.as_object().into_iter().flatten().any(|(k, v)| {
+        let last = crate::staff::words(k).pop().unwrap_or_default();
+        !v.is_null() && matches!(last.as_str(), "id" | "ids" | "uid" | "event" | "events")
+    })
 }
 
 /// The event a call is about, as its connection gave it.
@@ -119,10 +143,14 @@ pub fn now(answer: &Value) -> Option<Now> {
         .chain([&parsed])
         .find_map(event);
     Some(match found {
-        Some(e) => {
+        Some((e, series)) => {
             let others = super::reaches_others(&e);
+            let mut lines = event_lines(&e);
+            if series {
+                lines.push("It repeats, and this is the whole series: every time of it.".into());
+            }
             Now {
-                lines: event_lines(&e).join("\n"),
+                lines: lines.join("\n"),
                 others,
                 raw,
             }
@@ -139,8 +167,9 @@ pub fn now(answer: &Value) -> Option<Now> {
     })
 }
 
-/// One of Google's or Microsoft's events, as far as the card needs it.
-fn event(v: &Value) -> Option<Event> {
+/// One of Google's or Microsoft's events, as far as the card needs it, and whether it's a whole
+/// series: by a series' own id, every time of it changes.
+fn event(v: &Value) -> Option<(Event, bool)> {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let title = v
         .get("summary")
@@ -174,7 +203,9 @@ fn event(v: &Value) -> Option<Event> {
         Some((at, _)) => format!("{}… (cut short here)", &notes[..at]),
         None => notes.to_string(),
     };
-    Some(Event {
+    let one = !v["recurringEventId"].is_null() || !v["seriesMasterId"].is_null();
+    let series = !one && (!v["recurrence"].is_null() || v["type"] == json!("seriesMaster"));
+    let event = Event {
         title,
         start,
         end,
@@ -197,11 +228,10 @@ fn event(v: &Value) -> Option<Event> {
             .to_string(),
         notes,
         guests,
-        repeats: ["recurringEventId", "recurrence", "seriesMasterId"]
-            .iter()
-            .any(|k| !v[*k].is_null()),
+        repeats: one,
         ..Event::default()
-    })
+    };
+    Some((event, series))
 }
 
 /// `{"dateTime": …, "timeZone": …}`, `{"date": …}` or plain text, and whether it's a whole day.
@@ -217,7 +247,9 @@ fn time(v: &Value) -> Option<(i64, bool)> {
     if let Ok(d) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
         return super::midnight(d).ok().map(|t| (t, true));
     }
-    let naive = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f").ok()?;
+    let naive = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
+        .ok()
+        .filter(|t| super::YEARS.contains(&t.year()))?;
     let at = match (zone, zone.parse::<chrono_tz::Tz>()) {
         ("" | "UTC", _) => Utc.from_utc_datetime(&naive).timestamp(),
         (_, Ok(tz)) => tz.from_local_datetime(&naive).earliest()?.timestamp(),
@@ -278,6 +310,7 @@ mod tests {
         };
         assert_eq!(
             look(
+                "googlecalendar",
                 "update_event",
                 &json!({ "eventId": "e", "calendarId": "c", "summary": "x" })
             ),
@@ -285,6 +318,7 @@ mod tests {
         );
         assert_eq!(
             look(
+                "outlook",
                 "accept-calendar-event",
                 &json!({ "eventId": "e", "body": {} })
             ),
@@ -292,6 +326,7 @@ mod tests {
         );
         assert_eq!(
             look(
+                "outlook",
                 "delete-specific-calendar-event",
                 &json!({ "eventId": "e", "calendarId": "c" })
             ),
@@ -302,15 +337,71 @@ mod tests {
         );
         assert_eq!(
             look(
+                "outlook",
                 "delete-shared-calendar-event",
                 &json!({ "eventId": "e", "userId": "u" })
             ),
             Look::Cant
         );
         assert_eq!(
-            look("create_event", &json!({ "summary": "x" })),
+            look(
+                "googlecalendar",
+                "create_event",
+                &json!({ "summary": "x", "calendarId": "c" })
+            ),
             Look::Nothing
         );
+    }
+
+    /// An id, however it's spelled, with no known way to read what it is: never a card that shows
+    /// the id alone.
+    #[test]
+    fn an_id_that_cant_be_read_is_never_put_on_a_card() {
+        for (tool, arguments) in [
+            ("delete_event", json!({ "event_id": "abc" })),
+            (
+                "move_event",
+                json!({ "eventId": "abc", "destination": "d" }),
+            ),
+            ("cancel_meeting", json!({ "meetingIds": ["abc"] })),
+            ("delete-calendar", json!({ "calendarId": "abc" })),
+        ] {
+            assert_eq!(look("calendar", tool, &arguments), Look::Cant, "{tool}");
+        }
+        // Not a calendar's: its card is its own.
+        assert_eq!(
+            look("gmail", "send_message", &json!({ "threadId": "t" })),
+            Look::Nothing
+        );
+    }
+
+    /// Google and Microsoft change every time of a series that's named by its own id.
+    #[test]
+    fn a_whole_series_says_so() {
+        let read = |more: Value| {
+            let at = json!({ "dateTime": "2026-12-18T15:00:00Z" });
+            let mut e = json!({ "summary": "Standup", "start": at, "end": at });
+            for (k, v) in more.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            now(&answered(e)).unwrap().lines
+        };
+        for whole in [
+            json!({ "recurrence": ["RRULE:FREQ=WEEKLY"] }),
+            json!({ "type": "seriesMaster", "recurrence": { "pattern": {} } }),
+        ] {
+            let lines = read(whole);
+            assert!(lines.contains("the whole series"), "{lines}");
+            assert!(!lines.contains("one time"), "{lines}");
+        }
+        for one in [
+            json!({ "recurringEventId": "m" }),
+            json!({ "seriesMasterId": "m", "recurrence": null }),
+        ] {
+            let lines = read(one);
+            assert!(lines.contains("one time of it only"), "{lines}");
+        }
+        assert!(!read(json!({ "recurrence": null })).contains("repeats"));
     }
 
     #[test]

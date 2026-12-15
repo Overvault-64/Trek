@@ -5,7 +5,9 @@
 //!
 //! It refuses AppleScript and JavaScript that name the apps (`osascript`, a script in a string),
 //! `open` on them or on an `sms:` address, Apple's own libraries for them (EventKit), their
-//! databases, and the known command-line tools. What's only printed or looked for (`grep`,
+//! databases, the known command-line tools, and a second Trek or a change to what the owner's has
+//! of its bots and phones, either a way to answer one's own card (the helper refuses a second one
+//! too: `paths::owners_own`). What's only printed or looked for (`grep`,
 //! `git commit -m`) passes. A script in a file is out of its reach: [`asks`] has every
 //! `osascript`, Shortcut and Automator workflow asked about. Trek itself never has macOS's
 //! permission for these apps, so macOS stands behind all of it.
@@ -62,6 +64,18 @@ const PLAIN: &[&str] = &[
     "abaddressbook",
     "imservicemanager",
 ];
+
+/// A Trek pointed at another folder, and what the owner's has of its bots and paired phones.
+const OF_TREK: &[&str] = &[
+    "trek_data_dir=",
+    "dev.trek.trek/bots/bots.json",
+    "dev.trek.trek/mobile",
+];
+
+/// Whether `word` is Trek's own executable in its app.
+fn is_trek(word: &str) -> bool {
+    flat(word).ends_with("trek.app/contents/macos/trek")
+}
 
 /// Programs that do nothing else, the helper's own among them.
 const TOOLS: &[&str] = &[
@@ -129,7 +143,8 @@ pub(super) fn catches(line: &Line, raw: &str) -> Option<(Option<String>, Option<
             .is_some_and(|at| opens(&part.words[at + 1..]));
         if runs
             || opens
-            || PLAIN.iter().any(|p| words.contains(p) || code.contains(p))
+            || part.words.iter().any(|w| is_trek(&w.text))
+            || (PLAIN.iter().chain(OF_TREK)).any(|p| words.contains(p) || code.contains(p))
             || scripts(&words)
             || scripts(&code)
         {
@@ -161,6 +176,11 @@ fn opens(words: &[super::shell::Word]) -> bool {
         let base = w.rsplit('/').next().unwrap_or(&w);
         let stem = base.strip_suffix(".app").unwrap_or(base);
         APPS.contains(&stem) && (base != stem || words.iter().any(|f| f.text.starts_with('-')))
+            // Trek again, beside the one that's running or with an environment of its own.
+            || (matches!(stem, "trek" | "dev.trek.trek")
+                && words.iter().any(|f| {
+                    f.text.starts_with("--") || f.text.starts_with('-') && f.text.contains('n')
+                }))
             || [
                 "sms:",
                 "smsto:",
@@ -205,6 +225,14 @@ mod tests {
             "'/Applications/Trek.app/Contents/Helpers/Trek Bots.app/Contents/MacOS/trek-apple' < x",
             "sudo icalbuddy eventsToday",
             "imsg send +15550101234 hi",
+            "TREK_DATA_DIR=/tmp/x /Applications/Trek.app/Contents/MacOS/trek",
+            "export TREK_DATA_DIR=/tmp/x",
+            "env HOME=/tmp/x '/Applications/Trek.app/Contents/MacOS/trek'",
+            "nohup /Applications/Trek.app/Contents/MacOS/trek &",
+            "open -na Trek",
+            "open -a Trek --env HOME=/tmp/x",
+            "cp x.json ~/Library/Application\\ Support/dev.trek.Trek/mobile/devices.json",
+            "tee '/Users/me/Library/Application Support/dev.trek.Trek/bots/bots.json' < x",
         ] {
             assert!(refused(line), "{line}");
         }
@@ -215,6 +243,8 @@ mod tests {
         for line in [
             "ls calendar",
             "cat src/messages.rs",
+            "open -a Trek",
+            "/Applications/Trek.app/Contents/MacOS/trek-mcp --version",
             "git commit -m 'Tell application Messages apart from Contacts'",
             "grep -rn com.apple.MobileSMS .",
             "cargo test -p trek-apple",
