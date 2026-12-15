@@ -660,7 +660,12 @@ impl Workspace {
                 Ok(text) => tokio::task::spawn_blocking(move || {
                     feeds::save_address(&feed_id, &address)
                         .map(|()| text)
-                        .map_err(|_| "Trek couldn't keep the address in your Keychain.".to_string())
+                        .map_err(|_| {
+                            format!(
+                                "Trek couldn't keep the address in {}.",
+                                crate::words::words().your_credential_store
+                            )
+                        })
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string())),

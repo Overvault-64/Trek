@@ -387,7 +387,7 @@ impl BotsView {
         }
         let bid = bot.id.clone();
         out.child(caption(
-            "On your school's calendar page, look for “Calendar feed”, “Subscribe” or “iCal” and copy the address. It stays in your Keychain and the bot never sees it.",
+            format!("On your school's calendar page, look for “Calendar feed”, “Subscribe” or “iCal” and copy the address. It stays in {} and the bot never sees it.", crate::words::words().your_credential_store),
             cx,
         ))
         .child(
