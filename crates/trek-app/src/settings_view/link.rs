@@ -491,13 +491,7 @@ impl SettingsView {
                 )))
             });
         Self::integration(
-            Self::mark(
-                img(SharedString::from("integrations/stripe.svg"))
-                    .size(px(28.))
-                    .flex_none(),
-                true,
-                cx,
-            ),
+            Self::picture_mark("integrations/stripe.svg", cx),
             "Link",
             "Agents pay with your Link wallet, within limits you set.",
             Self::status_line("link-status", tone, words, detail, cx),

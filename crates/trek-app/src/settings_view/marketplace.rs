@@ -87,7 +87,9 @@ pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
         .border_1()
         .border_color(theme.foreground.opacity(0.08));
     match logo_path(entry.id) {
-        Some(path) => tile.child(img(path).size_full()).into_any_element(),
+        Some(path) => tile
+            .child(img(path).size_full().rounded(corner - px(1.)))
+            .into_any_element(),
         None => tile
             .flex()
             .items_center()
@@ -304,8 +306,8 @@ pub(crate) fn plain_tile(
                 .w_full()
                 .h(px(44.))
                 .pl(px(10.))
-                .pr(px(6.))
-                .gap(px(10.))
+                .pr(px(4.))
+                .gap(px(8.))
                 .rounded(px(radius::CARD))
                 .border_1()
                 .border_color(theme.foreground.opacity(0.08))
@@ -535,7 +537,11 @@ fn manager_card(
         .overflow_hidden()
         .border_1()
         .border_color(theme.foreground.opacity(0.08));
-    let logo = tile.child(img(super::password_managers::logo_file(provider)).size_full());
+    let logo = tile.child(
+        img(super::password_managers::logo_file(provider))
+            .size_full()
+            .rounded(corner - px(1.)),
+    );
     h_flex()
         .id(SharedString::from(format!("mkt-manager-{key}")))
         .test_support()

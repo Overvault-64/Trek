@@ -760,10 +760,14 @@ pub fn agent_logo(agent: &AgentId, size: Pixels, cx: &App) -> AnyElement {
                 cx,
             )
         }
-        (None, _) => Icon::new(crate::icons::Mark::Agents)
-            .size(size)
-            .text_color(cx.theme().muted_foreground)
-            .into_any_element(),
+        // A provider or a server on this computer gives models; the rest are agents.
+        (None, _) => Icon::new(match agent {
+            AgentId::Direct(_) => crate::icons::Mark::Models,
+            _ => crate::icons::Mark::Agents,
+        })
+        .size(size)
+        .text_color(cx.theme().muted_foreground)
+        .into_any_element(),
     }
 }
 

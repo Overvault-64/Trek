@@ -407,6 +407,18 @@ fn brands(providers: &[Provider]) -> Vec<&'static str> {
     out
 }
 
+/// Those of `others` whose maker has no row of its own among `mine`, so Bitwarden isn't offered
+/// beneath Bitwarden for its other product; all of them once that's everything left.
+fn not_named_yet(mine: &[Provider], others: &[Provider]) -> Vec<Provider> {
+    let here = brands(mine);
+    let new: Vec<Provider> = others
+        .iter()
+        .copied()
+        .filter(|p| !here.contains(&brands(&[*p])[0]))
+        .collect();
+    if new.is_empty() { others.to_vec() } else { new }
+}
+
 /// Their logos, each once.
 fn logos(providers: &[Provider]) -> Vec<&'static str> {
     let mut out: Vec<&str> = vec![];
@@ -455,16 +467,9 @@ fn about_key(name: &str, grants: &[Grant], events: &[audit::Event]) -> String {
 
 /// A provider's mark: its logo tile, or a key for Trek's own store.
 fn mark(provider: Provider, cx: &App) -> AnyElement {
-    let tile = |path: &'static str| {
-        SettingsView::mark(
-            img(SharedString::from(path)).size(px(28.)).flex_none(),
-            true,
-            cx,
-        )
-    };
     match provider {
         Provider::Trek | Provider::Vault => SettingsView::icon_mark(Mark::Passwords, cx),
-        p => tile(logo_file(p)),
+        p => SettingsView::picture_mark(logo_file(p), cx),
     }
 }
 
@@ -646,8 +651,13 @@ impl SettingsView {
             .child(
                 Button::new(SharedString::from(format!("secrets-{key}-setup")))
                     .small()
-                    .ghost()
-                    .label(if ready { "Details" } else { "Set up" })
+                    // The row's next step, until it's connected.
+                    .map(|b| if ready { b.ghost() } else { b.outline() })
+                    .label(match probe.as_ref().map(|p| &p.bitwarden) {
+                        _ if ready => "Details",
+                        Some(Bitwarden::Locked(_)) if provider == Provider::Bitwarden => "Unlock…",
+                        _ => "Set up",
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_manager_sheet(provider, window, cx)
                     })),
@@ -710,23 +720,22 @@ impl SettingsView {
         let (mine, others) = self.managers_in_use(cx);
         let mut rows: Vec<AnyElement> = mine.iter().map(|p| self.manager_row(*p, cx)).collect();
         if !others.is_empty() {
+            let named = not_named_yet(&mine, &others);
             rows.push(Self::plain_row(
                 h_flex()
                     .gap(px(6.))
-                    .children(logos(&others).into_iter().map(|file| {
-                        Self::mark(
-                            img(SharedString::from(file)).size(px(28.)).flex_none(),
-                            true,
-                            cx,
-                        )
-                    }))
+                    .children(
+                        logos(&named)
+                            .into_iter()
+                            .map(|file| Self::picture_mark(file, cx)),
+                    )
                     .into_any_element(),
                 if mine.is_empty() {
                     "Connect yours"
                 } else {
                     "Use another"
                 },
-                or_list(&brands(&others)),
+                or_list(&brands(&named)),
                 Button::new("secrets-more-managers")
                     .small()
                     .outline()
@@ -2302,7 +2311,7 @@ impl Render for ActivitySheet {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
-    use super::{ManagersProbe, Tone, begun, integrity_line, status, usable};
+    use super::{ManagersProbe, Tone, begun, integrity_line, not_named_yet, status, usable};
     use trek_core::secrets::Provider;
     use trek_core::secrets::audit;
     use trek_core::secrets::providers::{Bitwarden, BitwardenSecrets, OnePassword};
@@ -2389,6 +2398,9 @@ mod tests {
             "1Password, Bitwarden, Doppler or Infisical"
         );
         assert_eq!(logos(&all).len(), 4);
+        let (mine, others) = ([Provider::Bitwarden], [all[0], Provider::BitwardenSecrets]);
+        assert_eq!(not_named_yet(&mine, &others), vec![all[0]]);
+        assert_eq!(not_named_yet(&mine, &others[1..]), others[1..].to_vec());
         assert_eq!(or_list(&brands(&all[3..])), "Doppler or Infisical");
         assert_eq!(or_list(&brands(&all[4..])), "Infisical");
     }

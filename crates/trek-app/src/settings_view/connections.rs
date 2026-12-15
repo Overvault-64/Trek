@@ -390,6 +390,16 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// A picture that is the whole of a row's mark (an app icon), its corners rounded like the
+    /// tile's: the tile clips to a square.
+    pub(super) fn picture_mark(path: impl Into<SharedString>, cx: &App) -> AnyElement {
+        let picture = img(path.into())
+            .size(px(28.))
+            .flex_none()
+            .rounded(px(radius::CONTROL));
+        Self::mark(picture, true, cx)
+    }
+
     /// An app's logo as a row's mark. `filled`: the picture is the whole tile (an app icon).
     pub(super) fn logo_mark(name: &str, filled: bool, cx: &App) -> AnyElement {
         let theme = if cx.theme().mode.is_dark() {
@@ -397,12 +407,13 @@ impl SettingsView {
         } else {
             "light"
         };
-        let size = if filled { 28. } else { 16. };
+        let path = format!("logos/{theme}/{name}.png");
+        if filled {
+            return Self::picture_mark(path, cx);
+        }
         Self::mark(
-            img(SharedString::from(format!("logos/{theme}/{name}.png")))
-                .size(px(size))
-                .flex_none(),
-            filled,
+            img(SharedString::from(path)).size(px(16.)).flex_none(),
+            false,
             cx,
         )
     }
@@ -433,7 +444,8 @@ impl SettingsView {
         h_flex()
             .w_full()
             .min_h(px(52.))
-            .items_start()
+            // A longer row reads from its top; one of a name and its state sits level.
+            .when(!about.is_empty(), |el| el.items_start())
             .gap(px(12.))
             .py(px(14.))
             .child(mark)

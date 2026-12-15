@@ -1985,7 +1985,8 @@ impl SettingsView {
                 cx,
             ));
         }
-        // Updates to install come first; otherwise the setting waits under the agents.
+        // Updates to install come first; otherwise the setting waits at the end, after the agents
+        // and what adds one.
         let first = self.workspace.read(cx).agent_updates.pending() > 0
             && self.workspace.read(cx).settings.updates.check_agents;
         let updates = self.agent_updates_section(first, cx);
@@ -2002,6 +2003,7 @@ impl SettingsView {
             },
             cx,
         );
+        let mut last = vec![];
         if first {
             out.extend(updates);
             if none {
@@ -2016,7 +2018,7 @@ impl SettingsView {
             } else {
                 out.push(ui::group(rows, cx));
             }
-            out.extend(updates);
+            last = updates;
         }
         // Node.js being set up for an install, or missing for one that stopped.
         if let Some(card) = crate::onboarding::node_setup_card(&self.workspace, cx) {
@@ -2051,9 +2053,9 @@ impl SettingsView {
                         .outline()
                         .loading(is_installing)
                         .icon(if is_installing {
-                            IconName::RefreshCw
+                            crate::assets::Lucide::RefreshCw
                         } else {
-                            IconName::ArrowDown
+                            crate::assets::Lucide::Download
                         })
                         .label(if is_installing {
                             "Installing…"
@@ -2105,6 +2107,7 @@ impl SettingsView {
                 )
                 .into_any_element(),
         );
+        out.extend(last);
         out
     }
 
@@ -2226,10 +2229,10 @@ impl SettingsView {
                 .pb(px(10.))
                 .text_size(px(text::BODY))
                 .font_semibold()
-                .child("Updates")
+                .child("Agent updates")
                 .into_any_element()
         } else {
-            Self::heading("Updates", cx)
+            Self::heading("Agent updates", cx)
         };
         let mut out = vec![heading, ui::group(rows, cx)];
         if listed {
@@ -2551,7 +2554,7 @@ impl SettingsView {
             Button::new(SharedString::from(format!("install-{name}")))
                 .small()
                 .outline()
-                .icon(IconName::ArrowDown)
+                .icon(crate::assets::Lucide::Download)
                 .label(label)
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2760,7 +2763,7 @@ impl SettingsView {
                 Some(false) => Button::new("install-axe")
                     .small()
                     .outline()
-                    .icon(IconName::ArrowDown)
+                    .icon(crate::assets::Lucide::Download)
                     .label("Install AXe")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace.update(cx, |_, cx| {

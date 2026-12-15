@@ -960,13 +960,11 @@ impl SettingsView {
         };
         let mut out = vec![heading, field.into_any_element()];
         if !tiles.is_empty() {
+            // The tiles' own margins reach past the column, so their edges meet its edges.
             out.push(
-                h_flex()
+                v_flex()
                     .w_full()
-                    .flex_wrap()
-                    .pt(px(12.))
-                    .mx(px(-4.))
-                    .children(tiles)
+                    .child(h_flex().flex_wrap().pt(px(12.)).mx(px(-4.)).children(tiles))
                     .into_any_element(),
             );
         }

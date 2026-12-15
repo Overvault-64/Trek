@@ -17,9 +17,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::settings::{Reach, Settings};
 
-/// What the page says of Trek's iPhone app before the phone server runs: it isn't on the App Store
-/// yet, and an Android phone's browser does the same meanwhile (the web remote is for Android).
-const PHONE_APP_NOTE: &str = "Trek on iPhone shows every thread and what it needs from you, and lets you answer approvals and questions, review plans, send follow-ups and start threads, while the agents keep running here. It isn't on the App Store yet. Meanwhile an Android phone can do the same in its browser: turn this on and pair a phone's browser.";
+/// What the page says before the phone server runs: where each kind of phone gets Trek.
+const PHONE_APP_NOTE: &str = "An iPhone or iPad uses Trek from the App Store, and an Android phone its browser. Turn this on, then pair it.";
+
+/// Trek on the App Store.
+const PHONE_APP_URL: &str = "https://apps.apple.com/app/trek-coding-agent-inbox/id6844135022";
 
 /// The paired devices as the page lists them: the iPhone app's pairings (one from before devices
 /// said what they are is a phone's, as the sidebar has it), then the machines that paired with
@@ -434,6 +436,17 @@ impl SettingsView {
             let devices = self.workspace.read(cx).paired_devices();
             out.push(div().h(px(16.)).into_any_element());
             out.push(Self::note(PHONE_APP_NOTE, cx));
+            out.push(
+                h_flex()
+                    .pt(px(8.))
+                    .child(ui::web_link(
+                        "phone-app-store",
+                        "Trek on the App Store",
+                        PHONE_APP_URL.into(),
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
             let phone_update = self.phone_update_section(&[], cx);
             out.extend(self.paired_sections(devices, &Default::default(), false, cx));
             out.extend(phone_update);

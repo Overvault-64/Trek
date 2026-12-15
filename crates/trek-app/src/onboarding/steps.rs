@@ -905,7 +905,7 @@ impl Onboarding {
                             .small()
                             .outline()
                             .loading(waiting)
-                            .icon(IconName::ArrowDown)
+                            .icon(crate::assets::Lucide::Download)
                             .label(if waiting { "Installing…" } else { "Install" })
                             .on_click(move |_, _, cx| install_agent(&ws, &cmd, cx))
                     }))
@@ -1561,7 +1561,7 @@ impl Onboarding {
                 cx,
             ))
             .child(card(rows, cx))
-            .child(note("Trek on iPhone isn't on the App Store yet; an Android phone's browser works meanwhile. All of this is in Settings › Phone & Machines.", cx))
+            .child(note("An iPhone or iPad uses Trek from the App Store, and an Android phone its browser. All of this is in Settings › Phone & Machines.", cx))
             .into_any_element()
     }
 

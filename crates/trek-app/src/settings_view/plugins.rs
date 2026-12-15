@@ -819,7 +819,7 @@ impl SettingsView {
         let install = Button::new(SharedString::from(format!("plugin-example-{name}")))
             .small()
             .outline()
-            .icon(IconName::ArrowDown)
+            .icon(crate::assets::Lucide::Download)
             .label("Install")
             .on_click(move |_, _, cx| plugins::install(format!("example:{name}"), &ws, cx));
         h_flex()
