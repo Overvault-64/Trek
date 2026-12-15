@@ -16,6 +16,8 @@ pub enum Mark {
     Study,
     /// Trek's bots: one of their own soft creatures, drawn for Trek (`icons/bots.svg`).
     Bots,
+    /// The CV a bot of the owner's works from, and what it drafts.
+    Cv,
     /// Agents, their accounts and their logins.
     Agents,
     /// Models: by API key, and on this computer.
@@ -54,12 +56,13 @@ pub enum Mark {
 }
 
 impl Mark {
-    pub const ALL: [Mark; 31] = [
+    pub const ALL: [Mark; 32] = [
         Mark::NewThread,
         Mark::Basecamp,
         Mark::Notes,
         Mark::Study,
         Mark::Bots,
+        Mark::Cv,
         Mark::Agents,
         Mark::Models,
         Mark::Skills,
@@ -97,6 +100,7 @@ impl IconNamed for Mark {
             Mark::Notes => Lucide::NotebookPen.path(),
             Mark::Study => Lucide::GraduationCap.path(),
             Mark::Bots => "icons/bots.svg".into(),
+            Mark::Cv => Lucide::FileUser.path(),
             Mark::Agents => Lucide::CircleUserRound.path(),
             Mark::Models => Lucide::Box.path(),
             Mark::Skills => Lucide::ScrollText.path(),
@@ -154,7 +158,8 @@ mod tests {
     fn a_marks_icon_is_not_drawn_for_anything_else() {
         // The ones that mean one thing in Trek. The rest (a plus, a check, a folder, the arrow
         // Import shares with "down") are plain signs, free to use.
-        const OURS: [&str; 12] = [
+        const OURS: [&str; 13] = [
+            "FileUser",
             "Bot",
             "Puzzle",
             "Sparkle",

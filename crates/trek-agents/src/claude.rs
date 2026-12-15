@@ -293,32 +293,47 @@ impl Reads {
     /// project `cwd`'s. Claude Code itself lets its own folder for the project by unasked: earlier
     /// conversations, and what it remembers of them.
     fn asks(&self, tool: &str, input: &Value, at: &Path, cwd: &Path) -> bool {
-        let path = |key: &str| input[key].as_str().map(str::trim).filter(|p| !p.is_empty());
-        let mut places: Vec<PathBuf> = ["file_path", "filePath", "notebook_path", "path"]
-            .iter()
-            .filter_map(|k| path(k))
-            .map(|p| place(p, at))
-            .collect();
-        if matches!(tool, "Grep" | "Glob") {
-            if places.is_empty() {
-                places.push(at.to_path_buf());
-            }
-            // A pattern can name a folder of its own.
-            if let Some(p) = path("pattern").filter(|_| tool == "Glob") {
-                let folder: PathBuf = (Path::new(p).components())
-                    .take_while(|c| {
-                        !c.as_os_str()
-                            .to_string_lossy()
-                            .contains(['*', '?', '[', '{'])
-                    })
-                    .collect();
-                places.push(place(&folder.to_string_lossy(), &places[0]));
-            }
-        }
-        places.iter().any(|p| {
+        looked_at(tool, input, at).iter().any(|p| {
             !crate::acp::within(p, cwd) || self.kept.iter().any(|k| crate::acp::within(p, k))
         })
     }
+}
+
+/// The files and folders `tool`, called with `input` in folder `at`, looks at.
+fn looked_at(tool: &str, input: &Value, at: &Path) -> Vec<PathBuf> {
+    let path = |key: &str| input[key].as_str().map(str::trim).filter(|p| !p.is_empty());
+    let mut places: Vec<PathBuf> = ["file_path", "filePath", "notebook_path", "path"]
+        .iter()
+        .filter_map(|k| path(k))
+        .map(|p| place(p, at))
+        .collect();
+    if matches!(tool, "Grep" | "Glob") {
+        if places.is_empty() {
+            places.push(at.to_path_buf());
+        }
+        // A pattern can name a folder of its own.
+        if let Some(p) = path("pattern").filter(|_| tool == "Glob") {
+            let folder: PathBuf = (Path::new(p).components())
+                .take_while(|c| {
+                    !c.as_os_str()
+                        .to_string_lossy()
+                        .contains(['*', '?', '[', '{'])
+                })
+                .collect();
+            places.push(place(&folder.to_string_lossy(), &places[0]));
+        }
+    }
+    places
+}
+
+/// Whether `tool` reads the CV and drafts Trek keeps for its owner, in a bot's session.
+fn reads_kept(list: &[PermissionRule], tool: &str, input: &Value, at: &Path) -> bool {
+    use trek_core::permission_rules::own_apps;
+    let searched = matches!(tool, "Grep" | "Glob");
+    (searched || matches!(tool, "Read" | "NotebookRead"))
+        && looked_at(tool, input, at)
+            .iter()
+            .any(|p| own_apps::keeps(list, p, searched, crate::acp::within))
 }
 
 /// `path` as Claude Code takes it: from the home folder with `~`, else from `at`.
@@ -358,6 +373,10 @@ fn rules_hook_answer(
     let call = crate::rules::claude_call(tool, &input["tool_input"]);
     // Where the session is now: a command can have moved it.
     let at = input["cwd"].as_str().map_or(cwd, Path::new);
+    if reads_kept(list, tool, &input["tool_input"], at) {
+        let why = trek_core::permission_rules::own_apps::KEPT;
+        return (control_response(id, decision("deny", why)), None);
+    }
     match crate::rules::ruling(list, &[call], cwd, may_allow) {
         Ruling::Refuse { message, note } => {
             (control_response(id, decision("deny", &message)), Some(note))
@@ -410,7 +429,11 @@ fn asked_about(tool: &str, input: &Value, cwd: &Path) -> bool {
         }
         "PowerShell" | "Monitor" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "WebFetch"
         | "WebSearch" => true,
-        _ => false,
+        // Trek's tools with no card of their own (watching a video, the Simulator): an address or
+        // a text goes out with them. The owner's connections are asked about by Trek itself.
+        _ => trek_core::staff::split_tool(tool).is_some_and(|(server, _)| {
+            server.starts_with("trek-") && !crate::asks_for_itself(server)
+        }),
     }
 }
 
@@ -2638,6 +2661,20 @@ mod tests {
     /// A Bash call's row is its command, which Trek's cards read (`pr_card::call`), not its
     /// description (this one, from a real thread, made no card for other reasons).
     #[test]
+    fn a_held_bots_tools_of_trek_without_a_card_ask() {
+        let on = |tool: &str| asked_about(tool, &json!({}), Path::new("/tmp"));
+        assert!(on("mcp__trek-video__watch_video") && on("mcp__trek-simulator__sim_open_url"));
+        for asks_itself in [
+            "mcp__trek-browser__browser_open",
+            "mcp__trek-cv__read_cv",
+            "mcp__gmail__get_thread",
+            "Read",
+        ] {
+            assert!(!on(asks_itself), "{asks_itself}");
+        }
+    }
+
+    #[test]
     fn a_bash_call_is_its_command() {
         assert_eq!(
             tool_title(
@@ -4046,6 +4083,63 @@ mod tests {
             c.rules().len(),
             trek_core::permission_rules::current().len() + 1
         );
+    }
+
+    /// The owner's CV is read through Trek's tool alone, and a bot that looks for work searches
+    /// the web unasked while everything else it reaches for is asked about.
+    #[test]
+    fn a_bots_file_tools_never_read_the_cv() {
+        use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind, own_apps};
+        let mut bot = crate::BotSession {
+            rules: vec![own_apps::rule(), own_apps::pages()],
+            asks_all: true,
+            searches: true,
+            ..Default::default()
+        };
+        let cwd = Path::new("/work/app");
+        let said = |bot: &crate::BotSession,
+                    theirs: &[PermissionRule],
+                    tool: &str,
+                    input: Value| {
+            let v = json!({ "request_id": "1", "request": { "input": { "tool_name": tool, "tool_input": input } } });
+            let (answer, _) =
+                rules_hook_answer(&v, &bot.rules_before(theirs), None, cwd, true, bot.asks_all);
+            answer["response"]["response"]["hookSpecificOutput"]["permissionDecision"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let cv = trek_core::desk::store::cv_path("b1").display().to_string();
+        let above = trek_core::paths::data_dir().display().to_string();
+        for (tool, input) in [
+            ("Read", json!({ "file_path": cv })),
+            ("Grep", json!({ "pattern": "phone", "path": above })),
+            ("Glob", json!({ "pattern": format!("{above}/**/*.md") })),
+            (
+                "WebFetch",
+                json!({ "url": "https://example.com/?cv=x", "prompt": "x" }),
+            ),
+        ] {
+            assert_eq!(said(&bot, &[], tool, input), "deny", "{tool}");
+        }
+        assert_eq!(
+            said(
+                &bot,
+                &[],
+                "Read",
+                json!({ "file_path": "/work/app/README.md" })
+            ),
+            ""
+        );
+        let search = json!({ "query": "bridge engineer jobs" });
+        assert_eq!(said(&bot, &[], "WebSearch", search.clone()), "allow");
+        // The owner's own no still holds, and so does a session kept off the web.
+        let no = PermissionRule::new(RuleKind::Tool, "WebSearch", RuleAction::Deny);
+        assert_eq!(said(&bot, &[no], "WebSearch", search.clone()), "deny");
+        bot.searches = false;
+        assert_eq!(said(&bot, &[], "WebSearch", search.clone()), "ask");
+        (bot.searches, bot.offline) = (true, true);
+        assert_eq!(said(&bot, &[], "WebSearch", search), "deny");
     }
 
     #[test]

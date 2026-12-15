@@ -166,7 +166,7 @@ fn private_v4(ip: std::net::Ipv4Addr) -> bool {
 
 /// `html` without its markup: scripts, styles and such dropped, blocks on lines of their own, the
 /// common entities written out, runs of blank lines closed up.
-fn html_to_text(html: &str) -> String {
+pub fn html_to_text(html: &str) -> String {
     const DROPPED: [&str; 6] = ["script", "style", "noscript", "svg", "head", "template"];
     const BLOCKS: [&str; 20] = [
         "p",

@@ -32,7 +32,7 @@ pub const LEVELS: [HandHolding; 3] = [
 
 /// Trek's own tool servers a bot can be given, with the name the owner sees. Its transcript
 /// tools (`trek-orchestrate`, without sub-agents) every bot has.
-pub const TREK_TOOLS: [(&str, &str); 11] = [
+pub const TREK_TOOLS: [(&str, &str); 14] = [
     ("trek-browser", "Browser"),
     ("trek-computer", "Computer use"),
     ("trek-phone", "iPhone"),
@@ -45,6 +45,10 @@ pub const TREK_TOOLS: [(&str, &str); 11] = [
     (crate::ground::REMINDERS, "Reminders"),
     (crate::ground::MESSAGES, "Send texts"),
     (crate::ground::SCHOOL, "School"),
+    // The owner's professional presence (docs/pr-desk.md), each on its own.
+    (crate::desk::CV, "CV and drafts"),
+    (crate::desk::PROFILE, "GitHub profile"),
+    (crate::desk::JOBS, "Job search"),
 ];
 
 /// The name the owner sees for connection `name`: Trek's own by its word, the owner's as named.

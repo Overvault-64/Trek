@@ -393,7 +393,7 @@ impl Workspace {
 
     /// Every thread bot `id` works in: its own, its groups', the staff's, and the chats it
     /// answers.
-    fn bot_every_thread(&self, id: &str) -> Vec<String> {
+    pub(super) fn bot_every_thread(&self, id: &str) -> Vec<String> {
         let mut threads: Vec<String> = self
             .bot(id)
             .and_then(|b| b.trek.as_ref())
@@ -454,7 +454,7 @@ impl Workspace {
 
     /// End thread `t`'s session, so its next message starts one with what it may do by then.
     /// Mid-turn, it ends when the turn does.
-    fn staff_end_session(&mut self, t: &str) {
+    pub(super) fn staff_end_session(&mut self, t: &str) {
         let Some(live) = self.live.get_mut(t) else {
             return;
         };
@@ -498,12 +498,7 @@ impl Workspace {
         let Some((_, lead)) = self.staff().whose(thread) else {
             return;
         };
-        // A request that's no longer kept had its answers.
-        let care = self
-            .staff()
-            .of_thread(thread)
-            .is_none_or(|(r, _)| r.care().is_some());
-        if !lead && !care {
+        if !lead && !self.staff_of_care(thread) {
             return;
         }
         bot.access.level = HandHolding::Supervised;
@@ -514,6 +509,13 @@ impl Workspace {
             bot.offline = true;
             bot.access.connections.clear();
         }
+    }
+
+    /// Whether `thread` is the staff's, on a request something from outside may have shaped.
+    pub(super) fn staff_of_care(&self, thread: &str) -> bool {
+        // A request that's no longer kept had its answers.
+        self.staff().whose(thread).is_some()
+            && (self.staff().of_thread(thread)).is_none_or(|(r, _)| r.care().is_some())
     }
 
     /// Whom a bot's card in `thread` is for, as the card says it.
@@ -820,7 +822,7 @@ impl Workspace {
 
     /// Stop thread `t`'s turn. On a staff thread its end, stopped, puts what it was on back in
     /// line (`staff_turn_ended`); nothing more is sent there until then.
-    fn staff_interrupt(&mut self, t: &str, cx: &mut Context<Self>) {
+    pub(super) fn staff_interrupt(&mut self, t: &str, cx: &mut Context<Self>) {
         let in_turn = self.live.get(t).is_some_and(|l| l.turn_started.is_some());
         let paused = self.thread(t).is_some_and(|t| t.paused.is_some());
         if in_turn && self.staff().of_thread(t).is_some() {

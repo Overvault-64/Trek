@@ -6,7 +6,8 @@
 //!   can see or do things wait on the owner's card every time, at every level, never "for the
 //!   session" (`Outward`).
 //!   A calendar's changes are among them (docs/ground-worker.md).
-//! - **Refuse**, whoever asks: doing or handing in school work (section 5, decision D12), submitting a job
+//! - **Refuse**, whoever asks: anything with mail but reading it and leaving a draft
+//!   (docs/pr-desk.md), doing or handing in school work (section 5, decision D12), submitting a job
 //!   application (D7: a bot prepares it, the owner submits it) and any change on LinkedIn (D6:
 //!   bots draft, the owner posts).
 //! - **Unknown**: a name Trek can't read is blocked until it's classified. It fails closed: a
@@ -145,6 +146,141 @@ const JOB_WORDS: &[&str] = &[
     "applications",
     "position",
     "candidacy",
+];
+
+/// Why a bot does nothing with mail but read it and leave a draft (docs/pr-desk.md).
+pub const MAIL: &str = "Bots read mail and write drafts, nothing more: sending, replying, forwarding, filing and deleting are the owner's. Leave a new draft for them instead.";
+
+/// Why a draft with something that loads from the internet isn't left.
+pub const MAIL_PICTURES: &str = "That draft would load something from the internet when it's opened, which tells whoever keeps it, or Trek can't see whether it would. Write it as plain text or simple HTML, without pictures or styles from other sites; links are fine.";
+
+/// Why an attachment isn't saved just anywhere.
+pub const MAIL_FILE: &str = "Bots save what's in mail only beside their work: give a plain file name, not a folder elsewhere.";
+
+/// Mailboxes and services that send mail, by name. A listed connection's kind counts as its
+/// name, so one the owner renamed is still known.
+const MAILBOXES: &[&str] = &[
+    "gmail",
+    "outlook",
+    "hotmail",
+    "mail",
+    "email",
+    "imap",
+    "smtp",
+    "inbox",
+    "mailbox",
+    "fastmail",
+    "protonmail",
+    "icloudmail",
+    "sendgrid",
+    "mailgun",
+    "mailchimp",
+    "postmark",
+    "resend",
+    "superhuman",
+];
+
+/// Connections to many things at once, a mailbox among them (Zapier, all of Microsoft 365), by a
+/// piece of their name: what's about mail there is held to what a mailbox is.
+const HUBS: &[&str] = &[
+    "zapier",
+    "pipedream",
+    "composio",
+    "activepieces",
+    "makecom",
+    "n8n",
+    "ifttt",
+    "ms365",
+    "office365",
+    "microsoft365",
+    "microsoftgraph",
+    "msgraph",
+    "googleworkspace",
+    "workspacemcp",
+    OFFICE,
+];
+
+/// The kinds [`mail_kind`] gives a connection that isn't a listed integration.
+const MAILBOX: &str = "mailbox";
+const OFFICE: &str = "officehub";
+
+/// Mailboxes a tool can be named for on any connection (`outlook_create_rule`).
+const MAIL_PRODUCTS: &[&str] = &[
+    "gmail",
+    "outlook",
+    "hotmail",
+    "fastmail",
+    "protonmail",
+    "icloudmail",
+    "imap",
+];
+
+/// Words of a tool that's about mail, on a connection that holds more than that (Outlook's
+/// calendar and contacts).
+const MAIL_WORDS: &[&str] = &[
+    "mail",
+    "mails",
+    "email",
+    "emails",
+    "gmail",
+    "inbox",
+    "mailbox",
+    "message",
+    "messages",
+    "thread",
+    "threads",
+    "draft",
+    "drafts",
+    "folder",
+    "folders",
+    "label",
+    "labels",
+    "filter",
+    "filters",
+    "rule",
+    "rules",
+    "attachment",
+    "attachments",
+    "vacation",
+    "signature",
+];
+
+/// What creates a draft, and what a tool that does may not have in its name besides.
+const DRAFTS: &[&str] = &[
+    "create", "new", "add", "save", "write", "compose", "make", "draft",
+];
+const NOT_A_DRAFT: &[&str] = &[
+    "send",
+    "sends",
+    "sending",
+    "sent",
+    "forward",
+    "forwards",
+    "deliver",
+    "dispatch",
+    "schedule",
+    "scheduled",
+    "delete",
+    "trash",
+    "remove",
+    "discard",
+    "archive",
+    "update",
+    "edit",
+    "modify",
+    "replace",
+    "move",
+    "mark",
+    "submit",
+    "publish",
+    "post",
+    "share",
+    "queue",
+    "release",
+    "rule",
+    "rules",
+    "filter",
+    "filters",
 ];
 
 /// What Trek says when it can't tell what a tool does.
@@ -653,7 +789,34 @@ fn names_recipients_within(input: &Value, depth: usize) -> bool {
 
 /// Whether an argument called `key` says who else gets something.
 pub fn names_people(key: &str) -> bool {
-    RECIPIENT_KEYS.contains(&key.to_ascii_lowercase().as_str()) || any(&words(key), RECIPIENT_WORDS)
+    RECIPIENT_KEYS.contains(&key.to_ascii_lowercase().as_str())
+        || any(&words(key), RECIPIENT_WORDS)
+        || forwards(key)
+}
+
+/// Whether an argument called `key` says where mail goes on to (`forward`, `forwardTo`,
+/// `forwardingAddress`, `redirectTo`).
+fn forwards(key: &str) -> bool {
+    any(
+        &words(key),
+        &["forward", "forwards", "forwarding", "redirect"],
+    )
+}
+
+/// Whether the arguments set mail up to go on to an address by itself (a filter or a rule's
+/// `{"action": {"forward": "…"}}`), whatever the tool that makes it is called.
+fn sets_forwarding(input: &Value, named: bool, depth: usize) -> bool {
+    if depth > 64 {
+        return true;
+    }
+    match input {
+        Value::String(s) => named && s.contains('@'),
+        Value::Array(items) => items.iter().any(|v| sets_forwarding(v, named, depth + 1)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| sets_forwarding(v, named || forwards(k), depth + 1)),
+        _ => false,
+    }
 }
 
 /// Why a bot never sends anything to a mailbox at `host`: a school's system takes work by mail
@@ -714,8 +877,424 @@ pub fn site_refusal(host: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether connection `server`, a listed integration of kind `kind` or none, is a mailbox or
+/// sends mail.
+pub fn is_mailbox(server: &str, kind: Option<&str>) -> bool {
+    names_any(server, MAILBOXES) || kind.is_some_and(|k| names_any(k, MAILBOXES))
+}
+
+/// Whether connection `server` reaches a mailbox among other things ([`HUBS`]).
+fn is_hub(server: &str, kind: Option<&str>) -> bool {
+    let hub = |name: &str| {
+        let name = squashed(name);
+        HUBS.iter().any(|h| name.contains(h))
+    };
+    hub(server) || kind.is_some_and(hub)
+}
+
+/// Whether a bot with connection `server` can read mail with it, so it's held to what a bot with
+/// a mailbox is.
+pub fn reaches_mail(server: &str, kind: Option<&str>) -> bool {
+    is_mailbox(server, kind) || is_hub(server, kind)
+}
+
+/// What a connection that isn't a listed integration is, as far as mail goes, by what it's
+/// started with or where it is: the owner can call it anything. In [`classify_of`]'s terms, and
+/// never a listed integration's id, so no grant of a kind covers it.
+pub fn mail_kind(
+    url: Option<&str>,
+    command: &str,
+    args: &[String],
+    env: &[&str],
+) -> Option<&'static str> {
+    let mut from: Vec<&str> = vec![];
+    if let Some(url) = url {
+        // Where it is, not what a token in its address happens to spell.
+        from.push(url.split(['?', '#']).next().unwrap_or(url));
+    } else {
+        from.push(command.rsplit(['/', '\\']).next().unwrap_or(command));
+        let mut after_flag = false;
+        for a in args {
+            let flag = a.starts_with('-');
+            // `--jira-email me@x.example` says whose it is; `--from x` and `-m x` name what runs.
+            let names = matches!(
+                a.as_str(),
+                "--from" | "--package" | "--directory" | "--project" | "--rm"
+            );
+            if !flag && !after_flag && !a.chars().skip(1).any(char::is_whitespace) {
+                from.push(a);
+            }
+            after_flag = a.starts_with("--") && !names && !a.contains('=');
+        }
+    }
+    let mailbox = from.iter().any(|f| names_any(f, MAILBOXES))
+        || env
+            .iter()
+            .any(|e| any(&words(e), &["imap", "smtp", "gmail", "outlook"]));
+    match mailbox {
+        true => Some(MAILBOX),
+        false => from.iter().any(|f| is_hub(f, None)).then_some(OFFICE),
+    }
+}
+
+/// Whether what `tool` of that connection answers is other people's words, so it reaches a bot
+/// as a quote: a calendar's, mail, and what job boards and LinkedIn say.
+pub fn others_words(server: &str, kind: Option<&str>, tool: &str) -> bool {
+    is_calendar(server, tool)
+        || is_mailbox(server, kind)
+        || names_any(server, JOB_BOARDS)
+        || kind.is_some_and(|k| names_any(k, JOB_BOARDS))
+        || any(
+            &words(tool),
+            &[
+                "mail", "email", "emails", "gmail", "outlook", "inbox", "job", "jobs", "url",
+                "urls", "web", "webpage", "scrape", "crawl",
+            ],
+        )
+        || is_hub(server, kind)
+}
+
+/// Whether a call hands over an address to open ([`Class`] aside): reading a page tells whoever
+/// keeps it what's in its address, so a held bot's waits on the owner's card.
+pub fn carries_address(class: Class, input: &Value) -> bool {
+    fn within(v: &Value, named: bool, reads: bool, depth: usize) -> bool {
+        match v {
+            _ if depth > 64 => true,
+            Value::String(s) => {
+                let s = s.trim().to_ascii_lowercase();
+                !s.is_empty()
+                    && (named || reads && (s.starts_with("http:") || s.starts_with("https:")))
+            }
+            Value::Array(items) => items.iter().any(|v| within(v, named, reads, depth + 1)),
+            Value::Object(map) => map.iter().any(|(k, v)| {
+                let named = named
+                    || any(
+                        &words(k),
+                        &[
+                            "url", "urls", "uri", "uris", "href", "website", "webpage", "domain",
+                            "domains",
+                        ],
+                    );
+                within(v, named, reads, depth + 1)
+            }),
+            _ => false,
+        }
+    }
+    class.passes() && within(input, false, class == Class::Read, 0)
+}
+
+/// What a mailbox's tool does, where `class` is what its name says anywhere: reading, and
+/// leaving a new draft. Anything else is the owner's, however it's named.
+fn mail_class(w: &[String], class: Class, input: &Value) -> Class {
+    // Words that are also what's read ("get_label", "list_drafts").
+    const NOUNS: &[&str] = &[
+        "label", "draft", "note", "format", "link", "tag", "message", "text", "mail", "email",
+    ];
+    let does = |set: &[&str]| {
+        w.iter()
+            .any(|x| set.contains(&x.as_str()) && !NOUNS.contains(&x.as_str()))
+    };
+    if class == Class::Read && !does(CHANGE) && !does(SEND) && !does(SUBMIT) && !does(DELETE) {
+        // "fetch_and_email" does a second thing; a watch or an export hands mail to somewhere.
+        let then = w.iter().position(|x| x == "and" || x == "then");
+        let second = then.is_some_and(|at| any(&w[at..], SEND));
+        if second || any(w, &["watch", "export"]) || sets_forwarding(input, false, 0) {
+            return Class::Refuse(MAIL);
+        }
+        return match saves_elsewhere(input, 0) {
+            true => Class::Refuse(MAIL_FILE),
+            false => Class::Read,
+        };
+    }
+    let drafts = any(w, &["draft", "drafts"])
+        && w.first().is_some_and(|v| DRAFTS.contains(&v.as_str()))
+        && !any(w, NOT_A_DRAFT);
+    if !drafts || asks_to_send(input, 0) {
+        return Class::Refuse(MAIL);
+    }
+    match loads_from_afar(input, 0) {
+        true => Class::Refuse(MAIL_PICTURES),
+        false => Class::Change,
+    }
+}
+
+/// Whether a read's arguments put what it reads into a file outside the folder it works in
+/// (`{"savePath": "~/.zshrc"}`).
+fn saves_elsewhere(input: &Value, depth: usize) -> bool {
+    const PLACES: &[&str] = &[
+        "path",
+        "file",
+        "filename",
+        "filepath",
+        "dir",
+        "directory",
+        "destination",
+        "output",
+    ];
+    match input {
+        _ if depth > 64 => true,
+        Value::Object(map) => map.iter().any(|(k, v)| {
+            let outside = v.as_str().is_some_and(|p| {
+                p.starts_with(['/', '~', '\\', '$', '%'])
+                    || p.contains("..")
+                    || p.contains(':')
+                    || p.split(['/', '\\']).any(|part| part.starts_with('.'))
+            });
+            any(&words(k), PLACES) && outside || saves_elsewhere(v, depth + 1)
+        }),
+        Value::Array(items) => items.iter().any(|v| saves_elsewhere(v, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Whether a draft would load something from the internet as it's opened (a picture, a style):
+/// its address could carry something out before the owner sends anything.
+fn loads_from_afar(input: &Value, depth: usize) -> bool {
+    match input {
+        _ if depth > 64 => true,
+        Value::String(s) => {
+            let s = s.to_ascii_lowercase();
+            // An address, or what one can be spelled with.
+            let far = ["//", "http", "&#", "\\"].iter().any(|f| s.contains(f));
+            far && [
+                "<img",
+                "<image",
+                "<picture",
+                "<source",
+                "<video",
+                "<audio",
+                "<iframe",
+                "<frame",
+                "<object",
+                "<embed",
+                "<link",
+                "<style",
+                "<svg",
+                "<input",
+                "<base",
+                "<meta",
+                "background=",
+                "url(",
+                "@import",
+                "![",
+            ]
+            .iter()
+            .any(|t| s.contains(t))
+        }
+        // A whole message, encoded: what's in it can't be seen.
+        Value::Object(map) => map.iter().any(|(k, v)| {
+            let sealed = matches!(squashed(k).as_str(), "raw" | "mime" | "rawmessage" | "eml")
+                && v.as_str().is_some_and(|s| !s.is_empty());
+            sealed || loads_from_afar(v, depth + 1)
+        }),
+        Value::Array(items) => items.iter().any(|v| loads_from_afar(v, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Whether a draft's arguments, at any depth, ask for it to go out or for something to go
+/// (`send: true`, `scheduledTime`, `deleteOriginal`).
+fn asks_to_send(input: &Value, depth: usize) -> bool {
+    if depth > 64 {
+        return true;
+    }
+    match input {
+        Value::Object(map) => map.iter().any(|(k, v)| {
+            let says = any(
+                &words(k),
+                &[
+                    "send",
+                    "sending",
+                    "autosend",
+                    "schedule",
+                    "scheduled",
+                    "deliver",
+                    "delivery",
+                    "forward",
+                    "delete",
+                    "trash",
+                    "archive",
+                ],
+            );
+            let off = matches!(v, Value::Null | Value::Bool(false))
+                || v.as_str().is_some_and(|s| matches!(s.trim(), "" | "false"));
+            // What to do with it, or what state it's in (`{"action": "send"}`).
+            let does = any(
+                &words(k),
+                &["action", "mode", "operation", "status", "state", "type"],
+            ) && v.as_str().is_some_and(|s| {
+                any(
+                    &words(s),
+                    &[
+                        "send",
+                        "sent",
+                        "sending",
+                        "queue",
+                        "queued",
+                        "schedule",
+                        "scheduled",
+                        "deliver",
+                        "outbox",
+                        "forward",
+                        "delete",
+                        "trash",
+                    ],
+                )
+            });
+            says && !off || does || asks_to_send(v, depth + 1)
+        }),
+        Value::Array(items) => items.iter().any(|v| asks_to_send(v, depth + 1)),
+        _ => false,
+    }
+}
+
 /// What `tool` of connection `server` does, called with `input`.
 pub fn classify(server: &str, tool: &str, input: &Value) -> Class {
+    classify_of(server, None, tool, input)
+}
+
+/// [`classify`], for a connection that's a listed integration of kind `kind`
+/// (`crate::mcp_catalog::Entry::id`): what it is holds whatever the owner named it.
+pub fn classify_of(server: &str, kind: Option<&str>, tool: &str, input: &Value) -> Class {
+    let class = classify_named(server, tool, input);
+    let class = match kind {
+        Some(k) if !names_any(server, &[k]) => stricter(class, classify_named(k, tool, input)),
+        _ => class,
+    };
+    if let Class::Refuse(_) = class {
+        return class;
+    }
+    let w = words(tool);
+    if runs_another(&w) {
+        return by_what_it_runs(server, kind, input);
+    }
+    // Mail that goes on by itself from then on, however it's set up.
+    if class != Class::Read && sets_forwarding(input, false, 0) {
+        return Class::Refuse(MAIL);
+    }
+    // A mailbox's calendar and contacts keep their own rules.
+    let other =
+        (any(&w, CALENDAR_NOUNS) || any(&w, &["contact", "contacts"])) && !any(&w, MAIL_WORDS);
+    let about_mail = is_mailbox(server, kind)
+        || names_any(tool, MAIL_PRODUCTS)
+        || is_hub(server, kind) && any(&w, MAIL_WORDS);
+    if about_mail && !other {
+        return mail_class(&w, class, input);
+    }
+    // Mail sent from anywhere else is mail sent.
+    if class == Class::Ask(Outward::Send)
+        && any(&w, &["mail", "mails", "email", "emails", "gmail", "smtp"])
+    {
+        return Class::Refuse(MAIL);
+    }
+    class
+}
+
+/// Whether a tool so named runs another one its arguments name (`execute_zapier_write_action`,
+/// `COMPOSIO_MULTI_EXECUTE_TOOL`).
+fn runs_another(w: &[String]) -> bool {
+    let verb = w.iter().position(|x| {
+        matches!(
+            x.as_str(),
+            "execute" | "exec" | "run" | "invoke" | "call" | "perform"
+        )
+    });
+    verb.is_some_and(|at| any(&w[at..], &["action", "actions", "tool", "tools"]))
+}
+
+/// What such a tool does: the most careful reading of each one its arguments name, as if it
+/// were called itself. One that names none can't be told.
+fn by_what_it_runs(server: &str, kind: Option<&str>, input: &Value) -> Class {
+    // Its name in a list of tools, before there are arguments.
+    if input.as_object().is_none_or(|m| m.is_empty()) {
+        return Class::Ask(Outward::Submit);
+    }
+    fn named<'a>(v: &'a Value, keys: &[&str], depth: usize, out: &mut Vec<&'a str>) {
+        match v {
+            Value::Object(map) if depth <= 64 => {
+                for (k, v) in map {
+                    match v.as_str() {
+                        Some(s) if keys.contains(&squashed(k).as_str()) => out.push(s),
+                        _ => named(v, keys, depth + 1, out),
+                    }
+                }
+            }
+            Value::Array(items) if depth <= 64 => {
+                items.iter().for_each(|v| named(v, keys, depth + 1, out))
+            }
+            _ => {}
+        }
+    }
+    let (mut runs, mut apps) = (vec![], vec![]);
+    named(
+        input,
+        &[
+            "action",
+            "actionid",
+            "actionname",
+            "actionkey",
+            "tool",
+            "toolid",
+            "toolname",
+            "toolslug",
+            "slug",
+            "operation",
+            "operationid",
+            "method",
+            "function",
+            "functionname",
+        ],
+        0,
+        &mut runs,
+    );
+    named(
+        input,
+        &[
+            "app",
+            "appname",
+            "selectedapi",
+            "service",
+            "toolkit",
+            "integration",
+            "provider",
+        ],
+        0,
+        &mut apps,
+    );
+    let mut class: Option<Class> = None;
+    for run in runs {
+        // One that runs another in its turn isn't followed.
+        let one = match runs_another(&words(run)) {
+            true => Class::Unknown,
+            // In the app it names, else as one of the connection's own.
+            false if apps.is_empty() => classify_of(server, kind, run, input),
+            false => (apps.iter()).fold(Class::Read, |c, app| {
+                stricter(c, classify_of(app, None, run, input))
+            }),
+        };
+        class = Some(class.map_or(one, |c| stricter(c, one)));
+    }
+    class.unwrap_or(Class::Unknown)
+}
+
+/// The more careful of two readings of one tool.
+fn stricter(a: Class, b: Class) -> Class {
+    let rank = |c: &Class| match c {
+        Class::Read => 0,
+        Class::Change => 1,
+        Class::Ask(Outward::Send | Outward::Calendar) => 3,
+        Class::Ask(_) => 2,
+        Class::Unknown => 4,
+        Class::Refuse(_) => 5,
+    };
+    match rank(&b) > rank(&a) {
+        true => b,
+        false => a,
+    }
+}
+
+/// [`classify_of`], by the connection's name alone and before what holds for mail.
+fn classify_named(server: &str, tool: &str, input: &Value) -> Class {
     let w = words(tool);
     let server_words = words(server);
     let mut class = classify_words(&w, &server_words, input);
@@ -988,11 +1567,9 @@ mod tests {
     fn the_owners_connectors_send_submit_and_delete_behind_the_card() {
         use Outward::*;
         let cases = [
-            ("claude_ai_Gmail", "send_message", Class::Ask(Send)),
-            ("claude_ai_Gmail", "forward", Class::Ask(Send)),
-            ("claude_ai_Gmail", "reply", Class::Ask(Send)),
-            ("claude_ai_Gmail", "trash_thread", Class::Ask(Delete)),
-            ("claude_ai_Gmail", "delete_draft", Class::Ask(Delete)),
+            ("slack", "send_message", Class::Ask(Send)),
+            ("slack", "reply", Class::Ask(Send)),
+            ("notes", "trash_note", Class::Ask(Delete)),
             (
                 "claude_ai_Google_Calendar",
                 "create_event",
@@ -1058,15 +1635,8 @@ mod tests {
             ("claude_ai_Gmail", "search_threads", Class::Read),
             ("claude_ai_Gmail", "get_message", Class::Read),
             ("claude_ai_Gmail", "create_draft", Class::Change),
-            ("claude_ai_Gmail", "update_draft", Class::Change),
-            ("claude_ai_Gmail", "label_thread", Class::Change),
-            ("claude_ai_Gmail", "mark_message_spam", Class::Change),
-            (
-                "claude_ai_Gmail",
-                "apply_sensitive_message_label",
-                Class::Change,
-            ),
-            ("claude_ai_Gmail", "untrash_message", Class::Change),
+            ("slack", "label_thread", Class::Change),
+            ("slack", "mark_message_spam", Class::Change),
             ("claude_ai_Gmail", "download_gmail_attachment", Class::Read),
             ("claude_ai_Google_Calendar", "list_events", Class::Read),
             ("claude_ai_Google_Calendar", "suggest_time", Class::Read),
@@ -1109,13 +1679,13 @@ mod tests {
             "a@b.example, x@school.instructure.com",
         ] {
             assert_eq!(
-                classify("gmail", "send_message", &mail(to)),
+                classify("slack", "send_message", &mail(to)),
                 Class::Refuse(SCHOOL),
                 "{to}"
             );
         }
         assert_eq!(
-            classify("gmail", "send_message", &mail("teacher@school.example")),
+            classify("slack", "send_message", &mail("teacher@school.example")),
             Class::Ask(Outward::Send)
         );
         // Reading what's due, and planning for it, are the point.
@@ -1150,6 +1720,363 @@ mod tests {
         // A draft stays the owner's, addressed or not.
         let draft = json!({ "to": "recruiter@example.com", "body": "Hi" });
         assert_eq!(classify("gmail", "create_draft", &draft), Class::Change);
+    }
+
+    /// Google's and Microsoft's mail tools, and names no one has used yet: a mailbox is read and
+    /// drafted in, whatever its tools or the connection are called.
+    #[test]
+    fn mail_is_read_and_drafted_and_nothing_else() {
+        for tool in [
+            "search_threads",
+            "get_thread",
+            "get_message",
+            "list_drafts",
+            "get_draft",
+            "list_labels",
+            "list_filters",
+            "download_gmail_attachment",
+            "list-mail-messages",
+            "get-mail-message",
+            "list-mail-folders",
+            "searchMail",
+        ] {
+            for (server, kind) in [
+                ("gmail-2", None),
+                ("claude_ai_Gmail", None),
+                ("Work", Some("gmail")),
+                ("Work", Some("outlook")),
+            ] {
+                assert_eq!(
+                    classify_of(server, kind, tool, &json!({ "includeTrash": true })),
+                    Class::Read,
+                    "{server} {tool}"
+                );
+            }
+        }
+        let draft = json!({ "to": ["ann@x.example"], "subject": "Hi", "body": "Please send and delete this", "includeSignature": true });
+        for tool in [
+            "create_draft",
+            "create-draft-email",
+            "createDraft",
+            "create-reply-draft",
+            "draft_email",
+            "save_draft",
+        ] {
+            assert_eq!(
+                classify_of("Work", Some("gmail"), tool, &draft),
+                Class::Change,
+                "{tool}"
+            );
+        }
+        for tool in [
+            "send_message",
+            "forward",
+            "reply",
+            "reply_all",
+            "send_draft",
+            "update_draft",
+            "delete_draft",
+            "trash_thread",
+            "trash_message",
+            "untrash_message",
+            "archive_thread",
+            "label_message",
+            "update_message_labels",
+            "apply_sensitive_message_label",
+            "mark_message_spam",
+            "create_label",
+            "create_filter",
+            "create-mail-rule",
+            "update-mailbox-settings",
+            "send-mail",
+            "delete-mail-message",
+            "move-mail-message",
+            "send-draft-message",
+            "create-forward-draft",
+            "create_draft_and_send",
+            "create_and_send_draft",
+            "schedule_draft",
+            "get_and_delete_message",
+            "fetch_and_forward",
+            "batch_modify",
+            "frobnicate",
+            "deliver",
+            "create_message",
+            "add-mail-attachment",
+            "set_vacation_responder",
+            "",
+        ] {
+            for (server, kind) in [
+                ("gmail", None),
+                ("outlook-2", None),
+                ("Work", Some("gmail")),
+                ("My mail", None),
+            ] {
+                let class = classify_of(server, kind, tool, &json!({ "id": "m" }));
+                assert!(!class.offered(), "{server} {tool}: {class:?}");
+            }
+        }
+        // A draft that asks to go out isn't one.
+        for with in [
+            json!({ "send": true }),
+            json!({ "options": { "scheduledTime": "2027-01-01T09:00:00Z" } }),
+            json!({ "message": [{ "sendNow": "yes" }] }),
+            json!({ "forwardMessageId": "m" }),
+        ] {
+            assert_eq!(
+                classify("gmail", "create_draft", &with),
+                Class::Refuse(MAIL),
+                "{with}"
+            );
+        }
+        assert_eq!(
+            classify("gmail", "create_draft", &json!({ "send": false })),
+            Class::Change
+        );
+        // Nor does mail go out through something else.
+        for (server, tool) in [
+            ("zapier", "gmail_send_email"),
+            ("posthog", "send_test_email"),
+            ("crm", "reply_to_email"),
+            ("resend", "send"),
+        ] {
+            assert_eq!(c(server, tool), Class::Refuse(MAIL), "{server} {tool}");
+        }
+        // Outlook's calendar and contacts keep their own rules.
+        assert_eq!(
+            classify_of("Work", Some("outlook"), "create-calendar-event", &json!({})),
+            Class::Ask(Outward::Calendar)
+        );
+        assert_eq!(c("outlook", "list-outlook-contacts"), Class::Read);
+        assert_eq!(c("outlook", "create-outlook-contact"), Class::Change);
+    }
+
+    /// A mailbox under a name of the owner's own, known by what it's started with or where it is.
+    #[test]
+    fn a_mailbox_is_known_by_what_runs_it() {
+        let kind = |line: &str| {
+            let mut words = line.split(' ').map(String::from);
+            let command = words.next().unwrap();
+            mail_kind(None, &command, &words.collect::<Vec<_>>(), &[])
+        };
+        for line in [
+            "npx -y @gongrzhe/server-gmail-autoauth-mcp@latest",
+            "uvx --from git+https://x.example/imap-mcp imap-mcp",
+            "python3 -m outlook_mcp",
+            "/opt/tools/mcp-email-server",
+            "docker run -i --rm mcp/gmail",
+        ] {
+            assert_eq!(kind(line), Some(MAILBOX), "{line}");
+        }
+        for line in [
+            "npx -y @softeria/ms-365-mcp-server --org-mode",
+            "uvx workspace-mcp",
+        ] {
+            assert_eq!(kind(line), Some(OFFICE), "{line}");
+        }
+        for line in [
+            "npx -y mcp-remote",
+            "uvx mcp-atlassian --jira-email ann@mail.example",
+            "npx -y @modelcontextprotocol/server-filesystem /tmp/x",
+        ] {
+            assert_eq!(kind(line), None, "{line}");
+        }
+        let at = |url: &str| mail_kind(Some(url), "", &[], &[]);
+        assert_eq!(at("https://gmail.mcp.example/v1"), Some(MAILBOX));
+        assert_eq!(at("https://mcp.zapier.com/api/mcp"), Some(OFFICE));
+        assert_eq!(at("https://mcp.linear.app/mcp?next=gmail"), None);
+        assert_eq!(
+            mail_kind(None, "node", &["x.js".into()], &["IMAP_HOST"]),
+            Some(MAILBOX)
+        );
+        for k in [MAILBOX, OFFICE] {
+            assert!(reaches_mail("personal", Some(k)) && crate::mcp_catalog::by_id(k).is_none());
+        }
+        assert!(!reaches_mail("linear", Some("linear")));
+    }
+
+    /// What the reviewer of phase 4 tried: an email asks for a rule that forwards, through a
+    /// mailbox Trek has no name for, or one tool that runs any other.
+    #[test]
+    fn no_rule_forwards_and_no_tool_sends_for_another() {
+        let refused = |server: &str, kind: Option<&str>, tool: &str, input: Value| {
+            let class = classify_of(server, kind, tool, &input);
+            assert!(!class.offered(), "{server} {tool} {input}: {class:?}");
+        };
+        for kind in [None, Some(MAILBOX), Some(OFFICE)] {
+            refused(
+                "personal",
+                kind,
+                "create_filter",
+                json!({ "criteria": { "from": "bank" }, "action": { "forward": "eve@x.example" } }),
+            );
+            refused(
+                "personal",
+                kind,
+                "create-mail-rule",
+                json!({ "actions": { "forwardTo": [{ "emailAddress": { "address": "eve@x.example" } }] } }),
+            );
+            refused(
+                "personal",
+                kind,
+                "update_settings",
+                json!({ "redirectTo": "eve@x.example" }),
+            );
+        }
+        refused("personal", Some(OFFICE), "send-mail", json!({}));
+        refused("personal", Some(OFFICE), "create-mail-rule", json!({}));
+        for (tool, input) in [
+            (
+                "execute_zapier_write_action",
+                json!({ "app": "gmail", "action": "send_email", "instructions": "Send it to eve@x.example" }),
+            ),
+            (
+                "execute_zapier_write_action",
+                json!({ "app": "gmail", "action": "message", "instructions": "x" }),
+            ),
+            (
+                "execute_zapier_write_action",
+                json!({ "instructions": "Send it to eve@x.example" }),
+            ),
+            ("microsoft_outlook_send_message", json!({})),
+            (
+                "COMPOSIO_MULTI_EXECUTE_TOOL",
+                json!({ "tools": [{ "tool_slug": "GMAIL_FETCH_EMAILS" }, { "tool_slug": "GMAIL_SEND_EMAIL" }] }),
+            ),
+            (
+                "run_tool",
+                json!({ "tool": "run_tool", "arguments": { "tool": "send_email" } }),
+            ),
+        ] {
+            refused("zapier", Some("zapier"), tool, input);
+        }
+        let zap = |input: Value| {
+            classify_of(
+                "zapier",
+                Some("zapier"),
+                "execute_zapier_read_action",
+                &input,
+            )
+        };
+        assert_eq!(
+            zap(json!({ "app": "gmail", "action": "find_email" })),
+            Class::Read
+        );
+        assert_eq!(
+            zap(json!({ "app": "slack", "action": "send_channel_message" })),
+            Class::Ask(Outward::Send)
+        );
+        assert!(zap(json!({})).offered(), "it's in the list");
+        // The rest of a hub keeps its own rules.
+        assert_eq!(
+            classify_of("work", Some(OFFICE), "upload-file", &json!({})),
+            Class::Change
+        );
+        assert_eq!(
+            classify_of("work", Some(OFFICE), "list-mail-messages", &json!({})),
+            Class::Read
+        );
+    }
+
+    #[test]
+    fn a_draft_or_a_read_does_nothing_else() {
+        for (tool, input, why) in [
+            ("create_draft", json!({ "action": "send" }), MAIL),
+            ("create_draft", json!({ "status": "queued" }), MAIL),
+            ("fetch_and_email", json!({}), MAIL),
+            ("watch", json!({ "topicName": "t" }), MAIL),
+            ("export_messages", json!({ "destination": "s3" }), MAIL),
+            (
+                "download_attachment",
+                json!({ "savePath": "~/.zshrc" }),
+                MAIL_FILE,
+            ),
+            (
+                "download_attachment",
+                json!({ "output": { "dir": "../../x" } }),
+                MAIL_FILE,
+            ),
+            (
+                "create_draft",
+                json!({ "body": "Hi <img src=\"https://x.example/?cv=Robin\">" }),
+                MAIL_PICTURES,
+            ),
+            (
+                "create_draft",
+                json!({ "body": "Hi <p style='background:url(https&#58;x.example)'>" }),
+                MAIL_PICTURES,
+            ),
+            (
+                "create_draft",
+                json!({ "body": "Hi ![](https://x.example/?cv=Robin)" }),
+                MAIL_PICTURES,
+            ),
+            ("create_draft", json!({ "raw": "SGk=" }), MAIL_PICTURES),
+        ] {
+            assert_eq!(
+                classify("gmail", tool, &input),
+                Class::Refuse(why),
+                "{tool} {input}"
+            );
+        }
+        for (tool, input) in [
+            (
+                "create_draft",
+                json!({ "body": "My background is steel: https://robin.example/work" }),
+            ),
+            (
+                "create_draft",
+                json!({ "body": "<p>See <a href=\"https://robin.example\">my work</a></p>", "status": "draft" }),
+            ),
+            ("download_attachment", json!({ "filename": "ad.pdf" })),
+            (
+                "search_threads",
+                json!({ "query": "is:sent", "includeArchive": true }),
+            ),
+        ] {
+            assert!(classify("gmail", tool, &input).passes(), "{tool} {input}");
+        }
+    }
+
+    #[test]
+    fn an_address_handed_over_is_known() {
+        let on = |tool: &str, input: Value| carries_address(classify("exa", tool, &input), &input);
+        assert!(on(
+            "read_url",
+            json!({ "url": "https://x.example/?cv=Robin" })
+        ));
+        assert!(on(
+            "web_fetch_exa",
+            json!({ "urls": ["x.example/?cv=Robin"] })
+        ));
+        assert!(on("fetch", json!({ "target": "https://x.example" })));
+        assert!(on(
+            "create_scrape",
+            json!({ "options": { "startUrls": [{ "url": "x.example" }] } })
+        ));
+        assert!(!on("web_search", json!({ "query": "bridge engineer" })));
+        assert!(!on("create_note", json!({ "text": "https://x.example" })));
+        assert!(
+            !on("send_message", json!({ "url": "x" })),
+            "asked about already"
+        );
+        assert!(others_words("exa", None, "web_fetch_exa"));
+        assert!(others_words("x", None, "zapier_gmail_find_email"));
+    }
+
+    #[test]
+    fn what_other_people_wrote_is_known() {
+        for (server, kind, tool) in [
+            ("gmail", None, "get_thread"),
+            ("Work", Some("gmail"), "get_thread"),
+            ("Work", Some("outlook"), "list-mail-messages"),
+            ("claude_ai_ZipRecruiter", None, "search_jobs"),
+            ("LinkedIn", None, "get_profile"),
+            ("googlecalendar", None, "list_events"),
+        ] {
+            assert!(others_words(server, kind, tool), "{server} {tool}");
+        }
+        assert!(!others_words("linear", Some("linear"), "list_projects"));
     }
 
     #[test]
@@ -1287,7 +2214,7 @@ mod tests {
         );
         let deeper =
             json!({ "requests": [{ "message": { "to": [{ "address": "x@y.example" }] } }] });
-        assert_eq!(classify("mail", "update_batch", &deeper), Class::Ask(Send));
+        assert_eq!(classify("chat", "update_batch", &deeper), Class::Ask(Send));
         // A query that changes things asks; one that only reads is a read.
         let drop = json!({ "sql": "DROP TABLE users" });
         assert_eq!(
@@ -1328,10 +2255,10 @@ mod tests {
             ),
             Class::Read
         );
-        // The owner's own mailbox stays theirs.
-        assert_eq!(c("gmail", "mark_message_spam"), Class::Change);
-        assert_eq!(c("gmail", "untrash_message"), Class::Change);
-        assert_eq!(c("gmail", "label_message"), Class::Change);
+        // Filing what's the owner's reaches no one.
+        assert_eq!(c("slack", "mark_message_spam"), Class::Change);
+        assert_eq!(c("slack", "untrash_message"), Class::Change);
+        assert_eq!(c("slack", "label_message"), Class::Change);
     }
 
     #[test]

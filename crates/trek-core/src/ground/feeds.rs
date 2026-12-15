@@ -93,7 +93,7 @@ pub fn address(text: &str) -> Result<String, &'static str> {
 }
 
 /// Whether `url` is HTTPS to a named host that isn't this computer or its network.
-fn open(url: &reqwest::Url) -> bool {
+pub(crate) fn open(url: &reqwest::Url) -> bool {
     let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
         return false;
     };
@@ -112,7 +112,7 @@ fn open(url: &reqwest::Url) -> bool {
 
 /// Finds a host's addresses, leaving out this computer's and its network's, whatever name they
 /// go by.
-struct OpenInternet;
+pub(crate) struct OpenInternet;
 
 impl reqwest::dns::Resolve for OpenInternet {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {

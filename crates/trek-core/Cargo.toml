@@ -7,7 +7,9 @@ license.workspace = true
 [features]
 # What other crates' tests can reach: Trek's own OAuth clients, given or taken away by a test
 # (`mcp_catalog::with_trek_clients_for_tests`).
-test-support = ["trek-apple/test-support"]
+test-support = ["trek-apple/test-support", "stand-ins"]
+# A made-up GitHub for the app's tests and capture builds (`desk::github::stand_in`).
+stand-ins = []
 
 [dependencies]
 # What Trek asks of its helper for Apple's apps (`ground`): the requests alone, nothing of macOS's.
