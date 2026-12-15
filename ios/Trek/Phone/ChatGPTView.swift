@@ -155,7 +155,7 @@ struct ChatGPTSection: View {
             .padding(.vertical, 6)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         } footer: {
-            Text("Free in Trek, with or without Trek Plus. Your sign-in stays in this \(ThisDevice.noun)'s Keychain.")
+            Text("\(PlusFeature.chatGPTSplit)\n\nYour sign-in stays in this \(ThisDevice.noun)'s Keychain.")
                 .font(.ui(.footnote))
         }
     }

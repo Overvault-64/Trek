@@ -50,6 +50,23 @@ extension AppModel {
         !Self.isDeviceModel(agent, onPhone: link?.isPhone == true) || allows(.deviceModels)
     }
 
+    /// Trek's own tools, for a thread on this phone: with Plus, all of them.
+    var phoneTools: [PhoneToolSpec] { allows(.webPages) ? PhoneTools.all : [] }
+
+    /// What choosing `agent` for a thread on `link` would need Plus for, or nil. `starting`: a new
+    /// thread, not one that's there.
+    func plusFor(_ agent: String?, on link: HostLink?, starting: Bool) -> PlusFeature? {
+        if !mayRun(agent, on: link) { return .deviceModels }
+        return starting && !mayStart(agent, on: link) ? .newThreads : nil
+    }
+
+    /// Whether `tid` says under an answer that opening links comes with Plus: on this phone, where
+    /// its model would be given the tool.
+    func notesLinks(_ tid: String) -> Bool {
+        guard !allows(.webPages), link(for: tid)?.isPhone == true, let agent = thread(tid)?.agent.key else { return false }
+        return agent != PhoneAgents.onDevice
+    }
+
     /// Whether `tid` may run with the agent it has now (a message sent to it, a retry).
     func mayRun(thread tid: String) -> Bool {
         mayRun(thread(tid)?.agent.key, on: link(for: tid))

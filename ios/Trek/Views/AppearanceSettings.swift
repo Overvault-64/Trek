@@ -204,10 +204,14 @@ private struct LookRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: locked ? "lock.fill" : "checkmark")
-                    .font(.system(size: locked ? 13 : 15, weight: .semibold))
-                    .foregroundStyle(locked ? Trek.muted : Trek.foreground)
-                    .opacity(selected || locked ? 1 : 0)
+                if locked {
+                    PlusMark()
+                } else {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Trek.foreground)
+                        .opacity(selected ? 1 : 0)
+                }
             }
             .contentShape(Rectangle())
         }
@@ -270,7 +274,7 @@ private struct LookMini: View {
 /// phone's own Classic art where it shows; Dim for the phone's own.
 private struct BackgroundSection: View {
     var macName: String
-    /// Pieces may be picked (Trek Plus); without, they show a lock and `locked` opens the paywall.
+    /// Pieces may be picked (Trek Plus); without, they show Trek Plus's mark and `locked` opens the paywall.
     var picks = true
     var locked: () -> Void = {}
     @AppStorage(AppearanceKey.background) private var art = LookStore.artSetting(.standard)
@@ -413,7 +417,7 @@ private struct PieceTile: View {
                     .padding(3)
                     .overlay(RoundedRectangle(cornerRadius: Trek.corner(11), style: .continuous)
                         .strokeBorder(selected ? Trek.foreground : .clear, lineWidth: 2))
-                    .overlay(alignment: .topTrailing) { if locked { PlusLockBadge().padding(6) } }
+                    .overlay(alignment: .topTrailing) { if locked { PlusMark().padding(6) } }
                 Text(piece.name)
                     .font(.ui(.caption).weight(selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Trek.foreground : Trek.muted)
@@ -446,7 +450,7 @@ private struct IconCard: View {
                     .padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous)
                         .strokeBorder(selected ? Trek.foreground : .clear, lineWidth: 2))
-                    .overlay(alignment: .topTrailing) { if locked { PlusLockBadge() } }
+                    .overlay(alignment: .topTrailing) { if locked { PlusMark() } }
                 Text(choice.label)
                     .font(.ui(.footnote).weight(selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Trek.foreground : Trek.muted)
@@ -565,17 +569,5 @@ private struct TextSample: View {
         }
         .padding(.vertical, 4)
         .environment(\.projectHue, 24)
-    }
-}
-
-/// On something Trek Plus gives, for a user without it: a small lock in a disc.
-struct PlusLockBadge: View {
-    var body: some View {
-        Image(systemName: "lock.fill")
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(Trek.foreground)
-            .frame(width: 20, height: 20)
-            .background(.regularMaterial, in: Circle())
-            .accessibilityHidden(true)
     }
 }

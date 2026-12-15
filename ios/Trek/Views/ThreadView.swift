@@ -549,6 +549,8 @@ private struct TranscriptList: View, nonisolated Equatable {
         let lastUser = blocks.last(where: \.isPrompt)?.id
         // The latest turn restated what it was asked: under it, "Is that what you meant?".
         let goAhead = working ? nil : lastTurn.flatMap { RestateCheck.goAhead(blocks, endingAt: $0) }
+        // With earlier messages still to come in, its place may be among them.
+        let linkTurn = !store.more && model.notesLinks(store.id) ? LinkNote.turn(blocks) : nil
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(blocks.count + 3)
         rows.append(.header(store))
@@ -579,6 +581,7 @@ private struct TranscriptList: View, nonisolated Equatable {
                                fold: { folded[block.id] = $0 },
                                act: perform)
             if block.id == lastTurn, block.isTurnEnd { row.goAhead = goAhead }
+            row.linkNote = block.id == linkTurn
             // A long answer goes in as parts, a few paragraphs each: laid out a part at a time as
             // the reader comes to it, not several screens at once. Not while it's being written.
             if case .assistant(let text, false) = block.kind, let parts = AnswerPart.split(text, key: block.id, version: block.version) {
@@ -823,6 +826,7 @@ enum TranscriptRow: View, nonisolated Equatable, Identifiable {
             case .card(let c): h = 150 + 34 * CGFloat(c.stages.count + c.checks.count + min(c.history.count, 3))
             }
             if row.endsTurn, !row.block.isTurnEnd { h += 30 }
+            if row.linkNote { h += 34 }
             return h
         }
     }
@@ -987,11 +991,13 @@ struct BlockRow: View, nonisolated Equatable {
     nonisolated(unsafe) var part: AnswerPart? = nil
     /// The latest turn restated its request: "Is that what you meant?", and this go-ahead.
     nonisolated(unsafe) var goAhead: String? = nil
+    /// Under this turn, once in the thread: opening links comes with Plus.
+    nonisolated(unsafe) var linkNote = false
 
     nonisolated static func == (a: BlockRow, b: BlockRow) -> Bool {
         a.block == b.block && a.part == b.part && a.expanded == b.expanded && a.folded == b.folded && a.endsTurn == b.endsTurn
             && a.latest == b.latest
-            && a.busy == b.busy && a.projectName == b.projectName && a.retryModels == b.retryModels && a.goAhead == b.goAhead
+            && a.busy == b.busy && a.projectName == b.projectName && a.retryModels == b.retryModels && a.goAhead == b.goAhead && a.linkNote == b.linkNote
     }
 
     var body: some View {
@@ -1047,6 +1053,7 @@ struct BlockRow: View, nonisolated Equatable {
                 if let goAhead {
                     RestateCheckRow(yes: { act(.goAhead(goAhead)) }, no: { act(.correct) })
                 }
+                if linkNote { PlusRow(feature: .webPages, words: "Opening links comes with Trek Plus") }
             }
         case .notice(let text):
             // Its marks read as on the Mac: "**Compacted**" came with its asterisks.
@@ -1283,6 +1290,12 @@ private struct ComposerArea: View {
                     }
                     if thread.agent.key == PhoneAgents.chatGPT, ChatGPTAccounts.shared.active != nil {
                         ChatGPTPlanRow(compact: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                    }
+                    // Its model needs Plus (it was picked with it): said before anything is typed.
+                    if !model.mayRun(thread: threadID) {
+                        PlusRow(feature: .deviceModels, words: "Threads on \(thread.agent.name) come with Trek Plus")
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
                     }

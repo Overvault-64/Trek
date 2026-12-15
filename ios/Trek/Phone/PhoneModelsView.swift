@@ -30,12 +30,22 @@ struct PhoneModelsView: View {
                     .accessibilityIdentifier("chatgpt")
                 } header: {
                     Text("Your subscription")
+                } footer: {
+                    Text(PlusFeature.chatGPTSplit).font(.ui(.footnote))
                 }
             }
 
             Section {
                 if let onDevice = OnDeviceStatus.current {
-                    ModelSourceRow(key: PhoneAgents.onDevice, name: "Apple Intelligence", words: onDevice.words, ready: onDevice == .ready)
+                    let row = ModelSourceRow(key: PhoneAgents.onDevice, name: "Apple Intelligence", words: onDevice.words, ready: onDevice == .ready)
+                    if model.allows(.newThreads) {
+                        row
+                    } else {
+                        // It has no page of its own to say it on: starting a thread with it is Plus.
+                        Button { model.askForPlus(.newThreads) } label: { row.marksPlus(true).contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("on-device")
+                    }
                     if onDevice == .turnedOff, let url = URL(string: UIApplication.openSettingsURLString) {
                         Link("Open Settings", destination: url)
                     }
@@ -45,6 +55,7 @@ struct PhoneModelsView: View {
                 } label: {
                     ModelSourceRow(key: PhoneAgents.local, name: "Models from Hugging Face", words: localWords,
                                    ready: LocalModels.all.contains { store.state($0) == .ready })
+                        .marksPlus(locked)
                 }
                 .accessibilityIdentifier("local-models")
             } header: {
@@ -60,6 +71,7 @@ struct PhoneModelsView: View {
                         ProviderKeyView(provider: p, saved: true)
                     } label: {
                         ModelSourceRow(key: p.id, name: p.name, words: savedWords(p), ready: true)
+                            .marksPlus(locked)
                     }
                     .accessibilityIdentifier("provider-\(p.id)")
                 }
@@ -68,6 +80,7 @@ struct PhoneModelsView: View {
                         CustomServerView(server: s)
                     } label: {
                         ModelSourceRow(key: s.logo ?? s.agentKey, name: s.name, words: serverWords(s), ready: !s.models.isEmpty)
+                            .marksPlus(locked)
                     }
                     .accessibilityIdentifier("server-\(s.name)")
                 }
@@ -76,6 +89,7 @@ struct PhoneModelsView: View {
                         ProvidersView()
                     } label: {
                         AddRow(symbol: "key", name: "Add a provider", words: "Claude, GPT, Gemini and more, with an API key")
+                            .marksPlus(locked)
                     }
                     .accessibilityIdentifier("add-provider")
                 }
@@ -83,12 +97,13 @@ struct PhoneModelsView: View {
                     CustomServerView(server: nil)
                 } label: {
                     AddRow(symbol: "server.rack", name: "Add your own server", words: "Ollama, LM Studio, llama.cpp or a company address")
+                        .marksPlus(locked)
                 }
                 .accessibilityIdentifier("add-server")
             } header: {
                 Text("Other services")
             } footer: {
-                Text("Messages go from this \(ThisDevice.noun) straight to the service you pick, never through Trek. A provider bills your own account with it.\(plusWords)")
+                Text("Messages go from this \(ThisDevice.noun) straight to the service you pick, never through Trek. A provider bills your own account with it.")
                     .font(.ui(.footnote))
             }
         }
@@ -110,10 +125,8 @@ struct PhoneModelsView: View {
         servers = CustomServers.all()
     }
 
-    /// Said to Free: what comes with Plus here. Everything is shown either way.
-    private var plusWords: String {
-        model.allows(.deviceModels) ? "" : "\n\nThreads on your ChatGPT plan are free. With everything else here they come with Trek Plus."
-    }
+    /// Without Plus: everything is shown, and what comes with it is marked.
+    private var locked: Bool { !model.allows(.deviceModels) }
 
     private var chatGPTWords: String {
         guard let a = chatGPT.active else {
@@ -254,6 +267,10 @@ struct ProviderKeyView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                // Said before anything is pasted, not when it's saved.
+                if !saved, !model.allows(.deviceModels) {
+                    PlusRow(feature: .deviceModels, words: signsIn ? "Signing in or adding a \(noun) comes with Trek Plus" : "Adding a key comes with Trek Plus")
+                }
             }
 
             if saved {
