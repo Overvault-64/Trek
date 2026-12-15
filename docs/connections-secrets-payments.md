@@ -106,6 +106,11 @@ Read from the tree at `dc262981` (first read at `83f7f593`).
   - **Shared** (`SHARED_SERVICE`, `dev.trek.Trek.shared`): MCP sign-ins, tokens, headers and env
     (`SHARED_PREFIXES`), saved and read through `/usr/bin/security` so every build reads them
     without a prompt.
+  - It can take seconds to answer, so nothing asks it on the window's thread. What the window needs
+    often is kept in memory (`keychain::copy`), the audit log and the staff's trail are written on
+    a thread of their own (`keychain::later`), and the app's other writes go through one queue, in
+    order (`Workspace::keychain`). A call from the window's thread fails the test that makes it
+    (`keychain::watch`); the two kinds that stay are in `keychain::Stays`, with why.
 - **Scrubbing by shape** (`crates/trek-core/src/scrub.rs`, `trek_core::scrub::redact_secrets`):
   key-shaped strings, `Bearer …`, `password: …` and PEM blocks, for logs and shared transcripts.
 - **Approvals.**

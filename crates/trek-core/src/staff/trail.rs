@@ -143,12 +143,13 @@ pub fn note(mut entry: Entry) {
     if entry.at == 0 {
         entry.at = chrono::Utc::now().timestamp_millis();
     }
-    ADDED.fetch_add(1, Ordering::SeqCst);
     later::push(move || {
         if let Err(e) = append(entry) {
             tracing::warn!("couldn't write the staff's trail: {e}");
         }
     });
+    // After it's queued: a read that begins at this count waits for the line.
+    ADDED.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Add `entry` (its `at`, when unset, and `prev` are filled in), secrets taken out. When the last

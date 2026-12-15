@@ -484,6 +484,8 @@ pub struct SettingsView {
     /// How many downloads of the video watcher's tools Trek had finished when `tools` was last
     /// invalidated for one.
     media_revision: u32,
+    /// Passwords & Keys was showing when the workspace last changed.
+    on_passwords: bool,
     /// The quiet read of the MCP servers' and added agents' saved values (which are locked).
     secret_scan: Probe<()>,
     /// An Allow access for them is waiting on macOS's prompts.
@@ -808,9 +810,12 @@ impl SettingsView {
             if route != Route::Settings(SettingsPage::Passwords) {
                 this.passwords.leave();
             }
-            if route == Route::Settings(SettingsPage::Passwords) {
+            // Arriving there, its log is read afresh: once, not at each change while it shows.
+            let passwords = route == Route::Settings(SettingsPage::Passwords);
+            if passwords && !this.on_passwords {
                 ws.update(cx, |ws, _| ws.logs_doubtful());
             }
+            this.on_passwords = passwords;
             // Registry agents' rows offer the registry's newer versions: its index is read once.
             if route == Route::Settings(SettingsPage::Agents) {
                 ws.update(cx, |ws, cx| {
@@ -1004,6 +1009,7 @@ impl SettingsView {
             keys,
             tools: Probe::default(),
             media_revision: 0,
+            on_passwords: false,
             secret_scan: Probe::default(),
             unlocking_secrets: false,
             figma_desktop: Probe::default(),

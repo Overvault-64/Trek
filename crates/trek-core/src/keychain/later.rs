@@ -50,7 +50,9 @@ pub fn settle() {
         return;
     }
     let (done, waits) = mpsc::channel();
-    push(move || drop(done.send(())));
+    push(move || {
+        let _ = done.send(());
+    });
     let _ = waits.recv();
 }
 

@@ -82,19 +82,28 @@ pub(super) fn called(what: &str, account: &str) {
     }
 }
 
-/// The app's own lines in `trace`, nearest first: what of Trek's window made the call. A test's
-/// own (`tests/`) aren't among them.
+/// Where in Trek's window `trace` came through, nearest first; a test's own calls (`tests/`) go
+/// through none of it. By line where the build has them, else by function: CI builds its tests
+/// without debug info.
 fn app_lines(trace: &str) -> Vec<String> {
-    let mut lines: Vec<String> = trace
-        .lines()
-        .filter_map(|l| l.trim_start().strip_prefix("at "))
-        .map(|at| at.replace('\\', "/"))
-        .filter_map(|at| {
-            let (_, file) = at.split_once("trek-app/src/")?;
-            // Without the column.
-            Some(file.rsplit_once(':').map_or(file, |(f, _)| f).to_string())
-        })
-        .collect();
+    let trace = trace.replace('\\', "/");
+    let mut lines: Vec<String> = if trace.contains("trek-core/src/keychain") && std::env::var_os("TREK_KEYCHAIN_BY_NAME").is_none() {
+        (trace.lines())
+            .filter_map(|l| l.trim_start().strip_prefix("at "))
+            .filter_map(|at| {
+                let (_, file) = at.split_once("trek-app/src/")?;
+                // Without the column.
+                Some(file.rsplit_once(':').map_or(file, |(f, _)| f).to_string())
+            })
+            .collect()
+    } else {
+        (trace.lines())
+            // "  12: <trek_app::workspace::Workspace>::reload"
+            .filter_map(|l| l.trim_start().split_once(": ").map(|(_, name)| name))
+            .filter(|name| name.trim_start_matches('<').starts_with("trek_app::"))
+            .map(str::to_string)
+            .collect()
+    };
     lines.dedup();
     lines.truncate(8);
     lines
@@ -112,11 +121,27 @@ mod tests {
             ["workspace/mcp.rs:10", "workspace/mcp.rs:40"]
         );
         assert_eq!(
-            app_lines("   0: x\n             at C:\\w\\crates\\trek-app\\src\\wipe.rs:5:1\n"),
+            app_lines(
+                "   0: x\n             at C:\\w\\crates\\trek-core\\src\\keychain.rs:1:1\n   1: y\n             at C:\\w\\crates\\trek-app\\src\\wipe.rs:5:1\n"
+            ),
             ["wipe.rs:5"]
         );
+        let tests_own = "   0: trek_core::keychain::read\n             at ./crates/trek-core/src/keychain.rs:400:5\n   1: mcp::a_test\n             at ./crates/trek-app/tests/mcp.rs:7:1\n";
+        assert!(app_lines(tests_own).is_empty());
+    }
+
+    #[test]
+    fn and_its_own_functions_where_the_build_has_no_lines() {
+        let trace = "   0: <std::backtrace::Backtrace>::create\n   1: trek_core::keychain::read\n   2: <trek_app::workspace::Workspace>::reload::{closure#0}\n   3: <gpui::app::App>::update_entity::<trek_app::workspace::Workspace, (), mcp::a_test::{closure#0}>\n   4: <trek_app::settings_view::SettingsView as gpui::element::Render>::render\n   5: mcp::a_test\n";
+        assert_eq!(
+            app_lines(trace),
+            [
+                "<trek_app::workspace::Workspace>::reload::{closure#0}",
+                "<trek_app::settings_view::SettingsView as gpui::element::Render>::render"
+            ]
+        );
         assert!(
-            app_lines("   1: mcp::a_test\n             at ./crates/trek-app/tests/mcp.rs:7:1\n")
+            app_lines("   0: trek_core::keychain::read\n   1: mcp::a_test\n   2: <gpui::app::App>::update_entity::<trek_app::workspace::Workspace, ()>\n")
                 .is_empty()
         );
     }

@@ -88,8 +88,10 @@ fn a_pasted_config_adds_its_servers_checks_them_and_edits_keep_their_tokens() {
                 .any(|v| v.contains("abc") || v.contains("Bearer")),
             "no token in the settings: {kept:?}"
         );
-        // A session gets them back from the Keychain.
-        let servers = trek.read(cx, |ws, _| ws.mcp_servers());
+        // A session gets them back from the Keychain as it starts.
+        let servers: Vec<_> = (trek.read(cx, |ws, _| ws.mcp_servers()).into_iter())
+            .map(|s| s.filled())
+            .collect();
         let pasted = servers
             .iter()
             .find(|s| s.name == "pasted")
@@ -487,7 +489,8 @@ fn a_token_an_earlier_copy_saved_is_named_as_locked_and_sent_once_allowed() {
         // The page's quiet read found it locked, and says so (no prompt, nothing sent).
         assert!(trek.visible(cx, "mcp-locked"), "the locked token is named");
         let servers = trek.read(cx, |ws, _| ws.mcp_servers());
-        let mine = servers.iter().find(|s| s.name == name).expect("passed on");
+        let mine = servers.into_iter().find(|s| s.name == name);
+        let mine = mine.expect("passed on").filled();
         assert!(
             matches!(&mine.transport, McpTransport::Stdio { env, .. } if env.is_empty()),
             "a session starts it without the locked token"

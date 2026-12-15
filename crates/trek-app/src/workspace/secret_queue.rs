@@ -52,3 +52,32 @@ impl SecretQueue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use trek_core::keychain::{self, Stays, stays, watch};
+
+    /// The check that fails a test whose window asks the Keychain itself (`keychain::watch`) does:
+    /// here too, in a build without debug info, as CI's are. (On Windows that build has no names
+    /// either, and the check is the other platforms'.)
+    #[cfg(not(windows))]
+    #[test]
+    fn a_call_on_the_windows_thread_is_caught() {
+        if std::env::var_os("TREK_KEYCHAIN_LIST").is_some() {
+            return;
+        }
+        trek_core::paths::isolate(std::env::temp_dir().join("trek-secret-queue-tests"));
+        let ask = || keychain::read("secret-queue-test");
+        // A thread of its own, as what's said of one stays with it.
+        std::thread::spawn(move || {
+            let caught = move || std::panic::catch_unwind(ask).is_err();
+            assert!(!caught(), "no window's thread yet");
+            watch::window_thread(|| true, watch::Caught::Fails);
+            assert!(caught());
+            assert!(!stays(Stays::Driver, caught), "one that may");
+            assert!(!std::thread::spawn(caught).join().unwrap(), "behind it");
+        })
+        .join()
+        .unwrap();
+    }
+}

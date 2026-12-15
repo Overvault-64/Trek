@@ -2131,6 +2131,46 @@ mod tests {
         assert_eq!(set, ["KEEP"]);
     }
 
+    /// A server's tokens are named where the session is asked for, on the window's thread, and
+    /// read as it starts, off it: one that isn't there isn't sent, and the user's own stands over
+    /// one Trek put there by the same name.
+    #[test]
+    fn a_servers_tokens_are_put_in_as_the_session_starts() {
+        use trek_core::settings::{McpEnvVar, McpServerConfig, secrets};
+        trek_core::paths::isolate(std::env::temp_dir().join("trek-agents-kept"));
+        secrets::set_mcp_env("kept-tokens", "TOKEN", "from-the-store").unwrap();
+        let var = |name: &str, value: &str, secret| McpEnvVar {
+            name: name.into(),
+            value: value.into(),
+            secret,
+        };
+        let config = McpServerConfig {
+            env: vec![
+                var("PLAIN", "said", false),
+                var("TOKEN", "", true),
+                var("GONE", "", true),
+            ],
+            ..McpServerConfig::stdio("kept-tokens", "server", vec![])
+        };
+        let (mut env, kept) = config.values();
+        assert_eq!(env, [("PLAIN".to_string(), "said".to_string())]);
+        env.push(("TOKEN".into(), "trek's".into()));
+        let server = McpServer {
+            kept,
+            ..McpServer::stdio("kept-tokens", "server", vec![], env)
+        };
+        assert!(!format!("{server:?}").contains("from-the-store"));
+        let filled = server.filled();
+        assert!(filled.kept.is_empty());
+        assert_eq!(
+            filled.env(),
+            [
+                ("PLAIN".to_string(), "said".to_string()),
+                ("TOKEN".to_string(), "from-the-store".to_string())
+            ]
+        );
+    }
+
     #[test]
     fn a_missing_agent_is_told_the_install_line_trek_uses() {
         let said = not_installed("Claude Code", "claude-code");

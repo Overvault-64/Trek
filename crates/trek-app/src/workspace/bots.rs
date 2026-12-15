@@ -183,7 +183,10 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let ids = fetched.await;
             let _ = this.update(cx, |ws, cx| {
-                for b in ids.iter().filter_map(|id| ws.bot(id).cloned()) {
+                for id in &ids {
+                    let Some(b) = ws.bot(id).cloned() else {
+                        continue;
+                    };
                     // Muse has none: it's signed in to on its own page.
                     if b.platform == Platform::Muse {
                         ws.muse_connect(cx);

@@ -209,6 +209,9 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
 /// kept in memory (`keychain::copy`), so the first call is off the window's thread.
 pub fn key() -> Option<[u8; 32]> {
     use crate::keychain::{self, Lookup};
+    // Two of the first calls at once would each make one.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     match keychain::copy::read(KEY_ACCOUNT) {
         Lookup::Found(text) => from_hex(&text),
         Lookup::Locked => None,

@@ -206,12 +206,13 @@ pub fn note(mut event: Event) {
     if event.at == 0 {
         event.at = chrono::Utc::now().timestamp_millis();
     }
-    ADDED.fetch_add(1, Ordering::SeqCst);
     later::push(move || {
         if let Err(e) = append(event) {
             tracing::warn!("couldn't write the connections audit log: {e}");
         }
     });
+    // After it's queued: a read that begins at this count waits for the line.
+    ADDED.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Add `event` (its `at`, when unset, and `prev` are filled in). Values in its text are taken out

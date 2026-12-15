@@ -12,6 +12,7 @@ mod common;
 
 use common::{Trek, open_with, run};
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -524,6 +525,88 @@ fn a_grant_is_for_the_persons_own_turns_and_not_muses() {
         for g in trek_core::secrets::grants::in_memory() {
             trek.update(cx, |ws, cx| ws.secret_revoke(&g, cx));
         }
+    });
+}
+
+/// Whether the log is whole is asked of the Keychain, which can take seconds. So Passwords & Keys
+/// shows before it's read, a key's row says when it was used once it is, and the Activity sheet
+/// follows as things happen. (That none of it runs on the window's thread is checked by every
+/// test here: `common::run`.)
+#[test]
+fn the_activity_log_is_read_behind_the_page() {
+    use trek_app::settings_view::shown;
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let name = "ACTIVITY_TEST_TOKEN";
+        let reference = format!("keychain://{name}");
+        trek_core::keychain::write(
+            &trek_core::secrets::providers::keychain_account(name),
+            &made_up_value(),
+        )
+        .unwrap();
+        audit::note(audit::Event {
+            kind: Some(audit::Kind::Used),
+            references: vec![reference.clone()],
+            ..Default::default()
+        });
+        let trek = open_with(cx, |s| s.secrets.keychain = vec![name.into()]);
+        // Tall enough for the whole page: Activity is at its end.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(4400.)),
+        );
+        cx.run_until_parked();
+        shown::take();
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Passwords), cx);
+            assert!(ws.activity(cx).is_none(), "nothing has read it yet");
+        });
+        trek.window(cx, |window, cx| window.render_frame(cx));
+        let first = shown::take();
+        assert!(
+            first.iter().any(|t| t == "Asks you before each use"),
+            "the row is there, without when it was used: {first:?}"
+        );
+        trek.wait_until(cx, "when it was used", |trek, cx| {
+            trek.render(cx);
+            let said = shown::take();
+            (said.iter()).any(|t| t.starts_with("Asks you before each use · used "))
+        })
+        .await;
+
+        // Read once and kept: the page isn't what reads it again.
+        let first = trek.update(cx, |ws, cx| ws.activity(cx)).unwrap();
+        for _ in 0..3 {
+            trek.update(cx, |_, cx| cx.notify());
+            trek.render(cx);
+        }
+        let now = trek.update(cx, |ws, cx| ws.activity(cx)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &now), "it was read again");
+
+        // With the sheet open, what happens next shows in it.
+        trek.click(cx, "secrets-activity");
+        assert!(trek.visible(cx, "secrets-activity-sheet"));
+        let newest = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| ws.activity(cx))
+                .and_then(|log| log.0.first().and_then(|e| e.kind))
+        };
+        assert_eq!(newest(&trek, cx), Some(audit::Kind::Used));
+        let grant = trek_core::secrets::grants::Grant {
+            project: trek.project.display().to_string(),
+            bot: None,
+            pattern: reference.clone(),
+            modes: vec![],
+            hosts: None,
+            until: None,
+            made: 0,
+            seal: String::new(),
+            exact: None,
+        };
+        trek.update(cx, |ws, cx| ws.secret_revoke(&grant, cx));
+        // The sheet's own draw asked for it: by now it's read.
+        cx.run_until_parked();
+        assert_eq!(newest(&trek, cx), Some(audit::Kind::Revoked));
+        trek.click(cx, "secrets-activity-done");
     });
 }
 
