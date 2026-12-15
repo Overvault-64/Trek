@@ -56,19 +56,22 @@ pub mod shown {
 }
 
 use crate::fluent::{self, PillExt as _};
+use crate::icons::Mark;
 use crate::palette;
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
 use crate::ui::KeyboardReachable as _;
-use crate::workspace::{McpCheck, Route, SettingsPage, Workspace, WorkspaceEvent};
+use crate::workspace::{
+    Route, SettingsPage, SettingsPlace, SettingsSection, Workspace, WorkspaceEvent,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    StyledExt as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
+    WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -87,30 +90,34 @@ fn simulator_needs_a_mac() -> String {
     )
 }
 
-pub fn page_icon(p: SettingsPage) -> Icon {
+/// The page's mark, the same one wherever what it's about turns up.
+pub fn page_mark(p: SettingsPage) -> Mark {
     match p {
-        SettingsPage::Project => Icon::new(crate::assets::Lucide::FolderCog),
-        SettingsPage::GetSetUp => Icon::new(crate::assets::Lucide::ListChecks),
-        SettingsPage::General => Icon::new(IconName::Settings2),
-        SettingsPage::Appearance => Icon::new(IconName::Palette),
-        SettingsPage::Plugins => Icon::new(crate::assets::Lucide::Puzzle),
-        SettingsPage::Notifications => Icon::new(IconName::Bell),
-        SettingsPage::Snapshots => Icon::new(crate::assets::Lucide::Camera),
-        SettingsPage::Skills => Icon::new(crate::assets::Lucide::Sparkle),
-        SettingsPage::Shortcuts => Icon::new(crate::assets::Lucide::Keyboard),
-        SettingsPage::Agents => Icon::new(IconName::Bot),
-        SettingsPage::Connections => Icon::new(crate::assets::Lucide::Plug),
-        SettingsPage::Tools => Icon::new(crate::assets::Lucide::Wrench),
-        SettingsPage::Passwords => Icon::new(crate::assets::Lucide::KeyRound),
-        SettingsPage::Mobile => Icon::new(crate::assets::Lucide::Smartphone),
-        SettingsPage::ApiKeys => Icon::new(crate::assets::Lucide::Lock),
-        SettingsPage::LocalModels => Icon::new(IconName::Cpu),
-        SettingsPage::Permissions => Icon::new(crate::assets::Lucide::ShieldCheck),
-        SettingsPage::Import => Icon::new(IconName::ArrowDown),
-        SettingsPage::Updates => Icon::new(IconName::RefreshCw),
-        SettingsPage::Privacy => Icon::new(crate::assets::Lucide::Shield),
-        SettingsPage::About => Icon::new(IconName::Info),
+        SettingsPage::Project => Mark::Project,
+        SettingsPage::GetSetUp => Mark::Setup,
+        SettingsPage::General => Mark::General,
+        SettingsPage::Appearance => Mark::Appearance,
+        SettingsPage::Notifications => Mark::Notifications,
+        SettingsPage::Shortcuts => Mark::Shortcuts,
+        SettingsPage::Snapshots => Mark::Snapshots,
+        SettingsPage::Plugins => Mark::Plugins,
+        SettingsPage::Agents => Mark::Agents,
+        SettingsPage::Models => Mark::Models,
+        SettingsPage::Permissions => Mark::Permissions,
+        SettingsPage::Skills => Mark::Skills,
+        SettingsPage::Connections => Mark::Connections,
+        SettingsPage::Tools => Mark::Tools,
+        SettingsPage::Passwords => Mark::Passwords,
+        SettingsPage::Mobile => Mark::Phone,
+        SettingsPage::Import => Mark::Import,
+        SettingsPage::Updates => Mark::Updates,
+        SettingsPage::Privacy => Mark::Privacy,
+        SettingsPage::About => Mark::About,
     }
+}
+
+pub fn page_icon(p: SettingsPage) -> Icon {
+    Icon::new(page_mark(p))
 }
 
 const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
@@ -121,28 +128,30 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
             SettingsPage::GetSetUp,
             SettingsPage::General,
             SettingsPage::Appearance,
-            SettingsPage::Plugins,
             SettingsPage::Notifications,
-            SettingsPage::Passwords,
-            SettingsPage::Mobile,
-            SettingsPage::Snapshots,
             SettingsPage::Shortcuts,
+            SettingsPage::Snapshots,
+            SettingsPage::Plugins,
         ],
     ),
     (
         "Agents",
         &[
             SettingsPage::Agents,
+            SettingsPage::Models,
+            SettingsPage::Permissions,
             SettingsPage::Skills,
-            SettingsPage::ApiKeys,
-            SettingsPage::LocalModels,
             SettingsPage::Connections,
             SettingsPage::Tools,
         ],
     ),
     (
-        "Workflow",
-        &[SettingsPage::Permissions, SettingsPage::Import],
+        "Your Data",
+        &[
+            SettingsPage::Passwords,
+            SettingsPage::Mobile,
+            SettingsPage::Import,
+        ],
     ),
     (
         "Trek",
@@ -154,72 +163,89 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
     ),
 ];
 
-/// Every settings page, in the order the navigation lists them.
-pub fn pages() -> impl Iterator<Item = SettingsPage> {
+/// Every settings page there is on this computer, in the order the navigation lists them, Get
+/// Set Up included whether or not it's listed now.
+pub fn all_pages() -> impl Iterator<Item = SettingsPage> {
     NAV_GROUPS
         .iter()
         .flat_map(|(_, pages)| pages.iter().copied())
-        .filter(|p| offered(*p))
+        .filter(|p| exists(*p))
+}
+
+/// The settings pages listed now, in order: the navigation's, and the command palette's.
+pub fn pages(ws: &Workspace) -> impl Iterator<Item = SettingsPage> {
+    let setup = ws.setup_left();
+    all_pages().filter(move |p| setup || *p != SettingsPage::GetSetUp)
 }
 
 /// Whether this computer has page `p`: no App Snapshots on a Linux session that can take none
 /// (neither a screenshot portal nor an X server of its own; see `Composer::snapshots_offered`).
-pub fn offered(p: SettingsPage) -> bool {
+fn exists(p: SettingsPage) -> bool {
     match p {
         SettingsPage::Snapshots => crate::composer::Composer::snapshots_offered(),
-        // The Browser's saved passwords and passkeys are macOS's for now.
-        SettingsPage::Passwords => cfg!(target_os = "macos"),
         _ => true,
     }
 }
 
-/// A settings page by its label, case-insensitive with dashes for spaces ("updates", "api-keys").
-/// A label with more than one part answers to its first too ("phone" for "Phone & Machines").
-pub fn page_named(name: &str) -> Option<SettingsPage> {
+/// The place in Settings called `name`, case-insensitive with dashes for spaces: a page by its
+/// label ("updates", "keyboard-shortcuts"), by the first part of one with two ("phone" for "Phone
+/// & Machines"), or by a name that links, docs and scripts knew it by before it moved, which
+/// lands on the part of the page that holds it now.
+pub fn place_named(name: &str) -> Option<SettingsPlace> {
     let name = name.trim().to_lowercase();
-    // What the Tools page was called while it held the connections too: links to it still land.
-    if name == "tools-&-mcp" {
-        return Some(SettingsPage::Tools);
-    }
+    let moved: Option<SettingsPlace> = match name.as_str() {
+        "api-keys" => Some(SettingsSection::ApiKeys.into()),
+        "local-models" => Some(SettingsSection::LocalModels.into()),
+        "password-managers" => Some(SettingsSection::PasswordManagers.into()),
+        "passwords-&-passkeys" => Some(SettingsPage::Passwords.into()),
+        "passkeys" => Some(SettingsSection::Browser.into()),
+        // What the Tools page was called while it held the connections too.
+        "tools-&-mcp" => Some(SettingsPage::Tools.into()),
+        _ => None,
+    };
     let slug = |label: &str| label.to_lowercase().replace(' ', "-");
-    pages().find(|p| slug(p.label()) == name).or_else(|| {
-        pages().find(|p| {
-            p.label()
-                .split_once(" & ")
-                .is_some_and(|(first, _)| slug(first) == name)
-        })
+    moved.or_else(|| {
+        all_pages()
+            .find(|p| slug(p.label()) == name)
+            .or_else(|| {
+                all_pages().find(|p| {
+                    p.label()
+                        .split_once(" & ")
+                        .is_some_and(|(first, _)| slug(first) == name)
+                })
+            })
+            .map(SettingsPlace::from)
     })
 }
 
 pub fn page_blurb(p: SettingsPage) -> std::borrow::Cow<'static, str> {
     let w = crate::words::words();
     match p {
-        SettingsPage::Snapshots => crate::keys::localize("Screenshots you attach from the composer’s + menu or with ⌘⇧S."),
-        SettingsPage::Mobile => format!(
-            "Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on {}.",
-            w.this_computer
-        )
-        .into(),
-        SettingsPage::ApiKeys => w.api_keys_blurb.into(),
-        SettingsPage::LocalModels => format!("Model servers running on {}: {}. Trek finds them on their usual ports.", w.this_computer, w.local_servers).into(),
-        SettingsPage::Import => format!("Trek reads, and never changes, the threads other agents keep on {}, so you can browse and continue them here.", w.this_computer).into(),
         SettingsPage::Project | SettingsPage::About => "".into(),
-        SettingsPage::GetSetUp => "What's left of setting Trek up, in any order and whenever you like. Nothing here is needed to start a thread.".into(),
+        SettingsPage::GetSetUp => "What's left of setting Trek up, in any order. None of it is needed to start a thread.".into(),
         SettingsPage::General => "What a new thread starts with, and how the composer behaves while an agent works.".into(),
         SettingsPage::Appearance => "Theme, text size, background art and motion.".into(),
-        SettingsPage::Plugins => "Looks, companions, sounds and screens of your own: Trek as you'd have it.".into(),
         SettingsPage::Notifications => "How Trek tells you an agent finished or needs a decision.".into(),
-        SettingsPage::Skills => "Instructions your agents can load on demand. Turn a skill off and every agent stops seeing it; turn it on to bring it back.".into(),
         SettingsPage::Shortcuts => "Every keyboard shortcut in Trek, each yours to change.".into(),
+        SettingsPage::Snapshots => crate::keys::localize("Screenshots you attach from the composer’s + menu or with ⌘⇧S."),
+        SettingsPage::Plugins => "Looks, companions, sounds and screens of your own: Trek as you'd have it.".into(),
         SettingsPage::Agents => "Trek runs each vendor's own agent with the login you already have, so your subscriptions just work. Trek never reads or stores those credentials.".into(),
-        SettingsPage::Connections => "Other apps and MCP servers your agents can use. What's on here goes to every new session, whichever agent runs it.".into(),
+        SettingsPage::Models => format!("Models beyond your agents' subscriptions: paid for by the key, or running free on {}.", w.this_computer).into(),
+        SettingsPage::Permissions => "How much each agent may do without asking.".into(),
+        SettingsPage::Skills => "Instructions your agents can load on demand. Turn a skill off and every agent stops seeing it; turn it on to bring it back.".into(),
+        SettingsPage::Connections => "Other apps your agents can use. What's on here goes to every new thread.".into(),
         // Windows has no iOS Simulator, so its blurb doesn't promise one; Linux has neither it
         // nor computer use.
         SettingsPage::Tools if crate::words::is_linux() => "Tools Trek gives your agents itself: the browser, video and sub-agents.".into(),
         SettingsPage::Tools if crate::words::is_windows() => "Tools Trek gives your agents itself: computer use, the browser, video and sub-agents.".into(),
         SettingsPage::Tools => "Tools Trek gives your agents itself: computer use, the iOS Simulator, the browser, video and sub-agents.".into(),
-        SettingsPage::Passwords => "The passwords and passkeys Trek's Browser signs in with: see, edit and export them. Agents never see them.".into(),
-        SettingsPage::Permissions => "How much each agent may do without asking.".into(),
+        SettingsPage::Passwords => "Where your passwords and keys are kept, and who may use them. Agents never see one.".into(),
+        SettingsPage::Mobile => format!(
+            "Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on {}.",
+            w.this_computer
+        )
+        .into(),
+        SettingsPage::Import => format!("Trek reads, and never changes, the threads other agents keep on {}, so you can browse and continue them here.", w.this_computer).into(),
         SettingsPage::Updates => "Trek checks for signed updates, gets them ready in the background, and installs them when you restart or quit.".into(),
         SettingsPage::Privacy => "What Trek shares with its developer, if you let it, and what it never does.".into(),
     }
@@ -252,6 +278,16 @@ impl Render for SettingsNav {
             _ => SettingsPage::General,
         };
         let theme = cx.theme().clone();
+        // The page in front keeps its row while it's in front: Get Set Up, whose last step was
+        // just done, or opened again from General.
+        let listed: Vec<SettingsPage> = pages(self.workspace.read(cx)).collect();
+        let groups: Vec<(&'static str, Vec<SettingsPage>)> = NAV_GROUPS
+            .iter()
+            .map(|(group, pages)| {
+                let shown = |p: &SettingsPage| listed.contains(p) || *p == current;
+                (*group, pages.iter().copied().filter(shown).collect())
+            })
+            .collect();
         let nav = v_flex()
             .w(px(self
                 .workspace
@@ -296,7 +332,7 @@ impl Render for SettingsNav {
                     .min_h_0()
                     .pb(px(12.))
                     .overflow_y_scroll()
-                    .children(NAV_GROUPS.iter().map(|(group, pages)| {
+                    .children(groups.into_iter().map(|(group, pages)| {
                         v_flex()
                             .pt(px(20.))
                             .gap(px(1.))
@@ -307,9 +343,9 @@ impl Render for SettingsNav {
                                     .text_size(px(text::LABEL))
                                     .font_medium()
                                     .text_color(theme.muted_foreground.opacity(0.8))
-                                    .child(*group),
+                                    .child(group),
                             )
-                            .children(pages.iter().copied().filter(|p| offered(*p)).map(|p| {
+                            .children(pages.into_iter().map(|p| {
                                 let label: &'static str = p.label();
                                 // Agents: how many CLI updates are out (while Trek keeps checking: with checks
                                 // off, what the last check found isn't fresh enough to badge).
@@ -353,7 +389,7 @@ impl Render for SettingsNav {
 /// What Trek says before an Allow access button brings up macOS's password prompt.
 pub(crate) const LOCKED_KEYS_NOTE: &str = "Some saved keys are locked: an earlier copy of Trek saved them, and macOS lets only that copy read them. Trek never asks for them on its own. Paste a key again, or click Allow access and enter your Mac's login password when macOS asks; Trek then keeps a copy of its own, so it won't ask again.";
 
-/// What the Keychain holds for a provider, as the API Keys page shows it.
+/// What the Keychain holds for a provider, as its row on Models shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SavedKey {
     None,
@@ -378,22 +414,33 @@ pub struct SettingsView {
     workspace: Entity<Workspace>,
     key_inputs: HashMap<&'static str, Entity<InputState>>,
     saved_keys: HashMap<&'static str, SavedKey>,
+    /// Every provider's row shows, not just the ones in use and the best known.
+    all_api_keys: bool,
     /// Anthropic organization keys need a workspace id (`wrkspc_…`) with the key.
     anthropic_workspace: Entity<InputState>,
-    mcp_name: Entity<InputState>,
+    /// Connections' one field: an app to look for, or a server of the user's own to add.
+    mcp_find: Entity<InputState>,
+    /// The server being edited, in its details: what it runs or its address.
     mcp_command: Entity<InputState>,
-    /// A header for a remote MCP server being added (shown once the command is a URL); the
+    mcp_name: Entity<InputState>,
+    /// A header for a remote MCP server being added or edited (shown once it has a URL); the
     /// value goes to the Keychain.
     mcp_header_name: Entity<InputState>,
     mcp_header_value: Entity<InputState>,
-    /// The MCP server loaded into the add row to be edited (its name before the edit).
+    /// The MCP server being edited (its name before the edit).
     mcp_editing: Option<String>,
-    /// The MCP server whose tools (and their switches) are shown under its row.
-    mcp_tools_open: Option<String>,
+    /// The MCP server whose details (its address, its tools and their switches) show under its
+    /// row.
+    mcp_open: Option<String>,
+    /// The apps listed as connected since the page was opened: one switched off stays in its
+    /// place until the user leaves.
+    apps_listed: HashSet<connections::OwnApp>,
+    /// The servers agents load by themselves are shown.
+    agents_own_open: bool,
     /// Skills page: the last scan, filter, and new-skill fields.
     skills: Probe<Vec<trek_core::skills::Skill>>,
     skill_filter: Entity<InputState>,
-    /// Settings › Passwords & Passkeys.
+    /// Settings › Passwords & Keys: what the Browser signs in with.
     #[cfg(target_os = "macos")]
     passwords: passwords::Page,
     skill_name: Entity<InputState>,
@@ -438,7 +485,7 @@ pub struct SettingsView {
     paper_sheet: bool,
     /// App Store Connect's row and sheet: asc-mcp, the key, an install under way.
     pub(crate) asc: app_store_connect::AscRow,
-    /// Settings › Connections › Password managers: where each stands, and a step under way.
+    /// Settings › Passwords & Keys › Your password manager: where each stands, and a step under way.
     pub(crate) managers: password_managers::ManagersRow,
     /// Settings › Connections › Payments › Link: where it stands, and a download or sign-in under way.
     pub(crate) link: link::LinkRow,
@@ -466,6 +513,8 @@ pub struct SettingsView {
     /// the last one was left.
     scroll: ScrollHandle,
     scrolled_page: Option<SettingsPage>,
+    /// The section a link asked for: its heading, once laid out, brings itself to the top.
+    landing: std::rc::Rc<std::cell::Cell<Option<SettingsSection>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -657,8 +706,11 @@ impl SettingsView {
             ));
         }
         let mcp_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. github"));
+        let mcp_find = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search apps, or paste a server's address")
+        });
         let mcp_command = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("A command, a URL, or a server's JSON config")
+            InputState::new(window, cx).placeholder("Its address, or the command to run")
         });
         let mcp_header_name = cx.new(|cx| InputState::new(window, cx).placeholder("Header name"));
         let mcp_header_value = cx.new(|cx| {
@@ -682,18 +734,28 @@ impl SettingsView {
         // The Browser's ad blocker: an import or a compile under way, done, or failed.
         let adblock = crate::panels::browser_adblock::AdBlocker::get(cx);
         subs.push(cx.observe(&adblock, |_, _, cx| cx.notify()));
-        // A URL shows the header fields.
-        subs.push(cx.observe(&mcp_command, |_, _, cx| cx.notify()));
-        // Return in the add row adds (or saves) the server.
-        for input in [&mcp_name, &mcp_command, &mcp_header_value] {
+        // What's typed finds apps, or shows the fields a server of the user's own needs.
+        for input in [&mcp_find, &mcp_command] {
+            subs.push(cx.observe(input, |_, _, cx| cx.notify()));
+        }
+        // Return adds (or saves) the server, or opens the app the field finds.
+        for input in [&mcp_find, &mcp_name, &mcp_command, &mcp_header_value] {
+            let finds = input == &mcp_find;
             subs.push(cx.subscribe_in(
                 input,
                 window,
-                |this: &mut Self, _, event: &gpui_kit::component::input::InputEvent, window, cx| {
-                    if matches!(
+                move |this: &mut Self,
+                      _,
+                      event: &gpui_kit::component::input::InputEvent,
+                      window,
+                      cx| {
+                    if !matches!(
                         event,
                         gpui_kit::component::input::InputEvent::PressEnter { .. }
                     ) {
+                    } else if finds {
+                        this.find_entered(window, cx);
+                    } else {
                         this.add_mcp_server(window, cx);
                     }
                 },
@@ -719,10 +781,13 @@ impl SettingsView {
                 this.figma_desktop.invalidate();
                 this.paper.invalidate();
             }
+            if route != Route::Settings(SettingsPage::Connections) {
+                this.apps_listed.clear();
+            }
             if route != Route::Settings(SettingsPage::Snapshots) {
                 this.snapshots.invalidate();
             }
-            if route != Route::Settings(SettingsPage::LocalModels) {
+            if route != Route::Settings(SettingsPage::Models) {
                 this.local.invalidate();
             }
             if route != Route::Settings(SettingsPage::Project) {
@@ -892,13 +957,17 @@ impl SettingsView {
             workspace,
             key_inputs,
             saved_keys,
+            all_api_keys: false,
             anthropic_workspace,
-            mcp_name,
+            mcp_find,
             mcp_command,
+            mcp_name,
             mcp_header_name,
             mcp_header_value,
             mcp_editing: None,
-            mcp_tools_open: None,
+            mcp_open: None,
+            apps_listed: HashSet::new(),
+            agents_own_open: false,
             resume_message,
             project_name,
             project_name_for: None,
@@ -941,6 +1010,7 @@ impl SettingsView {
             renaming: None,
             scroll: ScrollHandle::new(),
             scrolled_page: None,
+            landing: Default::default(),
             _subscriptions: subs,
         }
     }
@@ -979,11 +1049,11 @@ impl SettingsView {
                 self.probe(|this| &mut this.tools, ToolsProbe::read, cx);
                 self.probe_figma_desktop(cx);
                 self.probe_paper(cx);
-                self.probe_password_managers(cx);
                 self.scan_locked_secrets(cx);
             }
+            SettingsPage::Passwords => self.probe_password_managers(cx),
             SettingsPage::Agents => self.scan_locked_secrets(cx),
-            SettingsPage::LocalModels => {
+            SettingsPage::Models => {
                 self.probe(|this| &mut this.local, local_models::LocalProbe::read, cx)
             }
             SettingsPage::Snapshots => {
@@ -1326,55 +1396,79 @@ impl SettingsView {
         Some(Self::row("Extensions", ext::settings_summary(), open, cx))
     }
 
-    /// Tools › Browser › Passkeys (macOS): Trek's own authenticator on or off, and the
-    /// passkeys it keeps, each with where its key is and a Delete.
-    #[cfg(target_os = "macos")]
-    fn passkeys_section(&self, s: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let store = trek_passkeys::Store::default();
-        let kept = store.list();
-        let theme = cx.theme().clone();
-        let mut rows = vec![Self::row_with(
-            "Passkeys in the Browser",
-            format!(
-                "Sign in to sites in Trek's Browser with passkeys Trek keeps on {}, in its Secure Enclave. Touch ID or your password confirms each use. Applies to new tabs.",
-                crate::words::words().this_computer,
-            ),
-            kept.as_ref().err().map(|e| {
-                div()
-                    .id("passkeys-error")
-                    .pt(px(4.))
-                    .text_size(px(text::BODY))
-                    .text_color(theme.red)
-                    .child(e.clone())
-                    .into_any_element()
-            }),
-            self.switch("browser-passkeys", !s.browser.passkeys_off, |s, v| {
-                s.browser.passkeys_off = !v;
-                crate::panels::browser::set_passkeys(v);
-            }),
-            cx,
-        )];
-        for (ix, passkey) in kept.unwrap_or_default().into_iter().enumerate() {
-            let mut about = vec![format!(
-                "{} · added {}",
-                passkey.account(),
-                relative_ago(passkey.created as i64 * 1000)
-            )];
-            if let Some(used) = passkey.last_used {
-                about.push(format!("last used {}", relative_ago(used as i64 * 1000)));
-            }
-            about.push(format!("kept in the {}", trek_passkeys::kept_in(&passkey)));
-            let (view, site) = (cx.entity().downgrade(), passkey.rp_id.clone());
-            let delete = Button::new(("passkey-delete", ix))
-                .small()
-                .outline()
-                .label("Delete")
-                .on_click(move |_, window, cx| {
-                    confirm_delete_passkey(view.clone(), &passkey, window, cx)
-                });
-            rows.push(Self::row(site, about.join(" · "), delete, cx));
+    /// Tools › Browser: whether Trek's Browser makes and uses passkeys of its own (macOS).
+    fn passkeys_row(&self, s: &Settings, cx: &mut Context<Self>) -> Option<AnyElement> {
+        #[cfg(target_os = "macos")]
+        {
+            Some(Self::row(
+                "Passkeys made in Trek",
+                "Sign in with passkeys you make in Trek's Browser, behind Touch ID. Apple lets only approved web browsers use the ones in Apple Passwords. Applies to new tabs.",
+                self.switch("browser-passkeys", !s.browser.passkeys_off, |s, v| {
+                    s.browser.passkeys_off = !v;
+                    crate::panels::browser::set_passkeys(v);
+                }),
+                cx,
+            ))
         }
-        vec![Self::heading("Passkeys", cx), ui::group(rows, cx)]
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (s, cx);
+            None
+        }
+    }
+
+    /// Passwords & Keys › Passkeys (macOS): the ones made in Trek's Browser, each with where its
+    /// key is and a Delete. No passkeys, no section.
+    #[cfg(target_os = "macos")]
+    fn passkeys_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let kept = match trek_passkeys::Store::default().list() {
+            Ok(kept) if kept.is_empty() => return vec![],
+            Ok(kept) => kept,
+            Err(why) => {
+                return vec![
+                    self.section(None, "Passkeys", "", cx),
+                    div()
+                        .id("passkeys-error")
+                        .text_size(px(text::BODY))
+                        .text_color(cx.theme().red)
+                        .child(why)
+                        .into_any_element(),
+                ];
+            }
+        };
+        let rows = kept
+            .into_iter()
+            .enumerate()
+            .map(|(ix, passkey)| {
+                let mut about = vec![format!(
+                    "{} · added {}",
+                    passkey.account(),
+                    relative_ago(passkey.created as i64 * 1000)
+                )];
+                if let Some(used) = passkey.last_used {
+                    about.push(format!("last used {}", relative_ago(used as i64 * 1000)));
+                }
+                about.push(format!("kept in the {}", trek_passkeys::kept_in(&passkey)));
+                let (view, site) = (cx.entity().downgrade(), passkey.rp_id.clone());
+                let delete = Button::new(("passkey-delete", ix))
+                    .small()
+                    .outline()
+                    .label("Delete")
+                    .on_click(move |_, window, cx| {
+                        confirm_delete_passkey(view.clone(), &passkey, window, cx)
+                    });
+                Self::row(site, about.join(" · "), delete, cx)
+            })
+            .collect();
+        vec![
+            self.section(
+                None,
+                "Passkeys",
+                "Made in Trek's Browser, which signs you in with them.",
+                cx,
+            ),
+            ui::group(rows, cx),
+        ]
     }
 
     fn switch(&self, id: &'static str, on: bool, f: fn(&mut Settings, bool)) -> Switch {
@@ -1408,6 +1502,94 @@ impl SettingsView {
             .font_semibold()
             .text_color(cx.theme().foreground)
             .child(text.to_string())
+            .into_any_element()
+    }
+
+    /// A section's heading with a line on what it's for, if it needs one. `place`: what a link
+    /// to it names (`SettingsSection`), which scrolls the page to here.
+    fn section(
+        &self,
+        place: Option<SettingsSection>,
+        title: &str,
+        about: &str,
+        cx: &App,
+    ) -> AnyElement {
+        self.section_below(px(36.), place, title, about, cx)
+    }
+
+    /// A page's first section: no room above it for a section before.
+    fn first_section(
+        &self,
+        place: Option<SettingsSection>,
+        title: &str,
+        about: &str,
+        cx: &App,
+    ) -> AnyElement {
+        self.section_below(px(0.), place, title, about, cx)
+    }
+
+    fn section_below(
+        &self,
+        above: Pixels,
+        place: Option<SettingsSection>,
+        title: &str,
+        about: &str,
+        cx: &App,
+    ) -> AnyElement {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            shown::text(title);
+            shown::text(about);
+        }
+        let theme = cx.theme();
+        let (landing, scroll) = (self.landing.clone(), self.scroll.clone());
+        div()
+            .relative()
+            .pt(above)
+            .pb(px(if about.is_empty() { 10. } else { 14. }))
+            .text_size(px(text::BODY))
+            .child(
+                div()
+                    .font_semibold()
+                    .text_color(theme.foreground)
+                    .child(title.to_string()),
+            )
+            .when(!about.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pt(px(3.))
+                        .max_w(px(560.))
+                        .line_height(relative(1.5))
+                        .text_color(theme.muted_foreground)
+                        .child(about.to_string()),
+                )
+            })
+            .when_some(place, |el, place| {
+                el.child(
+                    canvas(
+                        move |bounds, window, _| {
+                            if landing.get() != Some(place) {
+                                return;
+                            }
+                            landing.set(None);
+                            let down = bounds.top() - scroll.bounds().top() - scroll.offset().y;
+                            // Already in the page's first screen: its top says where one is.
+                            let to = if down < scroll.bounds().size.height * 0.4 {
+                                px(0.)
+                            } else {
+                                down
+                            };
+                            scroll.set_offset(point(px(0.), -to));
+                            window.request_animation_frame();
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            })
             .into_any_element()
     }
 
@@ -2060,14 +2242,17 @@ impl SettingsView {
         out
     }
 
-    /// Add what's in the add row: a command line (with any `KEY=value` before it), a remote
-    /// server's URL with an optional header, or a pasted JSON config or `claude mcp add` line,
-    /// which may hold several servers. Tokens go to the Keychain, and each new server is checked.
-    /// While a server is being edited, it's replaced instead.
+    /// Add the server in Connections' field: a command line (with any `KEY=value` before it), a
+    /// remote server's URL with an optional header, or a pasted JSON config or `claude mcp add`
+    /// line, which may hold several servers. Tokens go to the Keychain, and each new server is
+    /// checked. While a server is being edited, it's replaced instead, by what's in its details.
     fn add_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use trek_core::settings::McpHeader;
         let name = self.mcp_name.read(cx).value().trim().to_string();
-        let text = self.mcp_command.read(cx).value().to_string();
+        let text = match self.mcp_editing {
+            Some(_) => self.mcp_command.read(cx).value().to_string(),
+            None => self.mcp_find.read(cx).value().to_string(),
+        };
         let mut servers = match trek_core::mcp::read_servers(&name, &text) {
             Ok(servers) => servers,
             Err(e) => return crate::toast::push(window, SharedString::from(e), cx),
@@ -2228,7 +2413,13 @@ impl SettingsView {
         if added.is_empty() {
             return;
         }
-        self.mcp_editing = None;
+        // Saved under another name, its details stay open.
+        if self.mcp_editing.take().is_some() {
+            self.mcp_open = added.first().cloned();
+        } else {
+            self.mcp_find
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
         for input in [
             &self.mcp_name,
             &self.mcp_command,
@@ -2245,8 +2436,8 @@ impl SettingsView {
         });
     }
 
-    /// Load server `name` into the add row to be edited: its command line with its environment
-    /// in front (saved values shown as …, kept unless typed over), or its URL.
+    /// Edit server `name`, in its details: its command line with its environment in front (saved
+    /// values shown as …, kept unless typed over), or its URL.
     fn edit_mcp_server(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(server) = self
             .workspace
@@ -2261,6 +2452,7 @@ impl SettingsView {
             return;
         };
         self.mcp_editing = Some(server.name.clone());
+        self.mcp_open = Some(server.name.clone());
         self.mcp_name
             .update(cx, |s, cx| s.set_value(server.name.clone(), window, cx));
         self.mcp_command
@@ -2602,7 +2794,7 @@ impl SettingsView {
             )],
             cx,
         ));
-        out.push(Self::heading("Browser", cx));
+        out.push(self.section(Some(SettingsSection::Browser), "Browser", "", cx));
         out.push(ui::group(
             vec![
                 Self::row(
@@ -2641,12 +2833,11 @@ impl SettingsView {
             ]
             .into_iter()
             .chain(self.adblock_rows(&s, cx))
+            .chain(self.passkeys_row(&s, cx))
             .chain(self.extensions_row(cx))
             .collect(),
             cx,
         ));
-        #[cfg(target_os = "macos")]
-        out.push(ui::group(vec![self.passwords_link_row(cx)], cx));
         #[cfg(any(target_os = "macos", windows))]
         {
             // On Windows the words are the PC's (`trek_phone::pc`): the same tools, reached through
@@ -2736,375 +2927,6 @@ impl SettingsView {
         out
     }
 
-    /// Settings › Connections, below its apps: the user's own MCP servers, and what each agent
-    /// already loads by itself.
-    pub(super) fn mcp_sections(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let s = self.workspace.read(cx).settings.clone();
-        let muted = cx.theme().muted_foreground;
-        let mono = cx.theme().mono_font_family.clone();
-        let probe = self.tools.value.clone();
-        let mut out = vec![];
-        out.push(Self::heading("MCP servers", cx));
-        out.push(Self::note(
-            "Servers of your own, passed to every new session on top of what each agent already loads. Type a command Trek starts or a remote server's URL, or paste the JSON config or claude mcp add line from a server's README. A remote server that asks for a sign-in gets one here, in your browser.",
-            cx,
-        ));
-        let servers = s.tools.mcp_servers.clone();
-        let locked: Vec<String> = servers
-            .iter()
-            .flat_map(|m| {
-                m.locked_secrets()
-                    .into_iter()
-                    .map(move |n| format!("{}: {n}", m.name))
-            })
-            .collect();
-        out.extend(self.locked_banner(
-            "mcp-locked",
-            locked,
-            move || {
-                for m in &servers {
-                    m.unlock_secrets();
-                }
-            },
-            cx,
-        ));
-        self.check_unchecked_mcp_servers(cx);
-        let checks = self.workspace.read(cx).mcp_checks.clone();
-        let sign_ins = self.workspace.read(cx).mcp_sign_ins.clone();
-        let editing = self.mcp_editing.clone();
-        let tools_open = self.mcp_tools_open.clone();
-        let mut rows: Vec<AnyElement> = s
-            .tools
-            .mcp_servers
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let name = m.name.clone();
-                let (check, sign_in) = (checks.get(&m.name), sign_ins.get(&m.name));
-                let showing_tools = tools_open.as_deref() == Some(m.name.as_str());
-                let listed = trek_core::mcp_catalog::of(m);
-                // The last account of a kind that signs in, working, offers another.
-                let another = listed.filter(|e| {
-                    e.takes_accounts()
-                        && matches!(check, Some(McpCheck::Works(_)))
-                        && sign_in.is_none()
-                        && e.accounts(&s.tools.mcp_servers)
-                            .last()
-                            .is_some_and(|last| last.name == m.name)
-                });
-                let controls = h_flex()
-                    .gap_1()
-                    .children(another.map(|entry| {
-                        div().pr_1().child(
-                            Button::new(SharedString::from(format!("mcp-another-{i}")))
-                                .small()
-                                .ghost()
-                                .icon(IconName::Plus)
-                                .label("Add account")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.workspace
-                                        .update(cx, |ws, cx| ws.add_mcp_account(entry, cx))
-                                })),
-                        )
-                    }))
-                    .children(
-                        self.mcp_next_step(i, m, check, sign_in, cx)
-                            .map(|step| div().pr_1().child(step)),
-                    )
-                    .child(
-                        ui::icon_button(
-                            SharedString::from(format!("mcp-tools-{i}")),
-                            crate::assets::Lucide::ListChecks,
-                            if showing_tools {
-                                "Hide its tools"
-                            } else {
-                                "Choose its tools"
-                            },
-                        )
-                        .selected(showing_tools)
-                        .on_click(cx.listener({
-                            let name = name.clone();
-                            move |this, _, _, cx| this.toggle_mcp_tools(&name, cx)
-                        })),
-                    )
-                    .child(
-                        ui::icon_button(
-                            SharedString::from(format!("mcp-check-{i}")),
-                            IconName::RefreshCw,
-                            "Check it works",
-                        )
-                        .on_click(cx.listener({
-                            let name = name.clone();
-                            move |this, _, _, cx| {
-                                this.workspace
-                                    .update(cx, |ws, cx| ws.check_mcp_server(&name, cx))
-                            }
-                        })),
-                    )
-                    .child(
-                        ui::icon_button(
-                            SharedString::from(format!("mcp-edit-{i}")),
-                            crate::assets::Lucide::Pencil,
-                            "Edit",
-                        )
-                        .on_click(cx.listener({
-                            let name = name.clone();
-                            move |this, _, window, cx| this.edit_mcp_server(&name, window, cx)
-                        })),
-                    )
-                    .child(
-                        ui::icon_button(
-                            SharedString::from(format!("mcp-del-{i}")),
-                            IconName::Delete,
-                            "Remove",
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.mcp_editing.as_deref() == Some(name.as_str()) {
-                                this.mcp_editing = None;
-                            }
-                            if this.mcp_tools_open.as_deref() == Some(name.as_str()) {
-                                this.mcp_tools_open = None;
-                            }
-                            // Its tokens go with it; another account of its kind stays.
-                            this.workspace
-                                .update(cx, |ws, cx| ws.remove_mcp_server(&name, cx))
-                        })),
-                    )
-                    .child(
-                        div().pl_2().child(
-                            Switch::new(SharedString::from(format!("mcp-on-{i}")))
-                                .checked(m.enabled)
-                                .on_click(cx.listener(move |this, v: &bool, _, cx| {
-                                    let v = *v;
-                                    this.workspace.update(cx, |ws, cx| {
-                                        if let Some(m) = ws.settings.tools.mcp_servers.get_mut(i) {
-                                            m.enabled = v;
-                                        }
-                                        ws.save_settings(cx);
-                                    })
-                                })),
-                        ),
-                    );
-                let transport = if m.is_http() { "Remote" } else { "Command" };
-                // An account of a listed kind is named by who signed in (its kind is its logo
-                // and its line); before that, by its kind.
-                let who = m.signed_in_as.trim();
-                let shown = match listed {
-                    Some(entry) if entry.takes_accounts() && !who.is_empty() => who.to_string(),
-                    Some(entry) if entry.takes_accounts() => entry.name.to_string(),
-                    _ => m.name.clone(),
-                };
-                let title = h_flex()
-                    .gap(px(8.))
-                    .child(shown)
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("mcp-transport-{i}")))
-                            .test_support()
-                            .px(px(6.))
-                            .rounded_pill()
-                            .bg(cx.theme().foreground.opacity(0.07))
-                            .text_size(px(text::META))
-                            .font_normal()
-                            .text_color(muted)
-                            .child(transport),
-                    )
-                    .when(editing.as_deref() == Some(m.name.as_str()), |el| {
-                        el.child(
-                            div()
-                                .text_size(px(text::META))
-                                .font_normal()
-                                .text_color(muted)
-                                .child("Editing below"),
-                        )
-                    });
-                let mut line = match listed {
-                    Some(entry) if entry.takes_accounts() && !who.is_empty() => {
-                        format!("{} · {}", entry.name, m.summary())
-                    }
-                    _ => m.summary(),
-                };
-                let headers: Vec<&str> = m.headers.iter().map(|h| h.name.as_str()).collect();
-                if !headers.is_empty() {
-                    line = format!("{line} · sends {}", headers.join(", "));
-                }
-                let env: Vec<&str> = m.env.iter().map(|e| e.name.as_str()).collect();
-                if !env.is_empty() {
-                    line = format!("{line} · with {}", env.join(", "));
-                }
-                let status = Self::mcp_server_status(i, m, check, sign_in, cx);
-                let mark = Self::mcp_mark(m, cx);
-                let row = Self::integration(mark, title, line, status, controls, cx);
-                if showing_tools {
-                    v_flex()
-                        .w_full()
-                        .child(row)
-                        .child(self.mcp_tools_panel(i, m, check, cx))
-                        .into_any_element()
-                } else {
-                    row
-                }
-            })
-            .collect();
-        let remote = trek_core::settings::is_mcp_url(&self.mcp_command.read(cx).value());
-        let add_label = if editing.is_some() { "Save" } else { "Add" };
-        rows.push(
-            v_flex()
-                .w_full()
-                .py(px(12.))
-                .gap_2()
-                .when_some(editing.clone(), |el, name| {
-                    el.child(
-                        div()
-                            .id("mcp-editing")
-                            .test_support()
-                            .text_size(px(text::BODY))
-                            .text_color(muted)
-                            .child(format!("Editing {name}. A value shown as … stays as saved unless you type over it.")),
-                    )
-                })
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(div().w(px(150.)).child(Input::new(&self.mcp_name).id("mcp-name").small()))
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.mcp_command).id("mcp-command").small()))
-                        .when(editing.is_some(), |el| {
-                            el.child(Button::new("mcp-cancel").small().ghost().label("Cancel").on_click(cx.listener(|this, _, window, cx| this.cancel_mcp_edit(window, cx))))
-                        })
-                        .child(
-                            Button::new("mcp-add")
-                                .small()
-                                .outline()
-                                .when(editing.is_none(), |b| b.icon(IconName::Plus))
-                                .label(add_label)
-                                .on_click(cx.listener(|this, _, window, cx| this.add_mcp_server(window, cx))),
-                        ),
-                )
-                // A remote server may want a token: its header goes along, its value to the Keychain.
-                .when(remote, |el| {
-                    el.child(
-                        h_flex()
-                            .id("mcp-header-row")
-                            .test_support()
-                            .w_full()
-                            .gap_2()
-                            .child(div().w(px(150.)).child(Input::new(&self.mcp_header_name).small()))
-                            .child(div().flex_1().min_w_0().child(Input::new(&self.mcp_header_value).small()))
-                            // Lines the fields up with the ones above.
-                            .when(editing.is_some(), |el| el.child(div().invisible().child(Button::new("mcp-cancel-spacer").small().ghost().label("Cancel"))))
-                            .child(div().invisible().child(Button::new("mcp-add-spacer").small().outline().when(editing.is_none(), |b| b.icon(IconName::Plus)).label(add_label))),
-                    )
-                })
-                .into_any_element(),
-        );
-        out.push(ui::group(rows, cx));
-        out.extend(self.mcp_catalog_section(cx));
-
-        out.push(Self::heading("In your agents", cx));
-        out.push(Self::note(
-            "What each agent already loads by itself. Trek reads it and leaves it as it is.",
-            cx,
-        ));
-        let ws = self.workspace.read(cx);
-        let mut rows = vec![];
-        if probe.is_none() {
-            rows.push(
-                div()
-                    .id("tools-reading")
-                    .test_support()
-                    .py(px(16.))
-                    .text_size(px(text::BODY))
-                    .text_color(muted)
-                    .child("Reading your agents' setup…")
-                    .into_any_element(),
-            );
-        }
-        for (agent, names) in probe
-            .as_ref()
-            .map(|p| p.agent_mcp.clone())
-            .unwrap_or_default()
-        {
-            rows.push(Self::row(
-                format!("{agent} MCP servers"),
-                if names.is_empty() {
-                    "None".to_string()
-                } else {
-                    names.join(", ")
-                },
-                div()
-                    .text_size(to_rems(text::META))
-                    .text_color(muted)
-                    .child(names.len().to_string()),
-                cx,
-            ));
-        }
-        for agent in [AgentId::ClaudeCode, AgentId::Codex] {
-            if let Some(st) = ws.agent_status.get(&agent.key()) {
-                let skills: Vec<String> = st
-                    .commands
-                    .iter()
-                    .filter(|c| c.kind == trek_agents::CommandKind::Skill)
-                    .map(|c| c.name.clone())
-                    .collect();
-                if !skills.is_empty() {
-                    rows.push(Self::row(
-                        format!("{} skills", agent.display_name()),
-                        format!(
-                            "Type $ in the composer to use one. {}",
-                            skills
-                                .iter()
-                                .take(12)
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                        div()
-                            .text_size(to_rems(text::META))
-                            .text_color(muted)
-                            .child(skills.len().to_string()),
-                        cx,
-                    ));
-                }
-            }
-        }
-        if let Some(plugins) = probe.map(|p| p.plugins) {
-            rows.push(Self::row(
-                "Claude Code plugins",
-                if plugins.is_empty() {
-                    "None installed".to_string()
-                } else {
-                    plugins.join(", ")
-                },
-                div()
-                    .font_family(mono)
-                    .text_size(to_rems(text::META))
-                    .text_color(muted)
-                    .child(plugins.len().to_string()),
-                cx,
-            ));
-        }
-        out.push(ui::group(rows, cx));
-        out.push(
-            h_flex()
-                .pt_3()
-                .child(
-                    Button::new("tools-refresh")
-                        .small()
-                        .outline()
-                        .loading(self.tools.loading())
-                        .icon(IconName::RefreshCw)
-                        .label("Check again")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.tools.invalidate();
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        );
-        out
-    }
-
     fn content(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let page = self.page(cx);
         self.probe_page(page, cx);
@@ -3122,15 +2944,14 @@ impl SettingsView {
             SettingsPage::Agents => out.extend(self.agents_page(cx)),
             SettingsPage::Connections => out.extend(self.connections_page(cx)),
             SettingsPage::Tools => out.extend(self.tools_page(cx)),
-            #[cfg(target_os = "macos")]
             SettingsPage::Passwords => out.extend(self.passwords_page(&s, cx)),
-            #[cfg(not(target_os = "macos"))]
-            SettingsPage::Passwords => {}
             SettingsPage::Mobile => out.extend(self.mobile_page(&s, cx)),
             SettingsPage::Skills => out.extend(self.skills_page(cx)),
             SettingsPage::Snapshots => out.extend(self.snapshots_page(&s, cx)),
-            SettingsPage::ApiKeys => out.extend(self.api_keys_page(cx)),
-            SettingsPage::LocalModels => out.extend(self.local_models_page(cx)),
+            SettingsPage::Models => {
+                out.extend(self.api_keys_section(cx));
+                out.extend(self.local_models_section(cx));
+            }
             SettingsPage::Permissions => out.extend(self.permissions_page(&s, cx)),
             SettingsPage::Import => {
                 let ws = self.workspace.read(cx);
@@ -3526,6 +3347,14 @@ impl Render for SettingsView {
             .is_some_and(|was| was != page)
         {
             self.scroll.set_offset(point(px(0.), px(0.)));
+            self.landing.set(None);
+        }
+        // Only a look at what's asked for: nothing else on the workspace changes.
+        if let Some(asked) = self
+            .workspace
+            .update(cx, |ws, _| ws.settings_section.take())
+        {
+            self.landing.set(Some(asked));
         }
         div()
             .id("settings-content")
@@ -3568,7 +3397,8 @@ impl Render for SettingsView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
-    use super::{STARTED_FOR, SettingsPage, Started, is_started, page_named};
+    use super::{STARTED_FOR, SettingsPage, SettingsSection, Started, is_started, place_named};
+    use crate::workspace::SettingsPlace;
 
     #[test]
     fn the_legal_note_reads_as_one_paragraph() {
@@ -3616,12 +3446,91 @@ mod tests {
 
     #[test]
     fn pages_resolve_by_label() {
-        assert_eq!(page_named("updates"), Some(SettingsPage::Updates));
-        assert_eq!(page_named(" API-Keys "), Some(SettingsPage::ApiKeys));
+        let page = |name: &str| place_named(name).map(|p| (p.page, p.section));
+        assert_eq!(page("updates"), Some((SettingsPage::Updates, None)));
+        assert_eq!(page(" Models "), Some((SettingsPage::Models, None)));
+        assert_eq!(page("passwords"), Some((SettingsPage::Passwords, None)));
+        assert_eq!(page("phone"), Some((SettingsPage::Mobile, None)));
         assert_eq!(
-            page_named("agents-&-subscriptions"),
-            Some(SettingsPage::Agents)
+            page("agents-&-subscriptions"),
+            Some((SettingsPage::Agents, None))
         );
-        assert_eq!(page_named("nowhere"), None);
+        assert_eq!(page("nowhere"), None);
+        // Every page by its own name, the one that leaves the list included.
+        for p in super::all_pages() {
+            let name = p.label().to_lowercase().replace(' ', "-");
+            assert_eq!(page(&name), Some((p, None)), "{name}");
+        }
+    }
+
+    /// One idea, one icon: no two pages of the list share one, nor does one share the icon of
+    /// what the sidebar holds.
+    #[test]
+    fn every_page_in_the_list_has_an_icon_of_its_own() {
+        use crate::icons::Mark;
+        use gpui_kit::component::IconNamed as _;
+        let pages: Vec<SettingsPage> = super::NAV_GROUPS
+            .iter()
+            .flat_map(|(_, pages)| pages.iter().copied())
+            .collect();
+        assert_eq!(pages.len(), 20, "19, and Get Set Up until it's done");
+        let mut seen = std::collections::HashMap::new();
+        let sidebar = [
+            Mark::NewThread,
+            Mark::Basecamp,
+            Mark::Notes,
+            Mark::Study,
+            Mark::Bots,
+        ];
+        for (what, mark) in sidebar
+            .into_iter()
+            .map(|m| (format!("{m:?} in the sidebar"), m))
+            .chain(
+                pages
+                    .into_iter()
+                    .map(|p| (p.label().to_string(), super::page_mark(p))),
+            )
+        {
+            let icon = mark.path().to_string();
+            if let Some(other) = seen.insert(icon.clone(), what.clone()) {
+                panic!("{what} and {other} are both {icon}");
+            }
+        }
+    }
+
+    /// What a page was called before it moved lands on the part that holds it now: links, docs
+    /// and the phone still say these.
+    #[test]
+    fn old_names_land_on_the_part_that_moved() {
+        for (name, page, section) in [
+            (
+                "api-keys",
+                SettingsPage::Models,
+                Some(SettingsSection::ApiKeys),
+            ),
+            (
+                "Local-Models",
+                SettingsPage::Models,
+                Some(SettingsSection::LocalModels),
+            ),
+            (
+                "password-managers",
+                SettingsPage::Passwords,
+                Some(SettingsSection::PasswordManagers),
+            ),
+            ("passwords-&-passkeys", SettingsPage::Passwords, None),
+            (
+                "passkeys",
+                SettingsPage::Tools,
+                Some(SettingsSection::Browser),
+            ),
+            ("tools-&-mcp", SettingsPage::Tools, None),
+        ] {
+            assert_eq!(
+                place_named(name),
+                Some(SettingsPlace { page, section }),
+                "{name}"
+            );
+        }
     }
 }

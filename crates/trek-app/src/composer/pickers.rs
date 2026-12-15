@@ -11,7 +11,9 @@ use crate::palette;
 use crate::scale::{radius, text, to_rems};
 use crate::ui::Tip as _;
 use crate::ui::{self, Pill};
-use crate::workspace::{Prefs, Route, Scope, Workspace};
+use crate::workspace::{
+    Prefs, Route, Scope, SettingsPage, SettingsPlace, SettingsSection, Workspace, WorkspaceEvent,
+};
 use gpui_kit::component::input::{InlineToken, Input, InputState, TextareaState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::switch::Switch;
@@ -1220,8 +1222,7 @@ fn model_panel<H: PickerHost>(
     let search = host.pickers_ref().model_search.clone();
     // What an empty list says, and where to put it right: a provider that gave no models (not
     // running, no key) isn't "no match".
-    let (empty_text, fix): (String, Option<crate::workspace::SettingsPage>) = {
-        use crate::workspace::SettingsPage;
+    let (empty_text, fix): (String, Option<SettingsPlace>) = {
         if is_inflight {
             ("Loading models…".into(), None)
         } else {
@@ -1232,7 +1233,7 @@ fn model_panel<H: PickerHost>(
                 ),
                 Rail::Unready(_) => (
                     unready_note.clone().unwrap_or_default(),
-                    Some(SettingsPage::Agents),
+                    Some(SettingsPlace::from(SettingsPage::Agents)),
                 ),
                 Rail::Agent(_) if searching => ("No models match.".into(), None),
                 Rail::Agent(AgentId::Direct(provider)) => {
@@ -1241,12 +1242,12 @@ fn model_panel<H: PickerHost>(
                         let running = host.workspace().read(cx).local_server_running(provider);
                         (
                             no_local_models(provider, &name, running),
-                            Some(SettingsPage::LocalModels),
+                            Some(SettingsSection::LocalModels.into()),
                         )
                     } else {
                         (
                             format!("No models came back from {name}. Check its key."),
-                            Some(SettingsPage::ApiKeys),
+                            Some(SettingsSection::ApiKeys.into()),
                         )
                     }
                 }
@@ -1322,7 +1323,7 @@ fn model_panel<H: PickerHost>(
                                         .text_size(to_rems(text::LABEL))
                                         .text_color(theme.muted_foreground)
                                         .child(empty_text)
-                                        .when_some(fix, |el, page| {
+                                        .when_some(fix, |el, place| {
                                             el.child(
                                                 div()
                                                     .id("model-fix")
@@ -1330,19 +1331,17 @@ fn model_panel<H: PickerHost>(
                                                     .cursor_pointer()
                                                     .text_color(theme.foreground)
                                                     .hover(|s| s.underline())
-                                                    .child(format!("Open {}", page.label()))
+                                                    .child(format!("Open {}", place.page.label()))
                                                     .on_click(cx.listener(
                                                         move |this: &mut H, _, _, cx| {
-                                                            let route = Route::Settings(page);
                                                             let main =
                                                                 this.scope().in_main_window();
                                                             this.workspace().update(
                                                                 cx,
                                                                 |ws, cx| {
-                                                                    if main {
-                                                                        ws.navigate(route, cx)
-                                                                    } else {
-                                                                        ws.show_in_main(route, cx)
+                                                                    ws.open_settings(place, cx);
+                                                                    if !main {
+                                                                        cx.emit(WorkspaceEvent::ActivateMain);
                                                                     }
                                                                 },
                                                             );
@@ -2008,8 +2007,8 @@ pub fn picker<H: PickerHost>(host: &H, cx: &mut Context<H>) -> Option<AnyElement
                     .children(items.into_iter().enumerate().map(|(i, item)| {
                         let icon = match item.icon {
                             PickIcon::Command => Icon::new(IconName::SquareTerminal),
-                            PickIcon::Skill => Icon::new(crate::assets::Lucide::Sparkle),
-                            PickIcon::Agent => Icon::new(IconName::Bot),
+                            PickIcon::Skill => Icon::new(crate::icons::Mark::Skills),
+                            PickIcon::Agent => Icon::new(crate::icons::Mark::Agents),
                             PickIcon::File => Icon::new(IconName::File),
                             PickIcon::Folder => Icon::new(IconName::Folder),
                         };

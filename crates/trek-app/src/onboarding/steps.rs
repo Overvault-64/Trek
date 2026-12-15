@@ -433,7 +433,7 @@ impl Onboarding {
                     .w(px(COLUMN))
                     .pt(px(30.))
                     .gap(px(10.))
-                    .child(point(Icon::new(IconName::Bot), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
+                    .child(point(Icon::new(crate::icons::Mark::Agents), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
                     .child(point(Icon::new(crate::assets::Lucide::Laptop), &format!("Kept on {this}"), "Threads, keys and settings stay here. Nothing goes through Trek's servers."))
                     .child(point(Icon::new(crate::assets::Lucide::ShieldCheck), "You decide", "How much an agent may do on its own, per thread.")),
             )
@@ -1107,7 +1107,7 @@ impl Onboarding {
             .into_any_element()
     }
 
-    /// Save the key typed for `id` (in the platform's secret store, as Settings › API Keys does).
+    /// Save the key typed for `id` (in the platform's secret store, as Settings › Models does).
     pub(super) fn save_key(
         &mut self,
         id: &'static str,

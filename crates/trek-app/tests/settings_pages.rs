@@ -7,7 +7,7 @@ use common::runs;
 use common::{Trek, open, run};
 use gpui_kit::TestAppContext;
 use std::time::Duration;
-use trek_app::workspace::{Route, SettingsPage};
+use trek_app::workspace::{Route, SettingsPage, SettingsSection};
 use trek_core::AgentId;
 use trek_core::detect::{Availability, DetectedAgent};
 
@@ -107,9 +107,7 @@ fn a_key_an_earlier_copy_saved_shows_as_locked_until_the_user_allows_access() {
         // Saved by "another build": macOS would only hand it over with the user's password.
         trek_core::keychain::plant_locked("deepseek", "sk-from-before");
         let trek = open(cx);
-        trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
-        });
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
         trek_app::settings_view::shown::take();
         trek.render(cx);
         // Opening Trek and the page read it quietly: locked, not handed to anything.
@@ -257,10 +255,10 @@ fn phone_notifications_say_a_phones_browser_needs_the_phone_server() {
             s.mobile.push = true;
         });
         trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::Mobile), cx)
+            ws.navigate(Route::Settings(SettingsPage::Notifications), cx)
         });
         trek.render(cx);
-        scroll_settings(&trek, cx, 300.);
+        scroll_settings(&trek, cx, 2000.);
         assert!(trek.visible(cx, "push-web-off"), "says why none gets them");
         assert!(!trek.visible(cx, "push-web-none"));
         // With phones let in, it says how to pair one instead.
@@ -420,6 +418,68 @@ fn the_video_tools_say_what_trek_downloads_and_how_far_it_has_got() {
     });
 }
 
+/// Passwords & Keys has no Passkeys section until one is saved: there's nothing to show, and
+/// nothing to wonder about. The switch for making them is with the Browser's settings, and says
+/// why the ones in Apple Passwords aren't here.
+#[cfg(target_os = "macos")]
+#[test]
+fn passkeys_show_only_once_there_is_one() {
+    use trek_app::settings_view::shown;
+    run(async |cx| {
+        let store = trek_passkeys::Store::default();
+        for old in store.list().unwrap() {
+            store.remove(&old.id).unwrap();
+        }
+        let trek = open(cx);
+        let said = |trek: &Trek, cx: &mut TestAppContext, page| {
+            trek.update(cx, |ws, cx| ws.open_settings(page, cx));
+            trek.render(cx);
+            shown::take();
+            trek.render(cx);
+            shown::take()
+        };
+        let page = said(&trek, cx, SettingsPage::Passwords);
+        for section in ["Your password manager", "Saved in Trek"] {
+            assert!(page.iter().any(|s| s == section), "{section}: {page:?}");
+        }
+        assert!(!page.iter().any(|s| s == "Passkeys"), "{page:?}");
+        store
+            .add(
+                serde_json::from_value(serde_json::json!({
+                    "id": "cGFzc2tleQ",
+                    "rp_id": "example.com",
+                    "user_handle": "dXNlcg",
+                    "user_name": "pat@example.com",
+                    "public_key": "",
+                    "key": "plain:",
+                    "created": 1_700_000_000,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let page = said(&trek, cx, SettingsPage::Passwords);
+        assert!(
+            page.iter().any(|s| s == "Passkeys") && page.iter().any(|s| s == "example.com"),
+            "{page:?}"
+        );
+        store.remove("cGFzc2tleQ").unwrap();
+        assert!(
+            !said(&trek, cx, SettingsPage::Passwords)
+                .iter()
+                .any(|s| s == "Passkeys")
+        );
+        let tools = said(&trek, cx, SettingsPage::Tools);
+        assert!(
+            tools.iter().any(|s| s.contains("Apple Passwords")),
+            "{tools:?}"
+        );
+        assert!(
+            tools.iter().any(|s| s == "Passkeys made in Trek"),
+            "the switch is with the Browser's own: {tools:?}"
+        );
+    });
+}
+
 #[test]
 fn a_saved_key_can_be_copied_and_says_where_it_lives() {
     run(async |cx| {
@@ -427,9 +487,7 @@ fn a_saved_key_can_be_copied_and_says_where_it_lives() {
         // and a row near the top, in view without scrolling.
         trek_core::settings::secrets::set_api_key("google", "sk-test-copy").unwrap();
         let trek = open(cx);
-        trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
-        });
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
         trek_app::settings_view::shown::take();
         trek.render(cx);
         assert!(trek.visible(cx, "copy-google"), "Copy is offered");

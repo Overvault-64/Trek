@@ -4,7 +4,7 @@
 
 A short intro (the signpost puts itself up while the hiker walks up to it: the post rises out of the ground, then the boards swing on, the upper first, and settle). **Get started** (as wide as the card row, on the theme's primary fill) finishes onboarding and opens a new thread whose composer is ready, on the best agent signed in here (`setup::best_agent`: Claude Code, Codex, other vendors' agents, an API key, a local model, the mock last). **Set up first** walks the steps instead: Appearance (theme tiles, glass and frost, reduce motion, text size), Agents (scan of the agent CLIs, signed in or not, subscription or API key, with Install and Sign in run in the terminal dock; Install uses each vendor's own installer, and for the npm-only agents (Amp, Pi; OpenCode on Windows) on a computer without npm Trek first installs Node.js from nodejs.org into its data folder, or says so when an install stopped for want of npm), API keys, Local models (Ollama, LM Studio, llama.cpp/MLX), Approvals, Phone & machines, and Finish (summary with Change links, first project, Start a thread).
 
-The rest of setup is a checklist, not a gate: **Settings › Get Set Up** lists every step (and, on a Mac, the permissions list), ticking off what's set up or was opened; each item opens its step alone with **Done** back to the checklist. A small card under the new-thread composer ("Set up the rest when you like · 2 of 7 done") opens it, and its × puts it away for good (Get Set Up has a switch to bring it back).
+The rest of setup is a checklist, not a gate: **Settings › Get Set Up** lists every step (and, on a Mac, the permissions list), ticking off what's set up or was opened; each item opens its step alone with **Done** back to the checklist. A small card under the new-thread composer ("Set up the rest when you like · 2 of 7 done") opens it, and its × puts it away for good. The page and the card come and go together (`Workspace::setup_left`): both are there while something's left, and both go once everything's done or **Finish setup** (`setup-finish`) is pressed, the page from Settings' list and ⌘K too. They don't come back by themselves when a step comes undone. **Settings › General › System › Setup** (`show-setup`, **Go through setup again**) opens the page again.
 
 **No agent ready** (no CLI signed in, no API key, no local model): the new-thread screen shows a panel over the composer that installs and signs in to Claude Code (or signs in to an installed Claude Code or Codex) in place, without a terminal: each line the installer prints, then "Finish signing in in your browser" with the sign-in page; Cancel stops it; a failure offers Try again or Do it in a terminal. "Or use an API key · a local model · another agent" lead to their Settings pages.
 
@@ -14,7 +14,7 @@ Onboarding shows on a first run and once more when `ONBOARDING_VERSION` (`crates
 
 ## Reach it as a user
 
-First launch; **Settings → Get Set Up** (or the card under a new thread); **Settings → General → Show onboarding again**; ⌘K **Show onboarding**.
+First launch; **Settings → Get Set Up** (or the card under a new thread); **Settings → General → Setup → Go through setup again**; ⌘K **Go through setup again**; the first-run steps in order are **Go step by step** (`setup-from-start`) on the page.
 
 ## Reach it with the CLI
 

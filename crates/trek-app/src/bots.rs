@@ -1385,18 +1385,14 @@ impl BotsView {
             })
             .when(trek, |el| {
                 el.child(
-                    ui::icon_button(
-                        "bot-new-chat",
-                        crate::assets::Lucide::SquarePen,
-                        "New thread",
-                    )
-                    .selected(fresh)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.fresh.remove(&id) {
-                            this.fresh.insert(id.clone());
-                        }
-                        cx.notify();
-                    })),
+                    ui::icon_button("bot-new-chat", crate::icons::Mark::NewThread, "New thread")
+                        .selected(fresh)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.fresh.remove(&id) {
+                                this.fresh.insert(id.clone());
+                            }
+                            cx.notify();
+                        })),
                 )
             })
             .when(bot.platform == Platform::Muse, |el| {

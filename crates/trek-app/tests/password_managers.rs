@@ -563,7 +563,7 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         stand_in_op(&made_up_value());
         let trek = open_with(cx, |_| {});
         trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+            ws.navigate(Route::Settings(SettingsPage::Passwords), cx)
         });
         cx.simulate_window_resize(
             trek.window,
@@ -576,7 +576,8 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
             trek.render(cx);
             shown::take()
         };
-        // 1Password is there and off; Bitwarden's CLIs aren't; no Apple Passwords row.
+        // 1Password is there and off; Bitwarden's CLIs aren't, so it's one to choose; no Apple
+        // Passwords row.
         trek.wait_until(cx, "the rows' read", |trek, cx| {
             said(trek, cx)
                 .iter()
@@ -584,16 +585,11 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         })
         .await;
         let all = said(&trek, cx);
-        for name in trek_core::secrets::reference::Provider::ALL.map(|p| p.name()) {
+        for name in ["Your password manager", "1Password", "Saved in Trek"] {
             assert!(all.iter().any(|t| t == name), "{name} in {all:?}");
         }
         assert!(!all.iter().any(|t| t.contains("Apple Passwords")));
         assert!(trek.visible(cx, "secrets-1password-switch"));
-        // Install where a package manager can fetch the CLI (Homebrew, winget), else a link.
-        assert!(
-            trek.visible(cx, "secrets-bitwarden-install")
-                || trek.visible(cx, "secrets-bitwarden-get")
-        );
         trek.click(cx, "secrets-1password-switch");
         trek.wait(cx, "on", |ws| ws.settings.secrets.one_password)
             .await;
@@ -615,17 +611,25 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         assert!(trek.visible(cx, "secrets-activity-sheet"));
         trek.click(cx, "secrets-activity-done");
 
-        // The integrations sheet finds them under a search, and a card opens the manager's sheet.
+        // The integrations sheet isn't where they're listed, but a search for one finds it, and
+        // its card goes to its page with its own sheet open.
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+        });
+        trek.render(cx);
         trek.click(cx, "mcp-browse");
         trek.render(cx);
-        trek.type_text(cx, "password");
+        assert!(!trek.visible(cx, "mkt-manager-1password"));
+        trek.type_text(cx, "bitwarden");
         trek.render(cx);
         cx.run_until_parked();
-        assert!(trek.visible(cx, "mkt-manager-1password"));
         assert!(trek.visible(cx, "mkt-manager-bitwarden-secrets"));
         trek.click(cx, "mkt-manager-bitwarden");
         cx.run_until_parked();
         trek.render(cx);
+        assert!(trek.read(cx, |ws, _| {
+            ws.route == Route::Settings(SettingsPage::Passwords)
+        }));
         assert!(trek.visible(cx, "secrets-sheet"));
         assert!(
             trek.visible(cx, "secrets-sheet-get"),

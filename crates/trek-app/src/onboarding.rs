@@ -314,7 +314,7 @@ pub struct LocalServer {
     pub models: Vec<String>,
     /// Its command-line tool is installed (it can be started from here).
     pub installed: bool,
-    /// Not switched off (here or in Settings › Local Models).
+    /// Not switched off (here or in Settings › Models).
     pub enabled: bool,
 }
 
@@ -340,18 +340,15 @@ impl LocalServer {
     /// What a server that's running with no model yet says: how to get one in this server
     /// (Ollama's `pull` was said of LM Studio and llama.cpp too).
     pub fn no_models_yet(&self) -> String {
+        format!("Running, with no models yet. {}", self.get_a_model())
+    }
+
+    /// How to get a model in this server.
+    pub fn get_a_model(&self) -> String {
         match self.id {
-            "ollama" => {
-                "Running, with no models yet. Pull one, e.g. ollama pull qwen3-coder".into()
-            }
-            "lmstudio" => format!(
-                "Running, with no models yet. Download one in {} and load it.",
-                self.name
-            ),
-            _ => format!(
-                "Running, with no models yet. Start {} with a model file.",
-                self.name
-            ),
+            "ollama" => "Pull one, e.g. ollama pull qwen3-coder".into(),
+            "lmstudio" => format!("Download one in {} and load it.", self.name),
+            _ => format!("Start {} with a model file.", self.name),
         }
     }
 }

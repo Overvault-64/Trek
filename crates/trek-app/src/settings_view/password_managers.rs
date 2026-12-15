@@ -1,6 +1,12 @@
-//! Settings › Connections › Password managers (`trek_core::secrets`): Trek's own Keychain
-//! store, 1Password, Bitwarden and Bitwarden Secrets Manager, as rows of the same shape as the
-//! apps above, each with a sheet that sets it up; and Activity, the audit log and the grants.
+//! Settings › Passwords & Keys: what is kept where, and who uses it (`trek_core::secrets`).
+//!
+//! - **Your password manager**: 1Password, Bitwarden (its vault and its Secrets Manager), Doppler
+//!   and Infisical. The ones in use have a row each; the rest are behind "Use another", each with
+//!   a sheet that sets it up.
+//! - **Saved in Trek**: the keys the user gave Trek for their agents (`keychain://NAME`), one row
+//!   each.
+//! - **Website passwords** and **Passkeys**: the Browser's own (macOS, `passwords.rs`).
+//! - **Activity**: the audit log and the grants.
 //!
 //! Agents name a secret by reference and Trek fetches it after the user's yes on the thread's
 //! card; they never see a value. Tokens typed here go to the build-tied Keychain and nowhere
@@ -8,14 +14,16 @@
 //! memory until it quits. Apple's Passwords app has no way in for other apps, so it has no row.
 
 use super::connections::Tone;
-use super::{Probe, SettingsView};
+use super::{Probe, SettingsView, relative_ago};
+use crate::icons::Mark;
 use crate::scale::text;
-use crate::workspace::{Workspace, WorkspaceEvent};
+use crate::workspace::{SettingsSection, Workspace, WorkspaceEvent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
+    h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -44,7 +52,7 @@ pub(crate) fn install_page(provider: Provider) -> &'static str {
 /// What agents do with each, as its row says.
 pub(crate) fn about(provider: Provider) -> &'static str {
     match provider {
-        Provider::Trek => "Secrets kept in Trek alone. Agents use them as keychain://NAME.",
+        Provider::Trek => "Agents use it as keychain://NAME, after your yes each time.",
         Provider::OnePassword => {
             "Agents use your logins and keys as op://vault/item/field. 1Password asks you to unlock it itself."
         }
@@ -56,7 +64,7 @@ pub(crate) fn about(provider: Provider) -> &'static str {
         Provider::Infisical => {
             "Agents use your machine identity's secrets as infisical://project/environment/NAME."
         }
-        // Settings › Passwords & Passkeys has these; no row here.
+        // Website passwords has these; no row here.
         Provider::Vault => "Trek fills the logins you saved into pages for agents.",
     }
 }
@@ -162,30 +170,8 @@ pub(crate) fn status(
     };
     let off = |what: String| (Tone::Quiet, "Off".to_string(), Some(what));
     match provider {
-        Provider::Trek => match p.keychain.len() {
-            0 => (Tone::Quiet, "No secrets yet".into(), None),
-            n => {
-                let names: Vec<&str> = p.keychain.iter().map(|(n, _)| n.as_str()).collect();
-                let locked = p.keychain.iter().filter(|(_, h)| h.is_none()).count();
-                if locked > 0 {
-                    (
-                        Tone::NeedsYou,
-                        "Allow access".into(),
-                        Some(format!("Another build of Trek saved {locked} of them")),
-                    )
-                } else {
-                    (
-                        Tone::Good,
-                        if n == 1 {
-                            "1 secret".into()
-                        } else {
-                            format!("{n} secrets")
-                        },
-                        Some(names.join(", ")),
-                    )
-                }
-            }
-        },
+        // A row for each key instead (`key_row`).
+        Provider::Trek => (Tone::Quiet, String::new(), None),
         Provider::OnePassword => match &p.one_password {
             OnePassword::NotInstalled => (
                 Tone::Quiet,
@@ -345,7 +331,7 @@ pub(crate) fn status(
                 }
             }
         },
-        // No row: the Browser's own passwords are under Passwords & Passkeys.
+        // No row: the Browser's own passwords are under Website passwords.
         Provider::Vault => (Tone::Quiet, String::new(), None),
     }
 }
@@ -382,6 +368,91 @@ pub(crate) fn usable(provider: Provider, p: &ManagersProbe) -> bool {
     }
 }
 
+/// Whether the user has begun with `provider`: signed in, or given Trek a token for it, whether
+/// or not that still works. Its CLI being here by itself doesn't count.
+pub(crate) fn begun(provider: Provider, p: &ManagersProbe) -> bool {
+    match provider {
+        Provider::Trek | Provider::Vault => false,
+        Provider::OnePassword => match &p.one_password {
+            OnePassword::NotInstalled => false,
+            OnePassword::DesktopApp(accounts) => !accounts.is_empty(),
+            OnePassword::ServiceAccount(_) | OnePassword::TokenLocked => true,
+        },
+        Provider::Bitwarden => {
+            !matches!(p.bitwarden, Bitwarden::NotInstalled | Bitwarden::LoggedOut)
+        }
+        Provider::BitwardenSecrets => !matches!(
+            p.bitwarden_secrets,
+            BitwardenSecrets::NotInstalled | BitwardenSecrets::NoToken
+        ),
+        Provider::Doppler => !matches!(p.doppler, Doppler::NotInstalled | Doppler::NoToken),
+        Provider::Infisical => {
+            !matches!(p.infisical, Infisical::NotInstalled | Infisical::NoIdentity)
+        }
+    }
+}
+
+/// The makers of `providers`, each once, in their order.
+fn brands(providers: &[Provider]) -> Vec<&'static str> {
+    let mut out: Vec<&str> = vec![];
+    for p in providers {
+        let brand = match p {
+            Provider::BitwardenSecrets => Provider::Bitwarden.name(),
+            p => p.name(),
+        };
+        if !out.contains(&brand) {
+            out.push(brand);
+        }
+    }
+    out
+}
+
+/// Their logos, each once.
+fn logos(providers: &[Provider]) -> Vec<&'static str> {
+    let mut out: Vec<&str> = vec![];
+    for p in providers {
+        if !out.contains(&logo_file(*p)) {
+            out.push(logo_file(*p));
+        }
+    }
+    out
+}
+
+/// "1Password", "Bitwarden or Doppler", "Bitwarden, Doppler or Infisical".
+fn or_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [most @ .., last] => format!("{} or {last}", most.join(", ")),
+    }
+}
+
+/// What a key's row says: where agents may use it without asking, and when one last did.
+fn about_key(name: &str, grants: &[Grant], events: &[audit::Event]) -> String {
+    let reference = format!("keychain://{name}");
+    let mut places: Vec<&str> = grants
+        .iter()
+        .filter(|g| g.pattern == reference)
+        .map(|g| g.project.as_str())
+        .collect();
+    places.sort_unstable();
+    places.dedup();
+    let allowed = match places.len() {
+        0 => "Asks you before each use".to_string(),
+        1 => "Allowed in 1 project".to_string(),
+        n => format!("Allowed in {n} projects"),
+    };
+    let used = events
+        .iter()
+        .filter(|e| e.kind == Some(audit::Kind::Used) && e.references.contains(&reference))
+        .map(|e| e.at)
+        .max();
+    match used {
+        Some(at) => format!("{allowed} · used {}", relative_ago(at)),
+        None => format!("{allowed} · not used yet"),
+    }
+}
+
 /// A provider's mark: its logo tile, or a key for Trek's own store.
 fn mark(provider: Provider, cx: &App) -> AnyElement {
     let tile = |path: &'static str| {
@@ -392,9 +463,7 @@ fn mark(provider: Provider, cx: &App) -> AnyElement {
         )
     };
     match provider {
-        Provider::Trek | Provider::Vault => {
-            SettingsView::icon_mark(crate::assets::Lucide::KeyRound, cx)
-        }
+        Provider::Trek | Provider::Vault => SettingsView::icon_mark(Mark::Passwords, cx),
         p => tile(logo_file(p)),
     }
 }
@@ -578,17 +647,12 @@ impl SettingsView {
                 Button::new(SharedString::from(format!("secrets-{key}-setup")))
                     .small()
                     .ghost()
-                    .label(match provider {
-                        Provider::Trek if ready => "Manage",
-                        Provider::Trek => "Add",
-                        _ if ready => "Details",
-                        _ => "Set up",
-                    })
+                    .label(if ready { "Details" } else { "Set up" })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_manager_sheet(provider, window, cx)
                     })),
             )
-            .when(ready && provider != Provider::Trek, |el| {
+            .when(ready, |el| {
                 el.child(
                     div()
                         .pl_1()
@@ -598,7 +662,7 @@ impl SettingsView {
         Self::integration(
             mark(provider, cx),
             provider.name(),
-            about(provider),
+            "",
             Self::status_line(
                 SharedString::from(format!("secrets-{key}-status")),
                 tone,
@@ -611,57 +675,248 @@ impl SettingsView {
         )
     }
 
-    /// The section: its rows, Activity, and what it's for.
-    pub(super) fn password_managers_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Settings › Passwords & Keys.
+    pub(super) fn passwords_page(
+        &mut self,
+        s: &trek_core::settings::Settings,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         self.probe_password_managers(cx);
-        let mut rows: Vec<AnyElement> = Provider::ALL
+        let mut out = self.managers_section(cx);
+        out.extend(self.saved_in_trek_section(cx));
+        #[cfg(target_os = "macos")]
+        {
+            out.extend(self.website_passwords_section(s, cx));
+            out.extend(self.passkeys_section(cx));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = s;
+        out.extend(self.secrets_activity_section(cx));
+        out
+    }
+
+    /// The managers with a row on the page, and the ones still to choose from.
+    fn managers_in_use(&self, cx: &App) -> (Vec<Provider>, Vec<Provider>) {
+        let secrets = &self.workspace.read(cx).settings.secrets;
+        let probe = self.managers.probe.value.as_ref();
+        Provider::ALL
             .into_iter()
-            .map(|p| self.manager_row(p, cx))
-            .collect();
-        let (events, _) = audit::read(audit::MAX_READ);
-        let month = chrono::Utc::now().timestamp_millis() - 30 * 86_400_000;
-        let uses = events
-            .iter()
-            .filter(|e| e.at > month && e.kind == Some(audit::Kind::Used))
-            .count();
-        let grants =
-            grants::in_memory().len() + self.workspace.read(cx).settings.secrets.grants.len();
-        let summary = match (uses, grants) {
-            (0, 0) => "No secret used yet".to_string(),
-            (u, g) => {
-                let u = if u == 1 {
-                    "1 use".into()
+            .filter(|p| *p != Provider::Trek)
+            .partition(|p| secrets.on(*p) || probe.is_some_and(|probe| begun(*p, probe)))
+    }
+
+    /// Your password manager: a row for each one in use, and one for choosing another.
+    fn managers_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (mine, others) = self.managers_in_use(cx);
+        let mut rows: Vec<AnyElement> = mine.iter().map(|p| self.manager_row(*p, cx)).collect();
+        if !others.is_empty() {
+            rows.push(Self::plain_row(
+                h_flex()
+                    .gap(px(6.))
+                    .children(logos(&others).into_iter().map(|file| {
+                        Self::mark(
+                            img(SharedString::from(file)).size(px(28.)).flex_none(),
+                            true,
+                            cx,
+                        )
+                    }))
+                    .into_any_element(),
+                if mine.is_empty() {
+                    "Connect yours"
                 } else {
-                    format!("{u} uses")
-                };
-                let g = match g {
-                    0 => String::new(),
-                    1 => " · 1 grant".into(),
-                    n => format!(" · {n} grants"),
-                };
-                format!("{u} in the last 30 days{g}")
-            }
-        };
-        rows.push(Self::integration(
-            Self::icon_mark(crate::assets::Lucide::ScrollText, cx),
-            "Activity",
-            "Every time an agent asked for a secret, who answered, and what it was used for. Grants you made per project are here too.",
-            Self::status_line("secrets-activity-status", Tone::Quiet, summary, None, cx),
-            Button::new("secrets-activity")
-                .small()
-                .ghost()
-                .label("Open")
-                .on_click(cx.listener(|this, _, window, cx| this.open_secrets_activity(window, cx))),
-            cx,
-        ));
+                    "Use another"
+                },
+                or_list(&brands(&others)),
+                Button::new("secrets-more-managers")
+                    .small()
+                    .outline()
+                    .label("Choose…")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_managers_sheet(window, cx)),
+                    ),
+                cx,
+            ));
+        }
         vec![
-            Self::heading("Password managers", cx),
-            Self::note(
-                "Agents name a secret by where it lives (op://Dev/Stripe/test-key) and Trek fetches it after your OK on the thread's card. They never see the value: Trek runs the command itself, or hands over a file for that turn alone.",
+            self.first_section(
+                Some(SettingsSection::PasswordManagers),
+                "Your password manager",
+                "Agents ask for what they need by name. You say yes, and Trek fills it in for them.",
                 cx,
             ),
             crate::ui::group(rows, cx),
         ]
+    }
+
+    /// Saved in Trek: a row for each key, and one for adding another.
+    fn saved_in_trek_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let names = self.workspace.read(cx).settings.secrets.keychain.clone();
+        let (events, _) = if names.is_empty() {
+            (vec![], audit::Integrity::Empty)
+        } else {
+            audit::read(audit::MAX_READ)
+        };
+        let mut rows: Vec<AnyElement> = names
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| self.key_row(i, name, &events, cx))
+            .collect();
+        rows.push(Self::plain_row(
+            Self::icon_mark(IconName::Plus, cx),
+            "Add a key",
+            format!(
+                "Kept in {}, for Trek only",
+                crate::words::words().your_credential_store
+            ),
+            Button::new("secrets-keychain-setup")
+                .small()
+                .outline()
+                .label("Add…")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_manager_sheet(Provider::Trek, window, cx)
+                })),
+            cx,
+        ));
+        vec![
+            self.section(
+                None,
+                "Saved in Trek",
+                "Keys you gave Trek for your agents, such as a GitHub token. Handy if you don't use a password manager.",
+                cx,
+            ),
+            crate::ui::group(rows, cx),
+        ]
+    }
+
+    /// One key saved in Trek: where agents may use it without asking, and when one last did.
+    fn key_row(
+        &self,
+        i: usize,
+        name: String,
+        events: &[audit::Event],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has = self
+            .managers
+            .probe
+            .value
+            .as_ref()
+            .and_then(|p| p.keychain.iter().find(|(n, _)| *n == name))
+            .map(|(_, has)| *has);
+        let mut grants = grants::in_memory();
+        grants.extend(
+            self.workspace
+                .read(cx)
+                .settings
+                .secrets
+                .grants
+                .iter()
+                .cloned(),
+        );
+        let about = match has {
+            Some(Some(false)) => format!(
+                "Missing from {}. Replace it, or remove it here.",
+                crate::words::words().your_credential_store
+            ),
+            Some(None) => "Another build of Trek saved it. Replace it to use it here.".into(),
+            _ => about_key(&name, &grants, events),
+        };
+        let (again, gone) = (name.clone(), name.clone());
+        Self::plain_row(
+            Self::icon_mark(Mark::Passwords, cx),
+            name,
+            about,
+            h_flex()
+                .gap_1()
+                .child(
+                    Button::new(("secrets-keychain-replace", i))
+                        .small()
+                        .ghost()
+                        .label("Replace")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_key_sheet(Some(again.clone()), window, cx)
+                        })),
+                )
+                .child(
+                    Button::new(("secrets-keychain-remove", i))
+                        .small()
+                        .ghost()
+                        .label("Remove")
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            confirm_remove_key(cx.entity().downgrade(), gone.clone(), window, cx)
+                        })),
+                ),
+            cx,
+        )
+    }
+
+    /// Activity: every time a secret was asked for, and what the user has allowed.
+    fn secrets_activity_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let row = Self::plain_row(
+            Self::icon_mark(crate::assets::Lucide::RotateCcwClock, cx),
+            "Who used what",
+            "Every time an agent or bot asked, and what you've allowed",
+            Button::new("secrets-activity")
+                .small()
+                .outline()
+                .label("Open")
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.open_secrets_activity(window, cx)),
+                ),
+            cx,
+        );
+        vec![
+            self.section(None, "Activity", "", cx),
+            crate::ui::group(vec![row], cx),
+        ]
+    }
+
+    /// The managers not in use yet, each with its next step.
+    pub(crate) fn open_managers_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.managers.probe.invalidate();
+        self.probe_password_managers(cx);
+        let view = cx.entity();
+        let sheet = cx.new(|cx| ManagersSheet {
+            _sub: cx.observe(&view, |_, _, cx| cx.notify()),
+            settings: view,
+        });
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title("Choose a password manager")
+                .w(px(600.))
+                .child(sheet.clone())
+                .footer(
+                    gpui_kit::component::dialog::DialogFooter::new().child(
+                        Button::new("secrets-managers-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+                )
+        });
+    }
+
+    /// The sheet that saves a key in Trek: a new one, or another value for `name`.
+    pub(crate) fn open_key_sheet(
+        &mut self,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.managers.error = None;
+        let view = cx.entity();
+        let title = match &name {
+            Some(name) => format!("Replace {name}"),
+            None => "Add a key".to_string(),
+        };
+        let sheet = cx.new(|cx| KeySheet::new(name, view, window, cx));
+        window.open_dialog(cx, move |dialog, _, cx| {
+            dialog
+                .title(title.clone())
+                .w(px(480.))
+                .child(sheet.clone())
+                .footer(sheet.update(cx, |sheet, cx| sheet.footer(cx)))
+        });
     }
 
     /// The sheet that sets `provider` up.
@@ -671,26 +926,25 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if provider == Provider::Trek {
+            return self.open_key_sheet(None, window, cx);
+        }
         self.managers.probe.invalidate();
         self.managers.error = None;
         self.probe_password_managers(cx);
         let view = cx.entity();
         let workspace = self.workspace.clone();
         let sheet = cx.new(|cx| ManagerSheet::new(provider, view, workspace, window, cx));
-        let title = match provider {
-            Provider::Trek => Provider::Trek.name().to_string(),
-            p => format!("Connect {}", p.name()),
-        };
+        let title = format!("Connect {}", provider.name());
         window.open_dialog(cx, move |dialog, _, _| {
-            let mut footer = gpui_kit::component::dialog::DialogFooter::new().gap_2();
-            if provider != Provider::Trek {
-                footer = footer.child(
+            let footer = gpui_kit::component::dialog::DialogFooter::new()
+                .gap_2()
+                .child(
                     Button::new("secrets-sheet-docs")
                         .ghost()
                         .label("Its CLI's docs")
                         .on_click(move |_, _, cx| cx.open_url(install_page(provider))),
                 );
-            }
             dialog
                 .title(title.clone())
                 .w(px(600.))
@@ -714,7 +968,7 @@ impl SettingsView {
         window.open_dialog(cx, move |dialog, _, _| {
             let csv = sheet.clone();
             dialog
-                .title("Password manager activity")
+                .title("Who used what")
                 .w(px(680.))
                 .child(sheet.clone())
                 .footer(
@@ -737,14 +991,269 @@ impl SettingsView {
     }
 }
 
+/// Ask before a key saved in Trek goes: nothing brings its value back.
+fn confirm_remove_key(
+    view: WeakEntity<SettingsView>,
+    name: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, name) = (view.clone(), name.clone());
+        alert
+            .title(format!("Remove {name}?"))
+            .description(format!(
+                "Your agents can't use it again, and its value is deleted from {}.",
+                crate::words::words().your_credential_store
+            ))
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        DialogClose::new().child(
+                            Button::new("secrets-keychain-remove-cancel")
+                                .outline()
+                                .label("Cancel"),
+                        ),
+                    )
+                    .child(
+                        DialogAction::new().child(
+                            Button::new("secrets-keychain-remove-ok")
+                                .with_variant(gpui_kit::component::button::ButtonVariant::Danger)
+                                .label("Remove")
+                                .on_click(move |_, _, cx| {
+                                    let (gone, listed) = (name.clone(), name.clone());
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.managers_do(
+                                            move || {
+                                                providers::keychain_remove(&gone);
+                                                Ok(())
+                                            },
+                                            move |ws, cx| {
+                                                ws.settings
+                                                    .secrets
+                                                    .keychain
+                                                    .retain(|n| *n != listed);
+                                                ws.save_settings(cx);
+                                            },
+                                            cx,
+                                        )
+                                    });
+                                }),
+                        ),
+                    ),
+            )
+    });
+}
+
+/// "Choose a password manager": the ones not in use yet, as the rows they'd have on the page.
+struct ManagersSheet {
+    settings: Entity<SettingsView>,
+    _sub: Subscription,
+}
+
+impl Render for ManagersSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.settings.update(cx, |settings, cx| {
+            // The one just set up stays in sight with its switch, though it has a row now.
+            Provider::ALL
+                .into_iter()
+                .filter(|p| *p != Provider::Trek)
+                .map(|p| settings.manager_row(p, cx))
+                .collect::<Vec<_>>()
+        });
+        v_flex()
+            .id("secrets-managers-sheet")
+            .test_support()
+            .child(crate::ui::group(rows, cx))
+    }
+}
+
+/// The form that saves a key in Trek: its name (fixed when it's a new value for one) and value.
+struct KeySheet {
+    settings: Entity<SettingsView>,
+    /// The key being given another value.
+    replacing: Option<String>,
+    name: Entity<InputState>,
+    value: Entity<InputState>,
+    /// Its save is under way: the sheet closes itself once it's in.
+    saving: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl KeySheet {
+    fn new(
+        replacing: Option<String>,
+        settings: Entity<SettingsView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("GITHUB_TOKEN"));
+        let value = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste it here")
+                .masked(true)
+        });
+        let first = if replacing.is_some() { &value } else { &name };
+        first.update(cx, |s, cx| s.focus(window, cx));
+        let subs = vec![
+            cx.observe_in(&settings, window, |this, settings, window, cx| {
+                let managers = &settings.read(cx).managers;
+                if this.saving && !managers.busy {
+                    this.saving = false;
+                    if managers.error.is_none() {
+                        window.close_dialog(cx);
+                    }
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(&name, window, |this, _, e: &InputEvent, window, cx| {
+                this.typed(e, window, cx)
+            }),
+            cx.subscribe_in(&value, window, |this, _, e: &InputEvent, window, cx| {
+                this.typed(e, window, cx)
+            }),
+        ];
+        Self {
+            settings,
+            replacing,
+            name,
+            value,
+            saving: false,
+            _subs: subs,
+        }
+    }
+
+    fn typed(&mut self, e: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(e, InputEvent::PressEnter { .. }) && self.can_save(cx) {
+            self.save(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn name(&self, cx: &App) -> String {
+        match &self.replacing {
+            Some(name) => name.clone(),
+            None => self.name.read(cx).value().trim().to_string(),
+        }
+    }
+
+    fn can_save(&self, cx: &App) -> bool {
+        !self.saving
+            && trek_core::session_secrets::valid_name(&self.name(cx))
+            && !self.value.read(cx).value().is_empty()
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name(cx);
+        let value = Zeroizing::new(self.value.read(cx).value().to_string());
+        // The typed value leaves the field at once, whatever happens next.
+        self.value.update(cx, |s, cx| s.set_value("", window, cx));
+        self.saving = true;
+        let saved = name.clone();
+        self.settings.update(cx, |s, cx| {
+            s.managers_do(
+                move || providers::keychain_save(&name, &value).map_err(|e| e.to_string()),
+                move |ws, cx| {
+                    let list = &mut ws.settings.secrets.keychain;
+                    if !list.contains(&saved) {
+                        list.push(saved);
+                        list.sort();
+                    }
+                    ws.save_settings(cx);
+                },
+                cx,
+            )
+        });
+    }
+
+    fn footer(&mut self, cx: &mut Context<Self>) -> gpui_kit::component::dialog::DialogFooter {
+        gpui_kit::component::dialog::DialogFooter::new()
+            .gap_2()
+            .child(
+                Button::new("secrets-sheet-cancel")
+                    .outline()
+                    .label("Cancel")
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            )
+            .child(
+                Button::new("secrets-sheet-save")
+                    .primary()
+                    .label("Save")
+                    .loading(self.saving)
+                    .disabled(!self.can_save(cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+            )
+    }
+}
+
+impl Render for KeySheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let name = self.name(cx);
+        let error = self.settings.read(cx).managers.error.clone();
+        let field = |label: &'static str, input: AnyElement| {
+            v_flex()
+                .gap(px(6.))
+                .child(div().text_size(px(text::BODY)).font_medium().child(label))
+                .child(input)
+        };
+        // What an agent would ask for, or why a name won't do.
+        let hint: SharedString = if name.is_empty() {
+            "Letters, digits and _ only, like GITHUB_TOKEN.".into()
+        } else if trek_core::session_secrets::valid_name(&name) {
+            format!("Agents ask for it as keychain://{name}, and you say yes each time.").into()
+        } else {
+            "A name has letters, digits and _ only, and doesn't start with a digit.".into()
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        super::shown::text(&hint);
+        v_flex()
+            .id("secrets-sheet")
+            .test_support()
+            .gap(px(14.))
+            .when(self.replacing.is_none(), |el| {
+                el.child(field(
+                    "Name",
+                    Input::new(&self.name)
+                        .id("secrets-keychain-name")
+                        .into_any_element(),
+                ))
+            })
+            .child(field(
+                "Value",
+                Input::new(&self.value)
+                    .id("secrets-keychain-value")
+                    .mask_toggle()
+                    .into_any_element(),
+            ))
+            .child(
+                div()
+                    .text_size(px(text::LABEL))
+                    .line_height(relative(1.5))
+                    .text_color(theme.muted_foreground)
+                    .child(hint),
+            )
+            .children(error.map(|why| {
+                #[cfg(any(test, feature = "test-support"))]
+                super::shown::text(&why);
+                div()
+                    .id("secrets-sheet-error")
+                    .text_size(px(text::LABEL))
+                    .text_color(crate::palette::red(cx))
+                    .child(why)
+            }))
+    }
+}
+
 /// The sheet for one provider: its steps, each checked once done.
 pub(crate) struct ManagerSheet {
     provider: Provider,
     settings: Entity<SettingsView>,
     workspace: Entity<Workspace>,
-    /// A name (Trek's store), or a token or master password (masked).
+    /// A token or master password (masked), or Infisical's client ID.
     first: Entity<InputState>,
-    /// A value (Trek's store) or a client secret (Infisical), masked.
+    /// Infisical's client secret, masked.
     second: Entity<InputState>,
     /// Which of the service's servers, for the two that have a choice.
     region: Region,
@@ -762,17 +1271,16 @@ impl ManagerSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = match provider {
-            Provider::Trek => "Name, like GITHUB_TOKEN",
             Provider::OnePassword => "Service account token (ops_…)",
             Provider::Bitwarden => "Master password",
             Provider::BitwardenSecrets => "Access token",
             Provider::Doppler => "Service token (dp.st.…)",
             Provider::Infisical => "Client ID",
-            Provider::Vault => "",
+            Provider::Trek | Provider::Vault => "",
         };
         let first = cx.new(|cx| {
             let s = InputState::new(window, cx).placeholder(placeholder);
-            if matches!(provider, Provider::Trek | Provider::Infisical) {
+            if provider == Provider::Infisical {
                 s
             } else {
                 s.masked(true)
@@ -780,11 +1288,7 @@ impl ManagerSheet {
         });
         let second = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(if provider == Provider::Infisical {
-                    "Client secret"
-                } else {
-                    "Value"
-                })
+                .placeholder("Client secret")
                 .masked(true)
         });
         let server = cx.new(|cx| {
@@ -873,30 +1377,11 @@ impl ManagerSheet {
         }
     }
 
-    /// Save what's typed: a secret, a token, or unlock with the master password.
+    /// Save what's typed: a token, or unlock with the master password.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = Self::typed(&self.first, cx);
         let provider = self.provider;
         match provider {
-            Provider::Trek => {
-                let name = first.trim().to_string();
-                let value = Zeroizing::new(Self::typed(&self.second, cx));
-                let saved = name.clone();
-                self.settings.update(cx, |s, cx| {
-                    s.managers_do(
-                        move || providers::keychain_save(&name, &value).map_err(|e| e.to_string()),
-                        move |ws, cx| {
-                            let list = &mut ws.settings.secrets.keychain;
-                            if !list.contains(&saved) {
-                                list.push(saved);
-                                list.sort();
-                            }
-                            ws.save_settings(cx);
-                        },
-                        cx,
-                    )
-                });
-            }
             Provider::OnePassword => {
                 let token = Zeroizing::new(first);
                 self.settings.update(cx, |s, cx| {
@@ -964,16 +1449,16 @@ impl ManagerSheet {
                     )
                 });
             }
-            Provider::Vault => {}
+            Provider::Trek | Provider::Vault => {}
         }
         // Typed secrets leave the fields at once, whatever happens next.
         self.clear(window, cx);
     }
 
-    /// Forget what Trek holds for the provider: a token, the session key, or one of its secrets.
+    /// Forget what Trek holds for the provider: a token (`name`: which of Doppler's), or the
+    /// session key.
     fn forget(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         let provider = self.provider;
-        let listed = name.clone();
         // Whether a token is still there (one of Doppler's several forgotten leaves the others).
         let left = Arc::new(AtomicBool::new(false));
         let some = left.clone();
@@ -981,11 +1466,6 @@ impl ManagerSheet {
             s.managers_do(
                 move || {
                     match provider {
-                        Provider::Trek => {
-                            if let Some(n) = &name {
-                                providers::keychain_remove(n)
-                            }
-                        }
                         Provider::OnePassword => providers::one_password_forget_token(),
                         Provider::Bitwarden => providers::bitwarden_lock(),
                         Provider::BitwardenSecrets => providers::bitwarden_secrets_forget_token(),
@@ -993,16 +1473,13 @@ impl ManagerSheet {
                             left.store(doppler::forget(name.as_deref()), Ordering::Release)
                         }
                         Provider::Infisical => infisical::forget(),
-                        Provider::Vault => {}
+                        Provider::Trek | Provider::Vault => {}
                     }
                     Ok(())
                 },
                 move |ws, cx| {
-                    if let (Provider::Trek, Some(n)) = (provider, &listed) {
-                        ws.settings.secrets.keychain.retain(|k| k != n);
-                    }
                     // Without its token or session, it can't be on.
-                    if provider != Provider::Trek && !some.load(Ordering::Acquire) {
+                    if !some.load(Ordering::Acquire) {
                         ws.settings.secrets.set_on(provider, false);
                     }
                     ws.save_settings(cx);
@@ -1025,7 +1502,7 @@ impl ManagerSheet {
         };
         let on = self.workspace.read(cx).settings.secrets.on(provider);
         let muted = cx.theme().muted_foreground;
-        let installed = provider == Provider::Trek || probe.is_some_and(|p| p.installed(provider));
+        let installed = probe.is_some_and(|p| p.installed(provider));
         let installer = probe.and_then(|p| p.installer(provider));
         let install_failed = install_failed
             .filter(|(p, _)| *p == provider && !installed)
@@ -1154,89 +1631,6 @@ impl ManagerSheet {
             )
         };
         match provider {
-            Provider::Trek => {
-                let name = Self::typed(&self.first, cx);
-                let can = trek_core::session_secrets::valid_name(name.trim())
-                    && !Self::typed(&self.second, cx).is_empty();
-                let saved = probe.map(|p| p.keychain.clone()).unwrap_or_default();
-                let mut out = vec![
-                    v_flex()
-                        .gap_2()
-                        .child(SettingsView::step(
-                            1,
-                            !saved.is_empty(),
-                            "Add a secret",
-                            format!("Its value goes to {} and nowhere else. Agents use it as keychain://NAME, after your OK each time.", crate::words::words().your_credential_store),
-                            None,
-                            cx,
-                        ))
-                        .child(
-                            h_flex()
-                                .pl(px(32.))
-                                .gap_2()
-                                .child(div().w(px(190.)).child(Input::new(&self.first).id("secrets-keychain-name").small()))
-                                .child(field(&self.second, "secrets-keychain-value"))
-                                .child(save("Save", can, cx)),
-                        )
-                        .children(error_line)
-                        .into_any_element(),
-                ];
-                if !saved.is_empty() {
-                    let rows =
-                        saved.into_iter().enumerate().map(|(i, (name, has))| {
-                            let gone = name.clone();
-                            h_flex()
-                                .w_full()
-                                .gap_2()
-                                .py(px(4.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .text_size(px(text::LABEL))
-                                        .child(format!("keychain://{name}")),
-                                )
-                                .child(div().text_size(px(text::LABEL)).text_color(muted).child(
-                                    match has {
-                                        Some(true) => "Saved",
-                                        Some(false) => "Missing",
-                                        None => "Saved by another build",
-                                    },
-                                ))
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "secrets-keychain-remove-{i}"
-                                    )))
-                                    .small()
-                                    .ghost()
-                                    .label("Remove")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let name = gone.clone();
-                                        let listed = name.clone();
-                                        this.settings.update(cx, |s, cx| {
-                                            s.managers_do(
-                                                move || {
-                                                    providers::keychain_remove(&name);
-                                                    Ok(())
-                                                },
-                                                move |ws, cx| {
-                                                    ws.settings
-                                                        .secrets
-                                                        .keychain
-                                                        .retain(|n| *n != listed);
-                                                    ws.save_settings(cx);
-                                                },
-                                                cx,
-                                            )
-                                        });
-                                    })),
-                                )
-                                .into_any_element()
-                        });
-                    out.push(v_flex().pl(px(32.)).children(rows).into_any_element());
-                }
-                out
-            }
             Provider::OnePassword => {
                 let state = probe.map(|p| p.one_password.clone());
                 let token = matches!(
@@ -1557,7 +1951,7 @@ impl ManagerSheet {
                     give(3, cx),
                 ]
             }
-            Provider::Vault => vec![],
+            Provider::Trek | Provider::Vault => vec![],
         }
     }
 }
@@ -1908,7 +2302,7 @@ impl Render for ActivitySheet {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
-    use super::{ManagersProbe, Tone, integrity_line, status, usable};
+    use super::{ManagersProbe, Tone, begun, integrity_line, status, usable};
     use trek_core::secrets::Provider;
     use trek_core::secrets::audit;
     use trek_core::secrets::providers::{Bitwarden, BitwardenSecrets, OnePassword};
@@ -1955,11 +2349,86 @@ mod tests {
             status(Provider::BitwardenSecrets, Some(&p), true),
             (Tone::Good, "Connected".into(), Some("2 projects".into()))
         );
-        assert_eq!(status(Provider::Trek, Some(&p), true).1, "No secrets yet");
-        p.keychain = vec![("GITHUB_TOKEN".into(), Some(true))];
-        assert_eq!(status(Provider::Trek, Some(&p), true).1, "1 secret");
-        p.keychain.push(("OLD".into(), None));
-        assert_eq!(status(Provider::Trek, Some(&p), true).1, "Allow access");
+    }
+
+    #[test]
+    fn a_manager_has_a_row_once_the_user_has_begun_with_it() {
+        let mut p = probe();
+        let mine = |p: &ManagersProbe| {
+            Provider::ALL
+                .into_iter()
+                .filter(|x| begun(*x, p))
+                .collect::<Vec<_>>()
+        };
+        assert!(mine(&p).is_empty());
+        // Its CLI alone says nothing: Homebrew may have brought it along.
+        p.one_password = OnePassword::DesktopApp(vec![]);
+        p.bitwarden = Bitwarden::LoggedOut;
+        assert!(mine(&p).is_empty());
+        p.bitwarden = Bitwarden::Locked("me@example.com".into());
+        p.bitwarden_secrets = BitwardenSecrets::Token(Err("revoked".into()));
+        assert_eq!(
+            mine(&p),
+            [Provider::Bitwarden, Provider::BitwardenSecrets],
+            "locked or refused, it's still the user's"
+        );
+    }
+
+    #[test]
+    fn the_others_are_named_once_each() {
+        use super::{brands, logos, or_list};
+        let all = [
+            Provider::OnePassword,
+            Provider::Bitwarden,
+            Provider::BitwardenSecrets,
+            Provider::Doppler,
+            Provider::Infisical,
+        ];
+        assert_eq!(
+            or_list(&brands(&all)),
+            "1Password, Bitwarden, Doppler or Infisical"
+        );
+        assert_eq!(logos(&all).len(), 4);
+        assert_eq!(or_list(&brands(&all[3..])), "Doppler or Infisical");
+        assert_eq!(or_list(&brands(&all[4..])), "Infisical");
+    }
+
+    #[test]
+    fn a_key_says_where_its_allowed_and_when_it_was_used() {
+        use super::about_key;
+        let grant = |project: &str, pattern: &str| super::Grant {
+            project: project.into(),
+            pattern: pattern.into(),
+            modes: vec![],
+            hosts: None,
+            until: None,
+            made: 0,
+            seal: String::new(),
+        };
+        assert_eq!(
+            about_key("GITHUB_TOKEN", &[], &[]),
+            "Asks you before each use · not used yet"
+        );
+        let grants = [
+            grant("a", "keychain://GITHUB_TOKEN"),
+            grant("a", "keychain://GITHUB_TOKEN"),
+            grant("b", "keychain://GITHUB_TOKEN"),
+            grant("c", "keychain://GITHUB_TOKEN_2"),
+        ];
+        let used = audit::Event {
+            at: chrono::Utc::now().timestamp_millis() - 3 * 3_600_000,
+            kind: Some(audit::Kind::Used),
+            references: vec!["keychain://GITHUB_TOKEN".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            about_key("GITHUB_TOKEN", &grants, std::slice::from_ref(&used)),
+            "Allowed in 2 projects · used 3h ago"
+        );
+        assert_eq!(
+            about_key("GITHUB_TOKEN_2", &grants, &[used]),
+            "Allowed in 1 project · not used yet"
+        );
     }
 
     #[test]

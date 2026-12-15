@@ -2284,7 +2284,7 @@ impl Basecamp {
                 Button::new("basecamp-new-thread")
                     .outline()
                     .small()
-                    .icon(crate::assets::Lucide::SquarePen)
+                    .icon(crate::icons::Mark::NewThread)
                     .label("New thread")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace.update(cx, |ws, cx| ws.new_thread(cx))

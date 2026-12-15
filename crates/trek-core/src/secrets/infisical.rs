@@ -126,7 +126,7 @@ fn forget_token() {
 
 fn identity(kept: &str) -> Result<Identity, String> {
     serde_json::from_str(kept)
-        .map_err(|_| "Trek's copy of the machine identity can't be read: the user adds it again in Settings › Connections › Infisical.".into())
+        .map_err(|_| "Trek's copy of the machine identity can't be read: the user adds it again in Settings › Passwords & Keys.".into())
 }
 
 /// Where it stands. Blocking (signs in, unless Trek did in the last half hour).

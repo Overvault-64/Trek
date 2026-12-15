@@ -1,20 +1,46 @@
-//! Settings › Connections, the user's MCP servers: how each stands (checked, signed in, waiting
-//! for the browser), its next step (sign in, add a token, sign out), the switches of its tools,
-//! and the well-known servers to add in one click (`trek_core::mcp_catalog`): a few on the page,
-//! all of them in the integrations sheet (`marketplace`).
+//! Settings › Connections, the user's MCP servers: a row for each (how it stands, its next step,
+//! its switch) with the rest in its Details (its address, its tools and their switches, edit,
+//! sign out, remove), and "Add a connection": one field that finds a well-known server
+//! (`trek_core::mcp_catalog`) or takes the address, command or pasted config of any other. A
+//! few well-known ones show as tiles, all of them in the integrations sheet (`marketplace`).
 
 use super::SettingsView;
-use super::connections::Tone;
+use super::connections::{OwnApp, Tone};
 use super::marketplace;
 use crate::scale::text;
-use crate::workspace::{McpCheck, McpSignIn};
+use crate::workspace::{McpCheck, McpSignIn, SettingsSection};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::mcp_catalog::{self, Access, Entry};
 use trek_core::settings::McpServerConfig;
+
+/// Whether what's in Connections' field is a server to add (an address, a command line, a
+/// pasted config) rather than an app to look for.
+pub(crate) fn is_server(text: &str) -> bool {
+    /// What a README's command starts with. On its own each is a word to search for.
+    const RUNNERS: [&str; 17] = [
+        "bun", "bunx", "claude", "codex", "deno", "docker", "env", "go", "java", "node", "npm",
+        "npx", "pipx", "pnpm", "python", "python3", "uvx",
+    ];
+    let text = text.trim().trim_start_matches("$ ").trim_start();
+    if text.starts_with(['{', '"']) {
+        return true;
+    }
+    let mut words = text.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let more = words.next().is_some();
+    first.contains(['/', '\\', '='])
+        || more && (RUNNERS.contains(&first) || first == "uv" || text.contains(" -"))
+}
 
 /// What a server's row offers next, beside its usual controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +74,7 @@ fn signed_in_as(m: &McpServerConfig) -> Option<String> {
 
 /// A server's status line: one of a few exact words (Connected, Off, Checking…, Needs sign-in,
 /// Needs a token, Waiting for your browser, or what went wrong in the server's words), then
-/// what else is known. A sign-in under way (or why the last one failed) comes before what the
+/// what else is known: who it's signed in as, and how many tools it has (its details name them). A sign-in under way (or why the last one failed) comes before what the
 /// last check found. A server the page hasn't checked yet is being checked: the page asks each
 /// one that's on as it shows.
 pub(crate) fn server_status(
@@ -84,18 +110,10 @@ pub(crate) fn server_status(
     match check {
         Some(McpCheck::Checking(_)) => (Tone::Quiet, "Checking…".into(), None),
         Some(McpCheck::Works(tools)) => {
-            let on: Vec<&str> = tools
-                .iter()
-                .map(String::as_str)
-                .filter(|t| m.tool_on(t))
-                .collect();
-            let off = tools.len() - on.len();
+            let off = tools.iter().filter(|t| !m.tool_on(t)).count();
             let mut tools_words = count(tools.len());
             if off > 0 {
                 tools_words = format!("{tools_words}, {off} off");
-            }
-            if !on.is_empty() {
-                tools_words = format!("{tools_words} · {}", on.join(", "));
             }
             let detail = match signed_in_as(m) {
                 Some(who) => format!("{who} · {tools_words}"),
@@ -166,6 +184,27 @@ pub(crate) fn next_step(
     }
 }
 
+/// "6 servers in Claude Code, 2 in Codex": how many each agent loads by itself, and Claude
+/// Code's plugins where it has nothing else.
+fn agents_own_words(servers: &[(&str, Vec<String>)], plugins: usize) -> String {
+    let plural = |n: usize, what: &str| match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    };
+    let mut said: Vec<String> = servers
+        .iter()
+        .enumerate()
+        .map(|(i, (agent, names))| match i {
+            0 => format!("{} in {agent}", plural(names.len(), "server")),
+            _ => format!("{} in {agent}", names.len()),
+        })
+        .collect();
+    if said.is_empty() {
+        said.push(format!("{} in Claude Code", plural(plugins, "plugin")));
+    }
+    said.join(", ")
+}
+
 impl SettingsView {
     /// Server `i`'s mark: its maker's logo when it's a listed one, else an icon for how it's
     /// reached.
@@ -199,8 +238,8 @@ impl SettingsView {
         )
     }
 
-    /// The button for server `i`'s next step (sign in, add a token, cancel, sign out), if it
-    /// has one.
+    /// The button for server `i`'s next step (sign in, add a token, cancel), if it has one.
+    /// Signing out is in its details: nothing the row is waiting for.
     pub(super) fn mcp_next_step(
         &self,
         i: usize,
@@ -212,7 +251,7 @@ impl SettingsView {
         let name = m.name.clone();
         let id = |what: &str| SharedString::from(format!("mcp-{what}-{i}"));
         Some(match next_step(m, check, sign_in) {
-            NextStep::Nothing => return None,
+            NextStep::Nothing | NextStep::SignOut => return None,
             NextStep::SignIn => Button::new(id("sign-in"))
                 .small()
                 .outline()
@@ -229,15 +268,6 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.workspace
                         .update(cx, |ws, cx| ws.cancel_mcp_sign_in(&name, cx))
-                }))
-                .into_any_element(),
-            NextStep::SignOut => Button::new(id("sign-out"))
-                .small()
-                .ghost()
-                .label("Sign out")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.workspace
-                        .update(cx, |ws, cx| ws.sign_out_mcp_server(&name, cx))
                 }))
                 .into_any_element(),
             NextStep::AddToken { from } => h_flex()
@@ -262,8 +292,8 @@ impl SettingsView {
         })
     }
 
-    /// Load server `name` into the edit row with its token's header named, and put the cursor
-    /// where the token goes.
+    /// Open server `name`'s details to be edited with its token's header named, and put the
+    /// cursor where the token goes.
     fn add_mcp_token(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.edit_mcp_server(name, window, cx);
         self.mcp_header_name
@@ -307,13 +337,17 @@ impl SettingsView {
         });
     }
 
-    /// Show or hide server `name`'s tools. Shown, a server not checked yet is checked: its
+    /// Show or hide server `name`'s details. Shown, a server not checked yet is checked: its
     /// tools are what the check finds.
-    pub(super) fn toggle_mcp_tools(&mut self, name: &str, cx: &mut Context<Self>) {
-        if self.mcp_tools_open.as_deref() == Some(name) {
-            self.mcp_tools_open = None;
+    fn toggle_mcp_details(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // An edit left half done goes with the details it's in.
+        if self.mcp_editing.is_some() {
+            self.cancel_mcp_edit(window, cx);
+        }
+        if self.mcp_open.as_deref() == Some(name) {
+            self.mcp_open = None;
         } else {
-            self.mcp_tools_open = Some(name.to_string());
+            self.mcp_open = Some(name.to_string());
             let known = matches!(
                 self.workspace.read(cx).mcp_checks.get(name),
                 Some(McpCheck::Works(_) | McpCheck::Checking(_))
@@ -327,8 +361,8 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Server `i`'s tools, each with its switch, under its row.
-    pub(super) fn mcp_tools_panel(
+    /// Server `i`'s tools, each with its switch, in its details.
+    fn mcp_tools_panel(
         &self,
         i: usize,
         m: &McpServerConfig,
@@ -348,8 +382,6 @@ impl SettingsView {
             .id(SharedString::from(format!("mcp-tools-panel-{i}")))
             .test_support()
             .w_full()
-            .pl(px(40.))
-            .pb(px(14.))
             .gap(px(8.));
         let tools = match check {
             Some(McpCheck::Works(tools)) if !tools.is_empty() => tools,
@@ -439,73 +471,606 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// Settings › Connections' integrations: a few well-known servers the user hasn't added,
-    /// as cards, and the way into the sheet that has them all.
-    pub(super) fn mcp_catalog_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        const SHOWN: usize = 4;
+    /// The user's own servers: a row for each, with its details under the one that's open.
+    pub(super) fn mcp_server_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.check_unchecked_mcp_servers(cx);
+        let ws = self.workspace.read(cx);
+        let servers = ws.settings.tools.mcp_servers.clone();
+        let (checks, sign_ins) = (ws.mcp_checks.clone(), ws.mcp_sign_ins.clone());
+        servers
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let (check, sign_in) = (checks.get(&m.name), sign_ins.get(&m.name));
+                let open = self.mcp_open.as_deref() == Some(m.name.as_str());
+                let name = m.name.clone();
+                let controls = h_flex()
+                    .gap_1()
+                    .children(
+                        self.mcp_next_step(i, m, check, sign_in, cx)
+                            .map(|step| div().pr_1().child(step)),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("mcp-details-{i}")))
+                            .small()
+                            .ghost()
+                            .label(if open { "Hide" } else { "Details" })
+                            .accessibility_label(format!("{}'s details", m.name))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.toggle_mcp_details(&name, window, cx)
+                            })),
+                    )
+                    .child(
+                        div().pl_1().child(
+                            Switch::new(SharedString::from(format!("mcp-on-{i}")))
+                                .checked(m.enabled)
+                                .on_click(cx.listener(move |this, v: &bool, _, cx| {
+                                    let v = *v;
+                                    this.workspace.update(cx, |ws, cx| {
+                                        if let Some(m) = ws.settings.tools.mcp_servers.get_mut(i) {
+                                            m.enabled = v;
+                                        }
+                                        ws.save_settings(cx);
+                                    })
+                                })),
+                        ),
+                    );
+                let (_, _, detail) = server_status(m, check, sign_in);
+                // A listed server has its maker's name; whose account it is stands beside it
+                // where the status line doesn't say.
+                let shown = match mcp_catalog::of(m) {
+                    Some(entry) if entry.takes_accounts() || entry.id == m.name => {
+                        entry.name.to_string()
+                    }
+                    _ => m.name.clone(),
+                };
+                let who = m.signed_in_as.trim();
+                let who = (!who.is_empty() && !detail.is_some_and(|d| d.contains(who)))
+                    .then(|| who.to_string());
+                let title = h_flex().gap(px(8.)).child(shown).children(who.map(|who| {
+                    div()
+                        .text_size(px(text::BODY))
+                        .font_normal()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(who)
+                }));
+                let row = Self::integration(
+                    Self::mcp_mark(m, cx),
+                    title,
+                    "",
+                    Self::mcp_server_status(i, m, check, sign_in, cx),
+                    controls,
+                    cx,
+                );
+                if !open {
+                    return row;
+                }
+                v_flex()
+                    .w_full()
+                    .child(row)
+                    .child(self.mcp_details(i, m, check, &servers, cx))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Server `i`'s details, under its row: what it runs or its address (or the fields to
+    /// change that), what can be done with it, and its tools.
+    fn mcp_details(
+        &self,
+        i: usize,
+        m: &McpServerConfig,
+        check: Option<&McpCheck>,
+        servers: &[McpServerConfig],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mono = theme.mono_font_family.clone();
+        let id = |what: &str| SharedString::from(format!("mcp-{what}-{i}"));
+        let editing = self.mcp_editing.as_deref() == Some(m.name.as_str());
+        let mut sends: Vec<String> = vec![];
+        let headers: Vec<&str> = m.headers.iter().map(|h| h.name.as_str()).collect();
+        if !headers.is_empty() {
+            sends.push(format!("Sends {}.", headers.join(", ")));
+        }
+        let env: Vec<&str> = m.env.iter().map(|e| e.name.as_str()).collect();
+        if !env.is_empty() {
+            sends.push(format!("Runs with {}.", env.join(", ")));
+        }
+        let about = v_flex()
+            .id(id("about"))
+            .test_support()
+            .w_full()
+            .gap(px(2.))
+            .child(
+                div()
+                    .font_family(mono)
+                    .text_size(px(text::LABEL))
+                    .line_height(relative(1.5))
+                    .text_color(muted)
+                    .child(m.summary()),
+            )
+            .when(!sends.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .text_color(muted)
+                        .child(sends.join(" ")),
+                )
+            });
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            super::shown::text(&m.summary());
+            super::shown::text(&sends.join(" "));
+        }
+        // The last account of a kind that signs in, working, offers another.
+        let another = mcp_catalog::of(m).filter(|e| {
+            e.takes_accounts()
+                && matches!(check, Some(McpCheck::Works(_)))
+                && e.accounts(servers)
+                    .last()
+                    .is_some_and(|last| last.name == m.name)
+        });
+        let signs_out = next_step(m, check, None) == NextStep::SignOut;
+        let named = || m.name.clone();
+        let actions = h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                Button::new(id("check"))
+                    .small()
+                    .outline()
+                    .icon(IconName::RefreshCw)
+                    .label("Check it works")
+                    .loading(matches!(check, Some(McpCheck::Checking(_))))
+                    .on_click(cx.listener({
+                        let name = named();
+                        move |this, _, _, cx| {
+                            this.workspace
+                                .update(cx, |ws, cx| ws.check_mcp_server(&name, cx))
+                        }
+                    })),
+            )
+            .child(
+                Button::new(id("edit"))
+                    .small()
+                    .outline()
+                    .icon(crate::assets::Lucide::Pencil)
+                    .label("Edit")
+                    .on_click(cx.listener({
+                        let name = named();
+                        move |this, _, window, cx| this.edit_mcp_server(&name, window, cx)
+                    })),
+            )
+            .children(another.map(|entry| {
+                Button::new(id("another"))
+                    .small()
+                    .outline()
+                    .icon(IconName::Plus)
+                    .label("Add account")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.workspace
+                            .update(cx, |ws, cx| ws.add_mcp_account(entry, cx))
+                    }))
+            }))
+            .when(signs_out, |el| {
+                el.child(
+                    Button::new(id("sign-out"))
+                        .small()
+                        .ghost()
+                        .label("Sign out")
+                        .on_click(cx.listener({
+                            let name = named();
+                            move |this, _, _, cx| {
+                                this.workspace
+                                    .update(cx, |ws, cx| ws.sign_out_mcp_server(&name, cx))
+                            }
+                        })),
+                )
+            })
+            .child(
+                Button::new(id("del"))
+                    .small()
+                    .ghost()
+                    .icon(IconName::Delete)
+                    .label("Remove")
+                    .on_click(cx.listener({
+                        let name = named();
+                        move |this, _, window, cx| {
+                            if this.mcp_editing.as_deref() == Some(name.as_str()) {
+                                this.cancel_mcp_edit(window, cx);
+                            }
+                            this.mcp_open = None;
+                            // Its tokens go with it; another account of its kind stays.
+                            this.workspace
+                                .update(cx, |ws, cx| ws.remove_mcp_server(&name, cx))
+                        }
+                    })),
+            );
+        v_flex()
+            .id(id("details-panel"))
+            .test_support()
+            .w_full()
+            .pl(px(40.))
+            .pb(px(16.))
+            .gap(px(12.))
+            .map(|el| {
+                if editing {
+                    el.child(self.mcp_edit_form(m, cx))
+                } else {
+                    el.child(about)
+                        .child(actions)
+                        .child(self.mcp_tools_panel(i, m, check, cx))
+                }
+            })
+            .into_any_element()
+    }
+
+    /// The fields that change a server, in its details.
+    fn mcp_edit_form(&self, m: &McpServerConfig, cx: &mut Context<Self>) -> AnyElement {
+        let remote = trek_core::settings::is_mcp_url(&self.mcp_command.read(cx).value());
+        let keeps = !m.env.is_empty() || !m.headers.is_empty();
+        v_flex()
+            .id("mcp-editing")
+            .test_support()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_none()
+                            .child(Input::new(&self.mcp_name).id("mcp-edit-name").small()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.mcp_command).id("mcp-edit-command").small()),
+                    ),
+            )
+            .when(remote, |el| el.child(self.mcp_header_row()))
+            .when(keeps, |el| {
+                el.child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .text_color(cx.theme().muted_foreground)
+                        .child("A value shown as … stays as saved unless you type over it."),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("mcp-save")
+                            .small()
+                            .primary()
+                            .label("Save")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_mcp_server(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("mcp-cancel")
+                            .small()
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.cancel_mcp_edit(window, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A remote server may want a token: its header goes along, its value to the Keychain.
+    fn mcp_header_row(&self) -> AnyElement {
+        h_flex()
+            .id("mcp-header-row")
+            .test_support()
+            .w_full()
+            .gap_2()
+            .child(
+                div().w(px(150.)).flex_none().child(
+                    Input::new(&self.mcp_header_name)
+                        .id("mcp-header-name")
+                        .small(),
+                ),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.mcp_header_value)
+                        .id("mcp-header-value")
+                        .small(),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// Return, or Add, in Connections' field: adds the server there, or opens the app it finds.
+    pub(super) fn find_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.mcp_find.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let found = mcp_catalog::search(&text);
+        if is_server(&text) || found.is_empty() && OwnApp::matching(&text).is_empty() {
+            // An edit half done elsewhere isn't what this adds.
+            if self.mcp_editing.is_some() {
+                self.cancel_mcp_edit(window, cx);
+            }
+            return self.add_mcp_server(window, cx);
+        }
+        if let Some(app) = OwnApp::matching(&text).first() {
+            return self.open_own_app(*app, window, cx);
+        }
+        let (ws, settings) = (self.workspace.clone(), cx.entity().downgrade());
+        let first = found.first().copied();
+        window.defer(cx, move |window, cx| {
+            marketplace::open(ws, settings, first, window, cx)
+        });
+    }
+
+    /// "Add a connection": one field that finds an app or takes a server of the user's own,
+    /// then what it finds as tiles (with nothing typed, the apps Trek connects itself that
+    /// aren't here yet, in `own`, and a few well-known ones).
+    pub(super) fn add_connection_section(
+        &mut self,
+        first: bool,
+        own: Vec<OwnApp>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        /// Listed ones shown before anything's typed, and at most for a search.
+        const SHOWN: usize = 6;
+        const FOUND: usize = 12;
+        let text = self.mcp_find.read(cx).value().trim().to_string();
+        let ours = is_server(&text);
         let ws = self.workspace.read(cx);
         let servers = &ws.settings.tools.mcp_servers;
-        // The featured ones first, then the rest in the list's order.
-        let mut picks: Vec<&'static Entry> = mcp_catalog::featured()
-            .chain(mcp_catalog::ENTRIES.iter())
-            .filter(|e| !e.added(servers))
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        picks.retain(|e| seen.insert(e.id));
-        picks.truncate(SHOWN);
-        let standings: Vec<marketplace::Standing> =
-            picks.iter().map(|e| marketplace::standing(e, ws)).collect();
+        let searching = !text.is_empty() && !ours;
+        let (own, picks, found) = if searching {
+            let mut found = mcp_catalog::search(&text);
+            let n = found.len();
+            found.truncate(FOUND);
+            (OwnApp::matching(&text), found, n)
+        } else {
+            // The featured ones first, then the rest in the list's order.
+            let mut picks: Vec<&'static Entry> = mcp_catalog::featured()
+                .chain(mcp_catalog::ENTRIES.iter())
+                .filter(|e| !e.added(servers))
+                .collect();
+            let mut seen = std::collections::HashSet::new();
+            picks.retain(|e| seen.insert(e.id));
+            // Full rows of three, the apps Trek connects itself among them.
+            picks.truncate((SHOWN + own.len()) / 3 * 3 - own.len());
+            (own, picks, 0)
+        };
+        let nothing = searching && own.is_empty() && picks.is_empty();
+        let managers = if searching {
+            marketplace::managers_named(&text)
+        } else {
+            vec![]
+        };
+        let view = cx.entity();
         let workspace = self.workspace.clone();
-        let settings = cx.entity().downgrade();
-        let cards: Vec<AnyElement> = picks
-            .iter()
-            .zip(&standings)
-            .map(|(entry, standing)| {
-                let (entry, ws, settings) = (*entry, workspace.clone(), settings.clone());
-                marketplace::card(
-                    entry,
-                    standing,
-                    false,
-                    "mcp-listed",
-                    &workspace,
+        let mut tiles: Vec<AnyElement> = own
+            .into_iter()
+            .map(|app| {
+                let view = view.clone();
+                Self::own_app_tile(
+                    app,
                     move |window, cx| {
-                        marketplace::open(ws.clone(), settings.clone(), Some(entry), window, cx)
+                        view.update(cx, |this, cx| this.open_own_app(app, window, cx))
                     },
                     cx,
                 )
             })
             .collect();
-        let mut rows = v_flex().w_full().gap(px(10.));
-        let mut cards = cards.into_iter();
-        while let Some(first) = cards.next() {
-            let second = cards.next().unwrap_or_else(marketplace::card_spacer);
-            rows = rows.child(h_flex().w_full().gap(px(10.)).child(first).child(second));
-        }
+        tiles.extend(picks.into_iter().map(|entry| {
+            let standing = marketplace::standing(entry, self.workspace.read(cx));
+            let (ws, settings) = (workspace.clone(), view.downgrade());
+            marketplace::tile(
+                entry,
+                &standing,
+                "mcp-listed",
+                &workspace,
+                move |window, cx| {
+                    marketplace::open(ws.clone(), settings.clone(), Some(entry), window, cx)
+                },
+                cx,
+            )
+        }));
+        // The last row's tiles keep the width of the others'.
+        let short = (3 - tiles.len() % 3) % 3;
+        tiles.extend((0..short).map(|_| marketplace::tile_spacer()));
+
+        let all = mcp_catalog::ENTRIES.len();
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let editing = self.mcp_editing.is_some();
+        let remote = trek_core::settings::is_mcp_url(&text);
+        let field = v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.mcp_find)
+                                .id("mcp-command")
+                                .small()
+                                .cleanable(true)
+                                .prefix(
+                                    Icon::new(IconName::Search).size(px(14.)).text_color(muted),
+                                ),
+                        ),
+                    )
+                    .child(
+                        Button::new("mcp-add")
+                            .small()
+                            .outline()
+                            .label("Add")
+                            .disabled(!(ours || nothing))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.find_entered(window, cx)),
+                            ),
+                    ),
+            )
+            // A server of the user's own can have a name, and a remote one a token.
+            .when((ours || nothing && managers.is_empty()) && !editing, |el| {
+                el.child(
+                    h_flex().w_full().child(
+                        div()
+                            .w(px(150.))
+                            .child(Input::new(&self.mcp_name).id("mcp-name").small()),
+                    ),
+                )
+                .when(remote, |el| el.child(self.mcp_header_row()))
+            });
         let browse = {
-            let ws = self.workspace.clone();
-            let settings = cx.entity().downgrade();
+            let (ws, settings) = (self.workspace.clone(), cx.entity().downgrade());
             Button::new("mcp-browse")
+                .small()
                 .outline()
-                .icon(crate::assets::Lucide::Blocks)
-                .label(format!(
-                    "Browse all {} integrations",
-                    mcp_catalog::ENTRIES.len()
-                ))
+                .label(format!("Browse all {all}"))
                 .on_click(move |_, window, cx| {
                     marketplace::open(ws.clone(), settings.clone(), None, window, cx)
                 })
         };
+        let words = |text: String| {
+            #[cfg(any(test, feature = "test-support"))]
+            super::shown::text(&text);
+            div()
+                .text_size(px(text::BODY))
+                .text_color(muted)
+                .child(text)
+        };
+        let about = format!("{all} apps, or your own server.");
+        let heading = if first {
+            self.first_section(None, "Add a connection", &about, cx)
+        } else {
+            self.section(None, "Add a connection", &about, cx)
+        };
+        let mut out = vec![heading, field.into_any_element()];
+        if !tiles.is_empty() {
+            out.push(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .pt(px(12.))
+                    .mx(px(-4.))
+                    .children(tiles)
+                    .into_any_element(),
+            );
+        }
+        if !managers.is_empty() {
+            let names: Vec<&str> = managers.iter().map(|p| p.name()).collect();
+            let (is, them) = if names.len() == 1 {
+                ("is", "it")
+            } else {
+                ("are", "them")
+            };
+            out.push(
+                h_flex()
+                    .pt(px(12.))
+                    .gap_2()
+                    .child(words(format!(
+                        "{} {is} in Passwords & Keys: agents use what's in {them} by name.",
+                        names.join(", ")
+                    )))
+                    .child(
+                        Button::new("mcp-find-passwords")
+                            .small()
+                            .outline()
+                            .label("Open")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.open_settings(SettingsSection::PasswordManagers, cx)
+                                })
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        } else if nothing {
+            out.push(
+                div()
+                    .id("mcp-find-nothing")
+                    .test_support()
+                    .pt(px(12.))
+                    .child(words(format!(
+                        "No app by that name. Add runs “{text}” as a server of your own."
+                    )))
+                    .into_any_element(),
+            );
+        }
+        out.push(
+            h_flex()
+                .pt(px(8.))
+                .gap_3()
+                .child(browse)
+                .when(found > FOUND, |el| {
+                    el.child(words(format!("{FOUND} of the {found} that match.")))
+                })
+                .into_any_element(),
+        );
+        out
+    }
+
+    /// What each agent loads by itself: one row with the counts, and which they are once asked.
+    pub(super) fn agents_own_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(probe) = self.tools.value.as_ref() else {
+            // Read off the main thread: it's the page's last part, so it comes in with no word.
+            return vec![div().id("tools-reading").test_support().into_any_element()];
+        };
+        let servers: Vec<(&str, Vec<String>)> = probe
+            .agent_mcp
+            .iter()
+            .filter(|(_, names)| !names.is_empty())
+            .cloned()
+            .collect();
+        let plugins = probe.plugins.clone();
+        if servers.is_empty() && plugins.is_empty() {
+            return vec![];
+        }
+        let summary = agents_own_words(&servers, plugins.len());
+        let open = self.agents_own_open;
+        let head = Self::plain_row(
+            Self::icon_mark(crate::icons::Mark::Connections, cx),
+            summary,
+            "Trek leaves these alone.",
+            Button::new("agents-own-show")
+                .small()
+                .outline()
+                .label(if open { "Hide" } else { "Show" })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.agents_own_open = !this.agents_own_open;
+                    cx.notify();
+                })),
+            cx,
+        );
+        let mut rows = vec![head];
+        if open {
+            rows.extend(
+                servers
+                    .into_iter()
+                    .map(|(agent, names)| (agent.to_string(), names))
+                    .chain(
+                        (!plugins.is_empty())
+                            .then(|| ("Claude Code's plugins".to_string(), plugins)),
+                    )
+                    .map(|(whose, names)| Self::row(whose, names.join(", "), div(), cx)),
+            );
+        }
         vec![
-            Self::heading("Integrations", cx),
-            Self::note(
-                &format!(
-                    "Servers from Linear, GitHub, Stripe, Sentry and many more, each at the address its maker documents. Add one, and Trek signs in to it in your browser where it asks for that, keeps the sign-in in {}, and hands the server to every agent.",
-                    crate::words::words().your_credential_store
-                ),
-                cx,
-            ),
-            div().pt(px(12.)).child(rows).into_any_element(),
-            h_flex().pt(px(12.)).child(browse).into_any_element(),
+            self.section(None, "Already in your agents", "", cx),
+            crate::ui::group(rows, cx),
         ]
     }
 }
@@ -513,7 +1078,7 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
-    use super::{NextStep, next_step, server_status};
+    use super::{NextStep, agents_own_words, is_server, next_step, server_status};
     use crate::settings_view::connections::Tone;
     use crate::workspace::{McpCheck, McpSignIn};
     use trek_core::mcp_catalog;
@@ -523,6 +1088,47 @@ mod tests {
         mcp_catalog::at("https://mcp.linear.app/mcp")
             .unwrap()
             .server()
+    }
+
+    #[test]
+    fn the_field_tells_a_server_from_an_app_to_look_for() {
+        for server in [
+            "https://mcp.example.com/mcp",
+            "npx -y @modelcontextprotocol/server-filesystem ~/Docs",
+            "$ claude mcp add --transport http linear https://mcp.linear.app/mcp",
+            "/opt/homebrew/bin/mcp-server",
+            "TOKEN=abc my-server",
+            "my-server --port 3000",
+            "{\"mcpServers\": {}}",
+        ] {
+            assert!(is_server(server), "{server}");
+        }
+        for app in [
+            "",
+            "  ",
+            "linear",
+            "google drive",
+            "node",
+            "docker",
+            "app store",
+        ] {
+            assert!(!is_server(app), "{app}");
+        }
+    }
+
+    #[test]
+    fn what_agents_load_themselves_reads_as_one_line() {
+        let names = |n: usize| vec![String::from("x"); n];
+        let both = [("Claude Code", names(6)), ("Codex", names(2))];
+        assert_eq!(
+            agents_own_words(&both, 3),
+            "6 servers in Claude Code, 2 in Codex"
+        );
+        assert_eq!(
+            agents_own_words(&[("Codex", names(1))], 0),
+            "1 server in Codex"
+        );
+        assert_eq!(agents_own_words(&[], 1), "1 plugin in Claude Code");
     }
 
     #[test]
@@ -571,7 +1177,7 @@ mod tests {
             (
                 Tone::Good,
                 "Connected".into(),
-                Some("as pat@example.com · 3 tools, 1 off · list_issues, create_issue".into())
+                Some("as pat@example.com · 3 tools, 1 off".into())
             )
         );
         assert_eq!(next_step(&m, Some(&works), None), NextStep::SignOut);
@@ -598,7 +1204,7 @@ mod tests {
         m.signed_in_as.clear();
         assert_eq!(
             server_status(&m, Some(&works), None).2.as_deref(),
-            Some("3 tools, 1 off · list_issues, create_issue")
+            Some("3 tools, 1 off")
         );
     }
 
@@ -627,11 +1233,7 @@ mod tests {
         let works = McpCheck::Works(vec!["resolve".into()]);
         assert_eq!(
             server_status(&open, Some(&works), None),
-            (
-                Tone::Good,
-                "Connected".into(),
-                Some("1 tool · resolve".into())
-            )
+            (Tone::Good, "Connected".into(), Some("1 tool".into()))
         );
         // A server of the user's own that answers 401 can try a sign-in; a command never.
         let own = McpServerConfig::http("mine", "https://mcp.example.com/mcp", vec![]);
@@ -642,7 +1244,7 @@ mod tests {
         command.enabled = false;
         assert_eq!(
             server_status(&command, Some(&works), None),
-            (Tone::Quiet, "Off".into(), Some("1 tool · resolve".into()))
+            (Tone::Quiet, "Off".into(), Some("1 tool".into()))
         );
         assert_eq!(
             server_status(&command, None, None),

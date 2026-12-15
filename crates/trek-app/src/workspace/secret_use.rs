@@ -470,10 +470,7 @@ impl Workspace {
             }
         }
         if on.iter().all(|p| *p == Provider::Trek) && s.keychain.is_empty() {
-            out = format!(
-                "No password manager is connected in Trek yet, and {} holds no secrets. The user connects 1Password or Bitwarden, or adds a secret, in Settings › Connections. Until then, request_secret asks them for one.",
-                Provider::Trek.name()
-            );
+            out = "No password manager is connected in Trek yet, and no key is saved in it. The user connects 1Password or Bitwarden, or saves a key in Trek, in Settings › Passwords & Keys. Until then, request_secret asks them for one.".into();
         } else {
             out.push_str("\nUse one with run_with_secrets (Trek runs your command with it) or use_secret (a file for this turn)");
             if trek_ipc::browser::FILLS {
@@ -549,7 +546,7 @@ impl Workspace {
         for (_, r) in &secrets {
             if !self.settings.secrets.on(r.provider) {
                 return Err(format!(
-                    "{} is off in Trek. The user connects it in Settings › Connections.",
+                    "{} is off in Trek. The user turns it on in Settings › Passwords & Keys.",
                     r.provider.name()
                 ));
             }
@@ -669,14 +666,14 @@ impl Workspace {
         r.fits_field(field)?;
         if r.provider == Provider::Vault {
             if self.settings.browser.passwords_off {
-                return Err("Saved passwords are off in Trek's Browser. The user turns them on in Settings › Passwords & Passkeys.".into());
+                return Err("Saved passwords are off in Trek's Browser. The user turns them on in Settings › Passwords & Keys.".into());
             }
             if field == "otp" {
                 return Err("A saved login has no one-time code. Name a password manager's reference, or let the user type it.".into());
             }
         } else if !self.settings.secrets.on(r.provider) {
             return Err(format!(
-                "{} is off in Trek. The user connects it in Settings › Connections.",
+                "{} is off in Trek. The user turns it on in Settings › Passwords & Keys.",
                 r.provider.name()
             ));
         }
@@ -1179,7 +1176,7 @@ impl Workspace {
         self.respond(thread, request_id, Decision::AllowForSession, cx);
     }
 
-    /// Revoke a grant (Settings › Connections › Activity).
+    /// Revoke a grant (Settings › Passwords & Keys › Activity).
     pub fn secret_revoke(&mut self, grant: &Grant, cx: &mut Context<Self>) {
         if grant.seal.is_empty() {
             grants::revoke_in_memory(grant);

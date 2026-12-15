@@ -6,7 +6,7 @@ Pairs Trek with its iPhone companion so a user can view/start/steer threads and 
 
 ## Reach it as a user
 
-Open **Settings → Phone**, enable the phone connection, and scan the pairing QR code in the iOS app. Choose push behavior on the same page.
+Open **Settings → Phone & Machines**, enable the phone connection, and scan the pairing QR code in the iOS app. What the phone is told about is with the Mac's own alerts, in **Settings → Notifications** (Alerts on your phone, `push-on`).
 
 An iPhone can pair with several machines at once: all stay connected, their threads merge into one list (qualified `"<hostId>:<id>"` on the phone), and each is unpaired independently in Settings › Machines.
 

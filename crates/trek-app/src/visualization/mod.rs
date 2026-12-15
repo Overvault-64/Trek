@@ -670,7 +670,7 @@ pub fn shell(id: SharedString, look: &Look, cx: &App) -> Stateful<Div> {
 /// The title row: what it is, its name, and what can be done with it; the summary runs the full
 /// width beneath, so a narrow column doesn't squeeze it beside the actions.
 pub fn header(
-    icon: Lucide,
+    icon: impl Into<Icon>,
     title: AnyElement,
     actions: AnyElement,
     summary: AnyElement,

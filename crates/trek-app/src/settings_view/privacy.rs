@@ -1,6 +1,6 @@
 //! Settings › Privacy: whether anonymous usage data is shared (the answer to the card at
-//! launch), what is and never is, the install id and a way to make a new one, what went out
-//! last (exactly, as it was sent), and feedback, which works either way.
+//! launch), what is and never is, the install id and a way to make a new one, and what went out
+//! last (exactly, as it was sent). Sending feedback, which works either way, is in About.
 
 use super::SettingsView;
 use crate::scale::{radius, text};
@@ -191,20 +191,6 @@ impl SettingsView {
             );
         }
 
-        out.push(Self::heading("Feedback", cx));
-        out.push(ui::group(
-            vec![Self::row(
-                "Send feedback",
-                "A bug, an idea, or anything else. It works whether or not you share usage data.",
-                Button::new("privacy-feedback")
-                    .small()
-                    .outline()
-                    .label("Send feedback…")
-                    .on_click(|_, _, cx| crate::feedback::open_in_main(cx)),
-                cx,
-            )],
-            cx,
-        ));
         out.push(
             h_flex()
                 .pt(px(14.))
