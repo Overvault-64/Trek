@@ -633,7 +633,7 @@ impl Card {
                     .collect()
             })
             .unwrap_or_default();
-        let mcp: Vec<String> = ws.mcp_servers().into_iter().map(|s| s.name).collect();
+        let mcp = ws.mcp_server_names();
         // What Trek tells the agent about the project (a session's `instructions`): the notes
         // waiting for its next message, else the project's own.
         let instructions = live

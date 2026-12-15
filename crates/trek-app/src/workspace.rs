@@ -16,6 +16,7 @@ mod browser_use;
 pub mod compact_offer;
 mod diff_notes;
 mod follow_ups;
+mod keychain_queue;
 mod limits;
 mod lineage;
 mod mcp;
@@ -2300,6 +2301,10 @@ pub struct Workspace {
     pub mcp_sign_ins: HashMap<String, McpSignIn>,
     /// The work of each sign-in under way, to give it up.
     mcp_sign_in_work: HashMap<String, tokio::task::AbortHandle>,
+    /// The servers being added or changed, whose tokens are on their way to the Keychain.
+    mcp_saving: Vec<mcp::McpSaving>,
+    /// What's written to the Keychain for servers and added agents, in order.
+    keychain: keychain_queue::KeychainQueue,
     pub detecting: bool,
     /// The cloud providers the user has a key for, as last read (each is a Keychain read, and
     /// `ready_agents` runs while drawing). Kept up as keys are saved and removed, and read again
@@ -2919,6 +2924,8 @@ impl Workspace {
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
+            mcp_saving: vec![],
+            keychain: keychain_queue::KeychainQueue::new(cx),
             detecting: false,
             keyed_providers: vec![],
             importing: false,
@@ -3125,7 +3132,8 @@ impl Workspace {
             this.install_on_quit();
             // The socket goes with the process.
             this.ipc = None;
-            async {}
+            // A server just removed takes its tokens with it (GPUI waits a moment for this).
+            this.keychain.settled()
         })
         .detach();
         this.resume_overdue(cx);
@@ -3498,7 +3506,7 @@ impl Workspace {
 
     /// Keep `task` running for as long as the workspace lives; finished ones are let go here, so
     /// the list doesn't grow with every navigation and turn.
-    fn keep(&mut self, task: Task<()>) {
+    pub(crate) fn keep(&mut self, task: Task<()>) {
         self.tasks.retain(|t| !t.is_ready());
         self.tasks.push(task);
     }
@@ -11668,6 +11676,18 @@ impl Workspace {
     /// The user's own servers that are on, as a session is given them. One named as one of
     /// Trek's own is left out (`mcp::is_reserved_server`).
     pub(crate) fn user_mcp_servers(&self) -> Vec<McpServer> {
+        self.user_servers_on().map(mcp_server_of).collect()
+    }
+
+    /// The names of the servers a session is handed, for drawing: `mcp_servers` reads the user's
+    /// tokens from the Keychain, which can take seconds.
+    pub fn mcp_server_names(&self) -> Vec<String> {
+        let own = self.own_mcp_servers().into_iter().map(|s| s.name);
+        own.chain(self.user_servers_on().map(|s| s.name.clone()))
+            .collect()
+    }
+
+    fn user_servers_on(&self) -> impl Iterator<Item = &trek_core::settings::McpServerConfig> {
         self.settings
             .tools
             .mcp_servers
@@ -11683,8 +11703,6 @@ impl Workspace {
                 }
                 !reserved
             })
-            .map(mcp_server_of)
-            .collect()
     }
 
     /// The same for a session that starts now: a command with tools switched off goes through

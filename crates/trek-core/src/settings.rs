@@ -775,6 +775,20 @@ impl McpServerConfig {
         Ok(())
     }
 
+    /// This server as `stash_secrets` leaves it, before it has run: every value given inline
+    /// marked as kept in the Keychain, and none of them here. What to `forget_secrets` of one
+    /// that isn't wanted after all.
+    pub fn without_values(&self) -> McpServerConfig {
+        let mut server = self.clone();
+        for e in server.env.iter_mut().filter(|e| !e.value.is_empty()) {
+            (e.value, e.secret) = (String::new(), true);
+        }
+        for h in server.headers.iter_mut().filter(|h| !h.value.is_empty()) {
+            (h.value, h.secret) = (String::new(), true);
+        }
+        server
+    }
+
     /// Delete what this server keeps in the Keychain (it's been removed), but for what `kept`
     /// (the server it was edited into) still uses.
     pub fn forget_secrets(&self, kept: Option<&McpServerConfig>) {
@@ -2600,7 +2614,9 @@ keep_in_tray = false
             value: "header-key".into(),
             secret: false,
         });
+        let before = gh.without_values();
         gh.stash_secrets(None).unwrap();
+        assert_eq!(before, gh, "known before it's saved");
         assert!(gh.env.iter().all(|e| e.secret && e.value.is_empty()) && gh.headers[0].secret);
         let saved = toml::to_string(&gh).unwrap();
         assert!(

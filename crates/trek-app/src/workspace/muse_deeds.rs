@@ -3245,7 +3245,7 @@ impl Workspace {
         let entry = (mcp_catalog::ENTRIES.iter())
             .find(|e| e.id == wanted || e.name.to_lowercase() == wanted)
             .ok_or("Trek's catalogue has no connection by that name. look_at catalog, with words to find, lists them. Others are added in Trek: Settings, Connections.")?;
-        if entry.added(&self.settings.tools.mcp_servers) {
+        if entry.added(&self.mcp_servers_and_saving()) {
             return Err(format!("{} is added already.", entry.name));
         }
         self.muse_can_sign_in(entry)?;

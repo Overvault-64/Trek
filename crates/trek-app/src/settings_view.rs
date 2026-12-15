@@ -439,6 +439,9 @@ pub struct SettingsView {
     mcp_header_value: Entity<InputState>,
     /// The MCP server being edited (its name before the edit).
     mcp_editing: Option<String>,
+    /// The servers typed in the field are being added: their tokens are on their way to the
+    /// Keychain.
+    mcp_adding: bool,
     /// The MCP server whose details (its address, its tools and their switches) show under its
     /// row.
     mcp_open: Option<String>,
@@ -974,6 +977,7 @@ impl SettingsView {
             mcp_header_name,
             mcp_header_value,
             mcp_editing: None,
+            mcp_adding: false,
             mcp_open: None,
             apps_listed: HashSet::new(),
             agents_own_open: false,
@@ -2254,8 +2258,12 @@ impl SettingsView {
     /// remote server's URL with an optional header, or a pasted JSON config or `claude mcp add`
     /// line, which may hold several servers. Tokens go to the Keychain, and each new server is
     /// checked. While a server is being edited, it's replaced instead, by what's in its details.
+    /// What's typed stays until it's saved.
     fn add_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use trek_core::settings::McpHeader;
+        if self.mcp_is_saving(cx) {
+            return;
+        }
         let name = self.mcp_name.read(cx).value().trim().to_string();
         let text = match self.mcp_editing {
             Some(_) => self.mcp_command.read(cx).value().to_string(),
@@ -2302,7 +2310,6 @@ impl SettingsView {
                 notes.push(format!("{}: {} still holds the README's stand-in, not a real value. Edit the server to put yours in.", s.name, stand_ins.join(", ")));
             }
         }
-        let mut added = vec![];
         if let Some(was) = self.mcp_editing.clone() {
             let Some(at) = existing.iter().position(|m| m.name == was) else {
                 self.mcp_editing = None;
@@ -2324,20 +2331,6 @@ impl SettingsView {
             }
             let mut server = servers.remove(0);
             let old = &existing[at];
-            if server.name != was && existing.iter().any(|m| m.name == server.name) {
-                return crate::toast::push(
-                    window,
-                    SharedString::from(format!("There's already a server named {}.", server.name)),
-                    cx,
-                );
-            }
-            server.enabled = old.enabled;
-            // Still the same server at the same address: its sign-in and its tools' switches
-            // stay.
-            if server.url == old.url && server.command == old.command {
-                server.off_tools = old.off_tools.clone();
-                (server.signed_in, server.signed_in_as) = (old.signed_in, old.signed_in_as.clone());
-            }
             // A header not typed again stays as it was (its token in the Keychain).
             if server.is_http() && old.is_http() {
                 for h in &old.headers {
@@ -2350,62 +2343,79 @@ impl SettingsView {
                     }
                 }
             }
-            if let Err(e) = server.stash_secrets(Some(&was)) {
-                return crate::toast::push(
-                    window,
-                    SharedString::from(format!("Not saved: {e}.")),
-                    cx,
-                );
-            }
-            old.forget_secrets(Some(&server));
-            let checked = server.name.clone();
-            self.workspace.update(cx, |ws, cx| {
-                ws.mcp_checks.remove(&was);
-                ws.cancel_mcp_sign_in(&was, cx);
-                trek_agents::mcp_remote::forget(&was);
-                // Renamed: no bot keeps its grant of the old name, which is free again.
-                if server.name != was {
-                    ws.bots_forget_connection(&was);
+            let name = server.name.clone();
+            let workspace = self.workspace.clone();
+            let saved = workspace.update(cx, |ws, cx| ws.change_mcp_server(&was, server, cx));
+            cx.spawn_in(window, async move |this, cx| {
+                let saved = saved.await;
+                if let Err(e) = &saved {
+                    notes = vec![format!("Not saved: {e}.")];
                 }
-                if let Some(slot) = ws.settings.tools.mcp_servers.get_mut(at) {
-                    *slot = server;
+                let _ = cx.update(|window, cx| {
+                    for note in notes {
+                        crate::toast::push(window, SharedString::from(note), cx);
+                    }
+                    if saved.is_ok() {
+                        workspace.update(cx, |ws, cx| ws.check_mcp_server(&name, cx));
+                    }
+                });
+                let _ = this.update_in(cx, |this, window, cx| {
+                    cx.notify();
+                    if saved.is_err() {
+                        return;
+                    }
+                    // Saved under another name, its details stay open.
+                    if this.mcp_open.as_ref() == Some(&was) {
+                        this.mcp_open = Some(name);
+                    }
+                    if this.mcp_editing.as_ref() == Some(&was) {
+                        this.cancel_mcp_edit(window, cx);
+                    }
+                });
+            })
+            .detach();
+            return cx.notify();
+        }
+        let mut taken: HashSet<String> = (self.workspace.read(cx).mcp_servers_and_saving())
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        let (servers, skipped): (Vec<_>, Vec<_>) = servers
+            .into_iter()
+            .partition(|s| taken.insert(s.name.clone()));
+        if !skipped.is_empty() {
+            let why = if skipped.len() == 1 {
+                "there's already a server by that name"
+            } else {
+                "there are already servers by those names"
+            };
+            let names: Vec<String> = skipped.into_iter().map(|s| s.name).collect();
+            notes.insert(
+                0,
+                format!(
+                    "Skipped {}: {why}. Edit or remove it to change it.",
+                    names.join(", ")
+                ),
+            );
+        }
+        let workspace = self.workspace.clone();
+        let saving: Vec<_> = servers
+            .into_iter()
+            .map(|server| {
+                let name = server.name.clone();
+                let saved = workspace.update(cx, |ws, cx| ws.add_mcp_server(server, cx));
+                (name, saved)
+            })
+            .collect();
+        self.mcp_adding = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut added = vec![];
+            for (name, saved) in saving {
+                match saved.await {
+                    Ok(()) => added.push(name),
+                    Err(e) => notes.push(format!("{name} wasn't added: {e}.")),
                 }
-                ws.save_settings(cx);
-            });
-            added.push(checked);
-        } else {
-            let mut taken: HashSet<String> = existing.iter().map(|m| m.name.clone()).collect();
-            let mut skipped = vec![];
-            for mut server in servers {
-                if !taken.insert(server.name.clone()) {
-                    skipped.push(server.name);
-                    continue;
-                }
-                if let Err(e) = server.stash_secrets(None) {
-                    notes.push(format!(
-                        "{} wasn't added: its tokens couldn't be saved to {} ({e}).",
-                        server.name,
-                        crate::words::words().your_credential_store
-                    ));
-                    continue;
-                }
-                added.push(server.name.clone());
-                self.workspace
-                    .update(cx, |ws, _| ws.settings.tools.mcp_servers.push(server));
-            }
-            if !skipped.is_empty() {
-                let why = if skipped.len() == 1 {
-                    "there's already a server by that name"
-                } else {
-                    "there are already servers by those names"
-                };
-                notes.insert(
-                    0,
-                    format!(
-                        "Skipped {}: {why}. Edit or remove it to change it.",
-                        skipped.join(", ")
-                    ),
-                );
             }
             if added.len() > 1 {
                 notes.insert(
@@ -2413,35 +2423,45 @@ impl SettingsView {
                     format!("Added {} servers: {}.", added.len(), added.join(", ")),
                 );
             }
-            self.workspace.update(cx, |ws, cx| ws.save_settings(cx));
+            let _ = cx.update(|window, cx| {
+                for note in notes {
+                    crate::toast::push(window, SharedString::from(note), cx);
+                }
+                // Each one is tried straight away, so a missing token or a typo shows now, not
+                // mid-task.
+                workspace.update(cx, |ws, cx| {
+                    for name in &added {
+                        ws.check_mcp_server(name, cx);
+                    }
+                });
+            });
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.mcp_adding = false;
+                cx.notify();
+                // Another typed meanwhile stays.
+                if added.is_empty() || this.mcp_find.read(cx).value() != text {
+                    return;
+                }
+                for input in [
+                    &this.mcp_find,
+                    &this.mcp_name,
+                    &this.mcp_header_name,
+                    &this.mcp_header_value,
+                ] {
+                    input.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What's in the field, or in the details of the server being edited, is on its way to the
+    /// Keychain and the settings.
+    fn mcp_is_saving(&self, cx: &App) -> bool {
+        match &self.mcp_editing {
+            Some(name) => self.workspace.read(cx).mcp_server_saving(name),
+            None => self.mcp_adding,
         }
-        for note in notes {
-            crate::toast::push(window, SharedString::from(note), cx);
-        }
-        if added.is_empty() {
-            return;
-        }
-        // Saved under another name, its details stay open.
-        if self.mcp_editing.take().is_some() {
-            self.mcp_open = added.first().cloned();
-        } else {
-            self.mcp_find
-                .update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        for input in [
-            &self.mcp_name,
-            &self.mcp_command,
-            &self.mcp_header_name,
-            &self.mcp_header_value,
-        ] {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        // Each one is tried straight away, so a missing token or a typo shows now, not mid-task.
-        self.workspace.update(cx, |ws, cx| {
-            for name in &added {
-                ws.check_mcp_server(name, cx);
-            }
-        });
     }
 
     /// Edit server `name`, in its details: its command line with its environment in front (saved

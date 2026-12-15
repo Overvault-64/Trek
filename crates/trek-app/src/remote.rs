@@ -1434,7 +1434,7 @@ impl Workspace {
                 let _ = reply.send(Ok(self.remote_connection_catalog()));
             }
             tr::HostRequest::ConnectionAction { req, reply } => {
-                let _ = reply.send(self.remote_connection_action(req, cx));
+                self.remote_connection_action(req, reply, cx)
             }
         }
     }
