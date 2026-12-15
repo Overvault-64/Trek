@@ -71,14 +71,15 @@ nonisolated struct LivePageHealth: Equatable {
         }
     }
 
-    /// What's behind "Details", a line each: the page's own words, as plain text.
+    /// What's behind "Details", a line each: the page's own words, as plain text. Nothing when
+    /// there's no more to say than the line does: WebKit keeps the words of an error to itself for
+    /// a page with no address of its own, as these are.
     var details: [String] {
-        troubles.map {
+        troubles.compactMap {
             switch $0 {
-            case .load(""): "A script didn’t load"
+            case .load(""): nil
             case .load(let url): "Didn’t load: \(url)"
-            case .script(let m) where m.isEmpty || m.hasPrefix("Script error."): "A script stopped with an error"
-            case .script(let m): m
+            case .script(let m): m.isEmpty || m.hasPrefix("Script error.") ? nil : m
             }
         }
     }

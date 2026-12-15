@@ -290,15 +290,13 @@ impl Health {
     pub fn details(&self) -> Vec<String> {
         self.troubles
             .iter()
-            .map(|t| match t {
-                Report::Load(url) if url.is_empty() => "A script didn’t load".into(),
-                Report::Load(url) => format!("Didn’t load: {url}"),
-                // All a script from another site lets the page be told.
-                Report::Script(m) if m.is_empty() || m.starts_with("Script error.") => {
-                    "A script stopped with an error".into()
-                }
-                Report::Script(m) => m.clone(),
-                _ => String::new(),
+            .filter_map(|t| match t {
+                Report::Load(url) if url.is_empty() => None,
+                Report::Load(url) => Some(format!("Didn’t load: {url}")),
+                // All the engine says of a script from elsewhere: no more than the line does.
+                Report::Script(m) if m.is_empty() || m.starts_with("Script error.") => None,
+                Report::Script(m) => Some(m.clone()),
+                _ => None,
             })
             .collect()
     }
@@ -387,7 +385,9 @@ mod tests {
         h.heard(Report::Load(String::new()));
         h.restarted();
         assert_eq!(h.line(), Some(NOT_LOADED));
-        assert_eq!(h.details(), ["A script didn’t load"]);
+        assert!(h.details().is_empty(), "nothing more to say of it");
+        h.heard(Report::Script("Script error.".into()));
+        assert!(h.details().is_empty());
         assert!(h.heard(Report::Shown));
         assert_eq!(h.line(), None, "it worked this time");
     }

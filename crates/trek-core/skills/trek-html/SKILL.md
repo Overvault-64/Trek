@@ -6,8 +6,7 @@ description: How to write a trek-html block, the interactive page Trek runs inli
 # trek-html
 
 A fenced `trek-html` block holds one complete, self-contained HTML document. Trek runs it inline
-in the answer, in a sandboxed web view. Write the block, then state its takeaway in prose: the
-page shows something, the words say what it means.
+in the answer, in a sandboxed web view. Write the block, then state its takeaway in prose.
 
 ## Shape
 
@@ -23,8 +22,9 @@ asks the user about that host on the card (Allow once, Always allow, Don't allow
 
 - Inline your CSS and JS. A page that needs nothing from the web always works.
 - Without asking: library files under `https://cdnjs.cloudflare.com/ajax/libs/` (three.js, d3,
-  Chart.js, Plotly, ECharts, KaTeX, Leaflet and most others are there) and Google Fonts. Take
-  your libraries from cdnjs.
+  Chart.js, Plotly, ECharts, KaTeX, Leaflet and most others are there) and Google Fonts.
+- Give a library's exact cdnjs address, version included, and put scripts at the
+  end of `<body>`, after what they use.
 - Any other host asks the user first: cdn.jsdelivr.net, unpkg.com, esm.sh, an API, a host of
   images. That goes for scripts, styles, images, fonts, media, `fetch` and WebSocket alike. Use
   one only when the page needs it, say so in your answer, and have the page show a line about
@@ -55,4 +55,4 @@ themes, and the page follows whichever is on):
 ## Cards Trek ships recipes for
 
 For a map, a pull request or a database migration, follow Trek's built-in skill `map-card`,
-`pull-request-card` or `database-migration-card` instead of starting from nothing.
+`pull-request-card` or `database-migration-card`.

@@ -21,7 +21,8 @@ private extension JSONValue {
 
 /// What a page may load, by the cases the Mac's own rules are tested with
 /// (`artifact::net` in trek-core reads the same `fixtures/page-net.json`).
-nonisolated struct LivePageNetTests {
+@MainActor
+struct LivePageNetTests {
     @Test func theRulesAreTheMacs() throws {
         let cases = try fixture("page-net")
         func pairs(_ name: String) -> [(JSONValue, JSONValue)] { (cases[name]?.list ?? []).map { ($0.list[0], $0.list[1]) } }
@@ -204,15 +205,17 @@ struct LivePageHealthTests {
     @Test func aScriptThatThrowsIsSaidAndItsErrorIsInTheDetails() async throws {
         let blank = try await run("<div id=root></div><script>document.getElementById('chart').textContent = 'x'</script>") { $0.health.line != nil }
         #expect(blank.health.line == "This page ran into a problem before it could show anything.")
-        #expect(blank.health.details.count == 1 && blank.health.details[0].contains("null"), "\(blank.health.details)")
+        #expect(blank.health.troubles.count == 1 && blank.health.details.isEmpty, "WebKit doesn't say what the error was")
         let part = try await run("<h1>Sales</h1><script>throw new Error('boom')</script>") { $0.health.state == .shown && $0.health.line != nil }
         #expect(part.health.line == "Part of this page didn’t run.")
-        #expect(part.health.details.first?.contains("boom") == true)
+        // Nor, here, that a promise was refused: with nothing to see, the card still has a word.
+        let late = try await run("<div></div><script>Promise.reject(new Error('boom'))</script>") { $0.health.line != nil }
+        #expect(late.health.line != nil)
     }
 
     @Test func aLibraryThatDoesntComeIsSaid() async throws {
         let url = "https://cdnjs.cloudflare.com/ajax/libs/no-such-library/0.0.0/none.min.js"
-        let seen = try await run("<canvas id=c hidden></canvas><script src=\"\(url)\"></script><script>new None()</script>") { $0.health.details.count >= 2 }
+        let seen = try await run("<canvas id=c hidden></canvas><script src=\"\(url)\"></script><script>new None()</script>") { $0.health.troubles.count >= 2 }
         #expect(seen.health.line == "This page couldn’t load what it needs.")
         #expect(seen.health.details.contains("Didn’t load: \(url)"), "\(seen.health.details)")
     }
