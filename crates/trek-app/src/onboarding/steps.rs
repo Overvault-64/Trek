@@ -1037,16 +1037,17 @@ impl Onboarding {
                                 .ghost()
                                 .label("Remove")
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Err(e) = this
+                                    let removed = this
                                         .workspace
-                                        .update(cx, |ws, cx| ws.remove_api_key(id, cx))
-                                    {
-                                        crate::toast::push(
-                                            window,
-                                            format!("Couldn't remove the key: {e}"),
-                                            cx,
-                                        );
-                                    }
+                                        .update(cx, |ws, cx| ws.remove_api_key(id, cx));
+                                    cx.spawn_in(window, async move |this, cx| {
+                                        let Err(e) = removed.await else { return };
+                                        let _ = this.update_in(cx, |_, window, cx| {
+                                            let why = format!("Couldn't remove the key: {e}");
+                                            crate::toast::push(window, why, cx)
+                                        });
+                                    })
+                                    .detach();
                                 })),
                         )
                         .into_any_element()
@@ -1061,6 +1062,7 @@ impl Onboarding {
                                 .small()
                                 .outline()
                                 .label("Save")
+                                .loading(self.saving_keys.contains(id))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.save_key(id, window, cx)
                                 })),
@@ -1122,20 +1124,32 @@ impl Onboarding {
             crate::toast::push(window, "Paste a key first", cx);
             return;
         }
-        match self
-            .workspace
-            .update(cx, |ws, cx| ws.save_api_key(id, &key, cx))
-        {
-            Ok(()) => {
-                input.update(cx, |s, cx| s.set_value("", window, cx));
-                crate::toast::push(
-                    window,
-                    format!("Saved to {}", crate::words::words().your_credential_store),
-                    cx,
-                );
-            }
-            Err(e) => crate::toast::push(window, format!("Couldn't save the key: {e}"), cx),
+        // Return in the field while the last one is still being saved.
+        if !self.saving_keys.insert(id) {
+            return;
         }
+        let saved = self
+            .workspace
+            .update(cx, |ws, cx| ws.save_api_key(id, &key, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saving_keys.remove(id);
+                match saved {
+                    Ok(()) => {
+                        input.update(cx, |s, cx| s.set_value("", window, cx));
+                        crate::toast::push(
+                            window,
+                            format!("Saved to {}", crate::words::words().your_credential_store),
+                            cx,
+                        );
+                    }
+                    Err(e) => crate::toast::push(window, format!("Couldn't save the key: {e}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 

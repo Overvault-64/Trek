@@ -77,7 +77,7 @@ use trek_core::AgentId;
 use trek_core::catalog::DIRECT_PROVIDERS;
 use trek_core::detect::Availability;
 use trek_core::import::{ImportedThread, Skip};
-use trek_core::settings::{Settings, secrets};
+use trek_core::settings::Settings;
 
 /// What the iOS Simulator section says where there's no Mac: Windows, Linux.
 fn simulator_needs_a_mac() -> String {
@@ -356,7 +356,13 @@ pub(crate) const LOCKED_KEYS_NOTE: &str = "Some saved keys are locked: an earlie
 /// What the Keychain holds for a provider, as the API Keys page shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SavedKey {
+    /// Not read yet: the Keychain is asked off the main thread.
+    Reading,
     None,
+    /// Save was clicked: the Keychain is writing it.
+    Saving,
+    /// Remove was clicked: the Keychain is deleting it.
+    Removing,
     Saved,
     /// Saved by an earlier copy of Trek: macOS wants the user's say before Trek reads it.
     Locked,
@@ -380,6 +386,8 @@ pub struct SettingsView {
     saved_keys: HashMap<&'static str, SavedKey>,
     /// Anthropic organization keys need a workspace id (`wrkspc_…`) with the key.
     anthropic_workspace: Entity<InputState>,
+    /// A workspace id is saved, as last read or written (never read while drawing).
+    anthropic_workspace_saved: bool,
     mcp_name: Entity<InputState>,
     mcp_command: Entity<InputState>,
     /// A header for a remote MCP server being added (shown once the command is a URL); the
@@ -627,14 +635,10 @@ impl SettingsView {
                         .placeholder("Paste key")
                 }),
             );
-            // What the Keychain holds, not a shell variable: Remove can only remove the former.
-            // A quiet read: a key an earlier copy of Trek saved shows as locked, no prompt.
-            saved_keys.insert(p.id, SavedKey::of(&secrets::stored_api_key_lookup(p.id)));
+            saved_keys.insert(p.id, SavedKey::Reading);
         }
         let anthropic_workspace = cx.new(|cx| InputState::new(window, cx).placeholder("wrkspc_…"));
-        if let Some(id) = secrets::anthropic_workspace() {
-            anthropic_workspace.update(cx, |s, cx| s.set_value(id, window, cx));
-        }
+        Self::read_saved_keys(window, cx);
         let subs = vec![cx.observe(&workspace, |_, _, cx| cx.notify())];
         let mut subs = subs;
         // Return in a key's field saves it, as Save does.
@@ -892,6 +896,7 @@ impl SettingsView {
             workspace,
             key_inputs,
             saved_keys,
+            anthropic_workspace_saved: false,
             anthropic_workspace,
             mcp_name,
             mcp_command,
