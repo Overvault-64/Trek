@@ -68,6 +68,8 @@ pub struct Part {
     /// Code it runs that Trek can't read as a command line (`python -c '…'`): a deny looks for
     /// its words anywhere in it.
     pub code: Option<String>,
+    /// Files it reads from a redirect (`< x`, `<> x`).
+    pub reads: Vec<Word>,
     /// Text its standard input gets, from a here-document or here-string.
     stdin: Option<Word>,
     /// The here-document that will fill `stdin`, while the parser hasn't reached it.
@@ -164,11 +166,9 @@ fn read_cmd(line: &str) -> Vec<Part> {
                 raw: None,
             };
             match self.redirect.take() {
-                Some(output) => {
-                    if output && !word.text.eq_ignore_ascii_case("nul") {
-                        self.part.writes = true;
-                    }
-                }
+                Some(true) if word.text.eq_ignore_ascii_case("nul") => {}
+                Some(true) => self.part.writes = true,
+                Some(false) => self.part.reads.push(word),
                 None => self.part.words.push(word),
             }
         }
@@ -494,7 +494,7 @@ impl Parser<'_> {
 
     fn finish(&mut self, cur: &mut Part) {
         let done = std::mem::take(cur);
-        if !done.words.is_empty() || !done.assignments.is_empty() {
+        if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
         }
     }
@@ -552,6 +552,8 @@ impl Parser<'_> {
         cur.writes |= writes_file;
         if op == "<<<" {
             cur.stdin = Some(target);
+        } else if op.starts_with('<') && !duplicate {
+            cur.reads.push(target);
         }
     }
 

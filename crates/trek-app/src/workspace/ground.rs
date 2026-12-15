@@ -510,6 +510,7 @@ impl Workspace {
             reads_only: false,
             asks_all: false,
             offline: false,
+            searches: false,
         };
         (self.calendar_connections(&bot).into_iter())
             .map(|c| c.name)
