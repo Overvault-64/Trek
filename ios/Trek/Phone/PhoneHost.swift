@@ -32,7 +32,11 @@ final class PhoneHost: Backend {
     }
     /// Reads the model lists of providers that have a key but no list yet (a key synced from
     /// another device): true when one was read (tests give their own).
-    var refreshLists: () async -> Bool = { await PhoneModelLists.refreshMissing() }
+    var refreshLists: () async -> Bool = {
+        async let chatGPT = ChatGPTAccounts.refreshModels()
+        async let keys = PhoneModelLists.refreshMissing()
+        return await (chatGPT, keys) != (false, false)
+    }
     private var refreshing: Task<Void, Never>?
     /// Stopped: turns still wind down, but nothing more is written (a new host may own the store).
     private var retired = false
@@ -390,11 +394,12 @@ final class PhoneHost: Backend {
             return
         }
         guard let provider = provider(agentKey) else {
-            let words = agentKey == PhoneAgents.onDevice
-                ? "Apple Intelligence isn't available on this \(ThisDevice.noun) right now."
-                : agentKey == PhoneAgents.local
-                ? "No local model is ready on this \(ThisDevice.noun). Download one in Settings › \(ThisDevice.name) › Models."
-                : "There's no key for \(t.summary.agent.name). Add one in Settings › \(ThisDevice.name) › Models."
+            let words = switch agentKey {
+            case PhoneAgents.onDevice: "Apple Intelligence isn't available on this \(ThisDevice.noun) right now."
+            case PhoneAgents.local: "No local model is ready on this \(ThisDevice.noun). Download one in Settings › \(ThisDevice.name)."
+            case PhoneAgents.chatGPT: ChatGPTService.signedOut.message
+            default: "\(t.summary.agent.name) isn't set up on this \(ThisDevice.noun) any more. Add it again in Settings › \(ThisDevice.name)."
+            }
             appendItem(tid, .error(words))
             settle(tid, failed: true)
             next(tid)
@@ -701,7 +706,7 @@ final class PhoneHost: Backend {
     static func effort(_ asked: String?, of model: ModelOption?) -> String? {
         guard let efforts = model?.efforts else { return nil }
         if let asked, efforts.contains(asked) { return asked }
-        return "high"
+        return efforts.contains("high") ? "high" : efforts.last
     }
 
     static var notSaved: String { "This \(ThisDevice.noun) couldn't save the note. Is its storage full?" }

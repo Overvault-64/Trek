@@ -71,9 +71,9 @@ final class LocalModelStore {
 
     nonisolated static let marker = ".trek-complete"
 
-    /// The catalogue's models whose download finished, read from disk (any thread).
+    /// The models whose download finished, read from disk (any thread).
     nonisolated static func downloadedModels(root: URL = defaultRoot) -> [LocalModel] {
-        LocalModels.catalogue.filter { isDownloaded($0, root: root) }
+        LocalModels.all.filter { isDownloaded($0, root: root) }
             .sorted { $0.bytes < $1.bytes }
     }
 
@@ -86,7 +86,7 @@ final class LocalModelStore {
 
     /// Reads what's on disk again.
     func refresh() {
-        for m in LocalModels.catalogue where !(states[m.id]?.isActive ?? false) {
+        for m in LocalModels.all where !(states[m.id]?.isActive ?? false) {
             if Self.isDownloaded(m, root: root) {
                 states[m.id] = .ready
                 sizes[m.id] = Self.size(of: Self.folder(m.id, root: root))
@@ -121,6 +121,8 @@ final class LocalModelStore {
             states[model.id] = .failed("Not enough free storage: \(model.name) needs \(LocalModels.size(model.bytes)), and \(LocalModels.size(max(0, freeSpace - 1_000_000_000))) is free to use.")
             return
         }
+        // One from a search stays on the list from here, at the commit it was found at.
+        LocalModels.add(model)
         states[model.id] = .downloading(done: have, total: model.bytes)
         let cellular = allowCellular
         let id = UUID()
@@ -156,6 +158,7 @@ final class LocalModelStore {
         try? FileManager.default.removeItem(at: Self.folder(model.id, root: root))
         states[model.id] = .idle
         sizes[model.id] = nil
+        LocalModels.forget(model.id)
         Task { await LocalModelRuntime.shared.unload(model.id) }
         NotificationCenter.default.post(name: Self.changed, object: model.id)
     }
@@ -190,6 +193,10 @@ final class LocalModelStore {
             guard files.contains(where: { $0.path.hasSuffix(".safetensors") }) else {
                 throw PhoneProviderError(message: "\(model.name) has no MLX weights at that revision.")
             }
+            // Only where the owner asks who it is; and only Hugging Face hears it (`DownloadProgress`
+            // drops it when the file itself is elsewhere).
+            let token = model.gated ? try await HuggingFace.token() : nil
+            if model.gated, token == nil { throw PhoneProviderError(message: Self.needsAccount(model)) }
             let total = files.reduce(0) { $0 + $1.size }
             var done: Int64 = files.reduce(0) { sum, f in
                 let size = (try? FileManager.default.attributesOfItem(atPath: partial.appendingPathComponent(f.path).path)[.size] as? Int64) ?? 0
@@ -211,9 +218,15 @@ final class LocalModelStore {
                 } waiting: { [weak self] in
                     Task { @MainActor in self?.set(model, id, .waiting) }
                 }
-                let (tmp, response) = try await session.download(for: URLRequest(url: url), delegate: progress)
-                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                var request = URLRequest(url: url)
+                if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+                let (tmp, response) = try await session.download(for: request, delegate: progress)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else {
                     try? FileManager.default.removeItem(at: tmp)
+                    if status == 401 || status == 403 {
+                        throw PhoneProviderError(message: token == nil ? Self.needsAccount(model) : Self.needsYes(model))
+                    }
                     throw PhoneProviderError(message: "Hugging Face answered \((response as? HTTPURLResponse)?.statusCode ?? 0) for \(f.path).")
                 }
                 let got = (try? FileManager.default.attributesOfItem(atPath: tmp.path)[.size] as? Int64) ?? 0
@@ -255,6 +268,14 @@ final class LocalModelStore {
         }
     }
 
+    nonisolated static func needsAccount(_ m: LocalModel) -> String {
+        "The owner of \(m.name) asks who downloads it. Connect your Hugging Face account first."
+    }
+
+    nonisolated static func needsYes(_ m: LocalModel) -> String {
+        "Your Hugging Face account isn't let in yet. Open the model's page, agree to its terms, then try again."
+    }
+
     nonisolated static func size(of url: URL) -> Int64 {
         guard let walk = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .fileSizeKey]) else { return 0 }
         var total: Int64 = 0
@@ -285,6 +306,18 @@ nonisolated final class DownloadProgress: NSObject, URLSessionDownloadDelegate, 
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+
+    /// The files themselves are served elsewhere, by a signed link: the account's token stays at
+    /// Hugging Face.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        guard request.url?.scheme == "https" else { return completionHandler(nil) }
+        let first = task.originalRequest
+        var next = request
+        next.setValue(request.url?.host() == first?.url?.host() ? first?.value(forHTTPHeaderField: "Authorization") : nil,
+                      forHTTPHeaderField: "Authorization")
+        completionHandler(next)
+    }
 
     func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
         waiting()

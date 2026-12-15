@@ -462,9 +462,9 @@ enum AgentLogo {
         let id: String
         if key.hasPrefix("acp:") { id = String(key.dropFirst(4)) } else if key.hasPrefix("direct:") { id = String(key.dropFirst(7)) } else { id = key }
         let known: Set<String> = ["amp", "anthropic", "claude-code", "codex", "cursor", "deepseek", "devin", "droid", "figma", "gemini",
-                                  "github-copilot", "google", "goose", "grok", "groq", "kimi", "lmstudio", "mistral", "ollama",
+                                  "github-copilot", "google", "goose", "grok", "groq", "huggingface", "kimi", "lmstudio", "mistral", "ollama",
                                   "openai", "opencode", "openrouter", "pi", "qwen-code", "xai"]
-        let aliases = ["gemini-cli": "gemini", "copilot": "github-copilot", "qwen": "qwen-code", "factory": "droid"]
+        let aliases = ["phone:chatgpt": "openai", "gemini-cli": "gemini", "copilot": "github-copilot", "qwen": "qwen-code", "factory": "droid"]
         let name = aliases[id] ?? id
         return known.contains(name) ? name : nil
     }

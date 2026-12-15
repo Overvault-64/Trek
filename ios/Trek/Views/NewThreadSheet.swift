@@ -83,11 +83,20 @@ struct NewThreadSheet: View {
         ModelNaming.current(modelID, agent: agent)?.label ?? agent?.name ?? "Agent"
     }
 
-    /// Starting a thread from the phone is Trek Plus: without it, the paywall stands where the
-    /// composer would (every way in, `/new` and Study included, comes here).
+    /// Without Plus: the sheet opened to start a thread on this phone with the user's ChatGPT plan,
+    /// the one way that's free (`AppModel.mayStart`). Not from a computer's own thread or project.
+    private var onPlan: Bool {
+        !model.allows(.newThreads) && study == nil && machine?.isPhone != false && model.chatGPTLink != nil
+    }
+
+    /// Starting a thread from the phone is Trek Plus, except on the user's ChatGPT plan: without
+    /// either, the paywall stands where the composer would (every way in, `/new` and Study
+    /// included, comes here).
     var body: some View {
-        if model.allows(.newThreads) {
+        if model.allows(.newThreads) || onPlan {
             composer
+                // Over the composer: a computer, or another model, picked without Plus.
+                .showsPaywall()
         } else {
             PaywallView(feature: .newThreads)
                 // `/new`'s prompt is kept as the composer would keep it, for when Plus is there.
@@ -119,6 +128,9 @@ struct NewThreadSheet: View {
                         Text("Runs on \(host)").font(.ui(.subheadline)).foregroundStyle(Trek.muted)
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.7)
+                    }
+                    if link?.isPhone == true, agent?.key == PhoneAgents.chatGPT, study == nil {
+                        ChatGPTPlanRow(compact: true)
                     }
                     if needsModel {
                         // This phone has no model yet: setting one up is the way to start.
@@ -159,7 +171,7 @@ struct NewThreadSheet: View {
         .onAppear {
             // The machine it opened on stays its machine: a connection changing under it (a Mac
             // dropping off, so the selection falls to this phone) mustn't move it.
-            if machine == nil { machine = model.selected }
+            if machine == nil { machine = onPlan ? model.chatGPTLink : model.selected }
             projectID = linkProjects.contains(where: { $0.id == projectID }) || isNoProject
                 ? projectID : linkProjects.first?.id ?? noProjectID
             startFromDefaults()
@@ -181,7 +193,8 @@ struct NewThreadSheet: View {
     /// The machine's default agent, model and effort, unless one was picked here.
     private func startFromDefaults() {
         guard !pickedModel else { return }
-        let start = NewThreadStart.choice(agents: agents, settings: link?.macSettings)
+        let offered = onPlan ? agents.filter { $0.key == PhoneAgents.chatGPT } : agents
+        let start = NewThreadStart.choice(agents: offered, settings: link?.macSettings)
         agentKey = start.agent
         modelID = start.model
         effort = start.effort
@@ -327,7 +340,10 @@ struct NewThreadSheet: View {
     private var machineChip: some View {
         Menu {
             Picker("Machine", selection: Binding(get: { link?.id }, set: { id in
-                machine = model.links.first { $0.id == id }
+                let picked = model.links.first { $0.id == id }
+                // A thread on a computer is Plus; this phone's ChatGPT plan is what's free here.
+                guard model.allows(.newThreads) || picked?.isPhone == true else { return model.askForPlus(.newThreads) }
+                machine = picked
                 projectID = linkProjects.first?.id ?? noProjectID
                 // Another machine: its own agents, and its own defaults among them.
                 pickedModel = false
@@ -384,6 +400,7 @@ struct NewThreadSheet: View {
                 efforts: { key, id in ModelNaming.current(id, agent: agents.first { $0.key == key })?.efforts ?? [] },
                 pickModel: { key, id in
                     guard model.mayRun(key, on: link) else { return model.askForPlus(.deviceModels) }
+                    guard model.mayStart(key, on: link) else { return model.askForPlus(.newThreads) }
                     pickedModel = true
                     agentKey = key
                     modelID = id

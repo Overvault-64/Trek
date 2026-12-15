@@ -25,6 +25,9 @@ struct AgentGlyph: View {
                 Image(systemName: "apple.intelligence").resizable().scaledToFit().foregroundStyle(Trek.foreground).padding(size * 0.08)
             } else if key == PhoneAgents.local {
                 Image(systemName: "memorychip").resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.foreground).padding(size * 0.1)
+            } else if key.hasPrefix("direct:" + CustomServers.prefix) {
+                // A server of the user's own that isn't one Trek has a logo for.
+                Image(systemName: "server.rack").resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.foreground).padding(size * 0.1)
             } else if let hash = IconStore.shared.agentIcons[key] {
                 // An agent added on the Mac: its registry icon.
                 StoredIcon(hash: hash, agent: key, inset: size * 0.06)
@@ -49,6 +52,8 @@ struct AgentMenuIcon: View {
             Image(systemName: "apple.intelligence")
         } else if agent.key == PhoneAgents.local {
             Image(systemName: "memorychip")
+        } else if agent.key.hasPrefix("direct:" + CustomServers.prefix) {
+            Image(systemName: "server.rack")
         } else {
             Image(systemName: "cpu")
         }

@@ -7,10 +7,14 @@ enum SettingsRoute: Hashable {
     case storage
     /// The selected Mac's permission rules (`-TrekTab settings -TrekSheet rules`).
     case rules
-    /// This device's models, its local models, a provider's key page (`-TrekTab models`,
-    /// `local-models`, `provider:openrouter`), for screenshots.
+    /// This device's models, ChatGPT's page, the models from Hugging Face, the providers, a
+    /// provider's key page, a new server (`-TrekTab models`, `chatgpt`, `local-models`, `providers`,
+    /// `provider:openrouter`, `server`), for screenshots.
     case phoneModels
+    case chatGPT
     case localModels
+    case providers
+    case server
     case provider(String)
 
     /// Where `-TrekTab` opens Settings.
@@ -22,6 +26,9 @@ enum SettingsRoute: Hashable {
         case "settings" where Launch.sheet == "rules": [.rules]
         case "models": [.phoneModels]
         case "local-models": [.phoneModels, .localModels]
+        case "chatgpt": [.phoneModels, .chatGPT]
+        case "providers": [.phoneModels, .providers]
+        case "server": [.phoneModels, .server]
         case let tab? where tab.hasPrefix("provider:"): [.phoneModels, .provider(String(tab.dropFirst(9)))]
         default: []
         }
@@ -93,7 +100,10 @@ struct SettingsView: View {
                 case .storage: StorageView()
                 case .rules: RulesView(link: model.selected)
                 case .phoneModels: PhoneModelsView()
+                case .chatGPT: ChatGPTView()
                 case .localModels: LocalModelsView()
+                case .providers: ProvidersView()
+                case .server: CustomServerView(server: nil)
                 case .provider(let id):
                     if let p = PhoneCatalog.provider(id) { ProviderKeyView(provider: p, saved: PhoneKeys.has(id)) }
                 }

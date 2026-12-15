@@ -1281,6 +1281,9 @@ private struct ComposerArea: View {
                                     edit: { composer.consultRequest += 1 })
                             .transition(.opacity)
                     }
+                    if thread.agent.key == PhoneAgents.chatGPT, ChatGPTAccounts.shared.active != nil {
+                        ChatGPTPlanRow(compact: true).padding(.horizontal, 4)
+                    }
                     ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
                                       consult: $c.consult, consultRequest: composer.consultRequest)
                 }

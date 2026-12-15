@@ -1,52 +1,44 @@
 import SwiftUI
 
-/// Settings › This iPhone › Models › Local models: the catalogue of models that run in the app,
-/// by what they're good for. Each says its size, the memory it needs and its licence; one too big
-/// for this device says so and can't be downloaded.
+/// Settings › This iPhone › Models from Hugging Face: the recommended models that run in the app,
+/// by what they're good for, the ones the user added, and a search of Hugging Face for more. Each
+/// says its size, whether it fits this device and its licence; one too big can't be downloaded.
 struct LocalModelsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmDelete: LocalModel?
+    @State private var query = Launch.hubQuery ?? ""
+    @State private var found: [LocalModel]?
+    @State private var searching = false
+    @State private var searchFailed: String?
+    /// The sizes of what was found, read as each row comes up; 0: it couldn't be read.
+    @State private var hubSizes: [String: Int64] = [:]
+    @State private var connected = PhoneKeys.has(HuggingFace.id)
     private var store: LocalModelStore { .shared }
     private let budget = LocalModels.memoryBudget
+    /// Hugging Face's own page, opened from a model that needs an account.
+    @State private var connecting: PhoneProviderInfo?
+
+    private var isSearch: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         List {
-            Section {
-                LabeledContent("Memory", value: "\(LocalModels.deviceMemory) · up to \(LocalModels.memory(budget)) for a model")
-                LabeledContent("Downloaded", value: store.totalSize > 0 ? LocalModels.size(store.totalSize) : "None")
-                LabeledContent("Free storage", value: LocalModels.size(store.freeSpace))
-                Toggle("Download over cellular", isOn: Binding(get: { store.allowCellular }, set: { store.allowCellular = $0 }))
-                    .accessibilityIdentifier("cellular")
-            } header: {
-                Text("This \(ThisDevice.noun)")
-            } footer: {
-                Text(store.allowCellular
-                     ? "Downloads use cellular data when there's no Wi-Fi. Models are large."
-                     : "Downloads wait for Wi-Fi. Models stay out of iCloud Backup; you can download one again any time.")
-                    .font(.ui(.footnote))
-            }
-
-            ForEach(LocalModel.Use.allCases, id: \.self) { use in
-                Section(use.title) {
-                    ForEach(LocalModels.catalogue.filter { $0.use == use }) { m in
-                        row(m)
-                    }
-                }
-            }
-
-            Section {
-                EmptyView()
-            } footer: {
-                Text("From Hugging Face (huggingface.co), each at a fixed version and under its own licence. They run with MLX on this \(ThisDevice.noun)'s GPU, and the conversation stays on it.\(model.allows(.deviceModels) ? "" : " Downloading one comes with Trek Plus.")")
-                    .font(.ui(.footnote))
-            }
+            if isSearch { results } else { recommended }
         }
         .scrollContentBackground(.hidden)
         .readableMargins()
         .background(Trek.grouped)
-        .navigationTitle("Local models")
+        .navigationTitle("Models from Hugging Face")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { store.refresh() }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find more models")
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .task(id: query) { await search() }
+        .onAppear {
+            store.refresh()
+            connected = PhoneKeys.has(HuggingFace.id)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PhoneKeys.changed)) { _ in connected = PhoneKeys.has(HuggingFace.id) }
+        .navigationDestination(item: $connecting) { ProviderKeyView(provider: $0, saved: PhoneKeys.has($0.id)) }
         .confirmationDialog(confirmDelete.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
             if let m = confirmDelete {
                 Button("Delete \(LocalModels.size(store.sizes[m.id] ?? m.bytes))", role: .destructive) { store.delete(m) }
@@ -54,6 +46,133 @@ struct LocalModelsView: View {
         } message: {
             Text("Threads that used it stay. Download it again to use it again.")
         }
+    }
+
+    @ViewBuilder private var recommended: some View {
+        // Downloaded or on the way from a search.
+        let added = LocalModels.added.filter { !LocalModels.isRecommended($0) }
+        if !added.isEmpty {
+            Section("Added by you") { ForEach(added) { row($0) } }
+        }
+        ForEach(LocalModel.Use.allCases, id: \.self) { use in
+            Section {
+                ForEach(LocalModels.catalogue.filter { $0.use == use }) { m in
+                    row(m)
+                }
+            } header: {
+                Text(use.title)
+            }
+        }
+
+        Section {
+            LabeledContent("Memory", value: "\(LocalModels.deviceMemory) · up to \(LocalModels.memory(budget)) for a model")
+            LabeledContent("Downloaded", value: store.totalSize > 0 ? LocalModels.size(store.totalSize) : "None")
+            LabeledContent("Free storage", value: LocalModels.size(store.freeSpace))
+            Toggle("Download over cellular", isOn: Binding(get: { store.allowCellular }, set: { store.allowCellular = $0 }))
+                .accessibilityIdentifier("cellular")
+        } header: {
+            Text("This \(ThisDevice.noun)")
+        } footer: {
+            Text((store.allowCellular
+                 ? "Downloads use cellular data when there's no Wi-Fi. Models are large."
+                 : "Downloads wait for Wi-Fi. Models stay out of iCloud Backup; you can download one again any time.")
+                 + "\n\nFrom Hugging Face (huggingface.co), each at a fixed version and under its own licence. They run with MLX on this \(ThisDevice.noun)'s GPU, and the conversation stays on it.\(plusWords)")
+                .font(.ui(.footnote))
+        }
+    }
+
+    private var plusWords: String { model.allows(.deviceModels) ? "" : " Downloading one comes with Trek Plus." }
+
+    // MARK: Search
+
+    @ViewBuilder private var results: some View {
+        Section {
+            if let searchFailed {
+                Label(searchFailed, systemImage: "wifi.exclamationmark").foregroundStyle(Trek.muted)
+                Button("Try again") { Task { await search(now: true) } }
+            } else if let found {
+                if found.isEmpty {
+                    Text("Nothing that runs on an \(ThisDevice.noun) goes by that name. Try part of it, like “qwen” or “gemma”.")
+                        .foregroundStyle(Trek.muted)
+                        .accessibilityIdentifier("hub-nothing")
+                }
+                ForEach(found) { m in
+                    row(sized(m))
+                        .task {
+                            guard !LocalModels.isRecommended(m), hubSizes[m.id] == nil else { return }
+                            let size = await HubSearch.size(m)
+                            if !Task.isCancelled { hubSizes[m.id] = size ?? 0 }
+                        }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Searching Hugging Face…").foregroundStyle(Trek.muted)
+                }
+            }
+        } header: {
+            if searching, found != nil { Text("Searching…") } else if let found, !found.isEmpty { Text("\(found.count) that can run in Trek") }
+        } footer: {
+            if let found, !found.isEmpty {
+                Text("From people and companies on Hugging Face, most downloaded first. Trek hasn't tried these, unlike the recommended ones.\(plusWords)")
+                    .font(.ui(.footnote))
+            }
+        }
+    }
+
+    /// With the size read for it: the one it was added at, the recommended one's, else the Hub's.
+    private func sized(_ m: LocalModel) -> LocalModel {
+        if let known = LocalModels.entry(m.id) { return known }
+        var m = m
+        m.bytes = hubSizes[m.id] ?? 0
+        return m
+    }
+
+    private func search(now: Bool = false) async {
+        guard isSearch else {
+            found = nil
+            searchFailed = nil
+            return
+        }
+        // Typing: one search for where it pauses.
+        if !now { try? await Task.sleep(for: .milliseconds(350)) }
+        guard !Task.isCancelled else { return }
+        searching = true
+        defer { searching = false }
+        do {
+            let models = try await HubSearch.search(query)
+            guard !Task.isCancelled else { return }
+            found = models
+            searchFailed = nil
+        } catch is CancellationError {
+            // Another search took its place.
+        } catch {
+            guard !Task.isCancelled else { return }
+            searchFailed = error.localizedDescription
+        }
+    }
+
+    /// Reading the size still, or it couldn't be.
+    private func size(_ m: LocalModel) -> String {
+        if m.bytes > 0 { return LocalModels.size(m.bytes) }
+        return hubSizes[m.id] == 0 ? "Size unknown" : "…"
+    }
+
+    /// A model whose owner asks who downloads it: what to do about that.
+    @ViewBuilder private func gate(_ m: LocalModel) -> some View {
+        Label(connected ? "Its owner asks you to agree to its terms first." : "Its owner asks who downloads it. Connect your Hugging Face account, then agree to its terms.",
+              systemImage: "lock")
+            .font(.ui(.caption)).foregroundStyle(Trek.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        BesideOrOver(spacing: 16) {
+            if !connected, let hub = PhoneCatalog.provider(HuggingFace.id) {
+                Button("Connect account") { connecting = hub }
+                    .accessibilityIdentifier("connect-hub")
+            }
+            Link("Open its page", destination: m.page)
+        }
+        .font(.ui(.caption).weight(.semibold))
+        .buttonStyle(.borderless)
     }
 
     private func row(_ m: LocalModel) -> some View {
@@ -68,7 +187,7 @@ struct LocalModelsView: View {
             }
             Text(m.blurb).font(.ui(.subheadline)).foregroundStyle(Trek.muted)
             HStack(spacing: 6) {
-                Text(LocalModels.size(m.bytes))
+                Text(size(m))
                 if m.tools { badge("Tools", "wrench.and.screwdriver") }
                 if m.vision { badge("Pictures", "photo") }
                 if m.thinking { badge("Thinks", "brain") }
@@ -80,6 +199,7 @@ struct LocalModelsView: View {
                 Label("Needs \(LocalModels.memory(m.memoryNeeded)) of memory: more than this \(ThisDevice.noun) gives an app", systemImage: "memorychip")
                     .font(.ui(.caption)).foregroundStyle(Trek.muted)
             }
+            if m.gated, fits, state != .ready, !state.isActive { gate(m) }
             switch state {
             case .downloading(let done, let total):
                 ProgressView(value: Double(done), total: Double(max(total, 1))) {
@@ -129,7 +249,9 @@ struct LocalModelsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Stop downloading \(m.name)")
         case .idle, .failed:
-            if fits {
+            if m.bytes == 0 {
+                EmptyView()
+            } else if fits {
                 Button {
                     // Browsing is free; downloading is Plus.
                     guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }

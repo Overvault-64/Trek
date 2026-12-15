@@ -76,7 +76,17 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
         } onCancel: { self.stop() }
     }
 
-    /// What came back, if it has: the sheet may close a moment before `callback` is asked.
+    /// What came back, if it has: the sheet may close a moment after it did.
+    func arrived() async -> URL? {
+        await withCheckedContinuation { c in queue.async { c.resume(returning: try? self.result?.get()) } }
+    }
+
+    /// It stopped listening by itself (its port couldn't be had back).
+    var failed: Bool {
+        queue.sync { if case .failure(let e)? = result { !(e is CancellationError) } else { false } }
+    }
+
+    /// Stops listening; a `callback` still waiting throws.
     func stop() {
         queue.async {
             guard !self.stopped else { return }

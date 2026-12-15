@@ -214,6 +214,11 @@ struct ModelPickerSheet: View {
                         .foregroundStyle(Trek.muted)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
+                    if shown.key == PhoneAgents.chatGPT {
+                        ChatGPTPlanRow()
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                    }
                     if shown.models.isEmpty {
                         Text("No models on offer.").font(.ui(.subheadline)).foregroundStyle(Trek.muted).padding(12)
                     }

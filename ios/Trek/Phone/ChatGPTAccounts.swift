@@ -1,0 +1,167 @@
+import AuthenticationServices
+import SwiftUI
+
+/// The ChatGPT accounts on this device as the screens show them, and what the user does with
+/// them. The tokens stay in `ChatGPTService`.
+@MainActor @Observable
+final class ChatGPTAccounts {
+    static let shared = ChatGPTAccounts()
+
+    private(set) var all: [ChatGPTAccount] = []
+    private(set) var active: ChatGPTAccount?
+    private(set) var signingIn = false
+    /// Account ids whose sign-out is under way.
+    private(set) var leaving: Set<String> = []
+    private(set) var readingModels = false
+    /// What went wrong last, or what the user should know (a sign-out OpenAI didn't confirm).
+    var note: String?
+    /// OpenAI said the plan's limit was reached; gone with the next answer, or another account.
+    private(set) var limited = false
+    /// The first sign-in with plan use on: said once, ever.
+    var welcoming = false
+
+    private let service: ChatGPTService
+    private static let welcomedKey = "chatgpt.welcomed"
+
+    init(service: ChatGPTService = .shared) {
+        self.service = service
+        reload()
+    }
+
+    private var vault: ChatGPTVault { service.vault }
+
+    func reload() {
+        all = vault.accounts()
+        active = vault.active()
+    }
+
+    /// The phone's agents changed: its host lists them again.
+    nonisolated static func announce() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { shared.reload() }
+            NotificationCenter.default.post(name: PhoneKeys.changed, object: "chatgpt")
+        }
+    }
+
+    func label(_ a: ChatGPTAccount) -> String { a.label(among: all) }
+
+    // MARK: Signing in
+
+    /// Signs in to `account` again, or (nil) adds one. `consent`: the user is turning plan use on.
+    func signIn(_ account: ChatGPTAccount? = nil, consent: Bool = false, web: WebAuthenticationSession) async {
+        guard !signingIn else { return }
+        signingIn = true
+        note = nil
+        defer { signingIn = false }
+        do {
+            var attempt = try ChatGPTSignIn(account: account, pending: vault.pending, hostID: vault.hostID(), consent: consent)
+            let endpoints = service.endpoints
+            let callback = try await LoopbackSignIn.run(web: web, path: ChatGPTSignIn.callbackPath, state: attempt.state) { port in
+                attempt.redirect = ChatGPTSignIn.redirect(port: port)
+                return attempt.url(endpoints)
+            }
+            let done = try await service.finish(attempt, callback: callback)
+            limited = false
+            reload()
+            await readModels(done)
+            Self.announce()
+            if done.usesPlan, !UserDefaults.standard.bool(forKey: Self.welcomedKey) {
+                UserDefaults.standard.set(true, forKey: Self.welcomedKey)
+                welcoming = true
+            }
+        } catch is CancellationError {
+            // Closed by the user: nothing to say.
+        } catch is ChatGPTSignIn.Declined {
+            note = "ChatGPT wasn't connected: the request was declined."
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    /// Turns run on this account from now on.
+    func use(_ a: ChatGPTAccount) {
+        guard a.ready else { return }
+        vault.setActive(a.id)
+        limited = false
+        reload()
+        Self.announce()
+        Task { await readModels(a) }
+    }
+
+    func signOut(_ a: ChatGPTAccount) async {
+        guard leaving.insert(a.id).inserted else { return }
+        defer { leaving.remove(a.id) }
+        note = nil
+        let confirmed = await service.signOut(a.id)
+        PhoneModelLists.forget(Self.list(a.id))
+        limited = false
+        reload()
+        Self.announce()
+        if !confirmed {
+            note = "Signed out on this \(ThisDevice.noun). ChatGPT couldn't be told, so also disconnect Trek in ChatGPT's settings."
+        }
+    }
+
+    /// A signed-out account off the list. Its client id goes with it.
+    func forget(_ a: ChatGPTAccount) {
+        guard !a.signedIn else { return }
+        vault.forget(a.id)
+        reload()
+    }
+
+    func reached(limit: Bool) {
+        if limited != limit { limited = limit }
+    }
+
+    // MARK: Models
+
+    /// The name an account's model list is kept under.
+    nonisolated static func list(_ id: String) -> String { "chatgpt:\(id)" }
+
+    func readModels(_ a: ChatGPTAccount) async {
+        guard a.ready else { return }
+        readingModels = true
+        defer { readingModels = false }
+        do {
+            let models = try await service.models(for: a.id)
+            if models.isEmpty {
+                note = "ChatGPT listed no models for this account."
+            } else {
+                PhoneModelLists.store(models, for: Self.list(a.id))
+                Self.announce()
+            }
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    /// The active account's models, read again when they were never read or are hours old: true
+    /// when they changed.
+    nonisolated static func refreshModels(_ service: ChatGPTService = .shared) async -> Bool {
+        guard let a = service.vault.active(), PhoneModelLists.stale(list(a.id)) else { return false }
+        guard let models = try? await service.models(for: a.id), !models.isEmpty else { return false }
+        let changed = models != PhoneModelLists.cached(list(a.id))
+        PhoneModelLists.store(models, for: list(a.id))
+        return changed
+    }
+}
+
+extension PhoneAgents {
+    /// Turns on the user's ChatGPT plan (`ResponsesProvider`). Not `direct:openai`, which is the
+    /// API with a key: another wire, another bill, another consent. Free in Trek.
+    nonisolated static let chatGPT = "phone:chatgpt"
+
+    nonisolated static func chatGPTAgent(_ vault: ChatGPTVault = ChatGPTVault()) -> AgentOption? {
+        guard let a = vault.active() else { return nil }
+        let models = PhoneModelLists.cached(ChatGPTAccounts.list(a.id))
+        guard !models.isEmpty else { return nil }
+        return AgentOption(key: chatGPT, name: "ChatGPT", defaultModel: models.first?.id, models: models, logo: "openai")
+    }
+
+    nonisolated static func chatGPTProvider(_ service: ChatGPTService = .shared) -> PhoneProvider? {
+        guard let a = service.vault.active() else { return nil }
+        return ResponsesProvider(account: a.id, endpoint: service.endpoints.api.appending(path: "responses"),
+                                 token: { try await service.token(for: a.id, refused: $0) },
+                                 limited: { hit in Task { @MainActor in ChatGPTAccounts.shared.reached(limit: hit) } })
+    }
+}
