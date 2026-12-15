@@ -54,7 +54,8 @@ final class ChatGPTAccounts {
         note = nil
         defer { signingIn = false }
         do {
-            var attempt = try ChatGPTSignIn(account: account, pending: vault.pending, hostID: vault.hostID(), consent: consent)
+            guard let host = vault.hostID() else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
+            var attempt = try ChatGPTSignIn(account: account, pending: vault.pending, hostID: host, consent: consent)
             let endpoints = service.endpoints
             let callback = try await LoopbackSignIn.run(web: web, path: ChatGPTSignIn.callbackPath, state: attempt.state) { port in
                 attempt.redirect = ChatGPTSignIn.redirect(port: port)

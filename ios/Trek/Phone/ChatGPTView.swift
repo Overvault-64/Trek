@@ -149,6 +149,7 @@ struct ChatGPTSection: View {
                 }
             }
             .padding(.vertical, 6)
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         } footer: {
             Text("Free in Trek, with or without Trek Plus. Your sign-in stays in this \(ThisDevice.noun)'s Keychain.")
                 .font(.ui(.footnote))
@@ -201,21 +202,16 @@ struct ChatGPTPlanRow: View {
             HStack(spacing: 7) {
                 Image("glyph-openai").renderingMode(.template).resizable().scaledToFit()
                     .frame(width: 15, height: 15).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(limited ? "Usage limit reached" : "Using ChatGPT plan")
-                        .fontWeight(limited ? .semibold : .medium)
-                    if limited {
-                        Text("Your plan's limit, or the one you gave Trek").font(.ui(.caption)).foregroundStyle(Trek.muted)
-                    }
-                }
+                Text(limited ? "Usage limit reached" : "Using ChatGPT plan")
+                    .fontWeight(limited ? .semibold : .medium)
             }
             if !compact || limited { Spacer(minLength: 4) }
             Link("Manage usage", destination: ChatGPTEndpoints.usage)
                 .fontWeight(.semibold)
-                .foregroundStyle(limited ? Trek.onEmber : Trek.accent)
+                .foregroundStyle(limited ? Trek.background : Trek.accent)
                 .padding(.horizontal, limited ? 12 : 0)
                 .padding(.vertical, limited ? 6 : 0)
-                .background { if limited { Capsule().fill(Trek.ember) } }
+                .background { if limited { Capsule().fill(Trek.foreground) } }
         }
         .font(.ui(compact ? .footnote : .subheadline))
         .foregroundStyle(limited ? Trek.foreground : Trek.muted)
@@ -260,9 +256,21 @@ private struct ChatGPTWelcome: View {
 }
 
 extension View {
-    func welcomesToChatGPT() -> some View {
-        sheet(isPresented: Binding(get: { ChatGPTAccounts.shared.welcoming }, set: { ChatGPTAccounts.shared.welcoming = $0 })) {
-            ChatGPTWelcome()
-        }
+    /// Shows the welcome once, over this page while it's the one on top.
+    func welcomesToChatGPT() -> some View { modifier(WelcomesToChatGPT()) }
+}
+
+private struct WelcomesToChatGPT: ViewModifier {
+    /// A page under another in the same stack leaves it to that one.
+    @State private var onTop = false
+    private var accounts: ChatGPTAccounts { .shared }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { onTop = true }
+            .onDisappear { onTop = false }
+            .sheet(isPresented: Binding(get: { onTop && accounts.welcoming }, set: { if !$0 { accounts.welcoming = false } })) {
+                ChatGPTWelcome()
+            }
     }
 }

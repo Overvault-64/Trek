@@ -14,6 +14,8 @@ struct CustomServerView: View {
     /// What the last test found, for the address and key as they were then.
     @State private var check: CustomServerCheck?
     @State private var checking = false
+    /// The test under way: another address, or another test, ends it.
+    @State private var testing: Task<Void, Never>?
     @State private var problem: String?
     @State private var saved = false
     @State private var removing = false
@@ -84,6 +86,10 @@ struct CustomServerView: View {
                 } else if let check {
                     result(check)
                 }
+                if saved {
+                    Label("Saved. Its models appear once it answers.", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Trek.done).font(.ui(.subheadline))
+                }
             } footer: {
                 Text("Any server that speaks OpenAI's API: Ollama, LM Studio or llama.cpp on your own network or Tailscale, or your company's address. The key stays in this \(ThisDevice.noun)'s Keychain.")
                     .font(.ui(.footnote))
@@ -93,16 +99,8 @@ struct CustomServerView: View {
                 models
             }
 
-            Section {
-                Button("Save", action: save)
-                    .font(.ui(.body).weight(.semibold))
-                    .disabled(empty || checking)
-                    .accessibilityIdentifier("server-save")
-                if saved {
-                    Label(listed.isEmpty && typed.isEmpty ? "Saved. Its models appear once it answers." : "Saved. Its models are in the model menu.",
-                          systemImage: "checkmark.circle.fill").foregroundStyle(Trek.done).font(.ui(.subheadline))
-                }
-                if server != nil {
+            if server != nil {
+                Section {
                     if hasKey {
                         Button("Remove its key", role: .destructive) {
                             guard let s = server, PhoneKeys.remove(s.keyName) else { return keychainRefused() }
@@ -119,6 +117,13 @@ struct CustomServerView: View {
         .background(Trek.grouped)
         .navigationTitle(server?.name ?? "Your own server")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save)
+                    .disabled(empty || checking)
+                    .accessibilityIdentifier("server-save")
+            }
+        }
         .onAppear { if server == nil { focus = .address } }
         .onChange(of: address) { outdated() }
         .onChange(of: key) { if !key.isEmpty { outdated() } }
@@ -184,6 +189,8 @@ struct CustomServerView: View {
 
     /// What was found is about what was tested.
     private func outdated() {
+        testing?.cancel()
+        checking = false
         check = nil
         problem = nil
         saved = false
@@ -218,28 +225,31 @@ struct CustomServerView: View {
     private func test() {
         focus = nil
         guard let base = readAddress() else { return }
-        Task { await run(base) }
+        testing?.cancel()
+        testing = Task { await run(base) }
     }
 
     private func run(_ base: String) async {
         checking = true
         problem = nil
-        let was = (address, key)
         let found = await CustomServerCheck.run(base, key: keyNow())
-        checking = false
         // Changed while it was asked: that answer is about something else.
-        guard was == (address, key) else { return }
+        guard !Task.isCancelled else { return }
+        checking = false
         check = found
     }
 
     private func save() {
+        // Typed and not added yet: it counts.
         addModel()
         focus = nil
         guard let base = readAddress() else { return }
         // Adding a server is Plus: the paywall, and what was typed stays.
         guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }
-        Task {
+        testing?.cancel()
+        testing = Task {
             if check == nil { await run(base) }
+            guard !Task.isCancelled else { return }
             let newKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
             let keeps = keepsKey
             var s = server ?? CustomServer(name: "", baseURL: base)
@@ -259,7 +269,8 @@ struct CustomServerView: View {
             name = s.name
             hasKey = PhoneKeys.has(s.keyName)
             key = ""
-            saved = true
+            // Its models are in the menu: done here. Without any, what's wrong stays on the page.
+            if s.models.isEmpty { saved = true } else { dismiss() }
         }
     }
 }

@@ -112,7 +112,7 @@ struct PhoneModelsView: View {
 
     /// Said to Free: what comes with Plus here. Everything is shown either way.
     private var plusWords: String {
-        model.allows(.deviceModels) ? "" : "\n\nModels from Hugging Face, providers and your own server come with Trek Plus. ChatGPT and Apple Intelligence don't need it."
+        model.allows(.deviceModels) ? "" : "\n\nThreads on your ChatGPT plan are free. With everything else here they come with Trek Plus."
     }
 
     private var chatGPTWords: String {
@@ -157,6 +157,7 @@ private struct ModelSourceRow: View {
             if ready {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Trek.done)
                     .accessibilityLabel("Ready")
+                    .accessibilityHidden(words == "Ready")
             }
         }
         .padding(.vertical, 2)

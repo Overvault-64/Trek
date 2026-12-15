@@ -511,7 +511,7 @@ private struct MachineLabel: View {
                 Text(link.name).font(.ui(.headline))
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Circle().fill(MachineStatus.color(link, demo: model.mode == .demo)).frame(width: 7, height: 7)
-                    Text(model.mode == .demo ? "Demo · sample data" : link.isPhone ? "Runs on this \(ThisDevice.noun)" : link.connectionText)
+                    Text(model.mode == .demo ? "Demo · sample data" : link.isPhone ? "Models that run without a computer" : link.connectionText)
                         .font(.ui(.subheadline)).foregroundStyle(Trek.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }

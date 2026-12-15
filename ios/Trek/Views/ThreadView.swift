@@ -1282,7 +1282,9 @@ private struct ComposerArea: View {
                             .transition(.opacity)
                     }
                     if thread.agent.key == PhoneAgents.chatGPT, ChatGPTAccounts.shared.active != nil {
-                        ChatGPTPlanRow(compact: true).padding(.horizontal, 4)
+                        ChatGPTPlanRow(compact: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
                     }
                     ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
                                       consult: $c.consult, consultRequest: composer.consultRequest)

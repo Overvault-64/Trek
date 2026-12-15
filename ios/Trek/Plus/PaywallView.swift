@@ -49,8 +49,10 @@ struct PaywallView: View {
                 VStack(spacing: 22) {
                     header
                     if entitlements.plus { status }
+                    // Asked for a thread or a model: the way that's free comes before the price.
+                    if planFirst { chatGPTPlan }
                     features
-                    chatGPTPlan
+                    if !planFirst { chatGPTPlan }
                     if !offered.isEmpty { plans }
                     // What a purchase or a restore came to, with Plus or without.
                     if let note = store.note {
@@ -177,6 +179,10 @@ struct PaywallView: View {
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private var planFirst: Bool {
+        !entitlements.plus && (feature == .newThreads || feature == .deviceModels) && ChatGPTAccounts.shared.active == nil
     }
 
     /// With Plus or without: the user's own ChatGPT plan, which Trek doesn't charge for.

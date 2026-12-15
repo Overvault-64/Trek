@@ -115,12 +115,12 @@ nonisolated struct ChatGPTVault: Sendable {
     func setActive(_ id: String) { UserDefaults.standard.set(id, forKey: activeKey) }
 
     /// This device's `ext_agent_host_id`: made once, before the first sign-in, then the same for
-    /// every account and sign-in. It says nothing about the user.
-    func hostID() -> String {
+    /// every account and sign-in. It says nothing about the user. Nil when it couldn't be kept:
+    /// nothing is registered under an id that wouldn't be there next time.
+    func hostID() -> String? {
         if let id: String = box.read("host") { return id }
         let id = "urn:uuid:\(UUID().uuidString.lowercased())"
-        box.write(id, "host")
-        return id
+        return box.write(id, "host") ? id : nil
     }
 
     /// A client id OpenAI issued in a sign-in that didn't finish: the next try uses it rather
