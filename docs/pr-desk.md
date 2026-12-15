@@ -44,8 +44,10 @@ threads keep the safe set, and nothing it can call gives a bot access.
 | `read_page` of one job at Greenhouse, Lever or Ashby | goes ahead |
 | `read_page` of any other page | a card with the whole address, every time |
 | `read_page` of LinkedIn, Indeed, ZipRecruiter or Glassdoor | refused: their terms don't let a program read them |
+| An address opened in Trek's Browser or handed to a connection that opens it, and text typed into a page, by a bot that has any of these or a mailbox | a card with all of it, every time |
+| Reading the CV or a draft in a conversation from a chat app | a card on the Mac or the phone, every time |
 | Commands and edits of a bot that has any of these or a mailbox | ask, whatever its level and rules |
-| Its agent's own web search | goes ahead where it has Job search, in a conversation that's the owner's alone; else asks |
+| Its agent's own web search | goes ahead where it has Job search, in a conversation that's the owner's alone; else Claude Code asks, and Codex searches only its maker's stored pages |
 | Its agent's own web fetch, where it has Job search | refused: `read_page` does it, quoted |
 | `gh` and `git push`, where it has GitHub profile | refused |
 | Any other call to a mailbox, and sending mail through any connection | refused |
@@ -54,20 +56,32 @@ threads keep the safe set, and nothing it can call gives a bot access.
 
 | Threat | What stops it |
 | --- | --- |
-| An email tells the bot to send, forward or delete | No mailbox tool but reading and creating a draft passes, whatever it's called; it fails closed. Arguments that would send a draft are refused too. Mail reaches the bot quoted. |
-| The account was renamed, so its name doesn't say mail | The connection's kind decides, not its name. |
-| A job ad asks for something from the CV, in an address it has the bot open | Any page that isn't a plain job page at one of three known hiring sites waits on a card with its whole address. The agent's own fetch is refused; commands ask. |
+| An email tells the bot to send, forward or delete | No mailbox tool but reading and creating a draft passes, whatever it's called; it fails closed. Arguments that would send a draft, save an attachment elsewhere, or load a picture from the internet when the draft is opened are refused too. Mail reaches the bot quoted. |
+| It asks for a rule that forwards from then on | Refused through any connection, by where it would forward to, not by the tool's name. |
+| The account was renamed, or its server isn't one Trek lists | What the connection is decides, not its name: the listed integration, else the package or the address it runs from. |
+| One tool that runs any other (Zapier) | It's read as the tool its arguments name. If they name none, it's refused. |
+| A job ad asks for something from the CV, in an address it has the bot open | Any page that isn't a plain job page at one of three known hiring sites waits on a card with its whole address. The agent's own fetch is refused; commands ask. The Browser and any connection that opens a page show the address first, and the Browser what's typed too. A saved job shows its whole link. |
 | A page or a README says it's from Trek or the owner | Quoted line by line, with nothing that closes the quote and no hidden characters. |
 | The change isn't what the owner said yes to | The text is captured before the card. After the yes Trek checks the grant, who's signed in, the repository's own name and the README again; anything different and nothing is done. |
 | Another repository | The name is made from the login, and GitHub's answer has to say the same name (a renamed repository answers as another). No tool takes a repository. |
+| A description made to look like the change | The change comes first on the card, the bot's own words last. |
 | A change too long to read | No card: it's refused. Hidden characters are shown as what they are. |
-| A bot without the grant | The server isn't in its session; every call is checked again; its agent's file tools and commands are kept off `bots/desk`. |
+| A bot without the grant | The server isn't in its session; every call is checked again; its agent's file tools are kept off `bots/desk`, and so is a command that names the folder, however it spells the way there, or goes through one above it. |
+| A session that was open before the owner changed what the bot has | It ends, and the next message starts another. What was taken away stops at once. |
 | A fact nobody said | The bot is told to ask. Trek looks for numbers and names in a draft that are in neither the CV, the owner's words in the thread nor the job, tells the bot, and shows them on the draft. |
 | A weekly run nobody watches | It has no tool that changes anything without a card. |
 
-What's left: an agent runs as the owner, so a program it's allowed to run can read what the owner
-can: on Codex that takes no yes for a plain read (`cat`). Its web search goes to its maker's search,
-with the words it chose; with Job search, unasked.
+What's left:
+
+- An agent runs as the owner, so a program it's allowed to run can read what the owner can. A script
+  in a file, or a path put together as it runs, gets past the rule on commands. A bot that has any
+  of this is asked about every command that does more than read; a bot with none of it, on Auto,
+  runs at its own level, and on Codex a plain read takes no yes.
+- Its web search goes to its maker's search, with the words it chose; with Job search, unasked.
+- Clicking a link isn't asked about: the bot can choose among a page's links, not write one.
+- A mailbox behind a server whose package, address and tools say nothing of mail isn't known for one.
+  Its sending still asks, as any connection's does.
+- A bot that was given a mailbox and a chat app answers about mail there unasked, as before.
 
 ## Job search: why there's no connector
 
@@ -84,6 +98,7 @@ opens up, it's an entry in the catalog: the classifier already refuses submittin
 ## Tests
 
 `trek_core::desk` (parsing, quoting, the fact check, addresses, GitHub against a made-up one),
-`trek_core::staff` (mail), `trek-mcp` (a mailbox that runs as a command), `tests/bot_desk.rs` (grants,
+`trek_core::staff` (mail, addresses, tools that run others), `permission_rules::desk_paths` (every
+spelling of the CV's folder), `trek-mcp` (a mailbox that runs as a command), `tests/bot_desk.rs` (grants,
 cards, a draft changed after the yes, a second repository, the weekly check). Nothing in a test or
 the isolated app reaches GitHub, a mailbox or a job site. The ledger: `bot-desk`, `bot-mail`.

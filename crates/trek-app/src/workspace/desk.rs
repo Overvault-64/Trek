@@ -120,10 +120,10 @@ async fn read_page(address: String) -> Result<String, String> {
 /// no level and no Allow rule answers for the owner. `kind_of`: the kind of the owner's connection
 /// of that name (a Gmail account can be called anything).
 fn holds(access: &Access, kind_of: impl Fn(&str) -> Option<&'static str>) -> bool {
-    let mailbox = |name: &str| staff::is_mailbox(name, kind_of(name));
+    let mailbox = |name: &str| staff::reaches_mail(name, kind_of(name));
     access.connections.iter().any(|g| match g {
         Grant::Connection(name) => desk::is_server(name) || mailbox(name),
-        Grant::Kind { kind } => staff::is_mailbox("", Some(kind)),
+        Grant::Kind { kind } => staff::reaches_mail("", Some(kind)),
         Grant::Accounts { connection, .. } => mailbox(connection),
     })
 }
@@ -166,7 +166,12 @@ fn here(bot: &str, wanted: Wanted, sources: &Sources) -> Result<String, String> 
                 .draft(&id)
                 .ok_or("There's no draft with that id. List them again.")?;
             let text = store::draft_text(bot, draft).ok_or("That draft's file is gone.")?;
-            format!("{} “{}”:\n{text}", draft.kind.label(), draft.title)
+            format!(
+                "{} “{}”:\n{}",
+                draft.kind.label(),
+                draft.title,
+                trek_core::staff::bus::quote_outside("draft", &text)
+            )
         }
         Wanted::Criteria => desk::criteria_found(&store::load(bot)?),
         Wanted::ListJobs => desk::jobs_found(&store::load(bot)?),
@@ -308,6 +313,31 @@ impl Workspace {
         match wanted {
             Wanted::ReadPage(address) => {
                 self.desk_page(thread, bot, server, tool, address, reply, cx)
+            }
+            // What's said in a chat app goes to whoever writes there, and Trek can't tell who that
+            // is: the owner says so each time, in Trek.
+            wanted if server == desk::CV && wanted.reads() && self.bot_hears_others(&thread) => {
+                let away = cx.background_executor().clone();
+                let asked = Asked {
+                    title: format!("{} wants to read your CV and drafts", bot.name),
+                    detail: "It's answering someone in a chat app, and what it reads here can end up there. Allow it only if that's you, or someone you'd show your CV to.".into(),
+                    thread,
+                    server: server.to_string(),
+                    tool,
+                    kind: Outward::Send,
+                    bot: bot.clone(),
+                };
+                self.bot_card(asked, cx, move |ok| match ok {
+                    Err(why) => tell(&reply, Err(why)),
+                    Ok(()) => {
+                        let sources = Sources {
+                            cv: true,
+                            said: vec![],
+                        };
+                        away.spawn(async move { tell(&reply, here(&bot.id, wanted, &sources)) })
+                            .detach();
+                    }
+                });
             }
             Wanted::ProposeProfile { readme, title, why } => {
                 self.desk_propose(thread, bot, server, tool, [readme, title, why], reply, cx)
@@ -646,7 +676,7 @@ impl Workspace {
         let (verb, rest) = what.split_once(' ').unwrap_or((what, ""));
         match verb {
             "demo" | "bare" => {
-                store::remove(&bot);
+                store::clear(&bot);
                 for s in desk::SERVERS {
                     access.set(s, verb == "demo" || s == desk::CV);
                 }
@@ -750,7 +780,7 @@ impl Workspace {
                 }
                 self.bot_set_weekly(&bot, false, cx);
                 self.bot_set_access(&bot, access, cx);
-                store::remove(&bot);
+                store::clear(&bot);
                 stand_in_github(None);
                 self.desk = DeskState::default();
                 cx.notify();

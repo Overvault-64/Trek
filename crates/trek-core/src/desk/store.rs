@@ -208,6 +208,7 @@ pub fn set_cv(bot: &str, text: &str) -> Result<(), String> {
     if text.chars().count() > LONGEST_CV {
         return Err("That's too long for a CV.".into());
     }
+    let _turn = turn(bot)?;
     write(&cv_path(bot), text.as_bytes())
 }
 
@@ -226,11 +227,31 @@ fn save(bot: &str, desk: &Desk) -> Result<(), String> {
     write(&folder(bot).join("desk.json"), &bytes)
 }
 
+/// The bots removed while Trek runs. Held while anything is written, so the owner's click and a
+/// bot's call come one after the other and neither is lost, and nothing of a bot that's gone is
+/// made again by a call that was under way.
+static GONE: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+type Gone = std::sync::MutexGuard<'static, std::collections::BTreeSet<PathBuf>>;
+
+/// The turn to write to bot `bot`'s folder, if there's still such a bot.
+fn turn(bot: &str) -> Result<Gone, String> {
+    let gone = GONE.lock().unwrap_or_else(|e| e.into_inner());
+    match gone.contains(&folder(bot)) {
+        true => Err("This bot was removed.".into()),
+        false => Ok(gone),
+    }
+}
+
 /// Change what the bot keeps.
 pub fn change<T>(bot: &str, act: impl FnOnce(&mut Desk) -> T) -> Result<T, String> {
-    // The owner's click and a bot's call at once: one after the other, so neither is lost.
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = turn(bot)?;
+    changed(bot, act)
+}
+
+/// [`change`], by whoever has the turn.
+fn changed<T>(bot: &str, act: impl FnOnce(&mut Desk) -> T) -> Result<T, String> {
     let mut desk = load(bot)?;
     let out = act(&mut desk);
     save(bot, &desk)?;
@@ -241,11 +262,12 @@ pub fn change<T>(bot: &str, act: impl FnOnce(&mut Desk) -> T) -> Result<T, Strin
 pub fn add_draft(bot: &str, mut draft: Draft, text: &str) -> Result<Draft, String> {
     draft.id = new_id();
     draft.at = crate::store::now_ms();
+    let _turn = turn(bot)?;
     write(
         &draft_path(bot, &draft),
         format!("{}\n", text.trim_end()).as_bytes(),
     )?;
-    let (kept, gone) = change(bot, |d| {
+    let (kept, gone) = changed(bot, |d| {
         d.drafts.push(draft.clone());
         let mut gone = vec![];
         while d.drafts.len() > MOST {
@@ -305,6 +327,15 @@ pub fn add_job(bot: &str, job: Job) -> Result<Job, String> {
 
 /// Everything of a bot that's gone.
 pub fn remove(bot: &str) {
+    let mut gone = GONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::remove_dir_all(folder(bot));
+    gone.insert(folder(bot));
+}
+
+/// Empty the desk of a bot that stays (the isolated app's demo).
+#[cfg(any(test, feature = "stand-ins"))]
+pub fn clear(bot: &str) {
+    let _turn = GONE.lock().unwrap_or_else(|e| e.into_inner());
     let _ = std::fs::remove_dir_all(folder(bot));
 }
 
@@ -339,6 +370,27 @@ mod tests {
             let f = folder_in(Path::new("/d"), id);
             assert_eq!(f.parent(), Some(Path::new("/d")), "{id}: {f:?}");
         }
+    }
+
+    #[test]
+    fn nothing_is_kept_for_a_bot_thats_gone() {
+        let draft = || Draft {
+            id: String::new(),
+            kind: Kind::CoverLetter,
+            title: "Letter".into(),
+            at: 0,
+            used: None,
+            job: None,
+            unsure: vec![],
+            unsaid: vec![],
+        };
+        add_draft("gone1", draft(), "Hi").unwrap();
+        assert!(folder("gone1").exists());
+        remove("gone1");
+        assert!(add_draft("gone1", draft(), "Hi").is_err());
+        assert!(set_cv("gone1", "# CV").is_err());
+        assert!(change("gone1", |d| d.criteria = "x".into()).is_err());
+        assert!(!folder("gone1").exists());
     }
 
     #[test]

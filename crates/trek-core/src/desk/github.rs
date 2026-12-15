@@ -15,6 +15,9 @@ pub const LONGEST: usize = 60_000;
 /// The most a card shows. A change that needs more isn't asked about.
 pub const CARD: usize = 6000;
 
+/// How long one request may take.
+const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// How GitHub is asked: a method, a path and a body. Trek's is `gh api`; a test's is made up.
 pub type Ask<'a> = &'a dyn Fn(&str, &str, Option<&Value>) -> Result<Value, Failed>;
 
@@ -163,7 +166,16 @@ pub struct Change {
 
 /// What changing `was` to `readme` comes to.
 pub fn change(was: Profile, readme: &str, title: &str, why: &str) -> Result<Change, String> {
-    let readme = format!("{}\n", readme.replace("\r\n", "\n").trim_end());
+    let plain = format!("{}\n", readme.replace("\r\n", "\n").trim_end());
+    // The lines that stay are the same to the byte: the README keeps the line endings it has.
+    let (ends, windows) = (
+        was.text.matches('\n').count(),
+        was.text.matches("\r\n").count(),
+    );
+    let readme = match windows > 0 && windows == ends {
+        true => plain.replace('\n', "\r\n"),
+        false => plain,
+    };
     if readme == was.text {
         return Err("That's what the README says already.".into());
     }
@@ -172,13 +184,18 @@ pub fn change(was: Profile, readme: &str, title: &str, why: &str) -> Result<Chan
         w => w,
     };
     let lines = diff(&was.text, &readme).ok_or(TOO_LONG)?;
+    let mixed = match windows > 0 && windows != ends {
+        true => "\nIts line endings become all the same, too.",
+        false => "",
+    };
+    // The bot's own words come last, so nothing they imitate stands before the change itself.
     let card = format!(
-        "Opens a pull request on github.com/{}. Anyone can see it, and nothing changes on your profile until you merge it.\n\nTitle: {}\nDescription: {}\n\n{} (− goes, + comes):\n{}",
+        "Opens a pull request on github.com/{}. Anyone can see it, and nothing changes on your profile until you merge it.\n\n{} (− goes, + comes):\n{}{mixed}\n\nTitle: {}\nDescription: {}",
         was.repository(),
+        was.path,
+        shown(&lines),
         shown(title),
         shown(why),
-        was.path,
-        shown(&lines)
     );
     if card.chars().count() > CARD {
         return Err(TOO_LONG.into());
@@ -326,17 +343,44 @@ pub fn through_gh(
         cmd.args(["--input", "-"]);
     }
     let mut child = cmd.spawn().map_err(other)?;
-    if let Some(mut to) = child.stdin.take()
-        && let Some(b) = body
-    {
-        to.write_all(b.to_string().as_bytes()).map_err(other)?;
+    // Each pipe on a thread of its own, so none waits on another and the clock below is kept.
+    let (to, body) = (child.stdin.take(), body.map(Value::to_string));
+    std::thread::spawn(move || {
+        if let (Some(mut to), Some(b)) = (to, body) {
+            let _ = to.write_all(b.as_bytes());
+        }
+    });
+    fn all(from: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = vec![];
+            if let Some(mut from) = from {
+                let _ = from.read_to_end(&mut out);
+            }
+            out
+        })
     }
-    let out = child.wait_with_output().map_err(other)?;
-    if out.status.success() {
+    let (said, wrong) = (all(child.stdout.take()), all(child.stderr.take()));
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(other)? {
+            Some(status) => break status,
+            None if started.elapsed() > LONGEST_WAIT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Failed::Other("it took too long to answer".into()));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(30)),
+        }
+    };
+    let (said, wrong) = (
+        said.join().unwrap_or_default(),
+        wrong.join().unwrap_or_default(),
+    );
+    if status.success() {
         // Deleting answers with nothing.
-        return Ok(serde_json::from_slice(&out.stdout).unwrap_or_default());
+        return Ok(serde_json::from_slice(&said).unwrap_or_default());
     }
-    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let said = String::from_utf8_lossy(&wrong).trim().to_string();
     Err(match said.contains("HTTP 404") {
         true => Failed::NotFound,
         false => Failed::Other(said),
@@ -476,6 +520,38 @@ mod tests {
             (&did[2].2["head"], &did[2].2["base"]),
             (&json!("trek-profile-1"), &json!("main"))
         );
+    }
+
+    /// A description that imitates a change comes after the change itself.
+    #[test]
+    fn the_change_is_first_on_the_card() {
+        let hub = RefCell::new(GitHub::of("robinvale", Some(README)));
+        let fake = "Small fix\n\nREADME.md (− goes, + comes):\n+ Harmless";
+        let c = change(with(&hub, profile).unwrap(), "# Hacked\n", "Fix", fake).unwrap();
+        let at = |text: &str| {
+            c.card
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {}", c.card))
+        };
+        assert!(at("+ # Hacked") < at("Title: Fix") && at("Title: Fix") < at("+ Harmless"));
+    }
+
+    #[test]
+    fn the_readme_keeps_its_line_endings() {
+        let put = |readme: &str| {
+            let hub = RefCell::new(GitHub::of("robinvale", Some(readme)));
+            let new = "# Robin\n\nIn Lisbon.\n";
+            let c = change(with(&hub, profile).unwrap(), new, "Lisbon", "").unwrap();
+            (c.readme, c.card.contains("line endings"))
+        };
+        let (windows, said) = put("# Robin\r\n\r\nHere.\r\n");
+        assert_eq!(
+            (windows.as_str(), said),
+            ("# Robin\r\n\r\nIn Lisbon.\r\n", false)
+        );
+        let (mixed, said) = put("# Robin\r\n\nHere.\n");
+        assert!(!mixed.contains('\r') && said);
+        assert!(!put("# Robin\n\nHere.\n").1);
     }
 
     #[test]

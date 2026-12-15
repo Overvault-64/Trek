@@ -51,6 +51,15 @@ pub fn site(address: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `address` as the owner sees it before they open it: the site's name when that says it all,
+/// else the whole of it, since what's after the name is sent there too.
+pub fn shown(address: &str) -> String {
+    match is_job(address) {
+        true => site(address),
+        false => crate::approval_text::shown(address),
+    }
+}
+
 /// Whether `address` is one job's page at a hiring site everyone knows, with nothing more in it:
 /// `boards.greenhouse.io/<employer>/jobs/<number>`, `jobs.lever.co/<employer>/<id>`,
 /// `jobs.ashbyhq.com/<employer>/<id>`. What an agent puts there reaches that site and no one else.
@@ -183,6 +192,16 @@ pub fn found(address: &str, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_that_carries_more_is_shown_whole() {
+        let link = "https://x.example/ad?d=Robin+Vale";
+        assert_eq!(shown(link), link);
+        assert_eq!(
+            shown("https://boards.greenhouse.io/birchandco/jobs/4012345"),
+            "boards.greenhouse.io"
+        );
+    }
 
     #[test]
     fn only_a_plain_job_page_is_read_unasked() {

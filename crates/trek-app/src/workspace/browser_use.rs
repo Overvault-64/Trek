@@ -128,6 +128,7 @@ impl Workspace {
         let follow = self.settings.tools.browser_follow
             && self.mode == Mode::Agents
             && self.in_main(&call.thread);
+        let bot = self.thread_bot(&call.thread);
         let mut agent = AgentCall::new(
             call.thread.clone(),
             if thread.title.trim().is_empty() {
@@ -137,13 +138,16 @@ impl Workspace {
             },
             call.method,
             call.params,
-            thread.hand_holding,
+            // A bot's is its own, whatever level its thread was made at.
+            bot.as_ref()
+                .map_or(thread.hand_holding, |b| b.access.level()),
             self.live.get(&call.thread).and_then(|l| l.turn_started),
             follow,
             call.reply,
         );
         // A Trek bot's thread browses in its own profile: its sign-ins are its own.
         agent.profile = self.bot_of_thread(&call.thread);
+        agent.held = bot.is_some_and(|b| b.asks_all);
         cx.emit(WorkspaceEvent::BrowserUse(std::rc::Rc::new(
             std::cell::RefCell::new(Some(agent)),
         )));
@@ -183,6 +187,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> (String, async_channel::Receiver<Decision>) {
         self.browser_ask_as(NO_SESSION_PREFIX, thread, title, detail, cx)
+    }
+
+    /// `browser_ask_every_call` for what a held bot would tell a site: answered where its sending
+    /// is, on the Mac or the phone, never in a chat the bot is in.
+    pub fn browser_ask_for_bot(
+        &mut self,
+        thread: &str,
+        title: String,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) -> (String, async_channel::Receiver<Decision>) {
+        self.browser_ask_as(BOT_SEND_PREFIX, thread, title, detail, cx)
     }
 
     /// Whether `thread`'s agent is in a turn now.

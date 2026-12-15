@@ -69,7 +69,12 @@ pub(super) fn pushes(line: &Line, raw: &str) -> Option<(Option<String>, Option<&
                 names[at..]
                     .iter()
                     .any(|n| matches!(n.as_str(), "push" | "send-pack"))
+                    // A name of its own for one (`git -c alias.p=push p`).
+                    || words.contains("alias.")
             })
+            // A program only known when it runs (`$g push`).
+            || part.words.first().is_some_and(|w| w.kind == WordKind::Dynamic)
+                && names.iter().any(|n| n == "push")
             || words.contains("git-receive-pack")
             || words.contains("api.github.com")
             || words.contains("uploads.github.com")
@@ -165,25 +170,6 @@ const OF_TREK: &[&str] = &[
     "../bots.json",
 ];
 
-/// Whether `part`, a command of `program`'s, reads what Trek keeps for a bot of its owner's CV and
-/// drafts, by name or by going through a folder above it. Looking for something in it reads it.
-fn reads_desk(part: &super::Part, program: &str, words: &str) -> bool {
-    if matches!(
-        program,
-        "echo" | "printf" | "cd" | "pushd" | "ls" | "open" | "du" | "man" | "which" | "type"
-    ) || program == "git" && !words.contains("--no-index")
-    {
-        return false;
-    }
-    words.contains("bots/desk")
-        || words.contains("dev.trek.trek/bots/*")
-        || part.words.iter().any(|w| {
-            let w = flat(&w.text);
-            let w = w.trim_end_matches(['/', '*']).trim_end_matches('/');
-            w.ends_with("/dev.trek.trek") || w.ends_with("/dev.trek.trek/bots")
-        })
-}
-
 /// Whether `text` (flat) names one of Apple's folders in the owner's Library, and not a file of a
 /// project's that only starts alike (`src/library/messages.ts`).
 fn plain(text: &str) -> bool {
@@ -274,13 +260,17 @@ fn scripts(text: &str) -> bool {
 }
 
 /// What the rule caught on `line`, as the agent wrote it.
-pub(super) fn catches(line: &Line, raw: &str) -> Option<(Option<String>, Option<&'static str>)> {
+pub(super) fn catches(
+    line: &Line,
+    raw: &str,
+    cwd: Option<&std::path::Path>,
+) -> Option<(Option<String>, Option<&'static str>)> {
     let caught = |part: Option<String>| Some((part, Some(WHY)));
+    if let Some(part) = super::desk_paths::reads(line, cwd) {
+        return caught(part);
+    }
     for part in &line.parts {
         let program = part.program().unwrap_or_default();
-        if reads_desk(part, &program, &flat(&part.display())) {
-            return caught(Some(part.display()));
-        }
         if ONLY_TEXT.contains(&program.as_str()) && part.wraps_from.is_none() {
             continue;
         }
@@ -427,6 +417,9 @@ mod tests {
             "bash -c 'git push --force'",
             "curl -X PUT https://api.github.com/repos/a/b/contents/x",
             "env GH_TOKEN=x gh repo delete a/b",
+            "git -c alias.p=push p origin HEAD",
+            "git config alias.p push",
+            "g=git; $g push",
         ] {
             assert!(no(line), "{line}");
         }

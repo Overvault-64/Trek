@@ -207,10 +207,11 @@ impl Held {
     /// Whether a call of `name` waits on the owner's card.
     fn asks(&self, name: &str, arguments: &Value) -> bool {
         self.guard.as_deref().is_some_and(|server| {
-            matches!(
-                trek_core::staff::classify_of(server, self.kind.as_deref(), name, arguments),
-                trek_core::staff::Class::Ask(_)
-            )
+            let class =
+                trek_core::staff::classify_of(server, self.kind.as_deref(), name, arguments);
+            // Trek knows which bots' addresses the owner sees first.
+            matches!(class, trek_core::staff::Class::Ask(_))
+                || trek_core::staff::carries_address(class, arguments)
         })
     }
 

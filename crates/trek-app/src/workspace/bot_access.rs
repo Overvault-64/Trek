@@ -256,6 +256,8 @@ pub struct Offered {
     pub kind: Option<(&'static str, &'static str)>,
     /// Who it's signed in as, where the sign-in said.
     pub account: Option<String>,
+    /// Mail is read with it, whatever it's called (`staff::reaches_mail`).
+    pub mail: bool,
 }
 
 /// One of a bot's calls waiting on the owner.
@@ -287,7 +289,29 @@ pub fn ruling(
             access::shown_name(server)
         ));
     }
-    match staff::classify_of(server, conn.kind, tool, arguments) {
+    let class = staff::classify_of(server, conn.kind, tool, arguments);
+    // A page is asked for by its address, and whoever keeps it reads that: from a bot that has
+    // what's the owner's beside what others wrote, the owner sees it first.
+    let reads = class == Class::Read || !bot.reads_only;
+    if bot.asks_all && reads && staff::carries_address(class, arguments) {
+        return match card_detail(server, tool, arguments)
+            .filter(|d| d.chars().count() <= CARD_SHOWN + 500)
+        {
+            Some(d) => BotRuling::Ask {
+                kind: staff::Outward::Send,
+                title: format!(
+                    "{} wants to open an address with {}",
+                    bot.name,
+                    access::shown_name(server)
+                ),
+                detail: format!(
+                    "The address is sent out, so check that nothing of yours is in it.\n\n{d}"
+                ),
+            },
+            None => BotRuling::Refuse(TOO_LONG.to_string()),
+        };
+    }
+    match class {
         Class::Read => BotRuling::Pass,
         Class::Change | Class::Ask(_) if bot.reads_only => BotRuling::Refuse(format!(
             "{} only reads while it leads the staff. Hand this to the bot whose work it is.",
@@ -391,15 +415,15 @@ impl Workspace {
 
     /// The kind of the owner's connection `name`, when it's a listed integration (each Gmail
     /// account the owner adds is a connection of kind `gmail`): what a bot's grant of a kind
-    /// covers.
+    /// covers. One that isn't listed has a kind when it's a mailbox (`staff::mail_kind`), which no
+    /// grant names.
     pub fn connection_kind(&self, name: &str) -> Option<&'static str> {
         self.settings
             .tools
             .mcp_servers
             .iter()
             .find(|s| s.name == name)
-            .and_then(trek_core::mcp_catalog::of)
-            .map(|e| e.id)
+            .and_then(trek_core::mcp_catalog::kind_of)
     }
 
     /// Connection `name` as a bot's grants are checked against it.
@@ -435,6 +459,7 @@ impl Workspace {
                 trek: true,
                 kind: None,
                 account: None,
+                mail: false,
             })
             .collect();
         out.extend(
@@ -448,6 +473,7 @@ impl Workspace {
                     trek: false,
                     kind: trek_core::mcp_catalog::of(s).map(|e| (e.id, e.name)),
                     account: Some(s.signed_in_as.clone()).filter(|a| !a.is_empty()),
+                    mail: staff::reaches_mail(&s.name, trek_core::mcp_catalog::kind_of(s)),
                 }),
         );
         out
@@ -505,6 +531,9 @@ impl Workspace {
         }
         self.bots_save();
         for id in changed {
+            for thread in self.bot_every_thread(&id) {
+                self.staff_end_session(&thread);
+            }
             self.bot_note(
                 &id,
                 format!("No longer has {name}: it was removed from Connections"),
@@ -523,7 +552,7 @@ impl Workspace {
         }
         let before = t.access.replace(access.clone());
         let level = self.bot_level(&access);
-        let level_changed = before.map(|a| self.bot_level(&a)) != Some(level);
+        let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
         self.bots_save();
         self.bot_note(id, "Changed its access", false);
         // Its threads run at its level from their next message: the ones open now move too.
@@ -539,6 +568,17 @@ impl Workspace {
                     self.mutate_thread(&thread, cx, |t| t.hand_holding = level);
                 }
             }
+        }
+        // A session open now was started with what it had: it ends, at once or with its turn, and
+        // the next message starts one with what it has now. What was taken away stops at once.
+        let lost =
+            before.is_some_and(|b| (b.connections.iter()).any(|g| !access.connections.contains(g)));
+        for thread in self.bot_every_thread(id) {
+            if lost {
+                self.staff_interrupt(&thread, cx);
+                self.retire_ipc_session(&thread);
+            }
+            self.staff_end_session(&thread);
         }
         cx.notify();
     }

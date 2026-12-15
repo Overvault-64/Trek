@@ -107,7 +107,11 @@ pub fn unsaid(draft: &str, sources: &[&str]) -> Vec<String> {
         }
         push(&mut out, &mut seen, &mut name);
     }
-    out.truncate(MOST);
+    if out.len() > MOST {
+        let more = out.len() - MOST;
+        out.truncate(MOST);
+        out.push(format!("and {more} more"));
+    }
     out
 }
 
@@ -176,7 +180,9 @@ mod tests {
     #[test]
     fn a_thing_is_said_once_and_the_list_ends() {
         let many: String = (2000..2060).map(|y| format!("in {y} and ")).collect();
-        assert_eq!(unsaid(&format!("{many}{many}"), &[]).len(), 12);
+        let said = unsaid(&format!("{many}{many}"), &[]);
+        assert_eq!(said.len(), super::MOST + 1);
+        assert_eq!(said[super::MOST], "and 48 more");
         assert_eq!(unsaid("in 2001, 2001 and 2001", &[]), ["2001"]);
         assert_eq!(unsaid("", &[CV]), Vec::<String>::new());
     }

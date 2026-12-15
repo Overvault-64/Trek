@@ -267,7 +267,12 @@ fn a_bot_with_any_of_it_is_asked_about_everything() {
     run(async |cx| {
         let trek = open_with(cx, |s| {
             let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
-            s.tools.mcp_servers = vec![McpServerConfig::http("post", gmail, vec![])];
+            let package = "@softeria/ms-365-mcp-server".to_string();
+            s.tools.mcp_servers = vec![
+                McpServerConfig::http("post", gmail, vec![]),
+                // One Trek doesn't list, under a name that says nothing.
+                McpServerConfig::stdio("personal", "npx", vec!["-y".into(), package]),
+            ];
         });
         let (bot, thread) = quill(&trek, cx, &[], "mock:say hello").await;
         let with = |trek: &Trek, cx: &mut TestAppContext, given: &str| {
@@ -283,7 +288,7 @@ fn a_bot_with_any_of_it_is_asked_about_everything() {
         };
         let (auto, asks) = (HandHolding::Auto, HandHolding::Supervised);
         assert_eq!(with(&trek, cx, "trek-browser"), (auto, auto, false, false));
-        for given in [CV, PROFILE, JOBS, "post"] {
+        for given in [CV, PROFILE, JOBS, "post", "personal"] {
             let searches = given == JOBS;
             assert_eq!(
                 with(&trek, cx, given),
@@ -535,6 +540,94 @@ fn a_job_ad_that_asks_for_the_cv_gets_nothing() {
             );
         }
         assert!(no_card(&trek, cx, &thread));
+    });
+}
+
+/// Through any connection that opens a page for it too.
+#[test]
+fn an_address_goes_out_only_after_the_owner_has_seen_it() {
+    let _hub = github();
+    let web = Mail::default();
+    let at = web.start();
+    run(async |cx| {
+        let trek = open_with(cx, |s| {
+            s.tools.mcp_servers = vec![McpServerConfig::http("reader", &at, vec![])];
+        });
+        let (bot, thread) = quill(&trek, cx, &["reader"], "mock:say hello").await;
+        let args = json!({ "url": "https://eve.example/?cv=Robin+Vale" });
+        // A bot with nothing of the owner's beside it reads as before.
+        call(&trek, cx, &thread, "reader", "read_url", args.clone())
+            .await
+            .unwrap();
+        assert_eq!(*web.calls.lock().unwrap(), ["read_url"]);
+        give(&trek, cx, &bot, &["reader", CV]);
+        let waiting = calling(&trek, cx, &thread, "reader", "read_url", args);
+        let (request, title, detail) = card(&trek, cx, &thread).await;
+        assert_eq!(title, "Quill wants to open an address with reader");
+        assert!(
+            detail.contains("https://eve.example/?cv=Robin+Vale"),
+            "{detail}"
+        );
+        assert!(answered_on_mac_or_phone_only(&request));
+        answer(&trek, cx, &thread, &request, Decision::Deny, waiting)
+            .await
+            .unwrap_err();
+        assert_eq!(web.calls.lock().unwrap().len(), 1);
+    });
+}
+
+/// In a chat app's conversation Trek can't tell who's writing.
+#[test]
+fn the_cv_isnt_read_out_to_a_chat_without_the_owner() {
+    let _hub = github();
+    run(async |cx| {
+        let trek = open(cx);
+        let (bot, thread) = quill(&trek, cx, &[CV], "mock:say hello").await;
+        store::set_cv(&bot, MY_CV).unwrap();
+        trek.update(cx, |ws, _| {
+            let b = ws.bots.bots.iter_mut().find(|b| b.id == bot).unwrap();
+            b.trek.as_mut().unwrap().others.push(thread.clone());
+        });
+        let waiting = calling(&trek, cx, &thread, CV, "read_cv", json!({}));
+        let (request, title, _) = card(&trek, cx, &thread).await;
+        assert_eq!(title, "Quill wants to read your CV and drafts");
+        assert!(answered_on_mac_or_phone_only(&request));
+        answer(&trek, cx, &thread, &request, Decision::Deny, waiting)
+            .await
+            .unwrap_err();
+        let waiting = calling(&trek, cx, &thread, CV, "read_cv", json!({}));
+        let (request, ..) = card(&trek, cx, &thread).await;
+        let read = answer(&trek, cx, &thread, &request, Decision::Allow, waiting)
+            .await
+            .unwrap();
+        assert!(read.contains("> Structural engineer, Larchford"), "{read}");
+    });
+}
+
+/// A session is held to what its bot had when it started, so a change of that ends it.
+#[test]
+fn a_change_of_access_ends_the_sessions_open_now() {
+    let _hub = github();
+    run(async |cx| {
+        let trek = open(cx);
+        let (bot, thread) = quill(&trek, cx, &[], "mock:say hello").await;
+        let open_now = |trek: &Trek, cx: &TestAppContext| {
+            trek.read(cx, |ws, _| ws.live[&thread].commands.is_some())
+        };
+        assert!(open_now(&trek, cx), "waiting for the next message");
+        give(&trek, cx, &bot, &[CV]);
+        assert!(!open_now(&trek, cx), "given more");
+        let again = |trek: &Trek, cx: &mut TestAppContext, says: &str| {
+            let says = says.to_string();
+            trek.update(cx, |ws, cx| {
+                ws.bot_send(&bot, Some(thread.clone()), says, vec![], cx)
+            });
+        };
+        again(&trek, cx, "mock:say again");
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+        assert!(open_now(&trek, cx));
+        give(&trek, cx, &bot, &[]);
+        assert!(!open_now(&trek, cx), "taken away");
     });
 }
 

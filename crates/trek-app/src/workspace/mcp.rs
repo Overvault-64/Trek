@@ -200,8 +200,8 @@ fn filter_line(s: &McpServerConfig, guard: bool, command: &str, args: &[String])
     if guard {
         line.extend(["--guard".to_string(), s.name.clone()]);
         // What it is, whatever it's called: a mailbox is held to more.
-        if let Some(e) = trek_core::mcp_catalog::of(s) {
-            line.extend(["--kind", e.id].map(String::from));
+        if let Some(kind) = trek_core::mcp_catalog::kind_of(s) {
+            line.extend(["--kind", kind].map(String::from));
         }
     }
     for tool in &s.off_tools {
@@ -481,7 +481,7 @@ fn ask_server(
     {
         trek_core::runtime().spawn(async move {
             let asked = config.clone();
-            let kind = trek_core::mcp_catalog::of(&config).map(|e| e.id);
+            let kind = trek_core::mcp_catalog::kind_of(&config);
             let Ok(Some(target)) = tokio::task::spawn_blocking(move || target_of(&asked)).await
             else {
                 return fail("The server couldn't be read from Trek's settings.".into());

@@ -712,7 +712,7 @@ impl BotsView {
                                     .text_color(theme.muted_foreground)
                                     .child(line),
                             )
-                            // Where the button goes: the bot found it, not Trek.
+                            // Where the button goes, all of it: the bot found it, not Trek.
                             .child(
                                 div()
                                     .text_size(to_rems(text::META))
@@ -720,10 +720,10 @@ impl BotsView {
                                     .child(match applied {
                                         Some(at) => format!(
                                             "{} · applied {}",
-                                            desk::page::site(&j.link),
+                                            desk::page::shown(&j.link),
                                             super::clock(at)
                                         ),
-                                        None => desk::page::site(&j.link),
+                                        None => desk::page::shown(&j.link),
                                     }),
                             ),
                     )

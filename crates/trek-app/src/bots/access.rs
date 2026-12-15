@@ -142,6 +142,7 @@ impl BotsView {
                     trek: access::is_trek_tool(c),
                     kind: None,
                     account: None,
+                    mail: false,
                 });
             }
         }
@@ -157,7 +158,7 @@ impl BotsView {
                 "It had this before. Give it back here.".to_string()
             } else if o.trek {
                 "Trek's tool, with its own approvals".to_string()
-            } else if trek_core::staff::is_mailbox(&o.name, o.kind.map(|k| k.0)) {
+            } else if o.mail {
                 match &o.account {
                     Some(acct) if !grouped => {
                         format!("{acct} · reads mail and writes drafts, never sends")

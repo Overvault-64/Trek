@@ -3224,6 +3224,10 @@ const PRIVATE_IN_HOME: [&str; 24] = [
 fn private_path(path: &Path) -> bool {
     let path = crate::acp::resolve(path);
     let home = crate::acp::resolve(&trek_core::paths::home());
+    // What Trek keeps of the owner's CV and drafts, for the bot it was given to.
+    if path.starts_with(crate::acp::resolve(&trek_core::desk::store::root())) {
+        return true;
+    }
     PRIVATE_IN_HOME.iter().any(|p| {
         let place = crate::acp::resolve(&home.join(p));
         path.starts_with(&place) || place.starts_with(&path)

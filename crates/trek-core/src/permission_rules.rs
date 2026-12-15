@@ -14,6 +14,7 @@
 //! command never reads Trek's Keychain items ([`own_secrets`]). A bot's threads have one more
 //! ([`own_apps`]): no command drives the owner's messages, contacts, calendar or reminders.
 
+mod desk_paths;
 pub mod own_apps;
 mod own_secrets;
 pub mod shell;
@@ -306,7 +307,7 @@ fn catches(
             || glob(&rule.pattern.to_lowercase(), &call.tool.to_lowercase()))
         .then_some((None, None)),
         RuleKind::Command if rule.is_built_in() => match rule.pattern.as_str() {
-            own_apps::PATTERN => own_apps::catches(line?, &call.target),
+            own_apps::PATTERN => own_apps::catches(line?, &call.target, cwd),
             own_apps::PUSH => own_apps::pushes(line?, &call.target),
             _ => own_secrets::catches(line?, &call.target),
         },

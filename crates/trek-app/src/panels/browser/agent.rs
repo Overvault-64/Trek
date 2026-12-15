@@ -69,6 +69,9 @@ pub struct AgentCall {
     /// The browser profile it works in: the Trek bot whose thread it is (its own sign-ins),
     /// none for any other thread (the user's).
     pub profile: Option<String>,
+    /// It's a bot's that holds what's the owner's beside what others wrote
+    /// (`BotOfThread::asks_all`): what it tells a site is asked about each time.
+    pub held: bool,
     reply: Option<async_channel::Sender<Reply>>,
 }
 
@@ -97,6 +100,7 @@ impl AgentCall {
             turn,
             follow,
             profile: None,
+            held: false,
             reply: Some(reply),
         }
     }
@@ -1307,10 +1311,21 @@ impl Run<'_> {
                 None => core::page_world_ask(tool, probe),
             });
         }
+        let held = self.call.held;
+        if held && let Some(out) = core::outgoing_ask(tool, args, probe) {
+            ask = Some(match ask {
+                Some(mut a) => {
+                    a.detail = format!("{}\n\n{}", a.detail, out.detail);
+                    a.hidden = a.hidden.max(out.hidden);
+                    a
+                }
+                None => out,
+            });
+        }
         let Some(ask) = ask else {
             return Ok(());
         };
-        let always = untrusted || filled || buying;
+        let always = untrusted || filled || buying || held;
         if !always && !core::needs_asking(&ask.kind, self.call.access) {
             return Ok(());
         }
@@ -1340,14 +1355,16 @@ impl Run<'_> {
         }
         if ask.hidden > 0 {
             return Err(format!(
-                "That script is longer than the approval card shows ({} characters; {} at most), and the user can't allow what they can't read. Run a shorter script, or several.",
+                "That's longer than the approval card shows ({} characters; {} at most), and the user can't allow what they can't read. Do it in shorter pieces.",
                 core::SCRIPT_SHOWN + ask.hidden,
                 core::SCRIPT_SHOWN
             ));
         }
         let (request, rx) = workspace.update(self.cx, |ws, cx| {
             let (title, detail) = (ask.title.clone(), ask.detail.clone());
-            if always {
+            if held {
+                ws.browser_ask_for_bot(&thread, title, detail, cx)
+            } else if always {
                 ws.browser_ask_every_call(&thread, title, detail, cx)
             } else {
                 ws.browser_ask(&thread, title, detail, cx)

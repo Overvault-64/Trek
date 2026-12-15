@@ -429,7 +429,11 @@ fn asked_about(tool: &str, input: &Value, cwd: &Path) -> bool {
         }
         "PowerShell" | "Monitor" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "WebFetch"
         | "WebSearch" => true,
-        _ => false,
+        // Trek's tools with no card of their own (watching a video, the Simulator): an address or
+        // a text goes out with them. The owner's connections are asked about by Trek itself.
+        _ => trek_core::staff::split_tool(tool).is_some_and(|(server, _)| {
+            server.starts_with("trek-") && !crate::asks_for_itself(server)
+        }),
     }
 }
 
@@ -2656,6 +2660,20 @@ mod tests {
 
     /// A Bash call's row is its command, which Trek's cards read (`pr_card::call`), not its
     /// description (this one, from a real thread, made no card for other reasons).
+    #[test]
+    fn a_held_bots_tools_of_trek_without_a_card_ask() {
+        let on = |tool: &str| asked_about(tool, &json!({}), Path::new("/tmp"));
+        assert!(on("mcp__trek-video__watch_video") && on("mcp__trek-simulator__sim_open_url"));
+        for asks_itself in [
+            "mcp__trek-browser__browser_open",
+            "mcp__trek-cv__read_cv",
+            "mcp__gmail__get_thread",
+            "Read",
+        ] {
+            assert!(!on(asks_itself), "{asks_itself}");
+        }
+    }
+
     #[test]
     fn a_bash_call_is_its_command() {
         assert_eq!(
