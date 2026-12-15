@@ -64,12 +64,12 @@ is empty. The contact is the one TestFlight's beta review uses.
 > To leave the demo: Settings > Pair with a Mac.
 >
 > TREK PLUS (in-app purchases)
-> Free: one paired computer, its threads, answering approvals, questions and plans, notifications, dictation. Trek Plus adds more paired computers, a Live Activity row per working thread, starting threads (on a computer or the device), models on the device other than Apple's and the ChatGPT plan, voice and Shortcuts, themes and icons. Products: Trek Plus Yearly and Monthly (auto-renewable, group "Trek Plus", one-week free trial as Apple's introductory offer) and Trek Plus Lifetime (non-consumable).
+> Free: one paired computer, its threads, answering approvals, questions and plans, notifications, dictation. Trek Plus adds more paired computers, a Live Activity row per working thread, starting threads (on a computer or the device), models on the device other than Apple's and the ChatGPT plan, opening links in threads on the device, voice and Shortcuts, themes and icons. Products: Trek Plus Yearly and Monthly (auto-renewable, group "Trek Plus", one-week free trial as Apple's introductory offer) and Trek Plus Lifetime (non-consumable).
 > Outside the demo, Settings > Trek Plus opens the paywall, as do New thread, Add a machine..., a key or model download when they need Plus. It shows each price and the trial's terms, Restore Purchases, Redeem Code (Apple's offer code sheet, also in Settings > Trek Plus), Terms of Use (Apple's standard EULA) and the privacy policy. A sandbox purchase turns Plus on at once. People who got the app from the App Store at 0.4.80 or earlier keep everything free.
 >
 > THREADS ON THE DEVICE (no Mac needed)
 > Settings > This iPhone. With Trek Plus: Apple's on-device model, open models from Hugging Face run on the device, a provider with the user's own key or sign-in, or the user's own server.
-> Free, with no Plus: the user's ChatGPT plan ("Continue with ChatGPT", OpenAI's documented sign-in for open-source apps, in the system browser). It needs the reviewer's own ChatGPT account and is optional. Trek sells nothing there and takes no payment for it.
+> Free, with no Plus and no limits of Trek's: the user's ChatGPT plan ("Continue with ChatGPT", OpenAI's documented sign-in for open-source apps, in the system browser). It needs the reviewer's own ChatGPT account and is optional. Trek takes no payment for it; Plus adds Trek's own link reader.
 >
 > PAIRING WITH A REAL MAC (optional for review)
 > Trek on a Mac (Settings > Phone & Machines > Let your phone connect) shows a QR code. The phone connects straight to that Mac over the local network or the user's own Tailscale network. No Trek accounts, no Trek servers.
@@ -85,7 +85,7 @@ is empty. The contact is the one TestFlight's beta review uses.
 >
 > Agent logos show which coding tool a thread runs; the app isn't affiliated with those companies.
 >
-> Free to use with one computer; Trek Plus (in-app subscription or one-time purchase) adds the rest. Explore the demo shows every feature without a purchase. No ads, no tracking. Source code: github.com/dokyit/Trek.
+> Explore the demo shows every feature without a purchase. No ads, no tracking. Source code: github.com/dokyit/Trek.
 
 ## Metadata (live in App Store Connect)
 
@@ -118,7 +118,7 @@ or keywords (guideline 2.3.7); the description names the agents it works with, a
   >
   > Pair it with Trek on a Mac, free from trekdesktop.com. No Mac yet? Start a thread on the device, or explore the demo.
   >
-  > Trek Plus adds more than one computer, a Live Activity row for each working thread, new threads and voice from your phone, any model on the device itself, and themes: monthly or yearly with a free week, or once for good. One computer, answering your agents and threads on your ChatGPT plan are free.
+  > Trek Plus adds more than one computer, a Live Activity row for each working thread, new threads and voice from your phone, any model on the device itself, threads there that open links, and themes: monthly or yearly with a free week, or once for good. One computer, answering your agents and threads on your ChatGPT plan are free.
   >
   > Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
   > Privacy Policy: https://trekdesktop.com/privacy/
@@ -234,7 +234,8 @@ even those its availability leaves out, so the script prices all 175 and sells i
 
 Review note for the products: "Trek Plus unlocks more than one paired computer, a row for each
 working thread in the Live Activity, starting threads and voice from the phone, models other than
-Apple Intelligence on the phone itself, and themes.
+Apple Intelligence and the user's ChatGPT plan on the phone itself, opening links in threads on the
+phone, and themes.
 Settings › Trek Plus opens the paywall; so does Add a machine… with one computer paired. Explore
 the demo has every feature without a purchase."
 

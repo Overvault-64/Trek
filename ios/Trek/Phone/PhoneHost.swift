@@ -48,9 +48,10 @@ final class PhoneHost: Backend {
     /// Where the providers come from (tests give their own).
     var provider: (_ agent: String) -> PhoneProvider? = PhoneAgents.provider(for:)
     var agents: () -> [AgentOption] = PhoneAgents.available
-    /// The tools a turn may call (not Apple's on-device model's), and how a call is run (tests
+    /// The tools a turn may call (not Apple's on-device model's), asked as each turn starts: the
+    /// app gives none without Trek Plus (`PlusFeature.webPages`). And how a call is run (tests
     /// give their own).
-    var tools: [PhoneToolSpec] = PhoneTools.all
+    var tools: () -> [PhoneToolSpec] = { PhoneTools.all }
     var toolRunner: (_ call: PhoneToolCall, _ limit: Int) async -> (output: String, failed: Bool) = { call, limit in
         await PhoneTools.run(call, limit: limit)
     }
@@ -414,7 +415,7 @@ final class PhoneHost: Backend {
         let model = t.summary.model ?? ""
         let effort = effort(for: t)
         let started = Date()
-        let tools = agentKey == PhoneAgents.onDevice ? [] : self.tools
+        let tools = agentKey == PhoneAgents.onDevice ? [] : self.tools()
         running[tid] = Task { [weak self] in
             await self?.run(tid, provider: provider, model: model, effort: effort, messages: messages, tools: tools, started: started)
         }
@@ -442,7 +443,7 @@ final class PhoneHost: Backend {
             var raw: String?
             var calls: [(call: PhoneToolCall, item: String)] = []
             do {
-                for try await event in provider.answer(model: model, effort: effort, system: Self.system, messages: conversation, tools: tools, final: final) {
+                for try await event in provider.answer(model: model, effort: effort, system: Self.system(tools: tools), messages: conversation, tools: tools, final: final) {
                     switch event {
                     case .reasoning(let delta):
                         thinking += delta
@@ -514,7 +515,11 @@ final class PhoneHost: Backend {
                     results.append(.toolResult(c.call, output: "Not run: the user stopped the turn.", failed: true))
                     continue
                 }
-                let out = await toolRunner(c.call, provider.toolOutputLimit)
+                // Only what this turn was given: a conversation that used a tool before can have the
+                // model ask for it again.
+                let out = tools.contains { $0.name == c.call.name }
+                    ? await toolRunner(c.call, provider.toolOutputLimit)
+                    : (output: "There is no tool called \(c.call.name) in this thread.", failed: true)
                 guard threads[tid] != nil else { return }
                 finishTool(tid, c.item, c.call, output: out.output, status: out.failed ? .failed : .done)
                 results.append(.toolResult(c.call, output: out.output, failed: out.failed))
@@ -746,11 +751,16 @@ final class PhoneHost: Backend {
         }
     }
 
-    static var system: String {
-        """
+    /// What the model is told, with the tools it has this turn. Without any it's told so, so it
+    /// says it can't open a link rather than guess at the page.
+    static func system(tools: [PhoneToolSpec]) -> String {
+        let links = tools.contains { $0.name == PhoneTools.webFetch.name }
+            ? "Where you have a web_fetch tool, use it to read links the user gives or to check current facts."
+            : "You can't open links or look anything up on the web in this thread. When the user gives you a link, say plainly that you can't open it here, never describe or guess at what the page says, and offer to work from any text they paste."
+        return """
         You are Trek, a helpful assistant running in the Trek app on the user's \(ThisDevice.noun). \
         Answer clearly and concisely; use Markdown where it helps (lists, code blocks, tables). \
-        Where you have a web_fetch tool, use it to read links the user gives or to check current facts. \
+        \(links) \
         Today is \(Date().formatted(date: .complete, time: .omitted)).
         """
     }

@@ -124,6 +124,8 @@ parent's thread: an approval unless said), `-TrekAppearance light|dark`, `-TrekT
 `-TrekDemoOldMac YES` (the demo Mac is one from before rows carried `busy_in_background` and left
 out a chat folder's branch: `t-chat`, `t-waiting`; `t-quiz` asks five questions at once),
 `-TrekDemoPC YES` (a second demo machine, a Windows PC),
+`-TrekDemoComputer YES` (debug builds: the demo Mac beside this device outside the demo, so what needs
+Trek Plus still does; with `-TrekPlus free|annual`),
 the bars over the composer (`-TrekOpen t-tailscale`: a failing pull request, and with `-TrekSheet diff`
 its files, one ticked viewed; `t-limit`: Continue on Work; `t-worktree`: the Compact chip;
 `-TrekOpen t-release -TrekDemoSwitch YES`: a switch held for the next message, with
