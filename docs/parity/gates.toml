@@ -176,6 +176,7 @@ unclaimed = [
 "crates/trek-core/src/browser_tabs.rs" = 1
 "crates/trek-core/src/catalog.rs" = 3
 "crates/trek-core/src/checkpoint.rs" = 6
+"crates/trek-core/src/desk/store.rs" = 1
 "crates/trek-core/src/detect.rs" = 42
 "crates/trek-core/src/elevated.rs" = 12
 "crates/trek-core/src/git.rs" = 7
