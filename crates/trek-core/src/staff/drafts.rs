@@ -234,9 +234,13 @@ impl Draft {
         Place::named(&self.place)
     }
 
-    /// Whether it answers something there.
+    /// Whether it answers a post there. (A link may be where a new one goes.)
     pub fn answers(&self) -> bool {
-        self.link.is_some()
+        let post = |p: Place, l: &str| p.post(l).is_some_and(|l| !l.ends_with("/submit"));
+        match (self.known(), &self.link) {
+            (Some(p), Some(l)) => post(p, l),
+            _ => false,
+        }
     }
 
     /// Where its button goes: the post it answers, or where a new one is written, with the text
@@ -270,6 +274,10 @@ pub fn found(answer: &str, from: &str, request: &str, now: i64) -> Vec<Draft> {
     let mut out: Vec<Draft> = vec![];
     for c in DRAFT.captures_iter(&answer) {
         let text = c[2].trim();
+        // The example, said back.
+        if text == "the text of the post" {
+            continue;
+        }
         if text.is_empty() || out.iter().any(|d| d.text == text) {
             continue;
         }

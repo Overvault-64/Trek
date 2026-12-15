@@ -3117,7 +3117,7 @@ impl Workspace {
             this.persist_all();
             // What's typed and what's queued behind a turn comes back with the thread.
             this.save_unsent();
-            trek_core::staff::writer::flush();
+            trek_core::staff::writer::flush_within(std::time::Duration::from_secs(3));
             // Every way out ends what Trek started (the menu's Quit, the Dock, a logout): agents
             // and language servers sit in process groups of their own, which no hang-up reaches.
             this.shutdown_sessions();

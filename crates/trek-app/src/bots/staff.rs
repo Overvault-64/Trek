@@ -705,6 +705,8 @@ impl BotsView {
         let needs = thread
             .as_deref()
             .is_some_and(|t| ws.thread_state(t) == ThreadState::NeedsApproval);
+        let asks = r.digest.is_some()
+            && (r.tasks.iter()).any(|t| Workspace::staff_asks(t.held.as_deref()));
         // A digest is nobody's request: Trek made it, and hands it to one bot.
         let digest = r.digest.clone();
         let lead_name = match &digest {
@@ -826,7 +828,8 @@ impl BotsView {
                         })),
                 )
             })
-            .when(r.open(), |el| {
+            // A digest that waits for an OK has its own yes and no.
+            .when(r.open() && !asks, |el| {
                 el.child(
                     Button::new("request-stop")
                         .xsmall()
@@ -1300,11 +1303,18 @@ impl BotsView {
                         .label("Export CSV")
                         .disabled(entries.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.staff.note = Some(match this.workspace.read(cx).staff_export() {
-                                Ok(path) => (format!("Saved to {}", path.display()), false),
-                                Err(e) => (format!("It wasn't saved: {e}"), true),
-                            });
-                            cx.notify();
+                            let saved = this.workspace.update(cx, |ws, cx| ws.staff_export(cx));
+                            cx.spawn(async move |this, cx| {
+                                let note = match saved.await {
+                                    Ok(path) => (format!("Saved to {}", path.display()), false),
+                                    Err(e) => (format!("It wasn't saved: {e}"), true),
+                                };
+                                let _ = this.update(cx, |this, cx| {
+                                    this.staff.note = Some(note);
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
                         })),
                 )
                 .into_any_element(),

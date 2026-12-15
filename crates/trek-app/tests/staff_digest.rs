@@ -497,6 +497,30 @@ fn without_a_reader_nothing_is_read() {
 }
 
 #[test]
+fn what_cant_be_delivered_goes_with_the_next() {
+    run(async |cx| {
+        let trek = open(cx);
+        let s = set_up(&trek, cx);
+        s.product.set(|p| p.issues = vec![issue(1, "Sort by name")]);
+        s.grok.set_down(true);
+        make(&trek, cx).await;
+        allow(&trek, cx, true);
+        trek.wait(cx, "it to fail", |ws| ws.staff().digest_open().is_none())
+            .await;
+        assert!(s.grok.events().is_empty());
+        s.grok.set_down(false);
+        make(&trek, cx).await;
+        let all = digests(&trek, cx);
+        assert_eq!(all.len(), 2);
+        assert!(all[1].tasks[0].text.contains("Sort by name"));
+        // The owner said no to this one: it isn't asked again.
+        allow(&trek, cx, false);
+        make(&trek, cx).await;
+        assert_eq!(digests(&trek, cx).len(), 2);
+    });
+}
+
+#[test]
 fn drafts_wait_for_the_owner_and_nothing_is_posted() {
     run(async |cx| {
         let trek = open(cx);

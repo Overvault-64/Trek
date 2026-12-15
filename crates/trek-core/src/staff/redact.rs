@@ -9,7 +9,7 @@
 //! is shown a digest before it leaves (docs/product-digest-and-events.md).
 
 use super::bus::{clean, not_trek};
-use crate::scrub::{Scrubber, redact_secrets, replace_word};
+use crate::scrub::{GENERIC_DEVICES, Scrubber, redact_secrets, replace_word};
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
@@ -35,11 +35,71 @@ const MARKS: &[&str] = &[
     "[tailnet ip]",
 ];
 
-/// Words a name may hold that are also everyone's: they stay.
+/// Words a name or a nickname may hold that are also everyone's: they stay.
 const COMMON: &[&str] = &[
-    "the", "app", "and", "for", "not", "you", "user", "this", "that", "with", "from", "your",
-    "are", "was", "has", "error", "bot", "dev", "team", "name", "new", "can", "but", "all", "ios",
-    "mac",
+    "the", "app", "apps", "and", "for", "not", "you", "user", "this", "that", "with", "from",
+    "your", "are", "was", "has", "error", "bot", "dev", "team", "name", "new", "can", "but", "all",
+    "ios", "mac", "great", "good", "best", "bad", "worst", "love", "like", "nice", "cool", "super",
+    "happy", "sad", "angry", "real", "true", "fan", "gamer", "player", "game", "games", "kid",
+    "kids", "mom", "dad", "king", "queen", "big", "little", "old", "one", "two", "just", "very",
+    "crash", "crashes", "bug", "bugs", "fix", "slow", "fast", "broken", "update", "version",
+    "issue", "issues", "problem", "review", "reviewer", "tester", "test", "testing", "support",
+    "help", "please", "thanks", "thank", "hello", "hey", "world", "there", "everyone", "anyone",
+    "someone", "guys", "folks", "girl", "boy", "man", "woman", "lady", "girls", "boys", "people",
+    "customer", "client", "admin", "owner", "login", "sign", "account", "code", "coder", "data",
+    "file", "files", "folder", "window", "button", "search", "settings", "screen", "dark", "light",
+    "mode", "blue", "red", "green", "black", "white", "gold", "star", "stars", "free", "paid",
+    "pro", "plus", "music", "photo", "photos", "video", "book", "books", "work", "home", "time",
+    "day", "night", "open", "close", "save", "lost", "never", "always", "works", "doesn", "don",
+    "won", "its", "only", "open", "source", "tech", "web", "actions", "github", "gitlab",
+];
+
+/// Names of products and systems, which follow "from" and "thanks" as people's do.
+const PRODUCTS: &[&str] = &[
+    "apple",
+    "core",
+    "google",
+    "microsoft",
+    "amazon",
+    "windows",
+    "swift",
+    "app",
+    "test",
+    "visual",
+    "android",
+    "samsung",
+    "chrome",
+    "safari",
+    "firefox",
+    "github",
+    "gitlab",
+    "sentry",
+    "node",
+    "react",
+    "electron",
+    "python",
+    "java",
+    "linux",
+    "ubuntu",
+    "home",
+    "control",
+    "notification",
+    "face",
+    "touch",
+    "dark",
+    "web",
+    "stage",
+    "mission",
+    "quick",
+    "time",
+    "system",
+    "open",
+    "url",
+    "http",
+    "json",
+    "grand",
+    "central",
+    "main",
 ];
 
 macro_rules! re {
@@ -48,10 +108,15 @@ macro_rules! re {
     };
 }
 
-// `postgres://me:pw@host/x`, `www.example.com/x`, and a plain site's name.
+// `postgres://me:pw@host/x`, `www.example.com/x`, a site's name, and anything after `site.tld/`.
 re!(
     LINK,
-    r#"(?i)\b(?:[a-z][a-z0-9+.\-]*://[^\s"'`<>]+|www\.[^\s"'`<>]+|(?:[a-z0-9\-]+\.)+(?:com|net|org|edu|gov|io|dev|info|co\.uk)\b(?:[/?][^\s"'`<>]*)?)"#
+    r#"(?i)\b(?:[a-z][a-z0-9+.\-]*://[^\s"'`<>]+|www\.[^\s"'`<>]+|(?:[a-z0-9\-]+\.)+[a-z]{2,12}/[^\s"'`<>]+|(?:[a-z0-9\-]+\.)+(?:com|net|org|edu|gov|io|dev|info|me|ai|app|page|site|blog|xyz|co\.uk)\b(?:[/?][^\s"'`<>]*)?)"#
+);
+// What a name with a dot ends in when it's a file's or a library's and not a site's.
+re!(
+    FILE,
+    r"(?i)^(?:asp\.net|socket\.io|[\w\-.]+\.(?:js|mjs|ts|jsx|tsx|rs|py|rb|go|java|kt|swift|mm|cpp|hpp|cs|php|css|html|json|xml|md|txt|log|toml|ya?ml|lock|plist|png|jpe?g|svg|pdf|zip|dll|exe|so|dylib|framework|app))(?:/[\w.\-]*)?$"
 );
 re!(
     EMAIL,
@@ -62,13 +127,23 @@ re!(
     EMAIL_SAID,
     r"(?i)[\w.+\-]+\s*(?:[\[({]\s*at\s*[\])}]|\bat\b)\s*[\w\-]+(?:\s*(?:[\[({]\s*dot\s*[\])}]|\bdot\b)\s*[\w\-]+)+|[\w.+\-]+\s*[\[({]\s*at\s*[\])}]\s*[\w\-]+(?:\.[\w\-]+)+"
 );
-// "password: hunter2", "the pin is 4821".
+// "jo.smith at gmail.com", "jo at gmail dot com": a mail service, or a name no word looks like.
+re!(
+    EMAIL_AT,
+    r"(?i)[\w.+\-]+\s+at\s+(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|proton|protonmail|pm|aol|gmx|web|mail|fastmail|hey|qq|163|yandex|zoho)\s*(?:\.|\bdot\b)\s*[a-z]{2,4}\b(?:\.[a-z]{2})?|[\w\-]*[._+0-9][\w.+\-]*\w\s+at\s+[\w\-]+(?:\.[\w\-]+)*\.[a-z]{2,12}\b"
+);
+// "password: hunter2", "the pin is 4821", "2FA code: 482913".
 re!(
     SAID_SECRET,
-    r#"(?i)\b(pass(?:word|wd|code|phrase)?|pwd|pin|otp|secret|token|api[_ \-]?key|bearer|cookie|session)(["']?\s*(?:[:=]|\bis\b|\bwas\b)\s*["']?)([^\s"',;)}\]]+)"#
+    r#"(?i)\b(pass(?:word|wd|code|phrase|wort)?|kennwort|contraseña|mot de passe|senha|wachtwoord|pwd|pin|otp|(?:2fa|otp|login|verification|security|backup|recovery|one[ \-]time|access|auth)[ _\-]?code|secret|token|(?:api|access|secret|private|license|licence|auth)?[_ \-]?key|bearer|cookie|session|credentials?)(["']?\s*(?:[:=]|\bis\b|\bwas\b)\s*["']?)([^\s"',;)}\]]+)"#
 );
-// Letters and digits mixed, long enough to be a key or a packed message.
-re!(LONG, r"[A-Za-z0-9_+/=\-]{24,}");
+// "password hunter2 rejected".
+re!(
+    BARE_SECRET,
+    r#"(?i)\b((?:pass(?:word|wd|code|phrase|wort)|kennwort|contraseña|senha|wachtwoord|pwd|pin|otp)\s+["']?)([^\s"',;)}\]]*\d[^\s"',;)}\]]*)"#
+);
+// Letters and digits mixed, long enough to be a key or a packed message (`random`).
+re!(LONG, r"[A-Za-z0-9_+/=\-]{16,}");
 re!(
     ID,
     r"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|\b[0-9a-f]{8}-[0-9a-f]{16}\b|\b(?:[0-9a-f]{2}[:\-]){5}[0-9a-f]{2}\b|(?:\b|0x)[0-9a-f]{12,}\b"
@@ -76,7 +151,7 @@ re!(
 // "user_id=81", "Device ID: X1".
 re!(
     SAID_ID,
-    r#"(?i)\b((?:user|customer|account|member|tester|device|installation|profile|serial)(?:[_ \-]?(?:id|no|number))["']?\s*[:=#]?\s*["']?)([^\s"',;)}\]]+)"#
+    r#"(?i)\b((?:user|customer|account|member|tester|device|installation|profile|serial)[_ \-]?(?:id|number)\b["']?\s*[:=#]?\s*["']?)([^\s"',;)}\]]+)"#
 );
 re!(NUMBER, r"\+?\(?\d(?:[ \u{A0}().\-/]{0,3}\d){6,}");
 re!(DATE, r"^(?:19|20)\d\d[\-/]\d\d[\-/]\d\d$");
@@ -85,6 +160,17 @@ re!(
     HOMES,
     r#"(?i)\b(users|home|documents and settings)([/\\]+)[^/\\\s:"'<>|]+"#
 );
+// Other people's folders that aren't in a home: "/Library/Jane Doe/x", `\\server\jane\x`.
+re!(
+    ROOTED,
+    r#"/(?:Library|Volumes|Applications|System|private|var|opt|tmp|etc|usr|mnt|media|srv|root|data|storage|sdcard)/(?:[^/\s"'<>|:]+(?: [^/\s"'<>|:]+){0,2}/)*[^/\s"'<>|:,)]*"#
+);
+re!(
+    SHARE,
+    r#"(^|[^\\])\\{2,4}[\w.\-$]+(?:\\{1,2}[^\\\s"'<>|:]+)+"#
+);
+// A path or an address written for an address bar.
+re!(ESCAPED, r"(?i)%(?:2f|5c|40|3a|20|2e)");
 re!(
     HANDLE,
     r"(^|[^\p{L}\p{N}_@])[@＠][\p{L}\p{N}_][\p{L}\p{N}_.\-]*"
@@ -97,7 +183,7 @@ re!(
 // "from Jane Doe": one word alone is as often a product.
 re!(
     INTRODUCED_TWO,
-    r"\b((?i:from|by|this is|with|user|ask|told|tell|and)\s+)(\p{Lu}\p{Ll}+(?:\s+\p{Lu}(?:\.|\p{Ll}+)){1,2})"
+    r"\b((?i:from|by|this is|ask|told|tell)\s+)(\p{Lu}\p{Ll}+(?:\s+\p{Lu}(?:\.|\p{Ll}+)){1,2})"
 );
 // "— Jane" at the end.
 re!(
@@ -115,6 +201,8 @@ pub struct Redactor {
     scrubber: Scrubber,
     /// Longest first.
     people: Vec<String>,
+    /// The product's own words, whoever is called the same.
+    keep: Vec<String>,
 }
 
 impl Redactor {
@@ -124,48 +212,93 @@ impl Redactor {
         let mut all: Vec<String> = vec![];
         for p in people {
             let p = clean(&p).trim().trim_start_matches('@').to_string();
+            // Nobody's: "github-actions[bot]".
+            if p.ends_with("[bot]") {
+                continue;
+            }
             // "jane.doe@example.com" is also "jane.doe" and "Jane Doe".
             let who = p.split('@').next().unwrap_or_default().to_string();
             let parts: Vec<String> = name_words(&who).collect();
             all.extend([p, who]);
             all.extend(parts);
         }
-        all.retain(|p| {
-            p.chars().count() >= 2
-                && p.chars().any(char::is_alphabetic)
-                && !COMMON.iter().any(|c| c.eq_ignore_ascii_case(p))
-        });
+        all.retain(|p| p.chars().count() >= 2 && p.chars().any(char::is_alphabetic) && !common(p));
         all.sort_by_key(|p| std::cmp::Reverse(p.chars().count()));
         all.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         Redactor {
             scrubber: Scrubber::new(home, vec![], &[], vec![], redact_secrets).with_live_secrets(),
             people: all,
+            keep: vec![],
         }
+    }
+
+    /// `product`'s words stay, whoever is called the same: a repository's owner, a company.
+    pub fn keeping(mut self, product: &str) -> Redactor {
+        let words = product.split(|c: char| !c.is_alphanumeric());
+        self.keep
+            .extend(words.filter(|w| w.len() >= 2).map(str::to_lowercase));
+        let keep = &self.keep;
+        self.people.retain(|p| !keep.contains(&p.to_lowercase()));
+        self
     }
 
     /// `text` with all of that taken out, on one line, with nothing in it that could end a quote
     /// or pass for Trek's own note, at most `most` characters.
     pub fn line(&self, text: &str, most: usize) -> String {
-        let text: String = clean(text).chars().take(READ).collect();
+        let mut text: String = clean(text).chars().take(READ).map(narrow).collect();
+        // Marks are Trek's: none is counted that someone typed.
+        for m in MARKS {
+            text = text.replace(m, &format!("({})", &m[1..m.len() - 1]));
+        }
+        let text = ESCAPED.replace_all(&text, |c: &Captures| {
+            match c[0][1..].to_ascii_lowercase().as_str() {
+                "2f" => "/",
+                "5c" => "\\",
+                "40" => "@",
+                "3a" => ":",
+                "2e" => ".",
+                _ => " ",
+            }
+        });
         // While its lines are still lines: a private key is found by them.
         let text = redact_secrets(&text);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         // Before links: an address's own site would go as one, and leave who it was for.
         let text = EMAIL.replace_all(&text, "[email]");
+        let text = EMAIL_AT.replace_all(&text, "[email]");
+        let text = EMAIL_SAID.replace_all(&text, "[email]");
         let text = LINK.replace_all(&text, |c: &Captures| {
             let end = c[0].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
+            if FILE.is_match(end) {
+                return c[0].to_string();
+            }
             format!("[link]{}", &c[0][end.len()..])
         });
-        let text = EMAIL_SAID.replace_all(&text, "[email]");
         let text = SAID_SECRET.replace_all(&text, |c: &Captures| {
-            // "password is wrong", "token: undefined" say what happened.
-            match plain_word(&c[3]) || c[3].starts_with('[') {
+            // "password is wrong", "token: undefined", "the session is slow" say what happened.
+            let (what, value) = (c[1].to_lowercase(), &c[3]);
+            let says = !c[2].contains([':', '=']);
+            let digit = value.chars().any(|c| c.is_ascii_digit());
+            let mine = [
+                "pass", "pwd", "pin", "kenn", "contra", "mot", "senha", "wacht",
+            ]
+            .iter()
+            .any(|w| what.starts_with(w));
+            let keep = plain_word(value)
+                || value.starts_with('[')
+                || (says && !mine && !digit)
+                // "key: Escape".
+                || (what.ends_with("key") && !(digit && value.len() >= 8));
+            match keep {
                 true => c[0].to_string(),
                 false => format!("{}{}[secret]", &c[1], &c[2]),
             }
         });
+        let text = BARE_SECRET.replace_all(&text, "${1}[secret]");
         let text = SAID_ID.replace_all(&text, |c: &Captures| {
-            match plain_word(&c[2]) || c[2].starts_with('[') {
+            let said = c[1].contains([':', '=', '#']);
+            let digit = c[2].chars().any(|c| c.is_ascii_digit());
+            match plain_word(&c[2]) || c[2].starts_with('[') || !(said || digit) {
                 true => c[0].to_string(),
                 false => format!("{}[id]", &c[1]),
             }
@@ -180,13 +313,12 @@ impl Redactor {
         });
         // Paths, IP addresses, this computer's user.
         let text = self.scrubber.scrub(&text);
+        let text = SHARE.replace_all(&text, "${1}[path]");
+        let text = ROOTED.replace_all(&text, "[path]");
         let text = HOMES.replace_all(&text, "${1}${2}[name]");
-        let text = LONG.replace_all(&text, |c: &Captures| {
-            let has = |f: fn(&char) -> bool| c[0].chars().filter(f).count();
-            match has(char::is_ascii_digit) >= 2 && has(char::is_ascii_alphabetic) >= 2 {
-                true => "[secret]".to_string(),
-                false => c[0].to_string(),
-            }
+        let text = LONG.replace_all(&text, |c: &Captures| match random(&c[0]) {
+            true => "[secret]".to_string(),
+            false => c[0].to_string(),
         });
         let text = NUMBER.replace_all(&text, |c: &Captures| match DATE.is_match(&c[0]) {
             true => c[0].to_string(),
@@ -205,7 +337,13 @@ impl Redactor {
         for re in [&INTRODUCED, &INTRODUCED_TWO, &SIGNED] {
             text = re
                 .replace_all(&text, |c: &Captures| {
-                    if plain_word(&c[2]) {
+                    let first = c[2].split_whitespace().next().unwrap_or_default();
+                    let thing = |l: &[&str]| l.iter().any(|w| w.eq_ignore_ascii_case(first));
+                    if plain_word(first)
+                        || common(first)
+                        || thing(PRODUCTS)
+                        || self.keep.contains(&first.to_lowercase())
+                    {
                         return c[0].to_string();
                     }
                     met.extend(name_words(&c[2]));
@@ -224,12 +362,37 @@ impl Redactor {
 /// The words of a name that name someone by themselves.
 fn name_words(name: &str) -> impl Iterator<Item = String> + '_ {
     name.split([' ', '.', '_', '-'])
-        .filter(|w| {
-            w.chars().count() >= 3
-                && w.chars().any(char::is_alphabetic)
-                && !COMMON.iter().any(|c| c.eq_ignore_ascii_case(w))
-        })
+        // "Jane's iPhone".
+        .map(|w| w.trim_end_matches("'s").trim_end_matches("’s"))
+        .filter(|w| w.chars().count() >= 3 && w.chars().any(char::is_alphabetic) && !common(w))
         .map(str::to_string)
+}
+
+/// Whether `w` is a word everyone uses, or what a kind of device is called.
+fn common(w: &str) -> bool {
+    let is = |l: &[&str]| l.iter().any(|c| c.eq_ignore_ascii_case(w));
+    is(COMMON) || is(GENERIC_DEVICES)
+}
+
+/// Whether `w` is mixed as a key is, and not as a name in code.
+fn random(w: &str) -> bool {
+    let has = |f: fn(&char) -> bool| w.chars().filter(f).count();
+    let digits = has(char::is_ascii_digit);
+    let (upper, lower) = (has(char::is_ascii_uppercase), has(char::is_ascii_lowercase));
+    match w.len() {
+        ..24 => digits >= 3 && upper >= 2 && lower >= 2,
+        24..36 => digits >= 2 && upper + lower >= 2,
+        _ => (digits >= 2 && upper + lower >= 2) || (digits >= 1 && upper >= 4 && lower >= 4),
+    }
+}
+
+/// A letter or sign written wide ("＠"), as it's read.
+fn narrow(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        '\u{3002}' | '\u{FF61}' => '.',
+        c => c,
+    }
 }
 
 /// `text` on one line, `most` characters at most.
@@ -393,6 +556,76 @@ mod tests {
         ] {
             assert_eq!(line(same), same);
         }
+    }
+
+    #[test]
+    fn ordinary_words_stay() {
+        for same in [
+            "User not found",
+            "Device identifier missing",
+            "The session is slow",
+            "token is refreshed twice and the cookie is delicious",
+            "Works with Apple Watch and Apple Pencil",
+            "Error from Core Data: save failed",
+            "press the key: Escape",
+            "Cannot read Node.js/Express in main.rs or lib.rs",
+            "Thanks Apple, hello World",
+            "CFNetworkDownloadSession_handler failed",
+            "account number is missing",
+        ] {
+            assert_eq!(line(same), same);
+        }
+        let r = Redactor::new(
+            None,
+            [
+                "Robin's iPhone",
+                "github-actions[bot]",
+                "kite-app",
+                "Great Crash",
+            ]
+            .map(String::from),
+        )
+        .keeping("Kite");
+        for same in [
+            "Kite is slow on iPhone",
+            "GitHub actions failed",
+            "a great crash in Kite",
+            "Thanks Kite",
+        ] {
+            assert_eq!(r.line(same, 99), same);
+        }
+        assert_eq!(r.line("Robin and Robin's iPhone", 99), "[name] and [name]");
+    }
+
+    #[test]
+    fn it_is_found_however_its_written() {
+        loses(
+            "jo.smith at gmail.com, or jo at gmail dot com",
+            &["jo", "gmail"],
+        );
+        loses(
+            r"open \\NAS\jordan\tax.xlsx failed",
+            &["jordan", "tax", "NAS"],
+        );
+        loses("open %2FUsers%2Fjordan%2Fplan.txt", &["jordan", "plan"]);
+        loses(
+            "open /Library/Jordan Lee/secret.key now",
+            &["jordan", "lee", "secret"],
+        );
+        loses(
+            "see jordanlee.me, example.ai/u/jordan and t.me/jordan",
+            &["jordan", "example"],
+        );
+        loses("write jo＠example。com", &["jo", "example"]);
+        loses("password hunter2 rejected", &["hunter2"]);
+        loses("Passwort: hunter2", &["hunter2"]);
+        loses("2FA code: 482913", &["482913"]);
+        loses("key=Zx9kQ2mB7vT4nR1p", &["Zx9k"]);
+        loses("it printed Zx9kQ2mB7vT4nR1p here", &["Zx9k"]);
+        // One digit in forty, as a cloud's key may have.
+        let key = ["wJalrXUtnFEMI", "K7MDENG", "bPxRfiCYEXAMPLEKEY"].join("/");
+        loses(&format!("denied for {key}"), &["wJalr", "EXAMPLE"]);
+        assert_eq!(taken_out(&line("I wrote [email] and [name]")), 0);
     }
 
     #[test]

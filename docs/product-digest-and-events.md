@@ -41,8 +41,8 @@ this computer                                                     │ outside
 ### What leaves the computer
 
 The digest's text, and only if its reader is a routine outside Trek. Then it waits on a card that
-shows it whole. **Send without asking** skips the card; it's off until the owner turns it on, and off
-again if the staff's file is changed outside Trek. A reader that is one of Trek's own bots gets
+shows it whole. **Send without asking** skips the card for that one bot; it's off until the owner turns it on, and off
+again if another bot gets the role or the staff's file is changed outside Trek. A reader that is one of Trek's own bots gets
 it in a thread of its own, and its words go to that bot's model like any other message.
 
 What's in the digest is what's in the card: the text is made once, stored, shown and sent. It stays
@@ -75,6 +75,7 @@ which is why the card is on by default.
 | Digests piling up while the owner is away | While one waits or is being read, no other is made. The next covers the time since. |
 | No network | Nothing is noted as read. It's tried again every half hour. With one source down, the others go and the digest says which is missing. |
 | A day's limit reached, or Staff paused | Nothing is made while paused. At a limit the digest waits with its reason, like any task. Grok Bot's six runs an hour count it. |
+| It can't be delivered | What was in it counts as news again, and goes with the next. |
 | The reader isn't on the staff, or its Replies are off | No digest is made, and the tab says what to do. |
 | The reader does more than read | It has the access it had, no more: a digest is text. |
 

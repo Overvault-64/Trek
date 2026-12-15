@@ -16,7 +16,7 @@ use super::bot_access::BotOfThread;
 use super::bots::ALERT_PREFIX;
 use super::{Route, ThreadState, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -222,6 +222,11 @@ impl Workspace {
         }
         if !e.to.is_empty() {
             e.to_name = self.staff_name(&e.to);
+        }
+        // With what's secret now: by the time it's written, a quit has let go of them.
+        let known = trek_core::session_secrets::known();
+        for text in [&mut e.text, &mut e.why] {
+            trek_core::session_secrets::scrub_string(text, &known);
         }
         writer::later(move || {
             if let Err(err) = trail::append(e) {
@@ -1044,10 +1049,7 @@ impl Workspace {
             ..Default::default()
         });
         if !yes {
-            self.bots
-                .staff
-                .staff
-                .failed(request, task, "The owner didn't send it.", now_ms());
+            self.bots.staff.staff.declined(request, task, now_ms());
         }
         self.staff_save();
         self.staff_pump(cx);
@@ -1106,6 +1108,17 @@ impl Workspace {
             None if s.paused => 0,
             None => s.drafts.len(),
         }
+    }
+
+    /// Whether message `id` of a routine's is its answer to a digest: like the digest, not for
+    /// Muse.
+    pub(super) fn digest_answer(&self, id: &str) -> bool {
+        let Some(event) = bots::reply::event_of(id) else {
+            return false;
+        };
+        (self.staff().requests.iter().filter(|r| r.digest.is_some()))
+            .flat_map(|r| &r.tasks)
+            .any(|t| t.event.as_deref() == Some(event))
     }
 
     /// Everything of the staff's that waits on the owner: that, and its bots' own cards.
@@ -1435,6 +1448,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.staff_task_failed(&run.request, &run.task, why, cx);
+        self.bots.staff.staff.digest_lost(&run.request, now_ms());
         self.staff_pump(cx);
     }
 
@@ -2157,11 +2171,14 @@ impl Workspace {
     }
 
     /// Where the trail's CSV goes when the owner exports it: Downloads, or the data folder.
-    pub fn staff_export(&self) -> std::io::Result<PathBuf> {
-        let name = format!("trek-staff-trail-{}.csv", today());
-        let path = trek_core::paths::home().join("Downloads").join(name);
-        trek_private::write(&path, trail::csv().as_bytes())?;
-        Ok(path)
+    /// Off the main thread, as it waits for what's still being written.
+    pub fn staff_export(&self, cx: &mut Context<Self>) -> Task<std::io::Result<PathBuf>> {
+        cx.background_executor().spawn(async {
+            let name = format!("trek-staff-trail-{}.csv", today());
+            let path = trek_core::paths::home().join("Downloads").join(name);
+            trek_private::write(&path, trail::csv().as_bytes())?;
+            Ok(path)
+        })
     }
 }
 

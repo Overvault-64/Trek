@@ -102,7 +102,7 @@ impl BotsView {
             .map_or("your bot".into(), |b| b.name.clone());
         let mut out = vec![caption(
             format!(
-                "How your product is doing, for {who} to work from. Trek reads it on this computer and takes out names, addresses and keys before {who} gets it."
+                "How your product is doing, for {who} to work from. Trek reads it on this computer, and takes out the names, addresses and keys it recognises."
             ),
             cx,
         )];
@@ -132,7 +132,10 @@ impl BotsView {
                     .flex_wrap()
                     .gap(px(8.))
                     .when(offered.is_empty(), |el| {
-                        el.child(caption("It reads the accounts connected to Trek.", cx))
+                        el.child(caption(match cfg!(target_os = "macos") {
+                                true => "Connect Sentry, GitHub or App Store Connect, and turn it on here.",
+                                false => "Connect Sentry or GitHub, and turn it on here.",
+                            }, cx))
                     })
                     .child(
                         Button::new("digest-connect")
@@ -171,7 +174,10 @@ impl BotsView {
                 "Send without asking",
                 format!("{who} runs outside Trek. Off, each digest waits for your OK."),
                 Switch::new("digest-unasked")
-                    .checked(digest.unasked)
+                    .checked(
+                        digest.unasked.is_some()
+                            && digest.unasked.as_deref() == reader.as_ref().map(|b| &*b.id),
+                    )
                     .small()
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
@@ -324,6 +330,7 @@ impl BotsView {
                 .into_any_element();
         }
         let ws = self.workspace.downgrade();
+        let several = listed.iter().any(|p| p.connection != listed[0].connection);
         Button::new(("digest-pick", i))
             .small()
             .outline()
@@ -332,8 +339,12 @@ impl BotsView {
             .dropdown_menu(move |mut menu, _, _| {
                 for p in &listed {
                     let (ws, pick) = (ws.clone(), p.clone());
+                    let name = match several {
+                        true => format!("{} ({})", p.label, p.connection),
+                        false => p.label.clone(),
+                    };
                     menu = menu.item(
-                        PopupMenuItem::new(p.label.clone())
+                        PopupMenuItem::new(name)
                             .checked(now.as_ref() == Some(p))
                             .on_click(move |_, _, cx| {
                                 let _ = ws.update(cx, |ws, cx| ws.digest_pick(s, pick.clone(), cx));
@@ -353,11 +364,19 @@ impl BotsView {
             .test_support()
             .flex_1()
             .min_w(px(230.))
-            .gap(px(6.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(text::LABEL))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Vendor number"),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .max_w(px(220.))
                     .child(Input::new(&self.fields.vendor).small()),
             )
             .when(typed != r.vendor, |el| {
@@ -498,6 +517,19 @@ impl BotsView {
                     .line_height(relative(1.5))
                     .child(SharedString::from(d.text.clone())),
             )
+            // Which post that is, before it's opened.
+            .when(d.link.is_some(), |el| {
+                el.children(opens.as_ref().map(|to| {
+                    div()
+                        .id(("draft-link", i))
+                        .test_support()
+                        .w_full()
+                        .truncate()
+                        .text_size(to_rems(text::META))
+                        .text_color(theme.muted_foreground)
+                        .child(to.trim_start_matches("https://").to_string())
+                }))
+            })
             .child(
                 h_flex()
                     .flex_wrap()

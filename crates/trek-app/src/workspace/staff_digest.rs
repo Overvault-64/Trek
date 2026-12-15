@@ -4,8 +4,9 @@
 //! task over the staff's bus (`super::bot_staff`).
 //!
 //! The reading is Trek's own: no agent has a part in it, and every call is one of
-//! `digest::CALLS`, checked as it's made. Reading the Keychain, the calls and the writing happen
-//! off the main thread; what's told is kept with the digest itself, in one save.
+//! `digest::CALLS`, checked as it's made. Reading the Keychain and the calls happen off the main
+//! thread; picking what's new and redacting the few lines shown take no time, and
+//! what's told is kept with the digest itself, in one save.
 
 use super::Workspace;
 use super::app_store_connect as asc;
@@ -57,7 +58,8 @@ enum Through {
 
 /// A source, ready to be asked.
 enum Line {
-    Remote(Target),
+    /// With the tools the owner turned off in Settings.
+    Remote(Target, Vec<String>),
     AppStore(Box<McpHub>),
     StandIn(StandIn),
 }
@@ -74,17 +76,18 @@ impl Through {
                     .unwrap_or_else(|e| Err(e.to_string()))
                     .map(|h| Line::AppStore(Box::new(h)))
             }
-            Through::Server(s) => tokio::task::spawn_blocking(move || target_of(&s))
-                .await
-                .ok()
-                .flatten()
-                .map(|t| {
-                    Line::Remote(match source {
-                        Source::GitHub => github_to_read(t),
-                        _ => t,
+            Through::Server(s) => {
+                let off = s.off_tools.clone();
+                tokio::task::spawn_blocking(move || target_of(&s))
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|t| match source {
+                        Source::GitHub => Line::Remote(github_to_read(t), off),
+                        _ => Line::Remote(t, off),
                     })
-                })
-                .ok_or_else(|| "Its connection has no address.".into()),
+                    .ok_or_else(|| "Its connection has no address.".into())
+            }
         }
     }
 }
@@ -115,7 +118,10 @@ impl Line {
             return Err(format!("Trek doesn't call {tool} for a digest."));
         }
         let answer = match self {
-            Line::Remote(t) => mcp_remote::call(t, tool, args).await?,
+            Line::Remote(_, off) if off.iter().any(|t| t == tool) => {
+                return Err(format!("{tool} is off in Settings › Connections."));
+            }
+            Line::Remote(t, _) => mcp_remote::call(t, tool, args).await?,
             Line::AppStore(hub) => hub.call_json(asc::INNER, tool, args).await?,
             Line::StandIn(f) => f(source, tool, &args)?,
         };
@@ -165,9 +171,8 @@ impl Line {
         if r.vendor.trim().is_empty() {
             return Ok(out);
         }
-        // Apple has a day's report some time the next: the last two that haven't been told.
         let (mut had, mut why) = (false, None);
-        for ago in [2, 1] {
+        for ago in r.sales_days(now).rev() {
             let Some(day) = chrono::DateTime::from_timestamp_millis(now - ago * DAY) else {
                 continue;
             };
@@ -405,7 +410,12 @@ impl Workspace {
             return Some("Turn on something for it to read.".into());
         }
         if staff.digest_open().is_some() {
-            return Some("The last one is still with them.".into());
+            let asks = (self.staff().digest_open())
+                .is_some_and(|r| r.tasks.iter().any(|t| Self::staff_asks(t.held.as_deref())));
+            return Some(match asks {
+                true => "The last one waits for your OK, in Requests.".into(),
+                false => format!("{} still has the last one.", to.name),
+            });
         }
         None
     }
@@ -439,18 +449,8 @@ impl Workspace {
     }
 
     pub fn digest_pick(&mut self, source: Source, pick: Pick, cx: &mut Context<Self>) {
-        let r = self.bots.staff.staff.digest.sources.entry(source);
-        let r = r.or_default();
-        if r.pick.as_ref() != Some(&pick) {
-            // Another project's: what was told of the last one says nothing about it.
-            *r = Reading {
-                on: r.on,
-                vendor: std::mem::take(&mut r.vendor),
-                pick: Some(pick),
-                ..Default::default()
-            };
-            self.staff_save();
-        }
+        self.bots.staff.staff.digest_pick(source, pick, now_ms());
+        self.staff_save();
         cx.notify();
     }
 
@@ -484,10 +484,12 @@ impl Workspace {
 
     /// Whether a digest for a routine outside Trek goes without the owner's OK.
     pub fn digest_unasked(&mut self, unasked: bool, cx: &mut Context<Self>) {
-        if self.digest().unasked == unasked {
+        let to = self.staff().marketing().map(String::from);
+        let to = to.filter(|_| unasked);
+        if self.digest().unasked == to {
             return;
         }
-        self.bots.staff.staff.digest.unasked = unasked;
+        self.bots.staff.staff.digest.unasked = to;
         self.staff_save();
         self.staff_log(Entry {
             kind: Kind::Changed,
@@ -504,17 +506,13 @@ impl Workspace {
 
     /// List what can be picked at `source`, and pick it when there's only one.
     pub fn digest_list(&mut self, source: Source, cx: &mut Context<Self>) {
-        let Some(connection) = self.digest_connections(source).into_iter().next() else {
+        let connections = self.digest_connections(source);
+        if connections.is_empty() {
             return;
-        };
-        let through = match self.digest_through(source, &connection) {
-            Ok(t) => t,
-            Err(why) => {
-                let options = &mut self.bots.staff.digest.options;
-                options.insert(source, Options::Failed(why));
-                return cx.notify();
-            }
-        };
+        }
+        let through: Vec<(String, Result<Through, String>)> = (connections.into_iter())
+            .map(|c| (c.clone(), self.digest_through(source, &c)))
+            .collect();
         (self.bots.staff.digest.options).insert(source, Options::Listing);
         let folders: Vec<_> = self.projects.iter().map(|p| p.path.clone()).collect();
         let listing = trek_core::runtime().spawn(async move {
@@ -525,19 +523,38 @@ impl Workspace {
                         folders.iter().filter_map(|f| on_github(f)).collect();
                     names.sort();
                     names.dedup();
-                    let pick = |id: String| Pick {
+                    let pick = |connection: &String, id: &String| Pick {
                         connection: connection.clone(),
                         label: id.clone(),
-                        id,
+                        id: id.clone(),
                         region: String::new(),
                     };
-                    names.into_iter().map(pick).collect()
+                    (through.iter())
+                        .flat_map(|(c, _)| names.iter().map(move |n| pick(c, n)))
+                        .collect()
                 })
                 .await
                 .map_err(|e| e.to_string());
             }
-            let line = through.open(source).await?;
-            line.options(source, &connection).await
+            // Each account's; one that can't be listed only counts when none can.
+            let (mut picks, mut why) = (vec![], None);
+            for (connection, through) in through {
+                let listed = async {
+                    through?
+                        .open(source)
+                        .await?
+                        .options(source, &connection)
+                        .await
+                };
+                match listed.await {
+                    Ok(l) => picks.extend(l),
+                    Err(e) => why = Some(e),
+                }
+            }
+            match why {
+                Some(e) if picks.is_empty() => Err(e),
+                _ => Ok(picks),
+            }
         });
         cx.spawn(async move |this, cx| {
             let listed = listing.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -695,7 +712,13 @@ impl Workspace {
                     text,
                     ..Default::default()
                 });
-                self.staff_pump(cx);
+                // Once that's on disk, it goes: a crash in between sends it at most late.
+                let saved = trek_core::runtime().spawn_blocking(writer::flush);
+                cx.spawn(async move |this, cx| {
+                    let _ = saved.await;
+                    let _ = this.update(cx, |ws, cx| ws.staff_pump(cx));
+                })
+                .detach();
             }
             Err(e) => {
                 tracing::warn!("a digest didn't go: {e}");
@@ -714,12 +737,18 @@ impl Workspace {
         answer: &str,
         cx: &mut Context<Self>,
     ) {
-        let new = (self.bots.staff.staff).take_drafts(bot, request, answer, now_ms());
+        let (new, left) = (self.bots.staff.staff).take_drafts(bot, request, answer, now_ms());
+        let name = self.bot(bot).map_or("A bot".into(), |b| b.name.clone());
+        if left > 0 {
+            let full = format!(
+                "{name} wrote more posts than there's room for. They're in its answer; Done on the others makes room."
+            );
+            self.staff_alert(full, cx);
+        }
         if new == 0 {
             return;
         }
         self.staff_save();
-        let name = self.bot(bot).map_or("A bot".into(), |b| b.name.clone());
         self.staff_alert(
             match new {
                 1 => format!("{name} wrote a post for you to look at"),

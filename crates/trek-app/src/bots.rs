@@ -284,9 +284,8 @@ impl BotsView {
             bot_rule: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("tool mcp__github__* or command git push")
             }),
-            vendor: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Vendor number, for downloads and proceeds")
-            }),
+            vendor: cx
+                .new(|cx| InputState::new(window, cx).placeholder("For downloads and proceeds")),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);

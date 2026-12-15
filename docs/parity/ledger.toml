@@ -2636,7 +2636,7 @@ code = ["crates/trek-core/src/staff/digest.rs", "crates/trek-core/src/staff/reda
 tests = ["crates/trek-core/src/staff/digest.rs", "crates/trek-core/src/staff/redact.rs", "crates/trek-core/src/staff/drafts.rs", "crates/trek-core/src/staff/writer.rs", "crates/trek-app/src/workspace/staff_digest.rs", "crates/trek-app/tests/staff_digest.rs"]
 
 [[feature.promise]]
-what = "A digest waits for the owner's OK and goes out word for word as it was shown, with no one's name, address, path or key in it"
+what = "A digest waits for the owner's OK and goes out word for word as it was shown, less the names, addresses, paths and keys in the errors, reviews and issues it's from"
 macos = "crates/trek-app/tests/staff_digest.rs::a_digest_waits_for_the_owner_and_goes_as_it_was_shown"
 windows = "crates/trek-app/tests/staff_digest.rs::a_digest_waits_for_the_owner_and_goes_as_it_was_shown"
 linux = "crates/trek-app/tests/staff_digest.rs::a_digest_waits_for_the_owner_and_goes_as_it_was_shown"

@@ -4,6 +4,7 @@
 //! what was asked to be written first.
 
 use std::sync::{OnceLock, mpsc};
+use std::time::Duration;
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -46,13 +47,25 @@ pub fn later(job: impl FnOnce() + Send + 'static) {
 
 /// Wait until everything asked for so far is written.
 pub fn flush() {
+    if let Some(done) = written() {
+        let _ = done.recv();
+    }
+}
+
+/// The same, `most` at most: a Keychain that waits on the owner doesn't keep Trek from quitting.
+pub fn flush_within(most: Duration) {
+    if let Some(done) = written() {
+        let _ = done.recv_timeout(most);
+    }
+}
+
+/// Closes once everything asked for so far is written. `None`: there's nothing to wait for.
+fn written() -> Option<mpsc::Receiver<()>> {
     if WRITER.get() {
-        return;
+        return None;
     }
     let (tx, rx) = mpsc::channel::<()>();
-    if queue().send(Box::new(move || drop(tx))).is_ok() {
-        let _ = rx.recv();
-    }
+    (queue().send(Box::new(move || drop(tx))).is_ok()).then_some(rx)
 }
 
 #[cfg(test)]
