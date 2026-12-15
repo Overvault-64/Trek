@@ -122,7 +122,7 @@ place (schools' systems, and mail addressed to them); it's never a card. See D12
 | The grant is taken away while the card is up | Checked again after the yes. |
 | The lead asks for it, or Muse does | The lead has no connection and can't be given one; a bot it asks needs its own grant and its own card. A thread Muse holds has the safe set. |
 | An agent runs the helper itself | The helper checks who's on the other end (above). |
-| An agent scripts Messages from a shell, or clicks in it | A bot's commands that script Messages, Contacts, Calendar or Reminders are refused, and a bot's Computer use can't open Messages. Trek itself never holds the Messages permission, so macOS would ask too, naming Trek rather than Trek Bots. |
+| An agent scripts Messages from a shell, or clicks in it | A bot's commands that script Messages, Contacts, Calendar or Reminders, read their files or start the helper are refused (`permission_rules::own_apps`); any other `osascript`, Shortcut or Automator workflow of a bot's is asked about. A bot's Computer use can't open or see Messages. Trek itself never holds the Messages permission, so macOS would ask too, naming Trek rather than Trek Bots. |
 | A yes from Telegram | These cards are answered on the Mac or phone only. |
 | A feed address that points inside the network, or is huge | HTTPS only, no redirect to anything else, no private addresses, a size and time limit. |
 
