@@ -385,6 +385,104 @@ fn a_save_cut_short_anywhere_still_matches_and_the_old_list_never_does_beside_it
 }
 
 #[test]
+fn something_in_the_lists_place_doesnt_keep_an_old_one_good() {
+    for blocked in [&[COPY][..], &[FILE], &[FILE, COPY]] {
+        let f = Folder::new();
+        f.left_with(&phones(&["mine", "sold"]));
+        let old = std::fs::read(f.file(FILE)).unwrap();
+        let s = f.launch();
+        for name in blocked {
+            std::fs::remove_file(f.file(name)).unwrap();
+            std::fs::create_dir_all(f.file(name).join("full")).unwrap();
+        }
+        s.unpaired("sold");
+        saved(&s);
+        let again = f.launch();
+        assert_eq!(again.standing(), Standing::Kept, "{blocked:?}");
+        assert_eq!(again.record(), phones(&["mine"]), "{blocked:?}");
+        saved(&again);
+        for name in [FILE, COPY] {
+            std::fs::write(f.file(name), &old).unwrap();
+        }
+        let again = f.launch();
+        assert_eq!(again.standing(), Standing::Doubted(Doubt::Changed));
+    }
+}
+
+/// Nothing can be written in the folder at all.
+#[cfg(unix)]
+#[test]
+fn a_list_that_cant_be_written_isnt_gone_by_next_time() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = Folder::new();
+    f.left_with(&phones(&["mine", "sold"]));
+    let s = f.launch();
+    let allow = |mode| {
+        std::fs::set_permissions(&f.dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o500);
+    s.unpaired("sold");
+    saved(&s);
+    allow(0o700);
+    assert_eq!(f.launch().standing(), Standing::Doubted(Doubt::Changed));
+}
+
+#[test]
+fn a_first_save_cut_short_is_still_a_first_run() {
+    let f = Folder::new();
+    std::fs::write(f.file(COPY), "{}").unwrap();
+    assert_eq!(f.launch().standing(), Standing::First);
+}
+
+#[test]
+fn without_the_threads_no_list_is_started() {
+    let f = Folder::new();
+    let s = f.launch();
+    s.go_by(phones(&["mine"]));
+    s.put(|r| r.phones.push(phone("tablet")));
+    saved(&s);
+    assert_eq!(s.standing(), Standing::Unsealed);
+    assert_eq!(s.record(), phones(&["mine", "tablet"]));
+    assert!(!f.file(FILE).exists() && f.safe.items().is_empty());
+    assert_eq!(f.launch().standing(), Standing::First);
+}
+
+#[test]
+fn a_second_trek_that_started_earlier_puts_nothing_back() {
+    let f = Folder::new();
+    let mut had = phones(&["mine", "sold"]);
+    had.threads.set("t1", HandHolding::FullAccess, false);
+    had.threads.set("t2", HandHolding::Auto, false);
+    had.bots = list(&[ada()]).bots;
+    f.left_with(&had);
+    let (one, two) = (f.launch(), f.launch());
+    one.put(|r| {
+        r.phones.retain(|p| p.id != "sold");
+        r.threads.set("t1", HandHolding::Supervised, false);
+        let t = r.bots[0].trek.as_mut().unwrap();
+        t.instructions = "Only read".into();
+    });
+    saved(&one);
+    let wren = facts::deciding(&Bot::new(Platform::Trek, "Wren"));
+    two.put(|r| {
+        r.phones.push(phone("tablet"));
+        r.threads.set("t2", HandHolding::Supervised, false);
+        r.threads.set("t3", HandHolding::Auto, false);
+        r.bots.push(wren.clone());
+    });
+    saved(&two);
+    let now = f.launch().record();
+    assert_eq!(now.phones, phones(&["mine", "tablet"]).phones);
+    let mut threads = facts::Threads::default();
+    threads.set("t3", HandHolding::Auto, false);
+    assert_eq!(now.threads, threads);
+    assert_eq!(now.bots.len(), 2);
+    let ada = now.bots[0].trek.as_ref().unwrap();
+    assert_eq!(ada.instructions, "Only read");
+    assert_eq!(now.bots[1], wren);
+}
+
+#[test]
 fn a_list_changed_while_trek_runs_isnt_vouched_for() {
     let f = Folder::new();
     f.left_with(&phones(&["mine"]));
@@ -561,6 +659,34 @@ fn the_owner_reads_what_a_bot_got_by_name() {
             "No longer: It uses mail-work",
             "No longer: It uses your whole iPhone without asking, its texts too",
         ]
+    );
+}
+
+#[test]
+fn the_owner_reads_that_theres_more_than_whats_named() {
+    let mine = ada();
+    let mut theirs = mine.clone();
+    let access = |b: &mut Bot, f: &dyn Fn(&mut Access)| {
+        f(b.trek.as_mut().unwrap().access.as_mut().unwrap());
+    };
+    access(&mut theirs, &|a| a.level = HandHolding::Auto);
+    let more = "Other settings of it are different";
+    assert!(!facts::bot_changes(&mine, &theirs).contains(&more.to_string()));
+    theirs.control = Some(crate::bots::muse_control::Control {
+        on: true,
+        ..Default::default()
+    });
+    let said = facts::bot_changes(&mine, &theirs);
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[1], more);
+    // A rule of the owner's that held it back, gone.
+    let mut mine = mine;
+    let deny = PermissionRule::new(RuleKind::Command, "rm *", RuleAction::Deny);
+    access(&mut mine, &|a| a.rules.push(deny.clone()));
+    let said = facts::bot_changes(&mine, &ada());
+    assert_eq!(
+        said,
+        [format!("No longer: A rule of its own: {}", deny.shown())]
     );
 }
 

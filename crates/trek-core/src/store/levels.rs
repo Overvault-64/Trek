@@ -48,7 +48,8 @@ impl Levels {
         let Some(k) = kept.as_mut() else {
             return Cow::Borrowed(t);
         };
-        if !unasked(t.hand_holding)
+        // (Anything but what it reads as is the owner's own choice.)
+        if t.hand_holding == HandHolding::Supervised
             && let Some(said) = k.held.get(&t.id)
         {
             let mut row = t.clone();
@@ -219,6 +220,19 @@ mod tests {
         s.allow_held_levels();
         assert_eq!(level(&theirs.id), HandHolding::FullAccess);
         assert_eq!(s.held_levels().0, 0);
+    }
+
+    #[test]
+    fn what_the_owner_sets_on_a_thread_that_waits_is_the_answer() {
+        let s = Store::in_memory().unwrap();
+        let t = at(&s, HandHolding::FullAccess);
+        assert_eq!(s.keep_levels(Threads::default(), |_| {}).unwrap(), 1);
+        s.update_thread(&t.id, |t| t.hand_holding = HandHolding::AutoAcceptEdits)
+            .unwrap();
+        assert_eq!(s.held_levels().0, 0);
+        let now = s.thread(&t.id).unwrap().unwrap().hand_holding;
+        assert_eq!(now, HandHolding::AutoAcceptEdits);
+        assert!(s.allowed_levels().full.is_empty());
     }
 
     #[test]

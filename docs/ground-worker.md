@@ -126,7 +126,7 @@ place (schools' systems, and mail addressed to them); it's never a card. See D12
 | A script, or any other program, writes in Trek's own files: a phone of its own, more access for a bot, a rule that allows everything | Trek goes by what it wrote itself ([below](#what-trek-checks-its-own-files-by)). The rest waits until the owner says it's theirs. |
 | An old copy of those files is put back, so that a phone the owner unpaired returns | The same: the old copy isn't what Trek last wrote. |
 | Trek's own list, or the proof of it, is deleted, or another folder is put in its place | Not taken for a first start: the bots and phones wait for the owner. |
-| An older Trek, which doesn't check its files, is started on the owner's folder | Trek Bots doesn't answer it: it looks for a mark in Trek's signed Info.plist, and has another name than the helper the betas before had, so what macOS allowed that one isn't this one's. |
+| An older Trek, which doesn't check its files, is started on the owner's folder | Trek Bots doesn't answer it: it looks for a mark in Trek's signed Info.plist, and has another name than the helper the betas before had, so what macOS allowed that one isn't this one's. Whoever allowed the Trek Bots of 0.4.82-beta.2 takes that one out in System Settings › Privacy & Security: the older helper still has it. |
 | A program listens in Trek's place for the phone | It can keep the phone from connecting, and can't pass for Trek: on a released macOS build the phone server's private keys are where no other program can read them. |
 | An agent scripts Messages from a shell, or clicks in it | A bot's commands that script Messages, Contacts, Calendar or Reminders, read their files or start the helper are refused (`permission_rules::own_apps`); any other `osascript`, Shortcut or Automator workflow of a bot's is asked about. A bot's Computer use can't open, see or list those four apps, the iPhone on the Mac's screen (iPhone Mirroring), FaceTime and Phone, the usual terminals and script runners, Spotlight, or macOS's own questions (`bot_access::KEPT_OFF`), and on a Mac it always works in one window behind, so it never has a picture of the whole screen. A terminal inside another app (an editor's) isn't on that list. Trek itself never holds the Messages permission, so macOS would ask too, naming Trek rather than Trek Bots. The iPhone tool is a grant of its own, for the whole of a phone: a bot given it can do there what the owner can, texts included. |
 | A yes from Telegram | These cards are answered on the Mac or phone only. |
@@ -168,15 +168,20 @@ service at all, Trek goes by the files, as before. A Trek built from source on a
 program to the Keychain after each build, and asks then.
 
 Each save writes a copy of the list, the hash, then the list: cut off anywhere, one of the two
-matches, and an older list never does. Two Treks on one folder each write only what changed in them.
+matches, and an older list never does. If the list can't be written at all, the hash changes anyway:
+the next start asks, rather than going by what the owner has changed since. Two Treks on one folder
+each write only what changed in them, phone by phone, bot by bot and thread by thread.
 
 **The first time.** Trek 0.4.82 starts the list from what the files say: phones and bots carry on,
 and nothing is asked. Whatever was planted before that is taken as the owner's, so look once at
 Settings › Phone & Machines and at Bots. The phone server's private keys move out of the data folder
-then and stay the same, so a copy taken earlier stays good until phones are paired anew.
+then and stay the same, so a copy taken earlier stays good until phones are paired anew. On a Mac a
+data folder kept somewhere else (`TREK_DATA_DIR`) asks once, as any program could have made it. If
+the database can't be opened on that first start, nothing is kept until one when it can.
 
 **While Trek starts** and looks at the list, off the main thread, no bot runs, no phone gets in,
-every thread asks and no setting lets anything through.
+threads ask before commands and no setting lets anything through. Sessions of other apps come in
+after it.
 
 **When something doesn't match**, the owner's threads carry on and nothing is deleted:
 
@@ -205,8 +210,8 @@ Until they answer, the files keep what they say.
 - An older Trek can still be started on the owner's folder, by a program that brings one. It goes by
   the files alone and can do what it could: not what Trek Bots does (above), but it has the owner's
   other connections.
-- A program that ends Trek in the instant the owner unpairs a phone, before that's saved, undoes it.
-  The phone is in the list as before, and Trek was seen to quit.
+- A program that ends Trek in the instant the owner unpairs a phone, before the hash is changed,
+  undoes it. The phone is in the list as before, and Trek was seen to quit.
 - Files put in the place of Trek's that never end (a pipe) can keep it from starting.
 - A thread set to accept edits isn't on the list: it edits files unasked and asks for commands.
 - A program allowed to change apps can replace Trek itself.

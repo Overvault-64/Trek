@@ -8,17 +8,44 @@ use common::{Trek, run};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use trek_app::workspace::Workspace;
 use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::seals::Waits;
 use trek_core::bots::access::{Access, Grant};
 use trek_core::bots::store::{self, Bot};
 use trek_core::bots::{Platform, group};
+use trek_core::keychain::Lookup;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
-use trek_core::seal::{Doubt, Seals, Standing};
+use trek_core::seal::{Doubt, Seals, Standing, Vault};
 use trek_core::settings::Settings;
 use trek_core::store::Store;
 use trek_core::{AgentId, Effort, HandHolding};
+
+/// The credential store, which can be locked.
+struct Locks {
+    kept: Arc<dyn Vault>,
+    locked: AtomicBool,
+}
+
+impl Vault for Locks {
+    fn read(&self, account: &str) -> Lookup {
+        match self.locked.load(Ordering::Relaxed) {
+            true => Lookup::Locked,
+            false => self.kept.read(account),
+        }
+    }
+    fn unlock(&self, account: &str) -> Lookup {
+        self.read(account)
+    }
+    fn replace(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        self.kept.replace(account, value)
+    }
+    fn delete(&self, account: &str) {
+        self.kept.delete(account);
+    }
+}
 
 fn file(name: &str) -> PathBuf {
     trek_core::paths::data_dir().join(name)
@@ -504,6 +531,46 @@ fn settings_saved_while_trek_starts_dont_vouch_for_whats_in_the_file() {
             assert_eq!(ws.settings.permissions.rules, [allow("git status")]);
         });
         assert_eq!(waits(&ws, cx), asked);
+    });
+}
+
+#[test]
+fn settings_changed_while_the_store_is_locked_stay_changed() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let allow = |what: &str| PermissionRule::new(RuleKind::Command, what, RuleAction::Allow);
+        let mut s = common::settings();
+        s.permissions.rules = vec![allow("git status")];
+        s.save().unwrap();
+        quit(start(cx, &db), cx);
+        let dir = trek_core::paths::data_dir();
+        let store = Arc::new(Locks {
+            kept: trek_core::seal::vault(&dir),
+            locked: AtomicBool::new(true),
+        });
+        let seals = Seals::new(&dir, store.clone(), true);
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.seal_now(seals, cx);
+            assert_eq!(ws.seal_doubt(), Some(Doubt::Locked));
+            assert!(ws.settings.permissions.rules.is_empty());
+            ws.settings.permissions.rules.push(allow("git log"));
+            ws.save_settings(cx);
+            // Asked again, and still no.
+            ws.seal_unlock(cx);
+            ws
+        });
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| assert_eq!(ws.seal_doubt(), Some(Doubt::Locked)));
+        store.locked.store(false, Ordering::Relaxed);
+        ws.update(cx, |ws, cx| ws.seal_unlock(cx));
+        cx.run_until_parked();
+        let both = [allow("git status"), allow("git log")];
+        ws.read_with(cx, |ws, _| assert_eq!(ws.settings.permissions.rules, both));
+        assert!(waits(&ws, cx).is_empty());
+        quit(ws, cx);
+        assert_eq!(Settings::load().permissions.rules, both);
+        assert!(waits(&start(cx, &db), cx).is_empty());
     });
 }
 

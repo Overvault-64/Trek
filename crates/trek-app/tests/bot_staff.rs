@@ -913,5 +913,14 @@ fn the_trail_keeps_saying_it_was_changed() {
             ws.staff_pause(false, cx);
             assert!(!ws.staff().altered);
         });
+        // Something in the way of the next save doesn't keep the old state good.
+        let old = std::fs::read(&state).unwrap();
+        std::fs::create_dir_all(state.with_file_name("state.next.json").join("full")).unwrap();
+        trek.update(cx, |ws, cx| ws.staff_pause(true, cx));
+        let (now, ok) = trek_core::staff::bus::load(true);
+        assert!(ok && now.paused && !now.altered);
+        std::fs::write(&state, old).unwrap();
+        let (now, ok) = trek_core::staff::bus::load(true);
+        assert!(!ok && now.paused && now.altered);
     });
 }

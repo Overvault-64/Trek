@@ -43,6 +43,10 @@ pub struct SealState {
     /// The permission settings as last put in force by what's checked here: what's different in
     /// the settings since is the owner's doing.
     before: Permissions,
+    /// The same, as it was when the list came to be in doubt.
+    in_doubt: Option<Permissions>,
+    /// Sessions of other apps are to be brought in once it's known at what level.
+    pub(super) import: bool,
     /// The database couldn't be opened: the one in its place has no say in the list of threads.
     no_database: bool,
     /// The owner asked to unlock the credential store, and it's being asked.
@@ -205,6 +209,8 @@ impl Workspace {
         // The settings: what the list has is in force, and the file keeps its own.
         let now = Permissions::of(&self.settings);
         let before = std::mem::take(&mut self.seal.before);
+        let in_doubt = self.seal.in_doubt.take();
+        let before = in_doubt.clone().unwrap_or(before);
         let file = self.settings.guard.aside.take();
         let file = file.map_or_else(|| now.clone(), |f| f.with_changes(&before, &now));
         let mine = match looked.standing {
@@ -214,6 +220,8 @@ impl Workspace {
         };
         mine.apply(&mut self.settings);
         self.seal.before = mine.clone();
+        self.seal.in_doubt =
+            (self.seal.doubt.is_some()).then(|| in_doubt.unwrap_or_else(|| mine.clone()));
         self.settings.guard.aside = (mine != file).then_some(file);
         self.store
             .set_import_level(self.settings.general.hand_holding);
@@ -225,7 +233,10 @@ impl Workspace {
         if first {
             let mut record = self.seal_record(&seals);
             record.phones = looked.phones;
-            seals.settle(record);
+            match self.seal.no_database {
+                true => seals.go_by(record),
+                false => seals.settle(record),
+            }
         }
         if now != before {
             // The owner changed something while it was looked at.
@@ -253,6 +264,9 @@ impl Workspace {
             );
         }
         self.resume_at_launch(cx);
+        if std::mem::take(&mut self.seal.import) {
+            self.import_threads(cx);
+        }
         cx.notify();
     }
 
@@ -341,7 +355,10 @@ impl Workspace {
             let file = file.with_changes(&before, &now);
             self.settings.guard.aside = (file != now).then_some(file);
         }
-        seals.put(|r| r.permissions = now);
+        // What this Trek may not save isn't to be held against the file (another has the folder).
+        if self.settings.guard.blocked().is_none() {
+            seals.put(|r| r.permissions = now);
+        }
     }
 
     /// While pending, remember which threads the file says are bots': they get the least.
@@ -458,6 +475,7 @@ impl Workspace {
         if self.seal.doubt.take().is_some()
             && let Some(seals) = self.seal.seals.clone()
         {
+            self.seal.in_doubt = None;
             seals.settle(self.seal_record(&seals));
         }
     }

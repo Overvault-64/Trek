@@ -11851,6 +11851,10 @@ impl Workspace {
     }
 
     pub fn import_threads(&mut self, cx: &mut Context<Self>) {
+        if self.seal_pending() {
+            self.seal.import = true;
+            return;
+        }
         if self.importing {
             return;
         }

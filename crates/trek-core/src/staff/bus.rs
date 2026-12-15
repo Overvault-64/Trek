@@ -1147,9 +1147,12 @@ pub fn save(staff: &Staff) -> std::io::Result<()> {
     }
     // The new file beside the old, its hash, then it takes the old one's place: at no point would
     // another file than Trek's own do.
-    trek_private::write(&next(), &text)?;
+    let beside = crate::seal::write_over(&next(), &text);
     let _ = crate::keychain::replace(&seal_account(), &digest(&text));
-    std::fs::rename(next(), &path)?;
+    match beside {
+        Ok(()) if std::fs::rename(next(), &path).is_ok() => {}
+        _ => crate::seal::write_over(&path, &text)?,
+    }
     *written = Some((path, text));
     Ok(())
 }

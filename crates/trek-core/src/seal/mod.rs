@@ -191,6 +191,18 @@ fn names(dir: &Path, own: bool) -> [String; 2] {
     ]
 }
 
+/// Put `bytes` at `path`, whatever is there: something that can't be written over (a folder another
+/// program put in its place) is moved aside first.
+pub fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Ok(is) = path.symlink_metadata()
+        && !is.is_file()
+    {
+        let aside = format!("aside-{}", uuid::Uuid::new_v4().simple());
+        std::fs::rename(path, path.with_extension(aside))?;
+    }
+    trek_private::write(path, bytes)
+}
+
 /// A file of Trek's as it is, when it's a plain one of a size it could have: anything else in its
 /// place (a pipe that never ends, say) is no file of Trek's.
 pub fn read_plain(path: &Path) -> Option<Vec<u8>> {
@@ -206,10 +218,15 @@ impl Seals {
     /// For `dir`, Trek's data folder, not looked at yet. `may_start`: with no list there, what the
     /// files say may be taken as it is (the owner's own folder, or a throwaway one).
     pub fn new(dir: &Path, vault: Arc<dyn Vault>, may_start: bool) -> Arc<Seals> {
+        Seals::with(dir, vault, may_start, may_start)
+    }
+
+    /// `own`: it's the one folder the store's one pair of names is for.
+    fn with(dir: &Path, vault: Arc<dyn Vault>, own: bool, may_start: bool) -> Arc<Seals> {
         Arc::new(Seals {
             dir: dir.to_path_buf(),
             vault,
-            names: names(dir, may_start),
+            names: names(dir, own),
             may_start,
             state: Mutex::new(State {
                 standing: Standing::Checking,
@@ -229,8 +246,15 @@ impl Seals {
     /// This process's, for its data folder.
     pub fn here() -> Arc<Seals> {
         let dir = crate::paths::data_dir();
-        let may_start = crate::paths::isolated() || crate::paths::owners_own();
-        Seals::new(&dir, vault(&dir), may_start)
+        let own = crate::paths::isolated() || crate::paths::owners_own();
+        // Off a Mac any program can start a list of its own anyway, so a data folder the owner
+        // keeps somewhere else isn't asked about.
+        Seals::with(
+            &dir,
+            vault(&dir),
+            own,
+            own || cfg!(not(target_os = "macos")),
+        )
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -332,7 +356,10 @@ impl Seals {
                 Lookup::Locked => doubted(Doubt::Locked),
                 Lookup::Found(_) => doubted(Doubt::Gone),
                 // A list and no hash of it: deleted, or the folder came from another computer.
-                Lookup::Missing if any => doubted(Doubt::Gone),
+                // (The copy alone is as far as a first save got.)
+                Lookup::Missing if self.dir.join(FILE).symlink_metadata().is_ok() => {
+                    doubted(Doubt::Gone)
+                }
                 Lookup::Missing if !self.may_start => doubted(Doubt::Elsewhere),
                 Lookup::Missing => without(Standing::First),
             },
@@ -374,12 +401,24 @@ impl Seals {
         let mut s = self.state();
         if let Standing::Doubted(d) = s.standing {
             tracing::info!("seal: settled by the owner ({d:?})");
-            let _ = std::fs::copy(self.dir.join(FILE), self.dir.join(DOUBTED));
+            if let Some(b) = read_plain(&self.dir.join(FILE)) {
+                let _ = trek_private::write(&self.dir.join(DOUBTED), &b);
+            }
         }
         s.standing = Standing::Kept;
         s.record = record;
         self.changed.notify_all();
         self.save_soon(s);
+    }
+
+    /// Go by `record` for as long as this Trek runs, and write nothing: it isn't all there is (the
+    /// threads couldn't be read).
+    pub fn go_by(&self, record: Record) {
+        let mut s = self.state();
+        s.standing = Standing::Unsealed;
+        s.record = record;
+        s.closed = true;
+        self.changed.notify_all();
     }
 
     fn save_soon(self: &Arc<Self>, mut s: MutexGuard<'_, State>) {
@@ -438,7 +477,9 @@ impl Seals {
             tracing::warn!("seal: couldn't save: {e:#}");
             // Nothing was ever kept here, and nothing can be: it's as it was before there was a
             // list, until something changes.
-            if (self.names.iter()).all(|a| self.vault.read(a) == Lookup::Missing) {
+            if s.hash.is_empty()
+                && (self.names.iter()).all(|a| self.vault.read(a) == Lookup::Missing)
+            {
                 for f in [FILE, COPY] {
                     let _ = std::fs::remove_file(self.dir.join(f));
                 }
@@ -475,12 +516,17 @@ impl Seals {
         }
         let bytes = serde_json::to_vec(&record)?;
         let new = digest(&bytes);
-        trek_private::write(&self.dir.join(COPY), &bytes)?;
+        let copied = write_over(&self.dir.join(COPY), &bytes);
+        // Also when that failed: better that the next start matches nothing, and asks, than that
+        // it goes by what the owner has changed since.
         self.vault.replace(account, &new)?;
         if self.vault.read(begun).found().is_none() {
             let _ = self.vault.replace(begun, "1");
         }
-        trek_private::write(&self.dir.join(FILE), &bytes)?;
+        write_over(&self.dir.join(FILE), &bytes)?;
+        if let Err(e) = copied {
+            tracing::warn!("seal: couldn't write the copy: {e}");
+        }
         Ok((record, new))
     }
 

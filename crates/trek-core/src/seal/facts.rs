@@ -52,21 +52,47 @@ impl Record {
         *self != before
     }
 
-    /// `self` came from `base`, and so did `theirs`: each part as `self` has it where that changed
-    /// it, else as `theirs` has it.
+    /// `self` came from `base`, and so did `theirs`: each phone, bot, group, setting and thread as
+    /// `self` has it where that changed it, else as `theirs` has it.
     pub fn over(self, base: &Record, theirs: &Record) -> Record {
-        fn pick<T: PartialEq + Clone>(mine: T, base: &T, theirs: &T) -> T {
-            match mine == *base {
-                true => theirs.clone(),
-                false => mine,
+        fn each<T: PartialEq + Clone>(
+            mine: Vec<T>,
+            base: &[T],
+            theirs: &[T],
+            id: impl Fn(&T) -> &str,
+        ) -> Vec<T> {
+            if theirs == base {
+                return mine;
+            }
+            let of = |list: &[T], x: &T| list.iter().find(|y| id(y) == id(x)).cloned();
+            let mut out: Vec<T> = theirs
+                .iter()
+                .filter_map(|t| match (of(&mine, t), of(base, t)) {
+                    (m, b) if m == b => Some(t.clone()),
+                    (m, _) => m,
+                })
+                .collect();
+            for m in mine {
+                if of(theirs, &m).is_none() && of(base, &m).as_ref() != Some(&m) {
+                    out.push(m);
+                }
+            }
+            out
+        }
+        let mut threads = theirs.threads.clone();
+        let all = [&self.threads, &base.threads];
+        for id in all.iter().flat_map(|t| t.ids()) {
+            let (now, was) = (self.threads.of(id), base.threads.of(id));
+            if now != was {
+                threads.set(id, now.0, now.1);
             }
         }
         Record {
-            phones: pick(self.phones, &base.phones, &theirs.phones),
-            bots: pick(self.bots, &base.bots, &theirs.bots),
-            groups: pick(self.groups, &base.groups, &theirs.groups),
-            permissions: pick(self.permissions, &base.permissions, &theirs.permissions),
-            threads: pick(self.threads, &base.threads, &theirs.threads),
+            phones: each(self.phones, &base.phones, &theirs.phones, |p| &p.id),
+            bots: each(self.bots, &base.bots, &theirs.bots, |b| &b.id),
+            groups: each(self.groups, &base.groups, &theirs.groups, |g| &g.id),
+            permissions: (theirs.permissions).with_changes(&base.permissions, &self.permissions),
+            threads,
         }
     }
 }
@@ -120,8 +146,18 @@ impl Threads {
         put(&mut self.muse, muse);
     }
 
-    pub fn forget(&mut self, id: &str) {
-        self.set(id, HandHolding::Supervised, false);
+    fn ids(&self) -> impl Iterator<Item = &str> {
+        (self.auto.iter().chain(&self.full).chain(&self.muse)).map(String::as_str)
+    }
+
+    /// What's here of thread `id`, as [`Self::set`] takes it.
+    fn of(&self, id: &str) -> (HandHolding, bool) {
+        let level = match () {
+            _ if self.full.contains(id) => HandHolding::FullAccess,
+            _ if self.auto.contains(id) => HandHolding::Auto,
+            _ => HandHolding::Supervised,
+        };
+        (level, self.muse.contains(id))
     }
 
     /// What `more` has set goes here too.
@@ -273,11 +309,8 @@ pub fn bot_may(b: &Bot) -> Vec<String> {
                 } => format!("It uses {connection}: {}", accounts.join(", ")),
             });
         }
-        let allow = access
-            .rules
-            .iter()
-            .filter(|r| r.action == RuleAction::Allow);
-        out.extend(allow.map(|r| format!("A rule of its own: {}", r.shown())));
+        let rules = access.rules.iter();
+        out.extend(rules.map(|r| format!("A rule of its own: {}", r.shown())));
         if let Some(agent) = &t.agent {
             out.push(format!("It runs on {agent}"));
         }
@@ -327,7 +360,24 @@ pub fn bot_changes(mine: &Bot, theirs: &Bot) -> Vec<String> {
     if mine.name != theirs.name {
         out.push(format!("It's called {}", theirs.name));
     }
-    if out.is_empty() {
+    // Whatever the lines above don't say.
+    let mut rest = theirs.clone();
+    rest.name.clone_from(&mine.name);
+    if let (Some(r), Some(m)) = (&mut rest.trek, &mine.trek) {
+        r.instructions.clone_from(&m.instructions);
+        r.agent.clone_from(&m.agent);
+        r.project.clone_from(&m.project);
+        if let (Some(r), Some(m)) = (&mut r.access, &m.access) {
+            let before = r.before.take();
+            r.clone_from(m);
+            r.before = before;
+        }
+    }
+    if let (Some(r), Some(m)) = (&mut rest.link, &mine.link) {
+        r.people.clone_from(&m.people);
+        r.approve = m.approve;
+    }
+    if deciding(&rest) != deciding(mine) {
         out.push("Other settings of it are different".into());
     }
     out
