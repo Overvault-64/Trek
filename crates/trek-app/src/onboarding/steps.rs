@@ -1561,7 +1561,7 @@ impl Onboarding {
                 cx,
             ))
             .child(card(rows, cx))
-            .child(note("An iPhone or iPad uses Trek from the App Store, and an Android phone its browser. All of this is in Settings › Phone & Machines.", cx))
+            .child(note("An iPhone or iPad uses Trek from the App Store. An Android phone uses it in its browser. All of this is in Settings › Phone & Machines.", cx))
             .into_any_element()
     }
 

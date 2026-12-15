@@ -18,7 +18,7 @@ use gpui_kit::*;
 use trek_core::settings::{Reach, Settings};
 
 /// What the page says before the phone server runs: where each kind of phone gets Trek.
-const PHONE_APP_NOTE: &str = "An iPhone or iPad uses Trek from the App Store, and an Android phone its browser. Turn this on, then pair it.";
+const PHONE_APP_NOTE: &str = "An iPhone or iPad uses Trek from the App Store. An Android phone uses it in its browser. Turn this on, then pair it.";
 
 /// Trek on the App Store.
 const PHONE_APP_URL: &str = "https://apps.apple.com/app/trek-coding-agent-inbox/id6844135022";
