@@ -47,7 +47,7 @@ questions; glance across all agents; steer; then review diffs. Phase 1 follows t
     explicit "Unencrypted connection" warning (see below).
   - **1b (now, default):** `wss://` with a self-signed certificate generated once per Mac
     (`trek-remote/src/tls.rs`; kept as `identity.der`/`identity.key` beside the devices file, the
-    key mode 0600). Its SHA-256 fingerprint is in the QR code and the phone pins it; no CA is
+    key mode 0600, or on a released macOS build in the Keychain, where only Trek reads it). Its SHA-256 fingerprint is in the QR code and the phone pins it; no CA is
     involved. Same protocol, same tokens. Details in [TLS and pinning](#tls-and-pinning-phone-side).
   - **2:** Noise (XX, X25519 + ChaCha20-Poly1305) or iroh QUIC end to end, so the same bytes can go
     through a blind relay. The protocol below is the payload either way.
@@ -1464,7 +1464,8 @@ at most. So (`trek_remote::web`):
     a day. The newer one is served from the middle of that day, because a phone's clock may be
     hours out either way.
   - The series reaches six months ahead and grows as days pass. It's kept in
-    `<data>/mobile/web-certs.json`, readable by the user alone.
+    `<data>/mobile/web-certs.json`, readable by the user alone, and on a released macOS build in
+    the Keychain, where only Trek reads it.
   - The pairing link carries the hashes of the first two certificates. `paired` and `welcome`
     over WebTransport carry them all (`web_certs`, with when each is valid).
   - So a page that has connected once in six months knows the certificate it will meet. One that
@@ -1870,6 +1871,9 @@ Where the phone was paired doesn't matter: it looks for the Mac afresh wherever 
   those with a higher seq). A connection that falls behind on events gets a fresh `snapshot` and a
   `transcript_reset` for each subscribed thread. A phone silent for three ping intervals is dropped.
 - `devices.json` is written with mode 0600; an unreadable one is moved aside and phones pair again.
+- A device in it that this Trek didn't pair is held: it gets an error that says so when it connects,
+  and nothing else, until the owner says it's theirs (docs/ground-worker.md, "What Trek checks its
+  own files by").
 - The Mac sets `advertise` (its LAN and tailnet addresses) for the QR code and the `routes` in
   `welcome`, and listens on every interface (`[::]:7420`, or `0.0.0.0:7420` without IPv6), judging
   each connection by the addresses it arrived on; an address change updates what is advertised
@@ -1932,7 +1936,7 @@ instead and queue).
   Tailscale is up (the user's own network) and names both in `alt` and `routes`, while
   "Tailscale" is the tailnet alone. It asks `tailscale status --json` whether an iPhone is in the
   tailnet, and says so when none is (or none is online). TLS comes from `mobile/identity.{der,key}` in Trek's
-  data folder (the key 0600), and keeps paired devices in `mobile/devices.json`. The Tailscale
+  data folder (the key 0600; in the Keychain on a released macOS build), and keeps paired devices in `mobile/devices.json`. The Tailscale
   address is the one `tailscale ip -4` names, else a 100.64/10 address on a `utun` tunnel (that
   range alone is also carrier-grade NAT). The page
   shows the QR code, the code and the 16-character fingerprint, and the paired phones with Unpair.

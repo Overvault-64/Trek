@@ -1302,7 +1302,12 @@ impl BotsView {
                     .px(px(6.))
                     .pb(px(6.))
                     .gap(px(1.))
-                    .when(empty, |el| {
+                    .children(crate::seal_review::notice(
+                        "bots-seal-notice",
+                        &self.workspace,
+                        cx,
+                    ))
+                    .when(empty && !ws.seal_waiting(), |el| {
                         el.child(
                             div()
                                 .p(px(12.))

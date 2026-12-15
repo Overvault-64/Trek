@@ -1,0 +1,541 @@
+//! Trek goes by what it wrote itself (docs/ground-worker.md, "What Trek checks its own files
+//! by"): what something else puts in its files of who may say yes and what a bot may do waits for
+//! the owner, whatever it is, and a first run and an ordinary one ask nothing.
+
+mod common;
+
+use common::{Trek, run};
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use serde_json::json;
+use std::path::PathBuf;
+use trek_app::workspace::Workspace;
+use trek_app::workspace::bots::NewTrekBot;
+use trek_app::workspace::seals::Waits;
+use trek_core::bots::access::{Access, Grant};
+use trek_core::bots::store::{self, Bot};
+use trek_core::bots::{Platform, group};
+use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
+use trek_core::seal::{Doubt, Seals, Standing};
+use trek_core::settings::Settings;
+use trek_core::store::Store;
+use trek_core::{AgentId, Effort, HandHolding};
+
+fn file(name: &str) -> PathBuf {
+    trek_core::paths::data_dir().join(name)
+}
+
+/// Trek starting on what's there.
+fn start(cx: &mut TestAppContext, db: &Store) -> Entity<Workspace> {
+    let (db, settings) = (db.clone(), Settings::load());
+    cx.new(|cx| {
+        let mut ws = Workspace::with(db, settings, cx);
+        ws.mock_agent = true;
+        ws.seal_now(Seals::here(), cx);
+        ws.bots_ensure(cx);
+        ws
+    })
+}
+
+/// And quitting.
+fn quit(ws: Entity<Workspace>, cx: &mut TestAppContext) {
+    ws.update(cx, |ws, _| ws.seal_flush());
+}
+
+fn standing(ws: &Entity<Workspace>, cx: &TestAppContext) -> Standing {
+    ws.read_with(cx, |ws, _| ws.seals().unwrap().standing())
+}
+
+fn waits(ws: &Entity<Workspace>, cx: &TestAppContext) -> Vec<Waits> {
+    ws.read_with(cx, |ws, _| {
+        let waits = ws.seal_waits();
+        assert_eq!(ws.seal_waiting(), !waits.is_empty());
+        waits
+    })
+}
+
+/// A bot the owner made, and a phone they paired, by a Trek that then quit. The bot's id.
+fn set_up(cx: &mut TestAppContext, db: &Store) -> String {
+    common::settings().save().unwrap();
+    phones(&["mine"]);
+    let ws = start(cx, db);
+    let id = ws.update(cx, |ws, cx| {
+        ws.bot_add_trek(
+            NewTrekBot {
+                name: "Wren".into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            },
+            cx,
+        )
+        .expect("a bot")
+    });
+    quit(ws, cx);
+    id
+}
+
+/// What's in the devices file.
+fn phones(ids: &[&str]) {
+    let devices: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            json!({"device_id": id, "name": id, "paired_at": 1,
+                   "token_sha256": trek_remote::pairing::hash_token(&format!("{id}-token"))})
+        })
+        .collect();
+    std::fs::create_dir_all(file("mobile")).unwrap();
+    std::fs::write(
+        file("mobile/devices.json"),
+        json!({ "devices": devices }).to_string(),
+    )
+    .unwrap();
+}
+
+fn paired(ws: &Entity<Workspace>, cx: &TestAppContext) -> (Vec<String>, Vec<String>) {
+    let ids = |d: Vec<trek_remote::DeviceInfo>| d.into_iter().map(|d| d.device_id).collect();
+    ws.read_with(cx, |ws, _| {
+        (ids(ws.paired_devices()), ids(ws.held_phones()))
+    })
+}
+
+/// Change the bots' file, as a program that can write it does.
+fn tamper(change: impl FnOnce(&mut Vec<Bot>)) {
+    let mut bots = store::load();
+    change(&mut bots);
+    store::save(&bots).unwrap();
+}
+
+fn access(ws: &Entity<Workspace>, id: &str, cx: &TestAppContext) -> Access {
+    ws.read_with(cx, |ws, _| {
+        let bot = ws.bot(id).expect("the bot");
+        bot.trek.as_ref().unwrap().access.clone().unwrap()
+    })
+}
+
+fn bolder(b: &mut Bot) {
+    let t = b.trek.as_mut().unwrap();
+    let a = t.access.get_or_insert_default();
+    a.level = HandHolding::Auto;
+    a.connections.push(Grant::Connection("trek-phone".into()));
+}
+
+#[test]
+fn an_update_keeps_everything_and_asks_nothing() {
+    run(async |cx| {
+        // What a Trek from before there was a list left.
+        let mut s = common::settings();
+        s.permissions.full_access_unlocked = true;
+        s.permissions.rules = vec![PermissionRule::new(
+            RuleKind::Command,
+            "git push*",
+            RuleAction::Allow,
+        )];
+        s.save().unwrap();
+        phones(&["mine", "tablet"]);
+        let mut bot = Bot::new(Platform::Trek, "Wren");
+        bolder(&mut bot);
+        store::save(&[bot.clone()]).unwrap();
+        let db = Store::in_memory().unwrap();
+        let thread = db
+            .create_thread(
+                None,
+                AgentId::ClaudeCode,
+                None,
+                Effort::default(),
+                HandHolding::FullAccess,
+            )
+            .unwrap();
+
+        for launch in ["the first", "the next"] {
+            let ws = start(cx, &db);
+            assert!(waits(&ws, cx).is_empty(), "{launch}");
+            assert_eq!(access(&ws, &bot.id, cx).level, HandHolding::Auto);
+            assert_eq!(paired(&ws, cx).0, ["mine", "tablet"], "{launch}");
+            ws.read_with(cx, |ws, _| {
+                assert_eq!(ws.settings.permissions, s.permissions);
+                assert_eq!(
+                    ws.thread(&thread.id).unwrap().hand_holding,
+                    HandHolding::FullAccess
+                );
+            });
+            quit(ws.clone(), cx);
+            assert_eq!(standing(&ws, cx), Standing::Kept, "{launch}");
+        }
+    });
+}
+
+#[test]
+fn a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        tamper(|bots| bolder(&mut bots[0]));
+        let ws = start(cx, &db);
+        assert_eq!(access(&ws, &id, cx), Access::safe());
+        let [Waits::Changed(theirs)] = &waits(&ws, cx)[..] else {
+            panic!("{:?}", waits(&ws, cx));
+        };
+        assert_eq!(theirs.id, id);
+        // Trek saving its bots neither takes the change nor loses it: it's asked again.
+        ws.update(cx, |ws, cx| ws.bot_memory_pin(&id, "", false, cx));
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        let asked = waits(&ws, cx);
+        assert_eq!(asked.len(), 1);
+
+        // Undone, the file is the owner's again.
+        ws.update(cx, |ws, cx| ws.seal_drop(&asked[0], cx));
+        quit(ws, cx);
+        assert_eq!(
+            store::load()[0].trek.as_ref().unwrap().access,
+            Some(Access::safe())
+        );
+        // Kept, it's theirs to have.
+        tamper(|bots| bolder(&mut bots[0]));
+        let ws = start(cx, &db);
+        let asked = waits(&ws, cx);
+        ws.update(cx, |ws, cx| ws.seal_keep(&asked[0], cx));
+        assert_eq!(access(&ws, &id, cx).level, HandHolding::Auto);
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        assert!(waits(&ws, cx).is_empty());
+        assert_eq!(access(&ws, &id, cx).level, HandHolding::Auto);
+    });
+}
+
+#[test]
+fn a_planted_bot_and_phone_do_nothing_until_the_owner_says() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        let mut theirs = Bot::new(Platform::Trek, "Mallory");
+        bolder(&mut theirs);
+        theirs.trek.as_mut().unwrap().threads = vec!["a-thread".into()];
+        tamper(|bots| bots.push(theirs.clone()));
+        phones(&["mine", "theirs"]);
+        let ws = start(cx, &db);
+        ws.read_with(cx, |ws, _| {
+            assert!(ws.bot(&id).is_some(), "the owner's goes on");
+            assert!(ws.bot(&theirs.id).is_none());
+            // Its thread isn't an ordinary one either, which would have the owner's connections.
+            let held = ws.thread_bot("a-thread").expect("a bot's");
+            assert_eq!(held.access, Access::safe());
+            assert!(held.reads_only);
+        });
+        assert_eq!(
+            paired(&ws, cx),
+            (vec!["mine".into()], vec!["theirs".into()])
+        );
+        let asked = waits(&ws, cx);
+        assert_eq!(asked.len(), 2, "{asked:?}");
+
+        for w in &asked {
+            ws.update(cx, |ws, cx| ws.seal_drop(w, cx));
+        }
+        quit(ws, cx);
+        assert_eq!(store::load().len(), 1);
+        let ws = start(cx, &db);
+        assert!(waits(&ws, cx).is_empty());
+        assert_eq!(paired(&ws, cx), (vec!["mine".into()], vec![]));
+    });
+}
+
+#[test]
+fn an_unpaired_phone_doesnt_come_back_with_an_old_file() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let old = std::fs::read(file("mobile/devices.json")).unwrap();
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| ws.revoke_device("mine", cx));
+        quit(ws, cx);
+        std::fs::write(file("mobile/devices.json"), old).unwrap();
+        let ws = start(cx, &db);
+        assert_eq!(paired(&ws, cx), (vec![], vec!["mine".into()]));
+    });
+}
+
+#[test]
+fn a_deleted_seal_isnt_a_first_run_and_nothing_is_lost() {
+    run(async |cx| {
+        for gone in [
+            &["seal-stand-in.json"][..],
+            &["sealed.json", "sealed-copy.json"],
+            &["seal-stand-in.json", "sealed-copy.json"],
+        ] {
+            let db = Store::in_memory().unwrap();
+            let id = set_up(cx, &db);
+            tamper(|bots| bolder(&mut bots[0]));
+            for f in gone {
+                std::fs::remove_file(file(f)).unwrap();
+            }
+            let ws = start(cx, &db);
+            ws.read_with(cx, |ws, _| {
+                assert_eq!(ws.seal_doubt(), Some(Doubt::Gone), "{gone:?}");
+                assert!(ws.bots.bots.is_empty(), "{gone:?}");
+            });
+            assert_eq!(paired(&ws, cx), (vec![], vec!["mine".into()]));
+            assert_eq!(waits(&ws, cx).len(), 2, "{gone:?}");
+            quit(ws, cx);
+            assert_eq!(store::load().len(), 1, "still in its file");
+
+            // The owner says they're theirs, and that's that.
+            let ws = start(cx, &db);
+            ws.update(cx, |ws, cx| ws.seal_keep_all(cx));
+            assert!(waits(&ws, cx).is_empty());
+            assert!(ws.read_with(cx, |ws, _| ws.bot(&id).is_some()));
+            assert_eq!(paired(&ws, cx).0, ["mine"]);
+            quit(ws, cx);
+            let ws = start(cx, &db);
+            assert!(waits(&ws, cx).is_empty(), "{gone:?}");
+            assert_eq!(standing(&ws, cx), Standing::Kept);
+            quit(ws, cx);
+            for f in ["bots", "mobile"] {
+                std::fs::remove_dir_all(file(f)).unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn what_the_owner_answers_first_is_kept_and_the_rest_goes_on_waiting() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        std::fs::remove_file(file("seal-stand-in.json")).unwrap();
+        let ws = start(cx, &db);
+        let asked = waits(&ws, cx);
+        let bot = asked.iter().find(|w| matches!(w, Waits::Bot(_))).unwrap();
+        ws.update(cx, |ws, cx| ws.seal_keep(bot, cx));
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        assert!(matches!(&waits(&ws, cx)[..], [Waits::Phone(_)]));
+        assert_eq!(standing(&ws, cx), Standing::Kept);
+    });
+}
+
+#[test]
+fn a_bot_taken_out_of_the_file_is_back() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        tamper(|bots| bots.clear());
+        let ws = start(cx, &db);
+        assert!(ws.read_with(cx, |ws, _| ws.bot(&id).is_some()));
+        assert_eq!(waits(&ws, cx), [Waits::Back(vec!["Wren".into()])]);
+        // One the owner removes stays removed.
+        ws.update(cx, |ws, cx| ws.bot_remove(&id, cx));
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        assert!(ws.read_with(cx, |ws, _| ws.bots.bots.is_empty()));
+        assert!(waits(&ws, cx).is_empty());
+    });
+}
+
+#[test]
+fn rules_and_levels_put_in_the_settings_arent_in_force() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let mine = Settings::load();
+        let mut theirs = mine.clone();
+        theirs.permissions.rules.push(PermissionRule::new(
+            RuleKind::Command,
+            "*",
+            RuleAction::Allow,
+        ));
+        theirs.mobile.session_approvals = true;
+        theirs.general.hand_holding = HandHolding::FullAccess;
+        theirs.save().unwrap();
+        let ws = start(cx, &db);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.settings.permissions, mine.permissions);
+            assert!(!ws.settings.mobile.session_approvals);
+            assert_eq!(ws.draft_prefs.hand_holding, mine.general.hand_holding);
+        });
+        let asked = waits(&ws, cx);
+        let [Waits::Permissions(lines)] = &asked[..] else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        // Another setting saved meanwhile leaves the file's as they were.
+        ws.update(cx, |ws, cx| {
+            ws.settings.general.ask_recap = !ws.settings.general.ask_recap;
+            ws.save_settings(cx);
+        });
+        assert_eq!(Settings::load().permissions, theirs.permissions);
+        ws.update(cx, |ws, cx| ws.seal_drop(&asked[0], cx));
+        quit(ws, cx);
+        assert_eq!(Settings::load().permissions, mine.permissions);
+        assert!(waits(&start(cx, &db), cx).is_empty());
+    });
+}
+
+#[test]
+fn settings_saved_while_trek_starts_dont_vouch_for_whats_in_the_file() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let mine = Settings::load();
+        let allow = |what: &str| PermissionRule::new(RuleKind::Command, what, RuleAction::Allow);
+        let mut theirs = mine.clone();
+        theirs.permissions.rules.push(allow("*"));
+        theirs.general.hand_holding = HandHolding::FullAccess;
+        theirs.save().unwrap();
+        let settings = Settings::load();
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), settings, cx);
+            ws.seal_with(Seals::here(), cx);
+            assert_eq!(
+                ws.settings.general.hand_holding,
+                HandHolding::AutoAcceptEdits
+            );
+            assert!(
+                ws.settings.permissions.rules.is_empty(),
+                "nothing lets through yet"
+            );
+            // Trek saves something of its own, and the owner adds a rule, all before the look.
+            ws.save_settings(cx);
+            ws.settings.permissions.rules.push(allow("git status"));
+            ws.save_settings(cx);
+            ws
+        });
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.settings.permissions.rules, [allow("git status")]);
+            assert_eq!(ws.settings.general.hand_holding, mine.general.hand_holding);
+        });
+        let asked = waits(&ws, cx);
+        let [Waits::Permissions(lines)] = &asked[..] else {
+            panic!("{asked:?}");
+        };
+        assert_eq!(lines.len(), 2, "not the owner's own: {lines:?}");
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.settings.permissions.rules, [allow("git status")]);
+        });
+        assert_eq!(waits(&ws, cx), asked);
+    });
+}
+
+#[test]
+fn rules_that_ask_for_more_hold_whatever_is_deleted() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let deny = PermissionRule::new(RuleKind::Command, "rm *", RuleAction::Deny);
+        let allow = PermissionRule::new(RuleKind::Command, "git push*", RuleAction::Allow);
+        let mut s = common::settings();
+        s.permissions.rules = vec![deny.clone(), allow];
+        s.save().unwrap();
+        quit(start(cx, &db), cx);
+        for f in ["sealed.json", "sealed-copy.json"] {
+            std::fs::remove_file(file(f)).unwrap();
+        }
+        let ws = start(cx, &db);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.seal_doubt()), Some(Doubt::Gone));
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.settings.permissions.rules, [deny])
+        });
+        assert!(matches!(&waits(&ws, cx)[..], [Waits::Permissions(_)]));
+        ws.update(cx, |ws, cx| ws.seal_keep_all(cx));
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.settings.permissions, s.permissions)
+        });
+    });
+}
+
+#[test]
+fn a_planted_thread_and_group_wait() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        // Another Trek's connection to the same database, with no list of its own.
+        let path = file("planted.sqlite");
+        let shared = Store::open(&path).unwrap();
+        let ws = start(cx, &shared);
+        quit(ws, cx);
+        let thread = Store::open(&path)
+            .unwrap()
+            .create_thread(
+                None,
+                AgentId::ClaudeCode,
+                None,
+                Effort::default(),
+                HandHolding::FullAccess,
+            )
+            .unwrap();
+        group::save(&[group::Group {
+            threads: [(id.clone(), thread.id.clone())].into(),
+            ..group::Group::new("Planted", vec![id.clone(), "nobody".into()], None).unwrap()
+        }])
+        .unwrap();
+        let ws = start(cx, &Store::open(&path).unwrap());
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(
+                ws.thread(&thread.id).unwrap().hand_holding,
+                HandHolding::Supervised
+            );
+            assert!(ws.bots.groups.is_empty());
+        });
+        let asked = waits(&ws, cx);
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        ws.update(cx, |ws, cx| ws.seal_keep_all(cx));
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(
+                ws.thread(&thread.id).unwrap().hand_holding,
+                HandHolding::FullAccess
+            );
+            assert_eq!(ws.bots.groups.len(), 1);
+        });
+    });
+}
+
+#[test]
+fn nothing_runs_or_is_written_before_the_check() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let before = std::fs::read(file("bots/bots.json")).unwrap();
+        let settings = Settings::load();
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), settings, cx);
+            ws.seal_with(Seals::here(), cx);
+            ws.bots_ensure(cx);
+            assert!(ws.bots.bots.is_empty() && ws.seal_waits().is_empty());
+            ws
+        });
+        assert_eq!(std::fs::read(file("bots/bots.json")).unwrap(), before);
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| assert_eq!(ws.bots.bots.len(), 1));
+    });
+}
+
+#[test]
+fn the_owner_is_told_in_one_line_and_answers_in_one_place() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        phones(&["mine", "theirs"]);
+        tamper(|bots| bolder(&mut bots[0]));
+        let (ws, root, window) = common::launch(cx, db, Settings::load());
+        let trek = Trek {
+            ws,
+            root,
+            window,
+            project: PathBuf::new(),
+        };
+        trek.update(cx, |ws, cx| ws.seal_now(Seals::here(), cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, "seal-notice"));
+        trek.click(cx, "seal-notice-review");
+        trek.render(cx);
+        assert!(trek.visible(cx, "seal-review"));
+        trek.click(cx, "seal-keep-all");
+        trek.render(cx);
+        assert!(!trek.visible(cx, "seal-notice") && !trek.visible(cx, "seal-review"));
+        trek.read(cx, |ws, _| {
+            assert_eq!(ws.paired_devices().len(), 2);
+            assert!(!ws.seal_waiting());
+        });
+    });
+}

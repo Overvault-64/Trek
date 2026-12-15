@@ -1088,20 +1088,36 @@ pub fn seal_account() -> String {
     super::trail::account("state")
 }
 
+/// The next `state.json`, until its hash is saved: cut off there, it's the one that matches.
+fn next() -> PathBuf {
+    file().with_extension("next.json")
+}
+
 /// What was last written, so the same isn't written twice.
 static WRITTEN: Mutex<Option<(PathBuf, Vec<u8>)>> = Mutex::new(None);
 
 /// The staff as Trek left it. `false`: the file was changed outside Trek (its hash isn't the one
 /// in the Keychain). Then nothing in it that loosens anything is believed: no limit raised, no
-/// task allowed to leave, and the staff is paused until the owner has looked.
-pub fn load() -> (Staff, bool) {
-    let bytes = std::fs::read(file()).ok();
-    let sealed = crate::keychain::read(&seal_account());
-    let kept = match (&bytes, &sealed) {
-        // Either side of a write that a crash cut short.
-        (Some(b), Lookup::Found(h)) => h.split(' ').any(|h| h == digest(b)),
-        (None, Lookup::Found(_)) => false,
-        _ => true,
+/// task allowed to leave, and the staff is paused until the owner has looked. `sealed`: Trek has
+/// kept hashes on this computer before (`crate::seal`), so a file without one had it deleted.
+pub fn load(sealed: bool) -> (Staff, bool) {
+    let mut bytes = crate::seal::read_plain(&file());
+    let hash = crate::keychain::read(&seal_account());
+    let kept = match (&bytes, &hash) {
+        (Some(b), Lookup::Found(h)) if digest(b) == *h => true,
+        // A save was cut off between its two steps.
+        (_, Lookup::Found(h)) => match crate::seal::read_plain(&next()) {
+            Some(b) if digest(&b) == *h => {
+                let _ = std::fs::rename(next(), file());
+                bytes = Some(b);
+                true
+            }
+            _ => false,
+        },
+        (Some(_), Lookup::Missing) => !sealed,
+        // It couldn't be read: nothing in it can be vouched for.
+        (Some(_), Lookup::Locked) => !sealed,
+        (None, _) => true,
     };
     let mut s: Staff = bytes
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -1123,22 +1139,17 @@ pub fn save(staff: &Staff) -> std::io::Result<()> {
     let text = serde_json::to_vec_pretty(staff).map_err(std::io::Error::other)?;
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     let path = file();
-    let before = written.as_ref().filter(|(p, _)| *p == path);
-    if before.is_some_and(|(_, b)| *b == text) {
+    if written
+        .as_ref()
+        .is_some_and(|(p, b)| *p == path && *b == text)
+    {
         return Ok(());
     }
-    let account = seal_account();
-    let was = match before {
-        Some((_, b)) => Some(digest(b)),
-        None => std::fs::read(&path).ok().map(|b| digest(&b)),
-    };
-    let new = digest(&text);
-    let both = was.map_or_else(|| new.clone(), |w| format!("{w} {new}"));
-    let sealed = crate::keychain::write(&account, &both).is_ok();
-    trek_private::write(&path, &text)?;
-    if sealed {
-        let _ = crate::keychain::write(&account, &new);
-    }
+    // The new file beside the old, its hash, then it takes the old one's place: at no point would
+    // another file than Trek's own do.
+    trek_private::write(&next(), &text)?;
+    let _ = crate::keychain::replace(&seal_account(), &digest(&text));
+    std::fs::rename(next(), &path)?;
     *written = Some((path, text));
     Ok(())
 }

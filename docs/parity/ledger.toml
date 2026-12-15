@@ -1567,7 +1567,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["pair-phone Live check iPhone", "wait 1500", "pair-phone leave", "private mobile{/}identity.key"]
-how = { macos = "0600.", windows = "An access list with the owner alone, nothing inherited, set before the key is written (and an older key's fixed when it's loaded)." }
+how = { macos = "0600; a released build keeps it in the data protection keychain instead, where no other program can read it.", windows = "An access list with the owner alone, nothing inherited, set before the key is written (and an older key's fixed when it's loaded)." }
 code = ["crates/trek-remote/src/tls.rs"]
 tests = ["crates/trek-remote/src/tls.rs"]
 
@@ -2533,6 +2533,48 @@ live = ["route bots", "wait 300", "bots demo", "wait 600", "count open-bots 1", 
 how = { macos = "Credentials in the login keychain. Each Trek bot browses in a WebKit data store of its own (`dataStoreForIdentifier:`, macOS 14; on macOS 13 one that lasts until Trek quits), removed with the bot.", windows = "Credentials in Credential Manager (`keychain`). Each Trek bot browses in a WebView2 data folder of its own beside the user's (`bots::browser_profile_dir`), removed with the bot.", linux = "Credentials in the Secret Service (`keychain`). Each Trek bot browses on a WebKitGTK context with a data folder of its own (`bots::browser_profile_dir`), removed with the bot." }
 code = ["crates/trek-core/src/bots/mod.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/fold.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/bots/memory.rs", "crates/trek-app/src/workspace/bots.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-app/src/workspace/bot_memory.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/src/bots/chat_app.rs"]
 tests = ["crates/trek-app/tests/bot_narrow.rs", "crates/trek-core/src/bots/telegram.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/manus.rs", "crates/trek-core/src/bots/responses.rs", "crates/trek-core/src/bots/custom.rs", "crates/trek-core/src/bots/grok_bot.rs", "crates/trek-core/src/bots/store.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/tests/bot_gateway.rs"]
+
+[[feature]]
+id = "own-record"
+area = "Notes"
+what = "Trek goes by what it wrote itself: a phone, a bot, more access for a bot or a permission rule that another program puts in Trek's files waits until the owner says it's theirs, with one line in the sidebar and one sheet to answer in"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "count seal-notice 0", "bots outside all", "wait 400", "count seal-notice 1", "click seal-notice-review", "wait 300", "count seal-row* 3", "click seal-drop#0", "wait 300", "count seal-row* 2", "click seal-drop#0", "wait 300", "click seal-drop#0", "wait 400", "count seal-notice 0", "count seal-review 0"]
+how = { macos = "The hash of Trek's record is in the data protection keychain on a released build, which no other program can read, change or delete.", windows = "In the Credential Manager, where any program of the same user can write: it catches a file that was edited, restored or lost, not a program written to change both (docs/ground-worker.md).", linux = "In the secret service, as on Windows; with none running, Trek goes by its files." }
+code = ["crates/trek-core/src/seal/mod.rs", "crates/trek-core/src/seal/facts.rs", "crates/trek-core/src/store/levels.rs", "crates/trek-core/src/keychain.rs", "crates/trek-remote/src/pairing.rs", "crates/trek-app/src/workspace/seals.rs", "crates/trek-app/src/seal_review.rs"]
+tests = ["crates/trek-core/src/seal/tests.rs", "crates/trek-core/src/store/levels.rs", "crates/trek-core/src/keychain.rs", "crates/trek-remote/tests/vouched.rs", "crates/trek-app/tests/seals.rs"]
+
+[[feature.promise]]
+what = "What another program writes in Trek's files for a bot doesn't count: it runs as the owner left it, and the change waits for them"
+macos = "crates/trek-app/tests/seals.rs::a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it"
+windows = "crates/trek-app/tests/seals.rs::a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it"
+linux = "crates/trek-app/tests/seals.rs::a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it"
+
+[[feature.promise]]
+what = "A phone or a bot added to Trek's files by something else does nothing until the owner says it's theirs"
+macos = "crates/trek-app/tests/seals.rs::a_planted_bot_and_phone_do_nothing_until_the_owner_says"
+windows = "crates/trek-app/tests/seals.rs::a_planted_bot_and_phone_do_nothing_until_the_owner_says"
+linux = "crates/trek-app/tests/seals.rs::a_planted_bot_and_phone_do_nothing_until_the_owner_says"
+
+[[feature.promise]]
+what = "A phone the owner unpaired doesn't come back with an old copy of the file"
+macos = "crates/trek-app/tests/seals.rs::an_unpaired_phone_doesnt_come_back_with_an_old_file"
+windows = "crates/trek-app/tests/seals.rs::an_unpaired_phone_doesnt_come_back_with_an_old_file"
+linux = "crates/trek-app/tests/seals.rs::an_unpaired_phone_doesnt_come_back_with_an_old_file"
+
+[[feature.promise]]
+what = "Deleting Trek's record isn't taken for a first start, and no bot or phone is lost"
+macos = "crates/trek-app/tests/seals.rs::a_deleted_seal_isnt_a_first_run_and_nothing_is_lost"
+windows = "crates/trek-app/tests/seals.rs::a_deleted_seal_isnt_a_first_run_and_nothing_is_lost"
+linux = "crates/trek-app/tests/seals.rs::a_deleted_seal_isnt_a_first_run_and_nothing_is_lost"
+
+[[feature.promise]]
+what = "An update keeps every phone and bot and asks nothing"
+macos = "crates/trek-app/tests/seals.rs::an_update_keeps_everything_and_asks_nothing"
+windows = "crates/trek-app/tests/seals.rs::an_update_keeps_everything_and_asks_nothing"
+linux = "crates/trek-app/tests/seals.rs::an_update_keeps_everything_and_asks_nothing"
 
 [[feature]]
 id = "bot-staff"

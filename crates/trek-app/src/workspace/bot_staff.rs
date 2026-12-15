@@ -128,13 +128,13 @@ impl Workspace {
     }
 
     pub(super) fn staff_load(&mut self) {
-        let (staff, kept) = bus::load();
+        let (staff, kept) = self.seal_staff();
         self.bots.staff.staff = staff;
         if !kept {
             self.staff_log(Entry {
                 kind: Kind::Altered,
                 from: "trek".into(),
-                text: "The staff's file was changed outside Trek. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
+                text: "The staff's file isn't as Trek left it, or couldn't be checked. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
                 ..Default::default()
             });
             self.staff_save();

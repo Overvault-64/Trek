@@ -543,7 +543,7 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(1500))
             .await;
-        let (plan, jobs, log_end) = ws2.update(cx, |ws, cx| {
+        let (plan, jobs, log_end, seals) = ws2.update(cx, |ws, cx| {
             let plan = trek_core::wipe::plan(&request(ws));
             // Worked out while the profile is still this one.
             let jobs = jobs();
@@ -553,8 +553,9 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 .secrets_kept
                 .as_ref()
                 .map(|_| trek_core::secrets::audit::head_account());
+            let seals = ws.seals();
             ws.leave_profile_for_wipe(cx);
-            (plan, jobs, log_end)
+            (plan, jobs, log_end, seals)
         });
         let kept = plan.clone();
         let outcome = cx
@@ -563,6 +564,13 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 // Off the schedule before their files go: a LaunchAgent whose file is gone can
                 // no longer be found by it, and stays loaded until the next login.
                 let still = stop_jobs(&jobs);
+                // What Trek checks its files by goes with them, and isn't written again.
+                if let Some(seals) = seals {
+                    seals.forget();
+                }
+                if kept.secrets_kept.is_none() {
+                    trek_core::keychain::forget_guards(&crate::remote::phone_key_accounts());
+                }
                 let mut outcome = trek_core::wipe::execute(&kept, forget_secret);
                 outcome.left.extend(still);
                 if let Some(account) = log_end {

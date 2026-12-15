@@ -35,6 +35,12 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
   - A Trek bot's message goes on in its newest thread. With New thread on, it starts a new one. It never goes on in a chat app's thread: what you type in Trek isn't answered on someone's phone.
 - An empty chat shows the bot, big, and what to do (`bot-hello`).
 
+**Something changed outside Trek** (`docs/ground-worker.md`, "What Trek checks its own files by"): a phone, a bot, more access for a bot, a permission rule or a thread's level that Trek didn't write itself waits for the owner. Nothing is shown otherwise.
+
+- One line over the sidebar's foot (`seal-notice`), and on Bots (`bots-seal-notice`) and Settings › Phone & Machines (`mobile-seal-notice`), with **Review** (`seal-notice-review`).
+- The sheet (`seal-review`) has a row for each (`seal-row#<n>`) with its two answers: `seal-keep#<n>` ("It's mine", "Use the change") and `seal-drop#<n>` ("Remove", "Unpair", "Undo it"), **They're all mine** (`seal-keep-all`), and **Unlock** (`seal-unlock`) when the credential store is locked. It closes when nothing waits.
+- `bots outside all|phone|bot|access|rule|record|look` writes in the isolated app's files as another program would and has Trek look again. By hand: quit, edit `bots/bots.json`, `mobile/devices.json` or `settings.json` in its data folder (its stand-in for the Keychain is `seal-stand-in.json`), start it on the same folder.
+
 **Group chats** (`group-add` in the list's header, `group-row-<id>` in the list): up to twelve of Trek's own bots and you in one chat.
 
 - **New group** (`bots-group-form`): a name, the bots (`group-pick#<n>`, at most 12; a bot on a Google agent on a personal plan isn't offered), and which one leads (`group-lead#<n>`; a bot already marked lead leads when picked). **Make group** (`group-go`). The header's name or **⋯** (`group-header`, `group-settings-open`) opens the same form to change it, or **Remove group** (`group-remove`, asks once; the bots' threads stay).

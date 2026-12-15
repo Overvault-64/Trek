@@ -105,6 +105,8 @@ fi
 # What a bot uses of the owner's Contacts, Calendar, Reminders and Messages goes through an app of
 # its own inside Trek's, which macOS gives the permissions to: Trek's own go to every agent's shell
 # (docs/ground-worker.md). trek_codesign_bundle signs it, with its own entitlements.
+# It answers only a Trek that checks its own files (TrekKeepsItsRecord below). The betas before
+# those had a helper named dev.trek.Trek.bots: what macOS allowed that one isn't this one's.
 BOTS="$APP/Contents/Helpers/Trek Bots.app"
 mkdir -p "$BOTS/Contents/MacOS" "$BOTS/Contents/Resources"
 cp "$BIN_DIR/trek-apple" "$BOTS/Contents/MacOS/trek-apple"
@@ -115,7 +117,7 @@ cat > "$BOTS/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Trek Bots</string>
   <key>CFBundleDisplayName</key><string>Trek Bots</string>
-  <key>CFBundleIdentifier</key><string>dev.trek.Trek.bots</string>
+  <key>CFBundleIdentifier</key><string>dev.trek.Trek.staff</string>
   <key>CFBundleExecutable</key><string>trek-apple</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -155,6 +157,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Trek</string>
+  <key>TrekKeepsItsRecord</key><string>1</string>
   <key>CFBundleDisplayName</key><string>Trek</string>
   <key>CFBundleIdentifier</key><string>dev.trek.Trek</string>
   <key>CFBundleExecutable</key><string>trek</string>

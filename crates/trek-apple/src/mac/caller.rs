@@ -5,6 +5,8 @@
 //! keeps that, as an audit token: process id and how many programs that process has run, so a
 //! process that becomes Trek after writing doesn't pass), and that process has to be Trek, signed
 //! by the same team as this helper and with the hardened runtime, so nothing was loaded into it.
+//! It has to be one that checks its own files ([`CHECKED`]), too: an older Trek is as signed, and
+//! takes whatever bots and phones it finds in them.
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -15,6 +17,10 @@ use std::os::unix::net::UnixStream;
 use trek_apple::{Failure, TREK};
 
 type OSStatus = i32;
+
+/// In the Info.plist of a Trek that goes by its own record of who may say yes
+/// (`trek_core::seal`), which its signature covers (`script/bundle.sh`).
+const CHECKED: &str = "TrekKeepsItsRecord";
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
@@ -160,7 +166,7 @@ fn signed_as_trek(token: &[u32; 8], team: &str) -> bool {
         return false;
     };
     let text = NSString::from_str(&format!(
-        "anchor apple generic and identifier \"{TREK}\" and certificate leaf[subject.OU] = \"{team}\""
+        "anchor apple generic and identifier \"{TREK}\" and certificate leaf[subject.OU] = \"{team}\" and info[{CHECKED}] = \"1\""
     ));
     let mut raw = std::ptr::null_mut();
     // SAFETY: as above.
@@ -201,6 +207,13 @@ mod tests {
         assert_eq!(is_trek(&ours), Err(Failure::NotTrek));
         // Its signature is looked at and isn't Trek's, whatever team is asked for.
         assert!(!signed_as_trek(&token, "ABCDE12345"));
+    }
+
+    #[test]
+    fn trek_is_bundled_with_the_mark_this_asks_for() {
+        let script = include_str!("../../../../script/bundle.sh");
+        let mark = format!("<key>{CHECKED}</key><string>1</string>");
+        assert_eq!(script.matches(&mark).count(), 1);
     }
 
     /// The check itself works: a system program has no team, and a token that's of no process

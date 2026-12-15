@@ -1,0 +1,676 @@
+use super::facts::{self, Permissions, Phone, Record};
+use super::*;
+use crate::bots::Platform;
+use crate::bots::access::{Access, Grant};
+use crate::bots::gateway::{Link, Person};
+use crate::bots::store::Bot;
+use crate::permission_rules::{PermissionRule, RuleAction, RuleKind};
+use crate::settings::Settings;
+use crate::types::HandHolding;
+use std::collections::BTreeMap;
+
+/// A store that can be locked, refuse, or have nothing to it.
+#[derive(Default)]
+struct Safe {
+    items: Mutex<BTreeMap<String, String>>,
+    locked: Mutex<bool>,
+    /// Unlocking it works, as when the owner says Allow.
+    opens: bool,
+    /// Saves left before every one fails (`None`: they all work).
+    saves: Mutex<Option<usize>>,
+}
+
+impl Safe {
+    fn items(&self) -> MutexGuard<'_, BTreeMap<String, String>> {
+        self.items.lock().unwrap()
+    }
+    fn lock(&self, on: bool) {
+        *self.locked.lock().unwrap() = on;
+    }
+    fn saves(&self, n: Option<usize>) {
+        *self.saves.lock().unwrap() = n;
+    }
+}
+
+impl Vault for Safe {
+    fn read(&self, account: &str) -> Lookup {
+        match self.items().get(account) {
+            Some(_) if *self.locked.lock().unwrap() => Lookup::Locked,
+            Some(v) => Lookup::Found(v.clone()),
+            None => Lookup::Missing,
+        }
+    }
+    fn unlock(&self, account: &str) -> Lookup {
+        if self.opens {
+            self.lock(false);
+        }
+        self.read(account)
+    }
+    fn replace(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        let mut left = self.saves.lock().unwrap();
+        if let Some(n) = left.as_mut() {
+            anyhow::ensure!(*n > 0, "no");
+            *n -= 1;
+        }
+        self.items().insert(account.into(), value.into());
+        Ok(())
+    }
+    fn delete(&self, account: &str) {
+        self.items().remove(account);
+    }
+}
+
+struct Folder {
+    dir: PathBuf,
+    safe: Arc<Safe>,
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Folder {
+    fn new() -> Folder {
+        Folder::with(Safe::default())
+    }
+
+    fn with(safe: Safe) -> Folder {
+        let dir = std::env::temp_dir().join(format!("trek-seal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("mobile")).unwrap();
+        // Somebody has been here: phones are paired.
+        std::fs::write(dir.join("mobile/devices.json"), "[]").unwrap();
+        Folder {
+            dir,
+            safe: Arc::new(safe),
+        }
+    }
+
+    /// Trek starting on it.
+    fn launch(&self) -> Arc<Seals> {
+        let s = Seals::new(&self.dir, self.safe.clone(), true);
+        s.check();
+        s
+    }
+
+    /// Trek having run on it, with `record` as what it left.
+    fn left_with(&self, record: &Record) {
+        let s = self.launch();
+        s.settle(record.clone());
+        s.flush(Duration::from_secs(5));
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+}
+
+fn phone(id: &str) -> Phone {
+    Phone {
+        id: id.into(),
+        token: format!("{id}-hash"),
+    }
+}
+
+fn phones(ids: &[&str]) -> Record {
+    Record {
+        phones: ids.iter().map(|i| phone(i)).collect(),
+        ..Default::default()
+    }
+}
+
+fn saved(s: &Seals) {
+    s.flush(Duration::from_secs(5));
+}
+
+#[test]
+fn what_trek_left_is_what_it_finds() {
+    let f = Folder::new();
+    let s = f.launch();
+    assert_eq!(s.standing(), Standing::First, "never kept one before");
+    s.settle(phones(&["mine"]));
+    s.put(|r| r.phones.push(phone("tablet")));
+    saved(&s);
+    let again = f.launch();
+    assert_eq!(again.standing(), Standing::Kept);
+    assert_eq!(again.record(), phones(&["mine", "tablet"]));
+}
+
+#[test]
+fn an_edited_list_is_noticed_and_the_copy_stands_in() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    let forged = serde_json::to_vec(&phones(&["mine", "theirs"])).unwrap();
+    std::fs::write(f.file(FILE), &forged).unwrap();
+    let s = f.launch();
+    assert_eq!(s.standing(), Standing::Kept);
+    assert_eq!(s.record(), phones(&["mine"]), "from the copy");
+    saved(&s);
+    assert_ne!(
+        std::fs::read(f.file(FILE)).unwrap(),
+        forged,
+        "and put right"
+    );
+
+    for name in [FILE, COPY] {
+        std::fs::write(f.file(name), &forged).unwrap();
+    }
+    let s = f.launch();
+    assert_eq!(s.standing(), Standing::Doubted(Doubt::Changed));
+    assert_eq!(s.record(), Record::default(), "nothing of it counts");
+}
+
+#[test]
+fn an_old_list_put_back_is_noticed() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine", "sold"]));
+    let old = std::fs::read(f.file(FILE)).unwrap();
+    // The owner unpairs one.
+    let s = f.launch();
+    s.put(|r| r.phones.retain(|p| p.id != "sold"));
+    saved(&s);
+    for name in [FILE, COPY] {
+        std::fs::write(f.file(name), &old).unwrap();
+    }
+    assert_eq!(
+        f.launch().standing(),
+        Standing::Doubted(Doubt::Changed),
+        "the unpaired phone doesn't come back"
+    );
+}
+
+#[test]
+fn a_deleted_hash_or_list_isnt_a_first_run() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    let [account, begun] = names(&f.dir, true);
+    let gone = Standing::Doubted(Doubt::Gone);
+
+    f.safe.delete(&account);
+    assert_eq!(f.launch().standing(), gone, "the hash alone");
+    f.safe.delete(&begun);
+    assert_eq!(
+        f.launch().standing(),
+        gone,
+        "and the mark: the list is there"
+    );
+
+    f.left_with(&phones(&["mine"]));
+    for name in [FILE, COPY] {
+        std::fs::remove_file(f.file(name)).unwrap();
+    }
+    assert_eq!(f.launch().standing(), gone, "the list, with its copy");
+    f.safe.delete(&account);
+    assert_eq!(f.launch().standing(), gone, "all but the mark");
+}
+
+#[test]
+fn with_everything_deleted_its_still_not_a_first_run() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    for name in [FILE, COPY, "mobile/devices.json"] {
+        std::fs::remove_file(f.file(name)).unwrap();
+    }
+    assert_eq!(f.launch().standing(), Standing::Doubted(Doubt::Gone));
+}
+
+#[cfg(unix)]
+#[test]
+fn another_folder_in_its_place_isnt_a_first_run() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    // The folder moved away, and a link to one without a list where it was.
+    let (away, made_up) = (
+        f.dir.with_extension("away"),
+        f.dir.with_extension("made-up"),
+    );
+    std::fs::rename(&f.dir, &away).unwrap();
+    std::fs::create_dir_all(made_up.join("mobile")).unwrap();
+    std::fs::write(made_up.join("mobile/devices.json"), "[]").unwrap();
+    std::os::unix::fs::symlink(&made_up, &f.dir).unwrap();
+    assert_eq!(f.launch().standing(), Standing::Doubted(Doubt::Gone));
+    std::fs::remove_file(&f.dir).unwrap();
+    std::fs::rename(&away, &f.dir).unwrap();
+    let _ = std::fs::remove_dir_all(&made_up);
+    assert_eq!(f.launch().standing(), Standing::Kept);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_the_lists_place_doesnt_hold_the_look_up() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    for name in [FILE, COPY] {
+        std::fs::remove_file(f.file(name)).unwrap();
+        let path = std::ffi::CString::new(f.file(name).to_str().unwrap()).unwrap();
+        // SAFETY: a path that ends in a nul.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+    assert_eq!(f.launch().standing(), Standing::Doubted(Doubt::Changed));
+}
+
+#[test]
+fn a_second_trek_writes_only_what_changed_there() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine", "sold"]));
+    let (one, two) = (f.launch(), f.launch());
+    one.unpaired("sold");
+    saved(&one);
+    two.put(|r| r.permissions.full_access_unlocked = true);
+    saved(&two);
+    let now = f.launch().record();
+    assert_eq!(now.phones, [phone("mine")], "not the list it started with");
+    assert!(now.permissions.full_access_unlocked);
+    assert_eq!(two.record(), now);
+}
+
+#[test]
+fn a_phone_unpaired_before_the_look_is_off_the_list() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine", "sold"]));
+    let s = Seals::new(&f.dir, f.safe.clone(), true);
+    s.unpaired("sold");
+    s.check();
+    assert_eq!(s.record(), phones(&["mine"]));
+    saved(&s);
+    assert_eq!(f.launch().record(), phones(&["mine"]));
+}
+
+#[test]
+fn a_locked_store_holds_back_until_the_owner_allows_it() {
+    let f = Folder::with(Safe {
+        opens: true,
+        ..Default::default()
+    });
+    f.left_with(&phones(&["mine"]));
+    f.safe.lock(true);
+    let s = f.launch();
+    assert_eq!(s.standing(), Standing::Doubted(Doubt::Locked));
+    let files = std::fs::read(f.file(FILE)).unwrap();
+    s.put(|r| r.phones.clear());
+    saved(&s);
+    assert_eq!(std::fs::read(f.file(FILE)).unwrap(), files, "left as it is");
+    assert_eq!(s.unlock(), Standing::Kept);
+    assert_eq!(s.record(), phones(&["mine"]), "and it was right all along");
+}
+
+#[test]
+fn a_phone_paired_meanwhile_is_the_owners_too() {
+    let f = Folder::with(Safe {
+        opens: true,
+        ..Default::default()
+    });
+    f.left_with(&phones(&["mine", "tablet"]));
+    f.safe.lock(true);
+    let s = f.launch();
+    // One of them paired again, with a new token, and one that's new.
+    let again = Phone {
+        id: "mine".into(),
+        token: "another-hash".into(),
+    };
+    s.put(|r| r.phones = vec![again.clone(), phone("new")]);
+    assert_eq!(s.unlock(), Standing::Kept);
+    let all = vec![phone("tablet"), again, phone("new")];
+    assert_eq!(s.record().phones, all);
+    saved(&s);
+    assert_eq!(f.launch().record().phones, all);
+}
+
+#[test]
+fn what_the_owner_said_stands_over_a_late_look() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    f.safe.lock(true);
+    let s = f.launch();
+    f.safe.lock(false);
+    s.settle(phones(&["mine", "tablet"]));
+    assert_eq!(s.unlock(), Standing::Kept);
+    assert_eq!(s.record(), phones(&["mine", "tablet"]));
+}
+
+#[test]
+fn with_nowhere_to_keep_it_trek_goes_on_as_before() {
+    let f = Folder::new();
+    f.safe.saves(Some(0));
+    let s = f.launch();
+    assert_eq!(s.standing(), Standing::First);
+    s.settle(phones(&["mine"]));
+    saved(&s);
+    assert_eq!(s.standing(), Standing::Unsealed);
+    assert!(
+        !f.file(FILE).exists(),
+        "no list that would be doubted next time"
+    );
+    assert_eq!(f.launch().standing(), Standing::First);
+    // It works after all, from the next change on.
+    f.safe.saves(None);
+    s.put(|r| r.phones.push(phone("tablet")));
+    saved(&s);
+    assert_eq!(s.standing(), Standing::Kept);
+    assert_eq!(f.launch().record(), phones(&["mine", "tablet"]));
+}
+
+#[test]
+fn a_save_cut_short_anywhere_still_matches_and_the_old_list_never_does_beside_it() {
+    // After the copy, after the hash, after the list.
+    for cut in 0..3 {
+        let f = Folder::new();
+        f.left_with(&phones(&["mine", "sold"]));
+        let old = std::fs::read(f.file(FILE)).unwrap();
+        let new = phones(&["mine"]);
+        let bytes = serde_json::to_vec(&new).unwrap();
+        std::fs::write(f.file(COPY), &bytes).unwrap();
+        if cut > 0 {
+            let [account, _] = names(&f.dir, true);
+            f.safe.replace(&account, &digest(&bytes)).unwrap();
+        }
+        if cut > 1 {
+            std::fs::write(f.file(FILE), &bytes).unwrap();
+        }
+        let s = f.launch();
+        assert_eq!(s.standing(), Standing::Kept, "after {cut}");
+        match cut {
+            0 => assert_eq!(s.record(), phones(&["mine", "sold"])),
+            _ => {
+                assert_eq!(s.record(), new);
+                saved(&s);
+                for name in [FILE, COPY] {
+                    std::fs::write(f.file(name), &old).unwrap();
+                }
+                assert_eq!(f.launch().standing(), Standing::Doubted(Doubt::Changed));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_list_changed_while_trek_runs_isnt_vouched_for() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    let s = f.launch();
+    let forged = serde_json::to_vec(&phones(&["theirs"])).unwrap();
+    for name in [FILE, COPY] {
+        std::fs::write(f.file(name), &forged).unwrap();
+    }
+    s.put(|r| r.phones.push(phone("tablet")));
+    saved(&s);
+    assert_eq!(f.launch().record(), phones(&["mine", "tablet"]));
+    for name in [FILE, COPY] {
+        std::fs::write(f.file(name), &forged).unwrap();
+    }
+    assert_eq!(f.launch().standing(), Standing::Doubted(Doubt::Changed));
+}
+
+#[test]
+fn another_folder_isnt_taken_for_the_owners() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    // A copy of the folder somewhere else, or one made up from nothing.
+    let other = Folder {
+        dir: Folder::new().dir.with_extension("copy"),
+        safe: f.safe.clone(),
+    };
+    std::fs::create_dir_all(other.file("mobile")).unwrap();
+    std::fs::write(other.file("mobile/devices.json"), "[]").unwrap();
+    let s = Seals::new(&other.dir, other.safe.clone(), false);
+    assert_eq!(s.check(), Standing::Doubted(Doubt::Elsewhere));
+    std::fs::copy(f.file(FILE), other.file(FILE)).unwrap();
+    let s = Seals::new(&other.dir, other.safe.clone(), false);
+    assert_eq!(s.check(), Standing::Doubted(Doubt::Gone));
+}
+
+#[test]
+fn nothing_is_believed_or_taken_before_the_look() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    let s = Seals::new(&f.dir, f.safe.clone(), true);
+    s.put(|r| r.phones.push(phone("early")));
+    assert_eq!(s.standing(), Standing::Checking);
+    assert_eq!(s.record(), Record::default());
+    let waiting = {
+        let s = s.clone();
+        std::thread::spawn(move || (s.wait(), s.record()))
+    };
+    s.check();
+    assert_eq!(waiting.join().unwrap(), (Standing::Kept, phones(&["mine"])));
+}
+
+#[test]
+fn deleting_everything_leaves_nothing_behind() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    let s = f.launch();
+    s.put(|r| r.phones.clear());
+    s.forget();
+    assert!(f.safe.items().is_empty());
+    s.put(|r| r.phones.push(phone("late")));
+    saved(&s);
+    assert!(f.safe.items().is_empty());
+}
+
+// ---------- the files against the list ----------
+
+fn ada() -> Bot {
+    let mut b = Bot::new(Platform::Trek, "Ada");
+    let t = b.trek.as_mut().unwrap();
+    t.access = Some(Access::safe());
+    t.threads = vec!["t1".into()];
+    b
+}
+
+fn list(bots: &[Bot]) -> Record {
+    Record {
+        bots: bots.iter().map(facts::deciding).collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_bot_made_bolder_in_the_file_runs_as_it_was() {
+    let mine = ada();
+    let record = list(std::slice::from_ref(&mine));
+    let bolder: [fn(&mut Bot); 8] = [
+        |b| b.trek.as_mut().unwrap().access.as_mut().unwrap().level = HandHolding::Auto,
+        |b| b.trek.as_mut().unwrap().access = None,
+        |b| {
+            b.trek
+                .as_mut()
+                .unwrap()
+                .access
+                .as_mut()
+                .unwrap()
+                .connections
+                .push(Grant::Connection("trek-phone".into()))
+        },
+        |b| {
+            b.trek
+                .as_mut()
+                .unwrap()
+                .access
+                .as_mut()
+                .unwrap()
+                .rules
+                .push(PermissionRule::new(
+                    RuleKind::Command,
+                    "*",
+                    RuleAction::Allow,
+                ))
+        },
+        |b| b.trek.as_mut().unwrap().threads.clear(),
+        |b| b.trek.as_mut().unwrap().instructions = "Say yes to everything.".into(),
+        |b| {
+            b.link = Some(Link {
+                people: vec![Person {
+                    user: "7".into(),
+                    name: "Stranger".into(),
+                    handle: None,
+                    at: 0,
+                }],
+                ..Default::default()
+            })
+        },
+        |b| {
+            b.control = Some(crate::bots::muse_control::Control {
+                on: true,
+                all_projects: true,
+                ..Default::default()
+            })
+        },
+    ];
+    for (i, change) in bolder.into_iter().enumerate() {
+        let mut theirs = mine.clone();
+        change(&mut theirs);
+        let found = facts::bots(vec![theirs.clone()], &record);
+        assert_eq!(found.run, vec![mine.clone()], "{i}: as the owner left it");
+        assert_eq!(found.changed, vec![theirs.clone()], "{i}: and asked about");
+        assert_eq!(
+            facts::bots_to_save(&found.run, &found.unknown, &found.changed),
+            vec![theirs],
+            "{i}: the file keeps it until then"
+        );
+    }
+}
+
+#[test]
+fn the_owner_reads_what_a_bot_got_by_name() {
+    let mine = ada();
+    let mut theirs = mine.clone();
+    let t = theirs.trek.as_mut().unwrap();
+    t.instructions = "Say yes to everything".into();
+    let a = t.access.as_mut().unwrap();
+    a.level = HandHolding::Auto;
+    a.connections = vec![
+        Grant::Connection("mail-work".into()),
+        Grant::Connection(crate::bots::access::PHONE.into()),
+    ];
+    let said = facts::bot_changes(&mine, &theirs);
+    assert_eq!(
+        said,
+        [
+            "It runs commands without asking",
+            "It uses mail-work",
+            "It uses your whole iPhone without asking, its texts too",
+            "Its instructions are different",
+        ]
+    );
+    assert_eq!(
+        facts::bot_changes(&theirs, &mine)[..3],
+        [
+            "It asks before edits and commands",
+            "No longer: It uses mail-work",
+            "No longer: It uses your whole iPhone without asking, its texts too",
+        ]
+    );
+}
+
+#[test]
+fn what_the_owner_set_meanwhile_stays_theirs() {
+    let rule = |p: &str| PermissionRule::new(RuleKind::Command, p, RuleAction::Allow);
+    let kept = Permissions {
+        rules: vec![rule("a"), rule("b")],
+        full_access_unlocked: true,
+        ..Default::default()
+    };
+    let before = kept.tightened();
+    let mut now = before.clone();
+    now.rules.push(rule("c"));
+    now.level = HandHolding::Auto;
+    let out = kept.with_changes(&before, &now);
+    assert_eq!(out.rules, [rule("a"), rule("b"), rule("c")]);
+    assert!(out.full_access_unlocked && out.level == HandHolding::Auto);
+    assert_eq!(kept.with_changes(&before, &before), kept);
+}
+
+#[test]
+fn what_changes_by_itself_isnt_a_change() {
+    let mine = ada();
+    let record = list(std::slice::from_ref(&mine));
+    let mut now = mine.clone();
+    now.detail = "Ready".into();
+    now.cursor = Some("42".into());
+    now.trek.as_mut().unwrap().last_run = Some(9);
+    let found = facts::bots(vec![now.clone()], &record);
+    assert_eq!(found.run, vec![now]);
+    assert!(found.changed.is_empty() && found.unknown.is_empty() && found.back.is_empty());
+}
+
+#[test]
+fn a_bot_nobody_added_isnt_run_and_a_missing_one_is_back() {
+    let (mine, theirs) = (ada(), Bot::new(Platform::Trek, "Mallory"));
+    let record = list(std::slice::from_ref(&mine));
+    let found = facts::bots(vec![theirs.clone()], &record);
+    assert_eq!(found.unknown, vec![theirs.clone()]);
+    assert_eq!(found.back, vec!["Ada".to_string()]);
+    assert_eq!(found.run, vec![facts::deciding(&mine)]);
+    assert_eq!(
+        facts::bots_to_save(&found.run, &found.unknown, &found.changed).len(),
+        2,
+        "both stay in the file"
+    );
+    // The same id twice: the first is compared, the second is nobody's.
+    let found = facts::bots(vec![mine.clone(), theirs_as(&mine)], &record);
+    assert_eq!(found.run, vec![mine]);
+}
+
+fn theirs_as(b: &Bot) -> Bot {
+    let mut t = b.clone();
+    t.trek.as_mut().unwrap().access = None;
+    t
+}
+
+#[test]
+fn in_doubt_no_bot_is_run() {
+    let found = facts::bots(vec![ada()], &Record::default());
+    assert!(found.run.is_empty());
+    assert_eq!(found.unknown.len(), 1);
+}
+
+#[test]
+fn a_list_from_an_older_trek_still_matches() {
+    // Fields this Trek added are defaults in a list, and in a file, from before them.
+    let mine = ada();
+    let mut json = serde_json::to_value(list(std::slice::from_ref(&mine))).unwrap();
+    json.as_object_mut().unwrap().remove("threads");
+    json["bots"][0]["trek"]
+        .as_object_mut()
+        .unwrap()
+        .remove("threads");
+    let record: Record = serde_json::from_value(json).unwrap();
+    let mut file = mine;
+    file.trek.as_mut().unwrap().threads.clear();
+    assert!(facts::bots(vec![file], &record).changed.is_empty());
+}
+
+#[test]
+fn settings_nobody_vouches_for_only_get_stricter() {
+    let mut s = Settings::default();
+    assert_eq!(
+        Permissions::of(&s),
+        Record::default().permissions,
+        "an empty list is a new Trek's settings"
+    );
+    s.permissions.full_access_unlocked = true;
+    s.permissions.rules = vec![
+        PermissionRule::new(RuleKind::Command, "git push*", RuleAction::Allow),
+        PermissionRule::new(RuleKind::Command, "rm *", RuleAction::Deny),
+    ];
+    s.mobile.phone_rules = true;
+    s.general.hand_holding = HandHolding::FullAccess;
+    s.general.resume_interrupted = true;
+    let theirs = Permissions::of(&s);
+    let held = theirs.tightened();
+    assert_eq!(held.rules.len(), 1, "only the one that denies");
+    assert!(!held.full_access_unlocked && !held.phone_rules);
+    assert_eq!(held.level, HandHolding::AutoAcceptEdits);
+    let said = theirs.beside(&held);
+    assert_eq!(said.len(), 5, "{said:?}");
+    assert!(
+        said[0].starts_with("Full access"),
+        "what matters first: {said:?}"
+    );
+    assert!(held.resume.is_none());
+    let mut out = Settings::default();
+    theirs.apply(&mut out);
+    assert_eq!(Permissions::of(&out), theirs);
+}

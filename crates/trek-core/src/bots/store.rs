@@ -601,14 +601,14 @@ pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
     write(&log_path(id), &serde_json::to_vec(log)?)
 }
 
-/// Forget a bot: its record, its log, and its credential in the keychain.
-pub fn remove(bots: &mut Vec<Bot>, id: &str) -> std::io::Result<()> {
+/// Forget a bot: its record, its log, and its credential in the keychain. The caller saves the
+/// list ([`save`]).
+pub fn remove(bots: &mut Vec<Bot>, id: &str) {
     bots.retain(|b| b.id != id);
     let _ = std::fs::remove_file(log_path(id));
     super::memory::remove(id);
     crate::desk::store::remove(id);
     super::delete_secret(id);
-    save(bots)
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {

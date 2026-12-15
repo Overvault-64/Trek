@@ -1,0 +1,516 @@
+//! What decides who may say yes and what a bot may do, as Trek itself left it.
+//!
+//! The bots, the paired phones, the permission settings and the threads' access levels are plain
+//! files in Trek's data folder, and a program the owner runs can write there: a bot's own script
+//! too, once it may run commands. So Trek keeps a list of its own of the facts in them that decide
+//! anything ([`facts::Record`]), and the hash of that list where such a program can't write
+//! (`crate::keychain::guards`). What a file says counts only where the list says the same; the
+//! rest waits for the owner.
+//!
+//! The list is written by Trek alone, whenever one of those facts changes ([`Seals::put`]), and
+//! read once, at launch ([`Seals::check`]), off the main thread. Each save goes: the copy, the
+//! hash, the list. Cut short anywhere, one of the two files matches, and there's never a moment at
+//! which an older list would do too.
+//!
+//! How much it holds is how well the hash is kept. On a released macOS build no other program can
+//! write or delete it. Elsewhere (Windows, Linux, a macOS build without Trek's app identity)
+//! a program of the same user that sets out to can change both: there it catches an edited or
+//! restored file, not someone who knows what they're doing.
+
+pub mod facts;
+
+use crate::keychain::Lookup;
+use facts::Record;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Every name the seal is kept under.
+pub const PREFIX: &str = "seal:";
+
+/// The list, and the copy of it that serves when the first was changed.
+const FILE: &str = "sealed.json";
+const COPY: &str = "sealed-copy.json";
+/// Where one that didn't match is kept, for whoever looks into it.
+const DOUBTED: &str = "sealed-unmatched.json";
+
+/// How long to wait before saving again what couldn't be, at first and at most.
+const RETRY: Duration = Duration::from_secs(2);
+const RETRY_MOST: Duration = Duration::from_secs(60);
+
+/// Where the hash is kept.
+pub trait Vault: Send + Sync {
+    /// Never asks the owner anything.
+    fn read(&self, account: &str) -> Lookup;
+    /// The owner asked for it: macOS may ask them.
+    fn unlock(&self, account: &str) -> Lookup;
+    /// Over what's there, in one step.
+    fn replace(&self, account: &str, value: &str) -> anyhow::Result<()>;
+    fn delete(&self, account: &str);
+}
+
+/// The credential store.
+struct Keychain;
+
+impl Vault for Keychain {
+    fn read(&self, account: &str) -> Lookup {
+        crate::keychain::read(account)
+    }
+    fn unlock(&self, account: &str) -> Lookup {
+        crate::keychain::unlock(account)
+    }
+    fn replace(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        crate::keychain::replace(account, value)
+    }
+    fn delete(&self, account: &str) {
+        let _ = crate::keychain::delete(account);
+    }
+}
+
+/// An isolated process's stand-in for it: a file in its throwaway folder, so a second launch on
+/// that folder finds what the first left, and the owner's items are never touched.
+struct StandIn(PathBuf);
+
+impl StandIn {
+    fn all(&self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read(&self.0)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+}
+
+impl Vault for StandIn {
+    fn read(&self, account: &str) -> Lookup {
+        self.all()
+            .remove(account)
+            .map_or(Lookup::Missing, Lookup::Found)
+    }
+    fn unlock(&self, account: &str) -> Lookup {
+        self.read(account)
+    }
+    fn replace(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        let mut all = self.all();
+        all.insert(account.into(), value.into());
+        Ok(trek_private::write(&self.0, &serde_json::to_vec(&all)?)?)
+    }
+    fn delete(&self, account: &str) {
+        let mut all = self.all();
+        if all.remove(account).is_none() {
+            return;
+        }
+        let _ = serde_json::to_vec(&all).map(|b| trek_private::write(&self.0, &b));
+    }
+}
+
+/// The store this process keeps the hash in.
+pub fn vault(dir: &Path) -> Arc<dyn Vault> {
+    match crate::paths::isolated() {
+        true => Arc::new(StandIn(dir.join("seal-stand-in.json"))),
+        false => Arc::new(Keychain),
+    }
+}
+
+/// Why the list can't be believed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doubt {
+    /// The list isn't the one Trek last wrote: edited, or an older one put back.
+    Changed,
+    /// The list, or the hash of it, is gone, and Trek had kept one.
+    Gone,
+    /// The hash is there and can't be read: the credential store is locked, or said no.
+    Locked,
+    /// This isn't the owner's own data folder, and Trek never kept a list for it.
+    Elsewhere,
+}
+
+/// What the check at launch came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Not looked at yet: nothing in the files is believed or refused.
+    Checking,
+    /// The list is as Trek left it.
+    Kept,
+    /// Trek never kept one here: what the files say now is what it starts from.
+    First,
+    /// Nothing can be kept here (no credential store): Trek goes by the files alone, as it did
+    /// before there was a list.
+    Unsealed,
+    Doubted(Doubt),
+}
+
+struct State {
+    standing: Standing,
+    record: Record,
+    /// What was last read or written, and its hash: a second Trek on this folder may have written
+    /// since, and only what changed here goes over that.
+    base: Record,
+    hash: String,
+    /// Unpaired before the list was looked at.
+    unpaired: Vec<String>,
+    /// Not saved yet.
+    dirty: bool,
+    /// A thread is saving.
+    writing: bool,
+    /// The last save failed.
+    failed: bool,
+    /// The profile is being deleted: nothing more is written.
+    closed: bool,
+}
+
+pub struct Seals {
+    dir: PathBuf,
+    vault: Arc<dyn Vault>,
+    /// What the hash and the mark that there is one are kept as.
+    names: [String; 2],
+    /// Whether a folder with no list may be taken as it is.
+    may_start: bool,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// The names the hash and the mark that there is one are kept under. The owner's own folder has
+/// one pair, whatever it is or leads to: a link in its place must not be taken for a folder Trek
+/// was never in. Any other folder has a pair of its own.
+fn names(dir: &Path, own: bool) -> [String; 2] {
+    let of = match own {
+        true => "own".to_string(),
+        false => {
+            let whole = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+            digest(whole.to_string_lossy().as_bytes())[..16].to_string()
+        }
+    };
+    [
+        format!("{PREFIX}record:{of}"),
+        format!("{PREFIX}begun:{of}"),
+    ]
+}
+
+/// A file of Trek's as it is, when it's a plain one of a size it could have: anything else in its
+/// place (a pipe that never ends, say) is no file of Trek's.
+pub fn read_plain(path: &Path) -> Option<Vec<u8>> {
+    const MOST: u64 = 64 * 1024 * 1024;
+    let is = std::fs::metadata(path).ok()?;
+    if !is.is_file() || is.len() > MOST {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+impl Seals {
+    /// For `dir`, Trek's data folder, not looked at yet. `may_start`: with no list there, what the
+    /// files say may be taken as it is (the owner's own folder, or a throwaway one).
+    pub fn new(dir: &Path, vault: Arc<dyn Vault>, may_start: bool) -> Arc<Seals> {
+        Arc::new(Seals {
+            dir: dir.to_path_buf(),
+            vault,
+            names: names(dir, may_start),
+            may_start,
+            state: Mutex::new(State {
+                standing: Standing::Checking,
+                record: Record::default(),
+                base: Record::default(),
+                hash: String::new(),
+                unpaired: vec![],
+                dirty: false,
+                writing: false,
+                failed: false,
+                closed: false,
+            }),
+            changed: Condvar::new(),
+        })
+    }
+
+    /// This process's, for its data folder.
+    pub fn here() -> Arc<Seals> {
+        let dir = crate::paths::data_dir();
+        let may_start = crate::paths::isolated() || crate::paths::owners_own();
+        Seals::new(&dir, vault(&dir), may_start)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.state().standing
+    }
+
+    /// What Trek last wrote, as far as it can be believed: while it's in doubt, only what was set
+    /// up since.
+    pub fn record(&self) -> Record {
+        self.state().record.clone()
+    }
+
+    /// Wait until the list has been looked at, and on a first run until it's been started from the
+    /// files. Never on the main thread.
+    pub fn wait(&self) -> Standing {
+        let mut s = self.state();
+        while matches!(s.standing, Standing::Checking | Standing::First) {
+            s = self.changed.wait(s).unwrap_or_else(PoisonError::into_inner);
+        }
+        s.standing
+    }
+
+    /// Look at the list: whether it's as Trek left it. Reads the credential store, so never on
+    /// the main thread; asks the owner nothing.
+    pub fn check(self: &Arc<Self>) -> Standing {
+        self.look(false)
+    }
+
+    /// [`Self::check`] again because the owner asked: macOS may ask them to let Trek read it.
+    pub fn unlock(self: &Arc<Self>) -> Standing {
+        self.look(true)
+    }
+
+    fn look(self: &Arc<Self>, ask: bool) -> Standing {
+        let (standing, record, hash, settle) = self.found(ask);
+        match standing {
+            Standing::Kept => {}
+            other => tracing::info!("seal: {other:?}"),
+        }
+        let mut s = self.state();
+        // Settled by the owner meanwhile: what they said stands.
+        if s.standing != Standing::Checking && !matches!(s.standing, Standing::Doubted(_)) {
+            return s.standing;
+        }
+        // What the owner set up while the list was in doubt is theirs as much as what's on it.
+        let since = std::mem::replace(&mut s.record, record);
+        s.base = s.record.clone();
+        s.hash = hash;
+        if standing == Standing::Kept {
+            s.record.add(since);
+            let gone = std::mem::take(&mut s.unpaired);
+            s.record.phones.retain(|p| !gone.contains(&p.id));
+        }
+        let differs = s.record != s.base;
+        s.standing = standing;
+        self.changed.notify_all();
+        if settle || differs {
+            self.save_soon(s);
+        }
+        standing
+    }
+
+    /// The list that `hash` is of, from either file, and whether both are it.
+    fn list(&self, hash: &str) -> (Option<Record>, bool) {
+        let files = [FILE, COPY].map(|f| read_plain(&self.dir.join(f)));
+        let is = |b: &Option<Vec<u8>>| b.as_ref().is_some_and(|b| digest(b) == hash);
+        let record = files
+            .iter()
+            .find(|b| is(b))
+            .and_then(|b| serde_json::from_slice(b.as_ref()?).ok());
+        (record, files.iter().all(is))
+    }
+
+    /// What's there: how it stands, the list and its hash, and whether it's to be written again (a
+    /// save was cut short, or one of the two files was changed).
+    fn found(&self, ask: bool) -> (Standing, Record, String, bool) {
+        let without = |standing| (standing, Record::default(), String::new(), false);
+        let doubted = |d| without(Standing::Doubted(d));
+        let [account, begun] = &self.names;
+        let any = [FILE, COPY]
+            .iter()
+            .any(|f| self.dir.join(f).symlink_metadata().is_ok());
+        let read = |account: &str| match ask {
+            true => self.vault.unlock(account),
+            false => self.vault.read(account),
+        };
+        match read(account) {
+            Lookup::Found(hash) => match self.list(&hash) {
+                (Some(record), whole) => (Standing::Kept, record, hash, !whole),
+                (None, _) if any => doubted(Doubt::Changed),
+                (None, _) => doubted(Doubt::Gone),
+            },
+            Lookup::Locked => doubted(Doubt::Locked),
+            Lookup::Missing => match self.vault.read(begun) {
+                Lookup::Locked => doubted(Doubt::Locked),
+                Lookup::Found(_) => doubted(Doubt::Gone),
+                // A list and no hash of it: deleted, or the folder came from another computer.
+                Lookup::Missing if any => doubted(Doubt::Gone),
+                Lookup::Missing if !self.may_start => doubted(Doubt::Elsewhere),
+                Lookup::Missing => without(Standing::First),
+            },
+        }
+    }
+
+    /// Change what Trek goes by, and save it soon, on a thread of its own. While the list hasn't
+    /// been looked at, nothing is taken; while it's in doubt, or hasn't been started, nothing is
+    /// saved until [`Self::settle`].
+    pub fn put(self: &Arc<Self>, change: impl FnOnce(&mut Record)) {
+        let mut s = self.state();
+        match s.standing {
+            Standing::Checking => return,
+            Standing::Doubted(_) | Standing::First => return change(&mut s.record),
+            _ => {}
+        }
+        let before = s.record.clone();
+        change(&mut s.record);
+        if s.record != before {
+            self.save_soon(s);
+        }
+    }
+
+    /// The owner unpaired phone `id`: it's off the list, also when that hasn't been looked at yet.
+    pub fn unpaired(self: &Arc<Self>, id: &str) {
+        {
+            let mut s = self.state();
+            if s.standing == Standing::Checking {
+                s.unpaired.push(id.to_string());
+                return;
+            }
+        }
+        self.put(|r| r.phones.retain(|p| p.id != id));
+    }
+
+    /// Go by `record` from here on: what the files say on a first run, or what the owner said is
+    /// theirs after a doubt.
+    pub fn settle(self: &Arc<Self>, record: Record) {
+        let mut s = self.state();
+        if let Standing::Doubted(d) = s.standing {
+            tracing::info!("seal: settled by the owner ({d:?})");
+            let _ = std::fs::copy(self.dir.join(FILE), self.dir.join(DOUBTED));
+        }
+        s.standing = Standing::Kept;
+        s.record = record;
+        self.changed.notify_all();
+        self.save_soon(s);
+    }
+
+    fn save_soon(self: &Arc<Self>, mut s: MutexGuard<'_, State>) {
+        s.dirty = true;
+        s.failed = false;
+        if s.closed {
+            return;
+        }
+        if s.writing {
+            self.changed.notify_all();
+            return;
+        }
+        s.writing = true;
+        drop(s);
+        let seals = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("trek-seal".into())
+            .spawn(move || seals.save_all());
+        if spawned.is_err() {
+            self.state().writing = false;
+        }
+    }
+
+    /// Save until there's nothing left to, trying again what couldn't be.
+    fn save_all(self: Arc<Self>) {
+        let mut wait = RETRY;
+        loop {
+            let record = {
+                let mut s = self.state();
+                if !s.dirty || s.closed {
+                    s.writing = false;
+                    self.changed.notify_all();
+                    return;
+                }
+                s.dirty = false;
+                s.record.clone()
+            };
+            let saved = self.save(&record);
+            let mut s = self.state();
+            s.failed = saved.is_err();
+            let Err(e) = saved.map(|(now, hash)| {
+                // With another Trek's changes in it, and what was put here since.
+                let mine = std::mem::take(&mut s.record);
+                s.record = mine.over(&record, &now);
+                s.base = now;
+                s.hash = hash;
+            }) else {
+                if s.standing == Standing::Unsealed {
+                    s.standing = Standing::Kept;
+                }
+                wait = RETRY;
+                continue;
+            };
+            s.dirty = true;
+            self.changed.notify_all();
+            tracing::warn!("seal: couldn't save: {e:#}");
+            // Nothing was ever kept here, and nothing can be: it's as it was before there was a
+            // list, until something changes.
+            if (self.names.iter()).all(|a| self.vault.read(a) == Lookup::Missing) {
+                for f in [FILE, COPY] {
+                    let _ = std::fs::remove_file(self.dir.join(f));
+                }
+                s.standing = Standing::Unsealed;
+                s.dirty = false;
+                s.writing = false;
+                return;
+            }
+            // Waits for the next try, or for something new to save.
+            let (mut s, _) = self
+                .changed
+                .wait_timeout_while(s, wait, |s| s.failed && !s.closed)
+                .unwrap_or_else(PoisonError::into_inner);
+            s.failed = false;
+            wait = (wait * 2).min(RETRY_MOST);
+        }
+    }
+
+    /// Save `record`: what was saved, and its hash.
+    fn save(&self, record: &Record) -> anyhow::Result<(Record, String)> {
+        let [account, begun] = &self.names;
+        let (base, hash) = {
+            let s = self.state();
+            (s.base.clone(), s.hash.clone())
+        };
+        let mut record = record.clone();
+        // Another Trek on this folder has saved since: what it changed and this one didn't stays.
+        if let Lookup::Found(now) = self.vault.read(account)
+            && !hash.is_empty()
+            && now != hash
+            && let (Some(theirs), _) = self.list(&now)
+        {
+            record = record.over(&base, &theirs);
+        }
+        let bytes = serde_json::to_vec(&record)?;
+        let new = digest(&bytes);
+        trek_private::write(&self.dir.join(COPY), &bytes)?;
+        self.vault.replace(account, &new)?;
+        if self.vault.read(begun).found().is_none() {
+            let _ = self.vault.replace(begun, "1");
+        }
+        trek_private::write(&self.dir.join(FILE), &bytes)?;
+        Ok((record, new))
+    }
+
+    /// Wait until what changed is saved, at most `most`: for quitting.
+    pub fn flush(&self, most: Duration) {
+        let until = Instant::now() + most;
+        let mut s = self.state();
+        while s.writing && !s.failed {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            s = self
+                .changed
+                .wait_timeout(s, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// "Delete all Trek data": nothing more is written, and the hash goes.
+    pub fn forget(&self) {
+        self.state().closed = true;
+        self.changed.notify_all();
+        self.flush(Duration::from_secs(2));
+        for a in &self.names {
+            self.vault.delete(a);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

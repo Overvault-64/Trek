@@ -66,6 +66,9 @@ pub struct SaveGuard {
     /// Values dropped on load: their path, the file's raw value, and what the default in their
     /// place serialized as when loaded.
     kept: Vec<(Vec<String>, toml::Value, Option<toml::Value>)>,
+    /// What the file says of permissions where Trek didn't write it: not in force, and what
+    /// `save` writes, until the owner decides (`crate::seal`).
+    pub aside: Option<crate::seal::facts::Permissions>,
 }
 
 impl PartialEq for SaveGuard {
@@ -1899,7 +1902,14 @@ impl Settings {
         let path = crate::paths::settings_file();
         let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = path.with_extension(format!("toml.{}-{n}.tmp", std::process::id()));
-        let text = self.to_toml()?;
+        let text = match &self.guard.aside {
+            Some(theirs) => {
+                let mut file = self.clone();
+                theirs.apply(&mut file);
+                file.to_toml()?
+            }
+            None => self.to_toml()?,
+        };
         // On disk before the rename: after a power cut, an empty file would read as defaults.
         let saved = std::fs::File::create(&tmp)
             .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all()))

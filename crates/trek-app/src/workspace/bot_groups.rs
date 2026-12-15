@@ -13,10 +13,14 @@ use trek_core::settings::FollowUp;
 use trek_core::store::Item;
 
 impl Workspace {
-    fn groups_save(&self) {
-        if let Err(e) = group::save(&self.bots.groups) {
+    pub(super) fn groups_save(&self) {
+        if self.seal_pending() {
+            return;
+        }
+        if let Err(e) = group::save(&self.groups_for_the_file()) {
             tracing::warn!("couldn't save bot groups: {e}");
         }
+        self.seal_the_groups();
     }
 
     pub fn group(&self, id: &str) -> Option<&Group> {

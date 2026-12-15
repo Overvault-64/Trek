@@ -897,16 +897,16 @@ fn the_trail_keeps_saying_it_was_changed() {
             "{integrity:?}"
         );
         // And the state: believed only as Trek left it.
-        let (kept, ok) = trek_core::staff::bus::load();
+        let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(ok && !kept.paused);
         let state = trek_core::staff::bus::file();
         let text = std::fs::read_to_string(&state).unwrap();
         std::fs::write(&state, text.replace("Ground worker", "Boss")).unwrap();
-        let (kept, ok) = trek_core::staff::bus::load();
+        let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(!ok && kept.paused && kept.altered);
         // Written again as Trek's, the next launch still says so, until the owner resumes it.
         trek_core::staff::bus::save(&kept).unwrap();
-        let (kept, ok) = trek_core::staff::bus::load();
+        let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(ok && kept.paused && kept.altered);
         trek.update(cx, |ws, cx| {
             ws.bots.staff.staff = kept;

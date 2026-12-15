@@ -30,12 +30,21 @@ pub const LEVELS: [HandHolding; 3] = [
     HandHolding::Auto,
 ];
 
+/// The iPhone tool. Unlike the others it asks nothing of its own: a bot that has it has the phone.
+pub const PHONE: &str = "trek-phone";
+
+/// What giving a bot [`PHONE`] means, under its switch.
+pub const PHONE_MEANS: &str = "Your whole iPhone, without asking you first: it can open any app, read your messages and send texts";
+
+/// The same in passing, in a list of what a bot uses.
+pub const PHONE_MEANS_SHORT: &str = "your whole iPhone without asking, its texts too";
+
 /// Trek's own tool servers a bot can be given, with the name the owner sees. Its transcript
 /// tools (`trek-orchestrate`, without sub-agents) every bot has.
 pub const TREK_TOOLS: [(&str, &str); 14] = [
     ("trek-browser", "Browser"),
     ("trek-computer", "Computer use"),
-    ("trek-phone", "iPhone"),
+    (PHONE, "iPhone"),
     ("trek-simulator", "Simulator"),
     ("trek-video", "Video"),
     (crate::app_store_connect::SERVER, "App Store Connect"),
@@ -283,6 +292,15 @@ impl Access {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_bot_has_no_iphone_and_its_switch_says_what_it_means() {
+        let new = Access::safe();
+        assert!(!new.has(Conn::named(PHONE)) && new.connections.is_empty());
+        for said in ["whole iPhone", "without asking", "send texts"] {
+            assert!(PHONE_MEANS.contains(said), "{said}");
+        }
+    }
 
     #[test]
     fn a_bot_never_runs_at_full_access() {

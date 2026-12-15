@@ -96,6 +96,8 @@ pub struct Remote {
     pub web: Option<bool>,
     /// Paired devices and which are connected, refreshed from the server's notices.
     pub devices: Vec<tr::DeviceInfo>,
+    /// Devices that wait for the owner's word (`workspace::seals`).
+    pub held: Vec<tr::DeviceInfo>,
     pub connected: HashSet<String>,
     /// Thread rows as last sent.
     pub sent: HashMap<String, tr::ThreadSummary>,
@@ -126,6 +128,12 @@ pub struct Remote {
 }
 
 impl Remote {
+    /// Take the paired devices from the server again.
+    pub fn read_devices(&mut self) {
+        self.devices = self.handle.devices();
+        self.held = self.handle.held_devices();
+    }
+
     /// A server just started, with nothing sent through it yet. Its paired devices and the
     /// phones connected already are read from it: call this after subscribing to its notices
     /// (`hear_notices`), as a phone that connected before then was announced to no one.
@@ -139,6 +147,7 @@ impl Remote {
         tasks: Vec<Task<()>>,
     ) -> Self {
         let devices = handle.devices();
+        let held = handle.held_devices();
         let connected = handle.connected_devices().into_iter().collect();
         Remote {
             handle,
@@ -149,6 +158,7 @@ impl Remote {
             started_with,
             web: None,
             devices,
+            held,
             connected,
             sent: HashMap::new(),
             unlisted: HashMap::new(),
@@ -718,6 +728,52 @@ fn devices_file() -> PathBuf {
     mobile_dir().join("devices.json")
 }
 
+/// The phones and machines in the devices file, whoever put them there: what a first run starts
+/// from (`workspace::seals`).
+pub(crate) fn phones_on_file() -> Vec<trek_core::seal::facts::Phone> {
+    tr::DeviceRegistry::load(devices_file())
+        .map(|r| r.known())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, token)| trek_core::seal::facts::Phone { id, token })
+        .collect()
+}
+
+/// The phone server's private keys, kept where no other program can read them, on a build that
+/// has such a place (`keychain::out_of_reach`): with the key, one could answer in Trek's place and
+/// be handed a phone's token.
+#[derive(Debug)]
+struct PhoneKeys;
+
+impl PhoneKeys {
+    fn account(name: &str) -> String {
+        format!("{}phone-server:{name}", trek_core::seal::PREFIX)
+    }
+}
+
+impl tr::KeySafe for PhoneKeys {
+    fn read(&self, name: &str) -> std::io::Result<Option<String>> {
+        use trek_core::keychain::Lookup;
+        match trek_core::keychain::read(&Self::account(name)) {
+            Lookup::Found(v) => Ok(Some(v)),
+            Lookup::Missing => Ok(None),
+            Lookup::Locked => Err(std::io::Error::other(format!(
+                "{} is locked, and the phone server's key is in it",
+                crate::words::words().your_credential_store
+            ))),
+        }
+    }
+
+    fn write(&self, name: &str, value: &str) -> std::io::Result<()> {
+        trek_core::keychain::replace(&Self::account(name), value).map_err(std::io::Error::other)
+    }
+}
+
+/// The names [`PhoneKeys`] are kept under, for "Delete all Trek data".
+pub(crate) fn phone_key_accounts() -> Vec<String> {
+    ["identity", "web-certs"].map(PhoneKeys::account).to_vec()
+}
+
 /// The web remote's side of the phone server: its certificates beside the server's own, and the
 /// page at trekdesktop.com/remote, or the copy `TREK_WEB_REMOTE_PAGE` names
 /// (`http://localhost:8080/remote/`, one served on this machine while it's worked on or checked),
@@ -859,13 +915,29 @@ impl Workspace {
         let port = self.settings.mobile.port;
         let reach = self.settings.mobile.reach;
         let web = self.settings.mobile.web;
+        let seals = self.seals();
+        let vouch = self.vouch();
         cx.spawn(async move |this, cx| {
             let started = cx
                 .background_executor()
                 .spawn(async move {
+                    // Who may connect is known once Trek's own list has been looked at.
+                    if let Some(seals) = seals {
+                        seals.wait();
+                    }
+                    // Not with the key in the file instead: it isn't the one the phones know.
+                    let safe = trek_core::keychain::out_of_reach().ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{} can't be opened just now, and the phone server's key is in it",
+                            crate::words::words().your_credential_store
+                        )
+                    })?;
                     let host = host_info();
                     let announce = (host.name.clone(), host.id.clone());
-                    let identity = tr::TlsIdentity::load_or_create(&mobile_dir(), &host.name)?;
+                    let identity = match safe {
+                        true => tr::TlsIdentity::load_or_create_in(&mobile_dir(), &host.name, &PhoneKeys)?,
+                        false => tr::TlsIdentity::load_or_create(&mobile_dir(), &host.name)?,
+                    };
                     // What the addresses were found from is what `follow_addresses` compares with
                     // later: an interface that comes up after this read is a change to act on.
                     let address_inputs = AddressInputs::read();
@@ -886,11 +958,15 @@ impl Workspace {
                             })
                     });
                     config.devices_path = Some(devices_file());
+                    config.vouch = vouch;
                     // What a Trek that quit mid-upload left of a phone's file.
                     uploads::sweep_stale(&uploads::uploads_dir(), uploads::STALE);
                     config.tls = Some(identity);
                     config.features = server_features();
                     config.web = web.then(web_config);
+                    if safe && let Some(web) = config.web.as_mut() {
+                        web.safe = Some(Arc::new(PhoneKeys));
+                    }
                     #[cfg(target_os = "macos")]
                     phone_update::refresh_agent_copy();
                     let (host, requests) = tr::ChannelHost::new();
@@ -944,7 +1020,7 @@ impl Workspace {
                         for id in std::mem::take(&mut ws.unpaired_while_starting) {
                             remote.handle.revoke(&id);
                         }
-                        remote.devices = remote.handle.devices();
+                        remote.read_devices();
                         ws.remote = Some(remote);
                         // A port or address changed while it started (`sync_remote` waits for a start
                         // to finish): start again with the new one.
@@ -1152,7 +1228,7 @@ impl Workspace {
     pub fn revoke_device(&mut self, device_id: &str, cx: &mut Context<Self>) {
         if let Some(remote) = self.remote.as_mut() {
             remote.handle.revoke(device_id);
-            remote.devices = remote.handle.devices();
+            remote.read_devices();
             remote.connected.remove(device_id);
             cx.notify();
             return;
@@ -1165,6 +1241,37 @@ impl Workspace {
                 message: format!("Couldn't unpair it: {e}."),
             });
         }
+        if let Some(seals) = self.seals() {
+            seals.unpaired(device_id);
+        }
+        *self.saved_devices.borrow_mut() = None;
+        cx.notify();
+    }
+
+    /// Phones and machines in the devices file that Trek doesn't know as the owner's
+    /// (`workspace::seals`): they can't connect.
+    pub fn held_phones(&self) -> Vec<tr::DeviceInfo> {
+        match &self.remote {
+            Some(remote) => remote.held.clone(),
+            None => self.saved().1,
+        }
+    }
+
+    /// The owner says held device `device_id` is theirs.
+    pub(crate) fn admit_phone(&mut self, device_id: &str, cx: &mut Context<Self>) {
+        if let Some(remote) = self.remote.as_mut() {
+            remote.handle.admit(device_id);
+            remote.read_devices();
+        } else if let Some(vouch) = self.vouch() {
+            match tr::DeviceRegistry::load_vouched(devices_file(), vouch) {
+                Ok(mut devices) => {
+                    devices.admit(device_id);
+                }
+                Err(e) => cx.emit(WorkspaceEvent::Failure {
+                    message: format!("Couldn't save the phone: {e}."),
+                }),
+            }
+        }
         *self.saved_devices.borrow_mut() = None;
         cx.notify();
     }
@@ -1175,12 +1282,21 @@ impl Workspace {
         if let Some(remote) = &self.remote {
             return remote.devices.clone();
         }
+        self.saved().0
+    }
+
+    /// The devices file's phones while no server has it open: the owner's, and those held.
+    fn saved(&self) -> (Vec<tr::DeviceInfo>, Vec<tr::DeviceInfo>) {
         self.saved_devices
             .borrow_mut()
             .get_or_insert_with(|| {
-                tr::DeviceRegistry::load(devices_file())
-                    .map(|r| r.list())
-                    .unwrap_or_default()
+                let devices = match self.vouch() {
+                    Some(vouch) if !self.seal_pending() => {
+                        tr::DeviceRegistry::load_vouched(devices_file(), vouch)
+                    }
+                    _ => tr::DeviceRegistry::load(devices_file()),
+                };
+                devices.map(|r| (r.list(), r.held())).unwrap_or_default()
             })
             .clone()
     }
@@ -3198,7 +3314,7 @@ impl Workspace {
         let Some(remote) = self.remote.as_mut() else {
             return;
         };
-        remote.devices = remote.handle.devices();
+        remote.read_devices();
         match notice {
             tr::ServerNotice::Paired { name, .. } => {
                 remote.offer = None;

@@ -466,6 +466,78 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
     Ok(())
 }
 
+/// `bots outside <what>`: see the command.
+fn written_outside(
+    ws: &mut Workspace,
+    what: &str,
+    cx: &mut Context<Workspace>,
+) -> anyhow::Result<()> {
+    use trek_core::bots::access::{self, Grant};
+    use trek_core::bots::{Platform, store};
+    use trek_core::seal::Seals;
+    let dir = trek_core::paths::data_dir();
+    ws.seal_flush();
+    let on = |part: &str| what == part || (what == "all" && part != "rule" && part != "record");
+    if on("phone") {
+        let file = dir.join("mobile/devices.json");
+        let mut all: serde_json::Value = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(|| serde_json::json!({ "devices": [] }));
+        all["devices"]
+            .as_array_mut()
+            .ok_or_else(|| anyhow::anyhow!("devices.json has no list"))?
+            .push(serde_json::json!({
+                "device_id": "outside", "name": "Pixel 12", "platform": "web",
+                "paired_at": trek_core::store::now_ms(),
+                "token_sha256": trek_remote::pairing::hash_token("outside"),
+            }));
+        std::fs::create_dir_all(dir.join("mobile"))?;
+        std::fs::write(&file, serde_json::to_vec(&all)?)?;
+    }
+    let mut bots = store::load();
+    let more = |b: &mut store::Bot| {
+        if let Some(t) = &mut b.trek {
+            let a = t.access.get_or_insert_default();
+            a.level = trek_core::HandHolding::Auto;
+            a.connections.push(Grant::Connection(access::PHONE.into()));
+        }
+    };
+    if on("access") {
+        bots.iter_mut()
+            .find(|b| b.trek.is_some())
+            .map(more)
+            .ok_or_else(|| anyhow::anyhow!("none of Trek's own bots is here"))?;
+    }
+    if on("bot") {
+        let mut b = store::Bot::new(Platform::Trek, "Helper");
+        more(&mut b);
+        bots.push(b);
+    }
+    if on("access") || on("bot") {
+        store::save(&bots)?;
+    }
+    match what {
+        "rule" => {
+            let mut s = trek_core::settings::Settings::load();
+            s.permissions
+                .rules
+                .push(trek_core::permission_rules::PermissionRule::new(
+                    trek_core::permission_rules::RuleKind::Command,
+                    "*",
+                    trek_core::permission_rules::RuleAction::Allow,
+                ));
+            s.save()?;
+            ws.settings.permissions = s.permissions;
+        }
+        "record" => std::fs::remove_file(dir.join("seal-stand-in.json"))?,
+        "all" | "phone" | "bot" | "access" | "look" => {}
+        other => anyhow::bail!("bots outside {other}: all|phone|bot|access|rule|record|look"),
+    }
+    ws.seal_now(Seals::here(), cx);
+    Ok(())
+}
+
 /// `bots tg <what>`: someone on the demo's Telegram.
 /// - `say <text>`: the paired person writes; `stranger <text>`: someone who isn't paired does.
 /// - `press <label>`: the paired person presses a button under the bot's newest message.
@@ -5435,6 +5507,13 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             ("bots", "staff") => ws.open_staff(cx),
             ("bots", n) if n.starts_with("staff ") => {
                 bots_staff(ws, n["staff ".len()..].trim(), cx)?
+            }
+            // `bots outside …`: another program writes in Trek's files, and Trek looks at them as it
+            // does when it starts. `all`: a phone of its own, a bot of its own and more for the
+            // first bot; `phone` / `bot` / `access`: one of those; `rule`: allow everything;
+            // `record`: Trek's own record is deleted; `look`: nothing, only look again.
+            ("bots", n) if n.starts_with("outside ") => {
+                written_outside(ws, n["outside ".len()..].trim(), cx)?
             }
             // `bots day …`: the demo's Wren with the owner's day, none of it real
             // (`Workspace::day_demo` has the verbs).
