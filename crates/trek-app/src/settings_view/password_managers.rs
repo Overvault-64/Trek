@@ -2429,7 +2429,7 @@ mod tests {
             "Allowed in 1 project · not used yet"
         );
         // One bot's, beside a project's and alone.
-        let for_bot = |id: &str| Grant {
+        let for_bot = |id: &str| super::Grant {
             bot: Some(id.into()),
             ..grant("", "keychain://GITHUB_TOKEN")
         };
