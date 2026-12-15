@@ -630,6 +630,54 @@ fn what_is_sent_as_trek_opens_waits_for_the_bots_key() {
     });
 }
 
+/// A key macOS wouldn't give as Trek opened (the login keychain was locked) is asked for again as
+/// the bot is read, and as something is sent to it: nobody has to open Trek again.
+#[test]
+fn a_key_that_was_locked_is_asked_for_again() {
+    run(async |cx| {
+        let first = open(cx);
+        let (_, id) = setup(&first, cx);
+        cx.run_until_parked();
+        let account = bots::secret_account(&id);
+        let open_with_it_locked = |cx: &mut TestAppContext| {
+            trek_core::keychain::plant_locked(&account, "routine-key");
+            let trek = open(cx);
+            let grok = fake::GrokBot::new();
+            trek.update(cx, |ws, cx| {
+                ws.bots_stand_in(Platform::GrokBot, grok.arc());
+                ws.bots_ensure(cx);
+            });
+            cx.run_until_parked();
+            assert!(bots::keys_at_hand(&id) && !bots::keys_ready(&id));
+            trek.read(cx, |ws, _| assert!(ws.bots.missing_keys.contains(&id)));
+            (trek, grok)
+        };
+
+        let (trek, _) = open_with_it_locked(cx);
+        trek.update(cx, |ws, cx| ws.bot_poll(&id, cx));
+        cx.run_until_parked();
+        assert!(!bots::keys_ready(&id), "still locked");
+        trek_core::keychain::allow_outside_trek(&account);
+        trek.update(cx, |ws, cx| ws.bot_poll(&id, cx));
+        cx.run_until_parked();
+        assert_eq!(bots::read_secret(&id).as_deref(), Some("routine-key"));
+        trek.read(cx, |ws, _| assert!(ws.bots.missing_keys.is_empty()));
+
+        let (trek, grok) = open_with_it_locked(cx);
+        trek_core::keychain::allow_outside_trek(&account);
+        trek.update(cx, |ws, cx| {
+            ws.bot_send(&id, None, "good morning".into(), vec![], cx);
+        });
+        let g = grok.clone();
+        trek.wait(cx, "it to go", move |_| !g.events().is_empty())
+            .await;
+        assert_eq!(grok.events()[0]["note"], "good morning");
+        trek.read(cx, |ws, _| {
+            assert!(ws.bots.errors.is_empty(), "{:?}", ws.bots.errors);
+        });
+    });
+}
+
 /// A key is saved in the background; when that fails the bot's page says so, rather than the bot
 /// working until Trek is next opened and then not.
 #[test]

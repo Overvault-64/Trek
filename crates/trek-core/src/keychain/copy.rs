@@ -45,6 +45,15 @@ pub fn read(account: &str) -> Lookup {
         .clone()
 }
 
+/// Bring `account` to hand: as [`read`], and one that was locked is asked for again, as it may have
+/// been unlocked since (the login keychain, or the item's own access). Off the window's thread.
+pub fn fetch(account: &str) -> Lookup {
+    match at_hand(account) {
+        Some(Lookup::Locked) => read_again(account),
+        _ => read(account),
+    }
+}
+
 /// There's no `account` in the store, as it's for something just made: nobody has to ask.
 pub fn none_yet(account: &str) {
     copies().entry(account.to_string()).or_insert(Copy {
@@ -171,6 +180,7 @@ mod tests {
         super::super::plant_locked("copy-locked", "theirs");
         assert!(read("copy-locked").is_locked());
         assert!(at_hand("copy-locked").unwrap().is_locked());
+        assert!(fetch("copy-locked").is_locked(), "asked again, still so");
         super::super::unlock("copy-locked");
         assert_eq!(at_hand("copy-locked"), Some(Lookup::Found("theirs".into())));
     }

@@ -714,6 +714,17 @@ pub fn plant_locked(account: &str, value: &str) {
     }
 }
 
+/// In an isolated process, let Trek read `account` from now on, without telling it: what allowing
+/// it in Keychain Access, or unlocking the login keychain, does. Does nothing outside one.
+pub fn allow_outside_trek(account: &str) {
+    if crate::paths::isolated()
+        && let Some(item) = memory::items().get_or_insert_default().get_mut(account)
+        && let memory::Item::Theirs(v) = item
+    {
+        *item = memory::Item::Ours(std::mem::take(v));
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     //! The login keychain through Security.framework. Quiet calls run with

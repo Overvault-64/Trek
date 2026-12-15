@@ -1883,7 +1883,11 @@ impl Workspace {
             .chain(staff.past.keys())
             .cloned()
             .collect();
-        self.bots.staff = StaffState::default();
+        self.bots.staff = StaffState {
+            // Made here: there's no file to ask about before anything is sent.
+            checked: true,
+            ..Default::default()
+        };
         self.staff_save();
         for t in threads {
             self.archive_quietly(&t, cx);

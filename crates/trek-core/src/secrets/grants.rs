@@ -212,7 +212,7 @@ pub fn key() -> Option<[u8; 32]> {
     // Two of the first calls at once would each make one.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    match keychain::copy::read(KEY_ACCOUNT) {
+    match keychain::copy::fetch(KEY_ACCOUNT) {
         Lookup::Found(text) => from_hex(&text),
         Lookup::Locked => None,
         Lookup::Missing => {
@@ -228,11 +228,6 @@ pub fn key() -> Option<[u8; 32]> {
 /// [`key`] if it's in memory, without asking the Keychain: for the window's thread.
 pub fn key_at_hand() -> Option<[u8; 32]> {
     from_hex(&crate::keychain::copy::at_hand(KEY_ACCOUNT)?.found()?)
-}
-
-/// Whether the Keychain was asked for [`key`] since Trek started.
-pub fn key_was_read() -> bool {
-    crate::keychain::copy::at_hand(KEY_ACCOUNT).is_some()
 }
 
 fn message(grant: &Grant) -> String {

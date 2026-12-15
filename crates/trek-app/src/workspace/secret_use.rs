@@ -1032,16 +1032,21 @@ impl Workspace {
     }
 
     fn secret_use(&mut self, ask: Ask, to: To, cx: &mut Context<Self>) {
-        // Trek has just opened, and the key the saved grants are sealed with isn't here yet.
-        if !self.settings.secrets.grants.is_empty() && !grants::key_was_read() {
+        // The key the saved grants are sealed with isn't here: Trek has just opened, or it was
+        // locked then and may not be now.
+        if !self.settings.secrets.grants.is_empty() && grants::key_at_hand().is_none() {
             let key = cx.background_spawn(async { grants::key() });
             cx.spawn(async move |this, cx| {
                 key.await;
-                let _ = this.update(cx, |ws, cx| ws.secret_use(ask, to, cx));
+                let _ = this.update(cx, |ws, cx| ws.secret_use_now(ask, to, cx));
             })
             .detach();
             return;
         }
+        self.secret_use_now(ask, to, cx);
+    }
+
+    fn secret_use_now(&mut self, ask: Ask, to: To, cx: &mut Context<Self>) {
         // The user's deny rules hold for what Trek runs, as for the agent's own commands.
         if ask.mode == Mode::Run {
             let call = run::rules_call(&ask.command);

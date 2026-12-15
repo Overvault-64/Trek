@@ -101,6 +101,8 @@ pub struct BotsState {
     /// Bots whose credential wasn't in the keychain when they were read (or given since): they
     /// need it again before Trek can reach them.
     pub missing_keys: HashSet<String>,
+    /// Bots whose keys are being read (`Workspace::bots_keys_fetch`).
+    keys_asked: HashSet<String>,
     /// The bots working together (`super::bot_staff`).
     pub staff: super::bot_staff::StaffState,
 }
@@ -171,11 +173,14 @@ impl Workspace {
     }
 
     /// Read these bots' keys off the window's thread, then get to the bots: nothing goes to one
-    /// or comes from it before. A key joins what's scrubbed before it's ever used.
-    fn bots_keys_fetch(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+    /// or comes from it before. A key joins what's scrubbed before it's ever used. Again for one
+    /// that was locked, which it may not be any more.
+    fn bots_keys_fetch(&mut self, mut ids: Vec<String>, cx: &mut Context<Self>) {
+        ids.retain(|id| self.bots.keys_asked.insert(id.clone()));
         if ids.is_empty() {
             return;
         }
+        let first = !ids.iter().all(|id| bots::keys_at_hand(id));
         let fetched = cx.background_spawn(async move {
             ids.iter().for_each(|id| bots::fetch_keys(id));
             ids
@@ -183,18 +188,24 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let ids = fetched.await;
             let _ = this.update(cx, |ws, cx| {
+                let mut changed = first;
                 for id in &ids {
+                    ws.bots.keys_asked.remove(id);
                     let Some(b) = ws.bot(id).cloned() else {
                         continue;
                     };
                     // Muse has none: it's signed in to on its own page.
                     if b.platform == Platform::Muse {
                         ws.muse_connect(cx);
-                    } else if b.platform != Platform::Custom && bots::read_secret(&b.id).is_none() {
-                        ws.bots.missing_keys.insert(b.id.clone());
+                    } else if bots::read_secret(id).is_some() {
+                        changed |= ws.bots.missing_keys.remove(id);
+                    } else if b.platform != Platform::Custom {
+                        changed |= ws.bots.missing_keys.insert(id.clone());
                     }
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -887,13 +898,11 @@ impl Workspace {
     ) -> Result<(), String> {
         let bot = bot.clone();
         let id = bot.id.as_str();
-        let said = text.clone();
-        if bot.paused {
-            return Err("This bot is paused: resume it to send.".into());
-        }
-        if !bots::keys_at_hand(id) {
-            // Trek has just opened and is still reading its keys: it goes as soon as they're here.
+        if !bot.paused && !bots::keys_ready(id) {
+            // Trek has just opened and is still reading its keys (or they were locked then): it
+            // goes as soon as they're here.
             let its = id.to_string();
+            let said = text.clone();
             let fetched = cx.background_spawn(async move { bots::fetch_keys(&its) });
             cx.spawn(async move |this, cx| {
                 fetched.await;
@@ -901,7 +910,7 @@ impl Workspace {
                     let Some(bot) = ws.bot(&bot.id).cloned() else {
                         return;
                     };
-                    let sent = ws.bot_send_out(&bot, conversation, text, files, staff.clone(), cx);
+                    let sent = ws.bot_send_now(&bot, conversation, text, files, staff.clone(), cx);
                     if let Err(why) = sent {
                         match &staff {
                             Some(run) => ws.staff_run_failed(run, &why, cx),
@@ -913,6 +922,25 @@ impl Workspace {
             })
             .detach();
             return Ok(());
+        }
+        self.bot_send_now(&bot, conversation, text, files, staff, cx)
+    }
+
+    /// The same, with the keys Trek has.
+    fn bot_send_now(
+        &mut self,
+        bot: &Bot,
+        conversation: Option<String>,
+        text: String,
+        files: Vec<PathBuf>,
+        staff: Option<bots::StaffTask>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let bot = bot.clone();
+        let id = bot.id.as_str();
+        let said = text.clone();
+        if bot.paused {
+            return Err("This bot is paused: resume it to send.".into());
         }
         let Some(credential) = self.credential(&bot) else {
             let why = if bot.replies.is_some() && bots::read_reply_route(id).is_none() {
@@ -1563,9 +1591,12 @@ impl Workspace {
         let Some(p) = self.provider(bot.platform) else {
             return;
         };
-        // Still being read, as Trek has just opened: the next round has them.
-        if !bots::keys_at_hand(id) {
-            return;
+        // Still being read, as Trek has just opened, or locked then: the next round has them.
+        if !bots::keys_ready(id) {
+            self.bots_keys_fetch(vec![id.to_string()], cx);
+            if !bots::keys_at_hand(id) {
+                return;
+            }
         }
         let Some(credential) = self.credential(&bot) else {
             return;
@@ -2194,6 +2225,7 @@ impl Workspace {
         Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         for b in self.bots.bots.clone() {
+            bots::no_keys_yet(&b.id);
             self.bot_log_save(&b.id);
         }
         self.groups_demo(cx);

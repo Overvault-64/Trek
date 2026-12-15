@@ -738,11 +738,18 @@ pub fn keys_at_hand(bot_id: &str) -> bool {
     (key_accounts(bot_id).iter()).all(|a| crate::keychain::copy::at_hand(a).is_some())
 }
 
+/// Whether they're in memory and none was locked: one that was may have been unlocked since, so
+/// [`fetch_keys`] is worth another go.
+pub fn keys_ready(bot_id: &str) -> bool {
+    (key_accounts(bot_id).iter())
+        .all(|a| crate::keychain::copy::at_hand(a).is_some_and(|k| !k.is_locked()))
+}
+
 /// Bring bot `bot_id`'s keys into memory, and have them cut from anything that leaves Trek: off
 /// the window's thread.
 pub fn fetch_keys(bot_id: &str) {
     for account in key_accounts(bot_id) {
-        crate::keychain::copy::read(&account);
+        crate::keychain::copy::fetch(&account);
     }
     read_secret(bot_id);
     read_reply_route(bot_id);
