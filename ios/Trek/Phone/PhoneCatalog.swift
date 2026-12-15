@@ -33,7 +33,7 @@ nonisolated enum PhoneCatalog {
 
     static let huggingFace = PhoneProviderInfo(
         id: HuggingFace.id, name: "Hugging Face", baseURL: "https://router.huggingface.co/v1", wire: .openAIChat,
-        keyHint: "access token", keysPage: HuggingFace.tokensPage, starters: [],
+        keyHint: "hf_…", keysPage: HuggingFace.tokensPage, starters: [],
         blurb: "Open models in the cloud, on your Hugging Face account")
 
     static let desktop: [PhoneProviderInfo] = [

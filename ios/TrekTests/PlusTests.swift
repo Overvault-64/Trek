@@ -335,6 +335,44 @@ struct DeviceModelPlusTests {
         }
     }
 
+    /// OpenAI opens ChatGPT plan use to open-source apps, and those terms don't cover offering it
+    /// as a paid feature (docs/PHONE_STANDALONE.md, "ChatGPT plan"). So it's free in Trek, starting
+    /// a thread with it included. If this fails, what changed put it behind Trek Plus: undo that.
+    @Test func theUsersChatGPTPlanIsNeverBehindPlus() {
+        let (model, link) = phone(.free)
+        let chatGPT = PhoneAgents.chatGPT
+        #expect(!model.allows(.deviceModels) && !model.allows(.newThreads))
+        #expect(!AppModel.isDeviceModel(chatGPT, onPhone: true))
+        #expect(model.mayRun(chatGPT, on: link) && model.mayStart(chatGPT, on: link))
+        // The exception is that plan on this phone, and nothing else.
+        #expect(!model.mayStart(PhoneAgents.onDevice, on: link) && !model.mayStart(router, on: link) && !model.mayStart("direct:openai", on: link))
+        let mac = HostLink(paired: .demo, backend: RecordingBackend())
+        #expect(!model.mayStart(chatGPT, on: mac) && !model.mayStart("codex", on: mac))
+
+        model.sharingConsent = SharingConsent(version: SharingConsent.currentVersion,
+                                              recipients: [SharingRecipient.onPhone(key: chatGPT, name: nil).id], at: Date())
+        let t = link.qualified("p-3")
+        model.threads.append(summary(t, agent: chatGPT))
+        let messages: [ClientMessage] = [
+            .newThread(projectId: link.qualified(""), agent: chatGPT, model: "gpt", text: "hi", worktree: false, effort: nil, access: nil, plan: false, images: []),
+            .send(threadId: t, text: "more", mode: nil, images: []),
+            .turnAction(threadId: t, itemId: "i1", action: .retry),
+            .setPrefs(threadId: link.qualified("p-1"), agent: chatGPT, model: "gpt", effort: nil, access: nil, plan: nil),
+            .setPrefs(threadId: t, agent: nil, model: "another", effort: nil, access: nil, plan: nil),
+        ]
+        for message in messages {
+            model.paywall = nil
+            let heard = reply(model, message)
+            #expect(heard != PlusFeature.deviceModels.reason && heard != PlusFeature.newThreads.reason, "\(message)")
+            #expect(model.paywall == nil, "\(message)")
+        }
+        // As the New thread sheet starts one.
+        model.newThread(project: link.qualified(""), agent: chatGPT, model: "gpt", text: "hi", worktree: false) { _ in }
+        #expect(model.paywall == nil)
+        model.newThread(project: link.qualified(""), agent: PhoneAgents.onDevice, model: nil, text: "hi", worktree: false) { _ in }
+        #expect(model.paywall == PaywallAsk(feature: .newThreads), "every other way to start one is as it was")
+    }
+
     @Test func freeChoosingAModelKeepsTheOneItHad() {
         let (model, link) = phone(.free)
         let p1 = link.qualified("p-1")

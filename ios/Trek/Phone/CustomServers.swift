@@ -15,10 +15,7 @@ nonisolated struct CustomServer: Codable, Equatable, Identifiable, Hashable, Sen
     var agentKey: String { "direct:\(keyName)" }
 
     /// Its host and port, which a yes to send there is for.
-    var place: String {
-        guard let u = URL(string: baseURL), let host = u.host() else { return baseURL }
-        return u.port.map { "\(host):\($0)" } ?? host
-    }
+    var place: String { URL(string: baseURL).flatMap(CustomServers.place) ?? baseURL }
 
     var isNearby: Bool { URL(string: baseURL)?.host().map(CustomServers.isLocal) ?? false }
 
@@ -121,6 +118,13 @@ nonisolated enum CustomServers {
         return out
     }
 
+    /// An address's host and port, an IPv6 one in its brackets.
+    static func place(_ u: URL) -> String? {
+        guard let h = u.host() else { return nil }
+        let host = h.contains(":") ? "[\(h)]" : h
+        return u.port.map { "\(host):\($0)" } ?? host
+    }
+
     /// Where an address is: its scheme, host and port. A key given for one goes to no other.
     static func origin(_ base: String) -> String {
         guard let u = URL(string: base) else { return base }
@@ -174,7 +178,7 @@ nonisolated enum CustomServerCheck: Equatable, Sendable {
 
     static func run(_ baseURL: String, key: String, session: URLSession = .shared) async -> CustomServerCheck {
         guard let url = URL(string: baseURL + "/models"), let host = url.host() else { return .failed("That isn't an address Trek can read.") }
-        let place = url.port.map { "\(host):\($0)" } ?? host
+        let place = CustomServers.place(url) ?? host
         var req = URLRequest(url: url, timeoutInterval: 12)
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }

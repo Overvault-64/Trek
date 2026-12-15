@@ -8,7 +8,7 @@ import MLXVLM
 /// seen in the search. What's downloaded later is that commit, whatever the repository has by then.
 nonisolated enum HubSearch {
     /// How many repositories a search reads.
-    static let limit = 40
+    static let limit = 100
 
     static func url(_ query: String) -> URL {
         var c = URLComponents(string: "https://huggingface.co/api/models")!
@@ -16,7 +16,7 @@ nonisolated enum HubSearch {
                         URLQueryItem(name: "limit", value: "\(limit)")]
         let words = terms(query)
         if !words.isEmpty { c.queryItems!.append(URLQueryItem(name: "search", value: words)) }
-        for field in ["config", "gated", "sha", "cardData", "downloads", "pipeline_tag", "siblings"] {
+        for field in ["config", "gated", "sha", "cardData", "downloads", "pipeline_tag", "siblings", "safetensors"] {
             c.queryItems!.append(URLQueryItem(name: "expand[]", value: field))
         }
         return c.url!
@@ -30,7 +30,8 @@ nonisolated enum HubSearch {
         return q.split(separator: "/").dropFirst().prefix(2).joined(separator: "/")
     }
 
-    /// The models found that run here, most downloaded first. Their sizes aren't known yet (`size`).
+    /// The models found that run here, most downloaded first. Their sizes are worked out from what
+    /// the search says of their weights; `size` reads the real one.
     static func search(_ query: String, session: URLSession = .shared) async throws -> [LocalModel] {
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: URLRequest(url: url(query), timeoutInterval: 20)) } catch let e as URLError {
@@ -74,11 +75,33 @@ nonisolated enum HubSearch {
         let card = m["cardData"] as? [String: Any] ?? [:]
         let licence = licence(card, id: id)
         let owner = id.split(separator: "/").first.map(String.init) ?? ""
-        return LocalModel(id: id, name: name(id), revision: sha, bytes: 0, use: sees ? .vision : .chat, blurb: "By \(owner)",
+        return LocalModel(id: id, name: name(id), revision: sha, bytes: weight(m["safetensors"], config: config), use: sees ? .vision : .chat, blurb: "By \(owner)",
                           license: licence.name, licenseURL: licence.url,
                           tools: ToolCallFormat.inferred(fromChatTemplate: template) != nil || (template.contains("tools") && type == "llama"),
-                          vision: sees, thinking: template.contains("<think>"), family: type,
+                          vision: sees, thinking: thinks(id, template), family: type,
                           gated: isGated(m["gated"]))
+    }
+
+    /// Its template can ask it to think, or its name says it does. Naming `<think>` alone isn't it:
+    /// a template that only takes old thoughts out does too.
+    static func thinks(_ id: String, _ template: String) -> Bool {
+        let name = id.lowercased()
+        return template.contains("enable_thinking") || ["thinking", "reasoning", "-r1"].contains(where: name.contains)
+    }
+
+    /// How large the weights are, from how many numbers of each kind they hold: a quantised one
+    /// takes its bits and half a bit more (a scale and an offset for each 64). 0 when it isn't said.
+    static func weight(_ v: Any?, config: [String: Any]) -> Int64 {
+        guard let counts = (v as? [String: Any])?["parameters"] as? [String: Any] else { return 0 }
+        let bits = ((config["quantization_config"] ?? config["quantization"]) as? [String: Any])?["bits"] as? NSNumber
+        let sizes: [String: Double] = ["F64": 8, "I64": 8, "F32": 4, "I32": 4, "F16": 2, "BF16": 2, "I16": 2, "U16": 2, "I8": 1, "U8": 1, "BOOL": 1]
+        var total = 0.0
+        for (kind, n) in counts {
+            guard let n = (n as? NSNumber)?.doubleValue else { continue }
+            // MLX packs quantised weights into 32-bit words, and the count is of the weights.
+            total += n * (kind == "U32" ? bits.map { ($0.doubleValue + 0.5) / 8 } ?? 4 : sizes[kind] ?? 2)
+        }
+        return Int64(total)
     }
 
     /// The template the model is talked to by: in its tokenizer's settings, or a file of its own.

@@ -91,18 +91,19 @@ struct LocalModelsView: View {
                 Label(searchFailed, systemImage: "wifi.exclamationmark").foregroundStyle(Trek.muted)
                 Button("Try again") { Task { await search(now: true) } }
             } else if let found {
-                if found.isEmpty {
-                    Text("Nothing that runs on an \(ThisDevice.noun) goes by that name. Try part of it, like “qwen” or “gemma”.")
+                let fitting = found.filter { LocalModels.fits(sized($0), budget: budget) }
+                let large = found.filter { !LocalModels.fits(sized($0), budget: budget) }
+                if fitting.isEmpty {
+                    Text(large.isEmpty ? "No model that runs in Trek goes by that name. Try part of it, like “qwen” or “gemma”."
+                         : "None by that name fits this \(ThisDevice.noun).")
                         .foregroundStyle(Trek.muted)
                         .accessibilityIdentifier("hub-nothing")
                 }
-                ForEach(found) { m in
-                    row(sized(m))
-                        .task {
-                            guard !LocalModels.isRecommended(m), hubSizes[m.id] == nil else { return }
-                            let size = await HubSearch.size(m)
-                            if !Task.isCancelled { hubSizes[m.id] = size ?? 0 }
-                        }
+                ForEach(fitting) { hit($0) }
+                if !large.isEmpty {
+                    DisclosureGroup("\(large.count) too large for this \(ThisDevice.noun)") { ForEach(large) { hit($0) } }
+                        .foregroundStyle(Trek.muted)
+                        .accessibilityIdentifier("hub-large")
                 }
             } else {
                 HStack(spacing: 10) {
@@ -111,7 +112,7 @@ struct LocalModelsView: View {
                 }
             }
         } header: {
-            if searching, found != nil { Text("Searching…") } else if let found, !found.isEmpty { Text("\(found.count) that can run in Trek") }
+            if searching, found != nil { Text("Searching…") } else if let found, !found.isEmpty { Text("On Hugging Face") }
         } footer: {
             if let found, !found.isEmpty {
                 Text("From people and companies on Hugging Face, most downloaded first. Trek hasn't tried these, unlike the recommended ones.\(plusWords)")
@@ -120,11 +121,21 @@ struct LocalModelsView: View {
         }
     }
 
-    /// With the size read for it: the one it was added at, the recommended one's, else the Hub's.
+    private func hit(_ m: LocalModel) -> some View {
+        row(sized(m))
+            .task {
+                guard !LocalModels.isRecommended(m), hubSizes[m.id] == nil else { return }
+                let size = await HubSearch.size(m)
+                if !Task.isCancelled { hubSizes[m.id] = size ?? 0 }
+            }
+    }
+
+    /// With the size read for it: the one it was added at, the recommended one's, the Hub's, else
+    /// what the search made of it.
     private func sized(_ m: LocalModel) -> LocalModel {
         if let known = LocalModels.entry(m.id) { return known }
         var m = m
-        m.bytes = hubSizes[m.id] ?? 0
+        if let read = hubSizes[m.id], read > 0 { m.bytes = read }
         return m
     }
 
@@ -160,8 +171,7 @@ struct LocalModelsView: View {
 
     /// A model whose owner asks who downloads it: what to do about that.
     @ViewBuilder private func gate(_ m: LocalModel) -> some View {
-        Label(connected ? "Its owner asks you to agree to its terms first." : "Its owner asks who downloads it. Connect your Hugging Face account, then agree to its terms.",
-              systemImage: "lock")
+        Text(connected ? "Its owner asks you to agree to its terms first." : "Its owner asks who downloads it. Connect your Hugging Face account, then agree to its terms.")
             .font(.ui(.caption)).foregroundStyle(Trek.muted)
             .fixedSize(horizontal: false, vertical: true)
         BesideOrOver(spacing: 16) {
@@ -196,7 +206,7 @@ struct LocalModelsView: View {
             .font(.ui(.caption))
             .foregroundStyle(Trek.muted)
             if !fits {
-                Label("Needs \(LocalModels.memory(m.memoryNeeded)) of memory: more than this \(ThisDevice.noun) gives an app", systemImage: "memorychip")
+                Text("Needs \(LocalModels.memory(m.memoryNeeded)) of memory: more than this \(ThisDevice.noun) gives an app")
                     .font(.ui(.caption)).foregroundStyle(Trek.muted)
             }
             if m.gated, fits, state != .ready, !state.isActive { gate(m) }
@@ -224,6 +234,7 @@ struct LocalModelsView: View {
             }
         }
         .padding(.vertical, 4)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("local-\(m.id)")
     }
@@ -249,7 +260,12 @@ struct LocalModelsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Stop downloading \(m.name)")
         case .idle, .failed:
-            if m.bytes == 0 {
+            if m.bytes == 0 || (LocalModels.entry(m.id) == nil && hubSizes[m.id] == nil) {
+                // Its exact size is being read: a download is measured against it.
+                ProgressView().controlSize(.small)
+                    .opacity(hubSizes[m.id] == nil ? 1 : 0)
+            } else if m.gated, !connected {
+                // Its row says what it takes first.
                 EmptyView()
             } else if fits {
                 Button {
@@ -257,7 +273,7 @@ struct LocalModelsView: View {
                     guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }
                     store.download(m)
                 } label: {
-                    Label(state == .idle ? "Get" : "Retry", systemImage: "arrow.down.circle")
+                    Text(state == .idle ? "Get" : "Retry")
                         .font(.ui(.subheadline).weight(.semibold))
                 }
                 .buttonStyle(.bordered)
@@ -271,8 +287,11 @@ struct LocalModelsView: View {
     }
 
     private func badge(_ text: String, _ symbol: String) -> some View {
-        Label(text, systemImage: symbol)
-            .labelStyle(.titleAndIcon)
+        // Not a Label: a list gives a label's icon a column of its own.
+        HStack(spacing: 4) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(text)
+        }
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Trek.foreground.opacity(0.06), in: Capsule())
