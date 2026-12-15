@@ -285,7 +285,7 @@ impl BotsView {
             t => t,
         };
         let drafts = match tab {
-            Tab::Requests => self.draft_cards(cx),
+            Tab::Requests => self.post_cards(cx),
             _ => vec![],
         };
         let mut body = if tab == Tab::Trail {

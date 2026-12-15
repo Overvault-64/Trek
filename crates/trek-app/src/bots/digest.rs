@@ -451,17 +451,17 @@ impl BotsView {
     // ---------- drafts ----------
 
     /// The posts waiting for the owner, newest first.
-    pub(super) fn draft_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn post_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let drafts = self.workspace.read(cx).staff().drafts.clone();
         drafts
             .iter()
             .rev()
             .enumerate()
-            .map(|(i, d)| self.draft_card(i, d, cx))
+            .map(|(i, d)| self.post_card(i, d, cx))
             .collect()
     }
 
-    fn draft_card(&self, i: usize, d: &Draft, cx: &mut Context<Self>) -> AnyElement {
+    fn post_card(&self, i: usize, d: &Draft, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let bot = self.workspace.read(cx).bot(&d.from).cloned();
         let name = bot.as_ref().map_or("A bot".into(), |b| b.name.clone());
