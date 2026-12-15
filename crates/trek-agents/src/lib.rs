@@ -29,8 +29,8 @@ pub use claude::Replay as ClaudeReplay;
 pub use codex::SANDBOX_SETUP_NOTICE as CODEX_SANDBOX_SETUP_NOTICE;
 pub use codex::list_models as codex_models;
 pub use direct::{
-    KeyCheck, cache_direct_models, cached_direct_models, check_api_key, direct_provider_models,
-    level_would_ask, load_all_cached_direct_models,
+    KeyCheck, NeedsWorkspace, cache_direct_models, cached_direct_models, check_api_key,
+    direct_provider_models, level_would_ask, load_all_cached_direct_models,
 };
 /// The Direct harness's agent loop with its options exposed: a key given rather than read from
 /// the keychain, another endpoint, the tools run elsewhere (`ToolExecutor`), and an `Observer`
