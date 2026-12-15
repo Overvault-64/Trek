@@ -452,10 +452,16 @@ impl HeldWindowEvents {
             return DispatchEventResult::default();
         }
         self.deliver_held(handle, cx);
-        handle
-            .update(cx, |_, window, cx| event.deliver(window, cx))
-            .log_err()
-            .unwrap_or_default()
+        match handle.update(cx, |_, window, cx| event.deliver(window, cx)) {
+            Ok(result) => result,
+            // The platform can send a window one more event while it closes (Windows does, its
+            // activation say), or one held before it did can close it. A window that has gone
+            // takes nothing, as in `deliver_held`, and that's no error.
+            Err(_) => {
+                log::debug!("a window event arrived for a window that has gone");
+                DispatchEventResult::default()
+            }
+        }
     }
 
     fn hold(&self, event: HeldWindowEvent) {
