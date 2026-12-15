@@ -152,6 +152,9 @@ nonisolated enum CustomServers {
             return first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
         }
         let parts = h.split(separator: ".", omittingEmptySubsequences: false)
+        // Plain decimals only: a system may read 010.8.8.8 or 0x08080808 as a public address.
+        if parts.allSatisfy({ $0.first?.isNumber == true && ($0.hasPrefix("0x") || $0.allSatisfy(\.isNumber)) }),
+           parts.count != 4 || parts.contains(where: { UInt8($0).map(String.init) != String($0) }) { return false }
         if parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) {
             let b = parts.compactMap { UInt8($0) }
             switch (b[0], b[1]) {
@@ -163,7 +166,7 @@ nonisolated enum CustomServers {
             }
         }
         // Names only a local network or tailnet answers for.
-        if parts.count == 1 { return !h.isEmpty && !h.allSatisfy(\.isNumber) }
+        if parts.count == 1 { return !h.isEmpty }
         return [".local", ".lan", ".home.arpa", ".internal", ".ts.net"].contains { h.hasSuffix($0) }
     }
 }

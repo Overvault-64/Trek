@@ -248,7 +248,7 @@ struct ChatGPTTests {
     }
 
     @Test func aFinishedSignInEndsHereAndAPassingFaultDoesnt() async throws {
-        let host = Self.place(), vault = Self.vault(), a = Self.account(expires: 10)
+        let host = Self.place(), vault = Self.vault(), a = Self.account(expires: 1)
         vault.save(a)
         let service = Self.service(host, vault)
         StubWeb.on(host) { _, web in web.respond(status: 500, body: "{}") }
@@ -275,6 +275,42 @@ struct ChatGPTTests {
             #expect(count.value == tries && kept?.signedIn == false && kept?.refreshToken == nil && kept?.idToken == nil)
             vault.forget(a.id)
         }
+    }
+
+    /// Nothing runs on a token being given up, and a sign-in that comes back meanwhile stays.
+    @Test func signingOutStopsItsUseAtOnceAndLeavesANewSignInAlone() async throws {
+        let host = Self.place(), vault = Self.vault(), a = Self.account()
+        vault.save(a)
+        let seen = Counter()
+        StubWeb.on(host) { _, web in
+            if vault.account(a.id)?.signedIn == false { seen.add() }
+            var again = a
+            again.refreshToken = "new"
+            vault.save(again)
+            web.respond(body: "")
+        }
+        #expect(await Self.service(host, vault).signOut(a.id))
+        #expect(seen.value == 1, "cleared before OpenAI is told")
+        #expect(vault.account(a.id)?.refreshToken == "new")
+        vault.forget(a.id)
+    }
+
+    @Test func aRenewalAheadOfTimeThatFailsLeavesTheTokenInUse() async throws {
+        let host = Self.place(), vault = Self.vault(), a = Self.account(expires: 90)
+        vault.save(a)
+        StubWeb.on(host) { _, web in web.respond(status: 500, body: "{}") }
+        let service = Self.service(host, vault)
+        #expect(try await service.token(for: a.id) == a.accessToken)
+        await #expect(throws: PhoneProviderError.self, "but not once it was refused") { try await service.token(for: a.id, refused: a.accessToken) }
+        vault.forget(a.id)
+    }
+
+    @Test func aClientOpenAIForgotIsntAskedWithAgain() async throws {
+        let host = Self.place(), vault = Self.vault(), a = Self.account(expires: 1)
+        vault.save(a)
+        StubWeb.on(host) { _, web in web.respond(status: 401, body: #"{"error":"invalid_client"}"#) }
+        await #expect(throws: PhoneProviderError.self) { try await Self.service(host, vault).token(for: a.id) }
+        #expect(vault.accounts().isEmpty)
     }
 
     @Test func onlyModelsMeantToBeShownAreListed() {

@@ -24,7 +24,7 @@ struct OwnModelsTests {
     @Test func plainHTTPIsForTheUsersOwnNetworkOnly() {
         for h in ["localhost", "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.0.9", "169.254.3.4", "100.64.0.1", "100.127.255.254", "::1", "fd7a:115c:a1e0::1", "fe80::1",
                   "printer", "a.local", "a.lan", "a.home.arpa", "a.internal", "a.b.ts.net"] { #expect(CustomServers.isLocal(h), "\(h)") }
-        for h in ["example.com", "100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1", "2606:4700::1", "3232235777", "evil-ts.net", "a.local.example.com"] { #expect(!CustomServers.isLocal(h), "\(h)") }
+        for h in ["example.com", "100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1", "2606:4700::1", "3232235777", "0x08080808", "010.8.8.8", "10.1", "0xa.0.0.1", "evil-ts.net", "a.local.example.com"] { #expect(!CustomServers.isLocal(h), "\(h)") }
     }
 
     /// The same places iOS itself lets plain http go: an address Trek takes must not then be

@@ -279,7 +279,10 @@ actor ChatGPTService {
             ("code_verifier", attempt.verifier), ("redirect_uri", attempt.redirect), ("resource", ChatGPTEndpoints.resource),
         ])
         guard status == 200, let tokens = ChatGPTTokens(data) else {
-            if Self.errorCode(data) == "invalid_client" { vault.pending = nil }
+            if Self.errorCode(data) == "invalid_client" {
+                vault.pending = nil
+                if let account = attempt.account { unknown(account.id) }
+            }
             throw PhoneProviderError(message: "ChatGPT didn't accept the sign-in (\(status)). Try again.")
         }
         guard let idToken = tokens.id else { throw PhoneProviderError(message: "ChatGPT didn't say whose account this is. Try again.") }
@@ -326,7 +329,13 @@ actor ChatGPTService {
         }
         // Its own task: a turn that's stopped doesn't stop a renewal half way, which would lose
         // the new refresh token and sign the user out.
-        let task = Task { try await self.renew(a, refresh) }
+        let task = Task {
+            do { return try await self.renew(a, refresh) } catch {
+                // Renewed ahead of time, and that failed: the one in hand is good for a little yet.
+                guard access != refused, left > 5, self.vault.account(id)?.accessToken == access else { throw error }
+                return access
+            }
+        }
         refreshing[id] = task
         defer { refreshing[id] = nil }
         return try await task.value
@@ -339,14 +348,21 @@ actor ChatGPTService {
             ("grant_type", "refresh_token"), ("client_id", a.clientID), ("refresh_token", refresh), ("resource", ChatGPTEndpoints.resource),
         ])
         // The account as it is now: it may have been signed out meanwhile.
-        guard var now = vault.account(a.id), now.refreshToken == refresh else { throw Self.signedOut }
+        guard var now = vault.account(a.id), now.refreshToken == refresh else {
+            // Signed out: the token that came too late to be ended with the rest is ended here.
+            if vault.account(a.id)?.signedIn != true, status == 200, let late = ChatGPTTokens(data)?.refresh { _ = await revoke(late, a.clientID) }
+            throw Self.signedOut
+        }
         guard status == 200, let t = ChatGPTTokens(data) else {
             let code = Self.errorCode(data)
             if let code, Self.unusable.contains(code) {
                 expire(now)
                 throw Self.signedOut
             }
-            if code == "invalid_client" { throw PhoneProviderError(message: "ChatGPT doesn't know this Trek any more. Sign out in Settings › \(ThisDevice.name) › ChatGPT, then sign in again.") }
+            if code == "invalid_client" {
+                unknown(a.id)
+                throw Self.signedOut
+            }
             throw PhoneProviderError(message: "ChatGPT couldn't renew your sign-in just now (\(status)). Try again in a moment.")
         }
         now.accessToken = t.access
@@ -375,30 +391,39 @@ actor ChatGPTService {
         ChatGPTAccounts.announce()
     }
 
+    /// OpenAI doesn't know the client id any more, so no sign-in with it can work: the account goes,
+    /// and the next sign-in registers Trek anew.
+    private func unknown(_ id: String) {
+        vault.forget(id)
+        ChatGPTAccounts.announce()
+    }
+
     // MARK: Sign out
 
-    /// Ends the session at OpenAI, then clears its tokens here whatever came of that. False when
-    /// OpenAI couldn't be told.
+    /// Clears the tokens here, so nothing more is asked with them, then ends the session at OpenAI.
+    /// False when OpenAI couldn't be told.
     func signOut(_ id: String) async -> Bool {
+        let done = await BackgroundWork.begin("ChatGPT sign-out")
+        defer { done() }
         _ = try? await refreshing[id]?.value
         guard let a = vault.account(id) else { return true }
-        var confirmed = a.refreshToken == nil
-        if let refresh = a.refreshToken {
-            for wait in [0, 1, 3] {
-                if wait > 0 { try? await pause(.seconds(wait)) }
-                guard let (_, status) = try? await post(endpoints.revoke, [
-                    ("token", refresh), ("token_type_hint", "refresh_token"), ("client_id", a.clientID),
-                ]) else { continue }
-                if status == 200 { confirmed = true }
-                // A 5xx may pass; anything else is its answer.
-                if status < 500 { break }
-            }
+        var now = a
+        now.clearTokens()
+        vault.save(now)
+        guard let refresh = a.refreshToken else { return true }
+        return await revoke(refresh, a.clientID)
+    }
+
+    private func revoke(_ refresh: String, _ clientID: String) async -> Bool {
+        for wait in [0, 1, 3] {
+            if wait > 0 { try? await pause(.seconds(wait)) }
+            guard let (_, status) = try? await post(endpoints.revoke, [
+                ("token", refresh), ("token_type_hint", "refresh_token"), ("client_id", clientID),
+            ]) else { continue }
+            // A 5xx may pass; anything else is its answer.
+            if status < 500 { return status == 200 }
         }
-        if var now = vault.account(id) {
-            now.clearTokens()
-            vault.save(now)
-        }
-        return confirmed
+        return false
     }
 
     // MARK: Models
@@ -410,7 +435,7 @@ actor ChatGPTService {
             var req = URLRequest(url: endpoints.api.appending(path: "models"), timeoutInterval: 30)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let data: Data, response: URLResponse
-            do { (data, response) = try await session.data(for: req) } catch let e as URLError {
+            do { (data, response) = try await session.data(for: req, delegate: StayPut()) } catch let e as URLError {
                 throw PhoneProviderError(message: "ChatGPT couldn't be reached: \(e.localizedDescription)")
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

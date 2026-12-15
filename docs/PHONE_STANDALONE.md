@@ -120,7 +120,8 @@ thread is asked for without Plus, the paywall shows the plan first, as the free 
   the app in the background too.
 - **Tokens** are in the Keychain, this device only: never synced, never in logs, CloudKit or on a
   paired computer. Renewed shortly before they end, once however many turns ask (a refresh token
-  is good once). Signing out revokes at OpenAI, and says so if OpenAI couldn't be told.
+  is good once). Signing out clears them here first, then revokes at OpenAI, and says so if OpenAI
+  couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew.
 - **Accounts**: several can be kept. Turns run on the one chosen; when its session ends nothing
   else takes over, so one account's plan is never spent in place of another's.
 - **The wire** (`ResponsesProvider.swift`): `store: false`, `stream: true`, the whole conversation

@@ -402,14 +402,22 @@ struct ProviderKeyView: View {
         guard let key = PhoneKeys.key(provider.id) else { return }
         checking = true
         let id = provider.id
-        // The answer counts only while this is still the saved key: one about a key removed or
-        // replaced meanwhile is dropped, its list with it.
-        let current: @Sendable () -> Bool = { PhoneKeys.key(id) == key }
         Task {
+            defer { checking = false }
+            var key = key
+            // A sign-in's token is renewed first when it's due: then that one is the saved key.
+            if id == HuggingFace.id {
+                do { key = try await HuggingFace.token() ?? key } catch {
+                    check = .unchecked(error.localizedDescription)
+                    return
+                }
+            }
+            // The answer counts only while this is still the saved key: one about a key removed or
+            // replaced meanwhile is dropped, its list with it.
+            let current: @Sendable () -> Bool = { [key] in PhoneKeys.key(id) == key }
             let result = await PhoneKeyCheck.run(provider, key: key, keep: current)
             guard current() else { return }
             check = result
-            checking = false
             // A new model list: the model menu changes.
             NotificationCenter.default.post(name: PhoneKeys.changed, object: provider.id)
         }

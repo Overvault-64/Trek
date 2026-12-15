@@ -198,11 +198,13 @@ nonisolated enum PhoneModelLists {
     static func refreshMissing(session: URLSession = .shared) async -> Bool {
         var read = false
         for p in PhoneCatalog.providers where p.wire == .openAIChat && cached(p.id).isEmpty {
-            guard let key = PhoneKeys.key(p.id) else { continue }
+            guard let key = p.id == HuggingFace.id ? try? await HuggingFace.token(session: session) : PhoneKeys.key(p.id) else { continue }
             if case .works(let n) = await PhoneKeyCheck.run(p, key: key, session: session), n > 0 { read = true }
         }
         // The user's own servers: what they serve changes as models are loaded there.
-        for s in CustomServers.all() where stale(s.keyName) {
+        for id in CustomServers.all().filter({ stale($0.keyName) }).map(\.id) {
+            // As it is now: its address and key may have changed while another was asked.
+            guard let s = CustomServers.server(id) else { continue }
             guard case .works(let models) = await CustomServerCheck.run(s.baseURL, key: PhoneKeys.key(s.keyName) ?? "", session: session),
                   CustomServers.server(s.id) == s else { continue }
             if models != cached(s.keyName) { read = true }

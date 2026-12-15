@@ -56,6 +56,11 @@ final class ChatGPTAccounts {
         signingIn = true
         note = nil
         defer { signingIn = false }
+        // A client id kept from a sign-in that didn't finish gets one more try. If that one ends
+        // without a sign-in too, the next registers anew rather than hold the user to it.
+        let held = account == nil ? vault.pending : nil
+        var signedIn = false
+        defer { if let held, !signedIn, vault.pending == held { vault.pending = nil } }
         do {
             guard let host = vault.hostID() else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
             var attempt = try ChatGPTSignIn(account: account, pending: vault.pending, hostID: host, consent: consent)
@@ -65,6 +70,7 @@ final class ChatGPTAccounts {
                 return attempt.url(endpoints)
             }
             let done = try await service.finish(attempt, callback: callback)
+            signedIn = true
             limited = false
             reload()
             await readModels(done)
