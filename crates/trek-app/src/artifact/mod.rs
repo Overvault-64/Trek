@@ -498,7 +498,7 @@ const SHOWN_CODE: usize = 64 * 1024;
 /// A block there's nothing to run of: one quiet line saying why, and its code a click away.
 fn folded(
     text: &str,
-    source: &str,
+    source: &Arc<str>,
     key: usize,
     size: Pixels,
     window: &mut Window,
@@ -511,7 +511,7 @@ fn folded(
         |_, _| false,
     );
     let shown = *open.read(cx);
-    let whole = trek_core::artifact::unfenced(source).to_string();
+    let whole = source.clone();
     // Enough to see what it is: a block of megabytes set as code takes seconds to draw.
     let first = (0..=source.len().min(SHOWN_CODE))
         .rev()
@@ -543,7 +543,8 @@ fn folded(
                     "Copy code",
                     &look,
                     move |window, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(whole.clone()));
+                        let html = core::unfenced(&whole).to_string();
+                        cx.write_to_clipboard(ClipboardItem::new_string(html));
                         crate::toast::push(window, "Page source copied", cx);
                     },
                 ))
@@ -1296,7 +1297,7 @@ fn health_line(
     let (again, fold) = (state.clone(), state.clone());
     Some(
         v_flex()
-            .id(("artifact-health", key))
+            .id(SharedString::from(format!("artifact-health-{key}")))
             .test_support()
             .aria_label(line)
             .w_full()
@@ -1341,7 +1342,7 @@ fn health_line(
             .when(open && !details.is_empty(), |el| {
                 el.child(
                     v_flex()
-                        .id(("artifact-details-text", key))
+                        .id(SharedString::from(format!("artifact-said-{key}")))
                         .test_support()
                         .aria_label(details.join("\n"))
                         .w_full()

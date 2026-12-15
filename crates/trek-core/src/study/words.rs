@@ -57,11 +57,36 @@ fn field(name: &str) -> Field {
 
 /// `data`, a question block's body, as far as it can be read.
 pub(super) fn read(data: &str) -> Option<Node> {
-    // Its LaTeX kept (`as_json`), if it can be read that way; else as it stands.
-    let root = |text: &str| lenient::read(text, |_| false).root;
-    root(&super::as_json(data.trim()))
-        .or_else(|| root(data))
+    lenient::read(&latex_kept(data.trim()), |_| false)
+        .root
         .map(hoisted)
+}
+
+/// `text` with the backslash doubled before a LaTeX command JSON would read as an escape
+/// (`\frac` as a form feed and "rac"), as `as_json` keeps them in a block it can read.
+fn latex_kept(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let word = &rest[..end];
+        let latex = match word.as_bytes().first() {
+            Some(b'b' | b'f') => word.len() > 1,
+            Some(b'n' | b't' | b'r') => super::LATEX_NTR.contains(&word),
+            _ => false,
+        };
+        out.push_str(if latex { "\\\\" } else { "\\" });
+        // What's escaped is no backslash of its own.
+        let next = rest.chars().next().map_or(0, char::len_utf8);
+        out.push_str(&rest[..next]);
+        rest = &rest[next..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `node` with the fields that fell into a list put back beside it: `"options": ["3", "4",

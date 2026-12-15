@@ -721,10 +721,6 @@ mod platform {
         "DNSPrefetchingEnabled",
     ];
 
-    /// Turn `OFF` off in this view (its preferences are its own: the Browser's pages keep
-    /// theirs). The switches are WebKit's own, not in its public headers, so each is used only
-    /// if this WebKit has it; one it lacks is logged, and for WebRTC the bootstrap's removal of
-    /// the constructors still stands.
     thread_local! {
         /// Where each view's card hears from, by its address (`watch_end`).
         static ENDS: std::cell::RefCell<
@@ -779,6 +775,10 @@ mod platform {
         }
     }
 
+    /// Turn `OFF` off in this view (its preferences are its own: the Browser's pages keep
+    /// theirs). The switches are WebKit's own, not in its public headers, so each is used only
+    /// if this WebKit has it; one it lacks is logged, and for WebRTC the bootstrap's removal of
+    /// the constructors still stands.
     pub fn harden(web: &wry::WebView) {
         use wry::WebViewExtMacOS as _;
         let view = web.webview();

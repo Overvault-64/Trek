@@ -27,7 +27,7 @@ pub const FENCE: &str = "trek-html";
 /// What agents are asked to stay under.
 pub const ADVISED_BYTES: usize = 200 * 1024;
 /// Past this a block isn't run (it shows as code, with the reason).
-pub const MAX_BYTES: usize = 512 * 1024;
+pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 /// The card's web view is the document's height, within these.
 pub const MIN_HEIGHT: f32 = 160.;
 pub const MAX_HEIGHT: f32 = 720.;
@@ -1513,6 +1513,10 @@ process.stdout.write(JSON.stringify({ sent, out: out === undefined ? null : out 
             "LivePage.swift's `LivePage.csp` should be `artifact::net::page_csp(&[])`"
         );
         assert!(
+            swift.contains(&format!("static let maxBytes = {}", MAX_BYTES)),
+            "and the same size"
+        );
+        assert!(
             !swift.contains("connect-src https:")
                 && !swift.contains("script-src 'unsafe-inline' 'unsafe-eval' https:")
         );
@@ -1921,5 +1925,29 @@ process.stdout.write(JSON.stringify({ sent, out: out === undefined ? null : out 
         for recipe in crate::skills::CARD_RECIPES {
             assert!(md.contains(recipe), "{recipe}");
         }
+    }
+
+    /// The biggest page Trek runs costs little to read: all that's done with its source before
+    /// the engine has it, for a page that keeps the readers busiest (tags and addresses all
+    /// through it). Generous, for a slow machine building without optimisation.
+    #[test]
+    fn the_biggest_page_is_quick_to_read() {
+        let row = "<p title=\"a\">x</p><img src=\"https://a1.example.com/x.png\"><!-- c --><script>let a='<b>';</script>\n";
+        let mut page = String::from("<!doctype html><html><head></head><body>");
+        while page.len() + row.len() <= MAX_BYTES {
+            page.push_str(row);
+        }
+        // Nothing to see till the end.
+        let blank = "<style>p{color:red}</style><!-- c -->\n".repeat(MAX_BYTES / 40);
+        let started = std::time::Instant::now();
+        assert!(shows(&page) && !shows(&blank));
+        assert_eq!(title(&page), None);
+        assert_eq!(hosts(&page, 8), ["a1.example.com"]);
+        content_hash(&page);
+        let doc = document(&page, ":root{}");
+        assert!(doc.len() > page.len());
+        let took = started.elapsed();
+        eprintln!("read {} bytes twice in {took:?}", page.len());
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
     }
 }

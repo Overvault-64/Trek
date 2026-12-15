@@ -11,5 +11,6 @@
   {"name": "plain words", "block": "What is 2 + 2?\nA: 3\nB: 4", "asked": false, "words": "What is 2 + 2?\nA: 3\nB: 4"},
   {"name": "plain words with the answer after", "block": "What is 2 + 2?\n\nCorrect answer: SECRET\nBecause SECRET", "asked": false, "words": "What is 2 + 2?"},
   {"name": "only the answer", "block": "{\"kind\":\"check\",\"answer\":\"SECRET\",\"explanation\":\"SECRET\"}", "asked": false, "words": null},
-  {"name": "nothing", "block": "{}", "asked": false, "words": null}
+  {"name": "nothing", "block": "{}", "asked": false, "words": null},
+  {"name": "LaTeX, and a comma missing", "block": "{\"prompt\":\"What is $\\frac{1}{2} \\times \\sqrt{4}$?\" \"options\":[\"$1$\",\"$\\theta$\"]}", "asked": true, "words": "What is $\\frac{1}{2} \\times \\sqrt{4}$?\n\nA. $1$\n\nB. $\\theta$"}
 ]

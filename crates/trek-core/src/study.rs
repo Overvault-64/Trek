@@ -2358,11 +2358,11 @@ mod tests {
             expand_cards(&format!("```trek-study\n{q}\n```")),
             Some(format!("```trek-html\n{html}\n```"))
         );
-        // Not a question: what it says, as text rather than code.
+        // Not a question: what it says, as text rather than code, or that there was one.
         let odd = "```trek-study\n{\"kind\": \"question\"}\n```\nthen\n```trek-study\nnot\n```";
         assert_eq!(
             expand_cards(odd).as_deref(),
-            Some("{\"kind\": \"question\"}\nthen\nnot")
+            Some(format!("{}\nthen\nnot", words::UNREADABLE).as_str())
         );
         // Named in a line, not a fence: left alone, and a block after it is still drawn.
         let mixed = format!("Use ```trek-study blocks.\n```trek-study\n{q}\n```");
