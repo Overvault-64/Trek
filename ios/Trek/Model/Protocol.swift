@@ -102,7 +102,7 @@ nonisolated enum Access: String, LenientEnum, CaseIterable, Identifiable {
         switch self {
         case .supervised: "hand.raised"
         case .autoAcceptEdits: "pencil.line"
-        case .auto: "wand.and.sparkles"
+        case .auto: TrekSymbol.auto
         case .fullAccess: "exclamationmark.shield"
         }
     }

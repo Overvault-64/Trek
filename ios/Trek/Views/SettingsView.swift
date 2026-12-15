@@ -141,7 +141,7 @@ struct SettingsView: View {
             // Paired, but waiting for Trek Plus: free Trek connects one computer.
             ForEach(model.pausedComputers, id: \.hostId) { paused in
                 Menu {
-                    Button("Get Trek Plus", systemImage: "sparkle") { model.askForPlus(.moreComputers) }
+                    Button("Get Trek Plus", systemImage: "plus.circle") { model.askForPlus(.moreComputers) }
                     Button("Connect This One Instead", systemImage: "arrow.left.arrow.right") { model.preferComputer(paused.hostId) }
                     Button("Forget \(paused.hostName)", systemImage: "trash", role: .destructive) { model.forgetPaused(paused.hostId) }
                 } label: {
@@ -159,7 +159,7 @@ struct SettingsView: View {
                 Button {
                     model.startDemo()
                 } label: {
-                    SettingsLabel(title: "Explore the demo", subtitle: "A sample Mac with threads at work", symbol: "sparkles")
+                    SettingsLabel(title: "Explore the demo", subtitle: "A sample Mac with threads at work", symbol: "play.circle")
                 }
             }
         } header: {
@@ -185,7 +185,7 @@ struct SettingsView: View {
                 } label: {
                     SettingsLabel(title: "Trek Plus",
                                   subtitle: e.plus ? e.summary() : "More computers, new threads, voice and themes",
-                                  symbol: e.plus ? "checkmark.seal.fill" : "sparkle")
+                                  symbol: e.plus ? "checkmark.seal.fill" : "plus.circle")
                 }
             }
             .accessibilityIdentifier("settings-plus")
@@ -246,7 +246,7 @@ struct SettingsView: View {
                     SettingsValueRow {
                         Text(defaultModel(on: link) ?? "")
                     } label: {
-                        SettingsLabel(title: "New threads", subtitle: newThreadsLine(on: link), symbol: "sparkles")
+                        SettingsLabel(title: "New threads", subtitle: newThreadsLine(on: link), symbol: "square.and.pencil")
                     }
                 }
             }
@@ -450,7 +450,7 @@ struct SettingsView: View {
         } header: {
             Text("Privacy and feedback")
         } footer: {
-            Text("What you send in a computer's thread goes to that computer and on to the agent you chose there, which may be a cloud AI service. In a thread on this \(ThisDevice.noun) it goes straight to the provider you chose, with your own key, or nowhere with Apple Intelligence. Trek has no servers in between. Dictation becomes text on this \(ThisDevice.noun) when your language allows it, and at Apple when it doesn't. The iPhone app sends no usage data or crash reports. Feedback goes only when you send it.")
+            Text("What you send in a computer's thread goes to that computer and on to the agent you chose there, which may be a cloud AI service. In a thread on this \(ThisDevice.noun) it goes straight to the service you chose, under your own account with it, or nowhere with a model that runs on the \(ThisDevice.noun). Trek has no servers in between. Dictation becomes text on this \(ThisDevice.noun) when your language allows it, and at Apple when it doesn't. The iPhone app sends no usage data or crash reports. Feedback goes only when you send it.")
                 .font(.ui(.footnote))
         }
     }

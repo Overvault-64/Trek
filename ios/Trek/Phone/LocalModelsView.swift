@@ -101,7 +101,7 @@ struct LocalModelsView: View {
                 }
                 ForEach(fitting) { hit($0) }
                 if !large.isEmpty {
-                    DisclosureGroup("\(large.count) too large for this \(ThisDevice.noun)") { ForEach(large) { hit($0) } }
+                    DisclosureGroup("\(large.count) too big for this \(ThisDevice.noun)") { ForEach(large) { hit($0) } }
                         .foregroundStyle(Trek.muted)
                         .accessibilityIdentifier("hub-large")
                 }
@@ -163,6 +163,29 @@ struct LocalModelsView: View {
         }
     }
 
+    /// What a model not downloaded yet says at its row's end.
+    nonisolated enum Offer: Equatable {
+        case get, tooBig
+        /// Its owner asks who downloads it, and no account is connected: its row says what to do.
+        case gated
+        /// Its exact size is being read: a download is measured against it.
+        case reading
+        /// Its size couldn't be read, so whether it fits can't be said.
+        case unknown
+
+        /// `read`: the size the Hub gave for it, 0 when it couldn't be; nil before it's asked.
+        init(_ m: LocalModel, known: Bool, read: Int64?, connected: Bool, budget: Int64) {
+            if !LocalModels.fits(m, budget: budget) {
+                // Said at once, and before any account is asked for: nothing makes it fit.
+                self = .tooBig
+            } else if m.bytes == 0 || (!known && read == nil) {
+                self = read == nil ? .reading : .unknown
+            } else {
+                self = m.gated && !connected ? .gated : .get
+            }
+        }
+    }
+
     /// Reading the size still, or it couldn't be.
     private func size(_ m: LocalModel) -> String {
         if m.bytes > 0 { return LocalModels.size(m.bytes) }
@@ -193,7 +216,7 @@ struct LocalModelsView: View {
                 Text(m.name).font(.ui(.headline))
                     .foregroundStyle(fits ? Trek.foreground : Trek.muted)
                 Spacer(minLength: 6)
-                trailing(m, state: state, fits: fits)
+                trailing(m, state: state)
             }
             Text(m.blurb).font(.ui(.subheadline)).foregroundStyle(Trek.muted)
             // One line, or one under another where large text needs the room: never a word in two.
@@ -204,7 +227,7 @@ struct LocalModelsView: View {
             .font(.ui(.caption))
             .foregroundStyle(Trek.muted)
             if !fits {
-                Text("Needs \(LocalModels.memory(m.memoryNeeded)) of memory: more than this \(ThisDevice.noun) gives an app")
+                Text("Needs \(LocalModels.memory(m.memoryNeeded)) of memory. This \(ThisDevice.noun) gives an app up to \(LocalModels.memory(budget)).")
                     .font(.ui(.caption)).foregroundStyle(Trek.muted)
             }
             if m.gated, fits, state != .ready, !state.isActive { gate(m) }
@@ -237,7 +260,7 @@ struct LocalModelsView: View {
         .accessibilityIdentifier("local-\(m.id)")
     }
 
-    @ViewBuilder private func trailing(_ m: LocalModel, state: LocalModelStore.State, fits: Bool) -> some View {
+    @ViewBuilder private func trailing(_ m: LocalModel, state: LocalModelStore.State) -> some View {
         switch state {
         case .ready:
             Menu {
@@ -258,14 +281,17 @@ struct LocalModelsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Stop downloading \(m.name)")
         case .idle, .failed:
-            if m.bytes == 0 || (LocalModels.entry(m.id) == nil && hubSizes[m.id] == nil) {
-                // Its exact size is being read: a download is measured against it.
+            switch Offer(m, known: LocalModels.entry(m.id) != nil, read: hubSizes[m.id], connected: connected, budget: budget) {
+            case .reading:
                 ProgressView().controlSize(.small)
-                    .opacity(hubSizes[m.id] == nil ? 1 : 0)
-            } else if m.gated, !connected {
-                // Its row says what it takes first.
+            case .gated, .unknown:
                 EmptyView()
-            } else if fits {
+            case .tooBig:
+                Text("Too big for this \(ThisDevice.noun)")
+                    .font(.ui(.caption).weight(.semibold)).foregroundStyle(Trek.muted)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityIdentifier("too-big")
+            case .get:
                 Button {
                     // Browsing is free; downloading is Plus.
                     guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }
@@ -278,8 +304,6 @@ struct LocalModelsView: View {
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
                 .accessibilityLabel("Download \(m.name), \(LocalModels.size(m.bytes))")
-            } else {
-                Text("Too large").font(.ui(.caption).weight(.semibold)).foregroundStyle(Trek.muted)
             }
         }
     }
