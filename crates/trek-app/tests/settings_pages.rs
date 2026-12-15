@@ -551,6 +551,63 @@ fn a_saved_key_can_be_copied_and_says_where_it_lives() {
     });
 }
 
+/// Anthropic's workspace ID is asked for under its key only when the key is an organization's
+/// (Anthropic says so when asked about the key, or when its models are listed at launch), and
+/// shown while one is saved.
+#[test]
+fn the_workspace_id_shows_only_for_a_key_that_needs_one() {
+    run(async |cx| {
+        trek_core::settings::secrets::set_api_key("anthropic", "sk-test-org").unwrap();
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
+        trek.render(cx);
+        let asks = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.render(cx);
+            trek.visible(cx, "save-anthropic-workspace")
+        };
+        assert!(trek.visible(cx, "del-anthropic"), "the saved key");
+        assert!(!asks(&trek, cx), "a key like most needs no workspace");
+
+        // Anthropic says it needs one: its models couldn't be listed at launch.
+        trek.update(cx, |ws, cx| ws.anthropic_needs_workspace(cx));
+        assert!(asks(&trek, cx));
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.key_check_note("anthropic")),
+            Some(("Needs a workspace ID. The key is valid.".to_string(), false))
+        );
+
+        // Another key saved in its place: nothing to ask until Anthropic says so of that one.
+        trek.update(cx, |ws, cx| {
+            ws.save_api_key("anthropic", "sk-test-org-2", cx).detach()
+        });
+        cx.run_until_parked();
+        assert!(!asks(&trek, cx));
+        trek.update(cx, |ws, cx| {
+            ws.key_checks.insert("anthropic".into(), None);
+            ws.key_checked("anthropic", trek_agents::KeyCheck::NeedsWorkspace, cx)
+        });
+        assert!(asks(&trek, cx));
+
+        // Removed with its key.
+        trek.click(cx, "del-anthropic");
+        cx.run_until_parked();
+        assert!(!asks(&trek, cx));
+        assert_eq!(trek_core::settings::secrets::api_key("anthropic"), None);
+
+        // One saved shows, whatever Anthropic was last asked, so it can be changed or removed.
+        trek_core::settings::secrets::set_api_key("anthropic", "sk-test-org").unwrap();
+        trek_core::settings::secrets::set_anthropic_workspace("wrkspc_test").unwrap();
+        let again = open(cx);
+        again.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
+        assert!(asks(&again, cx));
+        again.click(cx, "del-anthropic-workspace");
+        cx.run_until_parked();
+        assert!(!asks(&again, cx));
+        assert_eq!(trek_core::settings::secrets::anthropic_workspace(), None);
+        trek_core::settings::secrets::delete_api_key("anthropic").unwrap();
+    });
+}
+
 #[test]
 fn a_trek_replaced_on_disk_offers_a_restart_in_place_of_allow() {
     // The Mac's permission rows; Windows asks for none, and Linux has no computer use.
