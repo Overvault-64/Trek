@@ -35,6 +35,14 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > `trek-mcp remote`, as for every connection, and the card is Trek's. It's Rust, not Swift. Calendar
 > and reminder changes are answered on the Mac or phone only, like texts, and every one asks. The
 > ground worker's own Telegram bot is made with the owner.
+>
+> **Phase 4 as built** (2026-12-15, [pr-desk.md](pr-desk.md)) is stricter on mail than the always-ask
+> list below: a bot reads a mailbox and leaves drafts, and never sends, replies, forwards, files or
+> deletes, with a card or without, whatever the tool is called. No job board is connected: a
+> claude.ai connector can't be given to a bot by itself, Indeed turns away clients it hasn't
+> approved, and ZipRecruiter's public server turned Trek away too, so a bot looks with its agent's
+> web search and reads the employer's page. A bot with mail, the CV, the profile or job search asks
+> about every edit and command, whatever its level.
 > A fresh reviewer's attacks (2026-12-13) tightened four more: the lead has no connections at all,
 > the calendar and reminders of section 2 included, so text from outside reaches it only as a
 > quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can

@@ -44,7 +44,8 @@ threads keep the safe set, and nothing it can call gives a bot access.
 | `read_page` of one job at Greenhouse, Lever or Ashby | goes ahead |
 | `read_page` of any other page | a card with the whole address, every time |
 | `read_page` of LinkedIn, Indeed, ZipRecruiter or Glassdoor | refused: their terms don't let a program read them |
-| Commands, edits and web searches of a bot that has any of these or a mailbox | ask, whatever its level |
+| Commands and edits of a bot that has any of these or a mailbox | ask, whatever its level and rules |
+| Its agent's own web search | goes ahead where it has Job search, in a conversation that's the owner's alone; else asks |
 | Its agent's own web fetch, where it has Job search | refused: `read_page` does it, quoted |
 | `gh` and `git push`, where it has GitHub profile | refused |
 | Any other call to a mailbox, and sending mail through any connection | refused |
@@ -65,7 +66,8 @@ threads keep the safe set, and nothing it can call gives a bot access.
 | A weekly run nobody watches | It has no tool that changes anything without a card. |
 
 What's left: an agent runs as the owner, so a program it's allowed to run can read what the owner
-can. Its web search goes to its maker's search, with the words it chose, after the owner's yes.
+can: on Codex that takes no yes for a plain read (`cat`). Its web search goes to its maker's search,
+with the words it chose; with Job search, unasked.
 
 ## Job search: why there's no connector
 
