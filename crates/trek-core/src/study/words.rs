@@ -118,6 +118,49 @@ fn hoisted(node: Node) -> Node {
     }
 }
 
+/// `["4" "5"]`, its comma left out, reads as one string with quotes in it (`as_json`): its two
+/// again. Not a string with quotes of its own (`the "big" "bad" wolf`).
+pub(super) fn split_run_together(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for mut item in std::mem::take(items) {
+                let parts = item.as_str().map(run_together).unwrap_or_default();
+                if parts.len() > 1 {
+                    out.extend(parts.into_iter().map(Value::String));
+                } else {
+                    split_run_together(&mut item);
+                    out.push(item);
+                }
+            }
+            *items = out;
+        }
+        Value::Object(members) => members.values_mut().for_each(split_run_together),
+        _ => {}
+    }
+}
+
+/// `4" "5` as "4" and "5"; nothing for text that isn't strings run together.
+fn run_together(text: &str) -> Vec<String> {
+    let parts: Vec<&str> = text.split('"').collect();
+    // Between every two, the space where the comma was.
+    let whole = parts.len() % 2 == 1
+        && parts.iter().enumerate().all(|(i, part)| {
+            let gap = part.chars().all(char::is_whitespace) && !part.is_empty();
+            if i % 2 == 1 {
+                gap
+            } else {
+                !part.trim().is_empty()
+            }
+        });
+    if whole {
+        parts.into_iter().step_by(2).map(str::to_string).collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// The words of `data`, a question block's body, as Markdown: the question, then its options
 /// lettered. `None` when there's nothing to show.
 pub fn words(data: &str) -> Option<String> {
@@ -151,9 +194,7 @@ fn gather(node: &Node, out: &mut Vec<String>) {
                     }
                     match (&wanted, value) {
                         (Field::Options, Node::List(items)) => letter(items.iter(), out),
-                        (Field::Options, Node::Object(m)) => {
-                            letter(m.iter().map(|(_, v)| v), out)
-                        }
+                        (Field::Options, Node::Object(m)) => letter(m.iter().map(|(_, v)| v), out),
                         (_, Node::Text(t)) => push(t, out),
                         (_, Node::Object(_) | Node::List(_)) => gather(value, out),
                         _ => {}
@@ -223,6 +264,21 @@ mod tests {
     use super::super::{Question, expand_cards_done};
     use super::*;
 
+    #[test]
+    fn only_strings_run_together_are_split() {
+        assert_eq!(run_together("4\" \"5"), ["4", "5"]);
+        assert_eq!(run_together("4\" \"5\"\n\"6"), ["4", "5", "6"]);
+        for one in [
+            "4",
+            "",
+            "the \"big\" \"bad\" wolf",
+            "a \"b\" c",
+            "\"a\" \"b\"",
+        ] {
+            assert!(run_together(one).is_empty(), "{one}");
+        }
+    }
+
     /// Each block in the fixture: whether it's asked as a question, and its words if not.
     #[test]
     fn every_broken_question_is_asked_or_says_its_words() {
@@ -251,7 +307,10 @@ mod tests {
                     !shown.contains("SECRET") && !shown.contains("\":") && !shown.contains("```"),
                     "{name}: {shown}"
                 );
-                assert!(shown.contains(said.as_deref().unwrap_or(UNREADABLE)), "{name}");
+                assert!(
+                    shown.contains(said.as_deref().unwrap_or(UNREADABLE)),
+                    "{name}"
+                );
             }
             assert!(shown.starts_with("Before.") && shown.ends_with("After."));
         }

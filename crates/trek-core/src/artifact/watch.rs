@@ -386,10 +386,11 @@ mod tests {
         h.restarted();
         assert_eq!(h.line(), Some(NOT_LOADED));
         assert!(h.details().is_empty(), "nothing more to say of it");
-        h.heard(Report::Script("Script error.".into()));
-        assert!(h.details().is_empty());
         assert!(h.heard(Report::Shown));
         assert_eq!(h.line(), None, "it worked this time");
+        h.heard(Report::Script("Script error.".into()));
+        assert_eq!(h.line(), Some(PART_NOT_RUN));
+        assert!(h.details().is_empty(), "all the engine would say");
     }
 
     /// `WATCH_JS` over a made-up page (`script` builds it and lets time pass), and the reports it
@@ -478,9 +479,11 @@ process.stdout.write(JSON.stringify(sent));
             ["state slow", "state shown"]
         );
         // A view that isn't laid out yet is neither.
-        assert!(watched("innerWidth = 1; fire('load'); pass(60000)")
-            .unwrap()
-            .is_empty());
+        assert!(
+            watched("innerWidth = 1; fire('load'); pass(60000)")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

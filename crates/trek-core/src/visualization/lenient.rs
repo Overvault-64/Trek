@@ -38,7 +38,11 @@ impl Node {
             Node::Number(n, written) => written
                 .parse()
                 .map(Value::Number)
-                .or_else(|_| serde_json::Number::from_f64(*n).map(Value::Number).ok_or(()))
+                .or_else(|_| {
+                    serde_json::Number::from_f64(*n)
+                        .map(Value::Number)
+                        .ok_or(())
+                })
                 .unwrap_or(Value::Null),
             Node::Text(t) => Value::String(t.clone()),
             Node::List(items) => Value::Array(items.iter().map(Node::value).collect()),

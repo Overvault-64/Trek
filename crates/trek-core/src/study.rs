@@ -1022,10 +1022,13 @@ impl Question {
     /// (`visualization::lenient`). `None` when there's no prompt.
     pub fn read(data: &str) -> Option<Question> {
         let json = as_json(data.trim());
-        let value: serde_json::Value = serde_json::from_str(&json)
+        let mut value: serde_json::Value = serde_json::from_str(&json)
             .or_else(|_| serde_json::from_str(&closed_json(&json)))
             .ok()
             .or_else(|| Some(words::read(data)?.value()))?;
+        if serde_json::from_str::<serde::de::IgnoredAny>(data).is_err() {
+            words::split_run_together(&mut value);
+        }
         Question::from_value(&value)
     }
 
@@ -1812,11 +1815,9 @@ fn expand(text: &str, done: bool) -> Option<String> {
                 }
                 Ok(q) => out.push_str(&q.markdown()),
                 // Not a question Trek can read: what it says, as text.
-                Err(body) => out.push_str(
-                    words::words(body)
-                        .as_deref()
-                        .unwrap_or(words::UNREADABLE),
-                ),
+                Err(body) => {
+                    out.push_str(words::words(body).as_deref().unwrap_or(words::UNREADABLE))
+                }
             }
             copied = end;
             changed = true;

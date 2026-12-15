@@ -1368,10 +1368,9 @@ mod platform {
     pub fn watch_end(web: &wry::WebView, events: async_channel::Sender<super::Event>) {
         use webkit2gtk::WebViewExt as _;
         use wry::WebViewExtUnix as _;
-        web.webview()
-            .connect_web_process_terminated(move |_, _| {
-                let _ = events.try_send(super::Event::Ended);
-            });
+        web.webview().connect_web_process_terminated(move |_, _| {
+            let _ = events.try_send(super::Event::Ended);
+        });
     }
 
     /// Note when GTK hands the page's view a mouse button: the system's own events, which
