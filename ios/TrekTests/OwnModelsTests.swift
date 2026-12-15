@@ -110,6 +110,45 @@ struct OwnModelsTests {
         #expect(await HubSearch.read(repo(["cardData": [String: Any]()]))?.license == "No licence stated")
     }
 
+    /// A model the device can't run says so where Get would be, before any account is asked for.
+    /// A device's budget is what iOS gives the app and never more than its memory, so 17 GB fits
+    /// no iPhone or iPad. (Screenshots can pretend to more with `-TrekDeviceMemory`.)
+    @Test func aModelTooBigForTheDeviceSaysSoInPlaceOfGet() {
+        let gb: Int64 = 1_073_741_824
+        func offer(_ bytes: Int64, gated: Bool = false, read: Int64? = nil, connected: Bool = false, _ budget: Int64) -> LocalModelsView.Offer {
+            let m = LocalModel(id: "someone/Large", name: "Large", revision: String(repeating: "a", count: 40), bytes: bytes, use: .chat, blurb: "By someone",
+                               license: "MIT", licenseURL: "https://huggingface.co/someone/Large", family: "qwen3", gated: gated)
+            return .init(m, known: false, read: read, connected: connected, budget: budget)
+        }
+        let large: Int64 = 17_000_000_000
+        for memory in [6, 8, 12, 16] as [Int64] {
+            for left in [0, 3 * gb, 40 * gb] {
+                let budget = LocalModels.budget(physical: memory * gb, left: left, used: 200_000_000)
+                #expect(budget <= memory * gb)
+                #expect(offer(large, read: large, budget) == .tooBig, "\(memory) GB")
+                #expect(offer(large, budget) == .tooBig, "before its exact size is read too")
+                #expect(offer(large, gated: true, read: large, budget) == .tooBig, "signing in wouldn't make it fit")
+            }
+        }
+        #expect(offer(large, read: large, LocalModels.budget(physical: 128 * gb, left: 0, used: 0)) == .get)
+
+        let phone = LocalModels.budget(physical: 8 * gb, left: 0, used: 0)
+        #expect(offer(2_000_000_000, read: 2_000_000_000, phone) == .get)
+        #expect(offer(2_000_000_000, phone) == .reading)
+        #expect(offer(0, read: 0, phone) == .unknown, "no Get for what can't be measured")
+        #expect(offer(2_000_000_000, gated: true, read: 2_000_000_000, phone) == .gated)
+        #expect(offer(2_000_000_000, gated: true, read: 2_000_000_000, connected: true, phone) == .get)
+    }
+
+    @Test func aKeyFieldSaysWhatGoesInItOnce() {
+        for p in PhoneCatalog.providers {
+            let words = p.keyPrompt.lowercased()
+            for w in ["api key", "access token"] { #expect(words.components(separatedBy: w).count <= 2, "\(p.name): \(p.keyPrompt)") }
+        }
+        #expect(PhoneCatalog.huggingFace.keyPrompt == "Access token (hf_…)")
+        #expect(PhoneCatalog.provider("mistral")?.keyPrompt == "API key" && PhoneCatalog.provider("openai")?.keyPrompt == "API key (sk-…)")
+    }
+
     @Test func onlyWhatTheRuntimeRunsIsOffered() async {
         #expect(await HubSearch.read(repo(type: "an-architecture-nobody-has")) == nil)
         #expect(await HubSearch.read(repo(template: nil)) == nil, "no way to talk to it")

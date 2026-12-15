@@ -227,7 +227,7 @@ extension PlusFeature {
         case .liveActivityRows: "list.bullet.rectangle"
         case .widgets: "square.grid.2x2"
         case .newThreads: "square.and.pencil"
-        case .deviceModels: "cpu"
+        case .deviceModels: TrekSymbol.models
         case .voice: "waveform"
         case .themes: "paintpalette"
         case .pets: "pawprint"

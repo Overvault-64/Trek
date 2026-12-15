@@ -24,6 +24,13 @@ nonisolated struct PhoneProviderInfo: Identifiable, Hashable, Sendable {
     var blurb: String
 
     var agentKey: String { "direct:\(id)" }
+
+    /// The empty key field's words: what goes in it and what one looks like, where that says more
+    /// ("API key (sk-…)"; "API key" where a key has no shape of its own).
+    var keyPrompt: String {
+        let word = id == HuggingFace.id ? "Access token" : "API key"
+        return keyHint.isEmpty || keyHint.caseInsensitiveCompare(word) == .orderedSame ? word : "\(word) (\(keyHint))"
+    }
 }
 
 nonisolated enum PhoneCatalog {

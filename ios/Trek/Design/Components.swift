@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The agent's logo (the desktop's Lobe icons), rounded as the Mac rounds it, or the Mac's neutral
-/// chip glyph for agents without one.
+/// mark for agents without one.
 struct AgentGlyph: View {
     var key: String
     var size: CGFloat = 22
@@ -24,7 +24,7 @@ struct AgentGlyph: View {
             } else if key == PhoneAgents.onDevice {
                 Image(systemName: "apple.intelligence").resizable().scaledToFit().foregroundStyle(Trek.foreground).padding(size * 0.08)
             } else if key == PhoneAgents.local {
-                Image(systemName: "memorychip").resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.foreground).padding(size * 0.1)
+                Image(symbol: TrekSymbol.models).resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.foreground).padding(size * 0.1)
             } else if key.hasPrefix("direct:" + CustomServers.prefix) {
                 // A server of the user's own that isn't one Trek has a logo for.
                 Image(systemName: "server.rack").resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.foreground).padding(size * 0.1)
@@ -32,7 +32,7 @@ struct AgentGlyph: View {
                 // An agent added on the Mac: its registry icon.
                 StoredIcon(hash: hash, agent: key, inset: size * 0.06)
             } else {
-                Image(systemName: "cpu").resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.muted).padding(size * 0.06)
+                Image(symbol: TrekSymbol.unmarked(key)).resizable().scaledToFit().fontWeight(.light).foregroundStyle(Trek.muted).padding(size * 0.06)
             }
         }
         .frame(width: size, height: size)
@@ -41,7 +41,7 @@ struct AgentGlyph: View {
 }
 
 /// The agent's mark for a menu row: its one-colour glyph, tinted like the SF Symbols beside it,
-/// or the chip for agents without one.
+/// or the Mac's neutral mark for agents without one.
 struct AgentMenuIcon: View {
     var agent: AgentRef
 
@@ -51,11 +51,11 @@ struct AgentMenuIcon: View {
         } else if agent.key == PhoneAgents.onDevice {
             Image(systemName: "apple.intelligence")
         } else if agent.key == PhoneAgents.local {
-            Image(systemName: "memorychip")
+            Image(symbol: TrekSymbol.models)
         } else if agent.key.hasPrefix("direct:" + CustomServers.prefix) {
             Image(systemName: "server.rack")
         } else {
-            Image(systemName: "cpu")
+            Image(symbol: TrekSymbol.unmarked(agent.key))
         }
     }
 }

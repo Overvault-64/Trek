@@ -20,7 +20,7 @@ struct LivePageBuilding: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: interactive ? "cube.transparent" : "ellipsis")
+            Image(symbol: interactive ? TrekSymbol.artifact : "ellipsis")
                 .font(.system(size: size * 1.05, weight: .medium))
                 .foregroundStyle(Trek.muted)
                 .frame(width: 34, height: 34)
@@ -105,7 +105,7 @@ struct LivePageCard: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "cube.transparent")
+            Image(symbol: TrekSymbol.artifact)
                 .font(.system(size: size * 1.05, weight: .medium))
                 .foregroundStyle(Trek.accent)
                 .frame(width: 34, height: 34)
