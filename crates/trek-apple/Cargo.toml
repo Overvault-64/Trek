@@ -1,0 +1,30 @@
+[package]
+name = "trek-apple"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Trek Bots.app, the helper that holds the macOS permissions a bot's Apple tools need (Contacts, Calendar, Reminders, sending a text), and the requests Trek makes of it."
+
+[lib]
+name = "trek_apple"
+
+[[bin]]
+name = "trek-apple"
+path = "src/main.rs"
+
+[features]
+# The stand-in store in place of this Mac's calendars, contacts and Messages: tests and the
+# isolated app only.
+test-support = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSDate", "NSError", "NSPredicate", "NSURL", "NSDictionary", "NSValue", "NSEnumerator", "NSCalendar", "NSAppleScript", "NSAppleEventDescriptor", "NSDateInterval", "NSTimeZone"] }
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKReminder", "EKSource", "EKTypes"] }
+objc2-contacts = { version = "0.3", default-features = false, features = ["std", "block2", "CNContact", "CNContact_Predicates", "CNContactStore", "CNLabeledValue", "CNPhoneNumber"] }

@@ -451,6 +451,21 @@ fn reduce_motion() -> bool {
     false
 }
 
+/// What this Mac shows the app at `path` as, in the owner's language.
+#[cfg(target_os = "macos")]
+pub fn app_shown_name(path: &str) -> Option<String> {
+    use objc2_foundation::{NSFileManager, NSString};
+    let name = NSFileManager::defaultManager()
+        .displayNameAtPath(&NSString::from_str(path))
+        .to_string();
+    Some(name).filter(|n| !n.is_empty())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn app_shown_name(_: &str) -> Option<String> {
+    None
+}
+
 /// Move `path` to the Trash, where the user can still get it back.
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 pub fn trash(path: &std::path::Path) -> anyhow::Result<()> {

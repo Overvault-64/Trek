@@ -47,11 +47,14 @@ impl BotsView {
             return vec![];
         };
         let a = t.access.clone().unwrap_or_default();
-        let offered = self.workspace.read(cx).bot_connections_offered();
+        // Those of the owner's day have rows of their own, below (`day_section`).
+        let day = trek_core::ground::is_server;
+        let mut offered = self.workspace.read(cx).bot_connections_offered();
+        offered.retain(|o| !day(&o.name));
         let mut out: Vec<AnyElement> = vec![section("Access", cx)];
         out.push(caption(
             format!(
-                "What {0} may do, whatever the composer is set to. Sending, submitting, deleting, spending and sharing ask you every time, at any level. A tool Trek can't tell the purpose of is blocked.",
+                "What {0} may do, whatever the composer is set to. Sending, submitting, deleting, spending, sharing and changing a calendar ask you every time, at any level. A tool Trek can't tell the purpose of is blocked.",
                 bot.name
             ),
             cx,
@@ -116,10 +119,10 @@ impl BotsView {
                 .into_any_element(),
         );
         // Its connections: Trek's tools, then the owner's, accounts of one kind together.
-        let mut offered = offered;
         // One it was given that's off or gone now still shows, to take away.
         for g in &a.connections {
             if let Grant::Connection(c) = g
+                && !day(c)
                 && !offered.iter().any(|o| &o.name == c)
             {
                 offered.push(Offered {
@@ -324,6 +327,7 @@ impl BotsView {
                 ))
                 .into_any_element(),
         );
+        out.extend(self.day_section(bot, &a, cx));
         // Rules for its threads alone, before yours.
         let mut rule_rows: Vec<AnyElement> = vec![];
         for (i, r) in a.rules.iter().enumerate() {
@@ -506,7 +510,12 @@ impl BotsView {
     }
 
     /// Change bot `id`'s access with `f`.
-    fn change_access(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Access)) {
+    pub(super) fn change_access(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Access),
+    ) {
         let Some(mut a) = self
             .workspace
             .read(cx)

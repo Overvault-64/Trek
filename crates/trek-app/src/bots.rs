@@ -21,6 +21,7 @@ mod cast;
 mod chat_app;
 mod digest;
 mod fold;
+mod ground;
 mod group;
 mod memory;
 mod muse;
@@ -161,6 +162,9 @@ struct Fields {
     bot_rule: Entity<InputState>,
     /// The vendor number the product digest's sales are asked for with.
     vendor: Entity<InputState>,
+    /// A school calendar to give a bot: what to call it, and its address.
+    feed_name: Entity<InputState>,
+    feed_address: Entity<InputState>,
 }
 
 pub struct BotsView {
@@ -222,6 +226,8 @@ pub struct BotsView {
     muse: Option<muse::Page>,
     /// Its Worker's deploy, while there's one to show.
     deploy: Option<muse_deploy::Deploy>,
+    /// A school calendar being added in the settings sheet.
+    feed: ground::AddFeed,
     _subs: Vec<Subscription>,
 }
 
@@ -286,6 +292,15 @@ impl BotsView {
             }),
             vendor: cx
                 .new(|cx| InputState::new(window, cx).placeholder("For downloads and proceeds")),
+            feed_name: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("What to call it, e.g. Assignments")
+            }),
+            // It usually has a token in it.
+            feed_address: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder("Paste the calendar's address (https or webcal)")
+            }),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);
@@ -339,6 +354,7 @@ impl BotsView {
             fold: Default::default(),
             muse: None,
             deploy: None,
+            feed: Default::default(),
             _subs: subs,
         }
     }
@@ -487,6 +503,11 @@ impl BotsView {
             return;
         }
         self.filled_for = Some(bot.id.clone());
+        self.feed = Default::default();
+        // The owner may have been to System Settings since.
+        if bot.trek.is_some() {
+            self.workspace.update(cx, |ws, cx| ws.apple_check(true, cx));
+        }
         let f = &self.fields;
         f.name.set(&bot.name, window, cx);
         let c = &bot.config;

@@ -68,6 +68,60 @@ pub fn moved() -> bool {
     isolated_dir().is_some() || std::env::var_os("TREK_DATA_DIR").is_some_and(|d| !d.is_empty())
 }
 
+/// Whether this is the owner's own Trek: its data where the account's home folder has it, whatever
+/// the environment says. A program the owner runs, an agent's shell among them, can start Trek's
+/// own signed app on a folder it made up (`TREK_DATA_DIR`, `HOME`), with bots, settings and paired
+/// phones of its own making: that one isn't to reach what the owner allowed theirs.
+pub fn owners_own() -> bool {
+    let Some(said) = directories::BaseDirs::new() else {
+        return false;
+    };
+    !moved() && account_home().is_some_and(|h| usual(&data_dir(), said.home_dir(), &h))
+}
+
+/// Whether `dir`, Trek's folder when the home folder is said to be `said`, is the one it has in
+/// `home`, the real one, links followed. Being somewhere in `home` isn't enough: anyone can make
+/// a folder there and call it theirs.
+fn usual(dir: &std::path::Path, said: &std::path::Path, home: &std::path::Path) -> bool {
+    let Ok(within) = dir.strip_prefix(said) else {
+        return false;
+    };
+    match (dir.canonicalize(), home.join(within).canonicalize()) {
+        (Ok(d), Ok(u)) => d == u,
+        _ => false,
+    }
+}
+
+/// The account's home folder as the system has it, not as `HOME` says.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: a plain record of pointers and numbers, filled in by the call below.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found = std::ptr::null_mut();
+    // SAFETY: the buffer is the size it's said to be, and outlives what `entry` points at in it.
+    let home = unsafe {
+        let failed = libc::getpwuid_r(
+            libc::getuid(),
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        );
+        if failed != 0 || found.is_null() || entry.pw_dir.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(entry.pw_dir).to_bytes().to_vec()
+    };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&home))).filter(|h| h.is_absolute())
+}
+
+#[cfg(not(unix))]
+fn account_home() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
+}
+
 /// The platform's cache folder for Trek (`~/Library/Caches/dev.trek.Trek` on a Mac,
 /// `%LOCALAPPDATA%\trek\Trek\cache`, `~/.cache/trek`), or `cache` in the data folder when that's
 /// been moved.
@@ -427,6 +481,33 @@ mod tests {
         );
         // These tests run isolated, and nothing here allowed it.
         assert!(!super::real_agents());
+    }
+
+    /// A Trek started on a folder made up for it isn't the owner's, however it was pointed there.
+    #[test]
+    fn only_a_trek_on_the_accounts_own_folder_is_the_owners() {
+        assert!(!super::owners_own(), "a test's folder");
+        let home = super::account_home().expect("this account has a home folder");
+        assert!(home.is_dir());
+        let root = std::env::temp_dir().join(format!("trek-own-{}", std::process::id()));
+        let (me, other) = (root.join("me"), root.join("me-too"));
+        // A home folder made up inside the real one, which `HOME` can name too.
+        let inside = me.join("x");
+        for h in [&me, &other, &inside] {
+            std::fs::create_dir_all(h.join("data/trek")).unwrap();
+        }
+        let usual = |said: &std::path::Path| super::usual(&said.join("data/trek"), said, &me);
+        assert!(usual(&me));
+        assert!(!usual(&other) && !usual(&inside));
+        assert!(!super::usual(&me.join("never-was"), &me, &me));
+        assert!(!super::usual(&other.join("data/trek"), &me, &me));
+        // A link is where it leads.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&me, root.join("link")).unwrap();
+            assert!(usual(&root.join("link")));
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

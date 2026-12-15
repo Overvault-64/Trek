@@ -28,6 +28,13 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > chain is one step long (the plan allowed three). And nothing starts a request but the owner (the
 > plan allowed the lead two a day), or since 2026-12-14 Meta's Muse with the owner's yes to the whole
 > of it each time ([muse.md](muse.md), "The staff"). MausBot's bots can't be on the staff.
+>
+> **Phase 3 as built** (2026-12-15, [ground-worker.md](ground-worker.md)): the helper is an app of its
+> own inside Trek's bundle, **Trek Bots**, so macOS gives it the permissions and no agent's shell has
+> them. It answers one request of Trek's at a time rather than serving MCP: the bot's MCP server is
+> `trek-mcp remote`, as for every connection, and the card is Trek's. It's Rust, not Swift. Calendar
+> and reminder changes are answered on the Mac or phone only, like texts, and every one asks. The
+> ground worker's own Telegram bot is made with the owner.
 > A fresh reviewer's attacks (2026-12-13) tightened four more: the lead has no connections at all,
 > the calendar and reminders of section 2 included, so text from outside reaches it only as a
 > quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can

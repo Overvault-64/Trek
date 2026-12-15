@@ -758,7 +758,7 @@ keeps the symbols that name them, outside the app, so it costs users nothing:
 
 | Platform | File | Made by |
 | --- | --- | --- |
-| Apple silicon, Intel | `Trek-<version>-darwin-<arch>.dSYM.zip`: `trek.dSYM`, `trek-mcp.dSYM` | rustc runs `dsymutil` on each executable before it strips it (`[profile.release]`: `debug = "line-tables-only"`, `split-debuginfo = "packed"`); `release.sh` checks each dSYM's UUID against the executable in the app and zips them |
+| Apple silicon, Intel | `Trek-<version>-darwin-<arch>.dSYM.zip`: `trek.dSYM`, `trek-mcp.dSYM`, `trek-apple.dSYM` | rustc runs `dsymutil` on each executable before it strips it (`[profile.release]`: `debug = "line-tables-only"`, `split-debuginfo = "packed"`); `release.sh` checks each dSYM's UUID against the executable in the app and zips them |
 | Linux, x86_64 and Arm | `Trek-<version>-linux-<arch>.debug.tar.gz`: `trek.debug`, `trek-mcp.debug` | `objcopy` splits them out of an unstripped build in `release-linux.sh` before the packages are made, each executable keeping a debuglink and its build ID |
 | Windows | `Trek-<version>-windows-x86_64.pdb.zip`: the `.pdb` of `trek.exe`, `trek-mcp.exe`, `trek-update.exe` | the linker, as `release.ps1` builds unstripped (`CARGO_PROFILE_RELEASE_STRIP=false`; the `.exe` gains only the `.pdb`'s name); `warm-release.yml` builds the dependencies the same way |
 
