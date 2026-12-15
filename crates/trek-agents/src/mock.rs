@@ -498,6 +498,10 @@ impl Script {
         if let Some((_, said)) = muses.as_deref().unwrap_or(text).split_once("mock:say ") {
             return Script::Say(said.trim().replace("\\n", "\n"));
         }
+        // Started by an event: what happened may well be an "error", and it's only told of it.
+        if text.contains(trek_core::bots::events::STARTED) {
+            return Script::Answer;
+        }
         // The agent's own command (Trek sends it through as the user typed it).
         if text.trim() == "/compact" {
             return Script::Compact;
