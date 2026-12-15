@@ -277,6 +277,12 @@ fn grant_key_at_hand() -> Option<core::grant::Key> {
     GRANT_KEY.get().copied()
 }
 
+/// Read the key now, for the shot driver, whose steps each find what the one before them did.
+#[cfg(feature = "shots")]
+pub(crate) fn read_key() {
+    grant_key();
+}
+
 /// Whether any of `plugins` asks for permissions, so that the key is needed.
 fn asks(plugins: &[Plugin]) -> bool {
     plugins.iter().any(|p| !p.manifest.permissions.is_empty())
