@@ -360,21 +360,24 @@ impl BotsView {
                     .into_any_element(),
             );
         }
-        let mut add = h_flex().gap(px(6.)).child(
+        let add = h_flex().flex_wrap().gap(px(6.)).child(
             div()
                 .id("bot-rule-input")
                 .test_support()
                 .flex_1()
+                // Less than its example needs, and the buttons go below it.
+                .flex_basis(px(262.))
                 .min_w_0()
                 .child(Input::new(&self.fields.bot_rule).small()),
         );
+        let mut answers = h_flex().flex_none().gap(px(6.));
         for (key, action) in [
             ("bot-rule-deny", RuleAction::Deny),
             ("bot-rule-ask", RuleAction::Ask),
             ("bot-rule-allow", RuleAction::Allow),
         ] {
             let bid = bot.id.clone();
-            add = add.child(
+            answers = answers.child(
                 Button::new(key)
                     .xsmall()
                     .outline()
@@ -420,7 +423,7 @@ impl BotsView {
                             .children(rule_rows),
                     )
                 })
-                .child(add)
+                .child(add.child(answers))
                 .child(caption(
                     "Tried before your rules in Settings › Permissions, for its threads only. A deny holds at every level; an allow never gets past the always-ask list.",
                     cx,
