@@ -33,7 +33,7 @@ struct SharingSheet: View {
 
                 VStack(alignment: .leading, spacing: 14) {
                     line(ask.recipient.local ? "desktopcomputer" : "laptopcomputer.and.iphone", words.computer)
-                    line(ask.recipient.local ? "cpu" : "cloud", words.agent)
+                    line(ask.recipient.local ? TrekSymbol.models : "cloud", words.agent)
                     line("lock", words.trek)
                     if let dictation = words.dictation { line("mic", dictation) }
                 }
@@ -94,7 +94,7 @@ struct SharingSheet: View {
 
     private func line(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: symbol)
+            Image(symbol: symbol)
                 .font(.ui(.subheadline).weight(.medium))
                 .foregroundStyle(Trek.muted)
                 .frame(width: 24)

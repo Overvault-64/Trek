@@ -273,12 +273,12 @@ struct NewThreadSheet: View {
             Picker("Access", selection: Binding(get: { access }, set: { access = $0 })) {
                 Text("Default").tag(Access?.none)
                 ForEach(Access.allCases.filter { $0 != .fullAccess || link?.fullAccessAllowed == true }) { level in
-                    Label(level.label, systemImage: level.icon).tag(Optional(level))
+                    Label(level.label, symbol: level.icon).tag(Optional(level))
                 }
             }
         } label: {
             chip {
-                Image(systemName: (access ?? .autoAcceptEdits).icon).font(.system(size: 13, weight: .medium))
+                Image(symbol: (access ?? .autoAcceptEdits).icon).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(access?.tint ?? Trek.muted)
                 Text(access?.label ?? "Access")
             }

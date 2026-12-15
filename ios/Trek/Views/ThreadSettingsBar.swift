@@ -124,14 +124,14 @@ struct ThreadSettingsBar: View {
                         Text(level.label)
                         Text(level == .fullAccess && !fullAccessAllowed ? "Locked on your Mac" : level.help)
                     } icon: {
-                        Image(systemName: level == access ? "checkmark" : level.icon)
+                        Image(symbol: level == access ? "checkmark" : level.icon)
                     }
                 }
                 .disabled(level == .fullAccess && !fullAccessAllowed)
             }
         } label: {
             chip {
-                Image(systemName: access.icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(access.tint ?? Trek.muted)
+                Image(symbol: access.icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(access.tint ?? Trek.muted)
                 if let label { Text(label).fixedSize() }
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Trek.muted)
             }

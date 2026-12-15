@@ -156,7 +156,7 @@ struct PaywallView: View {
         VStack(alignment: .leading, spacing: 14) {
             ForEach(Self.listed) { f in
                 HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: f.symbol)
+                    Image(symbol: f.symbol)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(f == feature ? Trek.onEmber : Trek.foreground)
                         .frame(width: 30, height: 30)
