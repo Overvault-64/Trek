@@ -5724,7 +5724,7 @@ Claude Code also has a `PermissionRequest` hook. It can allow or deny a request 
 
 Trek is a free desktop app that runs Claude Code and other agents in one window. Each approval shows as a card in its thread. That thread moves to the top of the sidebar until you answer.
 
-To answer from your phone, open Settings › Phone & Machines in Trek. Turn on Let your phone connect. Then turn on Tell my phone when a thread needs me and pick When I’m away or Always. Away means no keyboard or mouse for two minutes, or a locked screen.
+To answer from your phone, open Settings › Phone & Machines in Trek. Turn on Let your phone connect. Then, in Settings › Notifications, turn on Tell my phone when a thread needs me and pick When I’m away or Always. Away means no keyboard or mouse for two minutes, or a locked screen.
 
 Now pair a phone.
 
