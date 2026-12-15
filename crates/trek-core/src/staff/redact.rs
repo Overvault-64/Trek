@@ -589,7 +589,7 @@ mod tests {
         for same in [
             "Kite is slow on iPhone",
             "GitHub actions failed",
-            "a great crash in Kite",
+            "a great fix, then a crash in Kite",
             "Thanks Kite",
         ] {
             assert_eq!(r.line(same, 99), same);

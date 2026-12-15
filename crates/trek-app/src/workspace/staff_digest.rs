@@ -696,7 +696,7 @@ impl Workspace {
         let known = trek_core::session_secrets::known();
         let scrub = |t: &str| trek_core::session_secrets::scrub(t, &known).into_owned();
         (written.text, written.gist) = (scrub(&written.text), scrub(&written.gist));
-        let text = written.text.clone();
+        let (text, undo) = (written.text.clone(), written.undo.clone());
         match staff.send_digest(written, now) {
             Ok((request, task)) => {
                 let to = self.staff().marketing().unwrap_or_default().to_string();
@@ -714,14 +714,20 @@ impl Workspace {
                 });
                 // Once that's on disk, it goes: a crash in between sends it at most late.
                 let saved = trek_core::runtime().spawn_blocking(writer::flush);
+                self.bots.staff.digest.busy = true;
                 cx.spawn(async move |this, cx| {
                     let _ = saved.await;
-                    let _ = this.update(cx, |ws, cx| ws.staff_pump(cx));
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.bots.staff.digest.busy = false;
+                        ws.staff_pump(cx);
+                        cx.notify();
+                    });
                 })
                 .detach();
             }
             Err(e) => {
                 tracing::warn!("a digest didn't go: {e}");
+                staff.digest.put_back(undo, now);
                 self.staff_save();
             }
         }
