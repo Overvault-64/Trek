@@ -1238,7 +1238,7 @@ impl SettingsView {
         let row = h_flex()
             .w_full()
             .min_h(px(52.))
-            // A control that would leave its title no room goes below it.
+            // A control that would leave its words less than a few to a line goes below them.
             .flex_wrap()
             .gap_x(px(32.))
             .gap_y(px(10.))
@@ -1246,7 +1246,7 @@ impl SettingsView {
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(40.))
+                    .min_w(px(140.))
                     .gap(px(3.))
                     .child(div().text_size(px(text::TITLE)).font_medium().child(title))
                     .when(!description.is_empty(), |el| {

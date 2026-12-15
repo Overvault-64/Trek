@@ -338,7 +338,7 @@ fn tile_place() -> Div {
     div()
         .flex_grow_1()
         .flex_basis(relative(0.333))
-        .min_w(px(176.))
+        .min_w(px(156.))
         .max_w(relative(0.5))
         .p(px(4.))
 }

@@ -346,32 +346,34 @@ impl SettingsView {
                     .size(px(6.))
                     .rounded_full()
                     .bg(dot),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .when(tone == Tone::Quiet, |el| el.text_color(muted))
-                    .child(words),
             );
-        match detail {
-            Some(detail) => {
-                let all: SharedString = detail.into();
-                line.child(
-                    div()
-                        .min_w_0()
-                        .text_color(muted)
-                        // What's connected lists what it has, on one line (all of it in the
-                        // tip); what isn't says what to do, in full.
-                        .when(tone == Tone::Good, |el| {
-                            el.text_ellipsis().whitespace_nowrap().overflow_hidden()
-                        })
-                        .child(all.clone()),
-                )
-                .tip(all)
-                .into_any_element()
-            }
-            None => line.into_any_element(),
-        }
+        let state = div()
+            .flex_none()
+            .when(tone == Tone::Quiet, |el| el.text_color(muted))
+            .child(words);
+        let Some(detail) = detail else {
+            return line.child(state).into_any_element();
+        };
+        let all: SharedString = detail.into();
+        let detail = div().text_color(muted).child(all.clone());
+        // What's connected lists what it has, on one line (all of it in the tip); what isn't says
+        // what to do in full, below its state where there's no room beside it.
+        let words = h_flex().flex_1().min_w_0().items_start().gap_x(px(7.));
+        let words = if tone == Tone::Good {
+            words.child(state).child(
+                detail
+                    .min_w_0()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .overflow_hidden(),
+            )
+        } else {
+            words
+                .flex_wrap()
+                .child(state)
+                .child(detail.flex_1().flex_basis(px(170.)))
+        };
+        line.w_full().child(words).tip(all).into_any_element()
     }
 
     /// A row's mark: a logo or an icon in a tile of one size, so every row's words line up.
