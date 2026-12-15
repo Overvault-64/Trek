@@ -5907,6 +5907,16 @@ Requests Trek makes itself name the app and its version, and nothing else about 
 
 - Bots. If you reach a bot from Telegram, your messages and its answers pass through Telegram.
 
+- What a bot may use of yours. From version 0.4.82 you can give one of Trek’s own bots your contacts, calendar, reminders, texts, school calendar, CV, GitHub profile or a job search. Each has a switch of its own, off until you turn it on. What the bot reads goes to the agent it runs on and to that agent’s model provider, as anything in a thread does.
+
+- Contacts, calendar, reminders and texts, on a Mac. A small helper inside Trek, called Trek Bots, holds macOS’s permission for these and reads them on your Mac. A change to your calendar or reminders is made only after you say yes to it. A text goes out through Messages only after you have seen who it goes to and all it says, and said yes. Trek doesn’t read your messages.
+
+- School calendars. The address you paste is kept in your system’s secret store, and Trek fetches the calendar straight from it.
+
+- CV and jobs. Your CV, the drafts made from it and the jobs a bot saves stay in files on your computer, and are deleted with the bot. For a job search, Trek opens job ads and employers’ pages without cookies or a sign-in, and the site receives the page’s address. You see that address and approve it first, except for a single job’s page at Greenhouse, Lever or Ashby.
+
+- GitHub profile. Trek reads your profile’s README through the GitHub sign-in on your computer. It opens a pull request there only after you have seen the whole change and said yes.
+
 - Muse. If you add Meta’s Muse in Bots, its page opens in Trek as it would in a browser, and what you type there goes to Meta. Letting Muse use Trek is a separate switch, off until you turn it on. Muse then asks Trek its questions through a small program in your own Cloudflare account, which keeps none of them. What Trek answers goes to Meta: the threads in the projects you share, with their messages, steps and changed files, and Trek’s settings, usage, bots and connections. Your notes go only if you share them too. Trek takes out the secrets it recognises first. It can’t recognise every one, so share only projects you would show Meta.
 
 - In the background. Installed browser extensions are checked with their store once a day. On a Mac, the browser’s ad blocker fetches its filter lists.
