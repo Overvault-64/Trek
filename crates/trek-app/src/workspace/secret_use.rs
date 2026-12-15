@@ -109,6 +109,8 @@ const GROUP_REASON: &str = "a secret a bot uses in a group";
 const STAFF_REASON: &str = "a secret a bot uses in the staff's work";
 /// When a chat app's people, or a plugin, write in the bot's thread.
 const OTHERS_REASON: &str = "a secret in a bot's chat that someone else writes in";
+/// When something that happened started the work.
+const EVENT_REASON: &str = "a secret in work a bot started by itself";
 /// When there's no saying what a yes for longer would cover.
 const UNREAD_REASON: &str = "a bot's command when it can't tell where a secret goes";
 
@@ -857,6 +859,9 @@ impl Workspace {
             .is_some_and(|t| t.threads.iter().any(|t| t == thread));
         if !own {
             return Some(BOT_REASON);
+        }
+        if self.event_thread(thread) {
+            return Some(EVENT_REASON);
         }
         self.bot_hears_others(thread).then_some(OTHERS_REASON)
     }

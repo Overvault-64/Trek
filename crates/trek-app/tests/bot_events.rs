@@ -11,11 +11,11 @@ use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard};
 use trek_app::apple::stand_in::{self, Store, calendar};
+use trek_app::workspace::ForkAt;
 use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::desk::stand_in_mail;
 use trek_app::workspace::ground::stand_in_feeds;
 use trek_apple::{AccountKind, Event, Permission, Permissions, Reminder};
-use trek_core::RunState;
 use trek_core::bots::access::Access;
 use trek_core::bots::events::{Events, On};
 use trek_core::bots::{Control, fake, store};
@@ -26,6 +26,7 @@ use trek_core::staff::bus::Member;
 use trek_core::staff::digest::Pick;
 use trek_core::store::{Item, now_ms};
 use trek_core::types::HandHolding;
+use trek_core::{AgentId, RunState};
 
 const HOUR: i64 = 60 * 60 * 1000;
 const DAY: i64 = 24 * HOUR;
@@ -121,6 +122,12 @@ fn set_up(cx: &mut TestAppContext, given: &[&str]) -> (Trek, World, String) {
         ws.bot_add_trek(new, cx).expect("a bot")
     });
     give(&trek, cx, &quill, given);
+    // A short answer, so no test waits for a long one.
+    trek.update(cx, |ws, cx| {
+        for on in On::ALL {
+            ws.bot_event_ask(&quill, on, "mock:say Done.", cx);
+        }
+    });
     (trek, world, quill)
 }
 
@@ -235,7 +242,7 @@ fn an_error_starts_one_piece_of_work_ever() {
         assert_eq!(started.len(), 1);
         let said = told(&trek, cx, &started[0]).await;
         assert!(said.contains("> KITE-2 (51 times): A new one"), "{said}");
-        assert!(!said.contains("An old one") && said.contains(On::Error.usual()));
+        assert!(!said.contains("An old one") && said.contains("mock:say Done."));
         assert!(!said.contains("Remember:"));
 
         // It's on disk as seen: a restart, a week asleep, and off and on again start nothing.
@@ -477,6 +484,161 @@ fn a_pause_and_a_limit_stop_it() {
 }
 
 #[test]
+fn a_bot_that_isnt_on_the_staff_has_the_same_limits() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &[SENTRY]);
+        switch(&trek, cx, &quill, On::Error).await;
+        trek.update(cx, |ws, cx| {
+            ws.bot_send(&quill, None, "mock:say hi".into(), vec![], cx);
+            ws.bot_event_ask(&quill, On::Error, "mock:long 60s", cx);
+        });
+        settle(cx).await;
+        world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+        look(&trek, cx, HOUR).await;
+        let thread = threads(&trek, cx, &quill).pop().expect("a thread");
+        let state =
+            |cx: &TestAppContext| trek.read(cx, |ws, _| ws.thread(&thread).unwrap().run_state);
+        let t = thread.clone();
+        trek.wait(cx, "it to work", move |ws| {
+            (ws.thread(&t)).is_some_and(|t| t.run_state == RunState::Working)
+        })
+        .await;
+
+        // At $5 what it's doing stops, and nothing starts again today.
+        trek.update(cx, |ws, cx| ws.staff_running(&thread, 5.1, 0, cx));
+        settle(cx).await;
+        assert_ne!(state(cx), RunState::Working);
+        let halted = trek.read(cx, |ws, _| ws.events_halted(&quill));
+        assert!(halted.unwrap().contains("Quill spent $5.10 of "));
+        world.set(|w| w.errors.push(error(2, 80, "Boom")));
+        let calls = world.calls();
+        look(&trek, cx, 3 * HOUR).await;
+        assert_eq!(
+            (threads(&trek, cx, &quill).len(), world.calls()),
+            (1, calls)
+        );
+        // Its own conversations are the owner's to have.
+        trek.update(cx, |ws, cx| {
+            ws.bot_new_chat(&quill, "mock:say hi".into(), vec![], cx)
+        });
+        let own = trek.read(cx, |ws, _| {
+            let t = ws.bot(&quill).unwrap().trek.clone().unwrap();
+            t.threads.last().unwrap().clone()
+        });
+        trek.wait_done(cx, &own, RunState::Idle).await;
+    });
+}
+
+#[test]
+fn a_pause_of_the_staff_stops_the_others_events_too() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &[SENTRY]);
+        let mut staff = vec![];
+        for name in ["Wren", "Tern"] {
+            let new = NewTrekBot {
+                name: name.into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            };
+            staff.push(trek.update(cx, |ws, cx| ws.bot_add_trek(new, cx).expect("a bot")));
+        }
+        let members: Vec<Member> = (staff.iter())
+            .map(|b| Member {
+                bot: b.clone(),
+                role: "PR".into(),
+            })
+            .collect();
+        trek.update(cx, |ws, cx| ws.staff_set(&staff[0], members, cx))
+            .expect("a staff");
+        switch(&trek, cx, &quill, On::Error).await;
+        world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+        let calls = world.calls();
+        trek.update(cx, |ws, cx| ws.staff_pause(true, cx));
+        look(&trek, cx, HOUR).await;
+        assert_eq!(world.calls(), calls);
+        trek.update(cx, |ws, cx| ws.staff_pause(false, cx));
+        look(&trek, cx, 2 * HOUR).await;
+        assert_eq!(threads(&trek, cx, &quill).len(), 1);
+    });
+}
+
+#[test]
+fn yesterdays_limit_holds_nobody_today() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, _, quill) = set_up(cx, &[]);
+        let wren = trek.update(cx, |ws, cx| {
+            let new = NewTrekBot {
+                name: "Wren".into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            };
+            ws.bot_add_trek(new, cx).expect("a bot")
+        });
+        let members = [&wren, &quill].map(|id| Member {
+            bot: id.clone(),
+            role: "PR".into(),
+        });
+        trek.update(cx, |ws, cx| ws.staff_set(&wren, members.to_vec(), cx))
+            .expect("a staff");
+        trek.update(cx, |ws, cx| {
+            ws.staff_counted_yesterday(&quill, 5.1);
+            assert!(ws.staff_halted(&quill).is_some());
+            ws.bots_tick(cx);
+            assert_eq!(ws.staff_halted(&quill), None);
+        });
+    });
+}
+
+#[test]
+fn one_that_couldnt_start_isnt_used_up() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &[SENTRY]);
+        switch(&trek, cx, &quill, On::Error).await;
+        // No bot may run on this one.
+        let mut was = None;
+        trek.update(cx, |ws, _| {
+            was = ws.bots.bots[0].trek.as_mut().unwrap().agent.take();
+            ws.draft_prefs.agent = AgentId::Acp("antigravity".into());
+        });
+        world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+        look(&trek, cx, HOUR).await;
+        assert!(threads(&trek, cx, &quill).is_empty());
+        let e = events(&trek, cx, &quill);
+        assert_eq!((e.last.as_str(), e.started.len()), ("It couldn't start", 1));
+        trek.update(cx, |ws, _| {
+            ws.bots.bots[0].trek.as_mut().unwrap().agent = was
+        });
+        look(&trek, cx, 3 * HOUR).await;
+        assert_eq!(threads(&trek, cx, &quill).len(), 1);
+    });
+}
+
+#[test]
+fn a_fork_of_its_thread_is_held_as_it_is() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &[SENTRY]);
+        switch(&trek, cx, &quill, On::Error).await;
+        world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+        look(&trek, cx, HOUR).await;
+        let thread = threads(&trek, cx, &quill).pop().expect("a thread");
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+        let (fork, _) = trek
+            .update(cx, |ws, cx| ws.fork_quietly(&thread, &ForkAt::End, cx))
+            .expect("a fork");
+        trek.read(cx, |ws, _| {
+            let bot = ws.thread_bot(&fork).expect("still the bot's");
+            assert!(bot.id == quill && bot.asks_all);
+            assert_eq!(bot.access.level, HandHolding::Supervised);
+        });
+    });
+}
+
+#[test]
 fn a_grant_taken_away_stops_it_at_once() {
     let _one = alone();
     run(async |cx| {
@@ -647,6 +809,37 @@ fn a_school_deadline_starts_it_without_a_mac() {
         assert_eq!(started.len(), 1);
         let said = told(&trek, cx, &started[0]).await;
         assert!(said.contains("> Lab report, due "), "{said}");
+    });
+}
+
+#[test]
+fn whats_in_a_list_its_given_later_is_old() {
+    let _one = alone();
+    run(async |cx| {
+        stand_in::set(Some(Store {
+            calendars: vec![calendar("home", "Home", "iCloud", AccountKind::CalDav)],
+            reminders: vec![Reminder {
+                id: "rent".into(),
+                title: "Pay the rent".into(),
+                due: Some(now_ms() / 1000 + 40 * 3600),
+                ..Reminder::default()
+            }],
+            ..Store::default()
+        }));
+        let (trek, _, quill) = set_up(cx, &[CALENDAR]);
+        switch(&trek, cx, &quill, On::Deadline).await;
+        look(&trek, cx, HOUR).await;
+        give(&trek, cx, &quill, &[CALENDAR, REMINDERS]);
+        look(&trek, cx, 2 * HOUR).await;
+        look(&trek, cx, 3 * HOUR).await;
+        assert!(threads(&trek, cx, &quill).is_empty());
+
+        // Taken away while it's read: what was in it starts nothing.
+        stand_in::with(|s| s.events.push(soon("a", "Grant deadline", 20)));
+        trek.update(cx, |ws, cx| ws.events_tick(now_ms() + 4 * HOUR, cx));
+        give(&trek, cx, &quill, &[REMINDERS]);
+        settle(cx).await;
+        assert!(threads(&trek, cx, &quill).is_empty());
     });
 }
 

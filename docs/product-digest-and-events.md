@@ -121,24 +121,30 @@ it.
 
 What leaves the computer is the question to Sentry or Google, with the sign-in the owner added, and
 then what the bot's own agent sends its provider, as in any of its threads. An email's text is never
-asked for.
+asked for; the first words of it that Google's summary of a conversation may have are dropped unread.
 
 ### Once, and how often
 
 - **What matched is written down before the bot starts**, as a fingerprint, and is kept for longer
-  than it could match again. If it can't be written down, nothing starts. So sleep, a restart or a
-  crash never starts it twice; a crash in the moment between costs that one start.
+  than it could match again (errors: the last 2,000 that matched, however long they were quiet). If it
+  can't be written down, nothing starts. So sleep, a restart or a crash never starts it twice; a crash
+  in the moment between costs that one start. When the bot's thread can't be made (its agent isn't one
+  a bot may run on), what happened isn't used up.
 - **What's there when a switch is turned on doesn't count**, nor what's there after another project,
-  number or mailbox is picked, or after a grant comes back.
+  number or mailbox is picked, after a grant comes back, in a calendar or list the bot is given later,
+  or after the clock was more than an hour ahead.
 - A deadline is known by its title, as some calendars give everything a new id each time. Moved by an
   hour it's the same one, in two calendars it's one, and a reminder for every day starts one piece of
   work, not one a day. A clash is known by its two titles.
 - **What's found in one look is one piece of work**, whatever kinds it's of. Ten of a kind are named
   and the rest counted.
 - **A bot starts at most 4 times a day** (1, 2, 4 or 8, as the owner picks), an hour apart, and never
-  while the last one is still going or waits for the owner. What comes meanwhile is in the next.
+  while the last one is still going or waits for the owner. What comes meanwhile is in the next, if
+  it's still so then: a deadline that has passed isn't.
 - With more than 100 matches at once, what's new among them can't be told: that's one piece of work,
-  then none until there are fewer, and the page says so.
+  then none until there are fewer, and the page says so. The first look at fewer only learns what's
+  there. Of a mailbox the 200 newest conversations are looked at; the bot's activity says when there
+  were more.
 
 ### Threats, and what stops each
 
@@ -147,10 +153,10 @@ asked for.
 | One event starts work twice | See above. |
 | A flood, or a week asleep | One piece of work, then an hour's wait and the day's limit. |
 | An event's words give orders | They're on one line each, quoted as someone else's, and redacted of keys and tokens; an error's title is redacted as the digest's are. The thread asks about every edit and command, and its title has only Trek's words. |
-| An event widens what a bot may do | The bot's access is read from its own settings. A thread an event started is held to Supervised, without the bot's own Allow rules, for as long as it exists, whatever is turned off or given later. No secret is used there unasked, and the bot learns nothing there for later. |
+| An event widens what a bot may do | The bot's access is read from its own settings. A thread an event started, or a fork of one, is held to Supervised, without the bot's own Allow rules, for as long as it exists, whatever is turned off or given later. No secret is used there unasked, and the bot learns nothing there for later. |
 | A source the bot wasn't given | An event is offered only where its bot was given what it reads. That's asked before the reading, after it and before the start; when the grant goes, the event rests. |
 | macOS asks the owner something out of nowhere | Reading never has it ask. What's missing is on the page. |
-| Work nobody asked for adds up | $5 a day for a bot and $15 for all hold before and after a reading. **Pause staff** and **Pause** stop the looking too. |
+| Work nobody asked for adds up | $5 a day for a bot and $15 for all hold before and after a reading, and stop what an event started when it reaches them. A bot that isn't on the staff has them here too, though its own conversations don't. **Pause staff** and **Pause** stop the looking too. |
 | The chief of staff starts work by itself | Nothing here is offered to the staff's lead, and an event asks the staff nothing: it starts one bot's own thread. So no Grok Bot routine runs on one either. |
 
 ## Where it is

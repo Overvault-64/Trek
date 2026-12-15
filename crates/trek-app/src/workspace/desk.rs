@@ -358,9 +358,17 @@ impl Workspace {
             // is: the owner says so each time, in Trek.
             wanted if server == desk::CV && wanted.reads() && self.bot_hears_others(&thread) => {
                 let away = cx.background_executor().clone();
+                let why = match self.event_thread(&thread) {
+                    true => {
+                        "It started by itself, on someone else's words, and what it reads here can end up in what it writes. Allow it only if this work needs your CV."
+                    }
+                    false => {
+                        "It's answering someone in a chat app, and what it reads here can end up there. Allow it only if that's you, or someone you'd show your CV to."
+                    }
+                };
                 let asked = Asked {
                     title: format!("{} wants to read your CV and drafts", bot.name),
-                    detail: "It's answering someone in a chat app, and what it reads here can end up there. Allow it only if that's you, or someone you'd show your CV to.".into(),
+                    detail: why.into(),
                     thread,
                     server: server.to_string(),
                     tool,

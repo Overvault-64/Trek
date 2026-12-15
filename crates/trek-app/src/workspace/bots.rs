@@ -1437,6 +1437,7 @@ impl Workspace {
     /// watch does this every `TICK`).
     pub fn bots_tick(&mut self, cx: &mut Context<Self>) {
         let now = now_ms();
+        self.staff_new_day();
         let due: Vec<String> = self
             .bots
             .bots

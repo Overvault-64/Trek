@@ -49,6 +49,9 @@ pub const AHEAD: i64 = 7 * 86_400;
 const SHOWN: usize = 10;
 /// How many of one kind are read at once.
 const READ: usize = 100;
+/// How many things that matched are remembered, the last to match: more than any project has open
+/// at once and starts work on.
+const SEEN: usize = 2000;
 /// How long one line of it may be.
 const LINE: usize = 200;
 /// How long the owner's sentence may be.
@@ -104,7 +107,8 @@ impl On {
     /// match again by itself.
     fn kept(self) -> i64 {
         match self {
-            On::Error => 90 * DAY,
+            // An open error can go quiet for a year and happen again. Only `SEEN` ends it.
+            On::Error => 3650 * DAY,
             // A mailbox is read 30 days back at most.
             On::Recruiter => 40 * DAY,
             // Three days after it was last within two days of being due, it's over. A reminder
@@ -129,6 +133,10 @@ pub struct Watch {
     /// How often is more than the owner wants ([`On::Error`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<u32>,
+    /// Which of the calendars and lists the bot was given are read ([`On::Deadline`],
+    /// [`On::Clash`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     /// The connection whose inbox is looked in ([`On::Recruiter`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mailbox: Option<String>,
@@ -200,21 +208,18 @@ impl Watch {
 
     /// Whether `other` would read the same: nothing was set anew in between.
     pub fn same(&self, other: &Watch) -> bool {
-        (self.on, &self.pick, self.over(), &self.mailbox, self.from)
-            == (
-                other.on,
-                &other.pick,
-                other.over(),
-                &other.mailbox,
-                other.from,
-            )
+        (self.on, &self.pick, self.over(), self.from)
+            == (other.on, &other.pick, other.over(), other.from)
+            && (&self.mailbox, &self.sources) == (&other.mailbox, &other.sources)
     }
 
     /// Take in what a reading at `now` found: what of it is new. It's remembered from here on,
     /// so it has to be saved before anything is started.
     pub fn take(&mut self, on: On, read: Read, now: i64) -> Vec<Found> {
+        // The clock was ahead, and what it forgot then may still be there.
+        let back = self.looked.is_some_and(|at| at > now + HOUR);
         // A mailbox is asked for what came since, so nothing there is from before.
-        let learning = self.looked.is_none() && on != On::Recruiter;
+        let learning = back || (self.looked.is_none() && on != On::Recruiter);
         let full = read.full && on != On::Recruiter;
         let was_full = std::mem::replace(&mut self.full, full);
         self.looked = Some(now);
@@ -232,8 +237,14 @@ impl Watch {
             }
         }
         self.seen.retain(|_, until| *until > now);
-        // With more than fit, the ones that weren't among them before needn't be new.
-        if learning || (was_full && self.full) {
+        if self.seen.len() > SEEN {
+            let mut ends: Vec<i64> = self.seen.values().copied().collect();
+            ends.sort_unstable();
+            let last = ends[ends.len() - SEEN];
+            self.seen.retain(|_, until| *until >= last);
+        }
+        // After more than fit, the ones that weren't among them needn't be new.
+        if learning || was_full {
             return vec![];
         }
         new
@@ -839,6 +850,35 @@ mod tests {
         assert!(w.take(On::Clash, found(&["a"]), NOW + 2 * HOUR).is_empty());
         let w = on(NOW + 400 * DAY);
         assert_eq!(w.since(NOW), NOW);
+
+        // It was ahead for long enough to forget it: put right, what's there is old.
+        let mut w = on(NOW);
+        w.take(On::Clash, found(&[]), NOW);
+        w.take(On::Clash, found(&["a"]), NOW + HOUR);
+        w.take(On::Clash, found(&[]), NOW + 400 * DAY);
+        assert!(w.seen.is_empty());
+        assert!(w.take(On::Clash, found(&["a"]), NOW + 2 * HOUR).is_empty());
+        assert_eq!(w.take(On::Clash, found(&["b"]), NOW + 3 * HOUR).len(), 1);
+    }
+
+    #[test]
+    fn an_error_that_went_quiet_for_a_year_is_still_the_same_one() {
+        let mut w = on(NOW);
+        w.take(On::Error, found(&[]), NOW);
+        assert_eq!(w.take(On::Error, found(&["a"]), NOW + HOUR).len(), 1);
+        for day in 1..400 {
+            w.take(On::Error, found(&[]), NOW + day * DAY);
+        }
+        let again = w.take(On::Error, found(&["a"]), NOW + 400 * DAY);
+        assert!(again.is_empty());
+        // And what's remembered doesn't grow without end: the last to match stay.
+        for n in 0..SEEN as i64 + 500 {
+            let key = format!("k{n}");
+            w.take(On::Error, found(&[&key]), NOW + 400 * DAY + n * EVERY_MS);
+        }
+        assert_eq!(w.seen.len(), SEEN);
+        let last = format!("k{}", SEEN + 499);
+        assert!(w.seen.contains_key(&last) && !w.seen.contains_key("a"));
     }
 
     #[test]
@@ -890,7 +930,9 @@ mod tests {
         // Others came to the front of the list: they may well be old.
         assert!(w.take(On::Error, full(&["c"]), NOW + 2 * HOUR).is_empty());
         assert!(w.failed.is_some());
-        assert!(w.take(On::Error, found(&["c"]), NOW + 3 * HOUR).is_empty());
+        // They fit again: one that never did before is as likely old as new.
+        let fit = found(&["c", "below the hundred"]);
+        assert!(w.take(On::Error, fit, NOW + 3 * HOUR).is_empty());
         assert!(w.failed.is_none());
         assert_eq!(w.take(On::Error, found(&["d"]), NOW + 4 * HOUR).len(), 1);
     }

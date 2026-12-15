@@ -15,6 +15,7 @@ use super::staff_digest::{self, Options, Through};
 use gpui_kit::{AsyncApp, Context, WeakEntity};
 use std::collections::{HashMap, HashSet};
 use trek_core::RunState;
+use trek_core::bots::Bot;
 use trek_core::bots::access::Conn;
 use trek_core::bots::events::{self, Events, On, Piece, Read, Watch};
 use trek_core::ground::feeds::{Feed, Item};
@@ -33,6 +34,9 @@ pub struct EventsState {
     looked: HashMap<String, i64>,
     /// The Sentry projects each bot can be pointed at, as last listed.
     projects: HashMap<String, Options>,
+    /// The day each bot's work was last stopped at a limit: the owner
+    /// may go on with it after that.
+    stopped: HashMap<String, String>,
 }
 
 /// One kind to read, and how it was set when the reading began.
@@ -114,6 +118,103 @@ impl Workspace {
                 (On::Recruiter, _, Some(m)) => self.bot_mailboxes(id).contains(m),
                 _ => true,
             }
+    }
+
+    /// Which of the owner's calendars bot `id`'s `on` is read from now, as a watch keeps it.
+    fn event_sources(&self, id: &str, on: On) -> Vec<String> {
+        if !matches!(on, On::Deadline | On::Clash) {
+            return vec![];
+        }
+        let (calendar, reminders) = self.events_apple(id);
+        let apple = [
+            (calendar, "calendar"),
+            (reminders && on == On::Deadline, "reminders"),
+        ];
+        (apple.into_iter().filter(|(has, _)| *has))
+            .map(|(_, name)| name.to_string())
+            .chain((self.events_feeds(id).into_iter()).map(|f| format!("feed {}", f.id)))
+            .collect()
+    }
+
+    /// Whether bot `b` is on the watch for anything.
+    pub(super) fn bot_watches(&self, b: &Bot) -> bool {
+        (b.trek.as_ref().and_then(|t| t.events.as_ref()))
+            .is_some_and(|e| e.watches.values().any(|w| w.on))
+    }
+
+    /// Whether what bot `b` spends counts here: it's on the watch, or still does what an event
+    /// started.
+    pub(super) fn events_spend(&self, b: &Bot) -> bool {
+        let events = b.trek.as_ref().and_then(|t| t.events.as_ref());
+        self.bot_watches(b)
+            || (events.into_iter().flat_map(|e| &e.threads)).any(|t| {
+                self.thread(t)
+                    .is_some_and(|t| t.run_state == RunState::Working)
+            })
+    }
+
+    /// Bot `id`, which isn't on the staff, used something: what an event started is stopped when
+    /// a day's limit is reached. The owner may go on with it.
+    pub(super) fn events_hold_to_limits(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.bot(id).is_some_and(|b| self.events_spend(b)) {
+            return;
+        }
+        self.staff_count_spend();
+        let Some(why) = self.events_halted(id) else {
+            return;
+        };
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if self.bots.events.stopped.get(id) == Some(&today) {
+            return;
+        }
+        self.bots.events.stopped.insert(id.into(), today);
+        if self.events_stop(id, cx) {
+            self.bot_note(
+                id,
+                format!("Stopped what it started by itself: {why}"),
+                false,
+            );
+        }
+    }
+
+    /// Stop the turns under way in the threads events started for bot `id`. Whether any was.
+    fn events_stop(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let going: Vec<String> = (self.bot_events(id).threads.into_iter())
+            .filter(|t| {
+                self.thread(t).is_some_and(|t| {
+                    matches!(t.run_state, RunState::Working | RunState::NeedsYou)
+                        || t.paused.is_some()
+                })
+            })
+            .collect();
+        for t in &going {
+            self.staff_interrupt(t, cx);
+        }
+        !going.is_empty()
+    }
+
+    /// The staff is paused: what events started for bots that aren't on it stops too.
+    pub(super) fn events_stop_apart(&mut self, cx: &mut Context<Self>) {
+        let apart: Vec<String> = (self.bots.bots.iter())
+            .filter(|b| b.trek.is_some() && !self.staff().has(&b.id))
+            .map(|b| b.id.clone())
+            .collect();
+        for id in apart {
+            self.events_stop(&id, cx);
+        }
+    }
+
+    /// `fork` was forked from `thread`: with an event's words in it, it's the same bot's, and held
+    /// as the thread is.
+    pub(super) fn events_forked(&mut self, thread: &str, fork: &str) {
+        let of = (self.bots.bots.iter_mut())
+            .filter_map(|b| b.trek.as_mut())
+            .find(|t| (t.events.as_ref()).is_some_and(|e| e.threads.iter().any(|t| t == thread)));
+        if let Some(t) = of {
+            t.threads.push(fork.into());
+            t.events.get_or_insert_default().threads.push(fork.into());
+            self.bots_save();
+        }
     }
 
     /// Where bot `id`'s events are read from for `on`, as its page says it.
@@ -303,6 +404,7 @@ impl Workspace {
     pub(super) fn events_drop_bot(&mut self, id: &str) {
         self.bots.events.looked.remove(id);
         self.bots.events.projects.remove(id);
+        self.bots.events.stopped.remove(id);
     }
 
     // ---------- the watch ----------
@@ -311,11 +413,7 @@ impl Workspace {
     #[doc(hidden)]
     pub fn events_tick(&mut self, now: i64, cx: &mut Context<Self>) {
         let watching: Vec<String> = (self.bots.bots.iter())
-            .filter(|b| {
-                (b.trek.as_ref())
-                    .and_then(|t| t.events.as_ref())
-                    .is_some_and(|e| e.watches.values().any(|w| w.on))
-            })
+            .filter(|b| self.bot_watches(b))
             .map(|b| b.id.clone())
             .collect();
         for id in watching {
@@ -330,19 +428,21 @@ impl Workspace {
         }
         let events = self.bot_events(id);
         // What the bot hasn't got any more rests; with it again, what's there by then is old.
-        let has: Vec<On> = (events.watches.iter())
+        // So is what's in a calendar or a list it was given since.
+        let has: HashMap<On, Vec<String>> = (events.watches.iter())
             .filter(|(on, w)| w.on && self.event_has(id, **on, w))
-            .map(|(on, _)| *on)
+            .map(|(on, _)| (*on, self.event_sources(id, *on)))
             .collect();
         let mut changed = false;
         for (on, w) in self.events_mut(id).into_iter().flat_map(|e| &mut e.watches) {
-            match has.contains(on) {
-                false => changed |= w.rest(),
-                true if w.from == 0 => {
+            match has.get(on) {
+                None => changed |= w.rest(),
+                Some(sources) if w.from == 0 || w.sources != *sources => {
+                    w.sources = sources.clone();
                     w.afresh(now);
                     changed = true;
                 }
-                true => {}
+                Some(_) => {}
             }
         }
         if changed {
@@ -360,7 +460,8 @@ impl Workspace {
         let events = self.bot_events(&id);
         // While it may not start anything, only what's new to it is looked at, to know what's old.
         let may = events.may_start(now) && !self.events_at_work(&id);
-        let asks: Vec<Ask> = (has.into_iter())
+        let asks: Vec<Ask> = (On::ALL.into_iter())
+            .filter(|on| has.contains_key(on))
             .map(|on| Ask {
                 on,
                 watch: events.watch(on),
@@ -369,6 +470,10 @@ impl Workspace {
             .filter(|a| may || (a.watch.looked.is_none() && a.on != On::Recruiter))
             .collect();
         if asks.is_empty() {
+            return;
+        }
+        self.staff_count_spend();
+        if self.events_halted(&id).is_some() {
             return;
         }
         self.bots.events.looked.insert(id.clone(), now);
@@ -387,11 +492,14 @@ impl Workspace {
     /// What bot `id` watches was read: what's new starts one piece of work.
     fn events_read(&mut self, id: &str, got: Vec<Got>, now: i64, cx: &mut Context<Self>) {
         // Paused, or at its limit, meanwhile: nothing counts as seen.
-        if self.bot(id).is_none_or(|b| self.bot_halted(b)) {
+        self.staff_count_spend();
+        if self.bot(id).is_none_or(|b| self.bot_halted(b)) || self.events_halted(id).is_some() {
             self.bots.events.looked.remove(id);
             return;
         }
         let events = self.bot_events(id);
+        let before = events.clone();
+        let mut missed = false;
         let may = events.may_start(now) && !self.events_at_work(id);
         // Nothing Trek holds in secret is in it, whoever wrote it.
         let known = trek_core::session_secrets::known();
@@ -400,7 +508,11 @@ impl Workspace {
             let w = events.watch(on);
             let learning = w.looked.is_none() && on != On::Recruiter;
             // Turned off, set anew or taken from the bot while it was read.
-            if !w.same(&was) || !w.ready(on) || !self.event_has(id, on, &w) {
+            if !w.same(&was)
+                || !w.ready(on)
+                || !self.event_has(id, on, &w)
+                || w.sources != self.event_sources(id, on)
+            {
                 self.bots.events.looked.remove(id);
                 continue;
             }
@@ -417,7 +529,9 @@ impl Workspace {
                     continue;
                 }
             };
-            let more = read.full;
+            // The newest of a mailbox's were read; how many more there were, nobody knows.
+            missed |= read.full && on == On::Recruiter;
+            let more = read.full && on != On::Recruiter;
             let mut new = w.take(on, read, now);
             for f in &mut new {
                 f.line = trek_core::session_secrets::scrub(&f.line, &known).into_owned();
@@ -432,6 +546,11 @@ impl Workspace {
                 });
             }
         }
+        if missed {
+            let what =
+                "Its inbox had more new mail than Trek reads at once: the oldest wasn't looked at";
+            self.bot_note(id, what, false);
+        }
         if pieces.is_empty() {
             return self.bots_save();
         }
@@ -444,8 +563,17 @@ impl Workspace {
             let why = format!("{gist}, but Trek couldn't write that down, so it didn't start: {e}");
             return self.bot_failed(id, why, cx);
         }
+        let ask = events::ask(&pieces);
+        if (self.bot_start_thread_briefed(id, &ask, vec![], By::Event, "", cx)).is_none() {
+            // It says why itself. What happened isn't used up: it's tried again, as often as
+            // work may start.
+            if let Some(e) = self.events_mut(id) {
+                e.watches = before.watches;
+                e.last = "It couldn't start".into();
+            }
+            return self.bots_save();
+        }
         self.bot_note(id, format!("Started by itself: {gist}"), false);
-        self.bot_start_thread_briefed(id, &events::ask(&pieces), vec![], By::Event, "", cx);
     }
 }
 

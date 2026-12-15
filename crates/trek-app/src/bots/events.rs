@@ -47,7 +47,7 @@ fn reads(on: On, places: &[&str]) -> String {
     };
     match on {
         On::Error => "Trek counts the open errors of one Sentry project.".into(),
-        On::Recruiter => "Every 15 minutes Trek looks in one inbox by itself and reads who wrote, the subject and when. It doesn't read the emails, and changes nothing.".into(),
+        On::Recruiter => "Every 15 minutes Trek looks in one inbox by itself and reads who wrote, the subject and when. It doesn't open the emails, and changes nothing.".into(),
         On::Deadline => format!("Trek reads {places}."),
         On::Clash => format!("Trek reads the next 7 days in {places}."),
     }
@@ -81,6 +81,7 @@ impl BotsView {
         }
         let events = ws.bot_events(&bot.id);
         let at_work = ws.events_at_work(&bot.id);
+        let halted = ws.events_halted(&bot.id);
         let any = offered.iter().any(|on| events.watch(*on).on);
         let rows: Vec<AnyElement> = (offered.iter().enumerate())
             .map(|(i, on)| self.event_row(bot, i, *on, events.watch(*on), cx))
@@ -141,6 +142,15 @@ impl BotsView {
                 ))
                 .into_any_element(),
         );
+        if let Some(why) = halted {
+            out.push(
+                div()
+                    .id("bot-events-halted")
+                    .test_support()
+                    .child(caption(why, cx))
+                    .into_any_element(),
+            );
+        }
         let now = now_ms();
         let next = match (at_work, events.held_until(now)) {
             (true, _) => " The next one waits until that's done.".to_string(),
@@ -429,7 +439,7 @@ fn mailbox_name(ws: &Workspace, mailbox: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{On, reads};
 
     #[test]
     fn what_is_read_is_said_in_plain_words() {

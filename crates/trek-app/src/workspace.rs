@@ -9883,6 +9883,7 @@ impl Workspace {
         };
         fork.reopen = reopen.clone();
         let _ = self.store.save_thread(&fork);
+        self.events_forked(id, &fork.id);
         let mut transcript = Transcript::unsaved(kept);
         let new_ids: HashMap<&str, &str> = kept_ids
             .iter()

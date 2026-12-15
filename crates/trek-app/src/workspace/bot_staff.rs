@@ -60,6 +60,11 @@ pub struct StaffState {
     pub open: bool,
     /// What each bot spent today, in dollars ([`Workspace::staff_count_spend`]).
     spent: HashMap<String, f64>,
+    /// The same for the Trek bots that aren't on the staff and may start by themselves
+    /// (`super::bot_events`): what they spend counts where an event starts work.
+    apart: HashMap<String, f64>,
+    /// The day (its midnight) that was counted for.
+    counted: i64,
     /// What each thread's running turn has used so far, in dollars, and when it was told
     /// ([`Workspace::staff_running`]).
     running: HashMap<String, (f64, i64)>,
@@ -559,44 +564,94 @@ impl Workspace {
 
     // ---------- limits ----------
 
-    /// Count again what each bot on the staff spent today, over all its threads.
+    /// Count again what each bot on the staff, and each that may start by itself, spent today,
+    /// over all its threads.
     pub(super) fn staff_count_spend(&mut self) {
         let since = midnight();
-        let mut spent = HashMap::new();
-        for m in &self.staff().members {
-            let Some(b) = self.bot(&m.bot).filter(|b| b.trek.is_some()) else {
-                continue;
-            };
-            let threads = self.bot_every_thread(&b.id);
-            // Turns under way, as far as their agents have said.
-            let running: f64 = threads
-                .iter()
-                .filter_map(|t| self.bots.staff.running.get(t))
-                .filter(|(_, at)| *at >= since)
-                .map(|(usd, _)| usd)
-                .sum();
-            let rows: Vec<UsageRow> = self
-                .store
-                .usage_of(&threads)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|r| r.at >= since)
-                .collect();
-            let s = UsageRow::spend(&rows);
-            let unpriced: u64 = s
-                .models
-                .iter()
-                .filter(|m| !free(&m.agent))
-                .map(|m| m.unpriced)
-                .sum();
-            spent.insert(
-                b.id.clone(),
-                s.models.iter().map(|m| m.usd).sum::<f64>()
-                    + unpriced as f64 / 1e6 * UNPRICED_PER_M
-                    + running,
-            );
+        let (mut spent, mut apart) = (HashMap::new(), HashMap::new());
+        for b in self.bots.bots.iter().filter(|b| b.trek.is_some()) {
+            if self.staff().has(&b.id) {
+                spent.insert(b.id.clone(), self.bot_spent_since(&b.id, since));
+            } else if self.events_spend(b) {
+                apart.insert(b.id.clone(), self.bot_spent_since(&b.id, since));
+            }
         }
         self.bots.staff.spent = spent;
+        self.bots.staff.apart = apart;
+        self.bots.staff.counted = since;
+    }
+
+    /// A new day clears what was spent: nobody stays at yesterday's limit.
+    pub(super) fn staff_new_day(&mut self) {
+        if self.bots.staff.counted != midnight() {
+            self.staff_count_spend();
+        }
+    }
+
+    /// What bot `id` spent since `since`, over all its threads.
+    fn bot_spent_since(&self, id: &str, since: i64) -> f64 {
+        let threads = self.bot_every_thread(id);
+        // Turns under way, as far as their agents have said.
+        let running: f64 = threads
+            .iter()
+            .filter_map(|t| self.bots.staff.running.get(t))
+            .filter(|(_, at)| *at >= since)
+            .map(|(usd, _)| usd)
+            .sum();
+        let rows: Vec<UsageRow> = self
+            .store
+            .usage_of(&threads)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.at >= since)
+            .collect();
+        let s = UsageRow::spend(&rows);
+        let unpriced: u64 = s
+            .models
+            .iter()
+            .filter(|m| !free(&m.agent))
+            .map(|m| m.unpriced)
+            .sum();
+        s.models.iter().map(|m| m.usd).sum::<f64>()
+            + unpriced as f64 / 1e6 * UNPRICED_PER_M
+            + running
+    }
+
+    /// Why events start nothing for bot `id` now, in words: the staff is paused, or a day's limit
+    /// is reached, the bot's or everyone's. They hold here for a bot that isn't on the staff too,
+    /// whose own conversations have none.
+    pub fn events_halted(&self, id: &str) -> Option<String> {
+        if let Some(why) = self.staff_halted(id) {
+            return Some(why);
+        }
+        if self.staff().paused && !self.staff().members.is_empty() {
+            return Some("Staff is paused. Resume it in Staff.".into());
+        }
+        let all = self.staff_money(ALL).0 + self.bots.staff.apart.values().sum::<f64>();
+        let own = self.bots.staff.apart.get(id).copied().unwrap_or(0.);
+        [(id, own), (ALL, all)]
+            .into_iter()
+            .find_map(|(who, spent)| {
+                let limit = self.staff().limit(who, &today());
+                let name = match who {
+                    ALL => "Your bots".to_string(),
+                    id => self.staff_name(id),
+                };
+                (spent >= limit).then(|| {
+                    format!(
+                        "{name} spent {} of {} today. Events can start work again tomorrow.",
+                        dollars(spent),
+                        dollars(limit)
+                    )
+                })
+            })
+    }
+
+    /// As if bot `id` was last counted yesterday, at `usd`, for tests.
+    #[doc(hidden)]
+    pub fn staff_counted_yesterday(&mut self, id: &str, usd: f64) {
+        self.bots.staff.spent.insert(id.into(), usd);
+        self.bots.staff.counted = 0;
     }
 
     /// What `who` (a bot, or everyone: [`ALL`]) spent today, and may.
@@ -726,9 +781,12 @@ impl Workspace {
 
     /// `thread` used something: say when a limit is near or reached, and stop who reached one.
     fn staff_hold_to_limits(&mut self, thread: &str, cx: &mut Context<Self>) {
-        let Some(bot) = self.bot_of_thread(thread).filter(|b| self.staff().has(b)) else {
+        let Some(bot) = self.bot_of_thread(thread) else {
             return;
         };
+        if !self.staff().has(&bot) {
+            return self.events_hold_to_limits(&bot, cx);
+        }
         self.staff_count_spend();
         let day = today();
         let mut stop: Vec<String> = vec![];
@@ -855,7 +913,10 @@ impl Workspace {
     pub(super) fn staff_holds_back(&mut self, t: &str, cx: &mut Context<Self>) -> bool {
         let stopped = (self.staff().of_thread(t)).is_some_and(|(r, _)| r.stopped.is_some());
         let bot = self.bot_of_thread(t);
-        let halted = (bot.as_ref()).is_some_and(|b| self.staff_halted(b).is_some());
+        let halted = (bot.as_ref()).is_some_and(|b| {
+            self.staff_halted(b).is_some()
+                || (self.event_thread(t) && self.events_halted(b).is_some())
+        });
         if !stopped && !halted {
             return false;
         }
@@ -891,6 +952,7 @@ impl Workspace {
             for id in &members {
                 self.staff_stop_bot(id, cx);
             }
+            self.events_stop_apart(cx);
         } else {
             // The chat apps their bots answer are read again.
             let chats: Vec<String> = self
@@ -1652,7 +1714,6 @@ impl Workspace {
             return;
         }
         self.staff_tick_leads(cx);
-        // A new day clears what was spent.
         self.staff_count_spend();
         let now = now_ms();
         let mut late = vec![];
@@ -1930,7 +1991,8 @@ impl Workspace {
         usd: f64,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let id = self.staff_named(name)?;
+        let apart = self.bot(name).map(|b| b.id.clone());
+        let id = self.staff_named(name).or_else(|e| apart.ok_or(e))?;
         let thread = self
             .bot_staff_threads(&id)
             .pop()

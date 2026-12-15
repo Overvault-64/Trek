@@ -3155,6 +3155,18 @@ windows = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
 linux = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
 
 [[feature.promise]]
+what = "The day's limits hold for a bot that isn't on the staff too, and stop what an event started"
+macos = "crates/trek-app/tests/bot_events.rs::a_bot_that_isnt_on_the_staff_has_the_same_limits"
+windows = "crates/trek-app/tests/bot_events.rs::a_bot_that_isnt_on_the_staff_has_the_same_limits"
+linux = "crates/trek-app/tests/bot_events.rs::a_bot_that_isnt_on_the_staff_has_the_same_limits"
+
+[[feature.promise]]
+what = "A fork of an event's thread is held as the thread is"
+macos = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
+windows = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
+linux = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
+
+[[feature.promise]]
 what = "A grant taken away stops it at once"
 macos = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
 windows = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
