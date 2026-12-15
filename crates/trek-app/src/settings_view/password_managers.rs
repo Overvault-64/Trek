@@ -440,7 +440,7 @@ fn or_list(names: &[&str]) -> String {
 }
 
 /// What a key's row says: where agents may use it without asking, and when one last did.
-fn about_key(name: &str, grants: &[Grant], events: &[audit::Event]) -> String {
+fn about_key(name: &str, grants: &[Grant], events: Option<&[audit::Event]>) -> String {
     let reference = format!("keychain://{name}");
     // A bot's grant is that bot's alone, in no project.
     let given = |bot: bool| {
@@ -465,6 +465,10 @@ fn about_key(name: &str, grants: &[Grant], events: &[audit::Event]) -> String {
         (Some(projects), None) => format!("Allowed in {projects}"),
         (None, Some(bots)) => format!("Allowed for {bots}"),
         (Some(projects), Some(bots)) => format!("Allowed in {projects} and for {bots}"),
+    };
+    // Still being read: when it was last used isn't known yet.
+    let Some(events) = events else {
+        return allowed;
     };
     let used = events
         .iter()
@@ -772,15 +776,15 @@ impl SettingsView {
     /// Saved in Trek: a row for each key, and one for adding another.
     fn saved_in_trek_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let names = self.workspace.read(cx).settings.secrets.keychain.clone();
-        let (events, _) = if names.is_empty() {
-            (vec![], audit::Integrity::Empty)
-        } else {
-            audit::read(audit::MAX_READ)
-        };
+        // Read in the background and kept: a key's row says when it was last used once it's here.
+        let log = (!names.is_empty())
+            .then(|| self.workspace.update(cx, |ws, cx| ws.activity(cx)))
+            .flatten();
+        let events = log.as_ref().map(|log| log.0.as_slice());
         let mut rows: Vec<AnyElement> = names
             .into_iter()
             .enumerate()
-            .map(|(i, name)| self.key_row(i, name, &events, cx))
+            .map(|(i, name)| self.key_row(i, name, events, cx))
             .collect();
         rows.push(Self::plain_row(
             Self::icon_mark(IconName::Plus, cx),
@@ -814,7 +818,7 @@ impl SettingsView {
         &self,
         i: usize,
         name: String,
-        events: &[audit::Event],
+        events: Option<&[audit::Event]>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let has = self
@@ -2029,11 +2033,12 @@ impl Render for ManagerSheet {
     }
 }
 
+/// The most requests Activity lists; the export has them all.
+const SHOWN: usize = 200;
+
 /// Activity: the audit log and the grants.
 pub(crate) struct ActivitySheet {
     workspace: Entity<Workspace>,
-    events: Vec<audit::Event>,
-    integrity: audit::Integrity,
     /// What the export did.
     said: Option<String>,
     _subs: Vec<Subscription>,
@@ -2045,20 +2050,14 @@ impl ActivitySheet {
         workspace: Entity<Workspace>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (events, integrity) = audit::read(200);
+        // Something else may have changed the file since it was last read.
+        workspace.update(cx, |ws, _| ws.logs_doubtful());
         Self {
             _subs: vec![
                 cx.observe(&settings, |_, _, cx| cx.notify()),
-                cx.observe(&workspace, |this, _, cx| {
-                    let (events, integrity) = audit::read(200);
-                    this.events = events;
-                    this.integrity = integrity;
-                    cx.notify()
-                }),
+                cx.observe(&workspace, |_, _, cx| cx.notify()),
             ],
             workspace,
-            events,
-            integrity,
             said: None,
         }
     }
@@ -2127,6 +2126,9 @@ impl Render for ActivitySheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
+        // Read in the background: what was read before shows until then.
+        let log = self.workspace.update(cx, |ws, cx| ws.activity(cx));
+        let reading = log.is_none();
         let ws = self.workspace.read(cx);
         let grants_now: Vec<Grant> = ws.secret_grants(None);
         let grant_rows: Vec<AnyElement> = grants_now
@@ -2159,9 +2161,8 @@ impl Render for ActivitySheet {
                     .into_any_element()
             })
             .collect();
-        let event_rows: Vec<AnyElement> = self
-            .events
-            .iter()
+        let event_rows: Vec<AnyElement> = (log.iter().flat_map(|log| &log.0))
+            .take(SHOWN)
             .enumerate()
             .map(|(i, e)| {
                 let kind = e.kind.map(audit::Kind::label).unwrap_or("Event");
@@ -2244,7 +2245,7 @@ impl Render for ActivitySheet {
             .max_h(room)
             .overflow_y_scroll()
             .gap_3()
-            .when_some(integrity_line(&self.integrity), |el, line| {
+            .when_some(log.as_ref().and_then(|log| integrity_line(&log.1)), |el, line| {
                 el.child(
                     div()
                         .id("secrets-activity-tampered")
@@ -2280,7 +2281,7 @@ impl Render for ActivitySheet {
                 div()
                     .text_size(px(text::LABEL))
                     .text_color(muted)
-                    .child("Nothing yet.")
+                    .child(if reading { "Reading…" } else { "Nothing yet." })
                     .into_any_element()
             } else {
                 v_flex().children(event_rows).into_any_element()
@@ -2408,8 +2409,13 @@ mod tests {
             exact: None,
         };
         assert_eq!(
-            about_key("GITHUB_TOKEN", &[], &[]),
+            about_key("GITHUB_TOKEN", &[], Some(&[])),
             "Asks you before each use · not used yet"
+        );
+        // Before the log is read, nothing is said about when.
+        assert_eq!(
+            about_key("GITHUB_TOKEN", &[], None),
+            "Asks you before each use"
         );
         let grants = [
             grant("a", "keychain://GITHUB_TOKEN"),
@@ -2424,11 +2430,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            about_key("GITHUB_TOKEN", &grants, std::slice::from_ref(&used)),
+            about_key("GITHUB_TOKEN", &grants, Some(std::slice::from_ref(&used))),
             "Allowed in 2 projects · used 3h ago"
         );
         assert_eq!(
-            about_key("GITHUB_TOKEN_2", &grants, &[used]),
+            about_key("GITHUB_TOKEN_2", &grants, Some(&[used])),
             "Allowed in 1 project · not used yet"
         );
         // One bot's, beside a project's and alone.
@@ -2437,14 +2443,14 @@ mod tests {
             ..grant("", "keychain://GITHUB_TOKEN")
         };
         assert_eq!(
-            about_key("GITHUB_TOKEN", &[for_bot("x"), for_bot("x")], &[]),
+            about_key("GITHUB_TOKEN", &[for_bot("x"), for_bot("x")], Some(&[])),
             "Allowed for 1 bot · not used yet"
         );
         assert_eq!(
             about_key(
                 "GITHUB_TOKEN",
                 &[grants[0].clone(), for_bot("x"), for_bot("y")],
-                &[]
+                Some(&[])
             ),
             "Allowed in 1 project and for 2 bots · not used yet"
         );

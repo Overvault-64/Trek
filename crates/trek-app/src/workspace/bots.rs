@@ -151,29 +151,67 @@ impl Workspace {
                 self.bots
                     .logs
                     .insert(b.id.clone(), bots::store::load_log(&b.id));
-                // Its credential joins what's scrubbed before it's ever used, and so does where
-                // it answers (below). Muse has none: it's signed in to on its own page.
-                if !matches!(b.platform, Platform::Trek | Platform::Muse)
-                    && bots::read_secret(&b.id).is_none()
-                    && b.platform != Platform::Custom
-                {
-                    self.bots.missing_keys.insert(b.id.clone());
-                }
-                if b.replies.is_some() {
-                    let _ = bots::read_reply_route(&b.id);
-                }
             }
+            let theirs = (self.bots.bots.iter())
+                .filter(|b| b.platform != Platform::Trek)
+                .map(|b| b.id.clone())
+                .collect();
+            self.bots_keys_fetch(theirs, cx);
             if self.bots.selected.is_none() {
                 self.bots.selected = self.bots.bots.first().map(|b| b.id.clone());
             }
             // Bots made before access was their own get the safe set, and are told what changed.
             self.bots_move_to_own_access();
-            self.staff_load();
+            self.staff_load(cx);
             self.bots_keep_from_muse();
             self.bot_profiles_go(cx);
             self.muse_begin(cx);
         }
         self.bots_ensure_ticker(cx);
+    }
+
+    /// Read these bots' keys off the window's thread, then get to the bots: nothing goes to one
+    /// or comes from it before. A key joins what's scrubbed before it's ever used.
+    fn bots_keys_fetch(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let fetched = cx.background_spawn(async move {
+            ids.iter().for_each(|id| bots::fetch_keys(id));
+            ids
+        });
+        cx.spawn(async move |this, cx| {
+            let ids = fetched.await;
+            let _ = this.update(cx, |ws, cx| {
+                for b in ids.iter().filter_map(|id| ws.bot(id).cloned()) {
+                    // Muse has none: it's signed in to on its own page.
+                    if b.platform == Platform::Muse {
+                        ws.muse_connect(cx);
+                    } else if b.platform != Platform::Custom && bots::read_secret(&b.id).is_none() {
+                        ws.bots.missing_keys.insert(b.id.clone());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Save what was just set of bot `id`'s keys, off the window's thread. One that can't be
+    /// saved is said on its page, and what was there before counts again.
+    pub(super) fn bot_keys_save(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (bot, id) = (id.to_string(), id.to_string());
+        let saved = self.keychain.run(move || bots::store_keys(&bot));
+        cx.spawn(async move |this, cx| {
+            let Err(e) = saved.await else { return };
+            let _ = this.update(cx, |ws, cx| {
+                if ws.bot(&id).is_some() {
+                    ws.bot_failed(&id, format!("Its key couldn't be saved: {e}"), cx);
+                    ws.bots_keys_fetch(vec![id], cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn bot(&self, id: &str) -> Option<&Bot> {
@@ -426,6 +464,7 @@ impl Workspace {
             + self.staff_waiting()
     }
 
+    /// From memory, once its keys were read ([`Self::bots_keys_fetch`]).
     pub(super) fn credential(&self, bot: &Bot) -> Option<Credential> {
         let secret = bots::read_secret(&bot.id).unwrap_or_default();
         // A custom endpoint may need no token; every other platform's credential is required.
@@ -533,7 +572,8 @@ impl Workspace {
                 .find(|b| b.platform == platform && b.remote_id.as_deref() == Some(r.id.as_str()))
                 .map(|b| b.id.clone())
         {
-            bots::save_secret(&id, secret.trim())?;
+            bots::set_secret(&id, secret.trim());
+            self.bot_keys_save(&id, cx);
             if let Some(b) = self.bot_mut(&id) {
                 b.endpoint = endpoint.clone();
                 b.conversation = r.conversation.clone().or(b.conversation.take());
@@ -574,11 +614,13 @@ impl Workspace {
         }
         // Reading starts at once; if something else reads it, the first read says so
         // (`Error::Conflict`) and Trek stops until the user takes over.
-        if !secret.trim().is_empty() {
-            bots::save_secret(&bot.id, secret.trim())?;
-        }
         let id = bot.id.clone();
+        bots::no_keys_yet(&id);
         self.bots.bots.push(bot);
+        if !secret.trim().is_empty() {
+            bots::set_secret(&id, secret.trim());
+            self.bot_keys_save(&id, cx);
+        }
         Avatar::assign_missing(&mut self.bots.bots);
         self.bots_save();
         self.bot_note(
@@ -702,7 +744,8 @@ impl Workspace {
             anyhow::bail!("Paste its key first.");
         }
         let incoming = bot.platform.capabilities().incoming.yes();
-        bots::save_secret(id, secret.trim())?;
+        bots::set_secret(id, secret.trim());
+        self.bot_keys_save(id, cx);
         self.bots.missing_keys.remove(id);
         self.bots.errors.remove(id);
         self.bot_note(id, "Credential given again", false);
@@ -733,6 +776,10 @@ impl Workspace {
         self.secret_forget_bot(id, cx);
         self.ground_drop_bot(id);
         let _ = bots::store::remove(&mut self.bots.bots, id);
+        let gone = id.to_string();
+        self.keychain.push(move || {
+            let _ = bots::store_keys(&gone);
+        });
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.
         if browses {
@@ -839,6 +886,29 @@ impl Workspace {
         let said = text.clone();
         if bot.paused {
             return Err("This bot is paused: resume it to send.".into());
+        }
+        if !bots::keys_at_hand(id) {
+            // Trek has just opened and is still reading its keys: it goes as soon as they're here.
+            let its = id.to_string();
+            let fetched = cx.background_spawn(async move { bots::fetch_keys(&its) });
+            cx.spawn(async move |this, cx| {
+                fetched.await;
+                let _ = this.update(cx, |ws, cx| {
+                    let Some(bot) = ws.bot(&bot.id).cloned() else {
+                        return;
+                    };
+                    let sent = ws.bot_send_out(&bot, conversation, text, files, staff.clone(), cx);
+                    if let Err(why) = sent {
+                        match &staff {
+                            Some(run) => ws.staff_run_failed(run, &why, cx),
+                            None => drop(ws.bots.unsent.insert(bot.id.clone(), said)),
+                        }
+                        ws.bot_failed(&bot.id, why, cx);
+                    }
+                });
+            })
+            .detach();
+            return Ok(());
         }
         let Some(credential) = self.credential(&bot) else {
             let why = if bot.replies.is_some() && bots::read_reply_route(id).is_none() {
@@ -1487,6 +1557,10 @@ impl Workspace {
         let Some(p) = self.provider(bot.platform) else {
             return;
         };
+        // Still being read, as Trek has just opened: the next round has them.
+        if !bots::keys_at_hand(id) {
+            return;
+        }
         let Some(credential) = self.credential(&bot) else {
             return;
         };
@@ -1615,8 +1689,8 @@ impl Workspace {
         }
         let relay = bots::reply::check_relay(relay).map_err(|e| e.to_string())?;
         let route = bots::reply::Route::new(&relay).map_err(|e| e.to_string())?;
-        bots::save_reply_route(id, &route)
-            .map_err(|_| "Couldn't save its reply token in the keychain.".to_string())?;
+        bots::set_reply_route(id, &route).map_err(|e| e.to_string())?;
+        self.bot_keys_save(id, cx);
         *self
             .bots
             .reply_generation
@@ -1636,7 +1710,8 @@ impl Workspace {
     /// Turn replies off for `id`: its topic and token are forgotten, so an answer signed with the
     /// old token is never taken again.
     pub fn bot_replies_off(&mut self, id: &str, cx: &mut Context<Self>) {
-        bots::delete_reply_route(id);
+        bots::forget_reply_route(id);
+        self.bot_keys_save(id, cx);
         *self
             .bots
             .reply_generation
@@ -2134,8 +2209,8 @@ impl Workspace {
             .clone();
         let fake = bots::fake::GrokBot::new();
         self.bots_stand_in(Platform::GrokBot, fake.arc());
-        // The isolated app's keychain is its own memory: nothing of the user's is touched.
-        let _ = bots::save_secret(&id, "demo-routine-key");
+        // In memory alone: nothing of the user's is touched.
+        bots::set_secret(&id, "demo-routine-key");
         self.bot_replies_on(&id, "https://trek-replies.ada.workers.dev", cx)
             .ok()?;
         Some(fake)

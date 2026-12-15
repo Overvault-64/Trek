@@ -721,23 +721,67 @@ pub fn secret_account(bot_id: &str) -> String {
     format!("bot:{bot_id}")
 }
 
-/// Save a bot's credential in the system keychain, and tell the scrubbers to take it out of
-/// anything that leaves Trek.
-pub fn save_secret(bot_id: &str, secret: &str) -> anyhow::Result<()> {
+/// What a bot has in the keychain: its credential, where it answers, and Muse's keys. Trek keeps
+/// them in memory (`keychain::copy`), as the window asks for them all the time and the keychain
+/// can take seconds: [`fetch_keys`] reads them once, then the `read_` ones answer from memory, a
+/// `set_` one counts at once, and [`store_keys`] saves what was set.
+fn key_accounts(bot_id: &str) -> [String; 3] {
+    [
+        secret_account(bot_id),
+        reply_account(bot_id),
+        muse_control::account(bot_id),
+    ]
+}
+
+/// Whether bot `bot_id`'s keys are in memory, so that reading them doesn't ask the keychain.
+pub fn keys_at_hand(bot_id: &str) -> bool {
+    (key_accounts(bot_id).iter()).all(|a| crate::keychain::copy::at_hand(a).is_some())
+}
+
+/// Bring bot `bot_id`'s keys into memory, and have them cut from anything that leaves Trek: off
+/// the window's thread.
+pub fn fetch_keys(bot_id: &str) {
+    for account in key_accounts(bot_id) {
+        crate::keychain::copy::read(&account);
+    }
+    read_secret(bot_id);
+    read_reply_route(bot_id);
+    muse_control::read_keys(bot_id);
+}
+
+/// Bot `bot_id` was just made: it has no keys until some are set.
+pub fn no_keys_yet(bot_id: &str) {
+    for account in key_accounts(bot_id) {
+        crate::keychain::copy::none_yet(&account);
+    }
+}
+
+/// Save what was set (or forgotten) of bot `bot_id`'s keys: off the window's thread.
+pub fn store_keys(bot_id: &str) -> anyhow::Result<()> {
+    (key_accounts(bot_id).iter())
+        .map(|a| crate::keychain::copy::save(a))
+        .fold(Ok(()), |all, one| all.and(one))
+}
+
+/// Forget bot `bot_id`'s keys, from now; [`store_keys`] takes them out of the keychain.
+pub fn forget_keys(bot_id: &str) {
+    for account in key_accounts(bot_id) {
+        crate::keychain::copy::set(&account, None);
+    }
+}
+
+/// Bot `bot_id`'s credential is `secret` from now ([`store_keys`] saves it), and the scrubbers
+/// take it out of anything that leaves Trek.
+pub fn set_secret(bot_id: &str, secret: &str) {
     crate::session_secrets::remember(&format!("BOT_{}", short(bot_id)), secret);
-    crate::keychain::write(&secret_account(bot_id), secret)
+    crate::keychain::copy::set(&secret_account(bot_id), Some(secret));
 }
 
 /// A bot's credential, read quietly (a locked item is as good as none here: Settings unlocks).
 pub fn read_secret(bot_id: &str) -> Option<String> {
-    let secret = crate::keychain::read(&secret_account(bot_id)).found()?;
+    let secret = crate::keychain::copy::read(&secret_account(bot_id)).found()?;
     crate::session_secrets::remember(&format!("BOT_{}", short(bot_id)), &secret);
     Some(secret)
-}
-
-pub fn delete_secret(bot_id: &str) {
-    let _ = crate::keychain::delete(&secret_account(bot_id));
-    delete_reply_route(bot_id);
 }
 
 /// The keychain account a bot's reply route (its relay topic and reply token) is saved under.
@@ -745,23 +789,25 @@ pub fn reply_account(bot_id: &str) -> String {
     format!("bot-reply:{bot_id}")
 }
 
-/// Save where bot `bot_id` answers, in the keychain, and tell the scrubbers to take its topic and
-/// token out of anything that leaves Trek.
-pub fn save_reply_route(bot_id: &str, route: &reply::Route) -> anyhow::Result<()> {
+/// Bot `bot_id` answers at `route` from now ([`store_keys`] saves it), and the scrubbers take its
+/// topic and token out of anything that leaves Trek.
+pub fn set_reply_route(bot_id: &str, route: &reply::Route) -> anyhow::Result<()> {
     remember_route(bot_id, route);
-    crate::keychain::write(&reply_account(bot_id), &serde_json::to_string(route)?)
+    crate::keychain::copy::set(&reply_account(bot_id), Some(&serde_json::to_string(route)?));
+    Ok(())
 }
 
 /// Where bot `bot_id` answers, read quietly: `None` when replies are off (or the item is locked).
 pub fn read_reply_route(bot_id: &str) -> Option<reply::Route> {
-    let text = crate::keychain::read(&reply_account(bot_id)).found()?;
+    let text = crate::keychain::copy::read(&reply_account(bot_id)).found()?;
     let route: reply::Route = serde_json::from_str(&text).ok()?;
     remember_route(bot_id, &route);
     Some(route)
 }
 
-pub fn delete_reply_route(bot_id: &str) {
-    let _ = crate::keychain::delete(&reply_account(bot_id));
+/// Bot `bot_id` answers nowhere from now ([`store_keys`] takes its route out of the keychain).
+pub fn forget_reply_route(bot_id: &str) {
+    crate::keychain::copy::set(&reply_account(bot_id), None);
 }
 
 fn remember_route(bot_id: &str, route: &reply::Route) {

@@ -15,7 +15,7 @@
 //! - **What Trek takes**: only replies signed with this bot's token, to an event Trek sent (the
 //!   app checks that, [`event_of`]), as plain text. The relay can read an answer but can't forge
 //!   or change one, as it never sees the token: that goes only to the bot, inside the event.
-//! - **Secrets**: the topic and token are kept in the keychain (`super::save_reply_route`) and
+//! - **Secrets**: the topic and token are kept in the keychain (`super::set_reply_route`) and
 //!   scrubbed from anything that leaves Trek; never in `bots.json`, a log or a transcript.
 
 use super::http::{Request, Transport};

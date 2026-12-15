@@ -2109,3 +2109,69 @@ fn a_click_on_the_picker_stays_off_the_transcript_under_it() {
         );
     });
 }
+
+/// Over a background picture, a new thread's chips and the line under its card lie on the card's
+/// own ground, so they read whatever the picture is there. A thread, whose text its art's scrim
+/// holds, and a pane with no picture in it keep them bare.
+#[test]
+fn a_new_threads_chips_have_a_ground_of_their_own_over_art() {
+    use trek_core::settings::BackgroundPlacement as Place;
+    const GROUNDS: [&str; 2] = ["ground-project", "ground-place"];
+    run(async |cx| {
+        let trek = open(cx);
+        let grounds = |trek: &Trek, cx: &mut gpui_kit::TestAppContext| {
+            trek.render(cx);
+            GROUNDS.map(|id| trek.visible(cx, id))
+        };
+        let show =
+            |trek: &Trek, cx: &mut gpui_kit::TestAppContext, art: Option<&str>, place: Place| {
+                let art = art.map(str::to_string);
+                trek.update(cx, |ws, cx| {
+                    ws.settings.appearance.background = art;
+                    ws.settings.appearance.background_placement = place;
+                    cx.notify();
+                });
+            };
+        assert_eq!(grounds(&trek, cx), [false; 2], "no picture");
+        let bare = trek.bounds(cx, "agent-label").expect("the agent");
+
+        for place in [Place::NewThread, Place::Chat] {
+            show(&trek, cx, Some("builtin:night"), place);
+            assert_eq!(grounds(&trek, cx), [true; 2], "{place:?}");
+            for (ground, chip) in [
+                ("ground-project", "project-picker"),
+                ("ground-place", "env-local"),
+            ] {
+                let ground = trek.bounds(cx, ground).expect("the ground");
+                let chip = trek.bounds(cx, chip).expect("the chip");
+                assert_eq!(ground, chip, "{place:?}: the ground has the chip's shape");
+            }
+            // The line's two ends have room round their words, and stay in the strip.
+            let strip = trek.bounds(cx, "composer-status").expect("the strip");
+            let agent = trek.bounds(cx, "agent-label").expect("the agent");
+            let terminal = trek.bounds(cx, "open-terminal").expect("Terminal");
+            assert!(agent.size.width > bare.size.width, "{agent:?} {bare:?}");
+            assert!(
+                strip.left() <= agent.left()
+                    && agent.right() < terminal.left()
+                    && terminal.right() <= strip.right(),
+                "{agent:?} {terminal:?} in {strip:?}"
+            );
+        }
+
+        // In the sidebar the art is nowhere near them.
+        show(&trek, cx, Some("builtin:night"), Place::Everywhere);
+        assert_eq!(grounds(&trek, cx), [false; 2], "sidebar");
+        // Nor has a thread any ground under its line.
+        show(&trek, cx, Some("builtin:night"), Place::Chat);
+        trek.quiet_thread(cx);
+        trek.render(cx);
+        assert_eq!(
+            trek.bounds(cx, "agent-label")
+                .expect("the agent")
+                .size
+                .height,
+            bare.size.height
+        );
+    });
+}

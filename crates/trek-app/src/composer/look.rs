@@ -6,7 +6,7 @@ use crate::fluent::{self, PillExt as _};
 use crate::palette;
 use crate::scale::{radius, text};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use trek_core::Effort;
 
@@ -120,6 +120,24 @@ pub fn menu_shadow(cx: &App) -> Vec<BoxShadow> {
         ],
         cx,
     )
+}
+
+/// The card's own ground, in a chip's shape, under what lies straight on the chat pane: a new
+/// thread's chips and the line under its card, when the user's art is behind them
+/// (`Workspace::draft_on_art`).
+pub fn ground<E: Styled>(el: E, cx: &App) -> E {
+    el.rounded_pill().bg(card_fill(cx))
+}
+
+/// [`ground`] for bare text, with room round it and the card's ring.
+pub fn ground_line<E: Styled + FluentBuilder>(el: E, on_art: bool, cx: &App) -> E {
+    el.when(on_art, |el| {
+        ground(el, cx)
+            .px(px(9.))
+            .py(px(3.))
+            .border_1()
+            .border_color(ring(cx))
+    })
 }
 
 /// A menu over the composer: the card's fill, hairline and shadow, radius 14, rows inset 4.

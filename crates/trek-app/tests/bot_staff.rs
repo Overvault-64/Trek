@@ -126,7 +126,11 @@ async fn allow(trek: &Trek, cx: &mut TestAppContext, r: &str, bot: &str) {
 
 /// The trail's kinds for request `id`, oldest first.
 fn kinds(trek: &Trek, cx: &mut TestAppContext, id: &str) -> Vec<Kind> {
-    trek.update(cx, |ws, _| ws.staff_trail().0)
+    // As the page shows it: read in the background, then kept.
+    trek.update(cx, |ws, cx| ws.staff_trail(cx));
+    cx.run_until_parked();
+    trail::read(trail::MAX_READ)
+        .0
         .iter()
         .rev()
         .filter(|e| e.request == id)
@@ -223,7 +227,7 @@ fn a_request_goes_out_to_three_bots_and_comes_back() {
         // Each line follows from the one before. (The newest one's hash is in the stand-in
         // keychain, which the tests beside this one write too.)
         assert!(!matches!(
-            trek.update(cx, |ws, _| ws.staff_trail().1),
+            trail::read(trail::MAX_READ).1,
             trek_core::secrets::audit::Integrity::Broken(_)
         ));
         // Nothing of it is kept as what a bot learned, and the trail says whose words are whose.
@@ -336,8 +340,8 @@ fn pause_staff_stops_everyone_and_resume_picks_it_up() {
             k.contains(&Kind::Failed) && k.contains(&Kind::Report),
             "{k:?}"
         );
-        let all: Vec<Kind> = trek
-            .update(cx, |ws, _| ws.staff_trail().0)
+        let all: Vec<Kind> = trail::read(trail::MAX_READ)
+            .0
             .iter()
             .map(|e| e.kind)
             .collect();
@@ -453,8 +457,8 @@ fn a_days_limit_stops_who_reached_it_until_the_owner_allows_more() {
                 assert_eq!(ws.staff_over(id).as_deref(), Some(ALL));
             }
         });
-        let limits = trek
-            .update(cx, |ws, _| ws.staff_trail().0)
+        let limits = trail::read(trail::MAX_READ)
+            .0
             .iter()
             .filter(|e| e.kind == Kind::Limit)
             .count();

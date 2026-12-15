@@ -4061,14 +4061,11 @@ async fn keys(
     let (tx, rx) = async_channel::bounded(1);
     trek_core::runtime().spawn_blocking(move || {
         let log = |kind, detail: &str| {
-            let event = audit::Event {
+            audit::note(audit::Event {
                 kind: Some(kind),
                 detail: detail.to_string(),
                 ..event.clone()
-            };
-            if let Err(e) = audit::append(event) {
-                tracing::warn!("couldn't write the connections log: {e}");
-            }
+            });
         };
         log(audit::Kind::Allowed, "");
         let read: Result<Vec<_>, String> = (references.iter())

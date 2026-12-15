@@ -3,7 +3,7 @@
 //! says on the phone what it says here.
 //!
 //! What the phone types for a credential arrives once and goes where the page would put it: a
-//! bot's key into the keychain (`bots::save_secret`), a server's into the Keychain by
+//! bot's key into the keychain (`Workspace::bot_set_key`), a server's into the Keychain by
 //! `McpServerConfig::stash_secrets`, an OAuth client's secret by `save_oauth_client`. A bot's
 //! credential is checked first and held here, in memory only, under the check's id until the bot
 //! is added or [`CHECK_LIFE`] passes; MausBot's session is made and kept here and never sent.

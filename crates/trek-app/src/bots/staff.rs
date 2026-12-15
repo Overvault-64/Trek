@@ -541,6 +541,7 @@ impl BotsView {
                                 let _ = me.update(cx, |this, cx| {
                                     this.staff.tab = tab;
                                     this.staff.trail_shown = TRAIL_PAGE;
+                                    this.workspace.update(cx, |ws, _| ws.logs_doubtful());
                                     cx.notify();
                                 });
                             }
@@ -1141,7 +1142,11 @@ impl BotsView {
     // ---------- the trail ----------
 
     fn staff_trail_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (entries, integrity) = self.workspace.update(cx, |ws, _| ws.staff_trail());
+        // Read in the background: it draws again once it's here.
+        let Some(read) = self.workspace.update(cx, |ws, cx| ws.staff_trail(cx)) else {
+            return vec![];
+        };
+        let (entries, integrity) = &*read;
         let ws = self.workspace.read(cx);
         let mut out: Vec<AnyElement> = vec![];
         // Whose lines, and which request's.
@@ -1153,7 +1158,7 @@ impl BotsView {
             .map(|r| (r.id.clone(), one_line(&r.text, 48)))
             .collect();
         let mut who: Vec<(String, String)> = vec![];
-        for e in &entries {
+        for e in entries {
             for (id, name) in [(&e.from, &e.from_name), (&e.to, &e.to_name)] {
                 if !id.is_empty()
                     && id != "you"
@@ -1207,16 +1212,23 @@ impl BotsView {
                         .label("Export CSV")
                         .disabled(entries.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.staff.note = Some(match this.workspace.read(cx).staff_export() {
-                                Ok(path) => (format!("Saved to {}", path.display()), false),
-                                Err(e) => (format!("It wasn't saved: {e}"), true),
-                            });
-                            cx.notify();
+                            let saved = this.workspace.update(cx, |ws, cx| ws.staff_export(cx));
+                            cx.spawn(async move |this, cx| {
+                                let note = match saved.await {
+                                    Ok(path) => (format!("Saved to {}", path.display()), false),
+                                    Err(e) => (format!("It wasn't saved: {e}"), true),
+                                };
+                                let _ = this.update(cx, |this, cx| {
+                                    this.staff.note = Some(note);
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
                         })),
                 )
                 .into_any_element(),
         );
-        if let Some(words) = crate::settings_view::password_managers::integrity_line(&integrity) {
+        if let Some(words) = crate::settings_view::password_managers::integrity_line(integrity) {
             out.push(
                 div()
                     .id("trail-integrity")

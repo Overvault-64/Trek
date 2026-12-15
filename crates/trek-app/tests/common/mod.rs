@@ -182,6 +182,12 @@ pub fn run(test: impl AsyncFnOnce(&mut TestAppContext)) {
             .join(N.fetch_add(1, Ordering::Relaxed).to_string()),
     );
     let dispatcher = TestDispatcher::new(0);
+    // A call to the Keychain on the window's thread fails the test (`trek_core::keychain::watch`).
+    let on_window = dispatcher.clone();
+    trek_core::keychain::watch::window_thread(
+        move || on_window.scheduler().is_main_thread(),
+        trek_core::keychain::watch::Caught::Fails,
+    );
     let exec = Arc::new(dispatcher.clone());
     let text = TEXT
         .get()

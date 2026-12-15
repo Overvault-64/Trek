@@ -289,12 +289,6 @@ impl Ask {
     }
 }
 
-fn log(event: audit::Event) {
-    if let Err(e) = audit::append(event) {
-        tracing::warn!("couldn't write the connections audit log: {e}");
-    }
-}
-
 fn fail(reply: &async_channel::Sender<Reply>, why: impl Into<String>) {
     let _ = reply.try_send(Reply::Done(Err(why.into())));
 }
@@ -462,17 +456,32 @@ impl Workspace {
     pub(super) fn secret_reference_call(&mut self, call: Call, cx: &mut Context<Self>) {
         match call.method.as_str() {
             trek_ipc::LIST_SECRETS => {
-                let text = self.list_secrets(&call.thread);
                 let on = self.settings.secrets.clone();
-                let reply = call.reply;
-                // The names come from the managers' own CLIs, so off the window's thread.
-                cx.background_spawn(async move {
-                    let text = with_names(
-                        text,
-                        on.bitwarden_secrets.then(trek_core::secrets::bws::names),
-                        on.doppler.then(trek_core::secrets::doppler::names),
-                    );
-                    let _ = reply.try_send(Reply::Done(Ok(json!({ "text": text }))));
+                let Call { thread, reply, .. } = call;
+                // What was used before and the key its grants are sealed with are asked of the
+                // Keychain, and the names come from the managers' own CLIs: all off the window's
+                // thread.
+                let granted = !on.grants.is_empty();
+                let used = cx.background_spawn(async move {
+                    if granted {
+                        grants::key();
+                    }
+                    audit::read(500).0
+                });
+                cx.spawn(async move |this, cx| {
+                    let used = used.await;
+                    let Ok(text) = this.update(cx, |ws, _| ws.list_secrets(&thread, &used)) else {
+                        return;
+                    };
+                    cx.background_spawn(async move {
+                        let text = with_names(
+                            text,
+                            on.bitwarden_secrets.then(trek_core::secrets::bws::names),
+                            on.doppler.then(trek_core::secrets::doppler::names),
+                        );
+                        let _ = reply.try_send(Reply::Done(Ok(json!({ "text": text }))));
+                    })
+                    .await;
                 })
                 .detach();
             }
@@ -485,8 +494,8 @@ impl Workspace {
     }
 
     /// What this thread's project (or its bot) may use, as `list_secrets` tells the agent: never a
-    /// value.
-    fn list_secrets(&self, thread: &str) -> String {
+    /// value. `log`: the newest lines of the audit log.
+    fn list_secrets(&self, thread: &str, log: &[audit::Event]) -> String {
         let s = &self.settings.secrets;
         let project = self.thread(thread).and_then(|t| t.project_id.clone());
         let mut out = String::new();
@@ -511,10 +520,7 @@ impl Workspace {
             None => project.as_deref().map(Whose::Project),
         };
         if let Some(whose) = whose {
-            let saved = grants::verified(
-                &s.grants,
-                (!s.grants.is_empty()).then(grants::key).flatten().as_ref(),
-            );
+            let saved = grants::verified(&s.grants, grants::key_at_hand().as_ref());
             for g in grants::in_memory().iter().chain(saved.iter()) {
                 if g.is(whose) {
                     let one = match &g.exact {
@@ -527,8 +533,7 @@ impl Workspace {
                     known.insert(format!("{} (granted{one})", g.pattern));
                 }
             }
-            let (events, _) = audit::read(500);
-            for e in events.iter().filter(|e| {
+            for e in log.iter().filter(|e| {
                 e.kind == Some(audit::Kind::Used)
                     && match whose {
                         Whose::Project(project) => e.project == project,
@@ -811,7 +816,7 @@ impl Workspace {
         let refs = ask.references().join(", ");
         match outcome {
             Ok(()) => {
-                log(ask.event(audit::Kind::Used, &how, ""));
+                audit::note(ask.event(audit::Kind::Used, &how, ""));
                 let origin = ask
                     .fill
                     .as_ref()
@@ -824,7 +829,7 @@ impl Workspace {
                 );
             }
             Err(why) => {
-                log(ask.event(audit::Kind::Failed, &how, why));
+                audit::note(ask.event(audit::Kind::Failed, &how, why));
                 self.secret_note(&ask.thread, format!("Couldn't fill {refs}"), cx);
             }
         }
@@ -990,7 +995,7 @@ impl Workspace {
             }
         }
         let saved = &self.settings.secrets.grants;
-        let key = (!saved.is_empty()).then(grants::key).flatten();
+        let key = grants::key_at_hand();
         let mut all = grants::in_memory();
         all.extend(grants::verified(saved, key.as_ref()));
         let mut used = vec![];
@@ -1017,7 +1022,7 @@ impl Workspace {
     /// the settings file doesn't take "New for this project" off the card.
     fn secret_new_here(&self, ask: &Ask) -> bool {
         let saved = &self.settings.secrets.grants;
-        let key = (!saved.is_empty()).then(grants::key).flatten();
+        let key = grants::key_at_hand();
         let references: Vec<&Reference> = ask.secrets.iter().map(|(_, r)| r).collect();
         let to = ask
             .fill
@@ -1027,6 +1032,16 @@ impl Workspace {
     }
 
     fn secret_use(&mut self, ask: Ask, to: To, cx: &mut Context<Self>) {
+        // Trek has just opened, and the key the saved grants are sealed with isn't here yet.
+        if !self.settings.secrets.grants.is_empty() && !grants::key_was_read() {
+            let key = cx.background_spawn(async { grants::key() });
+            cx.spawn(async move |this, cx| {
+                key.await;
+                let _ = this.update(cx, |ws, cx| ws.secret_use(ask, to, cx));
+            })
+            .detach();
+            return;
+        }
         // The user's deny rules hold for what Trek runs, as for the agent's own commands.
         if ask.mode == Mode::Run {
             let call = run::rules_call(&ask.command);
@@ -1035,15 +1050,15 @@ impl Workspace {
                 && v.action == trek_core::permission_rules::RuleAction::Deny
             {
                 let shown = rules[v.rule].shown();
-                log(ask.event(audit::Kind::Refused, "a deny rule", shown.clone()));
+                audit::note(ask.event(audit::Kind::Refused, "a deny rule", shown.clone()));
                 return to.fail(format!(
                     "A rule of the user's denies this command ({shown}). Don't try another way round."
                 ));
             }
         }
-        log(ask.event(audit::Kind::Requested, "", ask.why.clone()));
+        audit::note(ask.event(audit::Kind::Requested, "", ask.why.clone()));
         if let Some(grant) = self.secret_granted(&ask) {
-            log(ask.event(audit::Kind::Allowed, &grant, ""));
+            audit::note(ask.event(audit::Kind::Allowed, &grant, ""));
             return self.secret_go(ask, grant, to, cx);
         }
         let (title, detail) = card_text(&ask, self.secret_new_here(&ask));
@@ -1080,6 +1095,10 @@ impl Workspace {
             };
             CARDS.lock().unwrap().remove(&request);
             let chosen = CHOSEN.lock().unwrap().remove(&request);
+            if decision == Some(Decision::AllowForSession) && chosen == Some(Length::Always) {
+                // The key it's sealed with, made if it's the first: at hand for what follows.
+                cx.background_spawn(async { grants::key() }).await;
+            }
             let _ = this.update(cx, |ws, cx| {
                 let by = if ws
                     .remote
@@ -1092,21 +1111,21 @@ impl Workspace {
                 };
                 match decision {
                     Some(Decision::Allow) => {
-                        log(ask.event(audit::Kind::Allowed, &by, "once"));
+                        audit::note(ask.event(audit::Kind::Allowed, &by, "once"));
                         ws.secret_go(ask, "allowed once".into(), to, cx);
                     }
                     Some(Decision::AllowForSession) => {
                         let length = chosen.unwrap_or(Length::UntilQuit);
                         let made = ws.secret_make_grants(&ask, length, &by, cx);
-                        log(ask.event(audit::Kind::Allowed, &by, made.clone()));
+                        audit::note(ask.event(audit::Kind::Allowed, &by, made.clone()));
                         ws.secret_go(ask, made, to, cx);
                     }
                     Some(Decision::Deny) => {
-                        log(ask.event(audit::Kind::Denied, &by, ""));
+                        audit::note(ask.event(audit::Kind::Denied, &by, ""));
                         to.fail(format!("The user didn't allow it ({title}). Don't try another way round, and don't ask for the value in chat; carry on without it or ask them what to do."));
                     }
                     None => {
-                        log(ask.event(audit::Kind::Unanswered, "", ""));
+                        audit::note(ask.event(audit::Kind::Unanswered, "", ""));
                         to.fail(format!("Nobody answered the card ({title}), so nothing was fetched. Ask the user, then try again."));
                     }
                 }
@@ -1195,7 +1214,7 @@ impl Workspace {
             false => "",
         };
         let note = format!("allowed {whose} {}{one}{to}", length.words());
-        log(ask.event(audit::Kind::Granted, by, note.clone()));
+        audit::note(ask.event(audit::Kind::Granted, by, note.clone()));
         note
     }
 
@@ -1277,7 +1296,7 @@ impl Workspace {
                 });
                 match result {
                     Ok((text, notes)) => {
-                        log(ask.event(audit::Kind::Used, &how, notes.join("; ")));
+                        audit::note(ask.event(audit::Kind::Used, &how, notes.join("; ")));
                         let mut text = text;
                         for n in notes.iter().skip(usize::from(ask.mode == Mode::Run)) {
                             text.push_str(&format!("\n{n}"));
@@ -1286,7 +1305,7 @@ impl Workspace {
                         ws.secret_note(&ask.thread, format!("Used {refs} · {how}"), cx);
                     }
                     Err(why) => {
-                        log(ask.event(audit::Kind::Failed, &how, why.clone()));
+                        audit::note(ask.event(audit::Kind::Failed, &how, why.clone()));
                         fail(&reply, why);
                         ws.secret_note(&ask.thread, format!("Couldn't use {refs}"), cx);
                     }
@@ -1325,7 +1344,7 @@ impl Workspace {
                     Ok(_) => "the Browser call ended before it could be filled".to_string(),
                     Err(why) => why,
                 };
-                log(ask.event(audit::Kind::Failed, &how, why.clone()));
+                audit::note(ask.event(audit::Kind::Failed, &how, why.clone()));
                 ws.secret_note(
                     &ask.thread,
                     format!("Couldn't fill {}", ask.references().join(", ")),
@@ -1377,7 +1396,7 @@ impl Workspace {
     }
 
     fn secret_log_revoked(&self, grant: &Grant, by: String) {
-        log(audit::Event {
+        audit::note(audit::Event {
             kind: Some(audit::Kind::Revoked),
             project: grant.project.clone(),
             references: vec![grant.pattern.clone()],

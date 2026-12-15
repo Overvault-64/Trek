@@ -17,7 +17,7 @@ pub mod compact_offer;
 mod diff_notes;
 mod follow_ups;
 pub mod ground;
-mod keychain_queue;
+mod kept_log;
 mod limits;
 mod lineage;
 mod mcp;
@@ -31,6 +31,7 @@ mod paper;
 pub mod permission_requests;
 pub mod phone_use;
 pub mod pr_checks;
+mod secret_queue;
 mod setup;
 mod sign_in;
 mod tabs;
@@ -2305,7 +2306,9 @@ pub struct Workspace {
     /// The servers being added or changed, whose tokens are on their way to the Keychain.
     mcp_saving: Vec<mcp::McpSaving>,
     /// What's written to the Keychain for servers and added agents, in order.
-    keychain: keychain_queue::KeychainQueue,
+    keychain: secret_queue::SecretQueue,
+    /// What agents did with the user's secrets and money ([`Self::activity`]).
+    activity: kept_log::KeptLog<trek_core::secrets::audit::Event>,
     pub detecting: bool,
     /// The cloud providers the user has a key for, as last read (each is a Keychain read, and
     /// `ready_agents` runs while drawing). Kept up as keys are saved and removed, and read again
@@ -2928,7 +2931,8 @@ impl Workspace {
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
             mcp_saving: vec![],
-            keychain: keychain_queue::KeychainQueue::new(cx),
+            keychain: secret_queue::SecretQueue::new(cx),
+            activity: Default::default(),
             detecting: false,
             keyed_providers: vec![],
             importing: false,
@@ -3115,7 +3119,7 @@ impl Workspace {
         this.refresh_all_verification(cx);
         // Trek opens on a new thread in no project: which folder it works in is picked, not
         // guessed from whichever project happens to be first.
-        cx.on_app_quit(|this, _| {
+        cx.on_app_quit(|this, cx| {
             // What's typed is saved below, and by each composer as it goes: without the secrets'
             // values, which go with their files now.
             this.keep_secrets_for_quit();
@@ -3136,8 +3140,9 @@ impl Workspace {
             this.install_on_quit();
             // The socket goes with the process.
             this.ipc = None;
-            // A server just removed takes its tokens with it (GPUI waits a moment for this).
-            this.keychain.settled()
+            // A server just removed takes its tokens with it, and the logs have their last lines
+            // (GPUI waits a moment for this).
+            this.secrets_saved(cx)
         })
         .detach();
         this.resume_overdue(cx);
@@ -3145,10 +3150,48 @@ impl Workspace {
         // The agents read last time are read again now, without waiting for them to be found
         // (a few seconds): the card shows what they said then until they answer.
         this.refresh_usage(cx);
+        this.read_ahead(cx);
         if this.route == (Route::Draft { project: None }) {
             this.restore_split(cx);
         }
         this
+    }
+
+    /// Every secret and every line of a log asked for so far is in its place.
+    pub(crate) fn secrets_saved(&self, cx: &Context<Self>) -> Task<()> {
+        let saved = self.keychain.settled();
+        cx.background_spawn(async move {
+            saved.await;
+            trek_core::keychain::later::settle();
+        })
+    }
+
+    /// Bring what the window needs at hand of the Keychain into memory, off its thread: the key
+    /// the user's grants and Link's limits are sealed with, and whether Trek is signed in to Link.
+    /// Only what's in use is asked for.
+    fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        let granted = !self.settings.secrets.grants.is_empty();
+        let (link, limits) = (
+            self.settings.payments.link,
+            self.settings.payments.link_limits.clone(),
+        );
+        if !granted && !link && limits.is_none() {
+            return;
+        }
+        let read = cx.background_spawn(async move {
+            if granted {
+                trek_core::secrets::grants::key();
+            }
+            if link {
+                trek_core::payments::link::session();
+            }
+            trek_core::payments::limits::verified(limits.as_ref());
+        });
+        cx.spawn(async move |this, cx| {
+            read.await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     // ---------- data ----------
@@ -5174,6 +5217,21 @@ impl Workspace {
         (crate::backgrounds::placement(a) == trek_core::settings::BackgroundPlacement::Everywhere)
             .then(|| a.background.clone().map(|b| (b, a.background_dim)))
             .flatten()
+    }
+
+    /// The new thread `scope` shows has the user's art straight behind it, so what lies on the
+    /// chat pane itself (the composer's chips, the line under it) needs a ground of its own
+    /// (`composer::look::ground`). Only the main window's chat pane draws any (the Editor's and
+    /// the side chat's stay plain), and a thread's grey text is held by its art's scrim
+    /// (`backgrounds::chat_pane_art`).
+    pub fn draft_on_art(&self, scope: &Scope) -> bool {
+        let a = &self.settings.appearance;
+        a.background.is_some()
+            && crate::backgrounds::placement(a)
+                != trek_core::settings::BackgroundPlacement::Everywhere
+            && *scope == Scope::Main
+            && self.is_draft_in(scope)
+            && !self.is_study_in(scope)
     }
 
     /// Liquid glass's tint, when it's on and no window-wide image covers the desktop (and the

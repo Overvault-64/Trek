@@ -2003,7 +2003,7 @@ tests = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/tests/app
 [[feature]]
 id = "password-managers"
 area = "Agents"
-what = "Password managers in Settings › Passwords & Keys (1Password, Bitwarden, Bitwarden Secrets Manager, Doppler, Infisical, and keys saved in Trek itself): agents use a secret by reference (list_secrets, run_with_secrets, use_secret) after the user's OK on the thread's card, and never see its value"
+what = "Password managers in Settings › Passwords & Keys (1Password, Bitwarden, Bitwarden Secrets Manager, Doppler, Infisical, and keys saved in Trek itself): agents use a secret by reference (list_secrets, run_with_secrets, use_secret) after the user's OK on the thread's card, and Trek takes its value out of what comes back"
 macos = "yes"
 windows = "yes"
 linux = "yes"

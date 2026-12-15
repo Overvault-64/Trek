@@ -174,17 +174,19 @@ pub fn is_reserved_server(name: &str) -> bool {
         .any(|r| r.eq_ignore_ascii_case(name.trim()))
 }
 
-/// `s` as a session is given it, its tokens read back from the Keychain (one that's gone isn't
-/// sent).
+/// `s` as a session is given it. Its tokens are read from the Keychain as the session starts
+/// (`McpServer::filled`; one that's gone isn't sent), so this may run on the window's thread.
 pub fn mcp_server_of(s: &McpServerConfig) -> McpServer {
+    let (values, mut kept) = s.values();
     match &s.url {
-        Some(url) => McpServer::http(s.name.clone(), url.clone(), s.resolved_headers()),
+        Some(url) => McpServer {
+            kept,
+            ..McpServer::http(s.name.clone(), url.clone(), values)
+        },
         None => {
-            let mut env: Vec<(String, String)> = s
-                .resolved_env()
-                .into_iter()
-                .filter(|(name, _)| !is_trek_channel(name))
-                .collect();
+            let mut env = values;
+            env.retain(|(name, _)| !is_trek_channel(name));
+            kept.retain(|k| !is_trek_channel(&k.name));
             let late = trek_core::mcp_catalog::late_tools(s);
             for (name, value) in late.into_iter().flat_map(|l| l.env) {
                 if !env.iter().any(|(k, _)| k == name) {
@@ -193,6 +195,7 @@ pub fn mcp_server_of(s: &McpServerConfig) -> McpServer {
             }
             McpServer {
                 tool_timeout_secs: late.map(|l| l.call_secs),
+                kept,
                 ..McpServer::stdio(s.name.clone(), s.command.clone(), s.args.clone(), env)
             }
         }
@@ -232,6 +235,7 @@ pub fn session_server_of(s: &McpServerConfig, trek_mcp: Option<&str>) -> McpServ
         {
             McpServer {
                 tool_timeout_secs: plain.tool_timeout_secs,
+                kept: plain.kept.clone(),
                 ..McpServer::stdio(
                     s.name.clone(),
                     bin,
@@ -263,6 +267,7 @@ pub fn guarded_server(
     let card = super::bot_access::TOOL_TIMEOUT_SECS;
     McpServer {
         tool_timeout_secs: Some(plain.tool_timeout_secs.map_or(card, |call| card + call)),
+        kept: plain.kept.clone(),
         ..McpServer::stdio(
             s.name.clone(),
             trek_mcp,
@@ -1206,7 +1211,7 @@ impl Workspace {
         };
         let Some(entry) = trek_core::mcp_catalog::of(&old) else {
             return Task::ready(Err(anyhow::anyhow!(
-                "{name} isn't one of the listed servers: change it on the Mac"
+                "{name} isn't one of the listed servers: change it on the computer Trek runs on"
             )));
         };
         let mut server = entry.server_with(&values);
@@ -1337,7 +1342,7 @@ impl Workspace {
             // Trek saved is locked and left out, and the check says so rather than failing on it.
             let asked = config.clone();
             let server = tokio::task::spawn_blocking(move || {
-                let server = mcp_server_of(&config);
+                let server = mcp_server_of(&config).filled();
                 // Read so a sign-in only an older build of Trek could read is found locked.
                 if config.signed_in && config.is_http() {
                     let _ = trek_core::settings::secrets::mcp_sign_in(&config.name);

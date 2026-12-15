@@ -1,0 +1,123 @@
+//! The store can take seconds to answer (the Keychain behind macOS's own prompts, a secret
+//! service just waking), and a call on the window's thread stops the whole window for that long:
+//! 6.6 s on 14 December 2026. So nothing calls it there. In a build for tests or development the
+//! window's thread says which it is ([`window_thread`]), and a call from it fails the test that
+//! made it, or is an error in the log of an app being tried out. A release checks nothing.
+//!
+//! The few that stay say so where they are ([`super::stays`]), each with its reason in
+//! [`super::Stays`]. `TREK_KEYCHAIN_LIST=<file>` writes each call there instead, and nothing
+//! fails: all of them at once, where a test stops at its first.
+
+use std::backtrace::Backtrace;
+use std::cell::{Cell, RefCell};
+
+/// What to do about a call from the window's thread.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Caught {
+    /// Panic, so the test that made it fails.
+    Fails,
+    /// An error in the log.
+    Logged,
+}
+
+type OnIt = Box<dyn Fn() -> bool>;
+
+thread_local! {
+    static WINDOW: RefCell<Option<(OnIt, Caught)>> = const { RefCell::new(None) };
+    static STAYS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// This thread is the window's while `on_it` says so: always in an app; in a test, whose
+/// background work runs on the same thread, when that isn't what's running.
+pub fn window_thread(on_it: impl Fn() -> bool + 'static, caught: Caught) {
+    WINDOW.with(|w| *w.borrow_mut() = Some((Box::new(on_it), caught)));
+}
+
+/// `f`'s calls may stay on the window's thread.
+pub(super) fn staying<T>(f: impl FnOnce() -> T) -> T {
+    /// As it was, also when `f` panics.
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            STAYS.set(self.0);
+        }
+    }
+    let _before = Before(STAYS.replace(true));
+    f()
+}
+
+/// `what` is about to be done to `account` in the store.
+pub(super) fn called(what: &str, account: &str) {
+    if STAYS.get() {
+        return;
+    }
+    let caught = WINDOW.with(|w| {
+        w.borrow()
+            .as_ref()
+            .filter(|(on_it, _)| on_it())
+            .map(|(_, caught)| *caught)
+    });
+    let Some(caught) = caught else { return };
+    let path = app_lines(&Backtrace::force_capture().to_string());
+    // A test that reads or plants a secret itself isn't the app.
+    if path.is_empty() {
+        return;
+    }
+    let path = path.join(" < ");
+    if let Some(list) = std::env::var_os("TREK_KEYCHAIN_LIST") {
+        use std::io::Write as _;
+        let line = format!("{what}\t{account}\t{path}\n");
+        if let Ok(mut f) = (std::fs::OpenOptions::new().create(true).append(true)).open(list) {
+            let _ = f.write_all(line.as_bytes());
+        }
+        return;
+    }
+    let said = format!(
+        "{what} {account:?} in the store ran on the window's thread, which waits for it: do it on \
+         a background task (keychain/watch.rs). Called from {path}"
+    );
+    match caught {
+        Caught::Fails => panic!("{said}"),
+        Caught::Logged => tracing::error!("{said}"),
+    }
+}
+
+/// The app's own lines in `trace`, nearest first: what of Trek's window made the call. A test's
+/// own (`tests/`) aren't among them.
+fn app_lines(trace: &str) -> Vec<String> {
+    let mut lines: Vec<String> = trace
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("at "))
+        .map(|at| at.replace('\\', "/"))
+        .filter_map(|at| {
+            let (_, file) = at.split_once("trek-app/src/")?;
+            // Without the column.
+            Some(file.rsplit_once(':').map_or(file, |(f, _)| f).to_string())
+        })
+        .collect();
+    lines.dedup();
+    lines.truncate(8);
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_lines;
+
+    #[test]
+    fn the_apps_own_lines_are_found_in_a_trace() {
+        let trace = "   0: std::backtrace::Backtrace::force_capture\n             at /rustc/x.rs:1:2\n   1: trek_core::keychain::read\n             at ./crates/trek-core/src/keychain.rs:400:5\n   2: save\n             at /w/crates/trek-app/src/workspace/mcp.rs:10:5\n   3: add<trek_app::workspace::Workspace>\n             at /w/crates/trek-app/src/workspace/mcp.rs:40:9\n   4: mcp::a_test\n             at ./tests/mcp.rs:7:1\n";
+        assert_eq!(
+            app_lines(trace),
+            ["workspace/mcp.rs:10", "workspace/mcp.rs:40"]
+        );
+        assert_eq!(
+            app_lines("   0: x\n             at C:\\w\\crates\\trek-app\\src\\wipe.rs:5:1\n"),
+            ["wipe.rs:5"]
+        );
+        assert!(
+            app_lines("   1: mcp::a_test\n             at ./crates/trek-app/tests/mcp.rs:7:1\n")
+                .is_empty()
+        );
+    }
+}

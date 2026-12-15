@@ -187,6 +187,9 @@ pub struct McpServer {
     /// How long one of its tool calls may take, where the agent caps that itself (Codex: a
     /// minute unless told). Trek's sub-agent tools can wait on a sub-agent for many minutes.
     pub tool_timeout_secs: Option<u64>,
+    /// Its values (variables of a command's, headers of an address's) that are in the Keychain:
+    /// put in as the session starts ([`McpServer::filled`]), not by whoever asks for one.
+    pub kept: Vec<trek_core::settings::KeptValue>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +222,7 @@ impl McpServer {
                 env,
             },
             tool_timeout_secs: None,
+            kept: vec![],
         }
     }
 
@@ -234,7 +238,25 @@ impl McpServer {
                 headers,
             },
             tool_timeout_secs: None,
+            kept: vec![],
         }
+    }
+
+    /// With its [`McpServer::kept`] values put in, read from the Keychain: off the window's
+    /// thread. One that's gone, or locked, isn't sent.
+    pub fn filled(mut self) -> Self {
+        let values = match &mut self.transport {
+            McpTransport::Stdio { env, .. } => env,
+            McpTransport::Http { headers, .. } => headers,
+        };
+        for kept in std::mem::take(&mut self.kept) {
+            if let Some(value) = kept.read() {
+                // The user's own stands over one Trek put there by the same name.
+                values.retain(|(name, _)| *name != kept.name);
+                values.push((kept.name, value));
+            }
+        }
+        self
     }
 
     /// The environment a stdio server is started with (none for a remote one).
@@ -1289,7 +1311,7 @@ pub fn start(config: SessionConfig) -> SessionHandle {
 
 /// `start`, on `account` when one is given (`None`: the user's normal login).
 pub fn start_on(
-    config: SessionConfig,
+    mut config: SessionConfig,
     account: Option<trek_core::accounts::Account>,
 ) -> SessionHandle {
     let (cmd_tx, cmd_rx) = async_channel::unbounded();
@@ -1317,6 +1339,15 @@ pub fn start_on(
             log.clone(),
             SESSION_REOPENS.scope(reopens.clone(), async move {
                 on_account(account.as_ref(), async move {
+                    // The servers' tokens, here rather than by whoever pressed Send: the Keychain
+                    // can take seconds, and the window would wait for it.
+                    if config.mcp_servers.iter().any(|s| !s.kept.is_empty()) {
+                        let servers = std::mem::take(&mut config.mcp_servers);
+                        config.mcp_servers = tokio::task::spawn_blocking(move || {
+                            servers.into_iter().map(McpServer::filled).collect()
+                        })
+                        .await?;
+                    }
                     match &config.agent {
                         AgentId::ClaudeCode => claude::run(config, cmd_rx, events).await,
                         AgentId::Codex => codex::run(config, cmd_rx, events).await,

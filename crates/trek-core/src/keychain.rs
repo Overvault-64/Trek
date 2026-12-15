@@ -36,6 +36,38 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+pub mod copy;
+pub mod later;
+#[cfg(any(test, debug_assertions, feature = "test-support"))]
+pub mod watch;
+
+/// What may call the store on the window's thread ([`watch`]), and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stays {
+    /// The key plugins' permissions are sealed with, as Trek starts, when a plugin asks for any.
+    /// No window is open yet, and what a plugin brings is there when the first one is.
+    PluginsAtLaunch,
+    /// The shot driver's own commands and demos: a check waits for what it asked for, and the
+    /// store is the isolated app's memory.
+    Driver,
+}
+
+/// Do `f`, whose calls to the store may stay on the window's thread for the reason `_why` gives.
+pub fn stays<T>(_why: Stays, f: impl FnOnce() -> T) -> T {
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    return watch::staying(f);
+    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+    f()
+}
+
+/// Say that the store is about to be called (`watch`); nothing in a release.
+fn called(what: &str, account: &str) {
+    #[cfg(any(test, debug_assertions, feature = "test-support"))]
+    watch::called(what, account);
+    #[cfg(not(any(test, debug_assertions, feature = "test-support")))]
+    let _ = (what, account);
+}
+
 /// The service every Trek secret is saved under.
 pub const SERVICE: &str = "dev.trek.Trek";
 
@@ -313,19 +345,33 @@ pub fn reclaim_in(shared: &dyn Store, own: &dyn Store) -> Vec<String> {
 
 // ---------- the process's store ----------
 
-/// Accounts the last read found locked (for Settings to say so without reading again).
-static LOCKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// How the last call to the store left an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    Saved,
+    Missing,
+    Locked,
+}
 
-fn locked_set() -> MutexGuard<'static, BTreeSet<String>> {
-    LOCKED.lock().unwrap_or_else(PoisonError::into_inner)
+/// Each account's, for what's on screen to say so without calling the store again.
+static SEEN: Mutex<BTreeMap<String, Seen>> = Mutex::new(BTreeMap::new());
+
+fn seen_map() -> MutexGuard<'static, BTreeMap<String, Seen>> {
+    SEEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How the last call to the store left `account`; `None` before the first.
+pub fn seen(account: &str) -> Option<Seen> {
+    seen_map().get(account).copied()
 }
 
 fn noted(account: &str, found: Lookup) -> Lookup {
-    if found.is_locked() {
-        locked_set().insert(account.to_string());
-    } else {
-        locked_set().remove(account);
-    }
+    let seen = match &found {
+        Lookup::Found(_) => Seen::Saved,
+        Lookup::Missing => Seen::Missing,
+        Lookup::Locked => Seen::Locked,
+    };
+    seen_map().insert(account.to_string(), seen);
     found
 }
 
@@ -425,6 +471,7 @@ fn in_turn<T>(account: &str, f: impl FnOnce() -> T) -> T {
 
 /// Read `account` without ever prompting.
 pub fn read(account: &str) -> Lookup {
+    called("read", account);
     in_turn(account, || {
         noted(account, read_with(account, Access::Quiet))
     })
@@ -434,26 +481,38 @@ pub fn read(account: &str) -> Lookup {
 /// action, after Trek has said a prompt is coming; it blocks until they answer, so call it off
 /// the main thread.
 pub fn unlock(account: &str) -> Lookup {
+    called("unlocking", account);
     // Only a locked one needs asking for, and that takes no turn: its prompt, however long it's
     // up, holds up no quiet read of the same secret (the main thread's).
     match read(account) {
-        Lookup::Locked => noted(account, read_with(account, Access::Ask)),
+        Lookup::Locked => {
+            let found = noted(account, read_with(account, Access::Ask));
+            copy::follow(account, found.clone());
+            found
+        }
         found => found,
     }
 }
 
 pub fn write(account: &str, value: &str) -> anyhow::Result<()> {
+    called("writing", account);
     in_turn(account, || {
         with_stores(account, |own, shared| match shared {
             Some(shared) => write_layered(shared, own, account, value),
             None => write_in(own, account, value),
         })?;
-        locked_set().remove(account);
+        // An empty one reads as none (`read_in`).
+        let now = match value {
+            "" => Lookup::Missing,
+            v => Lookup::Found(v.to_string()),
+        };
+        copy::follow(account, noted(account, now));
         Ok(())
     })
 }
 
 pub fn delete(account: &str) -> anyhow::Result<()> {
+    called("deleting", account);
     in_turn(account, || delete_now(account))
 }
 
@@ -467,7 +526,8 @@ fn delete_now(account: &str) -> anyhow::Result<()> {
     {
         let _ = shared.delete(account);
     }
-    noted(account, read_with(account, Access::Quiet));
+    let left = noted(account, read_with(account, Access::Quiet));
+    copy::follow(account, left);
     Ok(())
 }
 
@@ -475,6 +535,7 @@ fn delete_now(account: &str) -> anyhow::Result<()> {
 /// them, as does an isolated process's memory; `None` where the store can't list (Windows'
 /// Credential Manager, Linux's secret service), so a caller names what it knows of instead.
 pub fn accounts() -> Option<Vec<String>> {
+    called("listing", SERVICE);
     // An MCP connection's name, so both stores come.
     with_stores(SHARED_PREFIXES[0], |own, shared| {
         let mut all = own.accounts()?;
@@ -485,12 +546,15 @@ pub fn accounts() -> Option<Vec<String>> {
 
 /// Whether the last read of `account` found it locked.
 pub fn is_locked(account: &str) -> bool {
-    locked_set().contains(account)
+    seen(account) == Some(Seen::Locked)
 }
 
 /// The accounts reads have found locked, for an "Allow access" that unlocks them all.
 pub fn locked() -> Vec<String> {
-    locked_set().iter().cloned().collect()
+    (seen_map().iter())
+        .filter(|(_, seen)| **seen == Seen::Locked)
+        .map(|(account, _)| account.clone())
+        .collect()
 }
 
 /// Unlock every account found locked (one macOS prompt each, unless the user picks Always
@@ -633,7 +697,8 @@ pub fn simulate_new_build(prefix: &str) {
                 *item = memory::Item::Theirs(std::mem::take(v));
             }
         }
-        locked_set().retain(|a| !a.starts_with(prefix));
+        seen_map().retain(|a, _| !a.starts_with(prefix));
+        copy::forget(prefix);
     }
 }
 
@@ -644,6 +709,8 @@ pub fn plant_locked(account: &str, value: &str) {
         memory::items()
             .get_or_insert_default()
             .insert(account.to_string(), memory::Item::Theirs(value.to_string()));
+        seen_map().remove(account);
+        copy::forget(account);
     }
 }
 

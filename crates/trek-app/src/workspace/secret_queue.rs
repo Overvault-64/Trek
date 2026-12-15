@@ -7,9 +7,9 @@ use gpui_kit::{App, AppContext as _};
 
 type Job = Box<dyn FnOnce() + Send>;
 
-pub(super) struct KeychainQueue(async_channel::Sender<Job>);
+pub(super) struct SecretQueue(async_channel::Sender<Job>);
 
-impl KeychainQueue {
+impl SecretQueue {
     pub(super) fn new(cx: &App) -> Self {
         let (jobs, queued) = async_channel::unbounded::<Job>();
         cx.background_spawn(async move {

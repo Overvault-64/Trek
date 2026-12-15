@@ -323,7 +323,7 @@ fn a_missing_reply_key_never_silently_sends_a_one_way_run() {
             ws.bot_replies_on(&id, "https://relay.example", cx)
         })
         .unwrap();
-        bots::delete_reply_route(&id);
+        bots::forget_reply_route(&id);
         trek.update(cx, |ws, cx| {
             ws.bot_send(&id, None, "keep my note".into(), vec![], cx)
         });
@@ -467,7 +467,7 @@ fn run_registration_survives_a_locked_keychain_but_not_permission_changes() {
             cx.run_until_parked();
             assert!(grok.answer("kept only on the same route"));
             trek.update(cx, |ws, cx| match change {
-                "locked" => bots::delete_reply_route(&id),
+                "locked" => bots::forget_reply_route(&id),
                 "off" => ws.bot_replies_off(&id, cx),
                 "rotate" => {
                     ws.bot_replies_on(&id, "https://relay.example", cx).unwrap();
@@ -477,7 +477,7 @@ fn run_registration_survives_a_locked_keychain_but_not_permission_changes() {
             send_hold.send(()).unwrap();
             cx.run_until_parked();
             if change == "locked" {
-                bots::save_reply_route(&id, &route).unwrap();
+                bots::set_reply_route(&id, &route).unwrap();
                 read(&trek, cx, &id).await;
                 assert_eq!(answers(&trek, cx, &id), ["kept only on the same route"]);
             } else {

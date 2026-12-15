@@ -28,6 +28,28 @@ pub fn isolate_thread(dir: PathBuf) {
     }
 }
 
+/// The calling thread's data folder, for work it hands to another thread: a test's own comes along
+/// ([`Here::run`]).
+pub struct Here(Option<PathBuf>);
+
+pub fn here() -> Here {
+    Here(THREAD_DIR.with(|d| d.borrow().clone()))
+}
+
+impl Here {
+    /// Do `f` on this thread with that folder, then give the thread back its own.
+    pub fn run<T>(self, f: impl FnOnce() -> T) -> T {
+        struct Back(Option<PathBuf>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                THREAD_DIR.with(|d| *d.borrow_mut() = self.0.take());
+            }
+        }
+        let _back = Back(THREAD_DIR.with(|d| d.replace(self.0)));
+        f()
+    }
+}
+
 /// The folder `isolate` set up. trek-core's own tests are isolated from the start, whichever
 /// of them runs first: none of them may reach the user's folder.
 fn isolated_dir() -> Option<&'static PathBuf> {

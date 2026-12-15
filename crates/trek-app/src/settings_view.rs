@@ -239,7 +239,7 @@ pub fn page_blurb(p: SettingsPage) -> std::borrow::Cow<'static, str> {
         SettingsPage::Tools if crate::words::is_linux() => "Tools Trek gives your agents itself: the browser, video and sub-agents.".into(),
         SettingsPage::Tools if crate::words::is_windows() => "Tools Trek gives your agents itself: computer use, the browser, video and sub-agents.".into(),
         SettingsPage::Tools => "Tools Trek gives your agents itself: computer use, the iOS Simulator, the browser, video and sub-agents.".into(),
-        SettingsPage::Passwords => "Where your passwords and keys are kept, and who may use them. Agents never see one.".into(),
+        SettingsPage::Passwords => "Where your passwords and keys are kept. Agents use them only with your yes.".into(),
         SettingsPage::Mobile => format!(
             "Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on {}.",
             w.this_computer
@@ -807,6 +807,9 @@ impl SettingsView {
             #[cfg(target_os = "macos")]
             if route != Route::Settings(SettingsPage::Passwords) {
                 this.passwords.leave();
+            }
+            if route == Route::Settings(SettingsPage::Passwords) {
+                ws.update(cx, |ws, _| ws.logs_doubtful());
             }
             // Registry agents' rows offer the registry's newer versions: its index is read once.
             if route == Route::Settings(SettingsPage::Agents) {
@@ -3177,11 +3180,21 @@ fn confirm_delete_passkey(
                                 .with_variant(gpui_kit::component::button::ButtonVariant::Danger)
                                 .label("Delete")
                                 .on_click(move |_, _, cx| {
-                                    let store = trek_passkeys::Store::default();
-                                    if let Err(e) = trek_passkeys::delete(&store, &id) {
-                                        tracing::warn!("passkeys: couldn't delete: {e}");
-                                    }
-                                    let _ = view.update(cx, |_, cx| cx.notify());
+                                    let id = id.clone();
+                                    // Its key may be in the Keychain, which can take seconds.
+                                    let gone = cx.background_spawn(async move {
+                                        let store = trek_passkeys::Store::default();
+                                        trek_passkeys::delete(&store, &id)
+                                    });
+                                    let _ = view.update(cx, |_, cx| {
+                                        cx.spawn(async move |this, cx| {
+                                            if let Err(e) = gone.await {
+                                                tracing::warn!("passkeys: couldn't delete: {e}");
+                                            }
+                                            let _ = this.update(cx, |_, cx| cx.notify());
+                                        })
+                                        .detach();
+                                    });
                                 }),
                         ),
                     ),

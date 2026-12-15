@@ -32,7 +32,7 @@ use trek_core::bots::muse_control::{
 };
 use trek_core::bots::muse_says as says;
 use trek_core::bots::muse_tools::{Call, Want};
-use trek_core::bots::{Bot, muse_link as link, reply};
+use trek_core::bots::{self, Bot, muse_link as link, reply};
 use trek_core::interrupted::RESUME_MESSAGE;
 use trek_core::limit::CONTINUE;
 use trek_core::orchestrate::is_wake;
@@ -461,23 +461,33 @@ impl Workspace {
 
     /// The Worker written to its folder with a key of this Trek's, and the command that deploys
     /// it. What the Copy button does.
-    pub fn muse_worker(&mut self) -> Result<String, String> {
+    pub fn muse_worker(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
         let id = self.muse_bot().ok_or("Add Muse first.")?.id.clone();
-        if control::keys_locked(&id) {
-            return Err(LOCKED.into());
-        }
+        self.muse_keys_here(&id)?;
         let said = |e: &dyn std::fmt::Display| format!("Couldn't make the Worker: {e}");
         let keys = match control::read_keys(&id) {
             Some(k) => k,
             None => {
                 let k = control::Keys::new();
-                control::save_keys(&id, &k).map_err(|e| said(&e))?;
+                control::set_keys(&id, &k).map_err(|e| said(&e))?;
+                self.bot_keys_save(&id, cx);
                 k
             }
         };
         let dir = control::worker_dir();
         control::write_worker(&dir, &keys).map_err(|e| said(&e))?;
         Ok(control::deploy_command(&dir))
+    }
+
+    /// Whether Muse's keys can be read, and why not.
+    fn muse_keys_here(&self, id: &str) -> Result<(), String> {
+        if !bots::keys_at_hand(id) {
+            return Err("Trek is still reading Muse's keys. Try again in a moment.".into());
+        }
+        match control::keys_locked(id) {
+            true => Err(LOCKED.into()),
+            false => Ok(()),
+        }
     }
 
     /// Turn it on with the Worker at `address`. It starts as it was left: read only and no
@@ -489,7 +499,7 @@ impl Workspace {
                 control::ADDRESS_HINT
             )
         })?;
-        self.muse_worker()?;
+        self.muse_worker(cx)?;
         let was = self.muse_control().is_some_and(|c| c.on);
         self.muse_change(
             |c| {
@@ -530,7 +540,9 @@ impl Workspace {
     /// The line closed, its cards down, and the Worker told.
     fn muse_disconnect(&mut self, cx: &mut Context<Self>) {
         let Some(bot) = self.muse_bot() else { return };
-        let keys = control::read_keys(&bot.id);
+        let keys = bots::keys_at_hand(&bot.id)
+            .then(|| control::read_keys(&bot.id))
+            .flatten();
         let worker = (bot.control.as_ref()).map(|c| c.worker.clone());
         self.muse_hang_up();
         self.bots.muse.pace = Pace::default();
@@ -557,12 +569,11 @@ impl Workspace {
     /// what's running, so that stops as on Turn off.
     pub fn muse_replace_keys(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let id = self.muse_bot().ok_or("Add Muse first.")?.id.clone();
-        if control::keys_locked(&id) {
-            return Err(LOCKED.into());
-        }
+        self.muse_keys_here(&id)?;
         let mut keys = control::read_keys(&id).unwrap_or_default();
         keys.replace();
-        control::save_keys(&id, &keys).map_err(|e| format!("Couldn't replace the keys: {e}"))?;
+        control::set_keys(&id, &keys).map_err(|e| format!("Couldn't replace the keys: {e}"))?;
+        self.bot_keys_save(&id, cx);
         // Deployed again from the folder, the Worker takes the new one too.
         let _ = control::write_worker(&control::worker_dir(), &keys);
         self.bot_note(&id, "Replaced Muse's key", false);
@@ -608,13 +619,12 @@ impl Workspace {
         Some(control::read_keys(&self.muse_bot()?.id)?.muse)
     }
 
-    /// Muse was removed: so is everything it could use Trek with.
+    /// Muse was removed: so is everything it could use Trek with (its keys go with the bot).
     pub(super) fn muse_forget(&mut self, bot: &str, cx: &mut Context<Self>) {
         if self.muse_bot().is_none_or(|b| b.id != bot) {
             return;
         }
         self.muse_disconnect(cx);
-        control::delete_keys(bot);
         let _ = std::fs::remove_dir_all(control::worker_dir());
     }
 
@@ -669,7 +679,7 @@ impl Workspace {
     }
 
     /// Open the line, or open it again with what's set now. Off: closed.
-    fn muse_connect(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn muse_connect(&mut self, cx: &mut Context<Self>) {
         self.muse_hang_up();
         let Some(bot) = self.muse_bot() else { return };
         let Some(worker) = (bot.control.as_ref())
@@ -678,6 +688,11 @@ impl Workspace {
         else {
             return;
         };
+        if !bots::keys_at_hand(&bot.id) {
+            // Trek has just opened and is still reading them: it comes back here then.
+            self.bots.muse.state = Some(link::State::Connecting);
+            return;
+        }
         let Some(keys) = control::read_keys(&bot.id) else {
             // None at all: it's deployed again, with the new ones that makes.
             self.bots.muse.state = Some(match control::keys_locked(&bot.id) {
@@ -718,8 +733,9 @@ impl Workspace {
                 };
                 if let Some(mut keys) = control::read_keys(&id) {
                     keys.taken();
-                    if let Err(e) = control::save_keys(&id, &keys) {
-                        tracing::warn!("muse: couldn't save the Worker's key: {e:#}");
+                    match control::set_keys(&id, &keys) {
+                        Ok(()) => self.bot_keys_save(&id, cx),
+                        Err(e) => tracing::warn!("muse: couldn't keep the Worker's key: {e:#}"),
                     }
                 }
             }

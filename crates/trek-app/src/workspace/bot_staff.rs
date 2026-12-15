@@ -16,13 +16,12 @@ use super::bot_access::BotOfThread;
 use super::bots::ALERT_PREFIX;
 use super::{Route, ThreadState, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
-use gpui_kit::Context;
+use gpui_kit::{AppContext as _, Context, Task};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use trek_core::bots::{self, Author, Bot, Message, Platform};
 use trek_core::permission_rules::RuleAction;
-use trek_core::secrets::audit::Integrity;
 use trek_core::settings::FollowUp;
 use trek_core::staff::bus::{self, ALL, Guard, LEAD_ROLE, LeadStage, Member, Staff, Stage};
 use trek_core::staff::trail::{self, Entry, Kind};
@@ -69,8 +68,12 @@ pub struct StaffState {
     narrowed: HashSet<String>,
     /// Why the last refusal was, when it's in the trail already.
     refused: Option<String>,
-    /// The trail's newest entries, newest first, as last read.
-    trail: Option<(Vec<Entry>, Integrity)>,
+    /// The trail, as last read ([`Workspace::staff_trail`]).
+    pub(super) trail: super::kept_log::KeptLog<Entry>,
+    /// Whether the staff's file was as Trek left it has been asked: nothing is sent before.
+    checked: bool,
+    /// Something was to be sent before that.
+    pump_after: bool,
 }
 
 /// The local day, as limits are kept by.
@@ -127,18 +130,16 @@ impl Workspace {
         &self.bots.staff.staff
     }
 
-    pub(super) fn staff_load(&mut self) {
-        let (staff, kept) = bus::load();
+    pub(super) fn staff_load(&mut self, cx: &mut Context<Self>) {
+        let (staff, read) = bus::open();
         self.bots.staff.staff = staff;
-        if !kept {
-            self.staff_log(Entry {
-                kind: Kind::Altered,
-                from: "trek".into(),
-                text: "The staff's file was changed outside Trek. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
-                ..Default::default()
-            });
-            self.staff_save();
-        }
+        // Asked off the window's thread, and before anything is saved, which goes the same way.
+        let kept = self.keychain.run(move || Ok(read.kept()));
+        cx.spawn(async move |this, cx| {
+            let kept = kept.await.unwrap_or(false);
+            let _ = this.update(cx, |ws, cx| ws.staff_checked(kept, cx));
+        })
+        .detach();
         // What a quit cut off goes on from Staff, not from its threads.
         let cut: Vec<String> = self
             .interrupted
@@ -163,10 +164,34 @@ impl Workspace {
         self.staff_count_spend();
     }
 
-    fn staff_save(&self) {
-        if let Err(e) = bus::save(self.staff()) {
-            tracing::warn!("couldn't save the staff: {e}");
+    /// Whether the staff's file was as Trek left it is known: its work goes on from here, or
+    /// waits for the owner.
+    fn staff_checked(&mut self, kept: bool, cx: &mut Context<Self>) {
+        self.bots.staff.checked = true;
+        if !kept {
+            self.bots.staff.staff.doubted();
+            self.staff_log(Entry {
+                kind: Kind::Altered,
+                from: "trek".into(),
+                text: "The staff's file was changed outside Trek. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
+                ..Default::default()
+            });
+            self.staff_save();
         }
+        if std::mem::take(&mut self.bots.staff.pump_after) {
+            self.staff_pump(cx);
+        }
+        cx.notify();
+    }
+
+    /// Saved off the window's thread, in the order it's asked for: its hash goes in the Keychain.
+    fn staff_save(&self) {
+        let staff = self.staff().clone();
+        self.keychain.push(move || {
+            if let Err(e) = bus::save(&staff) {
+                tracing::warn!("couldn't save the staff: {e}");
+            }
+        });
     }
 
     fn staff_name(&self, id: &str) -> String {
@@ -213,20 +238,7 @@ impl Workspace {
         if !e.to.is_empty() {
             e.to_name = self.staff_name(&e.to);
         }
-        if let Err(err) = trail::append(e) {
-            tracing::warn!("couldn't write the staff's trail: {err}");
-        }
-        // Read again when it's next shown: the newest lines, as they are on disk.
-        self.bots.staff.trail = None;
-    }
-
-    /// The trail's newest entries, newest first, and whether it's as Trek left it.
-    pub fn staff_trail(&mut self) -> (Vec<Entry>, Integrity) {
-        self.bots
-            .staff
-            .trail
-            .get_or_insert_with(|| trail::read(trail::MAX_READ))
-            .clone()
+        trail::note(e);
     }
 
     // ---------- who is on it ----------
@@ -1083,6 +1095,10 @@ impl Workspace {
     /// Send whatever can go: the lead's next message, and each task whose bot is free. What
     /// can't yet says why.
     pub(super) fn staff_pump(&mut self, cx: &mut Context<Self>) {
+        if !self.bots.staff.checked {
+            self.bots.staff.pump_after = true;
+            return;
+        }
         if self.staff().paused {
             return;
         }
@@ -2079,12 +2095,14 @@ impl Workspace {
         Ok(())
     }
 
-    /// Where the trail's CSV goes when the owner exports it: Downloads, or the data folder.
-    pub fn staff_export(&self) -> std::io::Result<PathBuf> {
+    /// Save the trail as CSV in the owner's Downloads: where it is.
+    pub fn staff_export(&self, cx: &Context<Self>) -> Task<std::io::Result<PathBuf>> {
         let name = format!("trek-staff-trail-{}.csv", today());
         let path = trek_core::paths::home().join("Downloads").join(name);
-        trek_private::write(&path, trail::csv().as_bytes())?;
-        Ok(path)
+        cx.background_spawn(async move {
+            trek_private::write(&path, trail::csv().as_bytes())?;
+            Ok(path)
+        })
     }
 }
 

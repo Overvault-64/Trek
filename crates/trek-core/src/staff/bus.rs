@@ -675,7 +675,7 @@ impl Staff {
     }
 
     /// What's here was changed outside Trek: what a change could loosen is set back.
-    fn doubted(&mut self) {
+    pub fn doubted(&mut self) {
         self.paused = true;
         self.altered = true;
         self.raises.clear();
@@ -1091,25 +1091,42 @@ pub fn seal_account() -> String {
 /// What was last written, so the same isn't written twice.
 static WRITTEN: Mutex<Option<(PathBuf, Vec<u8>)>> = Mutex::new(None);
 
-/// The staff as Trek left it. `false`: the file was changed outside Trek (its hash isn't the one
-/// in the Keychain). Then nothing in it that loosens anything is believed: no limit raised, no
-/// task allowed to leave, and the staff is paused until the owner has looked.
-pub fn load() -> (Staff, bool) {
+/// The staff's file as it was read, to hold against the Keychain ([`Read::kept`]).
+pub struct Read(Option<Vec<u8>>);
+
+impl Read {
+    /// Whether the file is as Trek left it: its hash is the one in the Keychain. Asked off the
+    /// window's thread, and before anything is saved.
+    pub fn kept(&self) -> bool {
+        match (&self.0, &crate::keychain::read(&seal_account())) {
+            // Either side of a write that a crash cut short.
+            (Some(b), Lookup::Found(h)) => h.split(' ').any(|h| h == digest(b)),
+            (None, Lookup::Found(_)) => false,
+            _ => true,
+        }
+    }
+}
+
+/// The staff its file tells of, which may have been changed outside Trek: nothing is sent until
+/// [`Read::kept`] says. If it was, nothing in it that loosens anything is believed
+/// ([`Staff::doubted`]): no limit raised, no task allowed to leave, and the staff is paused until
+/// the owner has looked.
+pub fn open() -> (Staff, Read) {
     let bytes = std::fs::read(file()).ok();
-    let sealed = crate::keychain::read(&seal_account());
-    let kept = match (&bytes, &sealed) {
-        // Either side of a write that a crash cut short.
-        (Some(b), Lookup::Found(h)) => h.split(' ').any(|h| h == digest(b)),
-        (None, Lookup::Found(_)) => false,
-        _ => true,
-    };
-    let mut s: Staff = bytes
-        .and_then(|b| serde_json::from_slice(&b).ok())
+    let mut s: Staff = (bytes.as_ref())
+        .and_then(|b| serde_json::from_slice(b).ok())
         .unwrap_or_default();
+    s.relaunched();
+    (s, Read(bytes))
+}
+
+/// [`open`] and [`Read::kept`] in one: the staff, and whether it's as Trek left it.
+pub fn load() -> (Staff, bool) {
+    let (mut s, read) = open();
+    let kept = read.kept();
     if !kept {
         s.doubted();
     }
-    s.relaunched();
     (s, kept)
 }
 
