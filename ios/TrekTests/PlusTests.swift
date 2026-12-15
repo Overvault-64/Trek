@@ -373,6 +373,73 @@ struct DeviceModelPlusTests {
         #expect(model.paywall == PaywallAsk(feature: .newThreads), "every other way to start one is as it was")
     }
 
+    /// What Trek adds to a thread here is Plus; the plan's own models and messages aren't. The link
+    /// row is for the threads that would be given the tool, and only without Plus.
+    @Test func openingLinksComesWithPlusAndIsReadAsEachTurnStarts() throws {
+        #expect(Entitlements.plusOnly.contains(.webPages) && PaywallView.listed.contains(.webPages))
+        let (model, link) = phone(.free)
+        let t = link.qualified("p-3")
+        model.threads.append(summary(t, agent: PhoneAgents.chatGPT))
+        #expect(model.phoneTools.isEmpty)
+        #expect(model.notesLinks(t) && !model.notesLinks(link.qualified("p-1")), "Apple's model has no tools with Plus either")
+        #expect(model.mayStart(PhoneAgents.chatGPT, on: link) && model.mayRun(thread: t))
+
+        // The host the app makes asks the app, each time.
+        let own = AppModel(plus: PlusStore(override: .free))
+        own.attachPhone()
+        let host = try #require(own.links.first { $0.isPhone }?.backend as? PhoneHost)
+        #expect(host.tools().isEmpty)
+        own.mode = .demo
+        #expect(host.tools() == PhoneTools.all, "the demo has everything")
+        own.leaveAll()
+
+        for e in Self.plusKinds {
+            let (model, link) = phone(e)
+            model.threads.append(summary(link.qualified("p-3"), agent: PhoneAgents.chatGPT))
+            #expect(model.phoneTools == PhoneTools.all && !model.notesLinks(link.qualified("p-3")), "\(e)")
+        }
+    }
+
+    /// Where a model or a computer is chosen: what needs Plus says so before it's picked, at the
+    /// feature it needs, and the user's ChatGPT plan never does.
+    @Test func thePickerMarksWhatNeedsPlus() {
+        let (model, link) = phone(.free)
+        let mac = HostLink(paired: .demo, backend: RecordingBackend())
+        for starting in [true, false] {
+            #expect(model.plusFor(PhoneAgents.chatGPT, on: link, starting: starting) == nil)
+            #expect(model.plusFor(router, on: link, starting: starting) == .deviceModels)
+        }
+        #expect(model.plusFor(PhoneAgents.onDevice, on: link, starting: false) == nil)
+        #expect(model.plusFor(PhoneAgents.onDevice, on: link, starting: true) == .newThreads)
+        #expect(model.plusFor("codex", on: mac, starting: false) == nil)
+
+        #expect(model.plusOffers(on: link, starting: true).map(\.feature) == [.deviceModels, .deviceModels], "no computer paired: none offered")
+        model.links.append(mac)
+        #expect(model.plusOffers(on: link, starting: true).map(\.feature) == [.deviceModels, .deviceModels, .newThreads])
+        #expect(model.plusOffers(on: link, starting: false).map(\.feature) == [.deviceModels, .deviceModels], "a thread doesn't move")
+        #expect(model.plusOffers(on: mac, starting: true).isEmpty)
+        let (plus, its) = phone(Self.plusKinds[0])
+        #expect(plus.plusOffers(on: its, starting: true).isEmpty && plus.plusFor(router, on: its, starting: true) == nil)
+    }
+
+    /// Once in a thread, under the first finished answer to a message with a link, unless the page
+    /// was read.
+    @Test func theLinkRowComesOnceUnderTheAnswer() {
+        func item(_ id: String, _ body: ItemBody) -> TItem { TItem(id: id, seq: 1, body: body) }
+        func turn(_ items: [TItem]) -> String? { LinkNote.turn(Block.build(items).blocks) }
+        let plain = [item("1", .user(text: "hi", images: 0)), item("2", .assistant(text: "Hello", streaming: false)), item("3", .turnEnd(tookSecs: 1))]
+        let asked = [item("4", .user(text: "what does https://swift.org say", images: 0)), item("5", .assistant(text: "I can't open links here.", streaming: false))]
+        let ended = item("6", .turnEnd(tookSecs: 1))
+        let again = [item("7", .user(text: "and https://example.com", images: 0)), item("8", .assistant(text: "Nor that.", streaming: false)), item("9", .turnEnd(tookSecs: 1))]
+        #expect(turn(plain) == nil)
+        #expect(turn(plain + asked) == nil, "not while it answers")
+        #expect(turn(plain + asked + [item("6", .error("No connection"))]) == nil, "not under a failure")
+        #expect(turn(plain + asked + [ended]) == "6")
+        #expect(turn(plain + asked + [ended] + again) == "6", "once")
+        let read = item("5a", .tool(ToolCall(callId: "c", tool: .web, title: "Read swift.org", detail: "", status: .done, output: "", added: nil, removed: nil)))
+        #expect(turn(plain + [asked[0], read, asked[1], ended]) == nil)
+    }
+
     @Test func freeChoosingAModelKeepsTheOneItHad() {
         let (model, link) = phone(.free)
         let p1 = link.qualified("p-1")

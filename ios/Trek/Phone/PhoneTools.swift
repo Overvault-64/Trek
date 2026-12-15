@@ -73,6 +73,34 @@ nonisolated enum PhoneTools {
         }
     }
 
+    /// Whether `text` has a link `web_fetch` could read: an http(s) address, or a public site
+    /// written plainly (`www.example.com`, `example.com/about`). Not a file's name (`README.md`),
+    /// an email address, or a machine on the user's own network.
+    static func hasLink(_ text: String) -> Bool {
+        // A pasted log can be megabytes; a link worth reading is near its start.
+        let text = text.prefix(20_000)
+        guard text.contains(".") else { return false }
+        return text.split(whereSeparator: \.isWhitespace).contains { word in
+            let word = word.lowercased()
+            if let scheme = word.range(of: "http://") ?? word.range(of: "https://") {
+                return isPublicSite(word[scheme.upperBound...])
+            }
+            guard !word.contains("@"), !word.contains("://") else { return false }
+            let plain = word.drop { !$0.isLetter && !$0.isNumber }
+            guard isPublicSite(plain) else { return false }
+            let host = plain.prefix { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+            let ending = host.split(separator: ".").last.map(String.init) ?? ""
+            return host.hasPrefix("www.") || ["com", "org", "net", "edu", "gov"].contains(ending)
+        }
+    }
+
+    /// `address` (after any `https://`) begins with the name of a site on the public internet.
+    private static func isPublicSite(_ address: Substring) -> Bool {
+        let host = address.prefix { !"/?#:)>]\"'`,;".contains($0) }.trimmingCharacters(in: CharacterSet(charactersIn: ".*_!"))
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        return labels.count > 1 && labels.allSatisfy { !$0.isEmpty } && !isPrivate(host)
+    }
+
     // MARK: web_fetch
 
     static let maxBytes = 3_000_000

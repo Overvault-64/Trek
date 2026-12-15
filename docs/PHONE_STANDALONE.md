@@ -109,6 +109,12 @@ everything on it is outside Trek Plus: signing in, starting a thread with it, ev
 model, switching accounts. `PlusTests.theUsersChatGPTPlanIsNeverBehindPlus` holds that. Where a
 thread is asked for without Plus, the paywall shows the plan first, as the free way.
 
+What may come with Plus is what Trek itself adds around the plan, never the plan: no cap on
+messages, threads, models or accounts, no delay, no other model. Today that's one thing, Trek's own
+tools in a thread (`PlusFeature.webPages`; "Trek Plus" under Phase 2b). Attachments, dictation,
+notes, search, approvals and notifications stay free. The app says the split in the same words
+everywhere (`PlusFeature.chatGPTSplit`).
+
 - **Sign-in** (`ChatGPT.swift`): the first one goes out as `client_id=dynamic_agent_client` with
   `agent_name_hint=Trek`; OpenAI answers with a client id issued to this device's Trek, kept and
   used from then on. `ext_agent_host_id` is made once per device and says nothing about the user.
@@ -165,7 +171,7 @@ so there rather than fail.
   stay as the recommended ones.
 - Gated models need a Hugging Face account whose owner was let in: the row says so and links to the
   model's page, and the account's token goes only to huggingface.co.
-- Tools: `web_fetch` for families whose tool-call format MLX parses (Qwen, Llama, SmolLM3);
+- Tools (with Plus, as everything a local model does): `web_fetch` for families whose tool-call format MLX parses (Qwen, Llama, SmolLM3);
   others chat without tools.
 - App Review 2.5.2: weights are data read by the runtime compiled into the app; nothing
   downloaded is executed (APP_STORE.md's review notes say so).
@@ -179,7 +185,7 @@ Code runs only on other machines (next section). Tools that are fine, by phase:
 | Tool | How | Phase |
 |---|---|---|
 | Web search | The provider's own server tool (Anthropic `web_search`, OpenAI `web_search`); no Trek-hosted search key, so no cost to Trek. For providers without one, an optional Brave/Exa/Jina key in Settings. | 2 |
-| Web fetch | `URLSession`, text extracted from HTML on the phone, the same size caps as `direct/web.rs`; Anthropic's server `web_fetch` where available. | 2 (built: `PhoneTools.webFetch`) |
+| Web fetch | `URLSession`, text extracted from HTML on the phone, the same size caps as `direct/web.rs`; Anthropic's server `web_fetch` where available. | 2 (built: `PhoneTools.webFetch`; comes with Plus) |
 | Files | A per-thread workspace folder in the app container (`read`, `write`, `edit`, `list`, `grep`, `glob` over it, ports of `direct/edit.rs` and `search.rs`); folders the user picks in Files (security-scoped bookmarks, so iCloud Drive, On My iPhone and third-party providers work); results visible in Files (`UIFileSharingEnabled`). | 2 |
 | Notes | The app's own notes become phone notes (same `notes`/`note` messages, served by `PhoneHost`). Apple Notes has no API; a "Share to Notes" export only. | 2 |
 | Remote MCP servers | Streamable HTTP client in Swift. The catalog comes from `trek_core::mcp_catalog` (exported to JSON at build, like providers). Sign-ins: OAuth PKCE via `ASWebAuthenticationSession` with a `trek://` callback (the Mac's `mcp_oauth` flow, dynamic client registration), device code where the catalog says so, tokens where it says so. Servers that only run locally (stdio: Softeria's Microsoft 365, the Google Workspace own-client flow's local helpers) are filtered out by the catalog's own fields, not hidden with a note. | 3 |
@@ -358,7 +364,17 @@ the app a companion; they need the standalone story (on-device first, then keys,
   row of `PhoneCatalog.providers`), `HubSearch.swift`. Its client id is the address of a metadata
   file on the site, `trekdesktop.com/.well-known/oauth-cimd`, so there's no registration and no
   secret. **The sign-in works only once that file is live**; a pasted token works without it.
-- Plus: as in 2a for everything but ChatGPT. Own servers and Hugging Face are `deviceModels`.
+- Trek Plus: as in 2a for everything but ChatGPT. Own servers and Hugging Face are `deviceModels`.
+  Trek's own tools in a thread are `webPages` (owner's decision, 2026-12-15): `PhoneHost.tools` is
+  asked as each turn starts (`AppModel.phoneTools`), so Plus bought mid-thread counts from the next
+  message. A turn without them is told, in the system text, that it can't open links and mustn't
+  guess at a page; it's told nothing about Plus. A tool the turn wasn't given is never run.
+- Where Plus shows on the phone: one mark (`PlusMark`) on a model, a computer, a theme or a setting
+  that needs it, and a tap opens the paywall at that feature (`AppModel.plusFor`, `plusOffers`). In
+  the picker the ChatGPT plan's models come first, then what Plus adds; the new-thread sheet shows a
+  paired computer the same way. Nothing waits until a message is typed to say it needs Plus.
+- A message with a public link in it, answered without Plus, gets one quiet row under the answer
+  (`LinkNote`), once in a thread. Never a pop-up, never over the composer.
 - Trying it without an account: `ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and
   Responses API, and for a model server of the user's own (ios/README.md).
 - Tests: `ChatGPTTests.swift` (sign-in, ID tokens, renewal, sign out, accounts, the wire, limits),

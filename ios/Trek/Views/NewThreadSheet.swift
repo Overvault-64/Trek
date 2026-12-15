@@ -132,6 +132,7 @@ struct NewThreadSheet: View {
                     if link?.isPhone == true, agent?.key == PhoneAgents.chatGPT, study == nil {
                         ChatGPTPlanRow(compact: true)
                     }
+                    if onPlan { computers }
                     if needsModel {
                         // This phone has no model yet: setting one up is the way to start.
                         NavigationLink {
@@ -215,7 +216,8 @@ struct NewThreadSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         photoChip
-                        if model.links.count > 1 { machineChip }
+                        // Without Plus the computers are over the composer, marked (`computers`).
+                        if model.links.count > 1, !onPlan { machineChip }
                         if link?.isPhone == true {
                             // Threads on this phone have no folder, tools or plan mode of their own.
                             agentChip
@@ -336,14 +338,35 @@ struct NewThreadSheet: View {
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty && files.isEmpty }
 
+    /// Without Plus: the paired computers as places to run, marked; a tap says what it needs.
+    private var computers: some View {
+        ForEach(model.links.filter { !$0.isPhone }) { l in
+            Button { model.askForPlus(.newThreads) } label: {
+                HStack(spacing: 7) {
+                    MachineMark(kind: l.kind, size: 13)
+                    Text("Run it on \(l.name)").lineLimit(1).minimumScaleFactor(0.7)
+                    PlusMark()
+                }
+                .font(.ui(.subheadline).weight(.medium))
+                .foregroundStyle(Trek.muted)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 38)
+                .barText()
+                .background(Trek.foreground.opacity(0.05), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.press)
+            .padding(.horizontal, 24)
+            .accessibilityLabel("Run it on \(l.name). Trek Plus")
+            .accessibilityIdentifier("plus-computer")
+        }
+    }
+
     /// Which machine the thread runs on (several paired only).
     private var machineChip: some View {
         Menu {
             Picker("Machine", selection: Binding(get: { link?.id }, set: { id in
-                let picked = model.links.first { $0.id == id }
-                // A thread on a computer is Plus; this phone's ChatGPT plan is what's free here.
-                guard model.allows(.newThreads) || picked?.isPhone == true else { return model.askForPlus(.newThreads) }
-                machine = picked
+                machine = model.links.first { $0.id == id }
                 projectID = linkProjects.first?.id ?? noProjectID
                 // Another machine: its own agents, and its own defaults among them.
                 pickedModel = false
@@ -399,8 +422,6 @@ struct NewThreadSheet: View {
                 effort: effort,
                 efforts: { key, id in ModelNaming.current(id, agent: agents.first { $0.key == key })?.efforts ?? [] },
                 pickModel: { key, id in
-                    guard model.mayRun(key, on: link) else { return model.askForPlus(.deviceModels) }
-                    guard model.mayStart(key, on: link) else { return model.askForPlus(.newThreads) }
                     pickedModel = true
                     agentKey = key
                     modelID = id
@@ -408,7 +429,9 @@ struct NewThreadSheet: View {
                 pickEffort: {
                     pickedModel = true
                     effort = $0
-                })
+                },
+                plusFor: { model.plusFor($0, on: link, starting: true) },
+                offers: model.plusOffers(on: link, starting: true))
                 .showsPaywall()
         }
     }

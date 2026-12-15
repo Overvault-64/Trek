@@ -22,6 +22,9 @@ struct LocalModelsView: View {
 
     var body: some View {
         List {
+            if !model.allows(.deviceModels) {
+                Section { PlusRow(feature: .deviceModels, words: "Downloading a model comes with Trek Plus") }
+            }
             if isSearch { results } else { recommended }
         }
         .scrollContentBackground(.hidden)
@@ -76,12 +79,10 @@ struct LocalModelsView: View {
             Text((store.allowCellular
                  ? "Downloads use cellular data when there's no Wi-Fi. Models are large."
                  : "Downloads wait for Wi-Fi. Models stay out of iCloud Backup; you can download one again any time.")
-                 + "\n\nFrom Hugging Face (huggingface.co), each at a fixed version and under its own licence. They run with MLX on this \(ThisDevice.noun)'s GPU, and the conversation stays on it.\(plusWords)")
+                 + "\n\nFrom Hugging Face (huggingface.co), each at a fixed version and under its own licence. They run with MLX on this \(ThisDevice.noun)'s GPU, and the conversation stays on it.")
                 .font(.ui(.footnote))
         }
     }
-
-    private var plusWords: String { model.allows(.deviceModels) ? "" : " Downloading one comes with Trek Plus." }
 
     // MARK: Search
 
@@ -115,7 +116,7 @@ struct LocalModelsView: View {
             if searching, found != nil { Text("Searching…") } else if let found, !found.isEmpty { Text("On Hugging Face") }
         } footer: {
             if let found, !found.isEmpty {
-                Text("From people and companies on Hugging Face, most downloaded first. Trek hasn't tried these, unlike the recommended ones.\(plusWords)")
+                Text("From people and companies on Hugging Face, most downloaded first. Trek hasn't tried these, unlike the recommended ones.")
                     .font(.ui(.footnote))
             }
         }
