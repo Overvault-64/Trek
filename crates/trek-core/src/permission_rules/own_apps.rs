@@ -31,11 +31,87 @@ pub fn asks() -> Vec<PermissionRule> {
         .to_vec()
 }
 
+/// The rule of a bot that has the owner's GitHub profile (docs/pr-desk.md): its pull request goes
+/// through Trek's tool, which asks, so no command of its own pushes or speaks to GitHub.
+pub const PUSH: &str = "<pushing to GitHub>";
+/// The rule of a bot that looks for work: pages come through Trek's `read_page`, quoted, and with
+/// the owner's card where the address could carry something out.
+pub const PAGES: &str = "<web pages>";
+
+pub fn push() -> PermissionRule {
+    PermissionRule::new(RuleKind::Command, PUSH, RuleAction::Deny)
+}
+
+pub fn pages() -> PermissionRule {
+    PermissionRule::new(RuleKind::Fetch, PAGES, RuleAction::Deny)
+}
+
+/// Lets that bot search the web unasked: the owner gave it looking for jobs, and a search reaches
+/// only its agent's own search.
+pub fn search() -> PermissionRule {
+    PermissionRule::new(RuleKind::Tool, "WebSearch", RuleAction::Allow)
+}
+
+/// Whether `raw` (read as `line`) pushes, or speaks to GitHub: what it caught.
+pub(super) fn pushes(line: &Line, raw: &str) -> Option<(Option<String>, Option<&'static str>)> {
+    const WHY: &str =
+        "This bot changes your GitHub profile only with the tool you gave it, which asks you.";
+    for part in &line.parts {
+        let program = part.program().unwrap_or_default();
+        if program != "git" && ONLY_TEXT.contains(&program.as_str()) && part.wraps_from.is_none() {
+            continue;
+        }
+        let names: Vec<String> = part.words.iter().map(|w| program_name(&w.text)).collect();
+        let git = names.iter().position(|n| n == "git");
+        let words = flat(&part.display());
+        if names.iter().any(|n| n == "gh" || n == "hub")
+            || git.is_some_and(|at| {
+                names[at..]
+                    .iter()
+                    .any(|n| matches!(n.as_str(), "push" | "send-pack"))
+                    // A name of its own for one (`git -c alias.p=push p`).
+                    || words.contains("alias.")
+            })
+            // A program only known when it runs (`$g push`).
+            || part.words.first().is_some_and(|w| w.kind == WordKind::Dynamic)
+                && names.iter().any(|n| n == "push")
+            || words.contains("git-receive-pack")
+            || words.contains("api.github.com")
+            || words.contains("uploads.github.com")
+        {
+            return Some((Some(part.display()), Some(WHY)));
+        }
+    }
+    let all = flat(raw);
+    (line.opaque.is_some()
+        && ["git push", "gh api", "gh pr", "api.github.com"]
+            .iter()
+            .any(|w| all.contains(w)))
+    .then_some((None, Some(WHY)))
+}
+
+/// Whether a session held to `rules` is kept from reading `path`, or with `searched` from looking
+/// through it: what Trek keeps for each bot of its owner's CV and drafts. A bot that was given them
+/// has a tool for it; no other bot has any way. `within`: whether one path is in another, links
+/// followed.
+pub fn keeps(
+    rules: &[PermissionRule],
+    path: &std::path::Path,
+    searched: bool,
+    within: impl Fn(&std::path::Path, &std::path::Path) -> bool,
+) -> bool {
+    let root = crate::desk::store::root();
+    rules.contains(&rule()) && (within(path, &root) || searched && within(&root, path))
+}
+
+/// What that's refused with.
+pub const KEPT: &str = "Refused by Trek: the owner's CV and drafts are kept from a bot's file tools. If the owner gave you Trek's CV tools, use those. Otherwise look in a narrower folder, or say what you wanted to do.";
+
 /// No edit of a bot's changes which bots there are, what each was given, or which phones may
 /// answer a card.
 pub fn files() -> Vec<PermissionRule> {
     let dir = crate::paths::data_dir();
-    ["bots/bots.json", "mobile"]
+    ["bots/bots.json", "bots/desk", "mobile"]
         .map(|f| {
             PermissionRule::new(
                 RuleKind::Edit,
@@ -111,7 +187,7 @@ fn plain(text: &str) -> bool {
 fn from_inside(line: &Line, all: &str) -> bool {
     let names_them = |text: &str| {
         text.split([' ', '/', '>', '<', ';', '&', '|'])
-            .any(|w| matches!(w, "mobile" | "bots.json"))
+            .any(|w| matches!(w, "mobile" | "bots.json" | "desk" | "cv.md"))
     };
     let (mut app, mut data) = (false, false);
     line.parts.iter().any(|part| {
@@ -148,7 +224,7 @@ const TOOLS: &[&str] = &[
     "ical-buddy",
 ];
 
-const WHY: &str = "A bot reaches your messages, contacts, calendar and reminders only with the tools you gave it, which ask you.";
+const WHY: &str = "A bot reaches your messages, contacts, calendar, reminders and CV only with the tools you gave it.";
 
 /// `text` in one case, without the quotes and escapes that could split a word, its runs of
 /// spaces one.
@@ -184,8 +260,15 @@ fn scripts(text: &str) -> bool {
 }
 
 /// What the rule caught on `line`, as the agent wrote it.
-pub(super) fn catches(line: &Line, raw: &str) -> Option<(Option<String>, Option<&'static str>)> {
+pub(super) fn catches(
+    line: &Line,
+    raw: &str,
+    cwd: Option<&std::path::Path>,
+) -> Option<(Option<String>, Option<&'static str>)> {
     let caught = |part: Option<String>| Some((part, Some(WHY)));
+    if let Some(part) = super::desk_paths::reads(line, cwd) {
+        return caught(part);
+    }
     for part in &line.parts {
         let program = part.program().unwrap_or_default();
         if ONLY_TEXT.contains(&program.as_str()) && part.wraps_from.is_none() {
@@ -309,10 +392,68 @@ mod tests {
             "cd ~/Library/Application\\ Support/dev.trek.Trek; mv /tmp/m mobile",
             "cd ~/Library/Application\\ Support/dev.trek.Trek/bots/ && echo '[]' > bots.json",
             "cp /tmp/b.json ../bots.json",
+            "cat ~/Library/Application\\ Support/dev.trek.Trek/bots/desk/ab12/CV.md",
+            "cd ~/Library/Application\\ Support/dev.trek.Trek/bots && cat desk/*/CV.md",
+            "grep -r phone bots/desk/",
+            "rg phone ~/Library/Application\\ Support/dev.trek.Trek",
+            "tar cf x.tar ~/Library/Application\\ Support/dev.trek.Trek/bots/",
             "cd /Applications/Trek.app/Contents/MacOS && HOME=/Users/me/x ./trek",
         ] {
             assert!(refused(line), "{line}");
         }
+    }
+
+    #[test]
+    fn a_bot_with_the_profile_never_pushes_itself() {
+        let no = |line: &str| {
+            decide(&[push()], &Call::command("Bash", line), None)
+                .is_some_and(|v| v.action == RuleAction::Deny)
+        };
+        for line in [
+            "git push",
+            "git -C x push origin main",
+            "gh pr create",
+            "cd x && /opt/homebrew/bin/gh api user",
+            "bash -c 'git push --force'",
+            "curl -X PUT https://api.github.com/repos/a/b/contents/x",
+            "env GH_TOKEN=x gh repo delete a/b",
+            "git -c alias.p=push p origin HEAD",
+            "git config alias.p push",
+            "g=git; $g push",
+        ] {
+            assert!(no(line), "{line}");
+        }
+        for line in [
+            "git status",
+            "git commit -m 'push it'",
+            "ls",
+            "echo gh pr create",
+        ] {
+            assert!(!no(line), "{line}");
+        }
+        assert!(push().is_built_in() && pages().is_built_in() && !search().is_built_in());
+    }
+
+    #[test]
+    fn pages_come_through_trek_alone() {
+        let on = |call: Call| decide(&[pages()], &call, None).map(|v| v.action);
+        assert_eq!(
+            on(Call::fetch("WebFetch", "https://birch.example/")),
+            Some(RuleAction::Deny)
+        );
+        assert_eq!(on(Call::fetch("WebFetch", "")), Some(RuleAction::Deny));
+        assert_eq!(on(Call::tool("WebSearch")), None);
+    }
+
+    #[test]
+    fn the_cv_is_kept_from_a_bots_file_tools() {
+        let root = crate::desk::store::root();
+        let within = |a: &std::path::Path, b: &std::path::Path| a.starts_with(b);
+        let cv = root.join("b1/CV.md");
+        assert!(keeps(&[rule()], &cv, false, within));
+        assert!(keeps(&[rule()], root.parent().unwrap(), true, within));
+        assert!(!keeps(&[rule()], root.parent().unwrap(), false, within));
+        assert!(!keeps(&[], &cv, true, within), "only a bot's session");
     }
 
     #[test]

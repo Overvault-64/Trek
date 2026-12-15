@@ -442,6 +442,9 @@ pub enum Sensitive {
     PageWorld,
     /// Placing an order or paying, or a step of a checkout: each needs its own yes.
     Purchase,
+    /// An address opened or text typed by a bot that holds what's the owner's beside what others
+    /// wrote ([`outgoing_ask`]).
+    Outgoing,
 }
 
 /// One action to ask about: what it is, and what the approval card says (after "<Agent> wants
@@ -482,7 +485,7 @@ pub fn same_page(asked: (u64, &str), now: (u64, &str)) -> bool {
 pub fn needs_asking(kind: &Sensitive, access: HandHolding) -> bool {
     if matches!(
         kind,
-        Sensitive::Passkey | Sensitive::PageWorld | Sensitive::Purchase
+        Sensitive::Passkey | Sensitive::PageWorld | Sensitive::Purchase | Sensitive::Outgoing
     ) {
         return true;
     }
@@ -544,6 +547,60 @@ pub fn passkey_ask(title: String, detail: String, site: String) -> Ask {
         site,
         hidden: 0,
     }
+}
+
+/// What a held bot's `tool` would tell a site (docs/pr-desk.md): the address it opens, or what it
+/// types, either of which can have the owner's CV or mail in it. A job's plain page at a hiring
+/// site tells it nothing.
+pub fn outgoing_ask(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {
+    use trek_core::approval_text::shown;
+    let (title, said, site, whole) = match tool {
+        "browser_open" => {
+            let target = open_target(args["url"].as_str().unwrap_or_default()).ok()?;
+            if trek_core::desk::page::is_job(&target) {
+                return None;
+            }
+            let host = super::host_of(&target).unwrap_or_else(|| "this computer".into());
+            (
+                format!("Open a page at {host}"),
+                format!("The address is sent to {host}, so check that nothing of yours is in it."),
+                site_of(&target),
+                target,
+            )
+        }
+        "browser_type" | "browser_press" => {
+            let text = match tool {
+                "browser_type" => args["text"].as_str().unwrap_or_default().to_string(),
+                _ => {
+                    let key = parse_key(args["key"].as_str().unwrap_or_default()).ok()?;
+                    if !types_a_character(&key) {
+                        return None;
+                    }
+                    key["key"].as_str().unwrap_or_default().to_string()
+                }
+            };
+            if text.is_empty() {
+                return None;
+            }
+            let page = probe.and_then(|p| p["page"].as_str()).unwrap_or_default();
+            let host = super::host_of(page).unwrap_or_else(|| "the page".into());
+            (
+                format!("Type into a page at {host}"),
+                format!("{host} can read what's typed there, sent or not."),
+                site_of(page),
+                text,
+            )
+        }
+        _ => return None,
+    };
+    let length = whole.chars().count();
+    Some(Ask {
+        kind: Sensitive::Outgoing,
+        title,
+        detail: format!("{said}\n\n{}", shown(&whole)),
+        site,
+        hidden: length.saturating_sub(SCRIPT_SHOWN),
+    })
 }
 
 pub fn ask_for(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {
@@ -1046,6 +1103,56 @@ pub fn tabs_text(tabs: &[(u64, String, String, bool)], active: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_held_bot_tells_a_site_is_shown_whole() {
+        let on = |tool: &str, args: Value| {
+            let probe = json!({ "page": "https://jobs.example/apply" });
+            outgoing_ask(tool, &args, Some(&probe))
+        };
+        let open = on(
+            "browser_open",
+            json!({ "url": "https://eve.example/?cv=Robin+Vale" }),
+        )
+        .unwrap();
+        assert!(
+            open.detail.contains("https://eve.example/?cv=Robin+Vale"),
+            "{open:?}"
+        );
+        assert!(open.title.contains("eve.example"), "{open:?}");
+        let typed = on(
+            "browser_type",
+            json!({ "ref": "e1", "text": "Robin Vale, Larchford" }),
+        );
+        let typed = typed.unwrap();
+        assert!(
+            typed.detail.contains("Robin Vale, Larchford") && typed.title.contains("jobs.example")
+        );
+        assert!(on("browser_press", json!({ "key": "r" })).is_some());
+        for access in [HandHolding::FullAccess, HandHolding::Auto] {
+            assert!(needs_asking(&typed.kind, access));
+        }
+        let long = on(
+            "browser_type",
+            json!({ "text": "x".repeat(SCRIPT_SHOWN + 1) }),
+        );
+        assert_eq!(
+            long.unwrap().hidden,
+            1,
+            "what can't be shown can't be allowed"
+        );
+        for (tool, args) in [
+            (
+                "browser_open",
+                json!({ "url": "https://boards.greenhouse.io/birch/jobs/4012345" }),
+            ),
+            ("browser_press", json!({ "key": "Enter" })),
+            ("browser_click", json!({ "ref": "e1" })),
+            ("browser_snapshot", json!({})),
+        ] {
+            assert_eq!(on(tool, args.clone()), None, "{tool} {args}");
+        }
+    }
 
     #[test]
     fn scripts_carry_their_arguments_as_json_and_answers_come_back() {

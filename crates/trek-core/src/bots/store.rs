@@ -254,6 +254,31 @@ pub struct TrekBot {
     /// addresses, which are in the Keychain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub school: Option<crate::ground::feeds::School>,
+    /// The weekly check of the owner's profiles against their CV (docs/pr-desk.md), while it's on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<Weekly>,
+}
+
+/// When the weekly check runs. It's a routine beside the bot's own, started by the same tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Weekly {
+    pub schedule: Schedule,
+    /// When it last ran, or was turned on.
+    pub last: i64,
+}
+
+impl Weekly {
+    /// Mondays at nine, from `now` on.
+    pub fn from(now: i64) -> Weekly {
+        Weekly {
+            schedule: Schedule::Week {
+                day: 0,
+                hour: 9,
+                minute: 0,
+            },
+            last: now,
+        }
+    }
 }
 
 impl TrekBot {
@@ -583,6 +608,7 @@ pub fn remove(bots: &mut Vec<Bot>, id: &str) -> std::io::Result<()> {
     let _ = std::fs::remove_file(log_path(id));
     super::memory::remove(id);
     super::forget_keys(id);
+    crate::desk::store::remove(id);
     save(bots)
 }
 

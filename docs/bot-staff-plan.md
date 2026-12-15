@@ -28,6 +28,11 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > chain is one step long (the plan allowed three). And nothing starts a request but the owner (the
 > plan allowed the lead two a day), or since 2026-12-14 Meta's Muse with the owner's yes to the whole
 > of it each time ([muse.md](muse.md), "The staff"). MausBot's bots can't be on the staff.
+> A fresh reviewer's attacks (2026-12-13) tightened four more: the lead has no connections at all,
+> the calendar and reminders of section 2 included, so text from outside reaches it only as a
+> quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can
+> keep off the web; every task for a Grok Bot routine waits for the owner's OK; and a bot is
+> stopped at its limit in the middle of a turn.
 >
 > **Phase 3 as built** (2026-12-15, [ground-worker.md](ground-worker.md)): the helper is an app of its
 > own inside Trek's bundle, **Trek Bots**, so macOS gives it the permissions and no agent's shell has
@@ -35,11 +40,17 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > `trek-mcp remote`, as for every connection, and the card is Trek's. It's Rust, not Swift. Calendar
 > and reminder changes are answered on the Mac or phone only, like texts, and every one asks. The
 > ground worker's own Telegram bot is made with the owner.
-> A fresh reviewer's attacks (2026-12-13) tightened four more: the lead has no connections at all,
-> the calendar and reminders of section 2 included, so text from outside reaches it only as a
-> quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can
-> keep off the web; every task for a Grok Bot routine waits for the owner's OK; and a bot is
-> stopped at its limit in the middle of a turn.
+>
+> **Phase 4 as built** (2026-12-15, [pr-desk.md](pr-desk.md)) is stricter on mail than the always-ask
+> list below: a bot reads a mailbox and leaves drafts, and never sends, replies, forwards, files or
+> deletes, with a card or without, whatever the tool is called. No job board is connected: a
+> claude.ai connector can't be given to a bot by itself, Indeed turns away clients it hasn't
+> approved, and ZipRecruiter's public server turned Trek away too, so a bot looks with its agent's
+> web search and reads the employer's page. A bot with mail, the CV, the profile or job search asks
+> about every edit and command, whatever its level.
+> A fresh reviewer's attacks (2026-12-15) tightened it: that bot also shows the owner each page
+> address, and what it types in the Browser, before it goes out; a mailbox is known by what it runs,
+> not by its name; and taking a switch away ends what the bot had open.
 
 ## 1. What exists today, and the gaps
 

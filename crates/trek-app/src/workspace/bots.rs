@@ -775,6 +775,7 @@ impl Workspace {
         self.muse_forget(id, cx);
         self.secret_forget_bot(id, cx);
         self.ground_drop_bot(id);
+        self.desk_drop_bot(id);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         let gone = id.to_string();
         self.keychain.push(move || {
@@ -1156,7 +1157,7 @@ impl Workspace {
         }
         prefs.worktree = false;
         prefs.plan = false;
-        prefs.hand_holding = trek.access.clone().unwrap_or_default().level();
+        prefs.hand_holding = self.bot_level(&trek.access.clone().unwrap_or_default());
         if let Some(why) = Self::bot_refusal(&prefs.agent, trek.project.as_deref()) {
             self.bot_failed(id, why, cx);
             return None;
@@ -1166,7 +1167,7 @@ impl Workspace {
 
     /// Start one of a Trek bot's conversations: a thread on its agent, whose first message says
     /// who it is and its standing instructions, then `ask`. `routine`: a run of its routine.
-    fn bot_start_thread(
+    pub(super) fn bot_start_thread(
         &mut self,
         id: &str,
         ask: &str,
@@ -1191,11 +1192,12 @@ impl Workspace {
         let bot = self.bot(id)?.clone();
         let trek = bot.trek.clone()?;
         let prefs = self.bot_thread_prefs(id, &trek, cx)?;
-        let memory = self.bot_memory_brief(id);
-        let memory = match brief.is_empty() {
-            true => memory,
-            false => format!("{}\n\n{brief}", memory.trim_end()),
-        };
+        let mut memory = self.bot_memory_brief(id);
+        let held = (trek.access.as_ref()).is_some_and(|a| self.bot_held(a));
+        let how = if held { trek_core::desk::HOW } else { "" };
+        for more in [how, brief].into_iter().filter(|b| !b.is_empty()) {
+            memory = format!("{}\n\n{more}", memory.trim_end());
+        }
         let first = trek.first_message_remembering(&bot.name, &memory, ask);
         let title = format!("{}: {}", bot.name, trek_core::import_title(ask));
         // In the study folder (a Study partner), it's a study session: in no project, as
@@ -1510,6 +1512,7 @@ impl Workspace {
                 .unwrap_or_default();
             self.bot_start_thread(&id, &routine, vec![], true, cx);
         }
+        self.weekly_tick(now, cx);
         let reading: Vec<String> = self
             .bots
             .bots

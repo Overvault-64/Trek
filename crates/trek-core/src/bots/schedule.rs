@@ -1,5 +1,5 @@
-//! When a Trek bot runs by itself: every day at a time, on weekdays at a time, or every few
-//! hours. Times are the computer's local time. A run missed while Trek was closed happens once
+//! When a Trek bot runs by itself: every day at a time, on weekdays at a time, once a week, or
+//! every few hours. Times are the computer's local time. A run missed while Trek was closed happens once
 //! when it's next open, never once per missed slot.
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Weekday};
@@ -12,9 +12,22 @@ pub enum Schedule {
     Day { hour: u32, minute: u32 },
     /// Monday to Friday at `hour:minute`.
     Weekday { hour: u32, minute: u32 },
+    /// Once a week: `day` (0 is Monday) at `hour:minute`.
+    Week { day: u32, hour: u32, minute: u32 },
     /// Every `hours` hours (1–24) from the last run.
     Hours { hours: u32 },
 }
+
+/// Monday first.
+const DAYS: [&str; 7] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
 
 impl Schedule {
     /// "daily 09:00", "weekdays 8:30", "every 4h" (what the schedule field takes).
@@ -41,6 +54,21 @@ impl Schedule {
             let (hour, minute) = time(rest.trim().trim_start_matches("at").trim())?;
             return Ok(Schedule::Weekday { hour, minute });
         }
+        // "mondays 09:00", "every monday at 9", "weekly on monday 09:00".
+        let week = t
+            .strip_prefix("every ")
+            .or(t.strip_prefix("weekly"))
+            .unwrap_or(&t);
+        let week = week.trim().trim_start_matches("on ").trim_start();
+        if let Some((day, rest)) = DAYS
+            .iter()
+            .enumerate()
+            .find_map(|(i, d)| Some((i as u32, week.strip_prefix(d)?)))
+        {
+            let rest = rest.strip_prefix('s').unwrap_or(rest);
+            let (hour, minute) = time(rest.trim().trim_start_matches("at").trim())?;
+            return Ok(Schedule::Week { day, hour, minute });
+        }
         if let Some(rest) = t.strip_prefix("every") {
             let n = rest
                 .trim()
@@ -58,7 +86,10 @@ impl Schedule {
                 _ => Err("Every 1 to 24 hours: write it as “every 4h”.".into()),
             };
         }
-        Err("Write a schedule as “daily 09:00”, “weekdays 08:30” or “every 4h”.".into())
+        Err(
+            "Write a schedule as “daily 09:00”, “weekdays 08:30”, “mondays 09:00” or “every 4h”."
+                .into(),
+        )
     }
 
     /// In words, as `parse` takes it.
@@ -66,6 +97,9 @@ impl Schedule {
         match self {
             Schedule::Day { hour, minute } => format!("daily {hour:02}:{minute:02}"),
             Schedule::Weekday { hour, minute } => format!("weekdays {hour:02}:{minute:02}"),
+            Schedule::Week { day, hour, minute } => {
+                format!("{}s {hour:02}:{minute:02}", DAYS[day.min(6) as usize])
+            }
             Schedule::Hours { hours } => format!("every {hours}h"),
         }
     }
@@ -74,14 +108,20 @@ impl Schedule {
     pub fn next_after<Tz: TimeZone>(self, from: DateTime<Tz>) -> DateTime<Tz> {
         match self {
             Schedule::Hours { hours } => from + Duration::hours(hours.clamp(1, 24) as i64),
-            Schedule::Day { hour, minute } | Schedule::Weekday { hour, minute } => {
-                let weekdays = matches!(self, Schedule::Weekday { .. });
+            Schedule::Day { hour, minute }
+            | Schedule::Weekday { hour, minute }
+            | Schedule::Week { hour, minute, .. } => {
+                let on = |d: Weekday| match self {
+                    Schedule::Weekday { .. } => !matches!(d, Weekday::Sat | Weekday::Sun),
+                    Schedule::Week { day, .. } => d.num_days_from_monday() == day.min(6),
+                    _ => true,
+                };
                 let at =
                     NaiveTime::from_hms_opt(hour.min(23), minute.min(59), 0).unwrap_or_default();
                 let tz = from.timezone();
                 let mut day = from.date_naive();
                 for _ in 0..9 {
-                    let ok_day = !weekdays || !matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
+                    let ok_day = on(day.weekday());
                     // A time a clock change skips is taken an hour later.
                     let when = tz
                         .from_local_datetime(&day.and_time(at))
@@ -160,7 +200,20 @@ mod tests {
         assert!(Schedule::parse("daily 25:00").is_err());
         assert!(Schedule::parse("every 30h").is_err());
         assert!(Schedule::parse("sometimes").is_err());
-        for s in ["daily 09:05", "weekdays 08:00", "every 4h"] {
+        for week in [
+            "Mondays 9:00",
+            "every monday at 9",
+            "weekly on monday 09:00",
+        ] {
+            let day = Schedule::Week {
+                day: 0,
+                hour: 9,
+                minute: 0,
+            };
+            assert_eq!(Schedule::parse(week), Ok(day), "{week}");
+        }
+        assert!(Schedule::parse("mondays").is_err());
+        for s in ["daily 09:05", "weekdays 08:00", "sundays 18:30", "every 4h"] {
             assert_eq!(Schedule::parse(s).unwrap().text(), s);
         }
     }
@@ -186,6 +239,27 @@ mod tests {
             s.next_after(at("2026-11-27T10:00:00Z")),
             at("2026-11-30T09:00:00Z")
         );
+    }
+
+    #[test]
+    fn a_weekly_run_comes_on_its_day() {
+        let s = Schedule::Week {
+            day: 0,
+            hour: 9,
+            minute: 0,
+        };
+        // 2026-11-30 is a Monday.
+        for (from, next) in [
+            ("2026-11-27T10:00:00Z", "2026-11-30T09:00:00Z"),
+            ("2026-11-30T08:59:00Z", "2026-11-30T09:00:00Z"),
+            ("2026-11-30T09:00:00Z", "2026-12-07T09:00:00Z"),
+        ] {
+            assert_eq!(s.next_after(at(from)), at(next), "{from}");
+        }
+        // Three weeks shut: once.
+        let last = at("2026-11-30T09:00:00Z").timestamp_millis();
+        let now = at("2026-12-22T12:00:00Z").timestamp_millis();
+        assert!(s.due(now, last) && !s.due(now + 1000, now));
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub use claude::Replay as ClaudeReplay;
 /// view offers to run codex in Trek's terminal beside it.
 pub use codex::SANDBOX_SETUP_NOTICE as CODEX_SANDBOX_SETUP_NOTICE;
 pub use codex::list_models as codex_models;
+pub use direct::web::html_to_text;
 pub use direct::{
     KeyCheck, NeedsWorkspace, cache_direct_models, cached_direct_models, check_api_key,
     direct_provider_models, level_would_ask, load_all_cached_direct_models,
@@ -124,6 +125,9 @@ pub struct BotSession {
     /// Nothing reaches it from the web: no fetch, no search, and no shell to do it with where
     /// the agent can read without one (the staff's lead).
     pub offline: bool,
+    /// Its own web search needs no yes, though `asks_all` (a bot given looking for work: a search
+    /// reaches its agent's own search alone, not a page).
+    pub searches: bool,
     /// Outside text started it (Muse's): what the user's rules allow without asking is asked
     /// about here. Those that ask or refuse still hold.
     pub outside: bool,
@@ -150,6 +154,10 @@ impl BotSession {
         let own = self.rules.iter().filter(|r| !self.asks_all || !waves(r));
         let theirs = (current.iter()).filter(|r| !(self.asks_all || self.outside) || !waves(r));
         rules.extend(own.chain(theirs).cloned());
+        // Last, so that a rule of the user's that asks or refuses still holds.
+        if self.searches && self.asks_all && !self.offline {
+            rules.push(trek_core::permission_rules::own_apps::search());
+        }
         rules
     }
 }
@@ -1164,13 +1172,15 @@ pub fn instructions_prompt(instructions: &str, text: &str) -> String {
 /// thread's level wants asked: sub-agents and threads (which run at the asker's own level) and
 /// the browser (its own cards for passwords, submitting and downloads), and a bot's way to the
 /// owner's messages, contacts, calendar, reminders and school (`trek_core::ground`: reading was
-/// the owner's to give, and each change is on a card). Computer use, the
+/// the owner's to give, and each change is on a card) and to their CV, profile and looking for
+/// work (`trek_core::desk`, the same). Computer use, the
 /// Simulator and the iPhone have no cards of their own, so their tools are asked about like any
 /// other server's; Claude Code is answered the same way (`claude::trek_tool_allowed`).
 pub(crate) fn asks_for_itself(name: &str) -> bool {
     name == trek_core::orchestrate::SERVER
         || name == trek_ipc::browser::SERVER
         || trek_core::ground::is_server(name)
+        || trek_core::desk::is_server(name)
 }
 
 /// Trek's own MCP servers, by the name Trek gives each, and what each is for in
@@ -1180,10 +1190,13 @@ const TREK_TOOLS: &[(&str, &str)] = &[
     (trek_core::ground::CALENDAR, "the user's calendar"),
     (COMPUTER_SERVER, "computer use"),
     (trek_core::ground::CONTACTS, "the user's contacts"),
+    (trek_core::desk::CV, "the user's CV and drafts"),
     (trek_core::paper::SERVER, "Paper designs"),
     ("trek-phone", "the user's iPhone"),
     (trek_core::ground::REMINDERS, "the user's reminders"),
     (trek_core::ground::SCHOOL, "school deadlines"),
+    (trek_core::desk::PROFILE, "the user's GitHub profile"),
+    (trek_core::desk::JOBS, "looking for work"),
     ("trek-simulator", "the iOS Simulator"),
     (trek_core::media::VIDEO_SERVER, "watching video"),
     (trek_core::orchestrate::SERVER, "sub-agents and threads"),

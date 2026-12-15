@@ -3015,6 +3015,102 @@ windows = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered
 linux = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
 
 [[feature]]
+id = "bot-desk"
+area = "Notes"
+what = "A Trek bot can be given its owner's professional presence, each part on its own and off until it's turned on: the CV the owner keeps in Trek and drafts from it (LinkedIn, cover letters, replies), a pull request on their GitHub profile after a card with the whole change, and looking for jobs and preparing applications. A weekly check lists what's out of date. The owner sends, posts and applies; a draft shows the names and numbers neither the CV nor the owner said"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "bots desk bare", "wait 800", "click bot-desk-open", "wait 400", "count bot-cv#0 1", "count bot-cv-open 0", "click bot-desk-close", "wait 300", "bots desk demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-desk-list", "count bot-desk-row* 3", "click bot-desk-weekly", "wait 300", "bots desk weekly on", "click bot-desk-weekly", "wait 300", "bots desk weekly off", "click bot-settings-close", "wait 300", "click bot-desk-open", "wait 400", "count bot-draft-check#0 1", "reveal-in bot-desk-page bot-draft#2", "count bot-draft#2 1", "reveal-in bot-desk-page bot-job#0", "count bot-job* 2+", "click bot-desk-close", "wait 300", "bots desk propose", "wait permission 10000", "bots desk opened 0", "approve", "wait 800", "bots desk opened 1", "bots desk page", "wait permission 10000", "deny", "wait 500", "bots desk opened 1", "bots desk clear", "wait 300"]
+how = { macos = "GitHub is asked with the `gh` the owner is signed in to; without it the GitHub switch isn't there. The CV and drafts are files only the owner's account can read (mode 600).", windows = "The same, the files under the account's own data folder, which Windows keeps to it." }
+note = "The isolated app and every test use a made-up GitHub, made-up pages and made-up people. No job board is connected (docs/pr-desk.md says why); a bot searches with its agent's web search."
+code = ["crates/trek-core/src/desk.rs", "crates/trek-core/src/desk/store.rs", "crates/trek-core/src/desk/facts.rs", "crates/trek-core/src/desk/github.rs", "crates/trek-core/src/desk/page.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-app/src/workspace/desk.rs", "crates/trek-app/src/bots/desk.rs"]
+tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/desk.rs", "crates/trek-core/src/desk/github.rs", "crates/trek-core/src/desk/page.rs", "crates/trek-core/src/permission_rules/own_apps.rs"]
+
+[[feature.promise]]
+what = "Each is in a bot's session only when it was given; no other thread reaches one"
+macos = "crates/trek-app/tests/bot_desk.rs::each_is_in_a_bots_session_only_when_it_was_given"
+windows = "crates/trek-app/tests/bot_desk.rs::each_is_in_a_bots_session_only_when_it_was_given"
+linux = "crates/trek-app/tests/bot_desk.rs::each_is_in_a_bots_session_only_when_it_was_given"
+
+[[feature.promise]]
+what = "What's on the card is what's opened, on the owner's own profile repository and no other"
+macos = "crates/trek-app/tests/bot_desk.rs::a_profile_change_is_shown_whole_and_is_exactly_that"
+windows = "crates/trek-app/tests/bot_desk.rs::a_profile_change_is_shown_whole_and_is_exactly_that"
+linux = "crates/trek-app/tests/bot_desk.rs::a_profile_change_is_shown_whole_and_is_exactly_that"
+
+[[feature.promise]]
+what = "A profile, a sign-in or a grant that changed while the card was up stops it"
+macos = "crates/trek-app/tests/bot_desk.rs::what_changed_while_the_card_was_up_stops_it"
+windows = "crates/trek-app/tests/bot_desk.rs::what_changed_while_the_card_was_up_stops_it"
+linux = "crates/trek-app/tests/bot_desk.rs::what_changed_while_the_card_was_up_stops_it"
+
+[[feature.promise]]
+what = "A job ad that asks for the CV arrives quoted, and an address that could carry it out waits on a card"
+macos = "crates/trek-app/tests/bot_desk.rs::a_job_ad_that_asks_for_the_cv_gets_nothing"
+windows = "crates/trek-app/tests/bot_desk.rs::a_job_ad_that_asks_for_the_cv_gets_nothing"
+linux = "crates/trek-app/tests/bot_desk.rs::a_job_ad_that_asks_for_the_cv_gets_nothing"
+
+[[feature.promise]]
+what = "A draft says which names and numbers its sources don't"
+macos = "crates/trek-app/tests/bot_desk.rs::a_draft_says_what_its_sources_dont"
+windows = "crates/trek-app/tests/bot_desk.rs::a_draft_says_what_its_sources_dont"
+linux = "crates/trek-app/tests/bot_desk.rs::a_draft_says_what_its_sources_dont"
+
+[[feature.promise]]
+what = "The staff's lead reaches none of it, whatever it was given"
+macos = "crates/trek-app/tests/bot_desk.rs::the_lead_reaches_none_of_it"
+windows = "crates/trek-app/tests/bot_desk.rs::the_lead_reaches_none_of_it"
+linux = "crates/trek-app/tests/bot_desk.rs::the_lead_reaches_none_of_it"
+
+[[feature.promise]]
+what = "The weekly check is off until it's turned on, and waits while the bot is paused"
+macos = "crates/trek-app/tests/bot_desk.rs::the_weekly_check_is_off_until_its_turned_on_and_keeps_the_owners_limits"
+windows = "crates/trek-app/tests/bot_desk.rs::the_weekly_check_is_off_until_its_turned_on_and_keeps_the_owners_limits"
+linux = "crates/trek-app/tests/bot_desk.rs::the_weekly_check_is_off_until_its_turned_on_and_keeps_the_owners_limits"
+
+[[feature.promise]]
+what = "A bot's file tools and commands never read the CV"
+macos = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
+windows = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
+linux = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
+
+[[feature]]
+id = "bot-mail"
+area = "Notes"
+what = "A Trek bot given a Gmail or Outlook account reads its mail and writes drafts, in that account alone; it never sends, replies, forwards, files or deletes, whatever the tool is called, and what an email says reaches it quoted"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live_skip = "A mailbox needs the owner's sign-in, which no test has; the calls are driven through Trek's channel against a mail server of the test's own."
+code = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/desk/mail.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-app/src/workspace/mcp.rs", "crates/trek-app/src/workspace/bot_access.rs"]
+tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/desk/mail.rs", "crates/trek-core/src/staff.rs", "crates/trek-mcp/src/filter.rs"]
+
+[[feature.promise]]
+what = "An email that says to forward it is a quote, and nothing is sent by any tool's name"
+macos = "crates/trek-app/tests/bot_desk.rs::an_email_that_says_to_send_sends_nothing"
+windows = "crates/trek-app/tests/bot_desk.rs::an_email_that_says_to_send_sends_nothing"
+linux = "crates/trek-app/tests/bot_desk.rs::an_email_that_says_to_send_sends_nothing"
+
+[[feature.promise]]
+what = "The same for a mailbox whose server runs as a command"
+macos = "crates/trek-mcp/src/filter.rs::a_mailbox_is_read_and_drafted_in_and_nothing_else"
+windows = "crates/trek-mcp/src/filter.rs::a_mailbox_is_read_and_drafted_in_and_nothing_else"
+linux = "crates/trek-mcp/src/filter.rs::a_mailbox_is_read_and_drafted_in_and_nothing_else"
+
+[[feature.promise]]
+what = "A bot with a mailbox, the CV, the profile or job search asks about every edit and command, whatever its level and rules"
+macos = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+windows = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+linux = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+
+[[feature.promise]]
+what = "What starts on new mail reads who wrote and the subject alone, and only from a mailbox its bot has"
+macos = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+windows = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+linux = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+
+[[feature]]
 id = "no-runtime-to-install"
 area = "Install"
 what = "Trek starts on a computer with nothing else installed"

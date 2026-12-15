@@ -3178,6 +3178,15 @@ pub fn of(server: &McpServerConfig) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.is(server))
 }
 
+/// What kind of connection `server` is, for what a bot may do with it: the listed integration's
+/// id, or for any other that's a mailbox ([`crate::staff::mail_kind`]).
+pub fn kind_of(server: &McpServerConfig) -> Option<&'static str> {
+    of(server).map(|e| e.id).or_else(|| {
+        let env: Vec<&str> = server.env.iter().map(|v| v.name.as_str()).collect();
+        crate::staff::mail_kind(server.url.as_deref(), &server.command, &server.args, &env)
+    })
+}
+
 /// A command whose tools come only once one of them (`opens`) has connected it to something:
 /// what a session needs to work with it.
 ///
