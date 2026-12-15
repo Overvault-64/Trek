@@ -49,6 +49,10 @@ struct CustomServerView: View {
 
     var body: some View {
         List {
+            // Said before anything is typed, not when it's saved.
+            if server == nil, !model.allows(.deviceModels) {
+                Section { PlusRow(feature: .deviceModels, words: "Adding a server comes with Trek Plus") }
+            }
             Section {
                 TextField("Name (optional)", text: $name)
                     .focused($focus, equals: .name)

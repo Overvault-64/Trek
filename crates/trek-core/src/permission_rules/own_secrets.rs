@@ -129,7 +129,7 @@ fn security_command_named(word: &str) -> &str {
 
 /// Programs whose words are only text they print or look for: `echo security dump-keychain -d`
 /// runs nothing.
-const ONLY_TEXT: &[&str] = &[
+pub(super) const ONLY_TEXT: &[&str] = &[
     "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "man", "which", "whatis",
     "apropos", "type", "whereis",
 ];

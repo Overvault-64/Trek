@@ -9,10 +9,12 @@ iPhone app's ChatGPT and "Add your own server" screens with no account and nobod
 It checks what OpenAI's docs ask of the client (the first registration's fields, PKCE, the redirect,
 the fields the Responses route refuses) and answers with an error saying which one was wrong. A
 message with "limit" in it gets the plan's limit; "slow" streams slowly; "fail" fails part way.
+A message with a link has it read the page with Trek's web_fetch when the turn was given that tool; when it
+wasn't, it says it can't open links, and complains here if the app didn't tell it so.
 http://localhost:11534/v1 is a plain Chat Completions server (key optional, `--key` requires one).
 Every token is made up when it starts. Debug builds only: a release build ignores the argument.
 """
-import argparse, base64, hashlib, http.server, json, os, secrets, ssl, subprocess, threading, time
+import argparse, base64, hashlib, http.server, json, os, re, secrets, ssl, subprocess, threading, time
 import urllib.parse as up
 
 A = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -201,7 +203,22 @@ class OpenAI(Base):
         said = next((p.get("text", "") for i in reversed(o["input"]) if i.get("role") == "user" for p in i["content"] if p.get("type") == "input_text"), "")
         if "limit" in said.lower():
             return self.say(429, {"error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "limit"}})
+        link = re.search(r"https?://\S+", said)
+        tools = [t["name"] for n in o.get("tools", []) for t in n["tools"]]
+        page = o["input"][-1].get("output") if o["input"][-1].get("type") == "function_call_output" else None
+        print("  tools:", tools or "none", flush=True)
+        if link and "web_fetch" in tools and page is None:
+            call = {"type": "function_call", "id": "fc", "call_id": "call_" + secrets.token_hex(6), "namespace": "trek", "name": "web_fetch", "arguments": json.dumps({"url": link[0]})}
+            return self.stream([{"type": "response.created", "response": {"id": "r"}}, {"type": "response.output_item.done", "output_index": 0, "item": call},
+                                {"type": "response.completed", "response": {"output": [call], "usage": {"input_tokens": 120, "output_tokens": 12}}}])
+        if link and not tools and "can't open links" not in o.get("instructions", ""):
+            return self.wrong("a link, no tool to read it, and the instructions don't say so")
         answer = f"This is the stand-in speaking as {o['model']}. You said: “{said[:200]}”. There are {len(o['input'])} items in this conversation."
+        if page is not None:
+            words = " ".join(page.split())
+            answer = f"I read the page. It begins: “{words[:160].rsplit(' ', 1)[0]}…”"
+        elif link:
+            answer = "I can't open links in this thread, so I can't tell you what that page says. Paste the text you want to talk about and I'll work from it."
         events = [{"type": "response.created", "response": {"id": "r"}}, {"type": "response.reasoning_summary_text.delta", "delta": "Reading the message."}]
         events += [{"type": "response.output_text.delta", "delta": w + " "} for w in answer.split()]
         if "fail" in said.lower():

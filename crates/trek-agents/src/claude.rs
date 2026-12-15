@@ -458,19 +458,17 @@ fn rule_asks(v: &Value, list: &[PermissionRule], cwd: &Path) -> bool {
     crate::rules::ruling(list, &[call], cwd, false) == Ruling::Ask
 }
 
-/// The answer to a request to use one of Trek's orchestration tools (`trek-orchestrate`) or its
-/// browser tools (`trek-browser`, which ask the user themselves where the thread's access level
-/// says to): allowed.
+/// The answer to a request to use a tool of one of Trek's servers that ask the user themselves
+/// (`crate::asks_for_itself`): allowed.
 fn trek_tool_allowed(v: &Value) -> Option<Value> {
     let r = &v["request"];
     let tool = r["tool_name"].as_str()?;
     let ours = v["type"] == "control_request"
         && r["subtype"] == "can_use_tool"
-        && (tool.starts_with("mcp__trek-orchestrate__")
-            || tool
-                .strip_prefix("mcp__")
-                .and_then(|t| t.strip_prefix(trek_ipc::browser::SERVER))
-                .is_some_and(|t| t.starts_with("__")));
+        && tool
+            .strip_prefix("mcp__")
+            .and_then(|t| t.split_once("__"))
+            .is_some_and(|(server, _)| crate::asks_for_itself(server));
     ours.then(|| {
         control_response(
             v["request_id"].as_str().unwrap_or_default(),

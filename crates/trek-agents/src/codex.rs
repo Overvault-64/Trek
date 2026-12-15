@@ -2007,7 +2007,7 @@ impl Session {
         };
         let rule = &rules[verdict.rule];
         let rule = if rule.is_built_in() {
-            "Trek's own rule for its Keychain items".to_string()
+            rule.describe()
         } else {
             format!("your rule ({})", rule.describe())
         };

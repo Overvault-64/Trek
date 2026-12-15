@@ -22,6 +22,9 @@ nonisolated enum PlusFeature: String, CaseIterable, Sendable, Identifiable {
     /// is Plus. Apple Intelligence and the user's ChatGPT plan are never asked about
     /// (`AppModel.isDeviceModel`).
     case deviceModels
+    /// What Trek itself adds to a thread on the phone: its tools (`PhoneTools.all`; today, reading
+    /// the web page behind a link). The models and the user's ChatGPT plan are whole without it.
+    case webPages
     /// Asking Trek by voice, from Shortcuts or the Action button (the App Intents). Dictation in
     /// the composer is free.
     case voice
@@ -194,6 +197,10 @@ extension Entitlements {
 }
 
 extension PlusFeature {
+    /// What's free with the user's ChatGPT plan and what Plus adds to it: the same words in
+    /// Settings › This iPhone, on ChatGPT's page and on the paywall.
+    static let chatGPTSplit = "Free in Trek, with or without Trek Plus. Plus adds opening links, other models and starting threads on your computer."
+
     /// What the paywall says it gives.
     var title: String {
         switch self {
@@ -202,6 +209,7 @@ extension PlusFeature {
         case .widgets: "Widgets"
         case .newThreads: "Start threads from your \(ThisDevice.noun)"
         case .deviceModels: "Any model on this \(ThisDevice.noun)"
+        case .webPages: "Threads that open links"
         case .voice: "Ask Trek by voice"
         case .themes: "Themes, icons and art"
         case .pets: "Pets"
@@ -215,6 +223,7 @@ extension PlusFeature {
         case .widgets: "Your threads at a glance on the Home Screen, as they come."
         case .newThreads: "On a computer, or on the \(ThisDevice.noun) itself, with the agent and model you pick."
         case .deviceModels: "Claude, GPT, Gemini and hundreds more with your own key, a server of your own, and open models that run on the \(ThisDevice.noun) itself."
+        case .webPages: "Put a link in a thread on this \(ThisDevice.noun) and it reads the page before it answers."
         case .voice: "Hear what needs you, what's running and what your agent did. Answer it, allow it, approve its plan, stop it, or start a thread with any agent and model. From Shortcuts or the Action button."
         case .themes: "Trek's themes, the Lavender and Glass icons, and the background paintings."
         case .pets: "A companion on the trail, when they come to the \(ThisDevice.noun)."
@@ -228,6 +237,7 @@ extension PlusFeature {
         case .widgets: "square.grid.2x2"
         case .newThreads: "square.and.pencil"
         case .deviceModels: TrekSymbol.models
+        case .webPages: "link"
         case .voice: "waveform"
         case .themes: "paintpalette"
         case .pets: "pawprint"
@@ -242,6 +252,7 @@ extension PlusFeature {
         case .widgets: "Widgets come with Trek Plus."
         case .newThreads: "Starting threads from your \(ThisDevice.noun) comes with Trek Plus. On your ChatGPT plan it's free."
         case .deviceModels: "Models other than Apple Intelligence and your ChatGPT plan come with Trek Plus on this \(ThisDevice.noun)."
+        case .webPages: "Opening links from a thread on this \(ThisDevice.noun) comes with Trek Plus."
         case .voice: "Asking Trek by voice comes with Trek Plus."
         case .themes: "Themes, icons and art come with Trek Plus."
         case .pets: "Pets come with Trek Plus."

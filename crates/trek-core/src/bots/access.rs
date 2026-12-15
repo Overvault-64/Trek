@@ -32,13 +32,19 @@ pub const LEVELS: [HandHolding; 3] = [
 
 /// Trek's own tool servers a bot can be given, with the name the owner sees. Its transcript
 /// tools (`trek-orchestrate`, without sub-agents) every bot has.
-pub const TREK_TOOLS: [(&str, &str); 6] = [
+pub const TREK_TOOLS: [(&str, &str); 11] = [
     ("trek-browser", "Browser"),
     ("trek-computer", "Computer use"),
     ("trek-phone", "iPhone"),
     ("trek-simulator", "Simulator"),
     ("trek-video", "Video"),
     (crate::app_store_connect::SERVER, "App Store Connect"),
+    // The owner's day (docs/ground-worker.md), each on its own.
+    (crate::ground::CONTACTS, "Contacts"),
+    (crate::ground::CALENDAR, "Calendar"),
+    (crate::ground::REMINDERS, "Reminders"),
+    (crate::ground::MESSAGES, "Send texts"),
+    (crate::ground::SCHOOL, "School"),
 ];
 
 /// The name the owner sees for connection `name`: Trek's own by its word, the owner's as named.
@@ -67,8 +73,7 @@ pub enum Grant {
     /// Every connection of one kind, a listed integration's id (`gmail`, `outlook`;
     /// `crate::mcp_catalog::Entry::id`), the ones the owner adds later included.
     Kind { kind: String },
-    /// Some accounts inside one connection that holds several (the calendars of Trek's Apple
-    /// bridge, docs/bot-staff-plan.md Phase 3). It gives nothing until that connection holds a
+    /// Some accounts inside one connection that holds several. It gives nothing until that connection holds a
     /// bot to them ([`Access::accounts_in`]): never the whole connection.
     Accounts {
         connection: String,

@@ -250,6 +250,10 @@ pub struct TrekBot {
     /// had access of their own; the app moves it to the safe set when it loads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<super::access::Access>,
+    /// The school calendars it was given (`crate::ground::feeds`): their names, never their
+    /// addresses, which are in the Keychain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub school: Option<crate::ground::feeds::School>,
 }
 
 impl TrekBot {
