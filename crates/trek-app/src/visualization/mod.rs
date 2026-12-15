@@ -644,7 +644,7 @@ fn kind_icon_named(kind: &str) -> Lucide {
         "flow" => Lucide::Workflow,
         "layers" => Lucide::Layers,
         "mockup" => Lucide::AppWindow,
-        "text" => Lucide::ScrollText,
+        "text" => Lucide::TextAlignStart,
         _ => Lucide::ChartNoAxesColumn,
     }
 }

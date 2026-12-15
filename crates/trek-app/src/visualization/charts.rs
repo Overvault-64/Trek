@@ -121,6 +121,12 @@ fn axis_name(label: Option<&str>, unit: Option<&str>) -> Option<String> {
     }
 }
 
+/// The size of a headline figure: `long` when it's words or more digits than the display size holds.
+fn figure_size(value: &str, long: f32) -> f32 {
+    let short = value.chars().nth(10).is_none();
+    if short { text::DISPLAY_S } else { long }
+}
+
 /// The tallest a list of rows runs on down an answer: past it, it scrolls in place.
 const TALL: f32 = 480.;
 
@@ -836,11 +842,7 @@ pub(super) fn donut(
                 .gap(px(1.))
                 .child(
                     div()
-                        .text_size(px(if center.0.chars().count() > 10 {
-                            text::LABEL
-                        } else {
-                            text::DISPLAY_S
-                        }))
+                        .text_size(px(figure_size(&center.0, text::LABEL)))
                         .max_w(px(d - thick * 2. - 8.))
                         .truncate()
                         .font_semibold()
@@ -1105,11 +1107,7 @@ pub(super) fn stats(tiles: &[StatTile], frame: &Frame, cx: &App) -> AnyElement {
                                         div()
                                             // Words, or a long figure: smaller, and on as many
                                             // lines as it takes.
-                                            .text_size(px(if tile.value.chars().count() > 10 {
-                                                text::BODY
-                                            } else {
-                                                text::DISPLAY_S
-                                            }))
+                                            .text_size(px(figure_size(&tile.value, text::BODY)))
                                             .max_w_full()
                                             .font_semibold()
                                             .line_height(relative(1.2))
