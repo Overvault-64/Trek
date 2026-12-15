@@ -163,6 +163,92 @@ fn an_update_keeps_everything_and_asks_nothing() {
     });
 }
 
+/// The files as 0.4.81 and 0.4.82-beta.2 wrote them, whole.
+#[test]
+fn files_from_the_last_releases_come_through_whole() {
+    let bots = |beta: bool| {
+        let mut wren = json!({
+            "id": "b-wren", "platform": "trek", "name": "Wren", "detail": "Ready", "config": {},
+            "paused": false, "created": 5,
+            "trek": {
+                "role": "Writer", "instructions": "Write plainly", "agent": "claude-code",
+                "routine": "The week's notes", "last_run": 9, "threads": ["t-1", "t-2"],
+                "lead": true,
+                "access": {
+                    "level": "auto",
+                    "connections": ["trek-browser", "mail", {"kind": "gmail"}],
+                    "rules": [{"kind": "command", "pattern": "git *", "action": "allow"}],
+                },
+            },
+        });
+        if beta {
+            wren["trek"]["others"] = json!(["t-2"]);
+            wren["trek"]["access"]["connections"] = json!(["trek-phone", "trek-apple"]);
+        }
+        // One from before bots had access of their own, and a chat app's: paired, and not yet.
+        json!({"bots": [
+            wren,
+            {"id": "b-old", "platform": "trek", "name": "Old", "detail": "", "config": {},
+             "paused": true, "created": 2, "trek": {"role": "", "instructions": "", "routine": "",
+             "threads": []}},
+            {"id": "b-tg", "platform": "telegram", "name": "Post", "detail": "@post", "config": {},
+             "paused": false, "created": 3, "cursor": "77",
+             "link": {"answers": "b-wren", "people": [{"user": "7", "name": "Ada", "at": 1}],
+             "threads": {"7": "t-2"}, "approve": false}},
+            {"id": "b-tg2", "platform": "telegram", "name": "New", "detail": "", "config": {},
+             "paused": false, "created": 4},
+        ]})
+    };
+    for beta in [false, true] {
+        run(async |cx| {
+            let mut s = common::settings();
+            s.general.hand_holding = HandHolding::Auto;
+            s.general.resume_interrupted = true;
+            s.mobile.session_approvals = true;
+            s.save().unwrap();
+            phones(&["mine", "tablet"]);
+            std::fs::create_dir_all(file("bots")).unwrap();
+            std::fs::write(file("bots/bots.json"), bots(beta).to_string()).unwrap();
+            std::fs::write(
+                file("bots/groups.json"),
+                json!({"groups": [{"id": "g-1", "name": "Desk", "members": ["b-wren", "b-old"],
+                       "lead": "b-wren", "threads": {"b-wren": "t-9"}, "created": 1}]})
+                .to_string(),
+            )
+            .unwrap();
+            let was = store::load();
+            assert_eq!(was.len(), 4, "the sample reads");
+            assert_eq!(group::load().len(), 1);
+            let db = Store::in_memory().unwrap();
+            for launch in 1..=3 {
+                let ws = start(cx, &db);
+                assert!(
+                    waits(&ws, cx).is_empty(),
+                    "launch {launch}: {:?}",
+                    waits(&ws, cx)
+                );
+                ws.read_with(cx, |ws, _| {
+                    assert_eq!(ws.bots.bots.len(), 4);
+                    let wren = ws.bot("b-wren").unwrap();
+                    assert_eq!(
+                        wren.trek, was[0].trek,
+                        "its access, level, rules and threads"
+                    );
+                    assert_eq!(ws.bot("b-tg").unwrap().link, was[2].link);
+                    assert!(ws.bot("b-old").unwrap().paused);
+                    assert_eq!(ws.bots.groups, group::load());
+                    assert_eq!(ws.settings.permissions, s.permissions);
+                    assert_eq!(ws.settings.general, s.general);
+                    assert_eq!(ws.settings.mobile, s.mobile);
+                });
+                assert_eq!(paired(&ws, cx).0, ["mine", "tablet"]);
+                quit(ws, cx);
+                assert_eq!(store::load()[0].trek, was[0].trek, "and in its file");
+            }
+        });
+    }
+}
+
 #[test]
 fn a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it() {
     run(async |cx| {
@@ -291,6 +377,9 @@ fn a_deleted_seal_isnt_a_first_run_and_nothing_is_lost() {
             quit(ws, cx);
             for f in ["bots", "mobile"] {
                 std::fs::remove_dir_all(file(f)).unwrap();
+            }
+            for f in ["seal-stand-in.json", "sealed.json", "sealed-copy.json"] {
+                std::fs::remove_file(file(f)).unwrap();
             }
         }
     });

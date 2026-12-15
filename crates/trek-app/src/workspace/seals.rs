@@ -128,10 +128,6 @@ impl SealState {
             })
         })
     }
-
-    pub(super) fn pending(&self) -> bool {
-        self.pending
-    }
 }
 
 impl Workspace {
