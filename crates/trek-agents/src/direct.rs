@@ -6067,7 +6067,42 @@ async fn openai_turn(
     })
 }
 
+/// Why [`direct_provider_models`] listed nothing: the Anthropic key is an organization's, and its
+/// requests must name a workspace. The key itself is fine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedsWorkspace;
+
+impl std::fmt::Display for NeedsWorkspace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this Anthropic key needs a workspace ID")
+    }
+}
+
+impl std::error::Error for NeedsWorkspace {}
+
+/// Whether Anthropic's refusal (a 400) is about the workspace an organization's key must name.
+fn names_workspace(answer: &str) -> bool {
+    answer
+        .to_ascii_lowercase()
+        .contains("anthropic-workspace-id")
+}
+
+/// The models `req` (Anthropic's model list) answers with.
+async fn anthropic_models(req: reqwest::RequestBuilder) -> Result<Vec<ModelInfo>> {
+    let res = req.send().await?;
+    let status = res.status();
+    if !status.is_success() {
+        if status.as_u16() == 400 && names_workspace(&res.text().await.unwrap_or_default()) {
+            return Err(NeedsWorkspace.into());
+        }
+        bail!("Anthropic returned {status}");
+    }
+    let v: Value = res.json().await?;
+    Ok(parse_direct_models(&v))
+}
+
 /// Query live models from a direct provider (OpenRouter, DeepSeek, Ollama, etc.).
+/// [`NeedsWorkspace`] is the error for an organization's Anthropic key with no workspace saved.
 pub async fn direct_provider_models(
     provider_id: &str,
     api_key: Option<String>,
@@ -6122,12 +6157,7 @@ pub async fn direct_provider_models(
         } else {
             req = req.header("anthropic-version", "2023-06-01");
         }
-        let res = req.send().await?;
-        if !res.status().is_success() {
-            bail!("{} returned {}", provider.name, res.status());
-        }
-        let v: Value = res.json().await?;
-        return Ok(parse_direct_models(&v));
+        return anthropic_models(req).await;
     }
 
     let mut req = client.get(format!("{}/models", provider.url()));
@@ -6212,7 +6242,7 @@ async fn check_api_key_at(
     // key that has no workspace with 400 and names the header, which is not a bad key.
     if status.as_u16() == 400 && provider.wire == Wire::Anthropic {
         let text = res.text().await.unwrap_or_default();
-        if text.to_ascii_lowercase().contains("anthropic-workspace-id") {
+        if names_workspace(&text) {
             return KeyCheck::NeedsWorkspace;
         }
         return KeyCheck::Refused(400);
@@ -6605,6 +6635,28 @@ mod tests {
             let _ = socket.shutdown().await;
         });
         (url, rx)
+    }
+
+    #[tokio::test]
+    async fn listing_the_models_says_when_an_organizations_key_needs_a_workspace() {
+        let list = async |status, body| {
+            let (url, _) = status_server(status, body).await;
+            anthropic_models(reqwest::Client::new().get(url)).await
+        };
+        let needs = list(
+            "400 Bad Request",
+            r#"{"type":"error","error":{"message":"This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header"}}"#,
+        )
+        .await
+        .unwrap_err();
+        assert!(needs.is::<NeedsWorkspace>(), "{needs}");
+        // Any other refusal isn't about a workspace.
+        for status in ["400 Bad Request", "401 Unauthorized"] {
+            let other = list(status, "{}").await.unwrap_err();
+            assert!(!other.is::<NeedsWorkspace>(), "{other}");
+        }
+        let listed = list("200 OK", r#"{"data":[{"id":"claude"}]}"#).await;
+        assert_eq!(listed.unwrap().len(), 1);
     }
 
     #[tokio::test]

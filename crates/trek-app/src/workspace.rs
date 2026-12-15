@@ -2292,6 +2292,9 @@ pub struct Workspace {
     /// What asking each provider about the key just saved found: `None` while it is asked
     /// (`check_api_key`; Settings › Models and onboarding say it).
     pub key_checks: HashMap<String, Option<trek_agents::KeyCheck>>,
+    /// Anthropic said its key is an organization's, so requests must name a workspace: Settings ›
+    /// Models asks for the ID under the key, and only then (`anthropic_needs_workspace`).
+    pub anthropic_wants_workspace: bool,
     /// What checking each of the user's MCP servers found, by name (`check_mcp_server`).
     pub mcp_checks: HashMap<String, McpCheck>,
     /// The sign-in to a remote MCP server that's under way, or why the last one failed, by the
@@ -2918,6 +2921,7 @@ impl Workspace {
             signed_in: HashMap::new(),
             detect_again: false,
             key_checks: HashMap::new(),
+            anthropic_wants_workspace: false,
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
@@ -5449,6 +5453,10 @@ impl Workspace {
         }
         // A look for agents under way may have read the keys before this one was there.
         self.detect_again |= self.detecting;
+        if id == "anthropic" {
+            // Another key: Anthropic says again whether it needs a workspace.
+            self.anthropic_wants_workspace = false;
+        }
         if !self.settings.api_providers.iter().any(|p| p == id) {
             self.settings.api_providers.push(id.to_string());
         }
@@ -5523,11 +5531,22 @@ impl Workspace {
             });
         }
         if let trek_agents::KeyCheck::NeedsWorkspace = found {
+            self.anthropic_wants_workspace = true;
             cx.emit(WorkspaceEvent::Failure {
-                message: "This Anthropic key is for the organization. Paste its workspace ID (wrkspc_…) beside the key. The key itself is fine.".into(),
+                message: "This Anthropic key is for an organization. Paste its workspace ID (wrkspc_…) under the key in Settings › Models. The key itself is fine.".into(),
             });
         }
         self.key_checks.insert(id.to_string(), Some(found));
+        cx.notify();
+    }
+
+    /// Listing Anthropic's models said its key needs a workspace. The models are listed at launch,
+    /// so a key saved before, or one from the shell, asks for the ID too, not only one just pasted.
+    pub fn anthropic_needs_workspace(&mut self, cx: &mut Context<Self>) {
+        self.anthropic_wants_workspace = true;
+        self.key_checks
+            .entry("anthropic".into())
+            .or_insert(Some(trek_agents::KeyCheck::NeedsWorkspace));
         cx.notify();
     }
 
@@ -5591,6 +5610,9 @@ impl Workspace {
                 this.settings.api_providers.retain(|p| *p != id);
                 this.direct_models.remove(&id);
                 this.key_checks.remove(&id);
+                if id == "anthropic" && !from_env {
+                    this.anthropic_wants_workspace = false;
+                }
                 this.save_settings(cx);
             })?;
             Ok(left)
@@ -5605,9 +5627,28 @@ impl Workspace {
     ) -> Task<anyhow::Result<()>> {
         use trek_core::settings::secrets;
         let id = id.to_string();
+        self.change_anthropic_workspace(move || secrets::set_anthropic_workspace(&id), cx)
+    }
+
+    /// Remove Anthropic's workspace id and ask again: an organization key needs one still.
+    pub fn remove_anthropic_workspace(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        use trek_core::settings::secrets;
+        self.change_anthropic_workspace(secrets::delete_anthropic_workspace, cx)
+    }
+
+    /// Make `change` to the saved workspace id, off the main thread, then ask Anthropic about the
+    /// key again.
+    fn change_anthropic_workspace(
+        &mut self,
+        change: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
         let write = cx.background_spawn(async move {
-            secrets::set_anthropic_workspace(&id)?;
-            anyhow::Ok(secrets::api_key("anthropic"))
+            change()?;
+            anyhow::Ok(trek_core::settings::secrets::api_key("anthropic"))
         });
         cx.spawn(async move |this, cx| {
             let key = write.await?;
@@ -11738,21 +11779,26 @@ impl Workspace {
         let (tx, rx) = async_channel::bounded(1);
         let pid_clone = pid.clone();
         trek_core::runtime().spawn(async move {
-            let models = trek_agents::direct_provider_models(&pid_clone, None)
-                .await
-                .unwrap_or_default();
+            let listed = trek_agents::direct_provider_models(&pid_clone, None).await;
+            let needs_workspace = listed
+                .as_ref()
+                .is_err_and(|e| e.is::<trek_agents::NeedsWorkspace>());
+            let models = listed.unwrap_or_default();
             if !models.is_empty() {
                 trek_agents::cache_direct_models(&pid_clone, &models);
             }
-            let _ = tx.send((pid_clone, models)).await;
+            let _ = tx.send((pid_clone, models, needs_workspace)).await;
         });
         let task = cx.spawn(async move |this, cx| {
             let res = rx.recv().await;
             let _ = this.update(cx, |this, cx| {
                 this.direct_inflight.remove(&pid);
-                if let Ok((pid, models)) = res {
+                if let Ok((pid, models, needs_workspace)) = res {
                     if !models.is_empty() {
                         this.direct_models.insert(pid, models);
+                    }
+                    if needs_workspace {
+                        this.anthropic_needs_workspace(cx);
                     }
                 }
                 // Also when nothing came back: the menu's "Loading models…" is over.

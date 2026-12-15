@@ -1060,9 +1060,14 @@ impl SettingsView {
             let id = p.id;
             // What asking the provider about a key just saved found.
             let check = self.workspace.read(cx).key_check_note(id).filter(|_| saved);
+            let wants_workspace =
+                id == "anthropic" && self.workspace.read(cx).anthropic_wants_workspace;
             let (tone, status): (Tone, SharedString) = match (state, from_env) {
                 (SavedKey::Saved, _) => match &check {
                     Some((note, true)) => (Tone::Bad, note.clone().into()),
+                    Some((note, false)) if wants_workspace && !self.anthropic_workspace_saved => {
+                        (Tone::NeedsYou, note.clone().into())
+                    }
                     Some((note, false)) => (Tone::Good, note.clone().into()),
                     None => (Tone::Good, "Saved".into()),
                 },
@@ -1181,8 +1186,12 @@ impl SettingsView {
                     .into_any_element()
             };
             rows.push(Self::row(title, "", control, cx));
-            // Only an organization's key needs one, so there's nothing to fill in before a key.
-            if id == "anthropic" && (saved || from_env.is_some()) {
+            // Only an organization's key needs one: asked for once Anthropic says so, and shown
+            // while one is saved.
+            if id == "anthropic"
+                && (saved || from_env.is_some())
+                && (wants_workspace || self.anthropic_workspace_saved)
+            {
                 let input = self.anthropic_workspace.clone();
                 let has = self.anthropic_workspace_saved;
                 let control = h_flex()
@@ -1307,7 +1316,9 @@ impl SettingsView {
     }
 
     fn remove_anthropic_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let delete = cx.background_spawn(async { secrets::delete_anthropic_workspace() });
+        let delete = self
+            .workspace
+            .update(cx, |ws, cx| ws.remove_anthropic_workspace(cx));
         cx.spawn_in(window, async move |this, cx| {
             let deleted = delete.await;
             let _ = this.update_in(cx, |this, window, cx| {
