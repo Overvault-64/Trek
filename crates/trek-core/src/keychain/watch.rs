@@ -58,15 +58,24 @@ pub(super) fn called(what: &str, account: &str) {
             .map(|(_, caught)| *caught)
     });
     let Some(caught) = caught else { return };
-    let path = app_lines(&Backtrace::force_capture().to_string());
+    // In full: the short form names files from the folder it runs in (`./src/…` in a test), which
+    // says nothing about whose they are.
+    let trace = format!("{:#}", Backtrace::force_capture());
+    let path = app_lines(&trace);
     // A test that reads or plants a secret itself isn't the app.
-    if path.is_empty() {
+    if path.is_empty()
+        && (std::env::var_os("TREK_KEYCHAIN_LIST").is_none() || by_name(&trace).is_empty())
+    {
+        // TEMP
         return;
     }
     let path = path.join(" < ");
     if let Some(list) = std::env::var_os("TREK_KEYCHAIN_LIST") {
         use std::io::Write as _;
-        let line = format!("{what}\t{account}\t{path}\n");
+        let line = format!(
+            "{what}\t{account}\t{path}\t{}\n",
+            by_name(&trace).join(" < ")
+        ); // TEMP
         if let Ok(mut f) = (std::fs::OpenOptions::new().create(true).append(true)).open(list) {
             let _ = f.write_all(line.as_bytes());
         }
@@ -87,26 +96,35 @@ pub(super) fn called(what: &str, account: &str) {
 /// without debug info.
 fn app_lines(trace: &str) -> Vec<String> {
     let trace = trace.replace('\\', "/");
-    let mut lines: Vec<String> = if trace.contains("trek-core/src/keychain") && std::env::var_os("TREK_KEYCHAIN_BY_NAME").is_none() {
-        (trace.lines())
-            .filter_map(|l| l.trim_start().strip_prefix("at "))
-            .filter_map(|at| {
-                let (_, file) = at.split_once("trek-app/src/")?;
-                // Without the column.
-                Some(file.rsplit_once(':').map_or(file, |(f, _)| f).to_string())
-            })
-            .collect()
+    let mut lines = if trace.contains("trek-core/src/keychain") {
+        by_line(&trace)
     } else {
-        (trace.lines())
-            // "  12: <trek_app::workspace::Workspace>::reload"
-            .filter_map(|l| l.trim_start().split_once(": ").map(|(_, name)| name))
-            .filter(|name| name.trim_start_matches('<').starts_with("trek_app::"))
-            .map(str::to_string)
-            .collect()
+        by_name(&trace)
     };
     lines.dedup();
     lines.truncate(8);
     lines
+}
+
+/// "             at /w/crates/trek-app/src/workspace/mcp.rs:10:5", without the column.
+fn by_line(trace: &str) -> Vec<String> {
+    (trace.lines())
+        .filter_map(|l| l.trim_start().strip_prefix("at "))
+        .filter_map(|at| {
+            let (_, file) = at.split_once("trek-app/src/")?;
+            Some(file.rsplit_once(':').map_or(file, |(f, _)| f).to_string())
+        })
+        .collect()
+}
+
+/// "  12:        0x104c0d5a8 - <trek_app::workspace::Workspace>::reload"
+fn by_name(trace: &str) -> Vec<String> {
+    (trace.lines())
+        .filter_map(|l| l.trim_start().split_once(": ").map(|(_, frame)| frame))
+        .map(|frame| frame.split_once(" - ").map_or(frame, |(_, name)| name))
+        .filter(|name| name.trim_start_matches('<').starts_with("trek_app::"))
+        .map(str::to_string)
+        .collect()
 }
 
 #[cfg(test)]
@@ -115,7 +133,7 @@ mod tests {
 
     #[test]
     fn the_apps_own_lines_are_found_in_a_trace() {
-        let trace = "   0: std::backtrace::Backtrace::force_capture\n             at /rustc/x.rs:1:2\n   1: trek_core::keychain::read\n             at ./crates/trek-core/src/keychain.rs:400:5\n   2: save\n             at /w/crates/trek-app/src/workspace/mcp.rs:10:5\n   3: add<trek_app::workspace::Workspace>\n             at /w/crates/trek-app/src/workspace/mcp.rs:40:9\n   4: mcp::a_test\n             at ./tests/mcp.rs:7:1\n";
+        let trace = "   0:        0x104c0d5a8 - std::backtrace::Backtrace::force_capture\n                               at /rustc/x.rs:1:2\n   1:        0x104c0d5a9 - trek_core::keychain::read\n                               at /w/crates/trek-core/src/keychain.rs:400:5\n   2:        0x104c0d5aa - save\n                               at /w/crates/trek-app/src/workspace/mcp.rs:10:5\n   3:        0x104c0d5ab - add<trek_app::workspace::Workspace>\n                               at /w/crates/trek-app/src/workspace/mcp.rs:40:9\n   4:        0x104c0d5ac - mcp::a_test\n                               at /w/crates/trek-app/tests/mcp.rs:7:1\n";
         assert_eq!(
             app_lines(trace),
             ["workspace/mcp.rs:10", "workspace/mcp.rs:40"]
@@ -132,7 +150,7 @@ mod tests {
 
     #[test]
     fn and_its_own_functions_where_the_build_has_no_lines() {
-        let trace = "   0: <std::backtrace::Backtrace>::create\n   1: trek_core::keychain::read\n   2: <trek_app::workspace::Workspace>::reload::{closure#0}\n   3: <gpui::app::App>::update_entity::<trek_app::workspace::Workspace, (), mcp::a_test::{closure#0}>\n   4: <trek_app::settings_view::SettingsView as gpui::element::Render>::render\n   5: mcp::a_test\n";
+        let trace = "   0: <std::backtrace::Backtrace>::create\n   1: trek_core::keychain::read\n   2:        0x104c0d5a8 - <trek_app::workspace::Workspace>::reload::{closure#0}\n   3: <gpui::app::App>::update_entity::<trek_app::workspace::Workspace, (), mcp::a_test::{closure#0}>\n   4: <trek_app::settings_view::SettingsView as gpui::element::Render>::render\n   5: mcp::a_test\n";
         assert_eq!(
             app_lines(trace),
             [
