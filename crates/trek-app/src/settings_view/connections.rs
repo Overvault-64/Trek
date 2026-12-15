@@ -1327,7 +1327,7 @@ impl SettingsView {
         on_open: impl Fn(&mut Window, &mut App) + 'static,
         cx: &App,
     ) -> AnyElement {
-        let corner = px(6.);
+        let corner = px(radius::CONTROL);
         let logo = match app {
             OwnApp::AppStoreConnect => div()
                 .size(px(24.))

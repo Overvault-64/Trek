@@ -73,12 +73,18 @@ pub(crate) fn logo_path(id: &str) -> Option<SharedString> {
     logo_paths().get(id).cloned()
 }
 
+/// The corners of an app icon's tile `size` square, and of the picture inside its border.
+fn icon_corners(size: f32) -> (Pixels, Pixels) {
+    // scale: ok, an app icon's squircle
+    let corner = (size * 0.24).round();
+    (px(corner), px(corner - 1.))
+}
+
 /// A listed server's logo, `size` square: its vendor's mark on its own tile, else its first
 /// letter on a quiet one.
 pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    // scale: ok, an app icon's squircle
-    let corner = px((size * 0.24).round());
+    let (corner, inside) = icon_corners(size);
     let tile = div()
         .flex_none()
         .size(px(size))
@@ -88,7 +94,7 @@ pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
         .border_color(theme.foreground.opacity(0.08));
     match logo_path(entry.id) {
         Some(path) => tile
-            .child(img(path).size_full().rounded(corner - px(1.)))
+            .child(img(path).size_full().rounded(inside))
             .into_any_element(),
         None => tile
             .flex()
@@ -527,8 +533,7 @@ fn manager_card(
         super::shown::text(line);
     }
     let size: f32 = 40.;
-    // scale: ok, an app icon's squircle
-    let corner = px((size * 0.24).round());
+    let (corner, inside) = icon_corners(size);
     let tile = div()
         .flex_none()
         .size(px(size))
@@ -539,7 +544,7 @@ fn manager_card(
     let logo = tile.child(
         img(super::password_managers::logo_file(provider))
             .size_full()
-            .rounded(corner - px(1.)),
+            .rounded(inside),
     );
     h_flex()
         .id(SharedString::from(format!("mkt-manager-{key}")))
