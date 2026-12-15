@@ -134,7 +134,9 @@ fn glyph(
             icon(Lucide::MessageCircleQuestionMark, ember),
             "Question for you",
         ),
-        (Kind::Asking(Some(AskKind::Secret)), _) => (icon(Lucide::Key, ember), "Secret asked for"),
+        (Kind::Asking(Some(AskKind::Secret)), _) => {
+            (icon(Lucide::KeyRound, ember), "Secret asked for")
+        }
         (Kind::Asking(None), _) => (icon(Lucide::Hand, ember), "Waiting for approval"),
         (_, RunState::Idle) if sub_asking => (icon(Lucide::Hand, ember), "A sub-agent is asking"),
         // Still: a turning loader would redraw the whole window every frame.
@@ -390,7 +392,7 @@ pub fn strip(workspace: &Entity<Workspace>, glass: bool, cx: &App) -> Option<Any
                 .bg(theme.foreground.opacity(if glass { 0.1 } else { 0.075 }))
                 .text_color(theme.foreground)
                 .child(
-                    Icon::new(crate::assets::Lucide::SquarePen)
+                    Icon::new(crate::icons::Mark::NewThread)
                         .size(px(12.))
                         .text_color(theme.muted_foreground),
                 )
@@ -467,7 +469,7 @@ pub fn strip(workspace: &Entity<Workspace>, glass: bool, cx: &App) -> Option<Any
             .child(
                 crate::ui::icon_button(
                     "tab-new",
-                    IconName::Plus,
+                    crate::icons::Mark::NewThread,
                     if count > 0 {
                         "New thread in this project"
                     } else {

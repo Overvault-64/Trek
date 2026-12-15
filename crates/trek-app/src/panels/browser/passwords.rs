@@ -657,7 +657,7 @@ fn words(ask: &BarAsk) -> BarWords {
                 format!("On {}: save “{}”?", shown(origin), account(username))
             },
             note: format!(
-                "Trek keeps it on {here}, sealed under a key in your login keychain, and offers it only on this site. Settings › Passwords & Passkeys has everything it keeps."
+                "Trek keeps it on {here}, sealed under a key in your login keychain, and offers it only on this site. Settings › Passwords & Keys has everything it keeps."
             ),
             no: Some("Not Now"),
             yes: vec![if *update { "Update" } else { "Save" }.into()],

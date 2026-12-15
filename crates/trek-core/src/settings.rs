@@ -1630,10 +1630,13 @@ pub struct Onboarding {
     /// The step an unfinished onboarding was left on (its key), so the next launch picks up
     /// there. `None` once it's finished.
     pub step: Option<String>,
-    /// The setup steps opened at least once (their keys): Settings › Get Set Up ticks them off.
+    /// The setup steps opened at least once (their keys): Get Set Up ticks them off.
     pub seen: Vec<String>,
-    /// The "Finish setting up" card under the new-thread composer was put away.
-    pub card_dismissed: bool,
+    /// Setup is behind the user: everything on its list was done once, or they put it away. Its
+    /// page in Settings and its card under a new thread go together, and don't come back by
+    /// themselves. (Kept under the name it had when only the card could be put away.)
+    #[serde(rename = "card_dismissed")]
+    pub setup_over: bool,
     /// The features Trek has asked for macOS permissions for in context (`asked_for`): each asks
     /// by itself once; after that only the feature's own button or Settings asks again.
     pub asked: Vec<String>,

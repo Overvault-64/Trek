@@ -312,8 +312,8 @@ pub fn hand_icon(level: HandHolding) -> Icon {
     match level {
         HandHolding::Supervised => Icon::new(crate::assets::Lucide::Lock),
         HandHolding::AutoAcceptEdits => Icon::new(crate::assets::Lucide::FilePen),
-        HandHolding::Auto => Icon::new(crate::assets::Lucide::Sparkle),
-        HandHolding::FullAccess => Icon::new(crate::assets::Lucide::ShieldCheck),
+        HandHolding::Auto => Icon::new(crate::assets::Lucide::Route),
+        HandHolding::FullAccess => Icon::new(crate::assets::Lucide::LockOpen),
     }
 }
 
@@ -3424,7 +3424,7 @@ impl Composer {
                     )
                     .item(
                         hinted("Use a skill", "$", "plus-skill")
-                            .icon(crate::assets::Lucide::Sparkle)
+                            .icon(crate::icons::Mark::Skills)
                             .on_click(move |_, window, cx| {
                                 f.update(cx, |c, cx| c.insert_trigger("$", window, cx))
                             }),
@@ -3470,7 +3470,7 @@ impl Composer {
                             let place = plugin_place.clone();
                             menu = menu.item(
                                 PopupMenuItem::new(label)
-                                    .icon(crate::assets::Lucide::Puzzle)
+                                    .icon(crate::icons::Mark::Plugins)
                                     .on_click(move |_, window, cx| {
                                         crate::plugins::render::run(
                                             &plugin, &action, &place, window, cx,
@@ -6366,7 +6366,7 @@ fn awaiting_glyph(
             "Waiting for your answer",
         ),
         Some(trek_agents::Prompt::Secret { .. }) => {
-            (Lucide::Key, "Secret asked for", "Waiting for a secret")
+            (Lucide::KeyRound, "Secret asked for", "Waiting for a secret")
         }
         None => (Lucide::Hand, "Needs your yes", "Waiting for your approval"),
     }

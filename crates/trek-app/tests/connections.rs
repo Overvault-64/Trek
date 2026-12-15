@@ -1,6 +1,6 @@
-//! Settings › Connections: the apps and MCP servers agents are handed. Paper's row says where
-//! Paper stands and offers the next step, its sheet walks through connecting it, and what's
-//! switched on reaches new sessions.
+//! Settings › Connections: the apps and MCP servers agents are handed. What's here is one list
+//! and what isn't yet is a tile to add; Paper's row says where Paper stands and offers the next
+//! step, its sheet walks through connecting it, and what's switched on reaches new sessions.
 
 mod common;
 
@@ -36,8 +36,8 @@ async fn listed(trek: &Trek, cx: &mut TestAppContext) -> String {
     trek.answers(cx, &id)
 }
 
-/// Open Settings › Connections afresh with Paper in `state`, and wait until its row has read
-/// it (`shows` says what the row looks like then).
+/// Open Settings › Connections afresh with Paper in `state`, and wait until it has been read
+/// (`shows` says what the page looks like then).
 async fn connections(
     trek: &Trek,
     cx: &mut TestAppContext,
@@ -51,9 +51,9 @@ async fn connections(
     trek.update(cx, |ws, cx| {
         ws.navigate(Route::Settings(SettingsPage::Connections), cx)
     });
-    trek.wait_until(cx, "Paper's row", |trek, cx| {
+    trek.wait_until(cx, "Paper's place", |trek, cx| {
         trek.render(cx);
-        trek.visible(cx, "paper-status") && shows(trek, cx)
+        shows(trek, cx)
     })
     .await;
 }
@@ -89,28 +89,37 @@ fn paper_reaches_new_sessions_while_it_is_open() {
     });
 }
 
-/// Paper's row: one status, and the next step where its control is. Get Paper until it's
-/// installed, Open Paper while it's closed, then its switch alone.
+/// Paper is something to add until it's on this computer, and its tile opens the sheet that says
+/// how. Then it has a row: one status, Open Paper while it's closed, and its switch.
 #[test]
 fn papers_row_says_where_it_stands_and_offers_the_next_step() {
     let _paper = one_paper_at_a_time();
     run(async |cx| {
         let trek = open(cx);
         connections(&trek, cx, Paper::NotInstalled, |trek, cx| {
-            trek.visible(cx, "paper-step")
+            trek.visible(cx, "paper-tile")
         })
         .await;
         assert!(
-            !trek.visible(cx, "paper"),
+            !trek.visible(cx, "paper") && !trek.visible(cx, "paper-status"),
             "nothing to switch before Paper is here"
         );
-        assert!(trek.visible(cx, "paper-setup"));
+        trek.click(cx, "paper-tile");
+        trek.wait_until(cx, "the sheet", |trek, cx| {
+            trek.render(cx);
+            trek.visible(cx, "paper-sheet-get")
+        })
+        .await;
+        trek.click(cx, "paper-done");
+        trek.render(cx);
 
         connections(&trek, cx, Paper::Closed, |trek, cx| {
             trek.visible(cx, "paper")
         })
         .await;
         assert!(trek.visible(cx, "paper-step"), "Open Paper is offered");
+        assert!(trek.visible(cx, "paper-setup") && trek.visible(cx, "paper-status"));
+        assert!(!trek.visible(cx, "paper-tile"), "it's in one place");
 
         connections(&trek, cx, Paper::Running, |trek, cx| {
             trek.visible(cx, "paper") && !trek.visible(cx, "paper-step")
@@ -121,6 +130,7 @@ fn papers_row_says_where_it_stands_and_offers_the_next_step() {
         trek.click(cx, "paper");
         trek.render(cx);
         assert!(!trek.read(cx, |ws, _| ws.settings.tools.paper));
+        assert!(trek.visible(cx, "paper"), "off, it stays in its place");
         force_paper(None);
     });
 }
@@ -198,11 +208,62 @@ fn the_pages_offer_only_what_exists() {
                 assert!(!lower.contains(placeholder), "{line}");
             }
         }
-        // The page's sections, in order, each once per draw.
-        for heading in ["Apps", "MCP servers", "In your agents"] {
+        for heading in ["Add a connection", "Payments"] {
             assert!(said.iter().any(|s| s == heading), "{heading}: {said:?}");
         }
-        assert!(said.iter().any(|s| s == "Paper") && said.iter().any(|s| s == "Figma"));
+        // One home each: agents' keys are in Passwords & Keys, and nothing is listed twice.
+        assert!(!said.iter().any(|s| s == "Password managers"), "{said:?}");
+    });
+}
+
+/// The one field finds apps as it's typed in, says where password managers are, and takes a
+/// server of the user's own, which can have a name and a token.
+#[test]
+fn one_field_finds_apps_and_takes_a_server_of_your_own() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+        });
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+        );
+        trek.render(cx);
+        let type_in = |trek: &Trek, cx: &mut TestAppContext, text: &str| {
+            trek.click(cx, "mcp-command");
+            trek.press(cx, "secondary-a");
+            trek.type_text(cx, text);
+            trek.render(cx);
+            shown::take();
+            trek.render(cx);
+        };
+        assert!(trek.visible(cx, "mcp-listed-card-linear"));
+        type_in(&trek, cx, "postgres");
+        assert!(trek.visible(cx, "mcp-listed-card-postgres"));
+        assert!(!trek.visible(cx, "mcp-listed-card-linear"));
+        assert!(!trek.visible(cx, "mcp-name"), "it's a search, not a server");
+        // The apps Trek connects itself are found the same way.
+        type_in(&trek, cx, "figma");
+        assert!(trek.visible(cx, "figma-tile"));
+        // A password manager isn't a connection: it says where it is, and goes there.
+        type_in(&trek, cx, "1password");
+        assert!(
+            shown::take()
+                .iter()
+                .any(|s| s.starts_with("1Password is in Passwords & Keys")),
+        );
+        // A server of the user's own: a name, and a token once it's an address.
+        type_in(&trek, cx, "npx -y some-server");
+        assert!(trek.visible(cx, "mcp-name") && !trek.visible(cx, "mcp-header-row"));
+        type_in(&trek, cx, "https://mcp.example.com/mcp");
+        assert!(trek.visible(cx, "mcp-name") && trek.visible(cx, "mcp-header-row"));
+        type_in(&trek, cx, "1password");
+        trek.click(cx, "mcp-find-passwords");
+        trek.render(cx);
+        assert!(trek.read(cx, |ws, _| {
+            ws.route == Route::Settings(SettingsPage::Passwords)
+        }));
     });
 }
 
@@ -220,11 +281,21 @@ fn the_figma_switch_gives_new_sessions_the_desktop_server() {
             trek.answers(cx, &before)
         );
 
-        // Turned on from the Connections page.
+        // Turned on from the sheet its tile on the Connections page opens.
         trek.update(cx, |ws, cx| {
             ws.navigate(Route::Settings(SettingsPage::Connections), cx)
         });
-        trek.render(cx);
+        trek.wait_until(cx, "Figma's tile", |trek, cx| {
+            trek.render(cx);
+            trek.visible(cx, "figma-tile")
+        })
+        .await;
+        trek.click(cx, "figma-tile");
+        trek.wait_until(cx, "Figma's sheet", |trek, cx| {
+            trek.render(cx);
+            trek.visible(cx, "figma-sheet")
+        })
+        .await;
         assert!(
             trek.visible(cx, "figma-desktop-status"),
             "the desktop app's state is shown"
@@ -232,6 +303,12 @@ fn the_figma_switch_gives_new_sessions_the_desktop_server() {
         trek.click(cx, "figma-desktop");
         trek.render(cx);
         assert!(trek.read(cx, |ws, _| ws.settings.tools.figma_desktop));
+        // It's a row now, the only Figma on the page.
+        trek.click(cx, "figma-done");
+        trek.render(cx);
+        trek.render(cx);
+        assert!(trek.visible(cx, "figma-status") && trek.visible(cx, "figma-on"));
+        assert!(!trek.visible(cx, "figma-tile"));
 
         // A new session has it, as a remote (HTTP) server, alongside Trek's own tools.
         trek.update(cx, |ws, cx| {

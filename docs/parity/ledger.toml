@@ -757,7 +757,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["click model-pill", "wait 300", "click mm-model", "wait 300", "count model-menu-body 1"]
-how = { macos = "The same on both: Ollama, LM Studio or llama.cpp answering with no models is on the rail; its panel says \"No models yet. In a terminal: ollama pull qwen3-coder\" and links to Settings › Local Models. The menu asks the server again each time it opens, so a model pulled since shows without restarting Trek.", windows = "The same on both." }
+how = { macos = "The same on both: Ollama, LM Studio or llama.cpp answering with no models is on the rail; its panel says \"No models yet. In a terminal: ollama pull qwen3-coder\" and links to Settings › Models. The menu asks the server again each time it opens, so a model pulled since shows without restarting Trek.", windows = "The same on both." }
 note = "The list dropped a running server with no models (`ready_agents` wants a model to pick), so the menu's own empty state could never show, and a user who had just installed Ollama saw no sign that Trek had seen it. The rail now lists it (`picker_agents`); the agents a session can use (`ready_agents`) are as they were until it has a model."
 code = ["crates/trek-app/src/composer/pickers.rs", "crates/trek-app/src/workspace.rs"]
 tests = ["crates/trek-app/tests/composer.rs", "crates/trek-app/src/composer/pickers.rs"]
@@ -928,7 +928,7 @@ windows = "partial"
 linux = "no"
 live_macos = ["route project:{project}", "tools browser", "wait 600", "browser go https://example.com", "wait 5000", "browser expect loaded", "browser eval setTimeout(() => navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).catch(() => 0), 10); 1", "wait 1500", "count browser-passkey-no 1", "click browser-passkey-no"]
 live_skip = "Windows: the passkey dialog is Windows' own (Windows Hello, in a window of the system's), which Trek's element checks can't see or answer, and a CI machine has no Windows Hello."
-how = { macos = "Trek's own authenticator (`trek-passkeys`): pages' `navigator.credentials` requests are answered natively, after Trek's bar (or an agent thread's approval card) and Touch ID, with keys the Mac's Secure Enclave holds (the login Keychain on a Mac without one, and for passkeys an earlier Trek imported). A list with Delete, and a switch, in Settings › Passwords & Passkeys.", windows = "WebView2's own (Chromium's WebAuthn through Windows' `webauthn.dll`: Windows Hello, security keys, a phone); Trek adds nothing, and Windows keeps and lists those passkeys." }
+how = { macos = "Trek's own authenticator (`trek-passkeys`): pages' `navigator.credentials` requests are answered natively, after Trek's bar (or an agent thread's approval card) and Touch ID, with keys the Mac's Secure Enclave holds (the login Keychain on a Mac without one, and for passkeys an earlier Trek imported). The list, with Delete, is in Settings › Passwords & Keys once there is one; the switch is in Settings › Tools › Browser.", windows = "WebView2's own (Chromium's WebAuthn through Windows' `webauthn.dll`: Windows Hello, security keys, a phone); Trek adds nothing, and Windows keeps and lists those passkeys." }
 note = "macOS: passkeys made in Trek's Browser work, and they stay on this Mac; ones an earlier Trek imported from a password manager's export still sign in, and no new ones are imported. Using iCloud Keychain's or a password manager's passkeys in place, security keys and \"use a phone\" would need Apple's managed entitlement `com.apple.developer.web-browser.public-key-credential`, which takes an Apple-issued provisioning profile that Trek's own signing certificate can't have (a Developer ID and Apple's approval of Trek as a browser would bring them); frames inside a page aren't answered. Windows: WebView2 hands pages Windows' WebAuthn as Edge does, but it has not been tried in Trek on a PC yet, so it stays partial until someone signs in with one there (`a_real_webview2_gives_pages_webauthn_of_its_own` reads what a page sees); an agent driving the Browser there gets Windows' own Hello prompt, with no approval card of Trek's first. Linux: WebKitGTK is built without WebAuthn (`ENABLE_WEB_AUTHN` off in every release so far), so pages have no `PublicKeyCredential`; Trek's authenticator could answer there too (keys in the Secret Service), which is not built."
 code = ["crates/trek-app/src/panels/browser/passkeys.rs", "crates/trek-passkeys/src/keys.rs", "crates/trek-passkeys/src/lib.rs", "crates/trek-passkeys/src/store.rs", "crates/trek-app/src/panels/browser.rs", "crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-app/src/panels/browser/agent.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-app/src/wipe.rs"]
 tests = ["crates/trek-passkeys/src/ceremony.rs", "crates/trek-passkeys/src/rp.rs", "crates/trek-passkeys/src/wire.rs", "crates/trek-passkeys/src/enclave.rs", "crates/trek-app/src/panels/browser/fixtures/passkeys_check.py"]
@@ -940,8 +940,8 @@ what = "Save and fill passwords in the Browser"
 macos = "yes"
 windows = "no"
 linux = "no"
-live_macos = ["route settings:passwords", "wait 800", "count passwords-export 1", "count browser-passwords 1"]
-how = { macos = "A vault sealed with AES-256-GCM under a key in the login Keychain; Trek's script in a content world of its own sees sign-in fields in the top frame, offers to save after the user's own sign-in, and fills only on the password's origin (or its https site), after the user picks it on Trek's bar and Touch ID. Settings › Passwords & Passkeys shows, edits, deletes and exports what is kept.", windows = "Not there: see the note." }
+live_macos = ["route settings:passwords", "wait 800", "reveal browser-passwords", "count browser-passwords 1"]
+how = { macos = "A vault sealed with AES-256-GCM under a key in the login Keychain; Trek's script in a content world of its own sees sign-in fields in the top frame, offers to save after the user's own sign-in, and fills only on the password's origin (or its https site), after the user picks it on Trek's bar and Touch ID. Settings › Passwords & Keys shows, edits, deletes and exports what is kept.", windows = "Not there: see the note." }
 note = "Windows and Linux: the vault is cross-platform (`trek-passkeys`, tested in CI on all three; the key goes in Credential Manager or the Secret Service), but nothing in the Browser saves or fills there yet: WebView2 and WebKitGTK each need their own isolated script world and message channel for Trek's sign-in script, and Settings' page is built on the macOS Touch ID prompt. Bringing them means that script channel per backend and Windows Hello or a password prompt in Touch ID's place."
 code = ["crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/settings_view/passwords.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-app/src/panels/browser.rs", "crates/trek-passkeys/src/vault.rs", "crates/trek-passkeys/src/text.rs"]
 tests = ["crates/trek-passkeys/src/vault.rs", "crates/trek-passkeys/src/text.rs", "crates/trek-app/src/panels/browser/fixtures/passwords_check.py"]
@@ -1708,19 +1708,19 @@ macos = "yes"
 windows = "n/a"
 linux = "n/a"
 live_macos = ["onboarding permissions", "wait 600", "count ob-perm-* 2+", "click ob-next"]
-how = { macos = "Not a step of onboarding any more: Settings › Get Set Up opens it, and each permission is asked for when its feature first needs it (permissions-in-context).", windows = "Windows asks for none of the Mac's: there's no list, and Settings › Notifications says when banners are off.", linux = "Linux asks for no permissions Trek uses." }
+how = { macos = "Not a step of onboarding any more: the Get Set Up checklist opens it, and each permission is asked for when its feature first needs it (permissions-in-context).", windows = "Windows asks for none of the Mac's: there's no list, and Settings › Notifications says when banners are off.", linux = "Linux asks for no permissions Trek uses." }
 code = ["crates/trek-app/src/onboarding.rs", "crates/trek-integrations/src/lib.rs"]
 tests = ["crates/trek-app/tests/screens.rs"]
 
 [[feature]]
 id = "first-run-to-thread"
 area = "App"
-what = "First run: Get started is one click to a thread with the best agent signed in here; the rest of setup is a checklist (Settings › Get Set Up and a card under the new-thread composer), never a gate"
+what = "First run: Get started is one click to a thread with the best agent signed in here; the rest of setup is a checklist (Settings › Get Set Up and a card under the new-thread composer, both gone once it's done or put away), never a gate"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["onboarding welcome", "wait 2600", "click ob-start", "wait 600", "count model-pill 1", "count setup-card 1", "route settings:get-set-up", "wait 400", "count setup-item-* 6+"]
-how = { macos = "Shared code: the welcome finishes onboarding and opens a draft (`Workspace::finish_onboarding`), picking `setup::best_agent` of what's ready; `setup::checklist` ticks off what's set up or was looked at.", windows = "The same code. Its checklist has no Mac permissions item.", linux = "The same code, without the Mac permissions item." }
+live = ["onboarding welcome", "wait 2600", "click ob-start", "wait 600", "count model-pill 1", "count setup-card 1", "route settings:get-set-up", "wait 400", "count setup-item-* 6+", "click setup-finish", "wait 400", "count setup-item-* 0", "reveal show-setup", "click show-setup", "wait 400", "count setup-item-* 6+", "route no-project", "wait 400", "count setup-card 0"]
+how = { macos = "Shared code: the welcome finishes onboarding and opens a draft (`Workspace::finish_onboarding`), picking `setup::best_agent` of what's ready; `setup::checklist` ticks off what's set up or was looked at. Done, or put away with Finish setup, the page and the card go together (`onboarding.setup_over`); Settings › General › Setup opens the checklist again.", windows = "The same code. Its checklist has no Mac permissions item.", linux = "The same code, without the Mac permissions item." }
 code = ["crates/trek-app/src/setup.rs", "crates/trek-app/src/workspace/setup.rs", "crates/trek-app/src/onboarding.rs", "crates/trek-app/src/settings_view/setup.rs"]
 tests = ["crates/trek-app/tests/screens.rs"]
 
@@ -1840,7 +1840,7 @@ what = "An alert sound, a push to the phone (the web remote's notifications, or 
 macos = "yes"
 windows = "yes"
 linux = "partial"
-live = ["route settings:phone", "wait 300", "reveal push-on", "count push-on 1", "route settings:notifications", "wait 300", "reveal notify-mode*", "count notify-mode* 2+"]
+live = ["route settings:notifications", "wait 300", "reveal notify-mode*", "count notify-mode* 2+", "reveal push-on", "count push-on 1"]
 how = { macos = "macOS's idle time and screen lock.", windows = "Windows' idle time and session lock.", linux = "No idle time or screen lock read: always taken as away." }
 note = "Linux: Trek can't tell whether you're at the computer, so a push goes to the phone every time (a note you didn't need over one you never got, as Windows does when it can't tell)."
 code = ["crates/trek-app/src/push.rs"]
@@ -1852,7 +1852,7 @@ what = "Banners on a phone's web remote, sent by the computer itself through the
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route settings:phone", "wait 300", "reveal push-on", "count push-on 1"]
+live = ["route settings:notifications", "wait 300", "reveal push-on", "count push-on 1"]
 how = { macos = "Shared code: the computer's own key pair and RFC 8291 encryption (trek_remote::webpush), sent with reqwest.", windows = "The same." }
 code = ["crates/trek-remote/src/webpush.rs", "crates/trek-app/src/push.rs"]
 tests = ["crates/trek-remote/tests/web.rs"]
@@ -1982,7 +1982,7 @@ what = "Paper: agents design on Paper Desktop's canvas through its own MCP serve
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route settings:connections", "wait 300", "reveal paper-status", "count paper-status 1"]
+live = ["route settings:connections", "wait 300", "reveal paper-*", "count paper-* 1+"]
 how = { macos = "Found by its bundle id in /Applications or the user's own Applications folder, and opened by that id.", windows = "Found as Paper.exe in the per-user Programs folder, where its installer puts it, and started from there. Whether it's open is read from its server's port, as everywhere. The folder hasn't been checked on a PC with Paper installed: if it's elsewhere, a closed Paper reads as not installed, and an open one still connects.", linux = "Found at /opt/Paper/paper and started from there; open or not is read from the port. Not checked on a machine with Paper installed, as on Windows." }
 code = ["crates/trek-core/src/paper.rs"]
 tests = ["crates/trek-core/src/paper.rs", "crates/trek-app/tests/connections.rs", "crates/trek-app/tests/paper.rs"]
@@ -1995,7 +1995,7 @@ macos = "yes"
 windows = "no"
 linux = "no"
 note = "asc-mcp is a Swift program built with Xcode, and Trek builds it on the Mac alone, so the row isn't on Windows or Linux. Bringing it there would take a server that runs on them (Heimdall, erayendes/app-store-connect-mcp, is Node) behind the same approval classes."
-live = ["route settings:connections", "wait 300", "reveal asc-status", "count asc-status 1", "click asc-setup", "wait 400", "count asc-sheet 1", "key escape", "wait 400", "count asc-sheet 0"]
+live = ["route settings:connections", "wait 300", "reveal asc-tile", "count asc-tile 1", "click asc-tile-add", "wait 400", "count asc-sheet 1", "key escape", "wait 400", "count asc-sheet 0"]
 how = { macos = "asc-mcp 4.3.0 is downloaded as its tag's source archive, checked against its SHA-256, and built with xcrun swift into Trek's data folder; it runs with the key in its environment alone and an empty home (CFFIXED_USER_HOME), so a companies.json of the user's can't stand in.", windows = "No row: asc-mcp needs Xcode's Swift to build, and Trek doesn't offer it here (see the note).", linux = "No row, as on Windows." }
 code = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/src/workspace/app_store_connect.rs", "crates/trek-app/src/settings_view/app_store_connect.rs", "crates/trek-app/src/settings_view/connections.rs"]
 tests = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/tests/app_store_connect.rs"]
@@ -2003,12 +2003,12 @@ tests = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/tests/app
 [[feature]]
 id = "password-managers"
 area = "Agents"
-what = "Password managers in Settings › Connections (Trek's own secrets, 1Password, Bitwarden, Bitwarden Secrets Manager, Doppler, Infisical, also under Security & identity in the integrations sheet): agents use a secret by reference (list_secrets, run_with_secrets, use_secret) after the user's OK on the thread's card, and never see its value"
+what = "Password managers in Settings › Passwords & Keys (1Password, Bitwarden, Bitwarden Secrets Manager, Doppler, Infisical, and keys saved in Trek itself): agents use a secret by reference (list_secrets, run_with_secrets, use_secret) after the user's OK on the thread's card, and never see its value"
 macos = "yes"
 windows = "yes"
 linux = "yes"
 note = "Windows: what Trek runs goes through cmd.exe, and the hosts a command sends a secret to are read as cmd.exe reads the line (`hosts::of_cmd`: `'` quotes nothing, `^` escapes, `%NAME%` and `$env:NAME` in a PowerShell -Command are the secrets' own, any other variable asks); run_with_secrets tells agents to write %NAME% there. A command past its time limit ends with everything it started, through a job object (cmd.exe's program held the output open before, so the limit waited for it). The cmd.exe and PowerShell runs are tested on Windows as the sh ones are on the Mac and Linux. The user's rules read a run_with_secrets command as the shell that runs it does there too (`run::rules_call`: cmd.exe's grammar on Windows), and cmd.exe is started from System32 with the current folder off its search path (NoDefaultCurrentDirectoryInExePath). Both are tested on Windows: a program planted in the folder under a bare name, or as cmd.exe, doesn't run (with plain cmd.exe as the control that runs it). The end-to-end test (tests/password_managers.rs: the card, the fetch, the run, the scrubbing, grants and the private file) runs on Windows too, with a stand-in op.cmd. `bw unlock` takes the master password from a private file, removed once read, on every platform; its test fakes bw with a shell script, so it runs on the Mac and Linux."
-live = ["route settings:connections", "wait 400", "reveal secrets-1password-status", "count secrets-1password-status 1", "count secrets-keychain-status 1", "reveal secrets-bitwarden-status", "count secrets-bitwarden-status 1", "reveal secrets-bitwarden-secrets-status", "count secrets-bitwarden-secrets-status 1", "reveal secrets-doppler-status", "count secrets-doppler-status 1", "reveal secrets-infisical-status", "count secrets-infisical-status 1", "reveal secrets-keychain-setup", "click secrets-keychain-setup", "wait 400", "count secrets-sheet 1", "key escape", "wait 400", "count secrets-sheet 0"]
+live = ["route settings:passwords", "wait 400", "count secrets-keychain-setup 1", "click secrets-keychain-setup", "wait 400", "count secrets-sheet 1", "key escape", "wait 400", "count secrets-sheet 0", "reveal secrets-more-managers", "click secrets-more-managers", "wait 400", "count secrets-managers-sheet 1", "count secrets-1password-status 1", "count secrets-bitwarden-status 1", "count secrets-bitwarden-secrets-status 1", "count secrets-doppler-status 1", "count secrets-infisical-status 1", "key escape", "wait 400", "count secrets-managers-sheet 0"]
 how = { macos = "Trek's own secrets are Keychain items (`ref:NAME`) tied to the build that saved them; op, bw, bws, doppler and infisical are the vendors' CLIs, run by Trek with stdin closed and a time limit. bws, doppler and infisical each run alone, in a folder made for that run, with no settings of the user's or an agent's read, and Trek downloads a pinned version of them (checked against its SHA-256) when the user asks. A value is fetched only after the card's yes (or a grant), kept zeroed in memory, registered with every encoding a command might print (base64, percent, JSON, shell-quoted), and taken out of the command's output, Trek's logs and transcripts, and every tool result the Direct harness hands its model. Bitwarden's session key stays in Trek's memory until it quits.", windows = "Credential Manager in the Keychain's place; the CLIs and the card as on the Mac; commands run through cmd.exe and are read as cmd.exe reads them (see the note).", linux = "The Secret Service in the Keychain's place; otherwise as on the Mac." }
 code = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/reference.rs", "crates/trek-core/src/secrets/providers.rs", "crates/trek-core/src/secrets/tools.rs", "crates/trek-core/src/secrets/bws.rs", "crates/trek-core/src/secrets/doppler.rs", "crates/trek-core/src/secrets/infisical.rs", "crates/trek-core/src/secrets/run.rs", "crates/trek-core/src/secrets/hosts.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/settings_view/marketplace.rs", "crates/trek-app/src/thread_view.rs", "crates/trek-ipc/src/lib.rs", "crates/trek-mcp/src/orchestrate.rs", "crates/trek-agents/src/direct.rs"]
 tests = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/reference.rs", "crates/trek-core/src/secrets/providers.rs", "crates/trek-core/src/secrets/tools.rs", "crates/trek-core/src/secrets/bws.rs", "crates/trek-core/src/secrets/doppler.rs", "crates/trek-core/src/secrets/infisical.rs", "crates/trek-core/src/secrets/run.rs", "crates/trek-core/src/secrets/hosts.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-agents/src/direct.rs"]
@@ -2016,11 +2016,11 @@ tests = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/refere
 [[feature]]
 id = "secret-grants-and-activity"
 area = "Agents"
-what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule, and never for work Muse asked for, which asks each time. In a bot's thread the card allows it for that bot alone: in the owner's chats with it and on its schedule, below Auto only the exact command shown, never in a group, the staff's work or a chat app's conversation, and gone when the bot is removed; every request, answer, use and grant is in Settings › Connections › Activity, whose log is hash-chained and exports as CSV"
+what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule, and never for work Muse asked for, which asks each time. In a bot's thread the card allows it for that bot alone: in the owner's chats with it and on its schedule, below Auto only the exact command shown, never in a group, the staff's work or a chat app's conversation, and gone when the bot is removed; every request, answer, use and grant is in Settings › Passwords & Keys › Activity, whose log is hash-chained and exports as CSV"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route settings:connections", "wait 400", "reveal secrets-activity", "click secrets-activity", "wait 400", "count secrets-activity-sheet 1", "key escape", "wait 400", "count secrets-activity-sheet 0"]
+live = ["route settings:passwords", "wait 400", "reveal secrets-activity", "click secrets-activity", "wait 400", "count secrets-activity-sheet 1", "key escape", "wait 400", "count secrets-activity-sheet 0"]
 how = { macos = "Grants for an hour or until Trek quits live in memory; an \"always\" grant is saved in the settings, sealed with an HMAC under a key in the Keychain, so one written there by hand doesn't count. The log is `audit/connections.jsonl` in Trek's data folder, each line holding the hash of the one before and the last hash kept in the Keychain, so an edit or a cut is said on the Activity page; lines older than a year go.", windows = "As on the Mac, with Credential Manager holding the seal's key and the log's last hash.", linux = "As on the Mac, with the Secret Service." }
 code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-core/src/settings.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/thread_view.rs"]
 tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-app/tests/bot_secrets.rs", "crates/trek-app/tests/bot_gateway.rs", "crates/trek-app/tests/bot_staff.rs"]
@@ -2028,7 +2028,7 @@ tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets
 [[feature]]
 id = "bot-secret-grants"
 area = "Notes"
-what = "A secret's card in a bot's thread can allow it for that bot alone, for an hour, until Trek quits or always: in the owner's chats with it and on its schedule, below Auto only the exact command shown. A group, the staff's work, a conversation a chat app or a plugin wrote in and work Muse asked for ask each time. It's revoked in the bot's settings or in Settings › Connections › Activity, and goes with the bot"
+what = "A secret's card in a bot's thread can allow it for that bot alone, for an hour, until Trek quits or always: in the owner's chats with it and on its schedule, below Auto only the exact command shown. A group, the staff's work, a conversation a chat app or a plugin wrote in and work Muse asked for ask each time. It's revoked in the bot's settings or in Settings › Passwords & Keys › Activity, and goes with the bot"
 macos = "yes"
 windows = "yes"
 linux = "yes"
@@ -2056,7 +2056,7 @@ what = "Agents have Trek fill a sign-in's user name, password or one-time code b
 macos = "yes"
 windows = "no"
 linux = "no"
-live_macos = ["route settings:passwords", "wait 800", "count browser-passwords 1"]
+live_macos = ["route settings:passwords", "wait 800", "reveal browser-passwords", "count browser-passwords 1"]
 how = { macos = "The Browser gives WebKit's own origin of the page, never the agent's word for it. Trek's script, in a world the page can't reach, checks the field first (top frame, visible, the kind named), then the card asks; a saved login also asks for Touch ID each time. The page and field are checked again when the value is in hand, and it goes in as a fill of the user's does: taken out of every tool's answer after that, with scripts and screenshots of that page asked about. Only on https or this computer's own servers, and a saved login only where the Browser itself would offer it. A field that shows its text takes only a reference named for it. A grant covers one field kind on one https origin. tests/password_managers.rs covers the card, the grants and the vault; fixtures/passwords_check.py does it live.", windows = "Not there: see the note." }
 note = "Windows and Linux: the tool isn't offered, as Trek's Browser fills no sign-ins there (see browser-passwords: WebView2 and WebKitGTK each need a script world of their own)."
 code = ["crates/trek-app/src/panels/browser/agent.rs", "crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-ipc/src/browser.rs"]

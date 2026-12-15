@@ -31,6 +31,7 @@ pub mod hub;
 pub use trek_assets::file_icon;
 pub use trek_assets::fonts;
 pub use trek_format as format;
+pub mod icons;
 pub mod ide;
 pub mod idle_sessions;
 pub mod image_preview;

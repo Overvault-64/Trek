@@ -624,7 +624,7 @@ mod desktop {
             let trek = open(cx);
             {
                 let (_said, _desktop) = desktop(true, true);
-                assert!(trek_app::settings_view::pages().any(|p| p == SettingsPage::Snapshots));
+                assert!(trek_app::settings_view::all_pages().any(|p| p == SettingsPage::Snapshots));
                 let snapshots = said_on(&trek, cx, SettingsPage::Snapshots);
                 for row in [
                     "The + menu in the composer offers both.",
@@ -671,7 +671,7 @@ mod desktop {
             let (_said, _desktop) = desktop(false, false);
             assert_eq!(Composer::snapshot_tool(), Tool::Desktop(Session::default()));
             assert!(!Composer::snapshots_offered());
-            assert!(trek_app::settings_view::pages().all(|p| p != SettingsPage::Snapshots));
+            assert!(trek_app::settings_view::all_pages().all(|p| p != SettingsPage::Snapshots));
         });
     }
 

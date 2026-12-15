@@ -1036,7 +1036,7 @@ pub fn permission_line(p: &core::Permission, cx: &App) -> AnyElement {
         .text_color(theme.muted_foreground)
         .child(
             Icon::new(if p.acts() {
-                IconName::CircleUser
+                IconName::Play
             } else {
                 IconName::Eye
             })
@@ -1371,7 +1371,7 @@ pub fn original(
         .unwrap_or_else(|| div().into_any_element())
 }
 
-/// The asset path of Lucide icon `name` (`flame`), or the puzzle piece when Trek doesn't carry it:
+/// The asset path of Lucide icon `name` (`flame`), or the plugin mark when Trek doesn't carry it:
 /// an icon that isn't there would draw nothing and log on every frame.
 pub fn icon_path(name: &str) -> SharedString {
     static HAVE: std::sync::OnceLock<std::collections::HashSet<String>> =
@@ -1389,7 +1389,7 @@ pub fn icon_path(name: &str) -> SharedString {
     if have.contains(&path) {
         path.into()
     } else {
-        "icons/puzzle.svg".into()
+        gpui_kit::component::IconNamed::path(crate::icons::Mark::Plugins)
     }
 }
 

@@ -109,12 +109,34 @@ impl Workspace {
         }
     }
 
-    /// The card under the new-thread composer was put away: for good (the checklist stays in
-    /// Settings).
-    pub fn dismiss_setup_card(&mut self, cx: &mut Context<Self>) {
-        self.settings.onboarding.card_dismissed = true;
+    /// Setup has something left on its list and the user hasn't put it away: Settings lists Get
+    /// Set Up, and a new thread has its card.
+    pub fn setup_left(&self) -> bool {
+        let s = &self.settings.onboarding;
+        s.completed && !s.setup_over && crate::setup::checklist_here(self).iter().any(|i| !i.done)
+    }
+
+    /// Setup is over: its page and its card go, and stay gone even if a step that was done comes
+    /// undone (no agent ready has a card of its own). Settings › General opens it again.
+    pub fn finish_setup(&mut self, cx: &mut Context<Self>) {
+        if self.settings.onboarding.setup_over {
+            return;
+        }
+        self.settings.onboarding.setup_over = true;
         self.save_settings(cx);
         cx.notify();
+    }
+
+    /// The user put setup away with things left on it: say where it went, and leave its page.
+    pub fn hide_setup(&mut self, cx: &mut Context<Self>) {
+        self.finish_setup(cx);
+        if self.route == Route::Settings(SettingsPage::GetSetUp) {
+            self.navigate(Route::Settings(SettingsPage::General), cx);
+        }
+        cx.emit(WorkspaceEvent::Toast {
+            message: "Setup is in Settings › General if you want it again.".into(),
+            undo: None,
+        });
     }
 
     /// Open setup step `step` from the checklist; done, it comes back to the checklist.

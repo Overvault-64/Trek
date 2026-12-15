@@ -1771,7 +1771,7 @@ fn a_provider_with_no_models_does_not_say_no_models_match() {
         open_model_list(&trek, cx);
         trek.click(cx, "rail-direct:ollama");
         trek.render(cx);
-        assert!(trek.visible(cx, "model-fix"), "a way to Local Models");
+        assert!(trek.visible(cx, "model-fix"), "a way to Models");
         trek.type_text(cx, "zzz");
         trek.render(cx);
         // A name typed is offered as it is ("Use \"zzz\""): nothing is wrong, nothing to fix.
@@ -1780,7 +1780,7 @@ fn a_provider_with_no_models_does_not_say_no_models_match() {
 }
 
 /// Ollama running with no model yet is on the model menu's rail all the same: its panel says how
-/// to get one and links to Local Models, and a model pulled afterwards shows (and is pickable)
+/// to get one and links to Models, and a model pulled afterwards shows (and is pickable)
 /// without restarting Trek.
 #[test]
 fn a_running_ollama_with_no_models_is_on_the_rail_and_a_pulled_model_shows() {
@@ -1819,7 +1819,7 @@ fn a_running_ollama_with_no_models_is_on_the_rail_and_a_pulled_model_shows() {
             trek.visible(cx, "model-empty"),
             "the empty state says what to do"
         );
-        assert!(trek.visible(cx, "model-fix"), "and links to Local Models");
+        assert!(trek.visible(cx, "model-fix"), "and links to Models");
         // A model pulled meanwhile (the menu asked Ollama again when it opened): listed, and Ollama
         // is an agent a session can use.
         trek.update(cx, |ws, cx| {

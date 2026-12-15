@@ -1,15 +1,17 @@
-//! Settings › Local Models: the model servers on this computer, as onboarding's step shows them:
-//! running (with the models it serves, and a switch for using it), installed and not running
-//! (Start), or not installed (Get).
+//! Settings › Models, its second half: the model servers on this computer, as onboarding's step
+//! shows them: running (with how many models it serves, and a switch for using it), installed
+//! and not running (Start), or not installed (Get).
 
+use super::connections::Tone;
 use super::{Probe, SettingsView};
 use crate::onboarding::{LocalServer, scan_local};
-use crate::scale::text;
 use crate::ui;
-use crate::workspace::WorkspaceEvent;
+use crate::ui::Tip as _;
+use crate::workspace::{SettingsSection, WorkspaceEvent};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex};
+use gpui_kit::component::{IconName, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
 use trek_core::AgentId;
@@ -42,32 +44,22 @@ fn unusual_address(base: &str) -> Option<String> {
 }
 
 impl SettingsView {
-    pub(super) fn local_models_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let muted = cx.theme().muted_foreground;
+    pub(super) fn local_models_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ws = self.workspace.read(cx);
         let detecting = ws.detecting;
         let probe: &Probe<LocalProbe> = &self.local;
         let read = probe.value.clone().unwrap_or_default();
         let servers = scan_local(&ws.agents, &read.clis, &ws.settings.disabled_agents);
-        let up = servers.iter().any(|s| s.running);
-        let this = crate::words::words().this_computer;
-        let mut out = vec![];
-        if !up {
-            out.push(Self::note(
-                &if detecting {
-                    "Looking for model servers…".to_string()
-                } else {
-                    format!(
-                        "No model server is running on {this}. Start one and it shows up here on its own; Ollama's address is read from OLLAMA_HOST when that is set."
-                    )
-                },
-                cx,
-            ));
-        }
+        let mut out = vec![self.section(
+            Some(SettingsSection::LocalModels),
+            &format!("On {}", crate::words::words().this_computer),
+            "Trek finds these by itself when they're running.",
+            cx,
+        )];
         let address = unusual_address(&read.ollama);
         let rows = servers
             .into_iter()
-            .map(|s| self.local_row(s, address.as_deref(), muted, cx))
+            .map(|s| self.local_row(s, address.as_deref(), cx))
             .collect();
         out.push(ui::group(rows, cx));
         out.push(
@@ -95,34 +87,57 @@ impl SettingsView {
         &self,
         s: LocalServer,
         address: Option<&str>,
-        muted: Hsla,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = s.id;
         let agent = AgentId::Direct(id.into());
         let key = agent.key();
         let at = address.filter(|_| id == "ollama");
-        let title = h_flex()
-            .gap(px(10.))
-            .child(ui::agent_logo(&agent, px(18.), cx))
-            .child(div().text_size(px(text::TITLE)).font_medium().child(s.name));
-        let detail = if s.running {
-            let used = if s.models.is_empty() {
-                s.no_models_yet()
-            } else {
-                s.models.join(", ")
-            };
-            match at {
-                Some(at) => format!("At {at}. {used}"),
-                None => used,
+        let (tone, words, detail): (Tone, &str, Option<String>) = if s.running {
+            match (s.models.len(), s.enabled) {
+                (0, _) => (Tone::NeedsYou, "No models yet", Some(s.get_a_model())),
+                (n, on) => {
+                    let mut what = match n {
+                        1 => "1 model".to_string(),
+                        n => format!("{n} models"),
+                    };
+                    if let Some(at) = at {
+                        what = format!("{what}, at {at}");
+                    }
+                    let (tone, words) = if on {
+                        (Tone::Good, "Ready")
+                    } else {
+                        (Tone::Quiet, "Off")
+                    };
+                    (tone, words, Some(what))
+                }
             }
         } else if !s.enabled {
-            "Not running, and turned off in Trek.".to_string()
+            (Tone::Quiet, "Off", Some("Not running".into()))
         } else if s.installed {
-            "Installed, not running. Start it and Trek finds it on its usual port.".to_string()
+            (Tone::Quiet, "Installed, not running", None)
         } else {
-            "Not installed.".to_string()
+            (Tone::Quiet, "Not installed", None)
         };
+        // Which models, for whoever wants to know.
+        #[cfg(any(test, feature = "test-support"))]
+        super::shown::text(&s.models.join(", "));
+        let title = Self::model_title(
+            &agent,
+            s.name.replace(" / ", " or "),
+            div()
+                .id(SharedString::from(format!("local-{id}-models")))
+                .when(!s.models.is_empty(), |el| el.tip(s.models.join(", ")))
+                .child(Self::status_line(
+                    SharedString::from(format!("local-{id}-status")),
+                    tone,
+                    words,
+                    detail,
+                    cx,
+                ))
+                .into_any_element(),
+            cx,
+        );
         // Using it is the user's choice for as long as it's up, and stays theirs while it's off.
         let control = if s.running || !s.enabled {
             let ws = self.workspace.clone();
@@ -138,29 +153,16 @@ impl SettingsView {
                         ws.save_settings(cx);
                     })
                 });
-            let state = if !s.running {
-                Self::status_dot(muted.opacity(0.5), "Not running")
-            } else if s.models.is_empty() {
-                Self::status_dot(crate::palette::caution(cx), "No models")
-            } else {
-                Self::status_dot(crate::palette::emerald(cx), "Ready")
-            };
-            h_flex()
-                .gap(px(12.))
-                .child(state)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("local-{id}-use")))
-                        .test_support()
-                        .child(toggle),
-                )
+            div()
+                .id(SharedString::from(format!("local-{id}-use")))
+                .test_support()
+                .child(toggle)
                 .into_any_element()
         } else if s.installed {
             match s.start_command() {
                 Some(command) => Button::new(SharedString::from(format!("local-{id}-start")))
                     .small()
                     .outline()
-                    .icon(Icon::new(crate::assets::Lucide::Play))
                     .label("Start")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace.update(cx, |_, cx| {
@@ -171,21 +173,18 @@ impl SettingsView {
                         })
                     }))
                     .into_any_element(),
-                None => Self::status_dot(muted.opacity(0.5), "Not running"),
+                None => div().into_any_element(),
             }
         } else {
             let url = s.download();
             Button::new(SharedString::from(format!("local-{id}-get")))
                 .small()
                 .outline()
-                .icon(IconName::ExternalLink)
-                .label(format!(
-                    "Get {}",
-                    s.name.split(" /").next().unwrap_or(s.name)
-                ))
+                .label("Get…")
+                .accessibility_label(format!("Get {}", s.name))
                 .on_click(move |_, _, cx| cx.open_url(url))
                 .into_any_element()
         };
-        Self::row(title, detail, control, cx)
+        Self::row(title, "", control, cx)
     }
 }

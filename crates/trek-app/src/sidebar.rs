@@ -473,7 +473,7 @@ impl Sidebar {
                     .separator()
                     .item(
                         PopupMenuItem::new("New thread without a project")
-                            .icon(crate::assets::Lucide::MessageSquarePlus)
+                            .icon(crate::icons::Mark::NewThread)
                             .on_click({
                                 let ws = ws2.clone();
                                 move |_, _, cx| {
@@ -490,7 +490,7 @@ impl Sidebar {
         let waiting = ws.ready_for_review().len();
         let basecamp = ui::nav_row(
             "open-basecamp",
-            Icon::new(crate::assets::Lucide::Tent),
+            Icon::new(crate::icons::Mark::Basecamp),
             "Basecamp",
             None,
             at_basecamp,
@@ -513,7 +513,7 @@ impl Sidebar {
         let at_notes = self.workspace.read(cx).route == Route::Notes;
         let notes = ui::nav_row(
             "open-notes",
-            Icon::new(crate::assets::Lucide::NotebookPen),
+            Icon::new(crate::icons::Mark::Notes),
             "Notes",
             None,
             at_notes,
@@ -533,7 +533,7 @@ impl Sidebar {
         );
         let study = ui::nav_row(
             "open-study",
-            Icon::new(crate::assets::Lucide::GraduationCap),
+            Icon::new(crate::icons::Mark::Study),
             "Study",
             None,
             at_study,
@@ -551,7 +551,7 @@ impl Sidebar {
         let bots_waiting = self.workspace.read(cx).bots_needing_you();
         let bots = ui::nav_row(
             "open-bots",
-            Icon::new(crate::assets::Lucide::Bot),
+            Icon::new(crate::icons::Mark::Bots),
             "Bots",
             None,
             at_bots,
@@ -610,7 +610,7 @@ impl Sidebar {
                     .child(
                         ui::icon_button(
                             "new-thread",
-                            crate::assets::Lucide::SquarePen,
+                            crate::icons::Mark::NewThread,
                             "New thread (⌘N)", // icon_button( localizes
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1667,7 +1667,7 @@ impl Sidebar {
                         .child(
                             ui::icon_button(
                                 SharedString::from(format!("{prefix}-proj-new-{pid}")),
-                                crate::assets::Lucide::SquarePen,
+                                crate::icons::Mark::NewThread,
                                 tip,
                             )
                             .xsmall()
@@ -2229,7 +2229,7 @@ impl Sidebar {
                                 .color(theme.muted_foreground)
                                 .into_any_element()
                         } else if whats_new && !ready && !available {
-                            Icon::new(crate::assets::Lucide::Sparkles)
+                            Icon::new(crate::icons::Mark::WhatsNew)
                                 .small()
                                 .text_color(palette::accent(cx))
                                 .into_any_element()

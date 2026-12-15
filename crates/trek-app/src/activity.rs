@@ -49,7 +49,7 @@ pub fn kind_icon(kind: ToolKind) -> Icon {
         ToolKind::WebSearch | ToolKind::Fetch => Icon::new(IconName::Globe),
         ToolKind::Other => Icon::new(crate::assets::Lucide::Wrench),
         ToolKind::Agent => Icon::new(crate::assets::Lucide::Users),
-        ToolKind::Thought => Icon::new(crate::assets::Lucide::Sparkle),
+        ToolKind::Thought => Icon::new(crate::assets::Lucide::Brain),
     }
 }
 

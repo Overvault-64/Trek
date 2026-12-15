@@ -1409,19 +1409,15 @@ impl BotsView {
             .when(trek && Self::has_desk(bot), |el| {
                 let bid = id.clone();
                 el.child(
-                    ui::icon_button(
-                        "bot-desk-open",
-                        crate::assets::Lucide::FilePen,
-                        "CV and drafts",
-                    )
-                    .selected(self.desk.open)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match this.desk.open {
-                            true => this.desk = Default::default(),
-                            false => this.desk_open(&bid, cx),
-                        }
-                        cx.notify();
-                    })),
+                    ui::icon_button("bot-desk-open", crate::icons::Mark::Cv, "CV and drafts")
+                        .selected(self.desk.open)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            match this.desk.open {
+                                true => this.desk = Default::default(),
+                                false => this.desk_open(&bid, cx),
+                            }
+                            cx.notify();
+                        })),
                 )
             })
             .when(trek, |el| {
@@ -1440,18 +1436,14 @@ impl BotsView {
             })
             .when(trek, |el| {
                 el.child(
-                    ui::icon_button(
-                        "bot-new-chat",
-                        crate::assets::Lucide::SquarePen,
-                        "New thread",
-                    )
-                    .selected(fresh)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.fresh.remove(&id) {
-                            this.fresh.insert(id.clone());
-                        }
-                        cx.notify();
-                    })),
+                    ui::icon_button("bot-new-chat", crate::icons::Mark::NewThread, "New thread")
+                        .selected(fresh)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.fresh.remove(&id) {
+                                this.fresh.insert(id.clone());
+                            }
+                            cx.notify();
+                        })),
                 )
             })
             .when(bot.platform == Platform::Muse, |el| {

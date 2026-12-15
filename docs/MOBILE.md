@@ -1624,7 +1624,7 @@ service. There is no account, no key from anyone and no server of Trek's (`trek_
 - **One computer per browser.** A browser keeps one subscription, made with one key. Turning
   notifications on for one computer replaces another's, and the page says so when more than one
   is paired.
-- **ntfy** stays as an optional second route (Settings › Phone & Machines › Also through the ntfy
+- **ntfy** stays as an optional second route (Settings › Notifications › Also through the ntfy
   app). The iPhone app still uses it: Apple's push service would need the paid developer program
   and a relay holding its key.
 

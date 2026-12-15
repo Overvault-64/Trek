@@ -433,7 +433,7 @@ impl Onboarding {
                     .w(px(COLUMN))
                     .pt(px(30.))
                     .gap(px(10.))
-                    .child(point(Icon::new(IconName::Bot), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
+                    .child(point(Icon::new(crate::icons::Mark::Agents), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
                     .child(point(Icon::new(crate::assets::Lucide::Laptop), &format!("Kept on {this}"), "Threads, keys and settings stay here. Nothing goes through Trek's servers."))
                     .child(point(Icon::new(crate::assets::Lucide::ShieldCheck), "You decide", "How much an agent may do on its own, per thread.")),
             )
@@ -905,7 +905,7 @@ impl Onboarding {
                             .small()
                             .outline()
                             .loading(waiting)
-                            .icon(IconName::ArrowDown)
+                            .icon(crate::assets::Lucide::Download)
                             .label(if waiting { "Installing…" } else { "Install" })
                             .on_click(move |_, _, cx| install_agent(&ws, &cmd, cx))
                     }))
@@ -1109,7 +1109,7 @@ impl Onboarding {
             .into_any_element()
     }
 
-    /// Save the key typed for `id` (in the platform's secret store, as Settings › API Keys does).
+    /// Save the key typed for `id` (in the platform's secret store, as Settings › Models does).
     pub(super) fn save_key(
         &mut self,
         id: &'static str,
@@ -1561,7 +1561,7 @@ impl Onboarding {
                 cx,
             ))
             .child(card(rows, cx))
-            .child(note("Trek on iPhone isn't on the App Store yet; an Android phone's browser works meanwhile. All of this is in Settings › Phone & Machines.", cx))
+            .child(note("An iPhone or iPad uses Trek from the App Store. An Android phone uses it in its browser. All of this is in Settings › Phone & Machines.", cx))
             .into_any_element()
     }
 

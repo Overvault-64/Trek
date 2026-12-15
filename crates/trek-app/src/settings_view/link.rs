@@ -398,18 +398,17 @@ impl SettingsView {
     /// The Payments section: Link where it's offered, and Shop.
     pub(super) fn payments_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = vec![];
-        let mut note = "Agents can't buy anything: you pay on the shop's own page. Trek never asks for or keeps card details.".to_string();
+        let mut note = "You pay on the shop's own page: agents can't buy anything.".to_string();
         if shown() {
             rows.push(self.link_row(cx));
             note = format!(
-                "Each purchase needs your OK with {} on its own card, within Trek's limits, or you pay on the shop's own page. Trek never asks for or keeps card details.",
+                "Every purchase needs your yes, with {}. Trek never keeps card details.",
                 crate::presence::method()
             );
         }
         rows.push(self.shop_row(cx));
         vec![
-            Self::heading("Payments", cx),
-            Self::note(&note, cx),
+            self.section(None, "Payments", &note, cx),
             crate::ui::group(rows, cx),
         ]
     }
@@ -492,15 +491,9 @@ impl SettingsView {
                 )))
             });
         Self::integration(
-            Self::mark(
-                img(SharedString::from("integrations/stripe.svg"))
-                    .size(px(28.))
-                    .flex_none(),
-                true,
-                cx,
-            ),
+            Self::picture_mark("integrations/stripe.svg", cx),
             "Link",
-            "Agents pay with your Link wallet. You approve each purchase on the thread's card, then in the Link app.",
+            "Agents pay with your Link wallet, within limits you set.",
             Self::status_line("link-status", tone, words, detail, cx),
             controls,
             cx,
