@@ -193,7 +193,7 @@ struct PaywallView: View {
                     .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Use your ChatGPT plan").font(.ui(.subheadline).weight(.semibold)).foregroundStyle(Trek.foreground)
-                    Text("Free in Trek, with or without Plus. Threads on this \(ThisDevice.noun) use the usage included in your ChatGPT plan or credits.")
+                    Text(PlusFeature.chatGPTSplit)
                         .font(.ui(.footnote)).foregroundStyle(Trek.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -217,7 +217,7 @@ struct PaywallView: View {
 
     /// The features listed, in order: only what the phone has now (widgets and pets aren't on
     /// it, and nothing here says they're coming).
-    static let listed: [PlusFeature] = [.moreComputers, .newThreads, .deviceModels, .liveActivityRows, .voice, .themes]
+    static let listed: [PlusFeature] = [.moreComputers, .newThreads, .deviceModels, .webPages, .liveActivityRows, .voice, .themes]
 
     @ViewBuilder
     private var plans: some View {
