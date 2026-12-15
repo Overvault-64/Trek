@@ -291,6 +291,20 @@ fn diff(old: &str, new: &str) -> Option<String> {
     Some(out.join("\n"))
 }
 
+/// `gh` on this computer, when it's signed in to github.com (answered from its own login, with no
+/// request to GitHub, and what it answers isn't kept). Blocking.
+pub fn ready() -> Option<std::path::PathBuf> {
+    let gh = crate::detect::which("gh")?;
+    let mut cmd = crate::procs::command(&gh);
+    cmd.args(["auth", "token", "--hostname", "github.com"])
+        .env("PATH", crate::detect::login_path())
+        .current_dir(crate::paths::home())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.status().is_ok_and(|s| s.success()).then_some(gh)
+}
+
 /// `gh`, signed in as the owner, as an [`Ask`]. Blocking.
 pub fn through_gh(
     gh: &std::path::Path,
@@ -330,7 +344,7 @@ pub fn through_gh(
 }
 
 /// A GitHub of one person, made up: for tests and the isolated app.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "stand-ins"))]
 pub mod stand_in {
     use super::*;
 

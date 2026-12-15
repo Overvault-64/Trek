@@ -228,6 +228,9 @@ fn save(bot: &str, desk: &Desk) -> Result<(), String> {
 
 /// Change what the bot keeps.
 pub fn change<T>(bot: &str, act: impl FnOnce(&mut Desk) -> T) -> Result<T, String> {
+    // The owner's click and a bot's call at once: one after the other, so neither is lost.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut desk = load(bot)?;
     let out = act(&mut desk);
     save(bot, &desk)?;

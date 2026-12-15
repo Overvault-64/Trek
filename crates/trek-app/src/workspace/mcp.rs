@@ -139,7 +139,7 @@ fn is_trek_channel(name: &str) -> bool {
 /// (`mcp__trek-computer__click`) and Trek hands some of them a session's channel, so a server of
 /// the user's (pasted, or written into the settings by an agent) can't take one: it's left out of
 /// every session.
-pub const RESERVED_SERVERS: [&str; 15] = [
+pub const RESERVED_SERVERS: [&str; 18] = [
     super::orchestrate::COMPUTER_SERVER,
     "trek-simulator",
     trek_core::android::SERVER,
@@ -155,6 +155,9 @@ pub const RESERVED_SERVERS: [&str; 15] = [
     trek_core::ground::REMINDERS,
     trek_core::ground::MESSAGES,
     trek_core::ground::SCHOOL,
+    trek_core::desk::CV,
+    trek_core::desk::PROFILE,
+    trek_core::desk::JOBS,
 ];
 
 /// Whether `name` is one of Trek's own servers' (in any case, with space around it or not).
@@ -196,6 +199,10 @@ fn filter_line(s: &McpServerConfig, guard: bool, command: &str, args: &[String])
     let mut line = vec!["filter".to_string()];
     if guard {
         line.extend(["--guard".to_string(), s.name.clone()]);
+        // What it is, whatever it's called: a mailbox is held to more.
+        if let Some(e) = trek_core::mcp_catalog::of(s) {
+            line.extend(["--kind", e.id].map(String::from));
+        }
     }
     for tool in &s.off_tools {
         line.extend(["--off".to_string(), tool.clone()]);
@@ -345,6 +352,10 @@ impl Workspace {
         if trek_core::ground::is_server(name) {
             return self.ground_call(call, cx);
         }
+        // Their CV, their GitHub profile and looking for work: a bot's alone too.
+        if trek_core::desk::is_server(name) {
+            return self.desk_call(call, cx);
+        }
         let Some(config) = self.user_server(name).filter(|s| s.is_http()).cloned() else {
             return fail(format!(
                 "{name} isn't one of Trek's servers any more, or is switched off (Settings › Connections)."
@@ -451,7 +462,8 @@ fn read_event(
 
 /// Ask the user's remote server `config` for its tools (`listing`) or to run `tool`, and reply
 /// with its answer. `guard`: a bot's session, whose list leaves out what Trek can't read and
-/// what's never a bot's (`trek_core::staff`), and which reads a calendar's words as a quote.
+/// what's never a bot's (`trek_core::staff`), and which reads what other people wrote (a
+/// calendar, mail, a job board) as a quote.
 fn ask_server(
     config: McpServerConfig,
     listing: bool,
@@ -469,6 +481,7 @@ fn ask_server(
     {
         trek_core::runtime().spawn(async move {
             let asked = config.clone();
+            let kind = trek_core::mcp_catalog::of(&config).map(|e| e.id);
             let Ok(Some(target)) = tokio::task::spawn_blocking(move || target_of(&asked)).await
             else {
                 return fail("The server couldn't be read from Trek's settings.".into());
@@ -477,7 +490,7 @@ fn ask_server(
                 mcp_remote::tools(&target).await.map(|all| {
                     let offered = |n: &str| {
                         guard.as_deref().is_none_or(|server| {
-                            trek_core::staff::classify(server, n, &json!({})).offered()
+                            trek_core::staff::classify_of(server, kind, n, &json!({})).offered()
                         })
                     };
                     let on: Vec<Value> = all
@@ -490,7 +503,9 @@ fn ask_server(
                         .map(|t| {
                             let name = t["name"].as_str().unwrap_or_default();
                             match &guard {
-                                Some(g) if staff::is_calendar(g, name) => elsewhere::listed(t),
+                                Some(g) if staff::others_words(g, kind, name) => {
+                                    elsewhere::listed(t)
+                                }
                                 _ => t,
                             }
                         })
@@ -499,7 +514,7 @@ fn ask_server(
                 })
             } else {
                 let said = mcp_remote::call(&target, &tool, arguments).await;
-                match guard.filter(|g| staff::is_calendar(g, &tool)) {
+                match guard.filter(|g| staff::others_words(g, kind, &tool)) {
                     Some(g) => match said {
                         Ok(answer) => Ok(elsewhere::quoted(&g, answer)),
                         Err(e) => Ok(elsewhere::quoted(

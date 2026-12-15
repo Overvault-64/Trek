@@ -19,6 +19,7 @@ mod access;
 mod activity;
 mod cast;
 mod chat_app;
+mod desk;
 mod fold;
 mod ground;
 mod group;
@@ -162,6 +163,8 @@ struct Fields {
     /// A school calendar to give a bot: what to call it, and its address.
     feed_name: Entity<InputState>,
     feed_address: Entity<InputState>,
+    /// What work the owner is looking for, on a bot's CV and drafts page.
+    criteria: Field,
 }
 
 pub struct BotsView {
@@ -225,6 +228,8 @@ pub struct BotsView {
     deploy: Option<muse_deploy::Deploy>,
     /// A school calendar being added in the settings sheet.
     feed: ground::AddFeed,
+    /// The picked bot's CV and drafts page.
+    desk: desk::DeskPage,
     _subs: Vec<Subscription>,
 }
 
@@ -296,6 +301,12 @@ impl BotsView {
                     .masked(true)
                     .placeholder("Paste the calendar's address (https or webcal)")
             }),
+            criteria: text(
+                "What work, where, how much it should pay, and what to leave out",
+                3,
+                window,
+                cx,
+            ),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);
@@ -349,6 +360,7 @@ impl BotsView {
             muse: None,
             deploy: None,
             feed: Default::default(),
+            desk: Default::default(),
             _subs: subs,
         }
     }
@@ -385,6 +397,7 @@ impl BotsView {
         self.staff.leave();
         self.memory_editing = None;
         self.settings = false;
+        self.desk = Default::default();
         self.confirm_remove = None;
         self.note = None;
         self.files.clear();
@@ -500,7 +513,10 @@ impl BotsView {
         self.feed = Default::default();
         // The owner may have been to System Settings since.
         if bot.trek.is_some() {
-            self.workspace.update(cx, |ws, cx| ws.apple_check(true, cx));
+            self.workspace.update(cx, |ws, cx| {
+                ws.apple_check(true, cx);
+                ws.github_check(cx);
+            });
         }
         let f = &self.fields;
         f.name.set(&bot.name, window, cx);
@@ -1390,6 +1406,24 @@ impl BotsView {
                     })),
             )
             .children(beside)
+            .when(trek && Self::has_desk(bot), |el| {
+                let bid = id.clone();
+                el.child(
+                    ui::icon_button(
+                        "bot-desk-open",
+                        crate::assets::Lucide::FilePen,
+                        "CV and drafts",
+                    )
+                    .selected(self.desk.open)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match this.desk.open {
+                            true => this.desk = Default::default(),
+                            false => this.desk_open(&bid, cx),
+                        }
+                        cx.notify();
+                    })),
+                )
+            })
             .when(trek, |el| {
                 let bid = id.clone();
                 el.child(
@@ -3867,7 +3901,7 @@ impl BotsView {
         };
         let sheet = match &bot {
             Some(b)
-                if self.settings
+                if (self.settings || self.desk.open && Self::has_desk(b))
                     && !list_alone
                     && !self.board
                     && self.adding.is_none()
@@ -3876,7 +3910,10 @@ impl BotsView {
                     && shown_group.is_none()
                     && !shown_staff =>
             {
-                Some(self.settings_sheet(b, cx))
+                Some(match self.settings {
+                    true => self.settings_sheet(b, cx),
+                    false => self.desk_sheet(b, window, cx),
+                })
             }
             _ => None,
         };

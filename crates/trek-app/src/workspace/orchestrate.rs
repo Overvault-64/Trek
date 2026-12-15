@@ -284,6 +284,8 @@ impl Workspace {
             true => (trek_core::ground::SERVERS.into_iter())
                 .filter(|s| given(s))
                 .filter(|s| trek_core::ground::part(s).is_none() || crate::apple::available())
+                // Their CV, profile and looking for work (`super::desk`), the same.
+                .chain((trek_core::desk::SERVERS.into_iter()).filter(|s| given(s)))
                 .collect(),
             false => vec![],
         };

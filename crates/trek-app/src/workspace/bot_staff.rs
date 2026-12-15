@@ -460,12 +460,7 @@ impl Workspace {
         let Some((_, lead)) = self.staff().whose(thread) else {
             return;
         };
-        // A request that's no longer kept had its answers.
-        let care = self
-            .staff()
-            .of_thread(thread)
-            .is_none_or(|(r, _)| r.care().is_some());
-        if !lead && !care {
+        if !lead && !self.staff_of_care(thread) {
             return;
         }
         bot.access.level = HandHolding::Supervised;
@@ -476,6 +471,13 @@ impl Workspace {
             bot.offline = true;
             bot.access.connections.clear();
         }
+    }
+
+    /// Whether `thread` is the staff's, on a request something from outside may have shaped.
+    pub(super) fn staff_of_care(&self, thread: &str) -> bool {
+        // A request that's no longer kept had its answers.
+        self.staff().whose(thread).is_some()
+            && (self.staff().of_thread(thread)).is_none_or(|(r, _)| r.care().is_some())
     }
 
     /// Whom a bot's card in `thread` is for, as the card says it.

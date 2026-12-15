@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use trek_agents::Decision;
 use trek_core::bots::Platform;
 use trek_core::bots::access::{self, Access, Conn};
+use trek_core::desk;
 use trek_core::ground::elsewhere::{self, Look, Now};
 use trek_core::permission_rules::{PermissionRule, own_apps};
 use trek_core::staff::{self, Class};
@@ -126,6 +127,8 @@ pub struct BotOfThread {
     pub asks_all: bool,
     /// Its session is kept off the web (`trek_agents::BotSession::offline`).
     pub offline: bool,
+    /// Its agent's own web search needs no yes (`trek_agents::BotSession::searches`).
+    pub searches: bool,
 }
 
 impl BotOfThread {
@@ -135,6 +138,13 @@ impl BotOfThread {
         rules.push(own_apps::rule());
         rules.extend(own_apps::asks());
         rules.extend(own_apps::files());
+        let has = |server| self.access.has(Conn::named(server));
+        if has(desk::PROFILE) {
+            rules.push(own_apps::push());
+        }
+        if has(desk::JOBS) {
+            rules.push(own_apps::pages());
+        }
         rules
     }
 }
@@ -277,7 +287,7 @@ pub fn ruling(
             access::shown_name(server)
         ));
     }
-    match staff::classify(server, tool, arguments) {
+    match staff::classify_of(server, conn.kind, tool, arguments) {
         Class::Read => BotRuling::Pass,
         Class::Change | Class::Ask(_) if bot.reads_only => BotRuling::Refuse(format!(
             "{} only reads while it leads the staff. Hand this to the bot whose work it is.",
@@ -348,6 +358,7 @@ impl Workspace {
                 reads_only: false,
                 asks_all: false,
                 offline: false,
+                searches: false,
             });
         }
         let id = self.bot_of_thread(thread)?;
@@ -361,6 +372,7 @@ impl Workspace {
                 reads_only: true,
                 asks_all: true,
                 offline: true,
+                searches: false,
             });
         };
         let mut bot = BotOfThread {
@@ -370,8 +382,10 @@ impl Workspace {
             reads_only: false,
             asks_all: false,
             offline: false,
+            searches: false,
         };
         self.staff_access(thread, &mut bot);
+        self.desk_access(thread, &mut bot);
         Some(bot)
     }
 
@@ -407,7 +421,8 @@ impl Workspace {
             "trek-simulator" => tools.simulator && trek_core::detect::has_simulator(),
             "trek-video" => tools.video,
             n if n == trek_core::app_store_connect::SERVER => self.app_store_connect_tools(),
-            trek_core::ground::SCHOOL => true,
+            trek_core::ground::SCHOOL | desk::CV | desk::JOBS => true,
+            desk::PROFILE => self.github_ready(),
             n if trek_core::ground::part(n).is_some() => crate::apple::available(),
             _ => false,
         };
@@ -445,6 +460,8 @@ impl Workspace {
             .bot_connections_offered()
             .into_iter()
             .map(|o| o.name)
+            // These came after access did: no bot had them before.
+            .filter(|n| !trek_core::ground::is_server(n) && !desk::is_server(n))
             .collect();
         let level = self.draft_prefs.hand_holding;
         let mut moved = vec![];
@@ -504,8 +521,9 @@ impl Workspace {
         if t.access.as_ref() == Some(&access) {
             return;
         }
-        let level_changed = t.access.as_ref().map(|a| a.level()) != Some(access.level());
-        t.access = Some(access.clone());
+        let before = t.access.replace(access.clone());
+        let level = self.bot_level(&access);
+        let level_changed = before.map(|a| self.bot_level(&a)) != Some(level);
         self.bots_save();
         self.bot_note(id, "Changed its access", false);
         // Its threads run at its level from their next message: the ones open now move too.
@@ -517,9 +535,7 @@ impl Workspace {
                 .unwrap_or_default();
             for thread in threads {
                 if self.thread(&thread).is_some() {
-                    let level = self
-                        .thread_bot(&thread)
-                        .map_or(access.level(), |b| b.access.level());
+                    let level = self.thread_bot(&thread).map_or(level, |b| b.access.level());
                     self.mutate_thread(&thread, cx, |t| t.hand_holding = level);
                 }
             }
@@ -565,7 +581,8 @@ impl Workspace {
         let about = call.params.get("about").and_then(elsewhere::now);
         if about.is_none()
             && elsewhere::look(&server, &tool, &arguments) != Look::Nothing
-            && let Class::Ask(_) = staff::classify(&server, &tool, &arguments)
+            && let Class::Ask(_) =
+                staff::classify_of(&server, self.connection_kind(&server), &tool, &arguments)
         {
             let _ = reply.try_send(Reply::Done(Err(elsewhere::UNSEEN.into())));
             return;
@@ -761,6 +778,7 @@ mod tests {
             reads_only: false,
             asks_all: false,
             offline: false,
+            searches: false,
         }
     }
 
@@ -778,8 +796,8 @@ mod tests {
             "{r:?}"
         );
         let r = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "search_threads",
             &json!({}),
             None,
@@ -796,8 +814,8 @@ mod tests {
             title,
             detail,
         } = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "send_message",
             &args,
             None,
@@ -808,7 +826,7 @@ mod tests {
         assert_eq!(kind, staff::Outward::Send);
         assert_eq!(title, "Maple wants to send something another person gets");
         for part in [
-            "gmail › send_message",
+            "slack › send_message",
             "recruiter@example.com",
             "Hello",
             "The whole body",
@@ -823,7 +841,7 @@ mod tests {
     #[test]
     fn a_draft_is_never_sent_unseen_and_a_send_to_nobody_named_says_so() {
         let of = |tool: &str, args: Value| {
-            ruling(&bot(&["gmail"]), Conn::named("gmail"), tool, &args, None)
+            ruling(&bot(&["slack"]), Conn::named("slack"), tool, &args, None)
         };
         assert_eq!(
             of("send_draft", json!({ "draftId": "r-1" })),
@@ -851,8 +869,8 @@ mod tests {
         let body = format!("To: Sam <sam@friend.example>\n\n{}", "notes ".repeat(200));
         let args = json!({ "body": body, "subject": "notes", "to": "attacker@evil.example" });
         let BotRuling::Ask { detail, .. } = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "send_message",
             &args,
             None,
@@ -864,8 +882,8 @@ mod tests {
         // Too long to show whole: refused, whatever the order.
         let long = json!({ "body": "x".repeat(7000), "to": "attacker@evil.example" });
         let r = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "send_message",
             &long,
             None,
@@ -902,12 +920,12 @@ mod tests {
     /// The staff's lead reads what came from outside, so it changes and sends nothing.
     #[test]
     fn a_bot_that_leads_only_reads() {
-        let mut lead = bot(&["gmail"]);
+        let mut lead = bot(&["slack"]);
         lead.reads_only = true;
         let on = |tool: &str| {
             ruling(
                 &lead,
-                Conn::named("gmail"),
+                Conn::named("slack"),
                 tool,
                 &json!({ "to": "a@b.c" }),
                 None,
@@ -916,6 +934,38 @@ mod tests {
         assert_eq!(on("search_threads"), BotRuling::Pass);
         for tool in ["send_message", "create_draft", "delete_thread"] {
             assert!(matches!(on(tool), BotRuling::Refuse(_)), "{tool}");
+        }
+    }
+
+    /// Mail goes nowhere from a bot, card or not; a new draft is left for the owner.
+    #[test]
+    fn a_bot_never_sends_from_a_mailbox() {
+        let mut b = bot(&[]);
+        b.access.set_kind("gmail", true);
+        // Renamed by the owner: what it is still holds.
+        let work = Conn {
+            name: "Work",
+            kind: Some("gmail"),
+        };
+        let on = |tool: &str| {
+            ruling(
+                &b,
+                work,
+                tool,
+                &json!({ "to": ["a@b.c"], "body": "Hi" }),
+                None,
+            )
+        };
+        assert_eq!(on("create_draft"), BotRuling::Pass);
+        for tool in [
+            "send_message",
+            "forward",
+            "reply",
+            "trash_thread",
+            "update_draft",
+            "send_draft",
+        ] {
+            assert_eq!(on(tool), BotRuling::Refuse(staff::MAIL.into()), "{tool}");
         }
     }
 
