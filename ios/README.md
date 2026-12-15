@@ -113,7 +113,9 @@ with `-TrekSheet background-output` its output open from the strip; `t-markdown`
 written as agents write on the Mac: the recap under its rule, a loose numbered list starting at 3
 with nested bullets and a code block in an item, a task list, a quote over three lines, a
 four-backtick fence holding a three-backtick one, a picture on the line after text, a
-`trek://thread/…` link to `t-parity` and a notice with bold marks), `-TrekTab basecamp|usage|notes|settings|appearance|search`, `-TrekSheet new` (or `model`, with
+`trek://thread/…` link to `t-parity` and a notice with bold marks), `-TrekTab basecamp|usage|notes|settings|appearance|search`
+(and the pages under Settings › This iPhone: `models|chatgpt|local-models|providers|server`, with
+`-TrekHub "<words>"` a search of Hugging Face, `-TrekDeviceMemory <GB>` another device's memory), `-TrekSheet new` (or `model`, with
 `-TrekOpen`: the model picker; `side`: the thread's side chat, e.g. `-TrekOpen t-tailscale` which
 has one from earlier, or `-TrekOpen t-worktree -TrekSideAsk "What does the job prune?"` to ask
 one as `/side …` does; `image`: a message's first picture full screen, e.g. `-TrekOpen t-offline`),
@@ -138,6 +140,11 @@ this thread"; Try again gets it),
 one page), `-TrekSheet sharing` (the question asked before the first message goes to an agent, for
 `-TrekOpen`'s thread's agent; the demo never asks by itself), `-TrekExpand YES` (open all tool groups), `-TrekReset YES` (forget
 the paired Mac), `-TrekLink '<trek://pair… link>'` (open the pairing confirmation for it).
+`ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and Responses API, and for a model
+server of the user's own, so ChatGPT and "Add your own server" can be driven with no account and
+nobody's usage (its header has the three commands; debug builds take `-TrekChatGPTServer`). Build
+signed (the default), or the Simulator's Keychain refuses the sign-in.
+
 `ios/scripts/screenshots.sh` rebuilds and captures the demo set in `ios/screenshots/`;
 `ios/scripts/live-screenshots.sh '<pairing URL>'` pairs with a running demo host (debug-only
 `-TrekPair`) and captures the live threads list and the "Encrypted · pinned" settings.

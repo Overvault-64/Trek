@@ -196,12 +196,10 @@ struct LocalModelsView: View {
                 trailing(m, state: state, fits: fits)
             }
             Text(m.blurb).font(.ui(.subheadline)).foregroundStyle(Trek.muted)
-            HStack(spacing: 6) {
-                Text(size(m))
-                if m.tools { badge("Tools", "wrench.and.screwdriver") }
-                if m.vision { badge("Pictures", "photo") }
-                if m.thinking { badge("Thinks", "brain") }
-                Spacer(minLength: 0)
+            // One line, or one under another where large text needs the room: never a word in two.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { facts(m, state) }
+                VStack(alignment: .leading, spacing: 6) { facts(m, state) }
             }
             .font(.ui(.caption))
             .foregroundStyle(Trek.muted)
@@ -284,6 +282,14 @@ struct LocalModelsView: View {
                 Text("Too large").font(.ui(.caption).weight(.semibold)).foregroundStyle(Trek.muted)
             }
         }
+    }
+
+    @ViewBuilder private func facts(_ m: LocalModel, _ state: LocalModelStore.State) -> some View {
+        // Once it's here, what it takes is said beside the tick.
+        if state != .ready { Text(size(m)) }
+        if m.tools { badge("Tools", "wrench.and.screwdriver") }
+        if m.vision { badge("Pictures", "photo") }
+        if m.thinking { badge("Thinks", "brain") }
     }
 
     private func badge(_ text: String, _ symbol: String) -> some View {
