@@ -390,7 +390,11 @@ impl BotsView {
             .into_any_element()
     }
 
-    fn card(&self, id: (&'static str, usize), cx: &App) -> Stateful<Div> {
+    fn card(
+        &self,
+        id: (&'static str, usize),
+        cx: &App,
+    ) -> impl IntoElement + ParentElement + gpui_kit::prelude::FluentBuilder + use<> {
         v_flex()
             .id(id)
             .test_support()

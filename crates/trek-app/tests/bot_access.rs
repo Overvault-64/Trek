@@ -57,7 +57,7 @@ fn trek_with_connections(cx: &mut TestAppContext) -> Trek {
         s.permissions.full_access_unlocked = true;
         s.general.hand_holding = HandHolding::FullAccess;
         s.tools.mcp_servers = vec![
-            McpServerConfig::http("mail", "http://127.0.0.1:9/mcp", vec![]),
+            McpServerConfig::http("wiki", "http://127.0.0.1:9/mcp", vec![]),
             McpServerConfig::stdio("notes-cli", "notes-mcp", vec!["--stdio".into()]),
         ];
     });
@@ -131,7 +131,7 @@ fn a_bots_thread_runs_at_its_own_level_with_only_what_it_was_given() {
 
         // Given the Browser and both connections: each connection through Trek.
         let mut access = Access::safe();
-        for c in ["trek-browser", "mail", "notes-cli"] {
+        for c in ["trek-browser", "wiki", "notes-cli"] {
             access.set(c, true);
         }
         access.level = HandHolding::Auto;
@@ -145,10 +145,10 @@ fn a_bots_thread_runs_at_its_own_level_with_only_what_it_was_given() {
         let key = key.expect("a channel");
         let by = |name: &str| servers.iter().find(|s| s.name == name).cloned();
         assert!(by("trek-browser").is_some());
-        let McpTransport::Stdio { args, .. } = by("mail").unwrap().transport else {
+        let McpTransport::Stdio { args, .. } = by("wiki").unwrap().transport else {
             panic!()
         };
-        assert_eq!(args, ["remote", "mail"]);
+        assert_eq!(args, ["remote", "wiki"]);
         let McpTransport::Stdio { args, env, .. } = by("notes-cli").unwrap().transport else {
             panic!()
         };
@@ -243,21 +243,21 @@ fn a_bots_thread_runs_at_its_own_level_with_only_what_it_was_given() {
                 .clone()
                 .unwrap()
         });
-        access.set("mail", false);
+        access.set("wiki", false);
         access.set("trek-browser", false);
         trek.update(cx, |ws, cx| ws.bot_set_access(&bot, access, cx));
-        let mail = off_thread(cx, {
+        let wiki = off_thread(cx, {
             let client = client.clone();
             move || {
                 client.call(
                     trek_ipc::remote::CALL,
-                    &json!({ "server": "mail", "name": "search_threads", "arguments": {} }),
+                    &json!({ "server": "wiki", "name": "search_threads", "arguments": {} }),
                 )
             }
         })
         .await
         .unwrap_err();
-        assert!(mail.contains("wasn't given mail"), "{mail}");
+        assert!(wiki.contains("wasn't given wiki"), "{wiki}");
         let browser = off_thread(cx, {
             let client = client.clone();
             move || client.call("browser_open", &json!({ "url": "https://example.com" }))
@@ -308,10 +308,10 @@ fn a_bot_from_before_gets_the_safe_set_and_is_told_what_changed() {
         let before = access.before.clone().expect("what it had is kept");
         assert_eq!(before.level, HandHolding::FullAccess);
         assert!(before.connections.contains(&"trek-browser".to_string()));
-        assert!(before.connections.contains(&"mail".to_string()));
+        assert!(before.connections.contains(&"wiki".to_string()));
         let note = &activity.last().unwrap().text;
         assert!(
-            note.contains("Full access") && note.contains("mail") && note.contains("claude.ai"),
+            note.contains("Full access") && note.contains("wiki") && note.contains("claude.ai"),
             "{note}"
         );
         // Once: loading again changes nothing.
@@ -377,22 +377,10 @@ fn several_accounts_of_one_kind_are_given_one_by_one_or_all_at_once() {
         trek.update(cx, |ws, cx| ws.bot_set_access(&bot, access, cx));
         assert_eq!(given(&trek, cx), ["gmail", "gmail-work"]);
 
-        // Sending from either waits on a card that's answered in Trek on the Mac or phone, not
-        // from the bot's chat.
-        let waiting = std::thread::spawn(send("gmail-work"));
-        let (request, title) = card(&trek, cx, &thread).await;
-        assert_eq!(title, "Quill wants to send something another person gets");
-        assert!(
-            trek_app::workspace::bot_access::answered_on_mac_or_phone_only(&request),
-            "{request}"
-        );
-        trek.update(cx, |ws, cx| {
-            ws.respond(&thread, &request, Decision::Deny, cx)
-        });
-        let declined = off_thread(cx, move || waiting.join().unwrap())
-            .await
-            .unwrap_err();
-        assert!(declined.contains("didn't allow"), "{declined}");
+        // Neither sends, and there's no card to say yes to (docs/pr-desk.md).
+        let refused = off_thread(cx, send("gmail-work")).await.unwrap_err();
+        assert!(refused.contains("write drafts, nothing more"), "{refused}");
+        assert!(trek.read(cx, |ws, _| ws.live[&thread].permissions.is_empty()));
     });
 }
 
@@ -455,13 +443,13 @@ fn a_removed_connections_name_doesnt_carry_its_grants_to_the_next_account() {
             .expect("a bot")
         });
         let mut access = Access::safe();
-        access.set("mail", true);
+        access.set("wiki", true);
         access.set("notes-cli", true);
         trek.update(cx, |ws, cx| ws.bot_set_access(&bot, access, cx));
-        trek.update(cx, |ws, cx| ws.remove_mcp_server("mail", cx));
+        trek.update(cx, |ws, cx| ws.remove_mcp_server("wiki", cx));
         trek.update(cx, |ws, _| {
             ws.settings.tools.mcp_servers.push(McpServerConfig::http(
-                "mail",
+                "wiki",
                 "http://127.0.0.1:9/another",
                 vec![],
             ))
@@ -472,7 +460,7 @@ fn a_removed_connections_name_doesnt_carry_its_grants_to_the_next_account() {
                 .and_then(|t| t.access.clone())
                 .unwrap()
         });
-        assert!(!a.has(Conn::named("mail")), "{a:?}");
+        assert!(!a.has(Conn::named("wiki")), "{a:?}");
         assert!(a.has(Conn::named("notes-cli")), "the other stays");
     });
 }

@@ -622,6 +622,193 @@ impl Workspace {
     }
 }
 
+#[cfg(feature = "shots")]
+impl Workspace {
+    /// `bots desk <what>`: the demo's Juniper with its owner's professional presence, all of it
+    /// made up, on a made-up GitHub.
+    /// - `demo`: given the CV, the profile and looking for jobs, with a CV, drafts and two jobs.
+    ///   `bare`: given the CV alone, with none added, and no `gh` here.
+    /// - `propose` / `page`: Juniper, its thread on screen, asks to open a pull request on the
+    ///   profile, or to open a page (`approve` and `deny` answer the card).
+    /// - `opened <n>`: fails unless `n` pull requests were opened (nowhere).
+    /// - `weekly <on|off>`: fails unless the weekly check is so.
+    /// - `clear`: nothing of it left.
+    pub fn desk_demo(&mut self, what: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        use trek_core::desk::Job;
+        let said = |e: String| anyhow::anyhow!("bots desk: {e}");
+        let bot = (self.bots.bots.iter())
+            .find(|b| b.name == "Juniper")
+            .map(|b| b.id.clone())
+            .ok_or_else(|| anyhow::anyhow!("bots desk: run `bots demo` first"))?;
+        let mut access = (self.bot(&bot).and_then(|b| b.trek.as_ref()))
+            .and_then(|t| t.access.clone())
+            .unwrap_or_default();
+        let (verb, rest) = what.split_once(' ').unwrap_or((what, ""));
+        match verb {
+            "demo" | "bare" => {
+                store::remove(&bot);
+                for s in desk::SERVERS {
+                    access.set(s, verb == "demo" || s == desk::CV);
+                }
+                let all = verb == "demo";
+                stand_in_github(all.then(|| {
+                    github::stand_in::GitHub::of(
+                        "robinvale",
+                        Some("# Robin Vale\n\nBridge engineer in Larchford.\n\n- Load models for footbridges\n- Open tools for survey data\n"),
+                    )
+                }));
+                if all {
+                    let cv = "# Robin Vale\n\nStructural engineer, Larchford\n\n## Work\n\nSenior engineer, Alder & Finch, 2022 to now. Lead on 3 footbridges.\nEngineer, Harrow Bridgeworks, 2018 to 2022.\n\n## Skills\n\nSteel design, load modelling, Python\n";
+                    store::set_cv(&bot, cv).map_err(said)?;
+                    store::change(&bot, |d| {
+                        d.criteria = "Senior structural work on bridges, in Larchford or remote, from 70,000 a year. No defence.".into();
+                    })
+                    .map_err(said)?;
+                    let job = |title: &str,
+                               employer: &str,
+                               link: &str,
+                               place: &str,
+                               pay: &str,
+                               why: &str| Job {
+                        title: title.into(),
+                        employer: employer.into(),
+                        link: link.into(),
+                        place: place.into(),
+                        pay: pay.into(),
+                        why: why.into(),
+                        ..Job::default()
+                    };
+                    store::add_job(&bot, job("Bridge engineer", "Northway Rail", "https://careers.northway.example/jobs/118", "Remote", "", "Steel footbridges, as in your last three. The ad doesn't say what it pays.")).map_err(said)?;
+                    let lead = store::add_job(
+                        &bot,
+                        job(
+                            "Lead structural engineer",
+                            "Tern Coast Trust",
+                            "https://boards.greenhouse.io/terncoast/jobs/4401",
+                            "Larchford",
+                            "74,000 to 82,000",
+                            "Bridges, in Larchford, and within what you asked for.",
+                        ),
+                    )
+                    .map_err(said)?;
+                    self.desk_drafts_demo(&bot, &lead)?;
+                }
+                self.bot_set_access(&bot, access, cx);
+                if let Some(b) = self.bot_mut(&bot) {
+                    b.detail = "Profile and jobs".into();
+                    if let Some(t) = b.trek.as_mut() {
+                        t.role = "Profile and jobs".into();
+                        t.weekly = None;
+                    }
+                }
+                self.open_bots(cx);
+                self.select_bot(Some(bot.clone()), cx);
+                self.github_check(cx);
+                self.desk_look(&bot, cx);
+            }
+            "propose" | "page" => {
+                let thread = (self.bot(&bot).and_then(|b| b.trek.as_ref()))
+                    .and_then(|t| t.threads.last().cloned())
+                    .ok_or_else(|| anyhow::anyhow!("bots desk: Juniper has no thread"))?;
+                let params = match verb {
+                    "propose" => {
+                        json!({ "server": desk::PROFILE, "name": "propose_profile", "arguments": {
+                            "readme": "# Robin Vale\n\nSenior structural engineer in Larchford, at Alder & Finch.\n\n- Load models for footbridges\n- Open tools for survey data\n",
+                            "title": "Bring the profile up to date", "why": "Your CV says senior engineer at Alder & Finch since 2022." } })
+                    }
+                    _ => json!({ "server": desk::JOBS, "name": "read_page", "arguments": {
+                        "url": "https://careers.northway.example/jobs/118" } }),
+                };
+                self.navigate(super::Route::Thread(thread.clone()), cx);
+                // Nobody waits for the answer.
+                let (reply, _) = async_channel::bounded(1);
+                let method = trek_ipc::remote::CALL.into();
+                self.desk_call(
+                    Call {
+                        thread,
+                        method,
+                        params,
+                        reply,
+                    },
+                    cx,
+                );
+            }
+            "opened" => {
+                let n = (GITHUB.lock().unwrap().iter())
+                    .flat_map(|h| &h.did)
+                    .filter(|(m, path, _)| m == "POST" && path.ends_with("/pulls"))
+                    .count();
+                anyhow::ensure!(rest.trim() == n.to_string(), "bots desk: {n} were opened");
+            }
+            "weekly" => {
+                let on = self.bot_weekly(&bot).is_some();
+                anyhow::ensure!(on == (rest.trim() == "on"), "bots desk weekly: it's {on}");
+            }
+            "clear" => {
+                for s in desk::SERVERS {
+                    access.set(s, false);
+                }
+                self.bot_set_weekly(&bot, false, cx);
+                self.bot_set_access(&bot, access, cx);
+                store::remove(&bot);
+                stand_in_github(None);
+                self.desk = DeskState::default();
+                cx.notify();
+            }
+            other => anyhow::bail!("bots desk {other}: demo|bare|propose|page|opened|weekly|clear"),
+        }
+        Ok(())
+    }
+
+    fn desk_drafts_demo(&self, bot: &str, job: &trek_core::desk::Job) -> anyhow::Result<()> {
+        let draft = |kind, title: &str, unsure: &[&str]| Draft {
+            id: String::new(),
+            kind,
+            title: title.into(),
+            at: 0,
+            used: None,
+            job: None,
+            unsure: unsure.iter().map(|s| s.to_string()).collect(),
+            unsaid: vec![],
+        };
+        let sources = Sources {
+            cv: true,
+            said: vec![],
+        };
+        let drafts = [
+            (
+                Draft {
+                    used: Some(now_ms() - 3 * 86_400_000),
+                    ..draft(Kind::LinkedInHeadline, "Headline", &[])
+                },
+                "Senior structural engineer at Alder & Finch · footbridges, steel, load modelling",
+            ),
+            (
+                Draft {
+                    job: Some(job.id.clone()),
+                    ..draft(
+                        Kind::Application,
+                        "Lead structural engineer at Tern Coast Trust",
+                        &["The ad asks for your notice period. Only you can answer that."],
+                    )
+                },
+                "Dear hiring team,\n\nI'm a structural engineer in Larchford. At Alder & Finch I lead on 3 footbridges, from the load model to the site, and I'd like to bring that to Tern Coast Trust.\n\nRobin Vale",
+            ),
+            (
+                draft(Kind::LinkedInAbout, "About, shorter", &[]),
+                "I design bridges people walk on. Since 2022 I've been senior engineer at Alder & Finch, where I lead on 3 footbridges. Before that I spent four years at Harrow Bridgeworks, and I'm a member of the Larchford Institute.",
+            ),
+        ];
+        for (mut d, text) in drafts {
+            d.unsaid = sources.unsaid(bot, text, &[job.title.clone(), job.employer.clone()]);
+            store::add_draft(bot, d, text).map_err(|e| anyhow::anyhow!(e))?;
+        }
+        // The used one is from last week.
+        store::change(bot, |d| d.drafts[0].at -= 5 * 86_400_000).map_err(|e| anyhow::anyhow!(e))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
