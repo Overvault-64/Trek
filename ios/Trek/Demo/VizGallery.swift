@@ -85,12 +85,12 @@ extension DemoMac {
         """#),
     ]
 
-    /// A block that closes but can't be drawn: `color` isn't a field of a bar chart.
-    static let vizInvalid = #"""
-        Here are the build times, though this block won't draw:
+    /// A block with mistakes in it, as agents write them: it draws, and says what it couldn't.
+    static let vizMended = #"""
+        Here are the build times, from a block with mistakes in it:
 
         ```trek-viz
-        {"version":1,"title":"Build time by crate","summary":"Clean release build, seconds per crate.","type":"bar","bars":[{"label":"trek-app","value":142},{"label":"trek-core","value":48}],"color":"ember"}
+        {"version":1,"title":"Build time by crate","summary":"Clean release build, seconds per crate.","type":"bar","bars":[{"label":"trek-app","value":"142 s"},{"label":"trek-core","value":48},{"label":"trek-agents"}],"color":"ember",}
         ```
 
         The app crate is still the slow one.
@@ -107,7 +107,7 @@ extension DemoMac {
         The agents' suite spends most of its time waiting on mock sessions, so that's the one to look at.
         """#
 
-    /// `-TrekVizKind bar`: the visualizations thread shows only that type (or `invalid`, or `stream`).
+    /// `-TrekVizKind bar`: the visualizations thread shows only that type (or `mended`, or `stream`).
     static var vizKind: String? { UserDefaults.standard.string(forKey: "TrekVizKind") }
 
     /// `-TrekVizHold 120`: the streamed chart stops after this many characters of its JSON, still
@@ -116,14 +116,14 @@ extension DemoMac {
         UserDefaults.standard.object(forKey: "TrekVizHold").map { _ in UserDefaults.standard.integer(forKey: "TrekVizHold") }
     }
 
-    /// The visualizations thread: one answer with every type, one that won't draw, then one being
+    /// The visualizations thread: one answer with every type, one whose block has mistakes in it, then one being
     /// written (`streamed`: what's there before the stream starts, and the rest).
-    static func vizThread() -> (gallery: String?, invalid: String?, streamed: (seed: String, rest: String)?) {
+    static func vizThread() -> (gallery: String?, mended: String?, streamed: (seed: String, rest: String)?) {
         let kind = vizKind
         let gallery = vizGallery.filter { kind == nil || $0.kind == kind }.map(\.answer)
         let fence = vizStreaming.range(of: "```trek-viz\n")!.upperBound
         return (gallery.isEmpty ? nil : (kind == nil ? "Here's one of each, so you can see how they draw.\n\n" : "") + gallery.joined(separator: "\n\n"),
-                kind == nil || kind == "invalid" ? vizInvalid : nil,
+                kind == nil || kind == "mended" ? vizMended : nil,
                 kind == nil || kind == "stream" ? (String(vizStreaming[..<fence]), String(vizStreaming[fence...])) : nil)
     }
 

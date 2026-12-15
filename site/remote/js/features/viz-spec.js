@@ -1,49 +1,62 @@
 // The `trek-viz` format: strict JSON in a fenced block, which the remote draws as the Mac and the
-// iPhone do. This is `trek_core::visualization` in JavaScript: the same slips forgiven (comments,
-// trailing commas, synonym keys, dressed-up numbers), the same limits, the same error wording,
-// and the same reading of a block still being written. Then what the charts draw with besides
-// their marks (VisualizationData.swift): numbers as the Mac writes them, the table behind every
-// chart, nice scales, squarified treemaps, layered flows and packed timeline lanes. No DOM here,
-// so it runs in Node's tests too.
+// iPhone do. This is `trek_core::visualization` in JavaScript: the same limits, the same strict
+// reader, and the same reading of a block still being written. What the strict reader refuses,
+// viz-read.js still draws. Then what the charts draw with besides their marks
+// (VisualizationData.swift): numbers as the Mac writes them, the table behind every chart, nice
+// scales, squarified treemaps, layered flows and packed timeline lanes. No DOM here, so it runs in
+// Node's tests too.
 
-export const VERSION = 1;
-export const MAX_PAYLOAD_BYTES = 32 * 1024;
-export const MAX_TEXT_CHARS = 256;
-export const MAX_MARKS = 128;
-export const MAX_MOCK_DEPTH = 6;
-export const MAX_ABS_VALUE = 1_000_000_000_000;
-/** Short strings set in tight places: stat values and deltas, units, ids, lane names, ticks. */
-export const MAX_SHORT_CHARS = 48;
-export const MAX_SERIES = 6;
-export const MAX_PARTS = 12;
-export const MAX_TILES = 12;
-export const MAX_TREND_POINTS = 64;
-export const MAX_COLUMNS = 12;
-export const MAX_ROWS = 64;
-export const MAX_TABLE_CELLS = 384;
-export const MAX_EVENTS = 48;
-export const MAX_FLOW_NODES = 24;
-export const MAX_FLOW_EDGES = 48;
-export const MAX_FLOW_GROUPS = 6;
-export const MAX_LAYERS = 8;
-export const MAX_LAYER_ITEMS = 8;
-export const MAX_TABS = 8;
+import {
+  IMAGE_SHAPES,
+  MAX_ABS_VALUE,
+  MAX_COLUMNS,
+  MAX_EVENTS,
+  MAX_FLOW_EDGES,
+  MAX_FLOW_NODES,
+  MAX_HEAT_CELLS,
+  MAX_HEAT_COLUMNS,
+  MAX_LANES,
+  MAX_LAYER_ITEMS,
+  MAX_LAYERS,
+  MAX_LINE_POINTS,
+  MAX_MARKS,
+  MAX_MOCK_DEPTH,
+  MAX_PARTS,
+  MAX_PAYLOAD_BYTES,
+  MAX_ROWS,
+  MAX_SERIES,
+  MAX_SHORT_CHARS,
+  MAX_TABLE_CELLS,
+  MAX_TABS,
+  MAX_TEXT_CHARS,
+  MAX_TICKS,
+  MAX_TILES,
+  MAX_TREND_POINTS,
+  MOCK_CONTAINERS,
+  VERSION,
+  lenient,
+  progressFraction,
+  salvage,
+} from './viz-read.js';
+
+export * from './viz-read.js';
 
 /** Every `type`, in the order the agent instructions list them. */
 export const TYPES = ['bar', 'line', 'donut', 'stats', 'table', 'heatmap', 'treemap', 'timeline', 'flow', 'layers', 'mockup'];
+const KIND_NAMES = { bar: 'Bar chart', line: 'Line chart', donut: 'Donut chart', stats: 'Figures', table: 'Table', heatmap: 'Heatmap', treemap: 'Treemap', timeline: 'Timeline', flow: 'Flow', layers: 'Layers', mockup: 'Mockup', text: 'Text' };
+/** What a picture is called when its block gave it no title. */
+export const kindName = (type) => KIND_NAMES[type] || 'Picture';
 export const TONES = ['neutral', 'accent', 'positive', 'warning', 'negative', 'info'];
 export const MOCK_KINDS = ['row', 'column', 'card', 'text', 'metric', 'button', 'badge', 'divider', 'input', 'toggle', 'progress', 'avatar', 'image', 'list', 'tabs', 'nav', 'frame'];
-export const MOCK_CONTAINERS = ['row', 'column', 'card', 'list', 'tabs', 'nav', 'frame'];
 export const MOCK_DEVICES = ['phone', 'browser', 'window', 'tablet'];
-export const IMAGE_SHAPES = ['wide', 'square', 'tall'];
 
 /** The top-level fields each type takes (the first four every type takes). */
 const TOP_FIELDS = {
   bar: ['version', 'title', 'summary', 'type', 'bars', 'x_label', 'y_label', 'unit'],
-  heatmap: ['version', 'title', 'summary', 'type', 'x_labels', 'y_labels', 'values'],
-  treemap: ['version', 'title', 'summary', 'type', 'items'],
+  heatmap: ['version', 'title', 'summary', 'type', 'x_labels', 'y_labels', 'values', 'unit'],
+  treemap: ['version', 'title', 'summary', 'type', 'items', 'unit'],
   mockup: ['version', 'title', 'summary', 'type', 'nodes'],
-  line: ['version', 'title', 'summary', 'type', 'x_labels', 'series', 'area', 'y_label', 'unit'],
+  line: ['version', 'title', 'summary', 'type', 'x_labels', 'series', 'area', 'x_label', 'y_label', 'unit'],
   donut: ['version', 'title', 'summary', 'type', 'parts', 'unit'],
   stats: ['version', 'title', 'summary', 'type', 'tiles'],
   table: ['version', 'title', 'summary', 'type', 'columns', 'rows'],
@@ -55,8 +68,8 @@ const TOP_FIELDS = {
 // ---------------------------------------------------------------------------------------------
 // Errors
 
-/** Why a block can't be drawn. `message` reads as the Mac's error does; `reason` is the part
- * after "Couldn't draw this visualization: ". */
+/** Why a block isn't what the schema asks for. `message` reads as the Mac's error does; nobody
+ * sees it under an answer, where every finished block draws (`read`). */
 export class VizError extends Error {
   constructor(kind, detail, extra = {}) {
     super('');
@@ -76,17 +89,6 @@ export class VizError extends Error {
         return `unsupported visualization schema version ${this.version}; expected ${VERSION}`;
       default:
         return `invalid visualization: ${this.detail}`;
-    }
-  }
-
-  get reason() {
-    switch (this.kind) {
-      case 'too_large':
-        return `it’s ${(this.bytes / 1024).toFixed(1)} KiB, over the ${MAX_PAYLOAD_BYTES / 1024} KiB limit`;
-      case 'version':
-        return `schema version ${this.version} isn’t supported (expected ${VERSION})`;
-      default:
-        return this.detail;
     }
   }
 }
@@ -116,17 +118,6 @@ export function byteLength(text) {
   return n;
 }
 
-function deepEqual(a, b) {
-  if (a === b) return true;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => deepEqual(x, b[i]));
-  if (isObject(a)) {
-    if (!isObject(b)) return false;
-    const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => has(b, k) && deepEqual(a[k], b[k]));
-  }
-  return false;
-}
-
 /** How serde names a value in "invalid type: …". */
 function describe(v) {
   if (v === null || v === undefined) return 'null';
@@ -142,715 +133,6 @@ function expectedList(names) {
   if (names.length === 1) return `\`${names[0]}\``;
   if (names.length === 2) return `\`${names[0]}\` or \`${names[1]}\``;
   return `one of ${names.map((n) => `\`${n}\``).join(', ')}`;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Tidying: JSON5-ish noise a strict parser rejects
-
-/** `//` and `/* *\/` comments and commas that only precede a closing bracket, all outside
- * strings, so a "https://" in a label survives. */
-export function tidy(payload) {
-  let out = '';
-  let i = 0;
-  let inString = false;
-  let escaped = false;
-  const n = payload.length;
-  const skipGap = (j) => {
-    for (;;) {
-      while (j < n && /\s/.test(payload[j])) j++;
-      if (payload.startsWith('//', j)) {
-        while (j < n && payload[j] !== '\n') j++;
-      } else if (payload.startsWith('/*', j)) {
-        const end = payload.indexOf('*/', j + 2);
-        j = end < 0 ? n : end + 2;
-      } else return j;
-    }
-  };
-  while (i < n) {
-    const c = payload[i];
-    if (inString) {
-      out += c;
-      if (escaped) escaped = false;
-      else if (c === '\\') escaped = true;
-      else if (c === '"') inString = false;
-      i++;
-      continue;
-    }
-    if (c === '"') {
-      inString = true;
-      out += c;
-      i++;
-    } else if (c === '/' && payload[i + 1] === '/') {
-      while (i < n && payload[i] !== '\n') i++;
-    } else if (c === '/' && payload[i + 1] === '*') {
-      const end = payload.indexOf('*/', i + 2);
-      i = end < 0 ? n : end + 2;
-    } else if (c === ',' && (payload[skipGap(i + 1)] === ']' || payload[skipGap(i + 1)] === '}')) {
-      i++;
-    } else {
-      out += c;
-      i++;
-    }
-  }
-  return out;
-}
-
-/** One stray inner fence, when a model wraps the JSON in ```json…``` inside the block. Markdown
- * ends the block at the inner fence's closing line, so only its opening line may be left. */
-export function unwrapInnerFence(payload) {
-  const trimmed = payload.trim();
-  if (!trimmed.startsWith('```') && !trimmed.startsWith('~~~')) return payload;
-  const nl = trimmed.indexOf('\n');
-  if (nl < 0) return payload;
-  let inner = trimmed.slice(nl + 1).trimEnd();
-  if (inner.endsWith('```')) inner = inner.slice(0, -3);
-  return inner.includes('```') ? payload : inner;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Normalizing: the names and shapes models actually write, at schema-known fields only
-
-const TEXT = 'text';
-const NUMBER = 'number';
-const TEXTS = 'texts';
-const NUMBERS = 'numbers';
-const OBJECTS = 'objects';
-const MATRIX = 'matrix';
-
-const COLLECTIONS = [
-  ['bar', 'bars', OBJECTS],
-  ['line', 'series', OBJECTS],
-  ['line', 'x_labels', TEXTS],
-  ['donut', 'parts', OBJECTS],
-  ['stats', 'tiles', OBJECTS],
-  ['table', 'columns', TEXTS],
-  ['heatmap', 'x_labels', TEXTS],
-  ['heatmap', 'y_labels', TEXTS],
-  ['heatmap', 'values', MATRIX],
-  ['treemap', 'items', OBJECTS],
-  ['timeline', 'events', OBJECTS],
-  ['timeline', 'ticks', TEXTS],
-  ['flow', 'nodes', OBJECTS],
-  ['flow', 'edges', OBJECTS],
-  ['layers', 'layers', OBJECTS],
-  ['mockup', 'nodes', OBJECTS],
-];
-
-const PLURALS = [
-  ['bar', 'bars'],
-  ['part', 'parts'],
-  ['tile', 'tiles'],
-  ['column', 'columns'],
-  ['row', 'rows'],
-  ['item', 'items'],
-  ['event', 'events'],
-  ['tick', 'ticks'],
-  ['node', 'nodes'],
-  ['edge', 'edges'],
-  ['layer', 'layers'],
-  ['child', 'children'],
-  ['value', 'values'],
-  ['x_label', 'x_labels'],
-  ['y_label', 'y_labels'],
-  ['milestone', 'events'],
-  ['slice', 'parts'],
-];
-
-const TYPE_ALIASES = new Map([
-  ['bars', 'bar'],
-  ['bar_chart', 'bar'],
-  ['barchart', 'bar'],
-  ['bar_graph', 'bar'],
-  ['column_chart', 'bar'],
-  ['histogram', 'bar'],
-  ['line_chart', 'line'],
-  ['linechart', 'line'],
-  ['area', 'line'],
-  ['doughnut', 'donut'],
-  ['pie', 'donut'],
-  ['pie_chart', 'donut'],
-  ['pie_graph', 'donut'],
-  ['stat', 'stats'],
-  ['statistics', 'stats'],
-  ['metrics', 'stats'],
-  ['kpi', 'stats'],
-  ['kpis', 'stats'],
-  ['heat_map', 'heatmap'],
-  ['matrix', 'heatmap'],
-  ['tree_map', 'treemap'],
-  ['gantt', 'timeline'],
-  ['time_line', 'timeline'],
-  ['roadmap', 'timeline'],
-  ['schedule', 'timeline'],
-  ['flowchart', 'flow'],
-  ['flow_chart', 'flow'],
-  ['diagram', 'flow'],
-  ['graph', 'flow'],
-  ['layer', 'layers'],
-  ['stack', 'layers'],
-  ['tiers', 'layers'],
-  ['wireframe', 'mockup'],
-  ['wire_frame', 'mockup'],
-  ['mock', 'mockup'],
-]);
-
-/** One type's collection under another name. `data` only where a type has one obvious dataset. */
-const FIELD_ALIASES = [
-  ['bar', 'data', 'bars'],
-  ['line', 'data', 'series'],
-  ['line', 'labels', 'x_labels'],
-  ['line', 'categories', 'x_labels'],
-  ['line', 'x_axis', 'x_label'],
-  ['line', 'y_axis', 'y_label'],
-  ['line', 'units', 'unit'],
-  ['donut', 'data', 'parts'],
-  ['donut', 'slices', 'parts'],
-  ['donut', 'segments', 'parts'],
-  ['donut', 'units', 'unit'],
-  ['stats', 'data', 'tiles'],
-  ['stats', 'metrics', 'tiles'],
-  ['stats', 'cards', 'tiles'],
-  ['stats', 'kpis', 'tiles'],
-  ['table', 'data', 'rows'],
-  ['table', 'headers', 'columns'],
-  ['heatmap', 'data', 'values'],
-  ['treemap', 'data', 'items'],
-  ['timeline', 'data', 'events'],
-  ['timeline', 'phases', 'events'],
-  ['timeline', 'milestones', 'events'],
-  ['timeline', 'units', 'unit'],
-  ['flow', 'links', 'edges'],
-  ['flow', 'connections', 'edges'],
-  ['layers', 'tiers', 'layers'],
-  ['bar', 'x_axis', 'x_label'],
-  ['bar', 'y_axis', 'y_label'],
-];
-
-/** Keys a mark carries under another name, per type and collection (`*` for any). */
-const MARK_ALIASES = [
-  ['*', '*', 'name', 'label'],
-  ['*', '*', 'title', 'label'],
-  ['bar', '*', 'x', 'label'],
-  ['bar', '*', 'y', 'value'],
-  ['donut', '*', 'x', 'label'],
-  ['donut', '*', 'y', 'value'],
-  ['treemap', '*', 'x', 'label'],
-  ['treemap', '*', 'y', 'weight'],
-  ['treemap', '*', 'size', 'weight'],
-  ['treemap', '*', 'value', 'weight'],
-  ['line', 'series', 'data', 'values'],
-  ['line', 'series', 'points', 'values'],
-  ['stats', '*', 'change', 'delta'],
-  ['stats', '*', 'sparkline', 'trend'],
-  ['stats', '*', 'data', 'trend'],
-  ['timeline', '*', 'date', 'start'],
-  ['timeline', '*', 'time', 'start'],
-  ['timeline', '*', 'at', 'start'],
-  ['timeline', '*', 'begin', 'start'],
-  ['timeline', '*', 'from', 'start'],
-  ['timeline', '*', 'until', 'end'],
-  ['timeline', '*', 'through', 'end'],
-  ['timeline', '*', 'to', 'end'],
-  ['timeline', '*', 'track', 'lane'],
-  ['timeline', '*', 'swimlane', 'lane'],
-  ['timeline', '*', 'group', 'lane'],
-  ['flow', 'edges', 'source', 'from'],
-  ['flow', 'edges', 'target', 'to'],
-  ['flow', 'edges', 'text', 'label'],
-  ['flow', 'nodes', 'key', 'id'],
-  ['layers', '*', 'contents', 'items'],
-  ['layers', '*', 'components', 'items'],
-  ['layers', '*', 'includes', 'items'],
-  ['table', 'rows', 'data', 'cells'],
-  ['table', 'rows', 'values', 'cells'],
-  ['mockup', '*', 'type', 'kind'],
-  ['mockup', '*', 'name', 'text'],
-  ['mockup', '*', 'title', 'text'],
-  ['mockup', '*', 'body', 'text'],
-  ['mockup', '*', 'content', 'text'],
-  ['mockup', '*', 'items', 'children'],
-  ['mockup', '*', 'nodes', 'children'],
-];
-
-/** Colour words for the six tones; CSS and hex colours stay errors. */
-const TONE_ALIASES = new Map([
-  ['neutral', 'neutral'],
-  ['gray', 'neutral'],
-  ['grey', 'neutral'],
-  ['muted', 'neutral'],
-  ['secondary', 'neutral'],
-  ['default', 'neutral'],
-  ['accent', 'accent'],
-  ['primary', 'accent'],
-  ['purple', 'accent'],
-  ['violet', 'accent'],
-  ['positive', 'positive'],
-  ['green', 'positive'],
-  ['success', 'positive'],
-  ['ok', 'positive'],
-  ['good', 'positive'],
-  ['warning', 'warning'],
-  ['warn', 'warning'],
-  ['yellow', 'warning'],
-  ['orange', 'warning'],
-  ['amber', 'warning'],
-  ['caution', 'warning'],
-  ['negative', 'negative'],
-  ['red', 'negative'],
-  ['danger', 'negative'],
-  ['error', 'negative'],
-  ['fail', 'negative'],
-  ['failure', 'negative'],
-  ['critical', 'negative'],
-  ['info', 'info'],
-  ['blue', 'info'],
-  ['information', 'info'],
-]);
-
-const MOCK_KIND_ALIASES = new Map([
-  ['hstack', 'row'],
-  ['col', 'column'],
-  ['vstack', 'column'],
-  ['stack', 'column'],
-  ['box', 'column'],
-  ['container', 'column'],
-  ['div', 'column'],
-  ['section', 'column'],
-  ['group', 'column'],
-  ['panel', 'card'],
-  ['sheet', 'card'],
-  ['modal', 'card'],
-  ['dialog', 'card'],
-  ['popup', 'card'],
-  ['screen', 'card'],
-  ['label', 'text'],
-  ['heading', 'text'],
-  ['h1', 'text'],
-  ['h2', 'text'],
-  ['h3', 'text'],
-  ['paragraph', 'text'],
-  ['p', 'text'],
-  ['span', 'text'],
-  ['caption', 'text'],
-  ['text_field', 'input'],
-  ['textfield', 'input'],
-  ['field', 'input'],
-  ['search', 'input'],
-  ['search_bar', 'input'],
-  ['textarea', 'input'],
-  ['checkbox', 'toggle'],
-  ['switch', 'toggle'],
-  ['radio', 'toggle'],
-  ['slider', 'progress'],
-  ['spinner', 'progress'],
-  ['loader', 'progress'],
-  ['img', 'image'],
-  ['picture', 'image'],
-  ['photo', 'image'],
-  ['placeholder', 'image'],
-  ['icon', 'avatar'],
-  ['tag', 'badge'],
-  ['chip', 'badge'],
-  ['pill', 'badge'],
-  ['link', 'button'],
-  ['cta', 'button'],
-  ['hr', 'divider'],
-  ['separator', 'divider'],
-  ['spacer', 'divider'],
-  ['line', 'divider'],
-  ['stat', 'metric'],
-  ['kpi', 'metric'],
-  ['counter', 'metric'],
-  ['header', 'nav'],
-  ['footer', 'nav'],
-  ['toolbar', 'nav'],
-  ['navbar', 'nav'],
-  ['nav_bar', 'nav'],
-  ['menu', 'nav'],
-  ['menubar', 'nav'],
-  ['menu_bar', 'nav'],
-  ['sidebar', 'nav'],
-  ['tabbar', 'nav'],
-  ['tab_bar', 'nav'],
-  ['tab', 'tabs'],
-  ['segmented', 'tabs'],
-  ['segmented_control', 'tabs'],
-  ['ul', 'list'],
-  ['ol', 'list'],
-  ['window', 'frame'],
-  ['app', 'frame'],
-]);
-
-const MOCK_DEVICE_ALIASES = new Map([
-  ['ios', 'phone'],
-  ['iphone', 'phone'],
-  ['mobile', 'phone'],
-  ['mac', 'window'],
-  ['desktop', 'window'],
-  ['app', 'window'],
-  ['web', 'browser'],
-  ['site', 'browser'],
-  ['page', 'browser'],
-  ['ipad', 'tablet'],
-]);
-
-/** Every field and alias, for folding a wrong-case key to its spelling. */
-const KNOWN_KEYS = new Set(
-  (
-    'version title summary type bars x_label y_label x_labels y_labels values items nodes series area unit parts tiles ' +
-    'columns rows events ticks edges layers data slices segments metrics cards kpis headers links connections tiers ' +
-    'phases milestones labels categories x_axis y_axis units description subtitle name heading label value weight tone ' +
-    'color colour text kind children device start end lane id detail group cells delta trend from to x y points change ' +
-    'sparkline size date time at begin until through track swimlane key body content contents components includes ' +
-    'source target bar part tile column row item event tick node edge layer child milestone slice'
-  ).split(' '),
-);
-
-const spelled = (name) => name.trim().toLowerCase().replace(/[- ]/g, '_');
-
-function toneAlias(name) {
-  return TONE_ALIASES.get(spelled(name)) || null;
-}
-
-/** "Title" → "title", unless the right spelling is already taken. */
-function foldKeyCase(o) {
-  for (const key of Object.keys(o).sort()) {
-    const lower = key.toLowerCase();
-    if (lower !== key && KNOWN_KEYS.has(lower) && !has(o, lower)) {
-      o[lower] = o[key];
-      delete o[key];
-    }
-  }
-}
-
-function rename(o, from, to) {
-  if (!has(o, from)) return;
-  const value = o[from];
-  delete o[from];
-  if (has(o, to)) {
-    if (!deepEqual(o[to], value)) throw invalid(`conflicting \`${from}\` and \`${to}\``);
-  } else {
-    o[to] = value;
-  }
-}
-
-/** A number a model dressed up: commas, a currency sign, a percent sign or a k/M/B scale, dropped
- * only when what's left is still one number ("1,200" yes, "1,2,3" no). */
-export function looseNumber(input) {
-  let text = input.trim();
-  if (/^[$€£¥]/.test(text)) text = text.slice(1).trimStart();
-  if (text.endsWith('%')) text = text.slice(0, -1).trimEnd();
-  let scale = 1;
-  // Lowercase k and uppercase M/B only: "m" and "b" mean too many other things.
-  const last = text[text.length - 1];
-  if ((last === 'k' || last === 'K' || last === 'M' || last === 'B') && text.length > 1) {
-    scale = last === 'M' ? 1e6 : last === 'B' ? 1e9 : 1e3;
-    text = text.slice(0, -1).trimEnd();
-  }
-  if (text.includes(',')) {
-    const parts = text.split('.');
-    if (parts.length > 2 || (parts.length === 2 && !/^\d*$/.test(parts[1]))) return null;
-    const [int, frac = ''] = parts;
-    const groups = (int.startsWith('-') ? int.slice(1) : int).split(',');
-    const head = groups.shift();
-    if (!/^\d{1,3}$/.test(head) || !groups.every((g) => /^\d{3}$/.test(g))) return null;
-    text = `${text.startsWith('-') ? '-' : ''}${head}${groups.join('')}${frac ? `.${frac}` : ''}`;
-  }
-  if (!/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(text)) return null;
-  const n = Number(text) * scale;
-  return Number.isFinite(n) ? n : null;
-}
-
-/** Endpoints that already carry an order: ISO dates and years (0), months (1), weekdays (2),
- * quarters (3). Endpoints from different vocabularies don't sort together. */
-export function timeRank(input) {
-  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-  const WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-  const int = (s) => (/^\d{1,18}$/.test(s) ? Number(s) : null);
-  const text = input.trim();
-  if (text.length >= 4 && /^[\d-]+$/.test(text) && !text.includes('--')) {
-    const [year, m, d, ...rest] = text.split('-');
-    const month = m === undefined ? 0 : int(m);
-    const day = d === undefined ? 0 : int(d);
-    if (month === null || day === null) return null;
-    if (year.length === 4 && rest.length === 0 && month <= 12 && day <= 31) return [0, int(year) * 400 + month * 32 + day];
-    return null;
-  }
-  const tokens = text.toLowerCase().split(/[^a-z0-9]/).filter(Boolean);
-  const year = tokens.map((t) => (t.length === 4 ? int(t) : null)).find((y) => y !== null) ?? null;
-  for (const t of tokens) {
-    const month = MONTHS.findIndex((m) => t.length >= 3 && m.startsWith(t));
-    if (month >= 0) return [1, (year ?? 0) * 100 + month];
-  }
-  if (tokens.length === 1) {
-    const day = WEEKDAYS.findIndex((d) => tokens[0].length >= 3 && d.startsWith(tokens[0]));
-    if (day >= 0) return [2, day];
-  }
-  const q = /^q(\d+)$/.exec(tokens[0] || '');
-  if (q && Number(q[1]) >= 1 && Number(q[1]) <= 4 && tokens.slice(1).every((t) => int(t) !== null)) return [3, (year ?? 0) * 10 + Number(q[1])];
-  return null;
-}
-
-/** `value` in `shape` where that's meaningful; anything else as it was (and an error later). */
-function coerce(value, shape) {
-  switch (shape) {
-    case TEXT:
-      if (typeof value === 'number') return String(value);
-      if (Array.isArray(value)) {
-        // Only strings and numbers: flattening objects would hide a schema error.
-        const items = value.map((v) => (typeof v === 'number' ? String(v) : v));
-        return items.every((v) => typeof v === 'string') ? items.join(' ') : items;
-      }
-      return value;
-    case NUMBER:
-      if (typeof value === 'string') {
-        const n = looseNumber(value);
-        return n === null ? value : n;
-      }
-      return value;
-    case TEXTS:
-    case NUMBERS:
-    case OBJECTS: {
-      const single = shape === OBJECTS ? isObject(value) : typeof value === 'string' || typeof value === 'number';
-      const list = single ? [value] : value;
-      if (!Array.isArray(list)) return list;
-      if (shape === TEXTS) return list.map((v) => (typeof v === 'number' ? String(v) : v));
-      if (shape === NUMBERS) return list.map((v) => coerce(v, NUMBER));
-      return list;
-    }
-    case MATRIX:
-      return Array.isArray(value) ? value.map((row) => coerce(row, NUMBERS)) : value;
-    default:
-      return value;
-  }
-}
-
-function fields(o, rules) {
-  for (const [from, to] of PLURALS) if (rules.some(([field]) => field === to)) rename(o, from, to);
-  for (const [field, shape] of rules) if (has(o, field)) o[field] = coerce(o[field], shape);
-}
-
-function normalizeTone(o) {
-  for (const alias of ['color', 'colour']) {
-    if (typeof o[alias] === 'string' && toneAlias(o[alias])) rename(o, alias, 'tone');
-  }
-  if (typeof o.tone === 'string') {
-    const tone = toneAlias(o.tone);
-    if (!tone) throw invalid(`\`tone\` must be one of neutral, accent, positive, warning, negative, info (got \`${o.tone}\`)`);
-    o.tone = tone;
-  }
-}
-
-/** A mockup node's `kind` and `device` in the schema's spellings, aliased or inferred. */
-function normalizeMockNode(o) {
-  if (typeof o.kind === 'string') {
-    let name = spelled(o.kind);
-    name = MOCK_KIND_ALIASES.get(name) || name;
-    if (!MOCK_KINDS.includes(name)) throw invalid(`\`${o.kind}\` isn’t a mockup kind`);
-    o.kind = name;
-  } else if (o.kind === undefined || o.kind === null) {
-    if (has(o, 'device')) o.kind = 'frame';
-    else if (has(o, 'children')) o.kind = 'column';
-    else if (has(o, 'text')) o.kind = 'text';
-    else throw invalid('a mockup node needs a `kind`');
-  }
-  if (typeof o.device === 'string') {
-    let name = spelled(o.device);
-    name = MOCK_DEVICE_ALIASES.get(name) || name;
-    if (!MOCK_DEVICES.includes(name)) throw invalid(`\`${o.device}\` isn’t a mockup device`);
-    o.device = name;
-  }
-}
-
-/** The renaming half of a mark's normalizing: keys, synonyms, tone names, mockup kinds. */
-function shapeMark(o, kind, field) {
-  foldKeyCase(o);
-  for (const [k, f, from, to] of MARK_ALIASES) {
-    const applies = (k === '*' ? kind !== 'mockup' : k === kind) && (f === '*' || f === field);
-    if (applies) rename(o, from, to);
-  }
-  normalizeTone(o);
-  if (kind === 'mockup') normalizeMockNode(o);
-}
-
-function normalizeMark(mark, kind, field, ticks) {
-  if (!isObject(mark)) return;
-  shapeMark(mark, kind, field);
-  const rules = [['label', TEXT]];
-  switch (kind) {
-    case 'bar':
-    case 'donut':
-      rules.push(['value', NUMBER]);
-      break;
-    case 'treemap':
-      rules.push(['weight', NUMBER]);
-      break;
-    case 'line':
-      rules.push(['values', NUMBERS]);
-      break;
-    case 'stats':
-      rules.push(['value', TEXT], ['delta', TEXT], ['trend', NUMBERS]);
-      break;
-    case 'timeline':
-      rules.push(['lane', TEXT]);
-      for (const key of ['start', 'end']) {
-        if (!has(mark, key)) continue;
-        if (!ticks) mark[key] = coerce(mark[key], NUMBER);
-        else if (typeof mark[key] === 'number' && ticks.includes(String(mark[key]))) mark[key] = String(mark[key]);
-      }
-      break;
-    case 'flow':
-      rules.push(['detail', TEXT], ['group', TEXT]);
-      if (field === 'nodes' && !has(mark, 'label') && typeof mark.id === 'string') mark.label = mark.id;
-      break;
-    case 'layers':
-      rules.push(['detail', TEXT], ['items', TEXTS]);
-      break;
-    case 'mockup':
-      rules.push(['text', TEXT], ['value', TEXT], ['children', OBJECTS]);
-      break;
-  }
-  fields(mark, rules);
-  if (kind === 'mockup') {
-    // A toggle's value written as a boolean is its on/off state.
-    if (mark.kind === 'toggle' && typeof mark.value === 'boolean') mark.value = mark.value ? 'on' : 'off';
-    if (Array.isArray(mark.children)) for (const child of mark.children) normalizeMark(child, kind, 'children', null);
-  }
-}
-
-/** Fold what a model wrote toward the schema: no data is invented, truncated, sorted, split or
- * dropped, and what stays ambiguous stays an error. */
-function normalize(o) {
-  if (!isObject(o)) return;
-  foldKeyCase(o);
-  // A null reads as "not given": the defaults and inference below apply.
-  for (const key of ['version', 'type', 'title', 'summary']) if (o[key] === null) delete o[key];
-  // A type is inferable only from a unique, type-specific collection. Never guess an axis.
-  if (!has(o, 'type')) {
-    const candidates = [
-      ['bar', 'bars'],
-      ['line', 'series'],
-      ['donut', 'parts'],
-      ['stats', 'tiles'],
-      ['table', 'rows'],
-      ['heatmap', 'y_labels'],
-      ['treemap', 'items'],
-      ['timeline', 'events'],
-      ['layers', 'layers'],
-    ].filter(([, field]) => has(o, field) || PLURALS.some(([from, to]) => to === field && has(o, from)));
-    if (candidates.length === 1) o.type = candidates[0][0];
-    if (!has(o, 'type')) {
-      // A field alias only one type uses ("links": a flow's edges) gives it away; "data" doesn't.
-      const kinds = [
-        ...new Set(
-          FIELD_ALIASES.filter(([, from]) => has(o, from) && FIELD_ALIASES.filter(([, other]) => other === from).length === 1).map(([k]) => k),
-        ),
-      ];
-      if (kinds.length === 1) o.type = kinds[0];
-    }
-  }
-  if (has(o, 'type')) o.type = coerce(o.type, TEXT);
-  if (typeof o.type === 'string') {
-    const name = spelled(o.type);
-    o.type = TYPE_ALIASES.get(name) || name;
-    if (name === 'area') {
-      if (has(o, 'area') && o.area !== true) throw invalid('type `area` conflicts with `area`');
-      o.area = true;
-    }
-  }
-  const kind = typeof o.type === 'string' ? o.type : '';
-  if (!TYPES.includes(kind)) return;
-  if (!has(o, 'version')) o.version = VERSION;
-  rename(o, 'name', 'title');
-  rename(o, 'heading', 'title');
-  rename(o, 'description', 'summary');
-  rename(o, 'subtitle', 'summary');
-  for (const [k, from, to] of FIELD_ALIASES) if (k === kind) rename(o, from, to);
-  fields(o, [
-    ['version', NUMBER],
-    ['title', TEXT],
-    ['summary', TEXT],
-    ['unit', TEXT],
-  ]);
-  // Reuse the metadata given, never made-up titles.
-  if (!has(o, 'summary') && typeof o.title === 'string') o.summary = o.title;
-  if (!has(o, 'title') && typeof o.summary === 'string') o.title = o.summary;
-  const rules = COLLECTIONS.filter(([k]) => k === kind).map(([, field, shape]) => [field, shape]);
-  if (kind === 'bar') rules.push(['x_label', TEXT], ['y_label', TEXT]);
-  else if (kind === 'line') rules.push(['y_label', TEXT]);
-  else if (kind === 'table') rename(o, 'row', 'rows');
-  else if (kind === 'timeline') {
-    rename(o, 'tick', 'ticks');
-    // A string isn't a set of ticks. It's a numeric axis's unit only when every endpoint given
-    // is a number; otherwise the ambiguity stays an error.
-    if (typeof o.ticks === 'string') {
-      const events = has(o, 'events') ? o.events : o.event;
-      const list = Array.isArray(events) ? events : isObject(events) ? [events] : [];
-      const numeric =
-        list.length > 0 &&
-        list.every((e) => has(e, 'start') && ['start', 'end'].filter((k) => has(e, k)).every((k) => typeof coerce(e[k], NUMBER) === 'number'));
-      if (!numeric) throw invalid('`ticks` must be an array of axis labels; use `unit` for a numeric axis unit');
-      const unit = o.ticks;
-      delete o.ticks;
-      if (has(o, 'unit') && !deepEqual(o.unit, unit)) throw invalid('conflicting `ticks` and `unit`');
-      o.unit = unit;
-    }
-  }
-  fields(o, rules);
-  // Mark key aliases ("from" → "start") settle before ticks are derived.
-  for (const [field, shape] of rules) {
-    if (shape !== OBJECTS || !Array.isArray(o[field])) continue;
-    for (const mark of o[field]) if (isObject(mark)) shapeMark(mark, kind, field);
-  }
-  if (kind === 'heatmap' && Array.isArray(o.values) && Array.isArray(o.x_labels) && Array.isArray(o.y_labels)) {
-    // One row per y label. Rows that run one per x label are transposed, unless they could
-    // already be right (a square grid stays put).
-    const matrix = o.values.map((row) => (Array.isArray(row) ? row.slice() : []));
-    const x = o.x_labels.length;
-    const y = o.y_labels.length;
-    const fits = (m, w, h) => m.length === h && m.every((row) => row.length === w);
-    if (fits(matrix, y, x) && !fits(matrix, x, y)) {
-      const flipped = Array.from({ length: y }, () => []);
-      for (const row of matrix) row.forEach((cell, c) => flipped[c].push(cell));
-      o.values = flipped;
-    } else if (!fits(matrix, x, y) && x > 1 && matrix.length === x * y && matrix.every((row) => row.length === 1)) {
-      // A flat row-major list chunked to fill the grid.
-      const flat = matrix.map((row) => row[0]);
-      o.values = Array.from({ length: y }, (_, r) => flat.slice(r * x, r * x + x));
-    }
-  }
-  if (
-    kind === 'timeline' &&
-    !has(o, 'ticks') &&
-    Array.isArray(o.events) &&
-    o.events.length > 0 &&
-    o.events.every((e) => typeof e?.start === 'string' && (e.end === undefined || e.end === null || typeof e.end === 'string'))
-  ) {
-    // Every endpoint a string and no ticks: the endpoints are the axis, unless every one is a
-    // dressed-up number. Dates, months, weekdays or quarters sort into their order; anything
-    // else keeps the order of first appearance.
-    let ordered = [];
-    for (const e of o.events) {
-      for (const key of ['start', 'end']) if (typeof e[key] === 'string' && !ordered.includes(e[key])) ordered.push(e[key]);
-    }
-    if (!ordered.every((p) => looseNumber(p) !== null)) {
-      const ranks = ordered.map(timeRank);
-      if (ranks.every(Boolean) && ranks.every((r) => r[0] === ranks[0][0])) {
-        ordered = ranks
-          .map((r, i) => [r[1], ordered[i]])
-          .sort((a, b) => a[0] - b[0])
-          .map((r) => r[1]);
-      }
-      o.ticks = ordered;
-    }
-  }
-  const ticks = Array.isArray(o.ticks) ? o.ticks : null;
-  for (const [field, shape] of rules) {
-    if (shape !== OBJECTS || !Array.isArray(o[field])) continue;
-    for (const mark of o[field]) normalizeMark(mark, kind, field, ticks);
-  }
-  // Toned table rows get mark aliases and colour words too.
-  if (kind === 'table' && Array.isArray(o.rows)) for (const row of o.rows) normalizeMark(row, 'table', 'rows', null);
 }
 
 function rejectUnknownTopLevelFields(o) {
@@ -966,15 +248,16 @@ function content(o) {
   const opt = (key, read) => optional(o, key, read);
   switch (o.type) {
     case 'bar':
-      return { bars: req('bars', (v) => list(v, mark('BarMark', 'value'))), x_label: opt('x_label', str), y_label: opt('y_label', str) };
+      return { bars: req('bars', (v) => list(v, mark('BarMark', 'value'))), x_label: opt('x_label', str), y_label: opt('y_label', str), unit: opt('unit', str) };
     case 'heatmap':
       return {
         x_labels: req('x_labels', (v) => list(v, str)),
         y_labels: req('y_labels', (v) => list(v, str)),
         values: req('values', (v) => list(v, (r) => list(r, num))),
+        unit: opt('unit', str),
       };
     case 'treemap':
-      return { items: req('items', (v) => list(v, mark('TreemapItem', 'weight'))) };
+      return { items: req('items', (v) => list(v, mark('TreemapItem', 'weight'))), unit: opt('unit', str) };
     case 'mockup':
       return { nodes: req('nodes', (v) => list(v, mockNode)) };
     case 'line': {
@@ -983,6 +266,7 @@ function content(o) {
         x_labels: req('x_labels', (v) => list(v, str)),
         series: req('series', (v) => list(v, (s) => struct(s, 'LineSeries', { label: str, values: (x) => list(x, num), 'tone?': tone }))),
         area: o.area === true,
+        x_label: opt('x_label', str),
         y_label: opt('y_label', str),
         unit: opt('unit', str),
       };
@@ -1059,7 +343,10 @@ function short(field, value) {
 const shortOptional = (field, value) => value !== undefined && short(field, value);
 
 function labels(field, values, brief) {
-  values.forEach((v, i) => (brief ? short(`${field}[${i}]`, v) : textField(`${field}[${i}]`, v, true)));
+  values.forEach((v, i) => {
+    textField(`${field}[${i}]`, v, false);
+    if (brief && chars(v) > MAX_SHORT_CHARS) throw invalid(`${field}[${i}] is over ${MAX_SHORT_CHARS} characters`);
+  });
 }
 
 function number(field, value) {
@@ -1088,18 +375,11 @@ function timeAt(field, point, ticks) {
   return i;
 }
 
-/** A progress node's `value` ("64", "64%") as a fraction, when it is one. */
-export function progressFraction(value) {
-  const text = value.trim().replace(/%+$/, '').trim();
-  const n = Number(text);
-  return text !== '' && Number.isFinite(n) && n >= 0 && n <= 100 ? n / 100 : null;
-}
-
 function validateNode(node, depth, inFrame, count, path) {
   if (depth > MAX_MOCK_DEPTH) throw invalid(`${path} exceeds maximum mockup depth ${MAX_MOCK_DEPTH}`);
   count.n += 1;
   if (count.n > MAX_MARKS) throw invalid(`mockup has more than ${MAX_MARKS} nodes`);
-  optionalText(`${path}.text`, node.text);
+  if (node.text !== undefined) textField(`${path}.text`, node.text, false);
   optionalText(`${path}.value`, node.value);
   if (!MOCK_CONTAINERS.includes(node.kind) && node.children.length) throw invalid(`${path} leaf node cannot have children`);
   if ((node.device !== undefined) !== (node.kind === 'frame')) throw invalid(`${path} \`device\` belongs on a frame, and every frame needs one`);
@@ -1107,7 +387,7 @@ function validateNode(node, depth, inFrame, count, path) {
     if (node.value !== undefined) throw invalid(`${path} ${what} cannot have a value`);
   };
   const needs = (v, field) => {
-    if (v === undefined || v.trim() === '') throw invalid(`${field} is required`);
+    if (v === undefined) throw invalid(`${field} is required`);
   };
   switch (node.kind) {
     case 'row':
@@ -1171,26 +451,28 @@ export function validate(viz) {
       optionalText('y_label', viz.y_label);
       shortOptional('unit', viz.unit);
       viz.bars.forEach((b, i) => {
-        textField(`bars[${i}].label`, b.label, true);
+        textField(`bars[${i}].label`, b.label, false);
         number(`bars[${i}].value`, b.value);
       });
       break;
     case 'heatmap': {
       const { x_labels: xs, y_labels: ys, values } = viz;
       if (!xs.length || !ys.length) throw invalid('heatmap axes must be nonempty');
-      if (xs.length * ys.length > MAX_MARKS) throw invalid(`heatmap has more than ${MAX_MARKS} cells`);
+      if (xs.length > MAX_HEAT_COLUMNS || xs.length * ys.length > MAX_HEAT_CELLS) throw invalid(`heatmap has more than ${MAX_HEAT_CELLS} cells or ${MAX_HEAT_COLUMNS} columns`);
+      shortOptional('unit', viz.unit);
       if (values.length !== ys.length || values.some((r) => r.length !== xs.length)) {
         throw invalid('heatmap values must have one row per y label and one value per x label');
       }
-      xs.forEach((l, i) => textField(`x_labels[${i}]`, l, true));
-      ys.forEach((l, i) => textField(`y_labels[${i}]`, l, true));
+      xs.forEach((l, i) => textField(`x_labels[${i}]`, l, false));
+      ys.forEach((l, i) => textField(`y_labels[${i}]`, l, false));
       values.forEach((r, ri) => r.forEach((v, c) => number(`values[${ri}][${c}]`, v)));
       break;
     }
     case 'treemap':
       dataset('treemap', viz.items.length);
+      shortOptional('unit', viz.unit);
       viz.items.forEach((item, i) => {
-        textField(`items[${i}].label`, item.label, true);
+        textField(`items[${i}].label`, item.label, false);
         number(`items[${i}].weight`, item.weight);
         if (item.weight <= 0) throw invalid(`items[${i}].weight must be positive`);
       });
@@ -1203,13 +485,14 @@ export function validate(viz) {
     }
     case 'line':
       if (viz.x_labels.length < 2) throw invalid('line needs at least two x labels');
-      dataset('line x_labels', viz.x_labels.length);
+      if (viz.x_labels.length > MAX_LINE_POINTS) throw invalid(`line has more than ${MAX_LINE_POINTS} points`);
       labels('x_labels', viz.x_labels, false);
+      optionalText('x_label', viz.x_label);
       optionalText('y_label', viz.y_label);
       shortOptional('unit', viz.unit);
       if (!viz.series.length || viz.series.length > MAX_SERIES) throw invalid(`line needs 1 to ${MAX_SERIES} series`);
       viz.series.forEach((s, i) => {
-        textField(`series[${i}].label`, s.label, true);
+        textField(`series[${i}].label`, s.label, false);
         if (s.values.length !== viz.x_labels.length) throw invalid(`series[${i}] must have one value per x label`);
         s.values.forEach((v, p) => number(`series[${i}].values[${p}]`, v));
       });
@@ -1218,15 +501,16 @@ export function validate(viz) {
       if (!viz.parts.length || viz.parts.length > MAX_PARTS) throw invalid(`donut needs 1 to ${MAX_PARTS} parts`);
       shortOptional('unit', viz.unit);
       viz.parts.forEach((p, i) => {
-        textField(`parts[${i}].label`, p.label, true);
+        textField(`parts[${i}].label`, p.label, false);
         number(`parts[${i}].value`, p.value);
-        if (p.value <= 0) throw invalid(`parts[${i}].value must be positive`);
+        if (p.value < 0) throw invalid(`parts[${i}].value must not be negative`);
       });
+      if (viz.parts.every((p) => p.value === 0)) throw invalid('donut needs a part above 0');
       break;
     case 'stats':
       if (!viz.tiles.length || viz.tiles.length > MAX_TILES) throw invalid(`stats needs 1 to ${MAX_TILES} tiles`);
       viz.tiles.forEach((t, i) => {
-        textField(`tiles[${i}].label`, t.label, true);
+        textField(`tiles[${i}].label`, t.label, false);
         short(`tiles[${i}].value`, t.value);
         shortOptional(`tiles[${i}].delta`, t.delta);
         if (t.trend) {
@@ -1252,7 +536,7 @@ export function validate(viz) {
       if (!events.length || events.length > MAX_EVENTS) throw invalid(`timeline needs 1 to ${MAX_EVENTS} events`);
       shortOptional('unit', viz.unit);
       if (ticks) {
-        if (!ticks.length || ticks.length > MAX_MARKS) throw invalid(`timeline ticks need 1 to ${MAX_MARKS} labels`);
+        if (!ticks.length || ticks.length > MAX_TICKS) throw invalid(`timeline ticks need 1 to ${MAX_TICKS} labels`);
         labels('ticks', ticks, true);
         ticks.forEach((t, i) => {
           if (ticks.slice(0, i).includes(t)) throw invalid(`ticks[${i}] repeats \`${t}\``);
@@ -1260,7 +544,7 @@ export function validate(viz) {
       }
       const lanes = [];
       events.forEach((e, i) => {
-        textField(`events[${i}].label`, e.label, true);
+        textField(`events[${i}].label`, e.label, false);
         if (e.lane !== undefined) {
           short(`events[${i}].lane`, e.lane);
           if (!lanes.includes(e.lane)) lanes.push(e.lane);
@@ -1268,25 +552,20 @@ export function validate(viz) {
         const start = timeAt(`events[${i}].start`, e.start, ticks);
         if (e.end !== undefined && timeAt(`events[${i}].end`, e.end, ticks) < start) throw invalid(`events[${i}] ends before it starts`);
       });
-      if (lanes.length > MAX_LAYERS) throw invalid(`timeline has more than ${MAX_LAYERS} lanes`);
+      if (lanes.length > MAX_LANES) throw invalid(`timeline has more than ${MAX_LANES} lanes`);
       break;
     }
     case 'flow': {
       const { nodes, edges } = viz;
       if (!nodes.length || nodes.length > MAX_FLOW_NODES) throw invalid(`flow needs 1 to ${MAX_FLOW_NODES} nodes`);
       if (edges.length > MAX_FLOW_EDGES) throw invalid(`flow has more than ${MAX_FLOW_EDGES} edges`);
-      const groups = [];
       nodes.forEach((n, i) => {
         identifier(`nodes[${i}].id`, n.id);
         if (nodes.slice(0, i).some((m) => m.id === n.id)) throw invalid(`nodes[${i}].id \`${n.id}\` is not unique`);
-        textField(`nodes[${i}].label`, n.label, true);
+        textField(`nodes[${i}].label`, n.label, false);
         optionalText(`nodes[${i}].detail`, n.detail);
-        if (n.group !== undefined) {
-          short(`nodes[${i}].group`, n.group);
-          if (!groups.includes(n.group)) groups.push(n.group);
-        }
+        shortOptional(`nodes[${i}].group`, n.group);
       });
-      if (groups.length > MAX_FLOW_GROUPS) throw invalid(`flow has more than ${MAX_FLOW_GROUPS} groups`);
       edges.forEach((e, i) => {
         for (const [end, id] of [
           ['from', e.from],
@@ -1303,7 +582,7 @@ export function validate(viz) {
     case 'layers':
       if (!viz.layers.length || viz.layers.length > MAX_LAYERS) throw invalid(`layers needs 1 to ${MAX_LAYERS} layers`);
       viz.layers.forEach((l, i) => {
-        textField(`layers[${i}].label`, l.label, true);
+        textField(`layers[${i}].label`, l.label, false);
         optionalText(`layers[${i}].detail`, l.detail);
         if (l.items.length > MAX_LAYER_ITEMS) throw invalid(`layers[${i}] has more than ${MAX_LAYER_ITEMS} items`);
         labels(`layers[${i}].items`, l.items, true);
@@ -1312,25 +591,70 @@ export function validate(viz) {
   }
 }
 
-/** Parse and validate a block's JSON (without its fence): the visualization, or a `VizError`. */
-export function parse(payload) {
+/** Exactly the schema, exactly as documented. */
+function strict(payload) {
   const bytes = byteLength(payload);
   if (bytes > MAX_PAYLOAD_BYTES) throw new VizError('too_large', null, { bytes });
   let value;
   try {
-    value = JSON.parse(tidy(payload));
+    value = JSON.parse(payload);
   } catch (err) {
     throw jsonError(String(err.message || err).replace(/^JSON\.parse: /, ''));
   }
-  normalize(value);
   rejectUnknownTopLevelFields(value);
   const viz = deserialize(value);
   validate(viz);
   return viz;
 }
 
+/** Read a finished block's JSON (without its fence) as a picture: `{viz, notes, whole}`. There
+ * is always one: a block the strict reader refuses is repaired, drawn in part, drawn as another
+ * type, listed or, at the last, shown as its own text. `notes` say what that left out; `whole`
+ * has the text that was cut to fit, as [cut, whole] pairs. */
+export function read(payload) {
+  const reading = lenient(payload);
+  if (!reading.repeats) {
+    try {
+      return { viz: strict(payload), notes: [], whole: [] };
+    } catch (err) {
+      if (!(err instanceof VizError)) throw err;
+    }
+  }
+  const { viz, notes, whole } = salvage(payload, reading);
+  return { viz, notes, whole };
+}
+
+/** Parse a block's JSON that can be drawn as it was meant: one the strict reader takes, or one
+ * whose slips have only one reading, with nothing left out. Anything else throws a `VizError`
+ * here, though `read` still draws it. */
+export function parse(payload) {
+  let error;
+  if (byteLength(payload) <= MAX_PAYLOAD_BYTES) {
+    const reading = lenient(payload);
+    try {
+      const viz = strict(payload);
+      if (!reading.repeats) return viz;
+      error = jsonError('a key is repeated');
+    } catch (err) {
+      error = err;
+    }
+    const salvaged = salvage(payload, reading);
+    if (salvaged.asAsked) return salvaged.viz;
+    throw error;
+  }
+  return strict(payload);
+}
+
 // ---------------------------------------------------------------------------------------------
 // A block still being written
+
+/** A trek-viz fence, the second fence opened inside it, what that holds, and both closing lines. */
+const NESTED = /^([ \t]*(`{3,}|~{3,})[ \t]*trek-viz[^\n]*\n)(?:[ \t]*\n)*[ \t]*(`{3,}|~{3,})[ \t]*\w+[ \t]*\n((?:(?![ \t]*(?:```|~~~))[^\n]*\n)*)[ \t]*\3[ \t]*\n(?:[ \t]*\n)*[ \t]*\2[ \t]*$/gm;
+
+/** `markdown` with the ```json fence models sometimes open inside a trek-viz block taken out.
+ * Left in, the inner closing line would end the block and the outer one start a code block that
+ * takes in the rest of the answer. */
+export const unnest = (markdown) => (markdown.includes('trek-viz') ? markdown.replace(NESTED, '$1$4$2') : markdown);
 
 /** What can be read from a block's JSON as far as it has arrived: its type and title once each
  * is written in full, and the visualization as far as it's written in whole marks (the text cut
@@ -1456,6 +780,9 @@ export function formatNumber(value) {
   if (a >= 1e9) return compact(1e9, 'B');
   if (a >= 1e6) return compact(1e6, 'M');
   if (a >= 1e4) return compact(1e3, 'K');
+  // Too small for two decimals: its own first two digits, so it never reads as zero.
+  if (a > 0 && a < 1e-6) return value.toExponential(1).replace('.0e', 'e');
+  if (a > 0 && a < 0.01) return value.toFixed(1 - Math.floor(Math.log10(a))).replace(/0+$/, '');
   const decimals = Math.abs(value % 1) < 1e-9 ? 0 : Math.abs((value * 10) % 1) < 1e-9 ? 1 : 2;
   return group(value.toFixed(decimals)).replace(/^-(0(\.0+)?)$/, '$1');
 }
@@ -1469,7 +796,7 @@ export function formatExact(value) {
 
 /** A tick label: as many decimals as the step needs, and no more. */
 export function formatTick(value, step) {
-  if (Math.abs(value) >= 1e4) return formatNumber(value);
+  if (Math.abs(value) >= 1e4 || (step > 0 && step < 1e-5)) return formatNumber(value);
   let decimals = 6;
   for (let d = 0; d < 6; d++) {
     if (Math.abs((step * 10 ** d) % 1) < 1e-6) {
@@ -1478,14 +805,6 @@ export function formatTick(value, step) {
     }
   }
   return group(value.toFixed(decimals)).replace(/^-(0(\.0+)?)$/, '$1');
-}
-
-/** `text` with its unit: currency before, a percent sign tight after, anything else spaced. */
-export function withUnit(text, unit) {
-  if (!unit) return text;
-  if (['$', '€', '£', '¥'].includes(unit)) return text.startsWith('-') ? `-${unit}${text.slice(1)}` : `${unit}${text}`;
-  if (unit === '%') return `${text}%`;
-  return `${text} ${unit}`;
 }
 
 /** A share of a whole: "25.4%". */
@@ -1498,6 +817,9 @@ export function share(part, total, decimals = 1) {
 
 const cellText = (c) => (typeof c === 'number' ? (c % 1 === 0 && Math.abs(c) < 1e15 ? c.toFixed(0) : String(c)) : c);
 
+/** What a table shows for a value that isn't there. */
+export const NONE = '—';
+
 /** The values behind `viz` as `{ columns, rows }`, for every type with values (not a mockup). */
 export function dataTable(viz) {
   const time = (t) => t;
@@ -1505,7 +827,10 @@ export function dataTable(viz) {
     case 'bar':
       return { columns: [viz.y_label || 'Label', viz.x_label || 'Value'], rows: viz.bars.map((b) => [b.label, b.value]) };
     case 'line':
-      return { columns: ['', ...viz.series.map((s) => s.label)], rows: viz.x_labels.map((x, i) => [x, ...viz.series.map((s) => s.values[i])]) };
+      return {
+        columns: [viz.x_label || '', ...viz.series.map((s) => s.label)],
+        rows: viz.x_labels.map((x, i) => [x, ...viz.series.map((s) => s.values[i] ?? NONE)]),
+      };
     case 'donut': {
       const total = viz.parts.reduce((t, p) => t + p.value, 0);
       return { columns: ['Part', 'Value', 'Share'], rows: viz.parts.map((p) => [p.label, p.value, share(p.value, total)]) };
@@ -1515,7 +840,7 @@ export function dataTable(viz) {
     case 'table':
       return { columns: viz.columns, rows: viz.rows.map((r) => r.cells) };
     case 'heatmap':
-      return { columns: ['', ...viz.x_labels], rows: viz.y_labels.map((y, i) => [y, ...viz.values[i]]) };
+      return { columns: ['', ...viz.x_labels], rows: viz.y_labels.map((y, i) => [y, ...viz.values[i].map((v) => v ?? NONE)]) };
     case 'treemap': {
       const total = viz.items.reduce((t, x) => t + x.weight, 0);
       return { columns: ['Item', 'Weight', 'Share'], rows: viz.items.map((x) => [x.label, x.weight, share(x.weight, total)]) };
@@ -1524,7 +849,7 @@ export function dataTable(viz) {
       const lanes = viz.events.some((e) => e.lane !== undefined);
       return {
         columns: ['Event', ...(lanes ? ['Lane'] : []), 'Start', 'End'],
-        rows: viz.events.map((e) => [e.label, ...(lanes ? [e.lane || ''] : []), time(e.start), e.end === undefined ? '—' : time(e.end)]),
+        rows: viz.events.map((e) => [e.label, ...(lanes ? [e.lane || ''] : []), time(e.start), e.end === undefined ? NONE : time(e.end)]),
       };
     }
     case 'flow': {
@@ -1566,11 +891,13 @@ export function tableCsv({ columns, rows }) {
 
 /** A text equivalent for screen readers: the values too, so nothing is told by colour alone. */
 export function describeViz(viz) {
-  let out = `Visualization: ${viz.title}. ${viz.summary}`;
+  let out = `Visualization: ${[viz.title, viz.summary === viz.title ? '' : viz.summary].filter(Boolean).join('. ') || kindName(viz.type)}`;
   const push = (s) => {
     if (out.length < 4096) out += `; ${s}`;
   };
-  if (viz.type === 'mockup') {
+  if (viz.type === 'text') {
+    push(viz.text);
+  } else if (viz.type === 'mockup') {
     const visit = (nodes) => {
       for (const n of nodes) {
         if (n.device) push(`${n.device} frame`);

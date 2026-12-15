@@ -2,13 +2,16 @@
 // timelines, flows and layer stacks. Tapping a mark picks it out; tapping it again lets go.
 
 import { flowLayout, formatTick, niceScale, pack, withUnit } from './viz-spec.js';
-import { dark, el, mix, pct, readout, seriesColor, sv, toneColor } from './viz-dom.js';
+import { dark, el, mix, pct, readout, scroller, seriesColor, sv, toneColor } from './viz-dom.js';
 
 const presence = (ctx, i) => (ctx.state.selected !== null && ctx.state.selected !== i ? 0.38 : 1);
 const round = (v) => Math.round(v * 100) / 100;
 
 // ---------------------------------------------------------------------------------------------
 // Timeline
+
+/** The widest a name on the axis may be, as the stylesheet has it. */
+const AXIS_NAME = 84;
 
 export function timeline(viz, ctx) {
   const { events, ticks, unit } = viz;
@@ -38,6 +41,12 @@ export function timeline(viz, ctx) {
     marks = scale.ticks.map((t) => ({ at: t, label: withUnit(formatTick(t, scale.step), unit) }));
     grid = scale.ticks.map((t) => scale.frac(t));
   }
+  // As many names along the axis as have room, the rest left out evenly.
+  const axisW = Math.max(ctx.width - 136, 80);
+  const widest = Math.min(Math.max(...marks.map((m) => m.label.length)) * 6.5, AXIS_NAME);
+  const every = Math.max(Math.ceil((marks.length * (widest + 8)) / axisW), 1);
+  marks = marks.filter((_, i) => i % every === 0);
+  grid = grid.filter((_, i) => i % every === 0 || i === grid.length - 1);
   const frac = (v) => (v - lo) / Math.max(hi - lo, Number.EPSILON);
   const lanes = [];
   for (const e of events) if (e.lane !== undefined && !lanes.includes(e.lane)) lanes.push(e.lane);
@@ -45,7 +54,7 @@ export function timeline(viz, ctx) {
   // Rows: one per event, or per lane with its events packed into as few rows as fit.
   let rows = [];
   if (laned) {
-    for (const lane of [...lanes, ...(events.some((e) => e.lane === undefined) ? [''] : [])]) {
+    for (const lane of [...lanes.filter((l) => l), ...(events.some((e) => !e.lane) ? [''] : [])]) {
       const members = events.map((_, i) => i).filter((i) => (events[i].lane ?? '') === lane);
       // Touching spans share a row; a milestone keeps room for its label.
       const packed = pack(
@@ -71,7 +80,7 @@ export function timeline(viz, ctx) {
         {
           class: 'viz-milestone',
           'data-pick': ix,
-          style: { left: `calc(${pct(frac(s0))} - 7px)`, '--c': mix(color, p), '--t': mix('var(--fg)', 0.86 * p), '--d': ix },
+          style: { left: `calc(${pct(frac(s0))} - 7px)`, maxWidth: `calc(${pct(1 - frac(s0))} + 24px)`, '--c': mix(color, p), '--t': mix('var(--fg)', 0.86 * p), '--d': ix },
           title: `${e.label}, ${when(e.start)}`,
         },
         el('i'),
@@ -162,7 +171,8 @@ export function flow(viz, ctx) {
   const grouped = names.length > 0;
   const backs = layout.back.includes(true);
   // The inset's padding and edges, and room on the right for edges drawn back up.
-  const inner = Math.max(ctx.width - 26 - (backs ? 26 : 0), 1);
+  // Boxes side by side keep a width their names can be read at: past it the flow scrolls sideways.
+  const inner = Math.max(ctx.width - 26 - (backs ? 26 : 0), layout.slots * 88);
   const slotW = inner / layout.slots;
   const nodeW = Math.max(Math.min(slotW - 12, 220), 40);
   // Details when a node has room for them.
@@ -292,9 +302,8 @@ export function flow(viz, ctx) {
       text: edge.label,
     });
   });
-  return el(
-    'div',
-    { class: 'viz-inset viz-flow' },
+  return scroller(
+    'viz-inset viz-flow',
     el(
       'div',
       { class: 'viz-flow-canvas', style: { width: `${inner}px`, height: `${height}px`, marginRight: backs ? '26px' : null } },

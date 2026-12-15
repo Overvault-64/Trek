@@ -311,6 +311,13 @@ nonisolated extension Markdown {
                         body.append(lines[i].literal(dropping: line.indent))
                         i += 1
                     }
+                    if closed, Markdown.nests(fence.info, body) {
+                        // A ```json fence inside the block: what closed was that one, so the
+                        // block's own closing line is still to come.
+                        var j = i
+                        while j < lines.count, lines[j].isBlank { j += 1 }
+                        if j < lines.count, fenceCloses(lines[j].text, fence) { i = j + 1 }
+                    }
                     out.append(Markdown.fenced(fence.info, body, closed: closed))
                     continue
                 }
@@ -512,7 +519,18 @@ nonisolated extension Markdown {
     }
 
     /// A fenced block as it ends: a ```trek-viz one is a visualization (`closed`: its fence is).
+    /// A `trek-viz` or `trek-html` block whose first line opens another fence (```json): read without it, but its
+    /// closing line comes twice.
+    static func nests(_ info: String, _ lines: [String]) -> Bool {
+        guard info.split(separator: " ").first == "trek-viz" || isArtifact(info),
+              let first = lines.first(where: { !$0.allSatisfy(\.isWhitespace) }) else { return false }
+        let line = first.drop(while: \.isWhitespace)
+        return (line.hasPrefix("```") || line.hasPrefix("~~~")) && line.contains(where: \.isLetter)
+    }
+
     static func fenced(_ info: String, _ lines: [String], closed: Bool) -> Block {
+        // A page's ```html fence isn't part of the page.
+        let lines = nests(info, lines) && isArtifact(info) ? Array(lines.drop { $0.allSatisfy(\.isWhitespace) }.dropFirst()) : lines
         let body = lines.joined(separator: "\n")
         return info.split(separator: " ").first == "trek-viz"
             ? .viz(VizBlock.make(payload: body, closed: closed))

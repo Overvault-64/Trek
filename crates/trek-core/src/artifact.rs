@@ -80,6 +80,62 @@ pub fn fence_closed(source: &str) -> bool {
         })
 }
 
+/// `html` without the ```` ```html ```` fence a model sometimes opens inside the block, which would
+/// otherwise stand at the top of the page as text.
+pub fn unfenced(html: &str) -> &str {
+    let is_fence = |line: &str| line.starts_with("```") || line.starts_with("~~~");
+    let Some((first, rest)) = html.trim_start().split_once('\n') else {
+        return html;
+    };
+    if !is_fence(first) {
+        return html;
+    }
+    match rest.trim_end().rsplit_once('\n') {
+        Some((body, last)) if is_fence(last.trim()) => body,
+        _ => rest,
+    }
+}
+
+/// `html` has something to put on the page: an element of its own, some text, or a whole script
+/// that may make some. A page with none (empty, or cut off in its styles) would be a blank card.
+pub fn shows(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find('<') {
+        if !rest[..at].trim().is_empty() {
+            return true;
+        }
+        rest = &rest[at..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            match comment.find("-->") {
+                Some(end) => rest = &comment[end + 3..],
+                None => return false,
+            }
+            continue;
+        }
+        // A tag still being written shows nothing yet.
+        let Some(end) = rest.find('>') else {
+            return false;
+        };
+        let name = rest[1..end]
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        rest = &rest[end + 1..];
+        match name {
+            "style" | "title" | "script" => match rest.find(&format!("</{name}")) {
+                Some(_) if name == "script" => return true,
+                Some(close) => rest = &rest[close..],
+                None => return false,
+            },
+            // A closing tag, a doctype, or one that only frames the page.
+            "" | "html" | "head" | "body" | "meta" | "link" | "base" => {}
+            _ => return true,
+        }
+    }
+    !rest.trim().is_empty()
+}
+
 /// A stable identity for a document (FNV-1a), the same from one run to the next: what its cached
 /// height and picture are kept under, and its origin's name.
 pub fn content_hash(html: &str) -> u64 {
@@ -850,6 +906,41 @@ mod tests {
             decode_entities("a &amp; b &mdash; &#x2713;; &日本語日本語"),
             "a & b — ✓; &日本語日本語"
         );
+    }
+
+    #[test]
+    fn a_fence_inside_the_block_is_not_part_of_the_page() {
+        assert_eq!(unfenced("```html\n<p>a</p>\n```"), "<p>a</p>");
+        assert_eq!(unfenced("\n```html\n<p>a</p>\n"), "<p>a</p>\n");
+        assert_eq!(unfenced("<p>a</p>\n```"), "<p>a</p>\n```");
+        assert_eq!(unfenced("<p>a</p>"), "<p>a</p>");
+        assert_eq!(unfenced("```"), "```");
+    }
+
+    #[test]
+    fn a_page_with_nothing_on_it_is_told_from_one_with_something() {
+        for html in [
+            "",
+            " \n",
+            "<!doctype html><html><head><title>Orbit</title><style>body{color:red}</style></head><body></body></html>",
+            "<title>Orbit</title><style>body{",
+            "<!-- a page",
+            "<html><body><div class=\"ca",
+            "<script>draw(",
+        ] {
+            assert!(!shows(html), "{html}");
+        }
+        for html in [
+            "Words",
+            "<body>Words",
+            "<style>a{}</style><div class=a></div>",
+            "<!doctype html><body><canvas></canvas>",
+            "<script>draw()</script>",
+            "<!-- note --><p>",
+            "<title>İ</title><p>İstanbul",
+        ] {
+            assert!(shows(html), "{html}");
+        }
     }
 
     fn theme() -> Theme {

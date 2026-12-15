@@ -84,8 +84,15 @@ struct MarkdownBlockView: View {
             // The page runs only once it's whole, and only if it's one the Mac would run.
             if !closed, live {
                 LivePageBuilding(title: Markdown.artifactTitle(code), bytes: code.utf8.count, size: size)
-            } else {
+            } else if !code.allSatisfy(\.isWhitespace) {
                 LivePageCard(title: Markdown.artifactTitle(code), html: code, size: size)
+                if !closed {
+                    // It runs as far as it got, as on the Mac.
+                    Text("The answer ended before this page was finished.")
+                        .scaledFont(size * 0.8)
+                        .foregroundStyle(Trek.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         case .code(let lang, let code, false) where live && Markdown.isStudy(lang):
             // A tutor's question on its way: its JSON isn't something to read.
@@ -95,7 +102,7 @@ struct MarkdownBlockView: View {
         case .table(let header, let align, let rows):
             MarkdownTable(header: header, align: align, rows: rows, size: size)
         case .viz(let block):
-            VizBlockView(block: block, live: live, size: size)
+            VizBlockView(block: block, live: live)
         case .images(let pictures):
             AnswerImages(pictures: pictures, size: size)
         case .video(let link):
