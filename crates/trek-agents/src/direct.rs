@@ -3601,12 +3601,14 @@ async fn permitted(
 /// A read of `path` (`read_file`, or a search from it) that would reach the user's keys or
 /// tokens (`private_path`) asks below Full access: with `web_fetch` unasked, a read is all it
 /// takes to send them off. One `outside` text started (`BotSession::outside`) asks for anything
-/// beyond its project: what it reads may be told to whoever wrote that. `Some`: what to tell the
+/// beyond its project: what it reads may be told to whoever wrote that. A bot never reads its
+/// owner's CV this way (`own_apps::keeps`; `searched`: looked through, not read). `Some`: what to tell the
 /// model, not permitted.
 #[allow(clippy::too_many_arguments)]
 async fn private_read(
     rules: &[PermissionRule],
     outside: bool,
+    searched: bool,
     path: &str,
     cwd: &Path,
     hand_holding: HandHolding,
@@ -3617,6 +3619,10 @@ async fn private_read(
     shutdown: &mut bool,
 ) -> Result<Option<String>> {
     let place = tool_path(path.trim(), cwd);
+    use trek_core::permission_rules::own_apps;
+    if own_apps::keeps(rules, &place, searched, crate::acp::within) {
+        return Ok(Some(own_apps::KEPT.to_string()));
+    }
     let beyond = outside && !crate::acp::within(&place, cwd);
     if !beyond && (hand_holding == HandHolding::FullAccess || !private_path(&place)) {
         return Ok(None);
@@ -3726,6 +3732,7 @@ async fn execute_tool(
             if let Some(why) = private_read(
                 &rules,
                 outside,
+                false,
                 text_of("path"),
                 cwd,
                 hand_holding,
@@ -3845,6 +3852,7 @@ async fn execute_tool(
             if let Some(why) = private_read(
                 &rules,
                 outside,
+                true,
                 parsed["path"].as_str().unwrap_or("."),
                 cwd,
                 hand_holding,
@@ -9282,6 +9290,47 @@ mod tests {
         assert!(!ok && !out.contains("ran make"), "{out}");
         let (out, ok, _) = bash("ls").await;
         assert!(ok, "{out}");
+    }
+
+    /// Whatever its level, and by going through a folder above it too.
+    #[tokio::test]
+    async fn a_bots_file_tools_never_read_the_cv() {
+        use trek_core::permission_rules::own_apps;
+        let options = DirectOptions {
+            bot: Some(crate::BotSession {
+                rules: vec![own_apps::rule()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (events, _rx) = async_channel::unbounded();
+        let (_tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown, mut allowed) = (VecDeque::new(), false, HashSet::new());
+        let above = trek_core::paths::data_dir();
+        for (tool, path) in [
+            ("read_file", trek_core::desk::store::cv_path("b1")),
+            ("grep", above.clone()),
+            ("list_dir", trek_core::desk::store::root()),
+        ] {
+            let args = json!({ "path": path, "pattern": "phone" }).to_string();
+            let (out, ok, _) = execute_tool(
+                tool,
+                &args,
+                Path::new("/work/app"),
+                false,
+                HandHolding::FullAccess,
+                &mut allowed,
+                &options,
+                false,
+                &events,
+                &commands,
+                &mut kept,
+                &mut shutdown,
+            )
+            .await
+            .unwrap();
+            assert!(!ok && out == own_apps::KEPT, "{tool}: {out}");
+        }
     }
 
     #[tokio::test]
