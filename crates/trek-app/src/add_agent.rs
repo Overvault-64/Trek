@@ -7,7 +7,9 @@ use crate::palette;
 use crate::scale::{radius, text};
 use crate::ui;
 use crate::ui::Tip as _;
-use crate::workspace::{AgentInstall, Route, SettingsPage, Workspace, WorkspaceEvent};
+use crate::workspace::{
+    AgentInstall, Route, SettingsPage, SettingsSection, Workspace, WorkspaceEvent,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::spinner::Spinner;
@@ -828,14 +830,13 @@ impl AddAgentSheet {
             .text_color(muted)
             .cursor_pointer()
             .hover(|s| s.text_color(theme.foreground))
-            .child(Icon::new(crate::assets::Lucide::Key).size(px(13.)))
+            .child(Icon::new(crate::icons::Mark::Models).size(px(13.)))
             .child("Paying per token instead? Add an API key")
             .child(Icon::new(IconName::ChevronRight).size(px(12.)))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.close(window, cx);
-                this.workspace.update(cx, |ws, cx| {
-                    ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
-                });
+                this.workspace
+                    .update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
             }));
         h_flex()
             .flex_none()

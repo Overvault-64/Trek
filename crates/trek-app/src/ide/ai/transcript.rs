@@ -1852,7 +1852,7 @@ impl Render for AiTranscript {
                                         .items_center()
                                         .justify_center()
                                         .bg(if aside || muse { muted.opacity(0.18) } else { accent.opacity(0.18) })
-                                        .child(Icon::new(if muse { crate::assets::Lucide::Bot } else { crate::assets::Lucide::User }).size(px(11.)).text_color(if aside || muse { muted } else { accent })),
+                                        .child(Icon::new(if muse { crate::assets::Lucide::MessagesSquare } else { crate::assets::Lucide::User }).size(px(11.)).text_color(if aside || muse { muted } else { accent })),
                                 )
                                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(match (muse, aside) {
                                     (true, _) => "Muse",

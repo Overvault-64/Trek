@@ -39,10 +39,10 @@ pub fn tool_icon(tool: PanelTool) -> Icon {
         PanelTool::Explorer => Icon::new(IconName::FolderOpen),
         PanelTool::SideChat => Icon::new(crate::assets::Lucide::MessageSquare),
         PanelTool::Git => Icon::new(crate::assets::Lucide::GitBranch),
-        PanelTool::Simulator => Icon::new(crate::assets::Lucide::Smartphone),
+        PanelTool::Simulator => Icon::new(crate::icons::Mark::Simulator),
         PanelTool::Android => Icon::new(crate::assets::Lucide::Tablet),
-        PanelTool::Phone => Icon::new(crate::assets::Lucide::Smartphone),
-        PanelTool::Plugin => Icon::new(crate::assets::Lucide::Puzzle),
+        PanelTool::Phone => Icon::new(crate::icons::Mark::Phone),
+        PanelTool::Plugin => Icon::new(crate::icons::Mark::Plugins),
     }
 }
 

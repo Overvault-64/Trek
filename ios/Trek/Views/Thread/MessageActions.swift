@@ -118,7 +118,7 @@ struct TurnActions: View {
                     Button("Undo this turn", systemImage: "arrow.uturn.backward") { act(.undo(end: end)) }.disabled(busy)
                     Button("Retry", systemImage: "arrow.clockwise") { act(.retry(end: end, model: nil)) }.disabled(busy)
                     if !models.isEmpty {
-                        Menu("Retry with", systemImage: "cpu") { retryWith }.disabled(busy)
+                        Menu { retryWith } label: { Label("Retry with", symbol: TrekSymbol.models) }.disabled(busy)
                     }
                     Button("Fork from here", systemImage: "arrow.triangle.branch") { act(.fork(item: end)) }
                 } label: {

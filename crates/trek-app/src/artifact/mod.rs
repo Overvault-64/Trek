@@ -496,7 +496,7 @@ fn building(
     ))
     .test_support()
     .child(header(
-        Lucide::Box,
+        crate::icons::Mark::Artifact,
         title_el,
         building_label(phase, &look),
         summary_text(summary, &look),
@@ -1097,9 +1097,9 @@ fn card(doc: &Arc<Doc>, key: usize, window: &mut Window, cx: &mut App) -> AnyEle
     .when(!bare, |shell| {
         shell.child(header(
             if doc.is_video() {
-                Lucide::Play
+                Icon::new(Lucide::Play)
             } else {
-                Lucide::Box
+                Icon::new(crate::icons::Mark::Artifact)
             },
             title_text(title, &look),
             actions,

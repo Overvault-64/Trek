@@ -1,6 +1,10 @@
 //! Settings › Get Set Up: the setup checklist (`setup::checklist`). Each item opens its
 //! onboarding step alone, with Done back here; what's done or was looked at is ticked off.
 //! Nothing on it is needed to start a thread.
+//!
+//! The page is listed while something's left on it, or until the user presses Finish setup; the
+//! card under a new thread comes and goes with it (`Workspace::setup_left`). After that it's
+//! opened from General › System.
 
 use super::SettingsView;
 use crate::scale::text;
@@ -14,7 +18,8 @@ impl SettingsView {
     pub(super) fn get_set_up_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let items = crate::setup::checklist_here(self.workspace.read(cx));
         let done = items.iter().filter(|i| i.done).count();
-        let theme = cx.theme().clone();
+        let muted = cx.theme().muted_foreground;
+        let left = self.workspace.read(cx).setup_left();
         let green = crate::palette::emerald(cx);
         let mut rows = vec![];
         for item in &items {
@@ -43,25 +48,45 @@ impl SettingsView {
                 .child(open);
             rows.push(Self::row(item.title, item.detail.clone(), control, cx));
         }
-        let shown = !self.workspace.read(cx).settings.onboarding.card_dismissed;
-        rows.push(Self::row(
-            "Reminder under new threads",
-            "A small card under the new-thread composer while there's setup left.",
-            self.switch("setup-card-shown", shown, |s, v| {
-                s.onboarding.card_dismissed = !v
-            }),
-            cx,
-        ));
-        vec![
-            div()
-                .id("setup-progress")
-                .test_support()
-                .pb(px(12.))
-                .text_size(px(text::BODY))
-                .text_color(theme.muted_foreground)
-                .child(format!("{done} of {} done", items.len()))
-                .into_any_element(),
-            ui::group(rows, cx),
-        ]
+        let progress = if done == items.len() {
+            "All done".to_string()
+        } else {
+            format!("{done} of {} done", items.len())
+        };
+        let header = h_flex()
+            .pb(px(12.))
+            .gap(px(8.))
+            .child(
+                div()
+                    .id("setup-progress")
+                    .test_support()
+                    .flex_1()
+                    .text_size(px(text::BODY))
+                    .text_color(muted)
+                    .child(progress),
+            )
+            .child(
+                Button::new("setup-from-start")
+                    .small()
+                    .ghost()
+                    .label("Go step by step")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace
+                            .update(cx, |ws, cx| ws.open_onboarding(None, cx))
+                    })),
+            )
+            .when(left, |el| {
+                el.child(
+                    Button::new("setup-finish")
+                        .small()
+                        .outline()
+                        .label("Finish setup")
+                        .tooltip("Put this page and its card away")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.workspace.update(cx, |ws, cx| ws.hide_setup(cx))
+                        })),
+                )
+            });
+        vec![header.into_any_element(), ui::group(rows, cx)]
     }
 }

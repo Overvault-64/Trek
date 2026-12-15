@@ -146,18 +146,24 @@ fn a_pasted_config_adds_its_servers_checks_them_and_edits_keep_their_tokens() {
         trek.press(cx, "secondary-a");
         trek.press(cx, "backspace");
 
-        // Edited: renamed, its token left as it was (shown as …), it keeps it under the new name.
+        // Edited in its details: renamed, its token left as it was (shown as …), it keeps it
+        // under the new name.
+        trek.render(cx);
+        assert!(!trek.visible(cx, "mcp-edit-0"), "the row itself is short");
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-edit-0");
         trek.render(cx);
         assert!(trek.visible(cx, "mcp-editing"));
-        trek.click(cx, "mcp-name");
+        trek.click(cx, "mcp-edit-name");
         trek.press(cx, "secondary-a");
         trek.type_text(cx, "pasted2");
-        trek.click(cx, "mcp-add");
+        trek.click(cx, "mcp-save");
         trek.render(cx);
+        assert!(!trek.visible(cx, "mcp-editing"), "saved");
         assert!(
-            !trek.visible(cx, "mcp-editing"),
-            "saved, the row is for adding again"
+            trek.visible(cx, "mcp-details-panel-0"),
+            "its details are still open, under its new name"
         );
         let saved = trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.clone());
         assert_eq!(
@@ -179,7 +185,10 @@ fn a_pasted_config_adds_its_servers_checks_them_and_edits_keep_their_tokens() {
         .await;
 
         // Removed, its tokens go too.
-        trek.click(cx, "mcp-del-1");
+        trek.click(cx, "mcp-del-0");
+        trek.render(cx);
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-del-0");
         assert!(trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.is_empty()));
         assert_eq!(secrets::mcp_env("pasted2", "FAKE_TOKEN"), None);
@@ -202,7 +211,6 @@ fn a_command_line_with_its_token_in_front_is_one_server() {
         trek.render(cx);
         trek.click(cx, "mcp-command");
         trek.type_text(cx, &format!("FAKE_TOKEN=abc '{}' fake-mcp ok", fake()));
-        trek.click(cx, "mcp-add");
         // No name typed: it's told from the command's own name. Return adds it, as the button does.
         trek.press(cx, "enter");
         let saved = trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.clone());
@@ -222,6 +230,9 @@ fn a_command_line_with_its_token_in_front_is_one_server() {
         );
         assert_eq!(saved[0].env[0].name, "FAKE_TOKEN");
         trek.wait(cx, "the check", |ws| matches!(ws.mcp_checks.get("fake"), Some(McpCheck::Works(t)) if t.contains(&"env_ok".to_string()))).await;
+        trek.render(cx);
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-del-0");
     });
 }
@@ -263,6 +274,8 @@ fn a_token_an_earlier_copy_saved_is_named_as_locked_and_sent_once_allowed() {
             "a session starts it without the locked token"
         );
         // Checking it explains instead of failing on a missing token.
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-check-0");
         trek.wait(cx, "the check", |ws| {
             matches!(ws.mcp_checks.get(name), Some(McpCheck::Failed(why)) if why.contains("locked"))
@@ -614,12 +627,10 @@ fn a_remote_server_is_signed_in_to_and_reaches_agents_through_trek() {
         let said = shown::take();
         assert!(
             said.iter().any(|t| t == "Connected")
-                && said
-                    .iter()
-                    .any(|t| t == "as pat@example.com · 2 tools · search, delete_all"),
+                && said.iter().any(|t| t == "as pat@example.com · 2 tools"),
             "{said:?}"
         );
-        assert!(trek.visible(cx, "mcp-sign-out-0") && !trek.visible(cx, "mcp-sign-in-0"));
+        assert!(!trek.visible(cx, "mcp-sign-in-0"));
         assert_eq!(
             trek.read(cx, |ws, _| ws.mcp_checks.get(name).cloned()),
             Some(McpCheck::Works(vec!["search".into(), "delete_all".into()]))
@@ -677,9 +688,10 @@ fn a_remote_server_is_signed_in_to_and_reaches_agents_through_trek() {
         assert_eq!(called["content"][0]["text"], "called search");
 
         // Its tools, each with a switch: one turned off is no longer offered, nor called.
-        trek.click(cx, "mcp-tools-0");
+        trek.click(cx, "mcp-details-0");
         trek.render(cx);
         assert!(trek.visible(cx, "mcp-tools-panel-0"));
+        assert!(trek.visible(cx, "mcp-sign-out-0"));
         trek.click(cx, "mcp-tool-0-1");
         assert_eq!(
             trek.read(cx, |ws, _| ws.settings.tools.mcp_servers[0]
@@ -721,7 +733,7 @@ fn a_remote_server_is_signed_in_to_and_reaches_agents_through_trek() {
         let said = shown::take();
         assert!(
             said.iter()
-                .any(|t| t == "as pat@example.com · 2 tools, 1 off · search"),
+                .any(|t| t == "as pat@example.com · 2 tools, 1 off"),
             "{said:?}"
         );
         trek.click(cx, "mcp-tools-all-on-0");
@@ -784,8 +796,8 @@ fn a_commands_tools_can_be_switched_off_and_listed_servers_are_offered() {
             gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(6400.)),
         );
         trek.render(cx);
-        // Opening its tools checks it: they're what the check finds.
-        trek.click(cx, "mcp-tools-0");
+        // Opening its details checks it: its tools are what the check finds.
+        trek.click(cx, "mcp-details-0");
         trek.wait(cx, "its tools", |ws| {
             matches!(ws.mcp_checks.get(name), Some(McpCheck::Works(_)))
         })

@@ -17,7 +17,6 @@
 //! browser tool, can press it.
 
 use super::{BrowserPanel, Msg, agent_core as core};
-use crate::assets::Lucide;
 use crate::scale::{text, to_rems};
 use block2::{Block, RcBlock};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -66,7 +65,7 @@ thread_local! {
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Whether new views get Trek's passkeys: the user's setting (Settings › Tools › Browser ›
-/// Passkeys), as the panel last read it.
+/// Passkeys made in Trek), as the panel last read it.
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// New views answer passkey requests with Trek's authenticator, or leave them to WebKit.
@@ -317,7 +316,7 @@ impl PasskeyAsk {
                 yes: vec!["OK".into()],
                 ..just(
                     format!("On {site}: Trek already has a passkey for this account"),
-                    "Nothing will be added. Sign in with it, or delete it in Settings › Tools › Browser › Passkeys first.",
+                    "Nothing will be added. Sign in with it, or delete it in Settings › Passwords & Keys first.",
                 )
             },
             Request::Create(c) => BarWords {
@@ -853,7 +852,7 @@ impl BrowserPanel {
                     }
                 }));
             if several {
-                button.outline().icon(Lucide::Key)
+                button.outline().icon(crate::icons::Mark::Passkeys)
             } else {
                 button.primary()
             }
@@ -902,7 +901,11 @@ impl BrowserPanel {
                         .flex_none()
                         .h(px(24.))
                         .gap(px(8.))
-                        .child(Icon::new(Lucide::Key).xsmall().text_color(accent))
+                        .child(
+                            Icon::new(crate::icons::Mark::Passkeys)
+                                .xsmall()
+                                .text_color(accent),
+                        )
                         .child(
                             div()
                                 .id("browser-passkey-headline")

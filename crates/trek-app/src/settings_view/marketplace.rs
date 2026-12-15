@@ -11,7 +11,7 @@ use crate::palette;
 use crate::scale::{radius, text};
 use crate::ui;
 use crate::ui::Tip as _;
-use crate::workspace::{McpCheck, Workspace};
+use crate::workspace::{McpCheck, SettingsSection, Workspace};
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState, MoveDown};
@@ -73,12 +73,18 @@ pub(crate) fn logo_path(id: &str) -> Option<SharedString> {
     logo_paths().get(id).cloned()
 }
 
+/// The corners of an app icon's tile `size` square, and of the picture inside its border.
+fn icon_corners(size: f32) -> (Pixels, Pixels) {
+    // scale: ok, an app icon's squircle
+    let corner = (size * 0.24).round();
+    (px(corner), px(corner - 1.))
+}
+
 /// A listed server's logo, `size` square: its vendor's mark on its own tile, else its first
 /// letter on a quiet one.
 pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    // scale: ok, an app icon's squircle
-    let corner = px((size * 0.24).round());
+    let (corner, inside) = icon_corners(size);
     let tile = div()
         .flex_none()
         .size(px(size))
@@ -87,7 +93,9 @@ pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
         .border_1()
         .border_color(theme.foreground.opacity(0.08));
     match logo_path(entry.id) {
-        Some(path) => tile.child(img(path).size_full()).into_any_element(),
+        Some(path) => tile
+            .child(img(path).size_full().rounded(inside))
+            .into_any_element(),
         None => tile
             .flex()
             .items_center()
@@ -217,39 +225,25 @@ fn retry(workspace: &Entity<Workspace>, entry: &'static Entry, cx: &mut App) {
 // -------------------------------------------------------------------------------------------
 // A card
 
-/// One listed server's card: its logo, name and line, and at its end an add (+), a check once
-/// it's added, a spinner while it signs in, or Try again once it failed (its line then says
-/// why). `prefix` names its controls (`mkt` in the sheet, `mcp-listed` on the page).
-pub(crate) fn card(
+/// What a listed server's card or tile has at its end: an add (+), a check once it's added, a
+/// spinner while it signs in, or Try again once it failed. `quiet`: the + has no edge.
+fn control(
     entry: &'static Entry,
     standing: &Standing,
-    selected: bool,
     prefix: &'static str,
+    quiet: bool,
     workspace: &Entity<Workspace>,
-    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    on_open: std::rc::Rc<impl Fn(&mut Window, &mut App) + 'static>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = cx.theme().muted_foreground;
     let id = entry.id;
     let named = |what: &str| SharedString::from(format!("{prefix}-{what}-{id}"));
-    let (line, line_color): (SharedString, Hsla) = match standing {
-        Standing::Available | Standing::Added { .. } => (entry.about.into(), muted),
-        Standing::SigningIn { words } => (words.clone().into(), muted),
-        Standing::NeedsYou { words } => (words.clone().into(), palette::needs_you_text(cx)),
-        Standing::Failed { why } => (why.clone().into(), palette::red(cx)),
-    };
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        super::shown::text(entry.name);
-        super::shown::text(&line);
-    }
-    let on_open = std::rc::Rc::new(on_open);
-    let control: AnyElement = match standing {
+    match standing {
         Standing::Available => {
             let (ws, entry, open) = (workspace.clone(), entry, on_open.clone());
             ui::icon_button(named("add"), IconName::Plus, format!("Add {}", entry.name))
-                .outline()
+                .when(!quiet, |b| b.outline())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     // One that needs something first (a client, a key, a runtime) asks on its page.
@@ -293,7 +287,138 @@ pub(crate) fn card(
                     .text_color(palette::emerald(cx)),
             )
             .into_any_element(),
+    }
+}
+
+/// A connection's tile in Settings › Connections: its logo, its name, and `end`. What it does
+/// is in its tip. `id` is the tile's.
+pub(crate) fn plain_tile(
+    id: impl Into<SharedString>,
+    logo: AnyElement,
+    name: &'static str,
+    about: &'static str,
+    end: AnyElement,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    #[cfg(any(test, feature = "test-support"))]
+    super::shown::text(name);
+    let theme = cx.theme();
+    tile_place()
+        .child(
+            h_flex()
+                .id(id.into())
+                .test_support()
+                .w_full()
+                .h(px(44.))
+                .pl(px(10.))
+                .pr(px(4.))
+                .gap(px(8.))
+                .rounded(px(radius::CARD))
+                .border_1()
+                .border_color(theme.foreground.opacity(0.08))
+                .hover(|el| el.bg(theme.foreground.opacity(0.04)))
+                .cursor_pointer()
+                .aria_label(SharedString::from(format!("{name}: {about}")))
+                .tip(about)
+                .on_click(move |_, window, cx| on_open(window, cx))
+                .child(logo)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(text::BODY))
+                        .line_height(relative(1.2))
+                        .font_medium()
+                        .line_clamp(2)
+                        .child(name),
+                )
+                .child(div().flex_none().child(end)),
+        )
+        .into_any_element()
+}
+
+/// Where a tile sits: three to a row, two where the window is narrow.
+fn tile_place() -> Div {
+    div()
+        .flex_grow_1()
+        .flex_basis(relative(0.333))
+        .min_w(px(156.))
+        .max_w(relative(0.5))
+        .p(px(4.))
+}
+
+/// What fills out the last row of tiles.
+pub(crate) fn tile_spacer() -> AnyElement {
+    tile_place().py(px(0.)).into_any_element()
+}
+
+/// A listed server's tile, with the same control as its card.
+pub(crate) fn tile(
+    entry: &'static Entry,
+    standing: &Standing,
+    prefix: &'static str,
+    workspace: &Entity<Workspace>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let on_open = std::rc::Rc::new(on_open);
+    let end = control(
+        entry,
+        standing,
+        prefix,
+        true,
+        workspace,
+        on_open.clone(),
+        cx,
+    );
+    plain_tile(
+        format!("{prefix}-card-{}", entry.id),
+        logo(entry, 24., cx),
+        entry.name,
+        entry.about,
+        end,
+        move |window, cx| on_open(window, cx),
+        cx,
+    )
+}
+
+/// One listed server's card: its logo, name and line (why, once it failed), and its `control`.
+/// `prefix` names its controls (`mkt` in the sheet, `mcp-listed` on the page).
+pub(crate) fn card(
+    entry: &'static Entry,
+    standing: &Standing,
+    selected: bool,
+    prefix: &'static str,
+    workspace: &Entity<Workspace>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let id = entry.id;
+    let named = |what: &str| SharedString::from(format!("{prefix}-{what}-{id}"));
+    let (line, line_color): (SharedString, Hsla) = match standing {
+        Standing::Available | Standing::Added { .. } => (entry.about.into(), muted),
+        Standing::SigningIn { words } => (words.clone().into(), muted),
+        Standing::NeedsYou { words } => (words.clone().into(), palette::needs_you_text(cx)),
+        Standing::Failed { why } => (why.clone().into(), palette::red(cx)),
     };
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        super::shown::text(entry.name);
+        super::shown::text(&line);
+    }
+    let on_open = std::rc::Rc::new(on_open);
+    let control = control(
+        entry,
+        standing,
+        prefix,
+        false,
+        workspace,
+        on_open.clone(),
+        cx,
+    );
     let border = if selected {
         palette::accent(cx)
     } else {
@@ -369,38 +494,26 @@ enum Scope {
     Category(Category),
 }
 
-/// One line of the grid: a section's heading, or a row of up to two cards: listed servers, or
-/// password managers (Settings › Connections › Password managers, set up there, not added as a
-/// server: agents get references through Trek, never a vault).
+/// One line of the grid: a section's heading, or a row of up to two cards: listed servers, or,
+/// for a search that names one, password managers (Settings › Passwords & Keys, set up there,
+/// not added as a server: agents get references through Trek, never a vault).
 enum Line {
     Heading(SharedString),
     Row(Vec<&'static Entry>),
     Managers(Vec<Provider>),
 }
 
-/// The password managers a search finds: by name, by CLI, or by what they hold.
-pub(crate) fn managers_matching(query: &str) -> Vec<Provider> {
+/// The password managers a search names: by name or by CLI. None for nothing typed, nor for
+/// Trek's own keys, which no one looks for among apps.
+pub(crate) fn managers_named(query: &str) -> Vec<Provider> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return Provider::ALL.to_vec();
+    if q.chars().count() < 2 {
+        return vec![];
     }
-    const ABOUT: [&str; 6] = [
-        "password",
-        "secret",
-        "vault",
-        "credential",
-        "keychain",
-        "token",
-    ];
-    let general = ABOUT.iter().any(|w| w.starts_with(&q) || q.contains(w));
     Provider::ALL
         .into_iter()
-        .filter(|p| {
-            general
-                || p.name().to_lowercase().contains(&q)
-                || p.key().contains(&q)
-                || p.program().is_some_and(|c| c == q)
-        })
+        .filter(|p| *p != Provider::Trek)
+        .filter(|p| p.name().to_lowercase().contains(&q) || p.program().is_some_and(|c| c == q))
         .collect()
 }
 
@@ -420,8 +533,7 @@ fn manager_card(
         super::shown::text(line);
     }
     let size: f32 = 40.;
-    // scale: ok, an app icon's squircle
-    let corner = px((size * 0.24).round());
+    let (corner, inside) = icon_corners(size);
     let tile = div()
         .flex_none()
         .size(px(size))
@@ -429,19 +541,11 @@ fn manager_card(
         .overflow_hidden()
         .border_1()
         .border_color(theme.foreground.opacity(0.08));
-    let logo = match provider {
-        Provider::Trek => tile
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.foreground.opacity(0.06))
-            .child(
-                Icon::new(crate::assets::Lucide::KeyRound)
-                    .size(px(18.))
-                    .text_color(muted),
-            ),
-        p => tile.child(img(super::password_managers::logo_file(p)).size_full()),
-    };
+    let logo = tile.child(
+        img(super::password_managers::logo_file(provider))
+            .size_full()
+            .rounded(inside),
+    );
     h_flex()
         .id(SharedString::from(format!("mkt-manager-{key}")))
         .test_support()
@@ -490,7 +594,7 @@ fn manager_card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .tip("Set up in Settings › Connections")
+                .tip("Set up in Passwords & Keys")
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(px(16.))
@@ -729,18 +833,8 @@ impl IntegrationsSheet {
         let mut lines = vec![];
         let mut places = vec![];
         let query = self.query(cx);
-        let managers = |lines: &mut Vec<Line>, these: Vec<Provider>| {
-            for pair in these.chunks(2) {
-                lines.push(Line::Managers(pair.to_vec()));
-            }
-        };
         for (heading, entries) in self.sections(cx) {
-            let security = heading.as_ref() == Category::Security.name();
             lines.push(Line::Heading(heading));
-            // Password managers lead Security & identity: set up on their own page.
-            if security && query.is_empty() && self.scope != Scope::Added {
-                managers(&mut lines, Provider::ALL.to_vec());
-            }
             for pair in entries.chunks(2) {
                 for col in 0..pair.len() {
                     places.push((lines.len(), col));
@@ -748,11 +842,11 @@ impl IntegrationsSheet {
                 lines.push(Line::Row(pair.to_vec()));
             }
         }
-        if !query.is_empty() {
-            let found = managers_matching(&query);
-            if !found.is_empty() {
-                lines.push(Line::Heading("Password managers".into()));
-                managers(&mut lines, found);
+        let managers = managers_named(&query);
+        if !managers.is_empty() {
+            lines.push(Line::Heading("In Passwords & Keys".into()));
+            for pair in managers.chunks(2) {
+                lines.push(Line::Managers(pair.to_vec()));
             }
         }
         (lines, places)
@@ -1060,13 +1154,7 @@ impl IntegrationsSheet {
                 (
                     Scope::Category(*c),
                     SharedString::from(c.name()),
-                    // Security & identity leads with the password managers' cards.
-                    c.entries().count()
-                        + if *c == Category::Security {
-                            Provider::ALL.len()
-                        } else {
-                            0
-                        },
+                    c.entries().count(),
                     SharedString::from(format!("mkt-scope-{i}")),
                 )
             })
@@ -1156,7 +1244,7 @@ impl IntegrationsSheet {
                         .text_color(theme.foreground)
                         .child(format!("No integration matches “{query}”.")),
                 )
-                .child("Any other remote server can be added by its address under MCP servers.")
+                .child("Any other server can be added by its address, under Add a connection.")
                 .into_any_element();
         }
         let ws = self.workspace.read(cx);
@@ -1194,11 +1282,14 @@ impl IntegrationsSheet {
                         row = row.child(manager_card(
                             provider,
                             move |window, cx| {
-                                // This sheet gives way to the manager's own.
+                                // This sheet gives way to the manager's own, on its page.
                                 window.close_dialog(cx);
                                 let settings = settings.clone();
                                 window.defer(cx, move |window, cx| {
                                     let _ = settings.update(cx, |s, cx| {
+                                        s.workspace.update(cx, |ws, cx| {
+                                            ws.open_settings(SettingsSection::PasswordManagers, cx)
+                                        });
                                         s.open_manager_sheet(provider, window, cx)
                                     });
                                 });

@@ -5585,6 +5585,10 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         crate::onboarding::Step::ALL.map(|s| s.key()).join("|")
                     );
                 };
+                // The welcome is a first run's, which has all of setup ahead of it.
+                if step == crate::onboarding::Step::Welcome {
+                    ws.settings.onboarding.setup_over = false;
+                }
                 ws.open_onboarding(Some(step), cx)
             }
             ("route", "first") => {
@@ -5599,11 +5603,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 ws.navigate(Route::Thread(id), cx)
             }
             ("route", other) if other.starts_with("settings:") => {
-                let Some(page) = crate::settings_view::page_named(&other["settings:".len()..])
+                let Some(place) = crate::settings_view::place_named(&other["settings:".len()..])
                 else {
                     anyhow::bail!("route {other}: no such settings page");
                 };
-                ws.navigate(Route::Settings(page), cx)
+                ws.open_settings(place, cx)
             }
             ("route", other) if other.starts_with("title:") => {
                 let q = other["title:".len()..].to_lowercase();

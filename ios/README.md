@@ -249,6 +249,8 @@ Trek/Design     Trek palette (the Mac's trek.json and palette.rs), Inter, JetBra
                 (Backgrounds.swift; Backgrounds.xcassets, cut to phone shape by scripts/backgrounds.py)
 Trek/Assets     App icons: Night (with iOS 18 dark and tinted variants), Paper and Glass, rendered from
                 assets/brand/trek-icon-*-ios.svg by scripts/app-icons.sh
+                Assets.xcassets/Lucide: the Mac's icons as symbols (Bots, Skills, Models, …), made by
+                scripts/lucide-symbols.swift; `TrekSymbol` says what each stands for
                 Sharing (the yes asked for before a message goes to an agent), Distribution (store or
                 development build, in AppSigning.swift)
 Trek/Views      Threads, Thread (transcript grouping, tool rows, request cards, composer, the side

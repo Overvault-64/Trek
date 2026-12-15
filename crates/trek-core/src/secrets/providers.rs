@@ -259,7 +259,7 @@ impl Alone {
         timeout: Duration,
     ) -> Result<Zeroizing<String>, String> {
         if !super::tools::still_whole(program) {
-            return Err("Trek's copy of it was changed, so Trek removed it: the user installs it again in Settings › Connections.".into());
+            return Err("Trek's copy of it was changed, so Trek removed it: the user installs it again in Settings › Passwords & Keys.".into());
         }
         let mut command = crate::procs::command(program);
         for (name, _) in std::env::vars_os() {
@@ -450,7 +450,7 @@ pub(super) fn value_of(mut text: Zeroizing<String>) -> Zeroizing<String> {
     text
 }
 
-// ---- Trek's Keychain ----
+// ---- Trek's own ("Saved in Trek") ----
 
 /// Save `value` as `keychain://name`.
 pub fn keychain_save(name: &str, value: &str) -> anyhow::Result<()> {
@@ -703,12 +703,11 @@ pub(super) fn held(account: &str, provider: Provider) -> Result<Zeroizing<String
     match crate::keychain::read(account) {
         crate::keychain::Lookup::Found(v) => Ok(Zeroizing::new(v)),
         crate::keychain::Lookup::Locked => Err(format!(
-            "Another build of Trek saved {}'s sign-in: the user allows this one in Settings › Connections › {}.",
-            provider.name(),
+            "Another build of Trek saved {}'s sign-in: the user allows this one in Settings › Passwords & Keys.",
             provider.name()
         )),
         crate::keychain::Lookup::Missing => Err(format!(
-            "{} isn't connected in Trek. The user connects it in Settings › Connections.",
+            "{} isn't connected in Trek. The user connects it in Settings › Passwords & Keys.",
             provider.name()
         )),
     }
@@ -752,7 +751,9 @@ fn bitwarden_get(what: &str, item: &str) -> Result<Zeroizing<String>, String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
-        .ok_or("Bitwarden is locked in Trek. The user unlocks it in Settings › Connections › Bitwarden.")?;
+        .ok_or(
+            "Bitwarden is locked in Trek. The user unlocks it in Settings › Passwords & Keys.",
+        )?;
     cli(
         &bw,
         &["get", what, item, "--nointeraction"],
@@ -833,13 +834,11 @@ pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<S
             match crate::keychain::read(&keychain_account(name)) {
                 crate::keychain::Lookup::Found(v) => Ok(Zeroizing::new(v)),
                 crate::keychain::Lookup::Locked => Err(format!(
-                    "Another build of Trek saved {}: the user allows this one in Settings › Connections › {}.",
-                    reference.text,
-                    Provider::Trek.name()
+                    "Another build of Trek saved {}: the user allows this one in Settings › Passwords & Keys.",
+                    reference.text
                 )),
                 crate::keychain::Lookup::Missing => Err(format!(
-                    "Trek has no secret called {name}. The user adds it in Settings › Connections › {}.",
-                    Provider::Trek.name()
+                    "Trek has no key called {name}. The user adds it in Settings › Passwords & Keys."
                 )),
             }
         }

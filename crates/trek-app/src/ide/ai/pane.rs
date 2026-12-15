@@ -418,12 +418,16 @@ impl AiPane {
                     .px(px(4.))
                     .gap(px(1.))
                     .child(
-                        crate::ui::icon_button("ai-new-chat", IconName::Plus, "New chat (⌘N)")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let scope = this.scope.clone();
-                                this.workspace
-                                    .update(cx, |ws, cx| ws.new_chat_in(&scope, cx))
-                            })),
+                        crate::ui::icon_button(
+                            "ai-new-chat",
+                            crate::icons::Mark::NewThread,
+                            crate::keys::shared("New chat (⌘N)"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let scope = this.scope.clone();
+                            this.workspace
+                                .update(cx, |ws, cx| ws.new_chat_in(&scope, cx))
+                        })),
                     )
                     .child(self.history_button(cx))
                     .child(self.more_button(thread, cx)),
@@ -635,6 +639,11 @@ impl AiPane {
     fn draft_note(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let side = self.scope == Scope::Side;
+        let mark = if side {
+            Icon::new(crate::assets::Lucide::MessageSquare)
+        } else {
+            Icon::new(crate::icons::Mark::NewThread)
+        };
         let root = if side {
             self.workspace.read(cx).side_chat_folder()
         } else {
@@ -655,7 +664,7 @@ impl AiPane {
             .justify_center()
             .gap(px(8.))
             .text_center()
-            .child(Icon::new(crate::assets::Lucide::Sparkles).size(px(22.)).text_color(crate::palette::accent(cx)))
+            .child(mark.size(px(22.)).text_color(theme.muted_foreground))
             .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::MEDIUM).child(match (&folder, side) {
                 (Some(f), true) => format!("Side chat in {f}"),
                 (None, true) => "Side chat".into(),

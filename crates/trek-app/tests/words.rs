@@ -1,4 +1,4 @@
-//! The platform's own words on the screens: Notifications, Appearance, API Keys and the pages
+//! The platform's own words on the screens: Notifications, Appearance, Models and the pages
 //! that name "this Mac" say Windows things on Windows and today's words on a Mac. The test run
 //! pretends to be each platform (`words::pretend`), whatever it is really on.
 
@@ -73,7 +73,7 @@ fn windows_pages_say_windows() {
             "{appearance:?}"
         );
 
-        let keys = said(&trek, cx, SettingsPage::ApiKeys);
+        let keys = said(&trek, cx, SettingsPage::Models);
         assert!(keys.iter().all(|s| !s.contains("Keychain")), "{keys:?}");
 
         let general = said(&trek, cx, SettingsPage::General);
@@ -109,14 +109,16 @@ fn windows_pages_say_windows() {
         );
 
         // What the blurbs and the palette say of them.
-        assert_eq!(
-            page_blurb(SettingsPage::ApiKeys),
-            "Pay-as-you-go models outside your subscriptions. Keys live in Windows Credential Manager; keys exported in your shell are used automatically."
-        );
-        assert!(page_blurb(SettingsPage::Import).contains("keep on this PC, so you can"));
         assert!(
-            page_blurb(SettingsPage::LocalModels).starts_with("Model servers running on this PC:")
+            has(
+                &keys,
+                "Kept in Windows Credential Manager. Keys from your shell are used too."
+            ),
+            "{keys:?}"
         );
+        assert!(has(&keys, "On this PC"), "{keys:?}");
+        assert!(page_blurb(SettingsPage::Import).contains("keep on this PC, so you can"));
+        assert!(page_blurb(SettingsPage::Models).ends_with("running free on this PC."));
         let theme = commands(&trek, cx, "Theme");
         assert!(
             theme.iter().any(|c| c == "Theme: Match Windows"),
@@ -468,9 +470,13 @@ fn a_mac_reads_as_it_always_has() {
             "{about:?}"
         );
 
-        assert_eq!(
-            page_blurb(SettingsPage::ApiKeys),
-            "Pay-as-you-go models outside your subscriptions. Keys live in the macOS Keychain; keys exported in your shell are used automatically."
+        let models = said(&trek, cx, SettingsPage::Models);
+        assert!(
+            has(
+                &models,
+                "Kept in your Mac's Keychain. Keys from your shell are used too."
+            ) && has(&models, "On this Mac"),
+            "{models:?}"
         );
         assert_eq!(
             page_blurb(SettingsPage::Mobile),
@@ -481,8 +487,8 @@ fn a_mac_reads_as_it_always_has() {
             "Trek reads, and never changes, the threads other agents keep on this Mac, so you can browse and continue them here."
         );
         assert_eq!(
-            page_blurb(SettingsPage::LocalModels),
-            "Model servers running on this Mac: Ollama, LM Studio, and llama.cpp or MLX. Trek finds them on their usual ports."
+            page_blurb(SettingsPage::Models),
+            "Models beyond the subscriptions in Agents: paid by the key, or running free on this Mac."
         );
         let theme = commands(&trek, cx, "Theme");
         assert!(theme.iter().any(|c| c == "Theme: Match macOS"), "{theme:?}");

@@ -5,7 +5,7 @@ mod common;
 
 use common::{open, run, toasts};
 use trek_app::onboarding::Step;
-use trek_app::workspace::{Route, SettingsPage};
+use trek_app::workspace::SettingsSection;
 use trek_core::detect::{Availability, DetectedAgent};
 use trek_core::{AgentId, HandHolding};
 
@@ -67,7 +67,7 @@ fn a_local_server_switched_off_can_be_switched_back_on_in_settings() {
             let mut up = detected(ollama.clone(), Availability::Ready);
             up.models = vec!["qwen3-coder".into()];
             ws.agents = vec![up];
-            ws.navigate(Route::Settings(SettingsPage::LocalModels), cx)
+            ws.open_settings(SettingsSection::LocalModels, cx)
         });
         trek_app::settings_view::shown::take();
         trek.render(cx);
@@ -190,11 +190,17 @@ fn a_key_the_provider_refuses_says_so_beside_it() {
         // Mistral: a provider the other key tests leave alone (the store is shared in-process).
         trek_core::settings::secrets::set_api_key("mistral", "sk-wrong").unwrap();
         let trek = open(cx);
-        trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
-        });
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
         trek.render(cx);
-        assert!(!trek.visible(cx, "key-check-mistral"), "nothing asked yet");
+        assert!(
+            trek.visible(cx, "key-check-mistral"),
+            "saved, and its row shows"
+        );
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.key_check_note("mistral")),
+            None,
+            "nothing asked yet"
+        );
         // What `save_api_key` starts: the provider is asked (not in an isolated process), and
         // answers.
         trek.update(cx, |ws, _| {

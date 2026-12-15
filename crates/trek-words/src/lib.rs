@@ -36,8 +36,8 @@ pub struct Words {
 
     /// Where Trek keeps API keys and locked values, as the end of "kept in ...": "your Keychain".
     pub your_credential_store: &'static str,
-    /// The API Keys page's blurb: says where the keys live.
-    pub api_keys_blurb: &'static str,
+    /// What Models says under API keys: where they live.
+    pub api_keys_note: &'static str,
     /// What the system checks before a purchase is approved, as "Approve with ...": "Touch ID".
     pub presence_check: &'static str,
 
@@ -128,7 +128,7 @@ const MACOS: Words = Words {
     glass_note: "Your desktop shows through the window, blurred, under translucent panels. Off while macOS reduces transparency.",
 
     your_credential_store: "your Keychain",
-    api_keys_blurb: "Pay-as-you-go models outside your subscriptions. Keys live in the macOS Keychain; keys exported in your shell are used automatically.",
+    api_keys_note: "Kept in your Mac's Keychain. Keys from your shell are used too.",
     presence_check: "Touch ID",
 
     this_computer: "this Mac",
@@ -191,7 +191,7 @@ const WINDOWS: Words = Words {
     glass_note: "Your desktop and the windows behind show through the sidebars and title bar: blurred, and at Clear as they are. From the middle of Frost up, text reads over anything behind. Needs Windows 11 22H2 or later, and is off while Transparency effects are off or a contrast theme is on.",
 
     your_credential_store: "Windows Credential Manager",
-    api_keys_blurb: "Pay-as-you-go models outside your subscriptions. Keys live in Windows Credential Manager; keys exported in your shell are used automatically.",
+    api_keys_note: "Kept in Windows Credential Manager. Keys from your shell are used too.",
     presence_check: "Windows Hello",
 
     this_computer: "this PC",
@@ -260,7 +260,7 @@ const LINUX: Words = Words {
     glass_note: "Your desktop shows through the window, under translucent panels, where the desktop composites windows (KDE blurs it too). Leave it off on a desktop without a compositor, where what shows through is black.",
 
     your_credential_store: "your keyring",
-    api_keys_blurb: "Pay-as-you-go models outside your subscriptions. Keys live in your desktop's keyring (GNOME Keyring or KWallet, through the Secret Service); keys exported in your shell are used automatically.",
+    api_keys_note: "Kept in your desktop's keyring (GNOME Keyring or KWallet). Keys from your shell are used too.",
     presence_check: "your password",
 
     this_computer: "this computer",
@@ -424,7 +424,7 @@ mod tests {
             tray_label,
             glass_note,
             your_credential_store,
-            api_keys_blurb,
+            api_keys_note,
             presence_check,
             this_computer,
             the_computer,
@@ -463,7 +463,7 @@ mod tests {
             ("tray_label", tray_label),
             ("glass_note", glass_note),
             ("your_credential_store", your_credential_store),
-            ("api_keys_blurb", api_keys_blurb),
+            ("api_keys_note", api_keys_note),
             ("presence_check", presence_check),
             ("this_computer", this_computer),
             ("the_computer", the_computer),
@@ -618,8 +618,8 @@ mod tests {
         );
         assert_eq!(format!("Move to the {}", w.trash), "Move to the Trash");
         assert_eq!(
-            w.api_keys_blurb,
-            "Pay-as-you-go models outside your subscriptions. Keys live in the macOS Keychain; keys exported in your shell are used automatically."
+            w.api_keys_note,
+            "Kept in your Mac's Keychain. Keys from your shell are used too."
         );
         assert_eq!(
             format!("Saved in {}", w.your_credential_store),

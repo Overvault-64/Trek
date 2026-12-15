@@ -150,12 +150,18 @@ nonisolated enum LocalModels {
     /// uses now; elsewhere (the Simulator, tests), half the device's memory, about iOS's limit
     /// for an app.
     static var memoryBudget: Int64 {
-        let physical = physicalMemory
         #if os(iOS) && !targetEnvironment(simulator)
         let left = Int64(os_proc_available_memory())
-        if left > 0 { return min(left + footprint, physical) }
+        #else
+        let left: Int64 = 0
         #endif
-        return physical / 2
+        return budget(physical: physicalMemory, left: left, used: footprint)
+    }
+
+    /// `left`: what iOS says the app may still take, 0 where it doesn't say. Never more than the
+    /// device has.
+    static func budget(physical: Int64, left: Int64, used: Int64) -> Int64 {
+        left > 0 ? min(left + used, physical) : physical / 2
     }
 
     /// The device's memory. Debug builds take another device's from `-TrekDeviceMemory 8` (GB),

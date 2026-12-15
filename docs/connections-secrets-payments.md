@@ -6,7 +6,7 @@ each official CLI ("Build plans for Phases 2 to 4"); the owner answered the deci
 (8 to 10) the same day.
 
 **Revised 2026-12-10** against main at `dc262981`. Since the first draft, main gained the Browser's
-own password vault (Settings › Passwords & Passkeys, with imports from Apple Passwords, 1Password
+own password vault (Settings › Passwords & Keys, with imports from Apple Passwords, 1Password
 and Bitwarden), a Keychain split into build-tied and shared items, and Connections on the phone. An
 App Store Connect connection is in progress on a branch. Each changes the design below: the
 Browser fill mode builds on the vault's fill path, secrets stay out of the shared Keychain store
@@ -52,7 +52,7 @@ Why secrets first, and why these two:
 
 Apple's Passwords app is not a live connection: Apple gives other apps no way to read it (see
 below). Its row in Settings points to the import Trek already has (Settings › Passwords &
-Passkeys reads Apple's CSV export, which the user makes themselves).
+Keys reads Apple's CSV export, which the user makes themselves).
 
 ## What Trek has today
 
@@ -76,7 +76,7 @@ Read from the tree at `dc262981` (first read at `83f7f593`).
   only, and prints as `<secret>`. New rows here must use the same protocol (the `connections`
   feature) so they show on the iPhone and iPad.
 - **The Browser's password vault** (`crates/trek-passkeys/src/vault.rs`,
-  `crates/trek-app/src/panels/browser/passwords.rs`, Settings › Passwords & Passkeys; PR 186):
+  `crates/trek-app/src/panels/browser/passwords.rs`, Settings › Passwords & Keys; PR 186):
   - One AES-256-GCM file, its key in the build-tied Keychain. It saves after the user's own
     sign-in and fills after Touch ID, from a script in Trek's own content world.
   - `vault::fills` is the origin rule: exact origin, or same site over https only, never across a
@@ -274,6 +274,10 @@ Official docs, payments:
 
 ### Connections in Settings
 
+**Since December 2026** the secrets half of this is a page of its own, Settings › Passwords & Keys:
+your password manager, the keys saved in Trek, the Browser's website passwords and passkeys, and
+Activity. Payments stay in Settings › Connections. What follows is the plan as it was drawn.
+
 Two new sections in Settings › Connections, with rows of the existing shape:
 
 - **Secrets.**
@@ -289,7 +293,7 @@ Two new sections in Settings › Connections, with rows of the existing shape:
     email comes with step 2.
   - Each row has its own spending limits and an Activity button.
 - **Apple Passwords** sits in Secrets as a row with no status, whose step is "Import…" into
-  Settings › Passwords & Passkeys (the import that exists). Its line says plainly that Apple lets
+  Settings › Passwords & Keys (the import that exists). Its line says plainly that Apple lets
   no app read Passwords, so agents can use these logins only after the import, through the Browser
   fill mode below.
 - **Beside the existing rows.** Paper and Figma stay in Apps, and App Store Connect joins them when
@@ -486,7 +490,7 @@ A **grant** is the user's yes, ahead of time, for one project. Its fields:
   line, no longer matches the stored hash. Before Trek goes on from a log like that it writes a
   line saying the log was changed, so it reads as changed from then on. None of this can stop a program running as the user from deleting the file, but Trek then says
   the log was tampered with instead of showing a clean slate.
-- **Where it shows:** Settings › Connections › Activity, which can filter by project, connection
+- **Where it shows:** Settings › Passwords & Keys › Activity, which can filter by project, connection
   and thread, and export to CSV. The thread itself has a quiet line for each use: "Used
   op://Dev/Stripe/test-key · allowed once".
 - **Retention:** 12 months by default, adjustable. Delete all Trek data removes it (`wipe.rs`,

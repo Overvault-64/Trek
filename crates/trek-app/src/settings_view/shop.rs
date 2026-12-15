@@ -127,15 +127,9 @@ impl SettingsView {
                     )),
             );
         Self::integration(
-            Self::mark(
-                img(SharedString::from("integrations/shop.png"))
-                    .size(px(28.))
-                    .flex_none(),
-                true,
-                cx,
-            ),
+            Self::picture_mark("integrations/shop.png", cx),
             "Shop",
-            "Agents find products at shops on Shopify and put together a checkout. You open it and pay on the shop's own page.",
+            "Agents find products and fill a cart. You pay on the shop's own page.",
             Self::status_line("shop-status", tone, words, detail, cx),
             controls,
             cx,

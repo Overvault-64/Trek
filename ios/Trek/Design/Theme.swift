@@ -421,20 +421,36 @@ nonisolated enum HSL {
 // MARK: Symbols
 
 /// Trek's own symbols: the Mac's Lucide icons as custom symbols (`Assets.xcassets/Lucide`, made
-/// by `ios/scripts/lucide-symbols.swift`), so Study and Bots look as they do on the Mac. They
-/// size, align, weigh and tint as SF Symbols do; a name of one goes wherever an SF Symbol's does.
+/// by `ios/scripts/lucide-symbols.swift`), one for each idea the Mac draws with its `Mark`, so
+/// Bots, Skills or Models look the same on both. They size, align, weigh and tint as SF Symbols
+/// do; a name of one goes wherever an SF Symbol's does, drawn with `Image(symbol:)`.
 nonisolated enum TrekSymbol {
     static let study = "lucide-graduation-cap"
-    static let bots = "lucide-bot"
-    static let all = [study, bots]
+    /// One of Trek's own soft creatures, drawn for Trek.
+    static let bots = "trek-bots"
+    /// Agents, and the accounts they run on.
+    static let agents = "lucide-circle-user-round"
+    static let skills = "lucide-scroll-text"
+    /// Models: on this device, by key, or of a server.
+    static let models = "lucide-box"
+    /// An interactive page an agent made.
+    static let artifact = "lucide-shapes"
+    /// The Auto access level: it finds its own way.
+    static let auto = "lucide-route"
+    static let all = [study, bots, agents, skills, models, artifact, auto]
 
-    static func isOwn(_ name: String) -> Bool { name.hasPrefix("lucide-") }
+    /// What stands for an agent with no logo of its own: a model reached by key is a model, the
+    /// rest are agents (the Mac's `agent_icon`).
+    static func unmarked(_ key: String) -> String { key.hasPrefix("direct:") ? models : agents }
+
+    static func isOwn(_ name: String) -> Bool { name.hasPrefix("lucide-") || name.hasPrefix("trek-") }
 }
 
 extension Image {
-    /// An SF Symbol, or one of Trek's own (`TrekSymbol`).
+    /// An SF Symbol, or one of Trek's own (`TrekSymbol`), which VoiceOver passes over: it would read
+    /// its file's name, and the words beside it say what it is.
     init(symbol name: String) {
-        if TrekSymbol.isOwn(name) { self.init(name) } else { self.init(systemName: name) }
+        if TrekSymbol.isOwn(name) { self.init(decorative: name) } else { self.init(systemName: name) }
     }
 }
 

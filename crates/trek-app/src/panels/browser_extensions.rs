@@ -704,7 +704,7 @@ pub fn toolbar(
                         .small()
                         .w(px(28.))
                         .h(px(28.))
-                        .icon(Icon::new(crate::assets::Lucide::Puzzle))
+                        .icon(Icon::new(crate::icons::Mark::Extensions))
                         .tooltip(format!("{hidden} more extensions"))
                         .on_click(more),
                 )
@@ -718,7 +718,7 @@ pub fn toolbar(
                 let id = action.id.clone();
                 let icon: AnyElement = match &action.icon {
                     Some(path) => img(path.clone()).size(px(16.)).into_any_element(),
-                    None => Icon::new(crate::assets::Lucide::Puzzle)
+                    None => Icon::new(crate::icons::Mark::Extensions)
                         .small()
                         .into_any_element(),
                 };
@@ -1809,7 +1809,7 @@ impl Render for ExtensionsPage {
             .child(
                 h_flex()
                     .gap(px(8.))
-                    .child(Icon::new(crate::assets::Lucide::Puzzle).small())
+                    .child(Icon::new(crate::icons::Mark::Extensions).small())
                     .child(
                         div()
                             .flex_1()

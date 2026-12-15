@@ -324,7 +324,7 @@ struct ProviderKeyView: View {
                     }
                 }
                 Section {
-                    SecureField("\(isHub ? "Access token" : "API key") (\(provider.keyHint))", text: $key)
+                    SecureField(provider.keyPrompt, text: $key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .textContentType(.password)

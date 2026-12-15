@@ -173,29 +173,30 @@ impl Scope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsPage {
     Project,
-    /// The setup checklist (`setup::checklist`).
+    /// The setup checklist (`setup::checklist`), listed while there's something left on it.
     GetSetUp,
     General,
     Appearance,
-    Plugins,
     Notifications,
-    Snapshots,
     Shortcuts,
+    Snapshots,
+    Plugins,
     Agents,
+    /// Models beyond the agents' own: by API key, and from servers on this computer.
+    Models,
+    Permissions,
     Skills,
-    /// Other apps and MCP servers agents are handed (Paper, Figma, the user's own servers).
+    /// Other apps and MCP servers agents are handed (Figma, Paper, Linear, the user's own).
     Connections,
-    /// Trek's own tools: computer use, the Simulator, the Browser, sub-agents.
+    /// Trek's own tools: computer use, the Browser, the Simulator, video, sub-agents.
     Tools,
-    /// The Browser's saved passwords and passkeys (macOS): import, see, edit, export.
+    /// Where passwords, keys and tokens are kept, and who used them: password managers, what's
+    /// saved in Trek, and (macOS) what the Browser signs in with.
     Passwords,
     Mobile,
-    ApiKeys,
-    LocalModels,
-    Permissions,
     Import,
     Updates,
     Privacy,
@@ -209,23 +210,73 @@ impl SettingsPage {
             SettingsPage::GetSetUp => "Get Set Up",
             SettingsPage::General => "General",
             SettingsPage::Appearance => "Appearance",
-            SettingsPage::Plugins => "Plugins",
             SettingsPage::Notifications => "Notifications",
-            SettingsPage::Snapshots => "App Snapshots",
-            SettingsPage::Skills => "Skills",
             SettingsPage::Shortcuts => "Keyboard Shortcuts",
+            SettingsPage::Snapshots => "App Snapshots",
+            SettingsPage::Plugins => "Plugins",
             SettingsPage::Agents => "Agents & Subscriptions",
+            SettingsPage::Models => "Models",
+            SettingsPage::Permissions => "Permissions",
+            SettingsPage::Skills => "Skills",
             SettingsPage::Connections => "Connections",
             SettingsPage::Tools => "Tools",
-            SettingsPage::Passwords => "Passwords & Passkeys",
+            SettingsPage::Passwords => "Passwords & Keys",
             SettingsPage::Mobile => "Phone & Machines",
-            SettingsPage::ApiKeys => "API Keys",
-            SettingsPage::LocalModels => "Local Models",
-            SettingsPage::Permissions => "Permissions",
             SettingsPage::Import => "Import Threads",
             SettingsPage::Updates => "Updates",
             SettingsPage::Privacy => "Privacy",
             SettingsPage::About => "About",
+        }
+    }
+}
+
+/// A part of a Settings page that a link opens the page at, scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsSection {
+    ApiKeys,
+    LocalModels,
+    PasswordManagers,
+    /// What the Browser signs in with (macOS).
+    WebsitePasswords,
+    /// The Browser's settings, its passkeys among them.
+    Browser,
+    PhoneAlerts,
+}
+
+impl SettingsSection {
+    pub fn page(self) -> SettingsPage {
+        match self {
+            SettingsSection::ApiKeys | SettingsSection::LocalModels => SettingsPage::Models,
+            SettingsSection::PasswordManagers | SettingsSection::WebsitePasswords => {
+                SettingsPage::Passwords
+            }
+            SettingsSection::Browser => SettingsPage::Tools,
+            SettingsSection::PhoneAlerts => SettingsPage::Notifications,
+        }
+    }
+}
+
+/// Where in Settings a link goes: a page, at its top or at one of its parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsPlace {
+    pub page: SettingsPage,
+    pub section: Option<SettingsSection>,
+}
+
+impl From<SettingsPage> for SettingsPlace {
+    fn from(page: SettingsPage) -> Self {
+        Self {
+            page,
+            section: None,
+        }
+    }
+}
+
+impl From<SettingsSection> for SettingsPlace {
+    fn from(section: SettingsSection) -> Self {
+        Self {
+            page: section.page(),
+            section: Some(section),
         }
     }
 }
@@ -2238,7 +2289,7 @@ pub struct Workspace {
     /// A scan was asked for while one ran: another follows, so what it finds is current.
     detect_again: bool,
     /// What asking each provider about the key just saved found: `None` while it is asked
-    /// (`check_api_key`; Settings › API Keys and onboarding say it).
+    /// (`check_api_key`; Settings › Models and onboarding say it).
     pub key_checks: HashMap<String, Option<trek_agents::KeyCheck>>,
     /// What checking each of the user's MCP servers found, by name (`check_mcp_server`).
     pub mcp_checks: HashMap<String, McpCheck>,
@@ -2391,6 +2442,9 @@ pub struct Workspace {
     connect_task: Option<Task<()>>,
     /// Where a setup step opened from Settings › Get Set Up goes back to when it's done.
     pub onboarding_return: Option<Route>,
+    /// The part of the Settings page in front that a link asked for: the page scrolls to it once
+    /// and forgets it.
+    pub settings_section: Option<SettingsSection>,
     /// A first run left onboarding while agents were still being looked for: the best one found
     /// becomes the default agent when the scan ends.
     pick_default_agent: bool,
@@ -2949,6 +3003,7 @@ impl Workspace {
             connect: None,
             connect_task: None,
             onboarding_return: None,
+            settings_section: None,
             pick_default_agent: false,
             #[cfg(feature = "shots")]
             no_agent_demo: false,
@@ -3431,6 +3486,14 @@ impl Workspace {
         }
         self.navigate(route, cx);
         cx.emit(WorkspaceEvent::ActivateMain);
+    }
+
+    /// Open Settings at `place`: a page, or a part of one.
+    pub fn open_settings(&mut self, place: impl Into<SettingsPlace>, cx: &mut Context<Self>) {
+        let place = place.into();
+        self.navigate(Route::Settings(place.page), cx);
+        self.settings_section = place.section;
+        cx.notify();
     }
 
     /// Keep `task` running for as long as the workspace lives; finished ones are let go here, so
@@ -4080,6 +4143,12 @@ impl Workspace {
             self.save_split(cx);
         }
         self.route = route;
+        self.settings_section = None;
+        // Everything on the setup list is done: it's over, for good.
+        let setup = &self.settings.onboarding;
+        if setup.completed && !setup.setup_over && !self.setup_left() {
+            self.finish_setup(cx);
+        }
         self.refresh_git(cx);
         cx.emit(WorkspaceEvent::FocusComposer);
         if let Route::Thread(id) = self.route.clone() {
@@ -5385,7 +5454,7 @@ impl Workspace {
     }
 
     /// Save `key` for API provider `id` in the platform's secret store, turn the provider on and
-    /// list its models (Settings › API Keys and onboarding). The store is written off the main
+    /// list its models (Settings › Models and onboarding). The store is written off the main
     /// thread: macOS's can take seconds, and the whole window waited for it.
     pub fn save_api_key(
         &mut self,
@@ -11781,8 +11850,8 @@ impl Workspace {
         self.navigate(Route::Draft { project }, cx);
     }
 
-    /// Show onboarding again from `step` (the start when `None`): Settings › General and the
-    /// command palette. Nothing is reset; finishing it again changes only what it's told to.
+    /// Open the first-run steps from `step` (the start when `None`): Get Set Up's Go step by step,
+    /// and each item on its list. Nothing is reset; finishing it again changes only what it's told to.
     pub fn open_onboarding(
         &mut self,
         step: Option<crate::onboarding::Step>,

@@ -101,6 +101,24 @@ struct StudySessionTests {
         }
     }
 
+    /// One idea, one icon, as on the Mac: and nowhere a robot, a puzzle piece, a sparkle or a chip.
+    @Test func noRobotPuzzleSparkleOrChipIsDrawn() throws {
+        #expect(PlusFeature.deviceModels.symbol == TrekSymbol.models && Access.auto.icon == TrekSymbol.auto)
+        #expect(TrekSymbol.unmarked("direct:mistral") == TrekSymbol.models && TrekSymbol.unmarked("acp:goose") == TrekSymbol.agents)
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let shapes = try Regex(#""(sparkles?|wand\.and\.[a-z.]+|cpu(\.fill)?|memorychip(\.fill)?|puzzlepiece[a-z.]*|robot[a-z.]*|lucide-(bot|puzzle|sparkles?|cpu))""#)
+        var read = 0, found: [String] = []
+        for folder in ["Trek", "TrekActivity", "TrekNotify", "TrekShared"] {
+            let files = FileManager.default.enumerator(at: ios.appendingPathComponent(folder), includingPropertiesForKeys: nil)
+            while let f = files?.nextObject() as? URL {
+                guard f.pathExtension == "swift", let text = try? String(contentsOf: f, encoding: .utf8) else { continue }
+                read += 1
+                found += text.matches(of: shapes).map { "\(f.lastPathComponent): \(text[$0.range])" }
+            }
+        }
+        #expect(read > 100 && found.isEmpty, "draw these with a TrekSymbol: \(found)")
+    }
+
     @Test func aSessionIsKnownByItsTitleInNoProject() {
         #expect(StudySessions.session(thread("a", "Learn · Ratios and rates")) == .init(kind: "Learn", topic: "Ratios and rates"))
         // "No project" as the Mac sends it: empty, qualified with the machine's prefix on the phone.

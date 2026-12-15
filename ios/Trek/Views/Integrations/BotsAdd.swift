@@ -15,7 +15,7 @@ struct AddBotView: View {
                     NavigationLink {
                         HireBotView(link: link, list: list) { finish($0) }
                     } label: {
-                        SettingsLabel(title: "New bot", subtitle: trek.blurb, symbol: "sparkles")
+                        SettingsLabel(title: "New bot", subtitle: trek.blurb, symbol: TrekSymbol.bots)
                     }
                 } header: {
                     Text("Trek's own")
