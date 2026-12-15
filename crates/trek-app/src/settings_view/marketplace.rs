@@ -322,10 +322,9 @@ pub(crate) fn plain_tile(
                         .flex_1()
                         .min_w_0()
                         .text_size(px(text::BODY))
+                        .line_height(relative(1.2))
                         .font_medium()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .overflow_hidden()
+                        .line_clamp(2)
                         .child(name),
                 )
                 .child(div().flex_none().child(end)),

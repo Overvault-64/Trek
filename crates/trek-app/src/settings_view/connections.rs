@@ -371,7 +371,7 @@ impl SettingsView {
             words
                 .flex_wrap()
                 .child(state)
-                .child(detail.flex_1().flex_basis(px(170.)))
+                .child(detail.min_w_0().flex_1().flex_basis(px(170.)))
         };
         line.w_full().child(words).tip(all).into_any_element()
     }

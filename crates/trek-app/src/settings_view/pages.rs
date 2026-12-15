@@ -1525,6 +1525,7 @@ impl SettingsView {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .gap(px(3.))
                             .child(
                                 div()

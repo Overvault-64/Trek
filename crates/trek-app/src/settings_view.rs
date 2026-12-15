@@ -1304,14 +1304,10 @@ impl SettingsView {
                 .into_any_element()
         };
         let what = if crate::words::is_windows() {
-            "Block ads with your own uBlock Origin: pick its folder and Trek installs it as a \
-             browser extension (WebView2 still runs Manifest V2 ones; Edge plans to stop in 2027). \
-             Nothing of uBlock Origin ships with Trek."
+            "Block ads with your own copy of uBlock Origin: pick its folder. It works until Edge \
+             drops Manifest V2 extensions, planned for 2027."
         } else {
-            "Block ads with your own uBlock Origin: pick its folder (or a .zip or .crx of it) and \
-             Trek turns its declarativeNetRequest rules, and its lists' site-specific element \
-             hiding, into WebKit content rules, compiled once into Trek's data folder. WebKit can't \
-             redirect, so redirects block. Nothing of uBlock Origin ships with Trek."
+            "Block ads with your own copy of uBlock Origin: pick its folder, or a .zip or .crx of it."
         };
         let extra = match (busy, &error) {
             (Some(busy), _) => Some(status(busy.to_string(), false)),
