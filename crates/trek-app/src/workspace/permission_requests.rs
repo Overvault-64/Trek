@@ -84,7 +84,7 @@ pub(super) fn a_rule_asks(ws: &Workspace, thread: &str, request: &PendingPermiss
 }
 
 /// The rules for thread `thread`: a bot's own first (`super::bot_access`), then the user's.
-fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::PermissionRule> {
+pub(super) fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::PermissionRule> {
     let bot = ws.thread_bot(thread);
     trek_agents::BotSession {
         asks_all: bot.as_ref().is_some_and(|b| b.asks_all),
@@ -258,7 +258,7 @@ impl Workspace {
         if super::browser_use::never_for_session(request_id) || self.asks_always_for_muse(id) {
             return false;
         }
-        // Nor a secret a bot uses, or Muse's words are behind.
+        // Nor a secret where someone else's words are behind a bot's work, or Muse's anyone's.
         if super::secret_use::each_time(request_id).is_some() {
             return false;
         }

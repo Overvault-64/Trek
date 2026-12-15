@@ -22,7 +22,7 @@ use gpui_kit::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use trek_core::secrets::doppler::{self, Doppler};
-use trek_core::secrets::grants::{self, Grant};
+use trek_core::secrets::grants::Grant;
 use trek_core::secrets::infisical::{self, Infisical};
 use trek_core::secrets::providers::{self, Bitwarden, BitwardenSecrets, OnePassword};
 use trek_core::secrets::{Provider, audit, bws};
@@ -624,8 +624,7 @@ impl SettingsView {
             .iter()
             .filter(|e| e.at > month && e.kind == Some(audit::Kind::Used))
             .count();
-        let grants =
-            grants::in_memory().len() + self.workspace.read(cx).settings.secrets.grants.len();
+        let grants = self.workspace.read(cx).secret_grants(None).len();
         let summary = match (uses, grants) {
             (0, 0) => "No secret used yet".to_string(),
             (u, g) => {
@@ -645,7 +644,7 @@ impl SettingsView {
         rows.push(Self::integration(
             Self::icon_mark(crate::assets::Lucide::ScrollText, cx),
             "Activity",
-            "Every time an agent asked for a secret, who answered, and what it was used for. Grants you made per project are here too.",
+            "Every time an agent asked for a secret, who answered, and what it was used for. Grants you made for a project or a bot are here too.",
             Self::status_line("secrets-activity-status", Tone::Quiet, summary, None, cx),
             Button::new("secrets-activity")
                 .small()
@@ -1719,30 +1718,12 @@ impl Render for ActivitySheet {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let ws = self.workspace.read(cx);
-        let mut grants_now: Vec<Grant> = grants::in_memory();
-        grants_now.extend(ws.settings.secrets.grants.iter().cloned());
-        let project_name = |id: &str| {
-            ws.projects
-                .iter()
-                .find(|p| p.id == id)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| "a project".into())
-        };
+        let grants_now: Vec<Grant> = ws.secret_grants(None);
         let grant_rows: Vec<AnyElement> = grants_now
             .iter()
             .enumerate()
             .map(|(i, g)| {
-                let how = match (g.until, g.seal.is_empty()) {
-                    (Some(_), _) => "for an hour",
-                    (None, true) => "until Trek quits",
-                    (None, false) => "always",
-                };
-                let to = match &g.hosts {
-                    Some(h) if h.is_empty() => " · to no host a command names".to_string(),
-                    Some(h) => format!(" · to {}", h.join(", ")),
-                    None => String::new(),
-                };
-                let line = format!("{} in {} · {how}{to}", g.pattern, project_name(&g.project));
+                let line = ws.secret_grant_line(g, true);
                 let grant = g.clone();
                 let workspace = self.workspace.clone();
                 h_flex()
@@ -1873,7 +1854,7 @@ impl Render for ActivitySheet {
                 div()
                     .text_size(px(text::LABEL))
                     .text_color(muted)
-                    .child("None. A card's \"Allow in this project…\" makes one.")
+                    .child("None. A card's \"Allow in this project…\" makes one, or \"Allow for this bot…\" in a bot's thread.")
                     .into_any_element()
             } else {
                 v_flex().children(grant_rows).into_any_element()
