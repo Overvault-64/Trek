@@ -60,10 +60,11 @@ jobs:
           fi
           xcrun -sdk macosx metal --version
 
-      # What script/bundle.sh builds for a release (-p trek-app -p trek-mcp), short of trek's link.
+      # What script/bundle.sh builds for a release (-p trek-app -p trek-mcp -p trek-apple), short of
+      # trek's link.
       - name: cargo build --release
         if: steps.cache.outputs.cache-hit != 'true'
-        run: cargo build --release --locked -p trek-app -p trek-mcp --lib --bin trek-mcp
+        run: cargo build --release --locked -p trek-app -p trek-mcp -p trek-apple --lib --bin trek-mcp --bin trek-apple
 
   windows:
     name: Release deps (Windows)

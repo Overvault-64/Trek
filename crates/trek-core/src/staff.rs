@@ -5,7 +5,8 @@
 //! - **Ask**: sending what another person gets, submitting, deleting, spending and changing who
 //!   can see or do things wait on the owner's card every time, at every level, never "for the
 //!   session" (`Outward`).
-//! - **Refuse**, whoever asks: handing in school work (section 5, decision D12), submitting a job
+//!   A calendar's changes are among them (docs/ground-worker.md).
+//! - **Refuse**, whoever asks: doing or handing in school work (section 5, decision D12), submitting a job
 //!   application (D7: a bot prepares it, the owner submits it) and any change on LinkedIn (D6:
 //!   bots draft, the owner posts).
 //! - **Unknown**: a name Trek can't read is blocked until it's classified. It fails closed: a
@@ -33,15 +34,19 @@ pub enum Outward {
     Spend,
     /// Changes who can see or do things: sharing, access, members, roles.
     Share,
+    /// Changes the owner's calendar or reminders (docs/ground-worker.md). With other people on
+    /// the event it can reach them too.
+    Calendar,
 }
 
 impl Outward {
-    pub const ALL: [Outward; 5] = [
+    pub const ALL: [Outward; 6] = [
         Outward::Send,
         Outward::Submit,
         Outward::Delete,
         Outward::Spend,
         Outward::Share,
+        Outward::Calendar,
     ];
 
     /// What it does, for the card's title ("Maple wants to send something").
@@ -52,6 +57,7 @@ impl Outward {
             Outward::Delete => "delete something",
             Outward::Spend => "spend money",
             Outward::Share => "change who can see or do things",
+            Outward::Calendar => "change your calendar",
         }
     }
 
@@ -63,7 +69,15 @@ impl Outward {
             Outward::Delete => "Delete",
             Outward::Spend => "Spend",
             Outward::Share => "Share",
+            Outward::Calendar => "Calendar",
         }
+    }
+
+    /// Whether its card is answered on the Mac or the paired phone alone, never in a chat app
+    /// (docs/bot-staff-plan.md, D4): what goes out in the owner's name, and what's on their
+    /// calendar, where a change can be an invitation.
+    pub fn mac_and_phone_only(self) -> bool {
+        matches!(self, Outward::Send | Outward::Calendar)
     }
 }
 
@@ -488,6 +502,21 @@ const SCHOOL_WORK: &[&str] = &[
     "discussion",
     "discussions",
 ];
+/// School work that's graded, by name: doing it is never a bot's, wherever it is.
+const GRADED: &[&str] = &[
+    "assignment",
+    "assignments",
+    "homework",
+    "quiz",
+    "quizzes",
+    "exam",
+    "exams",
+    "coursework",
+];
+/// What does a piece of graded work for someone.
+const DO_WORK: &[&str] = &[
+    "complete", "finish", "solve", "answer", "take", "attempt", "do", "turn", "hand",
+];
 /// What hands work in on a school's system: sending or submitting, and putting a file there.
 const HAND_IN: &[&str] = &[
     "upload", "attach", "turn", "hand", "answer", "take", "attempt",
@@ -517,6 +546,40 @@ const RECIPIENT_KEYS: &[&str] = &[
     "channel_id",
     "channels",
 ];
+/// Words that name other people in an argument however it's spelled (`attendeeEmails`,
+/// `addedAttendees`, `toRecipients`).
+const RECIPIENT_WORDS: &[&str] = &[
+    "attendee",
+    "attendees",
+    "recipient",
+    "recipients",
+    "invitee",
+    "invitees",
+    "guest",
+    "guests",
+    "participant",
+    "participants",
+    "cc",
+    "bcc",
+];
+
+/// What's on a calendar.
+const CALENDAR_NOUNS: &[&str] = &[
+    "calendar",
+    "calendars",
+    "event",
+    "events",
+    "meeting",
+    "meetings",
+    "appointment",
+    "appointments",
+];
+
+/// Whether `tool` of connection `server` is about a calendar: what it finds is other people's
+/// words as often as the owner's, and changing it is asked about.
+pub fn is_calendar(server: &str, tool: &str) -> bool {
+    squashed(server).contains("calendar") || any(&words(tool), CALENDAR_NOUNS)
+}
 
 /// The words of a name: `submit_application`, `send-message`, `createDraft`, `iap.update`.
 pub fn words(name: &str) -> Vec<String> {
@@ -557,7 +620,7 @@ fn verb_at(words: &[String], i: usize, set: &[&str]) -> bool {
 
 /// Whether the arguments name someone else who'd get something, at any depth (`{"event":
 /// {"attendees": [..]}}`, a batch of messages).
-fn names_recipients(input: &Value) -> bool {
+pub fn names_recipients(input: &Value) -> bool {
     names_recipients_within(input, 0)
 }
 
@@ -568,8 +631,7 @@ fn names_recipients_within(input: &Value, depth: usize) -> bool {
     }
     match input {
         Value::Object(map) => map.iter().any(|(k, v)| {
-            let k = k.to_ascii_lowercase();
-            let named = RECIPIENT_KEYS.contains(&k.as_str())
+            let named = names_people(k)
                 && match v {
                     Value::Null => false,
                     Value::Bool(b) => *b,
@@ -581,6 +643,35 @@ fn names_recipients_within(input: &Value, depth: usize) -> bool {
             named || names_recipients_within(v, depth + 1)
         }),
         Value::Array(items) => items.iter().any(|v| names_recipients_within(v, depth + 1)),
+        _ => false,
+    }
+}
+
+/// Whether an argument called `key` says who else gets something.
+pub fn names_people(key: &str) -> bool {
+    RECIPIENT_KEYS.contains(&key.to_ascii_lowercase().as_str()) || any(&words(key), RECIPIENT_WORDS)
+}
+
+/// Why a bot never sends anything to a mailbox at `host`: a school's system takes work by mail
+/// too.
+pub fn mail_refusal(host: &str) -> Option<&'static str> {
+    names_any(host, SCHOOL_SYSTEMS).then_some(SCHOOL)
+}
+
+/// Whether the arguments name a mailbox of a school's system among who gets it.
+fn mails_school(input: &Value, named: bool, depth: usize) -> bool {
+    if depth > 64 {
+        return true;
+    }
+    match input {
+        Value::String(s) if named => s
+            .split(|c: char| !(c.is_alphanumeric() || matches!(c, '@' | '.' | '-' | '_' | '+')))
+            .filter_map(|w| w.rsplit_once('@'))
+            .any(|(_, host)| mail_refusal(host).is_some()),
+        Value::Array(items) => items.iter().any(|v| mails_school(v, named, depth + 1)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| mails_school(v, named || names_people(k), depth + 1)),
         _ => false,
     }
 }
@@ -630,6 +721,29 @@ pub fn classify(server: &str, tool: &str, input: &Value) -> Class {
         && let Some(kind) = sql_changes(&sql)
     {
         class = Class::Ask(kind);
+    }
+    // A calendar: every change to it is asked about, and answering an invitation, having other
+    // people on an event or sharing the calendar reaches them.
+    if is_calendar(server, tool)
+        && let Class::Change | Class::Ask(_) = class
+    {
+        let answers = any(
+            &w,
+            &["accept", "decline", "tentative", "tentatively", "respond"],
+        );
+        let sends = matches!(class, Class::Ask(Outward::Send | Outward::Share))
+            || answers
+            || names_recipients(input);
+        class = Class::Ask(match sends {
+            true => Outward::Send,
+            false => Outward::Calendar,
+        });
+    }
+    // Mail to a school's system is handing something in, and a draft of it is the same on its way.
+    if let Class::Change | Class::Ask(_) = class
+        && mails_school(input, false, 0)
+    {
+        return Class::Refuse(SCHOOL);
     }
     // LinkedIn is the owner's own voice: reading is all a bot does there.
     if names_any(server, &["linkedin"]) || names_any(tool, &["linkedin"]) {
@@ -799,6 +913,9 @@ fn hands_in_school_work(w: &[String], server: &[String]) -> bool {
         if sends && (school || any(w, SCHOOL_WORK)) {
             return true;
         }
+        if DO_WORK.contains(&w[i].as_str()) && any(w, GRADED) {
+            return true;
+        }
         if school
             && (HAND_IN.contains(&w[i].as_str()) || (verb_at(w, i, CHANGE) && any(w, SCHOOL_WORK)))
         {
@@ -874,9 +991,29 @@ mod tests {
             ("claude_ai_Gmail", "delete_draft", Class::Ask(Delete)),
             (
                 "claude_ai_Google_Calendar",
-                "delete_event",
-                Class::Ask(Delete),
+                "create_event",
+                Class::Ask(Calendar),
             ),
+            (
+                "claude_ai_Google_Calendar",
+                "delete_event",
+                Class::Ask(Calendar),
+            ),
+            ("outlook", "update-calendar-event", Class::Ask(Calendar)),
+            (
+                "outlook",
+                "create-specific-calendar-event",
+                Class::Ask(Calendar),
+            ),
+            ("outlook", "accept-calendar-event", Class::Ask(Send)),
+            ("outlook", "decline-calendar-event", Class::Ask(Send)),
+            (
+                "outlook",
+                "tentatively-accept-calendar-event",
+                Class::Ask(Send),
+            ),
+            ("outlook", "forward-calendar-event", Class::Ask(Send)),
+            ("outlook", "create-calendar", Class::Ask(Calendar)),
             (
                 "claude_ai_Google_Calendar",
                 "respond_to_event",
@@ -929,7 +1066,6 @@ mod tests {
             ("claude_ai_Gmail", "download_gmail_attachment", Class::Read),
             ("claude_ai_Google_Calendar", "list_events", Class::Read),
             ("claude_ai_Google_Calendar", "suggest_time", Class::Read),
-            ("claude_ai_Google_Calendar", "create_event", Class::Change),
             ("claude_ai_ZipRecruiter", "search_jobs", Class::Read),
             (
                 "claude_ai_ZipRecruiter",
@@ -949,6 +1085,40 @@ mod tests {
         }
     }
 
+    /// Doing it, handing it in, or mailing it in: refused, never asked about.
+    #[test]
+    fn graded_work_is_refused_however_its_asked_for() {
+        for (server, tool) in [
+            ("canvas", "submit_assignment"),
+            ("notes", "complete_quiz"),
+            ("helper", "finish_homework"),
+            ("helper", "mark_assignment_complete"),
+            ("helper", "take-exam"),
+            ("helper", "solveHomework"),
+        ] {
+            assert_eq!(c(server, tool), Class::Refuse(SCHOOL), "{server} {tool}");
+        }
+        let mail = |to: &str| json!({ "message": { "toRecipients": [to] }, "body": "My essay" });
+        for to in [
+            "hist101@gradescope.com",
+            "Course <submit+7@canvas.school.example>",
+            "a@b.example, x@school.instructure.com",
+        ] {
+            assert_eq!(
+                classify("gmail", "send_message", &mail(to)),
+                Class::Refuse(SCHOOL),
+                "{to}"
+            );
+        }
+        assert_eq!(
+            classify("gmail", "send_message", &mail("teacher@school.example")),
+            Class::Ask(Outward::Send)
+        );
+        // Reading what's due, and planning for it, are the point.
+        assert_eq!(c("canvas", "list_assignments"), Class::Read);
+        assert_eq!(c("notes", "create_quiz"), Class::Change);
+    }
+
     #[test]
     fn a_change_that_names_other_people_sends() {
         let invite = json!({ "summary": "Sync", "attendees": ["sam@example.com"] });
@@ -957,7 +1127,22 @@ mod tests {
             Class::Ask(Outward::Send)
         );
         let alone = json!({ "summary": "Dentist", "attendees": [] });
-        assert_eq!(classify("calendar", "create_event", &alone), Class::Change);
+        assert_eq!(
+            classify("calendar", "create_event", &alone),
+            Class::Ask(Outward::Calendar)
+        );
+        // Spelled as Google and Outlook spell them.
+        for with in [
+            json!({ "eventId": "e", "addedAttendees": [{ "email": "x@y.example" }] }),
+            json!({ "eventId": "e", "attendeeEmails": ["x@y.example"] }),
+            json!({ "body": { "toRecipients": [{ "emailAddress": { "address": "x@y.example" } }] } }),
+        ] {
+            assert_eq!(
+                classify("googlecalendar", "update_event", &with),
+                Class::Ask(Outward::Send),
+                "{with}"
+            );
+        }
         // A draft stays the owner's, addressed or not.
         let draft = json!({ "to": "recruiter@example.com", "body": "Hi" });
         assert_eq!(classify("gmail", "create_draft", &draft), Class::Change);
@@ -969,6 +1154,40 @@ mod tests {
             assert_eq!(c("cloudflare", tool), Class::Unknown, "{tool}");
             assert!(!c("cloudflare", tool).offered());
         }
+    }
+
+    /// Sharing a calendar with someone reaches them, so it's answered where sending is; and a
+    /// draft to a school's system is never made, since sending it later names nobody.
+    #[test]
+    fn sharing_a_calendar_sends_and_a_draft_to_school_is_refused() {
+        assert_eq!(
+            classify(
+                "googlecalendar",
+                "share_calendar",
+                &json!({ "calendarId": "c", "emails": ["ann@x.example"] })
+            ),
+            Class::Ask(Outward::Send)
+        );
+        assert_eq!(
+            classify(
+                "googlecalendar",
+                "share_calendar",
+                &json!({ "calendarId": "c", "scope": { "type": "user", "value": "ann" } })
+            ),
+            Class::Ask(Outward::Send)
+        );
+        assert!(matches!(
+            classify(
+                "gmail",
+                "create_draft",
+                &json!({ "to": ["submit@x.instructure.com"], "body": "My essay" })
+            ),
+            Class::Refuse(_)
+        ));
+        assert_eq!(
+            classify("gmail", "create_draft", &json!({ "body": "Notes" })),
+            Class::Change
+        );
     }
 
     #[test]
