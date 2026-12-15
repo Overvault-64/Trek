@@ -238,6 +238,10 @@ pub struct TrekBot {
     /// Its conversations: Trek threads, newest last.
     #[serde(default)]
     pub threads: Vec<String>,
+    /// Those of them that someone other than the owner has written in, from a chat app or through
+    /// a plugin: no secret is the bot's to use there unasked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
     /// A lead: in a group chat, what the user says without `@` goes to it, and it splits bigger
     /// requests into parts for the others (`super::group`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

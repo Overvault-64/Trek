@@ -730,6 +730,7 @@ impl Workspace {
             .bot(id)
             .is_some_and(|b| matches!(b.platform, Platform::Trek | Platform::Muse));
         self.muse_forget(id, cx);
+        self.secret_forget_bot(id, cx);
         let _ = bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.

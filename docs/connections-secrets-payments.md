@@ -443,9 +443,28 @@ A **grant** is the user's yes, ahead of time, for one project. Its fields:
   one.
 - **Which threads a grant covers.** A grant covers threads in that project and its worktrees.
   Sub-agents and threads started with `delegate_task` or `start_thread` use the project they run
-  in. A bot or routine with no project has no grants, so every use asks. Nor does a grant answer
-  for a bot in a project, in a turn Muse's words began, or in a thread started or carried on from
-  one Muse has written in (`Workspace::secret_each_time`): each use asks there, once at a time.
+  in. A project's grant never answers for a bot, in a turn Muse's words began, or in a thread
+  started or carried on from one Muse has written in (`Workspace::secret_each_time`).
+- **A bot has grants of its own.** On a secret's card in a bot's thread the menu is **Allow for
+  this bot…**, with the same three lengths. The grant is for that bot and that reference, whatever
+  project the bot works in, and never for another bot or the owner's own threads. Its seal holds
+  the bot's id. Removing the bot removes its grants, and they are listed, with Revoke, in Activity
+  and in the bot's settings under Access.
+  - **Which turns it answers:** the owner's own conversations with the bot, where their message or
+    the bot's schedule (or Run now) began the turn. Each use still asks in a group, in the staff's
+    work, in a turn Muse's words began, and in any conversation where someone has written from a
+    chat app or a plugin has. A chat app knows a person by the code they paired with, not as the
+    owner, so the owner's own phone there asks as well. Once such a conversation has someone else's
+    words in it, the owner's later turns there ask too.
+  - **What the bot's level means:** a bot never has Full access, and asks before each command
+    unless its owner sets it to Auto. At Auto, its grant covers any command that sends the secret
+    only to the same hosts. Below Auto (and for Codex, whose sandbox would have held the command),
+    it covers the one command the card showed, to the letter, in the same folder and with the secret in the same variable, since that is
+    the command the owner was asked about. Any other still asks. A command that names no host is
+    always granted alone, and isn't granted at all while the bot edits files unasked but asks about
+    commands. The bot's own permission rules hold over its grants.
+  - **Words from outside.** What a bot reads (a web page, a file) can put it up to something. The
+    grant still holds, as it's the owner's decision about that bot, and the card says so.
 - **Other computers.** A thread running on another machine resolves on that machine, with that
   machine's providers and grants. Grants don't travel between machines.
 
