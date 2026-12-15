@@ -18,8 +18,8 @@ const TALL: f32 = 40_000.;
 /// The tallest a card may be: a long table or outline, with its header.
 const TALLEST: f32 = 4200.;
 
-/// Draws `blocks`, each the body of a fence, and checks every one is a card inside the window.
-fn draw(trek: &Trek, cx: &mut TestAppContext, width: f32, blocks: &[String]) {
+/// Draws `blocks`, each the body of a fence; what's wrong if one isn't a card inside the window.
+fn draw(trek: &Trek, cx: &mut TestAppContext, width: f32, blocks: &[String]) -> Vec<String> {
     let answer: String = blocks
         .iter()
         .map(|block| format!("```trek-viz\n{block}\n```\n\n"))
@@ -42,37 +42,37 @@ fn draw(trek: &Trek, cx: &mut TestAppContext, width: f32, blocks: &[String]) {
             .map(|s| s.bounds())
             .collect()
     });
-    let why = || {
-        blocks
-            .iter()
-            .map(|b| b.chars().take(700).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n---\n")
-    };
-    assert_eq!(cards.len(), blocks.len(), "{width} px, cards:\n{}", why());
-    for card in cards {
-        assert!(
-            card.left() >= px(0.) && card.right() <= px(width),
-            "{width} px, {card:?}:\n{}",
-            why()
-        );
-        assert!(
-            card.size.height > px(30.) && card.size.height < px(TALLEST),
-            "{width} px, {card:?}:\n{}",
-            why()
-        );
+    let said = |block: &String| block.chars().take(900).collect::<String>();
+    if cards.len() != blocks.len() {
+        let all: Vec<_> = blocks.iter().map(said).collect();
+        return vec![format!("{width} px, {} cards: {all:#?}", cards.len())];
     }
+    cards
+        .iter()
+        .zip(blocks)
+        .filter(|(card, _)| {
+            card.left() < px(0.)
+                || card.right() > px(width)
+                || card.size.height <= px(30.)
+                || card.size.height >= px(TALLEST)
+        })
+        .map(|(card, block)| format!("{width} px, {card:?}: {}", said(block)))
+        .collect()
 }
 
 fn draw_all(blocks: &[String]) {
     run(async |cx| {
         let trek = open(cx);
-        for width in [400., 1440.] {
+        let mut wrong = Vec::new();
+        // A card a phone's width (the sidebar takes the rest), and one as wide as they come.
+        for width in [620., 1440.] {
             cx.simulate_window_resize(trek.window, size(px(width), px(TALL)));
             for some in blocks.chunks(TOGETHER) {
-                draw(&trek, cx, width, some);
+                wrong.extend(draw(&trek, cx, width, some));
             }
         }
+        let first: Vec<_> = wrong.iter().take(8).collect();
+        assert!(wrong.is_empty(), "{} wrong: {first:#?}", wrong.len());
     });
 }
 
@@ -105,9 +105,9 @@ fn slips_in_good_blocks_draw_narrow_and_wide() {
     let every = std::env::var("TREK_VIZ_EVERY")
         .ok()
         .and_then(|n| n.parse().ok())
-        .unwrap_or(97);
+        .unwrap_or(7);
     let some: Vec<String> = slips.into_iter().step_by(every).collect();
-    assert!(some.len() > 200, "{}", some.len());
+    assert!(some.len() > 1500, "{}", some.len());
     draw_all(&some);
 }
 

@@ -846,7 +846,7 @@ impl Salvage {
             is_nested,
         )?;
         let mut tiles = Vec::new();
-        let mut blank = 0;
+        let mut blank: Vec<String> = Vec::new();
         let mut given: Vec<(Option<&str>, &Node)> = Vec::new();
         match source {
             Node::Object(members) if !looks_like_mark(members) => {
@@ -902,21 +902,19 @@ impl Salvage {
                 value => tile.value = self.short(value),
             }
             if tile.value.is_empty() {
-                blank += 1;
+                blank.push(tile.label.clone());
                 tile.value = "—".into();
-                if blank == 1 && !tile.label.is_empty() {
-                    let label = quoted(&tile.label);
-                    self.note(format!("{label} had no value"));
-                }
             }
             tiles.push(tile);
         }
-        if blank == tiles.len() {
+        if blank.len() == tiles.len() {
             return None;
         }
-        if blank > 1 {
-            self.notes.retain(|note| !note.ends_with("had no value"));
-            self.note(format!("{blank} figures had no value"));
+        match blank.as_slice() {
+            [] => {}
+            [label] if !label.is_empty() => self.note(format!("{} had no value", quoted(label))),
+            [_] => self.note("1 figure had no value"),
+            more => self.note(format!("{} figures had no value", more.len())),
         }
         self.showing(tiles.len(), given.len(), "figures");
         Some(Content::Stats { tiles })

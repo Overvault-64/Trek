@@ -655,11 +655,18 @@ pub(super) fn line(
         ),
     );
     let name = axis_name(y_label, unit);
+    // The legend goes under the axis's name when there's no room beside it, rather than leaving
+    // the name a letter's width.
     let header = h_flex()
-        .justify_between()
+        .flex_wrap()
         .items_end()
-        .gap_3()
-        .child(caption(name.clone().unwrap_or_default(), &look).min_w_0())
+        .gap_x_3()
+        .gap_y_1()
+        .child(
+            caption(name.clone().unwrap_or_default(), &look)
+                .flex_1()
+                .min_w(px(if name.is_some() { 96. } else { 0. })),
+        )
         .when(series.len() > 1, |el| {
             el.child(legend(
                 &series

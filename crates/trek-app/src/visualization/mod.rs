@@ -43,6 +43,9 @@ const ASSUMED_WIDTH: f32 = 620.;
 /// Below this the artifact is in a side bar: tighter type, stacked legends.
 pub(super) const NARROW: f32 = 460.;
 
+/// The tallest a mockup grows: past it (a block that repeats itself), it scrolls in place.
+const TALLEST: f32 = 3600.;
+
 /// A picture to draw, and its identity.
 #[derive(Clone)]
 struct Picture {
@@ -915,7 +918,13 @@ fn artifact(
             } => diagrams::timeline(events, ticks.as_deref(), unit.as_deref(), &frame, cx),
             VisualizationContent::Flow { nodes, edges } => diagrams::flow(nodes, edges, &frame, cx),
             VisualizationContent::Layers { layers } => diagrams::layers(layers, &frame, cx),
-            VisualizationContent::Mockup { nodes } => mockup::mockup(nodes, &frame, cx),
+            VisualizationContent::Mockup { nodes } => div()
+                .id(frame.id("tall", 0))
+                .w_full()
+                .max_h(px(TALLEST))
+                .overflow_y_scroll()
+                .child(mockup::mockup(nodes, &frame, cx))
+                .into_any_element(),
             VisualizationContent::Plain { text } => plain(text, &frame),
         }
     };
@@ -1026,7 +1035,8 @@ fn artifact(
         .child(
             div()
                 // No scroll of its own: the transcript scrolls, and a box that scrolls inside
-                // one that scrolls traps the wheel (every type is bounded by the schema).
+                // one that scrolls traps the wheel (every type is bounded by the schema, and
+                // a mockup nested past that by `TALLEST`).
                 .id(("viz-body", key))
                 .relative()
                 .w_full()

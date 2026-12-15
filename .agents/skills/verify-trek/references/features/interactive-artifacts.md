@@ -18,6 +18,8 @@ A page that loads the bundled KaTeX (`/_trek/katex/…`, served by the app from 
 
 Clicking into the page gives it the keyboard: its editing keys (⌘C, ⌘V, ⌘A, arrows, Esc…) are its own, while Trek's shortcuts (⌘K, ⌘W, ⌘N) still work and take the keys back; an Esc the page doesn't use, or a click anywhere else in Trek, gives them back too. A wheel the page has no use for (nothing in it scrolls that way) scrolls the answer around it.
 
+An answer that ends before its page does still runs the page as far as it got, with a line under it saying so. A page with nothing on it (empty, or cut off in its styles) shows as code, or not at all, rather than as a blank card.
+
 Settings › General › Interactive artifacts turns it off: agents aren't told about `trek-html`, and blocks show as code. The phone shows such a block as a card, "Interactive — open on your Mac".
 
 ## Reach it as a user
