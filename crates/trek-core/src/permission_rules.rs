@@ -117,10 +117,16 @@ impl PermissionRule {
         if own_apps::is_of_trek(self) {
             return Some("Trek's own rule: no bot changes what Trek has of your bots and phones");
         }
+        if *self == own_apps::pages() {
+            return Some("Trek's own rule: a bot that looks for jobs reads pages through Trek");
+        }
         if self.kind != RuleKind::Command || self.action != RuleAction::Deny {
             return None;
         }
         match self.pattern.as_str() {
+            own_apps::PUSH => {
+                Some("Trek's own rule: a bot changes your GitHub profile only with Trek's tool")
+            }
             own_secrets::PATTERN => Some("Trek's own rule: no reading Trek's Keychain items"),
             own_apps::PATTERN => Some(
                 "Trek's own rule: no command of a bot's uses your messages, contacts, calendar or reminders",
@@ -299,10 +305,14 @@ fn catches(
         RuleKind::Tool => (call.tool.is_empty()
             || glob(&rule.pattern.to_lowercase(), &call.tool.to_lowercase()))
         .then_some((None, None)),
-        RuleKind::Command if rule.is_built_in() => match rule.pattern == own_apps::PATTERN {
-            true => own_apps::catches(line?, &call.target),
-            false => own_secrets::catches(line?, &call.target),
+        RuleKind::Command if rule.is_built_in() => match rule.pattern.as_str() {
+            own_apps::PATTERN => own_apps::catches(line?, &call.target),
+            own_apps::PUSH => own_apps::pushes(line?, &call.target),
+            _ => own_secrets::catches(line?, &call.target),
         },
+        RuleKind::Fetch if rule.is_built_in() => {
+            (call.kind == RuleKind::Fetch).then_some((None, None))
+        }
         RuleKind::Command => {
             let line = line?;
             let pattern = command_pattern(&rule.pattern);
@@ -790,6 +800,11 @@ pub fn refusal(rule: &PermissionRule) -> String {
     if own_apps::is_of_trek(rule) {
         return "Refused by Trek: a bot may not change what Trek has of the owner's bots and paired phones. Say what you wanted to do, and let the owner decide. Don't try another way round.".to_string();
     }
+    match rule.pattern.as_str() {
+        own_apps::PUSH => return "Refused by Trek: you change the owner's GitHub profile with propose_profile, which shows them the whole change. Commands of yours don't push or speak to GitHub. Don't try another way round.".to_string(),
+        own_apps::PAGES => return "Refused by Trek: read a page with read_page instead. It asks the owner where it has to.".to_string(),
+        _ => {}
+    }
     if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
         return "Refused by Trek: a bot's commands may not use the owner's Messages, Contacts, Calendar or Reminders. If the owner gave you Trek's tools for one of these, use those: they ask the owner when they should. Otherwise say what you wanted to do. Don't try another way round.".to_string();
     }
@@ -820,6 +835,17 @@ pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
         return format!(
             "Trek stopped a change to `{shown}{cut}`: bots don't change what Trek has of your bots and phones."
         );
+    }
+    match rule.pattern.as_str() {
+        own_apps::PUSH => {
+            return format!(
+                "Trek stopped `{shown}{cut}`: this bot changes your GitHub profile only with the tool that asks you."
+            );
+        }
+        own_apps::PAGES => {
+            return format!("Trek stopped `{shown}{cut}`: this bot reads pages through Trek.");
+        }
+        _ => {}
     }
     if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
         return format!(
