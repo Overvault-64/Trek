@@ -132,7 +132,10 @@ final class ChatGPTAccounts {
                 Self.announce()
             }
         } catch {
-            note = error.localizedDescription
+            reload()
+            // Said on ChatGPT's own page, where signing in again is right there.
+            let ended = all.contains { $0.id == a.id && !$0.signedIn }
+            note = ended ? "The sign-in to \(label(a)) has ended. Sign in to it again." : error.localizedDescription
         }
     }
 

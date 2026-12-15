@@ -105,11 +105,12 @@ nonisolated struct ChatGPTVault: Sendable {
     @discardableResult func save(_ a: ChatGPTAccount) -> Bool { box.write(a, Self.prefix + a.id) }
     @discardableResult func forget(_ id: String) -> Bool { box.remove(Self.prefix + id) }
 
-    /// The account turns run on: the one chosen, while it can; else the first that can.
+    /// The account turns run on: the one last signed in to or chosen, while it can. When it
+    /// can't, none: another account's plan is never spent without the user saying so.
     func active() -> ChatGPTAccount? {
-        let all = accounts()
-        let chosen = UserDefaults.standard.string(forKey: activeKey)
-        return all.first { $0.id == chosen && $0.ready } ?? all.first { $0.ready }
+        let able = accounts().filter(\.ready)
+        guard let chosen = UserDefaults.standard.string(forKey: activeKey) else { return able.first }
+        return able.first { $0.id == chosen }
     }
 
     func setActive(_ id: String) { UserDefaults.standard.set(id, forKey: activeKey) }
@@ -294,7 +295,8 @@ actor ChatGPTService {
                                      expires: tokens.expires, refreshAfter: tokens.refreshAfter, scopes: tokens.scopes ?? [])
         guard vault.save(account) else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
         vault.pending = nil
-        vault.setActive(account.id)
+        // One with plan use off doesn't take the place of one that works.
+        if account.ready || vault.active() == nil { vault.setActive(account.id) }
         return account
     }
 

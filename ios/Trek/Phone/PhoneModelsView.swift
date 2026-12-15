@@ -116,7 +116,10 @@ struct PhoneModelsView: View {
     }
 
     private var chatGPTWords: String {
-        guard let a = chatGPT.active else { return "Sign in again to use your plan" }
+        guard let a = chatGPT.active else {
+            if chatGPT.all.contains(where: \.ready) { return "Choose the account to use" }
+            return chatGPT.all.contains(where: \.signedIn) ? "Plan use is off" : "Sign in again to use your plan"
+        }
         return chatGPT.limited ? "Usage limit reached" : "Using your plan · \(chatGPT.label(a))"
     }
 

@@ -195,6 +195,24 @@ struct ChatGPTTests {
         v.forget(a.id)
     }
 
+    /// Signed in to a work and a personal account, one ending never moves turns to the other.
+    @Test func anotherAccountsPlanIsNeverSpentUnasked() {
+        let v = Self.vault(), work = Self.account(id: "work"), own = Self.account(id: "own")
+        v.save(work)
+        v.save(own)
+        v.setActive(work.id)
+        #expect(v.active()?.id == work.id)
+        var ended = work
+        ended.clearTokens()
+        v.save(ended)
+        #expect(v.active() == nil, "not the other one")
+        v.forget(work.id)
+        #expect(v.active() == nil)
+        v.setActive(own.id)
+        #expect(v.active()?.id == own.id)
+        v.forget(own.id)
+    }
+
     // MARK: Tokens
 
     @Test func aTokenIsRenewedOnceHoweverManyAsk() async throws {
