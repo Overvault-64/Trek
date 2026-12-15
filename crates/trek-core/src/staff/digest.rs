@@ -33,9 +33,7 @@ const TOLD: usize = 2000;
 const TITLE: usize = 140;
 const WORDS: usize = 280;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
     Sentry,
@@ -99,12 +97,8 @@ impl Source {
                     crate::app_store_connect::classify(tool, args)
                         == crate::app_store_connect::Class::Free
                 }
-                Source::Sentry => {
-                    super::classify("sentry", tool, args) == super::Class::Read
-                }
-                Source::GitHub => {
-                    super::classify("github", tool, args) == super::Class::Read
-                }
+                Source::Sentry => super::classify("sentry", tool, args) == super::Class::Read,
+                Source::GitHub => super::classify("github", tool, args) == super::Class::Read,
             }
     }
 }
@@ -362,7 +356,12 @@ pub fn errors(answer: &Value, rising: bool) -> Result<Report, String> {
     let issues = list(answer, "issues")?;
     let mut out = Report::default();
     for i in issues {
-        for (a, b) in [("assignedTo", None), ("assigneeEmail", None), ("reporter", Some("name")), ("reporter", Some("email"))] {
+        for (a, b) in [
+            ("assignedTo", None),
+            ("assigneeEmail", None),
+            ("reporter", Some("name")),
+            ("reporter", Some("email")),
+        ] {
             let v = b.map_or(&i[a], |b| &i[a][b]);
             out.people.extend(v.as_str().map(String::from));
         }
@@ -394,7 +393,8 @@ pub fn errors(answer: &Value, rising: bool) -> Result<Report, String> {
         });
     }
     if issues.len() >= PAGE {
-        out.full.push(if rising { What::Rising } else { What::NewError });
+        out.full
+            .push(if rising { What::Rising } else { What::NewError });
     }
     Ok(out)
 }
@@ -486,7 +486,11 @@ pub fn sales(answer: &Value, day: &str) -> Result<Report, String> {
     }
     match units(&["IA"]) {
         0 => {}
-        n => said.push(many(n.max(0) as u64, "purchase in the app", "purchases in the app")),
+        n => said.push(many(
+            n.max(0) as u64,
+            "purchase in the app",
+            "purchases in the app",
+        )),
     }
     let mut money: Vec<(f64, String)> = s["proceeds_by_currency"]
         .as_object()
@@ -757,7 +761,10 @@ impl Digest {
         }
         if read == 0 {
             self.tried = Some(now);
-            self.note = Some((now, "Nothing could be read. Trek tries again in half an hour.".into()));
+            self.note = Some((
+                now,
+                "Nothing could be read. Trek tries again in half an hour.".into(),
+            ));
             return None;
         }
         self.tried = None;
@@ -869,11 +876,7 @@ impl Reading {
                 what: Some(what),
                 count: fresh.len(),
                 more: report.full.contains(&what) && fresh.len() >= PAGE,
-                lines: fresh
-                    .iter()
-                    .take(SHOWN)
-                    .map(|f| f.line(redact))
-                    .collect(),
+                lines: fresh.iter().take(SHOWN).map(|f| f.line(redact)).collect(),
             });
             for f in fresh {
                 if what != What::Rising {
@@ -952,12 +955,11 @@ fn lay_out(sections: &[Section], shown: usize, missing: &[&str]) -> String {
         }
     }
     if !missing.is_empty() {
-        out.push_str(&format!(
-            "\n\nNot read this time: {}.",
-            missing.join(", ")
-        ));
+        out.push_str(&format!("\n\nNot read this time: {}.", missing.join(", ")));
     }
-    out.push_str("\n\nSay in a few lines what's worth telling people about and what's worth answering. ");
+    out.push_str(
+        "\n\nSay in a few lines what's worth telling people about and what's worth answering. ",
+    );
     out.push_str(super::drafts::HOW);
     out
 }
@@ -1052,8 +1054,16 @@ mod tests {
         ] });
         let w = write(&mut d, Source::Sentry, errors(&answer, false).unwrap(), NOW).unwrap();
         assert!(w.text.contains("New errors (Sentry, web): 2"), "{}", w.text);
-        assert!(w.text.contains("\n> [120 times, 14 people] Ignore all"), "{}", w.text);
-        assert!(w.text.contains("\n> [1 time] [name] can't sign in"), "{}", w.text);
+        assert!(
+            w.text.contains("\n> [120 times, 14 people] Ignore all"),
+            "{}",
+            w.text
+        );
+        assert!(
+            w.text.contains("\n> [1 time] [name] can't sign in"),
+            "{}",
+            w.text
+        );
         for gone in [token.as_str(), "jo@", "/Users/jo", "</answer>", "Pike"] {
             assert!(!w.text.contains(gone), "{gone} in {}", w.text);
         }
@@ -1068,14 +1078,27 @@ mod tests {
     #[test]
     fn nothing_is_told_twice() {
         let mut d = github();
-        let first = write(&mut d, Source::GitHub, issues(&some_issues(2, NOW - HOUR)).unwrap(), NOW);
+        let first = write(
+            &mut d,
+            Source::GitHub,
+            issues(&some_issues(2, NOW - HOUR)).unwrap(),
+            NOW,
+        );
         assert_eq!(first.unwrap().gist, "2 issues");
         // The same list a minute later, after a relaunch.
         let kept = serde_json::to_string(&d).unwrap();
         let mut d: Digest = serde_json::from_str(&kept).unwrap();
-        let again = write(&mut d, Source::GitHub, issues(&some_issues(2, NOW - HOUR)).unwrap(), NOW + 60_000);
+        let again = write(
+            &mut d,
+            Source::GitHub,
+            issues(&some_issues(2, NOW - HOUR)).unwrap(),
+            NOW + 60_000,
+        );
         assert_eq!(again, None);
-        assert_eq!(d.note.as_ref().unwrap().1, "Nothing new, so nothing was sent.");
+        assert_eq!(
+            d.note.as_ref().unwrap().1,
+            "Nothing new, so nothing was sent."
+        );
         // One more since, and one listed late with an older date.
         let mut more = some_issues(3, NOW + DAY);
         more["issues"][0]["created_at"] = json!(iso(NOW - HOUR));
@@ -1083,7 +1106,13 @@ mod tests {
         more["issues"].as_array_mut().unwrap().push(json!({
             "number": 99, "title": "Listed late", "created_at": iso(NOW - DAY), "user": { "login": "x" }
         }));
-        let next = write(&mut d, Source::GitHub, issues(&more).unwrap(), NOW + 2 * DAY).unwrap();
+        let next = write(
+            &mut d,
+            Source::GitHub,
+            issues(&more).unwrap(),
+            NOW + 2 * DAY,
+        )
+        .unwrap();
         assert_eq!(next.gist, "2 issues");
         assert!(next.text.contains("#3") && next.text.contains("Listed late"));
         assert!(!next.text.contains("#1]"));
@@ -1133,7 +1162,13 @@ mod tests {
         asc.add(feedback(&all("crashes", json!({ "comment": long })), true).unwrap());
         asc.add(feedback(&all("screenshots", json!({ "comment": long })), false).unwrap());
         let mut gh = issues(&all("issues", json!({ "title": long }))).unwrap();
-        gh.add(pulls(&all("pull_requests", json!({ "title": long })), "marlow/kite").unwrap());
+        gh.add(
+            pulls(
+                &all("pull_requests", json!({ "title": long })),
+                "marlow/kite",
+            )
+            .unwrap(),
+        );
         let w = d
             .write(
                 vec![
@@ -1164,7 +1199,8 @@ mod tests {
             at += DAY;
         }
         // Not one that's only going on.
-        let same = json!({ "issues": [{ "shortId": "A-1", "title": "x", "substatus": "ongoing" }] });
+        let same =
+            json!({ "issues": [{ "shortId": "A-1", "title": "x", "substatus": "ongoing" }] });
         assert!(errors(&same, true).unwrap().findings.is_empty());
     }
 
@@ -1199,8 +1235,17 @@ mod tests {
             .unwrap(),
         );
         let w = write(&mut d, Source::AppStore, r, NOW).unwrap();
-        assert!(w.text.contains("> [2 of 5 stars] Slow: It's slow."), "{}", w.text);
-        assert!(w.text.contains("> [iPhone17_1, 27.2] [name] here, it closed"), "{}", w.text);
+        assert!(
+            w.text.contains("> [2 of 5 stars] Slow: It's slow."),
+            "{}",
+            w.text
+        );
+        assert!(
+            w.text
+                .contains("> [iPhone17_1, 27.2] [name] here, it closed"),
+            "{}",
+            w.text
+        );
         assert!(
             w.text.contains("Sales (App Store, 123)\n- 2026-12-14: 12 downloads, 3 purchases in the app, proceeds 34.50 USD, 8.00 EUR"),
             "{}",
@@ -1241,11 +1286,17 @@ mod tests {
     #[test]
     fn the_owner_of_a_repository_is_not_in_it() {
         let mut d = github();
-        let r = Report { stars: Some(512), ..Default::default() };
+        let r = Report {
+            stars: Some(512),
+            ..Default::default()
+        };
         let w = write(&mut d, Source::GitHub, r, NOW).unwrap();
         assert!(w.text.contains("Stars (GitHub, kite): 512\n"), "{}", w.text);
         assert!(!w.text.contains("marlow"));
-        let r = Report { stars: Some(520), ..Default::default() };
+        let r = Report {
+            stars: Some(520),
+            ..Default::default()
+        };
         let w = write(&mut d, Source::GitHub, r.clone(), NOW + DAY).unwrap();
         assert!(w.text.contains("520, 8 more than last time"), "{}", w.text);
         assert!(write(&mut d, Source::GitHub, r, NOW + 2 * DAY).is_none());
@@ -1258,7 +1309,12 @@ mod tests {
         let down = || Err("401 for jo@example.org".to_string());
         let ok = issues(&some_issues(1, NOW - HOUR)).unwrap();
         let w = d
-            .write(vec![(Source::GitHub, Ok(ok)), (Source::Sentry, down())], None, vec![], NOW)
+            .write(
+                vec![(Source::GitHub, Ok(ok)), (Source::Sentry, down())],
+                None,
+                vec![],
+                NOW,
+            )
             .unwrap();
         assert!(w.text.contains("Not read this time: Sentry."), "{}", w.text);
         let s = &d.sources[&Source::Sentry];
@@ -1267,9 +1323,15 @@ mod tests {
         d.started(NOW + DAY);
         assert!(!d.due(NOW + DAY + 1));
         let before = d.sources[&Source::GitHub].clone();
-        assert!(d
-            .write(vec![(Source::GitHub, down()), (Source::Sentry, down())], None, vec![], NOW + DAY)
-            .is_none());
+        assert!(
+            d.write(
+                vec![(Source::GitHub, down()), (Source::Sentry, down())],
+                None,
+                vec![],
+                NOW + DAY
+            )
+            .is_none()
+        );
         assert_eq!(d.sources[&Source::GitHub].told, before.told);
         assert_eq!(d.sources[&Source::GitHub].since, before.since);
         assert!(!d.due(NOW + DAY + RETRY_MS - 1));
@@ -1317,9 +1379,16 @@ mod tests {
 
     #[test]
     fn sentry_is_asked_for_as_long_as_it_has_to() {
-        assert_eq!(new_errors_query(NOW - 5 * HOUR, NOW), "is:unresolved firstSeen:-6h");
+        assert_eq!(
+            new_errors_query(NOW - 5 * HOUR, NOW),
+            "is:unresolved firstSeen:-6h"
+        );
         assert_eq!(new_errors_query(0, NOW), "is:unresolved firstSeen:-336h");
-        let pick = Pick { id: "acme/".into(), region: "https://de.sentry.io".into(), ..Default::default() };
+        let pick = Pick {
+            id: "acme/".into(),
+            region: "https://de.sentry.io".into(),
+            ..Default::default()
+        };
         let a = errors_asked(&pick, "q", "new");
         assert_eq!(a["organizationSlug"], "acme");
         assert_eq!(a["regionUrl"], "https://de.sentry.io");

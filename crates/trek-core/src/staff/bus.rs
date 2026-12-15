@@ -734,7 +734,12 @@ impl Staff {
         if r.digest.is_some() {
             // Nobody reads its answer but the owner.
             r.stage = LeadStage::Over;
-            r.ended = r.tasks.iter().filter_map(|t| t.answered).max().or(Some(r.at));
+            r.ended = r
+                .tasks
+                .iter()
+                .filter_map(|t| t.answered)
+                .max()
+                .or(Some(r.at));
             for t in r.tasks.iter_mut() {
                 t.told = true;
             }

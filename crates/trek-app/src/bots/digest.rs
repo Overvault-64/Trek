@@ -4,9 +4,7 @@
 //! none of them. The rules are `trek_core::staff::{digest, drafts}`;
 //! `crate::workspace::staff_digest` does the work.
 
-use super::{
-    BotsView, avatar, caption, clock, control_row, next_words, one_line, section,
-};
+use super::{BotsView, avatar, caption, clock, control_row, next_words, one_line, section};
 use crate::scale::{radius, text, to_rems};
 use crate::workspace::staff_digest::Options;
 use crate::workspace::{Route, SettingsPage};
@@ -99,7 +97,9 @@ impl BotsView {
             .into_iter()
             .filter(|s| !ws.digest_connections(*s).is_empty())
             .collect();
-        let who = reader.as_ref().map_or("your bot".into(), |b| b.name.clone());
+        let who = reader
+            .as_ref()
+            .map_or("your bot".into(), |b| b.name.clone());
         let mut out = vec![caption(
             format!(
                 "How your product is doing, for {who} to work from. Trek reads it on this computer and takes out names, addresses and keys before {who} gets it."
@@ -271,7 +271,9 @@ impl BotsView {
                         .flex_wrap()
                         .gap(px(8.))
                         .child(self.pick_menu(i, s, &r, options, cx))
-                        .when(s == Source::AppStore, |el| el.child(self.vendor_field(&r, cx))),
+                        .when(s == Source::AppStore, |el| {
+                            el.child(self.vendor_field(&r, cx))
+                        }),
                 )
                 .when_some(failed, |el, why| {
                     el.child(

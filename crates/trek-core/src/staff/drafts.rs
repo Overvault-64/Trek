@@ -121,8 +121,10 @@ impl Place {
     /// `link` written again from its parts, if it's a post there.
     fn post(self, link: &str) -> Option<String> {
         static PARTS: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)^https://([a-z0-9.\-]+)(/[A-Za-z0-9_.~/\-:%]*)?(?:\?([^#]*))?(?:#.*)?$")
-                .unwrap()
+            Regex::new(
+                r"(?i)^https://([a-z0-9.\-]+)(/[A-Za-z0-9_.~/\-:%]*)?(?:\?([^#]*))?(?:#.*)?$",
+            )
+            .unwrap()
         });
         let c = PARTS.captures(link.trim())?;
         let host = c[1].to_ascii_lowercase();
@@ -132,7 +134,10 @@ impl Place {
             .split('/')
             .filter(|p| !p.is_empty())
             .collect();
-        if path.iter().any(|p| *p == "." || *p == ".." || p.len() > 200) {
+        if path
+            .iter()
+            .any(|p| *p == "." || *p == ".." || p.len() > 200)
+        {
             return None;
         }
         let host_is = |hosts: &[&str]| hosts.contains(&host.as_str());
@@ -172,11 +177,19 @@ impl Place {
                     .filter(|id| digits(id))?;
                 Some(format!("https://news.ycombinator.com/item?id={id}"))
             }
-            (Place::GitHub, [owner, repo, kind @ ("issues" | "pull" | "discussions"), n, ..])
-                if host_is(&["github.com", "www.github.com"])
-                    && word(owner)
-                    && word(repo)
-                    && digits(n) =>
+            (
+                Place::GitHub,
+                [
+                    owner,
+                    repo,
+                    kind @ ("issues" | "pull" | "discussions"),
+                    n,
+                    ..,
+                ],
+            ) if host_is(&["github.com", "www.github.com"])
+                && word(owner)
+                && word(repo)
+                && digits(n) =>
             {
                 Some(format!("https://github.com/{owner}/{repo}/{kind}/{n}"))
             }
@@ -235,7 +248,10 @@ impl Draft {
         }
         Some(match place.share() {
             Some(page) if self.text.chars().count() <= IN_LINK => {
-                format!("{page}{}", crate::secrets::percent_encode(&self.text, "-_.~", false))
+                format!(
+                    "{page}{}",
+                    crate::secrets::percent_encode(&self.text, "-_.~", false)
+                )
             }
             _ => place.new_post().to_string(),
         })
@@ -260,9 +276,9 @@ pub fn found(answer: &str, from: &str, request: &str, now: i64) -> Vec<Draft> {
         if out.len() == EACH {
             break;
         }
-        let said = FOR.captures(&c[1]).map_or(String::new(), |f| {
-            super::redact::short(&f[1], 24)
-        });
+        let said = FOR
+            .captures(&c[1])
+            .map_or(String::new(), |f| super::redact::short(&f[1], 24));
         let place = Place::named(&said);
         out.push(Draft {
             id: super::bus::new_id("d"),
@@ -284,9 +300,14 @@ mod tests {
     use super::*;
 
     fn one(attrs: &str, text: &str) -> Draft {
-        found(&format!("Here:\n<draft {attrs}>\n{text}\n</draft>"), "b", "r", 1)
-            .pop()
-            .unwrap()
+        found(
+            &format!("Here:\n<draft {attrs}>\n{text}\n</draft>"),
+            "b",
+            "r",
+            1,
+        )
+        .pop()
+        .unwrap()
     }
 
     #[test]
@@ -294,7 +315,10 @@ mod tests {
         let a = "Two ideas.\n<draft for=\"X\">\nFaster reopening is out.\n</draft>\nand\n<draft for='reddit' link='https://www.reddit.com/r/macapps'>\nHi all\n\nSecond line\n</draft> <draft for=\"X\"></draft>";
         let d = found(a, "b", "r", 7);
         assert_eq!(d.len(), 2);
-        assert_eq!((d[0].place.as_str(), d[0].text.as_str()), ("X", "Faster reopening is out."));
+        assert_eq!(
+            (d[0].place.as_str(), d[0].text.as_str()),
+            ("X", "Faster reopening is out.")
+        );
         assert_eq!(d[1].place, "Reddit");
         assert_eq!(d[1].text, "Hi all\n\nSecond line");
         assert_eq!(
@@ -329,9 +353,8 @@ mod tests {
 
     #[test]
     fn only_a_post_on_that_place_is_opened() {
-        let goes = |place: &str, link: &str| {
-            one(&format!("for=\"{place}\" link=\"{link}\""), "Hi").link
-        };
+        let goes =
+            |place: &str, link: &str| one(&format!("for=\"{place}\" link=\"{link}\""), "Hi").link;
         assert_eq!(
             goes("X", "https://twitter.com/someone/status/123?s=20").as_deref(),
             Some("https://x.com/someone/status/123")
@@ -341,7 +364,11 @@ mod tests {
             Some("https://news.ycombinator.com/item?id=42")
         );
         assert_eq!(
-            goes("GitHub", "https://github.com/acme/kite/issues/7#issuecomment-1").as_deref(),
+            goes(
+                "GitHub",
+                "https://github.com/acme/kite/issues/7#issuecomment-1"
+            )
+            .as_deref(),
             Some("https://github.com/acme/kite/issues/7")
         );
         for (place, link) in [
@@ -358,8 +385,14 @@ mod tests {
             ("Reddit", "https://www.reddit.com/logout"),
             ("GitHub", "https://github.com/settings/tokens/new"),
             ("GitHub", "https://github.com/acme/kite/issues/new"),
-            ("Hacker News", "https://news.ycombinator.com/vote?id=42&how=up"),
-            ("LinkedIn", "https://www.linkedin.com/feed/update/urn:li:share:x"),
+            (
+                "Hacker News",
+                "https://news.ycombinator.com/vote?id=42&how=up",
+            ),
+            (
+                "LinkedIn",
+                "https://www.linkedin.com/feed/update/urn:li:share:x",
+            ),
             ("our blog", "https://evil.example/"),
         ] {
             assert_eq!(goes(place, link), None, "{place} {link}");
@@ -371,6 +404,9 @@ mod tests {
             text: "Hi".into(),
             ..Default::default()
         };
-        assert_eq!(d.opens().as_deref(), Some("https://x.com/intent/post?text=Hi"));
+        assert_eq!(
+            d.opens().as_deref(),
+            Some("https://x.com/intent/post?text=Hi")
+        );
     }
 }

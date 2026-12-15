@@ -131,7 +131,8 @@ impl Line {
             Source::Sentry => {
                 let new = digest::new_errors_query(r.floor(now), now);
                 let args = digest::errors_asked(pick, &new, "new");
-                let mut out = digest::errors(&self.ask(source, "search_issues", args).await?, false)?;
+                let mut out =
+                    digest::errors(&self.ask(source, "search_issues", args).await?, false)?;
                 for q in ["is:unresolved is:escalating", "is:unresolved is:regressed"] {
                     let args = digest::errors_asked(pick, q, "freq");
                     out.add(digest::errors(
@@ -156,7 +157,10 @@ impl Line {
         ] {
             // What a tester wrote comes only together with who they are, which stays here.
             let args = json!({ "app_id": pick.id, "limit": PAGE, "include_pii": true });
-            out.add(digest::feedback(&self.ask(source, tool, args).await?, crashes)?);
+            out.add(digest::feedback(
+                &self.ask(source, tool, args).await?,
+                crashes,
+            )?);
         }
         if r.vendor.trim().is_empty() {
             return Ok(out);
@@ -241,7 +245,12 @@ impl Line {
         match source {
             Source::Sentry => {
                 let orgs = self.ask(source, "find_organizations", json!({})).await?;
-                for org in orgs["organizations"].as_array().into_iter().flatten().take(20) {
+                for org in orgs["organizations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(20)
+                {
                     let Some(slug) = org["slug"].as_str() else {
                         continue;
                     };
@@ -262,7 +271,9 @@ impl Line {
                 }
             }
             Source::AppStore => {
-                let apps = self.ask(source, "apps_list", json!({ "limit": PAGE })).await?;
+                let apps = self
+                    .ask(source, "apps_list", json!({ "limit": PAGE }))
+                    .await?;
                 out.extend(
                     apps["apps"]
                         .as_array()
@@ -309,7 +320,10 @@ fn github_name(url: &str) -> Option<String> {
 /// The names this computer's user goes by: in no digest, whoever wrote them. Runs commands.
 fn owner_names() -> Vec<String> {
     let said = |program: &str, args: &[&str]| -> Option<String> {
-        let out = trek_core::procs::command(program).args(args).output().ok()?;
+        let out = trek_core::procs::command(program)
+            .args(args)
+            .output()
+            .ok()?;
         let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !said.is_empty()).then_some(said)
     };
@@ -442,7 +456,11 @@ impl Workspace {
 
     /// The vendor number sales reports are asked for with: digits, or none.
     pub fn digest_vendor(&mut self, number: &str, cx: &mut Context<Self>) {
-        let number: String = number.chars().filter(char::is_ascii_digit).take(20).collect();
+        let number: String = number
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(20)
+            .collect();
         let r = self.bots.staff.staff.digest.sources.entry(Source::AppStore);
         let r = r.or_default();
         if r.vendor != number {
@@ -567,7 +585,10 @@ impl Workspace {
             // The owner hasn't sent the last one, or it's being read: the next covers this time.
             let d = &mut self.bots.staff.staff.digest;
             d.started(now);
-            d.note = Some((now, "The last one was still with them, so none was made.".into()));
+            d.note = Some((
+                now,
+                "The last one was still with them, so none was made.".into(),
+            ));
             self.staff_save();
             return cx.notify();
         }
@@ -604,7 +625,8 @@ impl Workspace {
                     let line = through?.open(source).await?;
                     line.read(source, &reading, now).await
                 };
-                reports.push((source, reading.pick, report.await));
+                let report = report.await;
+                reports.push((source, reading.pick, report));
             }
             (reports, people)
         });
@@ -732,7 +754,11 @@ impl Workspace {
         let scout = (self.bots.bots.iter().find(|b| b.name == "Scout"))
             .map(|b| b.id.clone())
             .ok_or("run `bots staff demo` first")?;
-        let lead = self.staff().lead.clone().ok_or("run `bots staff demo` first")?;
+        let lead = self
+            .staff()
+            .lead
+            .clone()
+            .ok_or("run `bots staff demo` first")?;
         let members = (self.staff().members.iter().cloned())
             .map(|m| Member {
                 role: match m.role == MARKETING || m.bot == scout {

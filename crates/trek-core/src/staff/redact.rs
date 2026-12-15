@@ -37,8 +37,9 @@ const MARKS: &[&str] = &[
 
 /// Words a name may hold that are also everyone's: they stay.
 const COMMON: &[&str] = &[
-    "the", "app", "and", "for", "not", "you", "user", "this", "that", "with", "from", "your", "are",
-    "was", "has", "error", "bot", "dev", "team", "name", "new", "can", "but", "all", "ios", "mac",
+    "the", "app", "and", "for", "not", "you", "user", "this", "that", "with", "from", "your",
+    "are", "was", "has", "error", "bot", "dev", "team", "name", "new", "can", "but", "all", "ios",
+    "mac",
 ];
 
 macro_rules! re {
@@ -248,11 +249,54 @@ pub fn taken_out(text: &str) -> usize {
 /// What an error says of a value rather than the value: "undefined", "wrong".
 fn plain_word(w: &str) -> bool {
     const PLAIN: &[&str] = &[
-        "a", "an", "the", "not", "no", "null", "nil", "none", "undefined", "missing", "wrong",
-        "invalid", "incorrect", "expired", "required", "empty", "too", "in", "of", "on", "or",
-        "and", "unknown", "nan", "true", "false", "expected", "unexpected", "still", "never",
-        "always", "already", "being", "lost", "gone", "rejected", "denied", "sorry", "great",
-        "very", "really", "so", "using", "having", "getting", "unable", "trying", "now",
+        "a",
+        "an",
+        "the",
+        "not",
+        "no",
+        "null",
+        "nil",
+        "none",
+        "undefined",
+        "missing",
+        "wrong",
+        "invalid",
+        "incorrect",
+        "expired",
+        "required",
+        "empty",
+        "too",
+        "in",
+        "of",
+        "on",
+        "or",
+        "and",
+        "unknown",
+        "nan",
+        "true",
+        "false",
+        "expected",
+        "unexpected",
+        "still",
+        "never",
+        "always",
+        "already",
+        "being",
+        "lost",
+        "gone",
+        "rejected",
+        "denied",
+        "sorry",
+        "great",
+        "very",
+        "really",
+        "so",
+        "using",
+        "having",
+        "getting",
+        "unable",
+        "trying",
+        "now",
     ];
     let first = w
         .split_whitespace()
@@ -404,10 +448,14 @@ mod tests {
             "Priya says priya raman and RAMAN saw it, okoro-dev too, Li as well",
             &["priya", "raman", "okoro", "Li "],
         );
-        loses("Hi Dana, my name is Wendell Pike. Regards, Wendell", &[
-            "dana", "wendell", "pike",
-        ]);
-        loses("Wendell J. Pike told me. Dear Wendell J. Pike", &["wendell", "pike"]);
+        loses(
+            "Hi Dana, my name is Wendell Pike. Regards, Wendell",
+            &["dana", "wendell", "pike"],
+        );
+        loses(
+            "Wendell J. Pike told me. Dear Wendell J. Pike",
+            &["wendell", "pike"],
+        );
         loses("Great app — Ingrid", &["ingrid"]);
         loses("Support told Amara Nwosu to wait", &["amara", "nwosu"]);
         loses("thanks @gus_h and (@ana.b)", &["gus", "ana"]);

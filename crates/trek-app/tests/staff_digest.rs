@@ -67,7 +67,9 @@ impl Product {
             "list_issues" => json!({ "issues": p.issues.iter().take(100).collect::<Vec<_>>() }),
             "list_pull_requests" => json!({ "pull_requests": [] }),
             "actions_list" => json!({ "workflow_runs": [] }),
-            "apps_list" => json!({ "apps": [{ "id": "1", "name": "Kite" }, { "id": "2", "name": "Reel" }] }),
+            "apps_list" => {
+                json!({ "apps": [{ "id": "1", "name": "Kite" }, { "id": "2", "name": "Reel" }] })
+            }
             other => return Err(format!("{other}?")),
         };
         Ok(json!({ "structuredContent": body }))
@@ -77,8 +79,12 @@ impl Product {
         f(&mut self.0.lock().unwrap())
     }
 
+    /// How often it was read. (Turning a source on lists what's there.)
     fn calls(&self) -> usize {
-        self.0.lock().unwrap().calls.len()
+        let p = self.0.lock().unwrap();
+        let lists = ["apps_list", "find_organizations", "find_projects"];
+        let read = |(tool, _): &&(String, Value)| !lists.contains(&tool.as_str());
+        p.calls.iter().filter(read).count()
     }
 }
 
@@ -122,7 +128,12 @@ fn set_up(trek: &Trek, cx: &mut TestAppContext) -> Set {
         ws.digest_stand_in(Arc::new(move |s, t, a| answers.answer(s, t, a)), cx);
         (maple, scout)
     });
-    members(trek, cx, &maple, &[(&maple, LEAD_ROLE), (&scout, MARKETING)]);
+    members(
+        trek,
+        cx,
+        &maple,
+        &[(&maple, LEAD_ROLE), (&scout, MARKETING)],
+    );
     trek.update(cx, |ws, cx| {
         for (s, id) in [
             (Source::GitHub, "marlow/kite"),
@@ -199,9 +210,7 @@ async fn answer(trek: &Trek, cx: &mut TestAppContext, set: &Set, words: &str) {
 
 /// Set the clock of the digest's schedule: it was last due `ago` ms ago.
 fn last(trek: &Trek, cx: &mut TestAppContext, ago: i64) {
-    trek.update(cx, |ws, _| {
-        ws.bots.staff.staff.digest.last = now_ms() - ago
-    });
+    trek.update(cx, |ws, _| ws.bots.staff.staff.digest.last = now_ms() - ago);
 }
 
 #[test]
@@ -226,14 +235,24 @@ fn a_digest_waits_for_the_owner_and_goes_as_it_was_shown() {
         make(&trek, cx).await;
         let d = digests(&trek, cx).pop().expect("a digest");
         let task = &d.tasks[0];
-        assert_eq!((d.lead.as_str(), task.to.as_str()), (bus::TREK, s.scout.as_str()));
+        assert_eq!(
+            (d.lead.as_str(), task.to.as_str()),
+            (bus::TREK, s.scout.as_str())
+        );
         assert_eq!(task.stage, Stage::Waiting);
         assert!(task.held.is_some() && s.grok.events().is_empty());
         assert!(trek.read(cx, |ws, _| ws.staff_needs_you()) == 1);
 
         // Nothing of anyone's is in it, and no line of a stranger's reads as Trek's own.
         for private in [
-            "sam@", "robin", "Robin", "Pike", "/Users/", "617", "0123", &fake::openai_key(),
+            "sam@",
+            "robin",
+            "Robin",
+            "Pike",
+            "/Users/",
+            "617",
+            "0123",
+            &fake::openai_key(),
         ] {
             assert!(!task.text.contains(private), "{private}: {}", task.text);
         }
@@ -245,33 +264,42 @@ fn a_digest_waits_for_the_owner_and_goes_as_it_was_shown() {
         }
         // Every call it made only read.
         for (tool, args) in &s.product.0.lock().unwrap().calls {
-            assert!(
-                Source::ALL.iter().any(|s| s.may_call(tool, args)),
-                "{tool}"
-            );
+            assert!(Source::ALL.iter().any(|s| s.may_call(tool, args)), "{tool}");
         }
 
         allow(&trek, cx, true);
         answer(&trek, cx, &s, "Nothing to post.").await;
         // To the letter what the owner was shown.
         let e = s.grok.events().pop().unwrap();
-        let sent = e["message"]
-            .as_str()
-            .or(e["text"].as_str())
-            .map(String::from)
-            .unwrap_or_else(|| e.to_string());
-        assert!(sent.contains(&task.text) || e.to_string().contains(&json!(task.text).to_string()), "{e}\n\n{}", task.text);
+        assert_eq!(e["note"], task.text);
         assert_eq!(e["from"], "Trek", "{e}");
         let d = digests(&trek, cx).pop().unwrap();
         assert!(!d.open() && d.tasks[0].outside);
         // The lead heard none of it: its words reach no other bot.
-        assert!(trek.read(cx, |ws, _| ws.bot(&s.maple).unwrap().trek.clone().unwrap().threads.is_empty()));
+        assert!(trek.read(cx, |ws, _| {
+            ws.bot(&s.maple)
+                .unwrap()
+                .trek
+                .clone()
+                .unwrap()
+                .threads
+                .is_empty()
+        }));
         let trail = trek.update(cx, |ws, _| ws.staff_trail().0);
-        assert!(trail.iter().any(|e| e.kind == Kind::Task && e.text == task.text));
+        assert!(
+            trail
+                .iter()
+                .any(|e| e.kind == Kind::Task && e.text == task.text)
+        );
         // What was told isn't told again.
         make(&trek, cx).await;
         assert_eq!(digests(&trek, cx).len(), 1);
-        assert!(trek.read(cx, |ws, _| ws.staff().digest.note.clone()).unwrap().1.contains("Nothing new"));
+        assert!(
+            trek.read(cx, |ws, _| ws.staff().digest.note.clone())
+                .unwrap()
+                .1
+                .contains("Nothing new")
+        );
     });
 }
 
@@ -313,7 +341,10 @@ fn what_is_due_is_made_once() {
         make(&trek, cx).await;
         let d = digests(&trek, cx).pop().unwrap();
         let text = &d.tasks[0].text;
-        assert!(text.contains("Crash on paste") && !text.contains("Sort by name"), "{text}");
+        assert!(
+            text.contains("Crash on paste") && !text.contains("Sort by name"),
+            "{text}"
+        );
     });
 }
 
@@ -344,7 +375,10 @@ fn no_network_is_tried_again_and_not_all_the_time() {
         quiet(&trek, cx).await;
         let d = digests(&trek, cx).pop().expect("a digest");
         let text = &d.tasks[0].text;
-        assert!(text.contains("Sort by name") && text.contains("Not read this time: Sentry"), "{text}");
+        assert!(
+            text.contains("Sort by name") && text.contains("Not read this time: Sentry"),
+            "{text}"
+        );
         assert!(trek.read(cx, |ws, _| {
             ws.staff().digest.reading(Source::Sentry).failed.is_some()
         }));
@@ -385,27 +419,31 @@ fn a_limit_or_a_pause_holds_it() {
         });
         assert!(trek.update(cx, |ws, cx| ws.digest_make(cx)).is_err());
         assert_eq!(s.product.calls(), 0);
-        // The routine has had its runs for this hour: the digest waits in line.
+        // Resumed, it goes by itself, once.
         trek.update(cx, |ws, cx| {
             ws.staff_pause(false, cx);
-            ws.bots.staff.staff.grok = vec![now_ms(); bus::GROK_HOUR];
             ws.digest_tick(cx);
         });
         quiet(&trek, cx).await;
-        let d = digests(&trek, cx).pop().expect("a digest");
-        assert_eq!(d.tasks[0].stage, Stage::Waiting);
-        assert!(s.grok.events().is_empty());
-        // An hour on, it goes by itself, once.
+        answer(&trek, cx, &s, "Nothing to post.").await;
+        assert_eq!(s.grok.events().len(), 1);
+        // The routine has had its runs for this hour: the next digest waits in line.
         trek.update(cx, |ws, cx| {
-            ws.bots.staff.staff.grok.clear();
-            ws.staff_pause(true, cx);
-            ws.staff_pause(false, cx);
+            for n in 1..bus::GROK_HOUR {
+                ws.bot_send(&s.scout, None, format!("Look {n}"), vec![], cx);
+            }
         });
         let g = s.grok.clone();
-        trek.wait_until(cx, "the routine's run", move |_, _| !g.events().is_empty())
-            .await;
-        cx.run_until_parked();
-        assert_eq!(s.grok.events().len(), 1);
+        trek.wait_until(cx, "the owner's own runs", move |_, _| {
+            g.events().len() == bus::GROK_HOUR
+        })
+        .await;
+        s.product.set(|p| p.issues.push(issue(2, "Crash on paste")));
+        make(&trek, cx).await;
+        let d = digests(&trek, cx).pop().expect("a digest");
+        assert_eq!(d.tasks[0].stage, Stage::Waiting);
+        assert!(d.tasks[0].held.is_some(), "{d:#?}");
+        assert_eq!(s.grok.events().len(), bus::GROK_HOUR);
     });
 }
 
@@ -415,20 +453,38 @@ fn without_a_reader_nothing_is_read() {
         let trek = open(cx);
         let s = set_up(&trek, cx);
         s.product.set(|p| p.issues = vec![issue(1, "Sort by name")]);
-        members(&trek, cx, &s.maple, &[(&s.maple, LEAD_ROLE), (&s.scout, "PR")]);
+        members(
+            &trek,
+            cx,
+            &s.maple,
+            &[(&s.maple, LEAD_ROLE), (&s.scout, "PR")],
+        );
         last(&trek, cx, 2 * DAY);
         trek.update(cx, |ws, cx| ws.digest_tick(cx));
         assert_eq!(s.product.calls(), 0);
-        assert!(trek.read(cx, |ws, _| ws.digest_cant()).unwrap().contains(MARKETING));
+        assert!(
+            trek.read(cx, |ws, _| ws.digest_cant())
+                .unwrap()
+                .contains(MARKETING)
+        );
         // Its Replies off: no answer could come back, so nothing goes.
-        members(&trek, cx, &s.maple, &[(&s.maple, LEAD_ROLE), (&s.scout, MARKETING)]);
+        members(
+            &trek,
+            cx,
+            &s.maple,
+            &[(&s.maple, LEAD_ROLE), (&s.scout, MARKETING)],
+        );
         trek.update(cx, |ws, cx| {
             let b = ws.bots.bots.iter_mut().find(|b| b.id == s.scout).unwrap();
             b.replies = None;
             ws.digest_tick(cx);
         });
         assert_eq!(s.product.calls(), 0);
-        assert!(trek.read(cx, |ws, _| ws.digest_cant()).unwrap().contains("Replies"));
+        assert!(
+            trek.read(cx, |ws, _| ws.digest_cant())
+                .unwrap()
+                .contains("Replies")
+        );
         // A source that's off isn't asked anything.
         trek.update(cx, |ws, cx| {
             for s in Source::ALL {
@@ -459,7 +515,12 @@ fn drafts_wait_for_the_owner_and_nothing_is_posted() {
         assert_eq!(drafts.len(), 2);
         assert_eq!(drafts[0].text, "Kite sorts by name now.");
         assert!(drafts[0].opens().unwrap().starts_with("https://x.com/"));
-        assert!(drafts[1].opens().unwrap().starts_with("https://www.reddit.com/"));
+        assert!(
+            drafts[1]
+                .opens()
+                .unwrap()
+                .starts_with("https://www.reddit.com/")
+        );
         // They wait in Needs you, shown as text with their buttons.
         assert_eq!(trek.read(cx, |ws, _| ws.staff_needs_you()), 2);
         trek.update(cx, |ws, cx| {

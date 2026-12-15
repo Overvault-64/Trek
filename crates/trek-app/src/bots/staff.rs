@@ -1143,16 +1143,16 @@ impl BotsView {
                             },
                             &t.text,
                         ))
-                            .when(!t.answer.is_empty(), |el| {
-                                el.child(quote(
-                                    "task-answer",
-                                    match t.outside {
-                                        true => format!("{name} answered, from outside Trek"),
-                                        false => format!("{name} answered"),
-                                    },
-                                    &t.answer,
-                                ))
-                            })
+                        .when(!t.answer.is_empty(), |el| {
+                            el.child(quote(
+                                "task-answer",
+                                match t.outside {
+                                    true => format!("{name} answered, from outside Trek"),
+                                    false => format!("{name} answered"),
+                                },
+                                &t.answer,
+                            ))
+                        })
                     }),
             )
             .into_any_element()

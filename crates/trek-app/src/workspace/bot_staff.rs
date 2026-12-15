@@ -241,10 +241,7 @@ impl Workspace {
 
     /// The same, for the page: as last read, and read again off the main thread (it's checked
     /// against the Keychain) when more was written. `None`: it's being read for the first time.
-    pub fn staff_trail_shown(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(Vec<Entry>, Integrity)> {
+    pub fn staff_trail_shown(&mut self, cx: &mut Context<Self>) -> Option<(Vec<Entry>, Integrity)> {
         let s = &mut self.bots.staff;
         if (s.trail.is_none() || s.trail_old) && !s.trail_reading {
             s.trail_old = false;

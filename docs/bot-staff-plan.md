@@ -33,6 +33,13 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > quoted answer (it asks the bot that has them); it runs on Claude Code or Codex, which Trek can
 > keep off the web; every task for a Grok Bot routine waits for the owner's OK; and a bot is
 > stopped at its limit in the middle of a turn.
+>
+> **Phase 5 as built** (2026-12-15, [product-digest-and-events.md](product-digest-and-events.md)): the
+> product digest is Trek's own code, not a bot with three connections. It reads Sentry, App Store
+> Connect and GitHub with a fixed list of read calls, redacts and writes by rule, and gives the
+> result to whoever has the role *Marketing & R&D*. No model sees the raw data and no key goes to
+> xAI. Posts that bot proposes come back as drafts at the top of Staff. What the lead hands the
+> routine already went through Trek since phase 2 (D13).
 
 ## 1. What exists today, and the gaps
 
