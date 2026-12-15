@@ -896,7 +896,7 @@ Trek gives each agent session an MCP server called `trek-browser`, with 18 tools
 
 With Show the browser live on, which is the default, the Browser opens beside the chat as soon as the agent in the thread you’re watching starts to use it.
 
-Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models get these tools. Turn them off in Settings › Tools & MCP › Browser › Browser tools. A change applies to new sessions.
+Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models get these tools. Turn them off in Settings › Tools › Browser › Browser tools. A change applies to new sessions.
 
 ## What asks you first
 
@@ -932,7 +932,7 @@ Picking elements, screenshots, developer tools, tabs and the agent tools work on
 
 ## When another browser tool fits better
 
-Trek’s Browser is one page that you and the agent share, in the system’s web view. For tests across several browser engines, a headless run, or Chrome’s own performance tools, Playwright MCP or Chrome DevTools MCP fits better. Add either in Settings › Tools & MCP, under Your MCP servers, and Trek passes it to every new session. [The browser guide](https://trekdesktop.com/guides/agent-checks-its-change-in-a-browser/) sets them side by side.
+Trek’s Browser is one page that you and the agent share, in the system’s web view. For tests across several browser engines, a headless run, or Chrome’s own performance tools, Playwright MCP or Chrome DevTools MCP fits better. Add either in Settings › Connections, and Trek passes it to every new session. [The browser guide](https://trekdesktop.com/guides/agent-checks-its-change-in-a-browser/) sets them side by side.
 
 If Claude Code is your one agent, the Claude desktop app’s [Browser pane](https://code.claude.com/docs/en/desktop) starts your dev server and lets Claude check its own change there, with screenshots, clicks and form filling. [Orca gives every worktree its own browser](https://orca.dev/docs/browser/overview), a Chromium window with devtools, which agents drive through the Orca CLI.
 
@@ -979,7 +979,7 @@ Updated 12 December 2026
 
 ## Turn it on
 
-Open Settings › Tools & MCP › Computer use. On a Mac it has these rows, in order:
+Open Settings › Tools › Computer use. On a Mac it has these rows, in order:
 
 - Computer use tools, off until you turn it on.
 
@@ -1148,7 +1148,7 @@ Google’s agents on a personal Google plan are the exception. These are Gemini 
 
 All of this comes from one MCP server Trek gives each session, `trek-orchestrate`. Its tools include `list_models`, `delegate_task`, `task_status`, `task_result`, `cancel_task`, `start_thread`, `send_to_thread`, `read_thread` and `handoff`.
 
-Turn off Sub-agent tools in Settings › Tools & MCP › Sub-agents, and agents can no longer start others. Consult is off then too.
+Turn off Sub-agent tools in Settings › Tools › Sub-agents, and agents can no longer start others. Consult is off then too.
 
 ## Questions
 
@@ -5741,7 +5741,7 @@ Trek never answers for you.
 ---
 
 URL: https://trekdesktop.com/privacy/
-Updated: 2026-12-14
+Updated: 2026-12-15
 
 What does Trek send, and where?
 
@@ -5835,7 +5835,23 @@ From version 0.4.64, Settings, General, Delete all Trek data deletes these and a
 
 Trek for iPhone and iPad has no account and no server of Trek’s. What you type, dictate or attach in a paired computer’s thread goes to that computer, over your local network or your own Tailscale network. From there it goes to the agent you chose on that computer. Claude Code sends it to Anthropic and Codex sends it to OpenAI, for example, under the account you use there and that provider’s terms. A model server on your own computer keeps it there unless you set it up otherwise. Trek has no servers in between and keeps no copy on servers of its own. The app keeps threads and files you opened on the device itself, so they open quickly.
 
-A thread can also run on the iPhone or iPad itself, with no computer. With Apple’s on-device model, nothing you write leaves the device. With Claude models, the app sends the thread’s messages and pictures straight to Anthropic’s API under your own API key, and Anthropic’s terms apply. The key stays in the device’s Keychain: not synced, not backed up, and never sent to Trek or to a paired computer. Those threads are kept on the device; deleting one deletes it there.
+A thread can also run on the iPhone or iPad itself, with no computer. You choose the model, and that decides where your messages go. Trek has no server in between and receives none of it. Up to version 0.4.81 the choice is Apple’s on-device model, or Claude with your own Anthropic API key. From version 0.4.82 there is more to choose from:
+
+- A model on the device. With Apple’s on-device model, or one you downloaded from Hugging Face, your messages and pictures stay on the device. If the model opens a web page for you, that site gets the request, as it would from a browser.
+
+- Your ChatGPT plan. Your messages and pictures go straight from the device to OpenAI, under your own ChatGPT account and OpenAI’s terms. You sign in on OpenAI’s page, so Trek never sees your password. Signing in tells OpenAI that the app is Trek and gives it a random id made for this device. OpenAI gives the app your name, your email address and a sign-in, which all stay in the device’s Keychain.
+
+- A provider you set up. Your messages and pictures go straight from the device to that provider, under your own account and its terms: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, xAI, Mistral, Groq or Hugging Face. OpenRouter and Hugging Face pass them on to the company that runs the model you picked. Requests to OpenRouter also carry Trek’s name and web address.
+
+- A server of your own. If you type the address of a server, such as one running Ollama at home or one at your company, your messages and pictures go to that address. Whoever runs the server decides what it keeps. Trek uses an unencrypted connection only for addresses on your own network or Tailscale.
+
+When you search for a model, the words you type go to Hugging Face, with no account attached. Downloading one asks Hugging Face for its files, so it can see which model you chose and your IP address. If a model’s owner asks who downloads it, your Hugging Face sign-in goes with that download. For other models it doesn’t. You sign in on Hugging Face’s page. It gives the app your user name and a sign-in that lets Trek run models on your account and download models you have been let into.
+
+Keys and sign-ins stay in the device’s Keychain. They are not backed up and never go to Trek or to a paired computer. A key you paste syncs to your other Apple devices only if you turn on Sync with iCloud Keychain for it, and that is end-to-end encrypted. ChatGPT sign-ins never sync.
+
+To sign out or remove a key, open Settings, This iPhone (This iPad on an iPad). Signing out of ChatGPT also ends Trek’s access at OpenAI. If OpenAI can’t be reached then, the app says so, and you can remove Trek in ChatGPT’s settings. Signing out of Hugging Face removes the sign-in from the device; to end Trek’s access there too, remove Trek in your Hugging Face account’s settings. Sign out before you delete the app, because iOS can keep Keychain items after an app is deleted.
+
+Threads that run on the device are kept on the device. Deleting one deletes it there. What a provider already received is kept or deleted under its own terms.
 
 The app asks before your first message to an agent or provider that isn’t on the device, and again before the first message to a provider it has not named yet. Not now sends nothing. You can withdraw the permission in Settings, Privacy and feedback. That stops further sending. It does not delete what your computer or the provider already has.
 
@@ -5883,7 +5899,7 @@ Requests Trek makes itself name the app and its version, and nothing else about 
 
 - Updates. Every 15 minutes while it runs, Trek checks its releases on GitHub for a new version of itself and gets it ready in the background. At launch and every 12 hours it checks the public sources of your agents’ command-line tools for new versions: npm, Homebrew, GitHub and the makers’ own download pages, and which of them it asks follows from which agents you have. Check automatically, in Settings, Updates, stops Trek’s own check. Check for agent updates, in Settings, Agents & Subscriptions, stops the agent checks.
 
-- Things you ask for. Add agent reads a public list of agents from `cdn.agentclientprotocol.com` when you open it. Setting up Node.js downloads it from nodejs.org, yt-dlp from its GitHub releases, and ffmpeg from a third-party build. Installing a browser extension downloads it from the Chrome or Edge store. Asking an agent to watch a video fetches it from the site it is on. The Windows dictation model comes from Hugging Face. The Android tool’s SDK comes from Google (`dl.google.com`). Each of these starts when you click.
+- Things you ask for. Add agent reads a public list of agents from `cdn.agentclientprotocol.com` when you open it. Setting up Node.js downloads it from nodejs.org, yt-dlp from its GitHub releases, and ffmpeg from a third-party build. Installing a browser extension downloads it from the Chrome or Edge store. Asking an agent to watch a video fetches it from the site it is on. The Windows dictation model comes from Hugging Face. On the iPhone and iPad, searching for a model and downloading one go to Hugging Face. The Android tool’s SDK comes from Google (`dl.google.com`). Each of these starts when you click.
 
 - Connections. A service you add in Settings, Connections receives what your agents send it, from your computer, under the sign-in or key you gave it. Trek keeps the sign-ins it makes itself in your system’s secret store. A service that runs as a program of its own on your computer, as Microsoft 365’s does, keeps its own there, or in files in Trek’s data folder for a second account. If you connect Link, on a Mac, Trek downloads Stripe’s command-line tool from GitHub, or from npm on an Intel Mac. That tool then talks to Link and Stripe about your wallet and each purchase you approve. Shop is off until you turn it on. Shopify then gets what your agents search for and put in a cart, with a country and postcode if the agent gives them. You type your name, address and card on the shop’s own page. With Google Colab, what an agent writes in a notebook goes to Google from a Colab page in your browser.
 
@@ -5971,7 +5987,7 @@ Last updated 12 December 2026.
 ---
 
 URL: https://trekdesktop.com/support/
-Updated: 2026-12-12
+Updated: 2026-12-15
 
 How do I get help with Trek?
 
@@ -5997,7 +6013,7 @@ The app is free with one paired computer. That covers all of its threads, your a
 
 - More than one computer.
 
-- Starting threads from the phone, on a computer or on the device itself.
+- Starting threads from the phone, on a computer or on the device itself. From version 0.4.82, threads on your own ChatGPT plan are free.
 
 - A row for every working thread in the Live Activity.
 
@@ -6019,7 +6035,7 @@ The phone connects straight to the Mac, on the same Wi-Fi or over your own [Tail
 
 ## Without a Mac
 
-- Threads on the device, with Trek Plus. Tap New thread. They run on Apple’s on-device model (with Apple Intelligence turned on) or on Claude models with your own Anthropic API key, added in Settings, This iPhone (or This iPad), Models.
+- Threads on the device. Tap New thread. Pick what they run on in Settings, This iPhone (or This iPad). From version 0.4.82 that can be your ChatGPT plan, which needs no Trek Plus. With Trek Plus it can also be Apple’s on-device model (with Apple Intelligence turned on), a model you download from Hugging Face, a provider such as Anthropic, OpenAI or OpenRouter with your own API key, or a server of your own. Until that version it is Apple’s model, or Claude with your own Anthropic API key, both with Trek Plus.
 
 - The demo, free. Tap Explore the demo on the empty thread list, or in Settings. It plays a Mac with sample threads inside the app, so you can try approvals, questions, plans and replies. Settings, Pair with a Mac leaves it.
 
@@ -6039,7 +6055,7 @@ Once a Mac is paired, the app asks whether it may notify you. When the phone and
 
 ## Your data, and deleting it
 
-There’s no account to delete. Removing the app deletes the threads and files it kept on the device. Remove an API key before that in Settings, This iPhone (or This iPad), Models, Remove key: iOS can keep Keychain items after an app is gone. On the Mac, Settings, Phone & Machines lists paired phones, each with Unpair. What the app sends, and to whom, is on the [privacy page](https://trekdesktop.com/privacy/); feedback you sent can be deleted on request by email.
+There’s no account to delete. Removing the app deletes the threads and files it kept on the device. Before that, sign out and remove your API keys in Settings, This iPhone (or This iPad): iOS can keep Keychain items after an app is gone. On the Mac, Settings, Phone & Machines lists paired phones, each with Unpair. What the app sends, and to whom, is on the [privacy page](https://trekdesktop.com/privacy/); feedback you sent can be deleted on request by email.
 
 ## The desktop app
 
