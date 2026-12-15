@@ -3112,6 +3112,61 @@ windows = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv
 linux = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
 
 [[feature]]
+id = "bot-events"
+area = "Notes"
+what = "A Trek bot can start work by itself when something happens: an error in a Sentry project more often than the owner picked, an email that looks like a recruiter's in the inbox they named, something due within 48 hours, or two things at the same time. Each is a switch in its settings with the owner's sentence for what to do, off until it's turned on, and there only when the bot was given what it reads. Trek's own code looks every 15 minutes; what's found starts one thread, once ever and so many a day at most, with what others wrote quoted and every edit and command asked about"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "bots events demo", "wait 1500", "click bot-header", "wait 400", "reveal-in bot-settings bot-events", "count bot-event-on* 2+", "count bot-event-project 1", "count bot-event-mailbox 1", "count bot-events-most 1", "bots events started 0", "bots events happen", "wait 2500", "bots events started 1", "bots events happen", "wait 1000", "bots events started 1", "reveal-in bot-settings bot-events-last", "count bot-events-last 1", "click bot-settings-close", "wait idle 10000", "bots events clear", "wait 300"]
+how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from school feeds.", windows = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there." }
+note = "The isolated app and every test use an invented Sentry, inbox, calendar and feed."
+code = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/workspace/bot_events.rs", "crates/trek-app/src/bots/events.rs"]
+tests = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/bots/events.rs", "crates/trek-app/tests/bot_events.rs"]
+
+[[feature.promise]]
+what = "Nothing is read until a switch is on, and only what the bot was given"
+macos = "crates/trek-app/tests/bot_events.rs::nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given"
+windows = "crates/trek-app/tests/bot_events.rs::nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given"
+linux = "crates/trek-app/tests/bot_events.rs::nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given"
+
+[[feature.promise]]
+what = "What happened starts one piece of work ever, over sleep and a restart"
+macos = "crates/trek-app/tests/bot_events.rs::an_error_starts_one_piece_of_work_ever"
+windows = "crates/trek-app/tests/bot_events.rs::an_error_starts_one_piece_of_work_ever"
+linux = "crates/trek-app/tests/bot_events.rs::an_error_starts_one_piece_of_work_ever"
+
+[[feature.promise]]
+what = "Five hundred at once, of several kinds, are one piece of work"
+macos = "crates/trek-app/tests/bot_events.rs::five_hundred_errors_are_one_piece_of_work"
+windows = "crates/trek-app/tests/bot_events.rs::five_hundred_errors_are_one_piece_of_work"
+linux = "crates/trek-app/tests/bot_events.rs::five_hundred_errors_are_one_piece_of_work"
+
+[[feature.promise]]
+what = "An event's words are quoted, and its thread has no more access than Supervised, for good"
+macos = "crates/trek-app/tests/bot_events.rs::what_an_event_says_gives_no_orders_and_no_access"
+windows = "crates/trek-app/tests/bot_events.rs::what_an_event_says_gives_no_orders_and_no_access"
+linux = "crates/trek-app/tests/bot_events.rs::what_an_event_says_gives_no_orders_and_no_access"
+
+[[feature.promise]]
+what = "Pause staff, a pause and the day's limit stop it, before and while it's read"
+macos = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
+windows = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
+linux = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
+
+[[feature.promise]]
+what = "A grant taken away stops it at once"
+macos = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
+windows = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
+linux = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
+
+[[feature.promise]]
+what = "Only the inbox the owner named is read, and never what an email says"
+macos = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+windows = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+linux = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+
+[[feature]]
 id = "bot-mail"
 area = "Notes"
 what = "A Trek bot given a Gmail or Outlook account reads its mail and writes drafts, in that account alone; it never sends, replies, forwards, files or deletes, whatever the tool is called, and what an email says reaches it quoted"
