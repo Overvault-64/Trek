@@ -12,7 +12,7 @@ use std::backtrace::Backtrace;
 use std::cell::{Cell, RefCell};
 
 /// What to do about a call from the window's thread.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caught {
     /// Panic, so the test that made it fails.
     Fails,
@@ -46,36 +46,33 @@ pub(super) fn staying<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Whether this is the window's thread now, and what a call from it comes to.
+pub fn on_it() -> Option<Caught> {
+    WINDOW.with(|w| {
+        (w.borrow().as_ref())
+            .filter(|(on_it, _)| on_it())
+            .map(|(_, caught)| *caught)
+    })
+}
+
 /// `what` is about to be done to `account` in the store.
 pub(super) fn called(what: &str, account: &str) {
     if STAYS.get() {
         return;
     }
-    let caught = WINDOW.with(|w| {
-        w.borrow()
-            .as_ref()
-            .filter(|(on_it, _)| on_it())
-            .map(|(_, caught)| *caught)
-    });
-    let Some(caught) = caught else { return };
+    let Some(caught) = on_it() else { return };
     // In full: the short form names files from the folder it runs in (`./src/…` in a test), which
     // says nothing about whose they are.
     let trace = format!("{:#}", Backtrace::force_capture());
     let path = app_lines(&trace);
     // A test that reads or plants a secret itself isn't the app.
-    if path.is_empty()
-        && (std::env::var_os("TREK_KEYCHAIN_LIST").is_none() || by_name(&trace).is_empty())
-    {
-        // TEMP
+    if path.is_empty() {
         return;
     }
     let path = path.join(" < ");
     if let Some(list) = std::env::var_os("TREK_KEYCHAIN_LIST") {
         use std::io::Write as _;
-        let line = format!(
-            "{what}\t{account}\t{path}\t{}\n",
-            by_name(&trace).join(" < ")
-        ); // TEMP
+        let line = format!("{what}\t{account}\t{path}\n");
         if let Ok(mut f) = (std::fs::OpenOptions::new().create(true).append(true)).open(list) {
             let _ = f.write_all(line.as_bytes());
         }

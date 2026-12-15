@@ -532,6 +532,22 @@ fn a_grant_is_for_the_persons_own_turns_and_not_muses() {
 /// shows before it's read, a key's row says when it was used once it is, and the Activity sheet
 /// follows as things happen. (That none of it runs on the window's thread is checked by every
 /// test here: `common::run`.)
+/// The check these tests lean on is on: a call to the secret store from the window's thread fails
+/// its test (`keychain::watch`, whose own tests are beside it and in `secret_queue.rs`), and one
+/// from behind it doesn't.
+#[test]
+fn the_secret_store_is_watched_here() {
+    use trek_core::keychain::watch;
+    run(async |cx| {
+        assert_eq!(cx.update(|_| watch::on_it()), Some(watch::Caught::Fails));
+        assert_eq!(
+            cx.executor().spawn(async { watch::on_it() }).await,
+            None,
+            "behind the window"
+        );
+    });
+}
+
 #[test]
 fn the_activity_log_is_read_behind_the_page() {
     use trek_app::settings_view::shown;
