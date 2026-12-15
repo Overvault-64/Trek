@@ -43,6 +43,8 @@ final class MockHost: Backend {
     private let host: HostInfo
     /// What it says it runs on (`machine_info`).
     private let platform: String
+    /// It never answers (`-TrekDemoOffline <machine> -TrekDemoSilent YES`).
+    private let silent: Bool
     /// Threads whose transcript it doesn't send the first time it's asked (`-TrekDemoNoAnswer
     /// <thread id>` in debug builds, and tests): the phone's wait for a reply runs out, the thread
     /// says it couldn't be loaded, and Try again gets it.
@@ -58,6 +60,7 @@ final class MockHost: Backend {
         // `-TrekDemoHostVersion 9.9.9`: the demo Mac runs a newer Trek than the app (Settings says an update is coming).
         host = HostInfo(id: id, name: name, version: UserDefaults.standard.string(forKey: "TrekDemoHostVersion") ?? "0.3.2")
         self.platform = platform
+        silent = Launch.demoSilent && Launch.demoOffline == (id == "demo-mac" ? PairedMac.demo.hostId : id)
     }
 
     let projects: [ProjectSummary] = [
@@ -99,6 +102,7 @@ final class MockHost: Backend {
 
     func start() {
         onState?(.connecting)
+        guard !silent else { away = true; return }
         seed()
         seedReach()
         seedLinks()
@@ -144,7 +148,8 @@ final class MockHost: Backend {
         }
         seedBars()
         deliver(.welcome(re: "auth", host: host, features: Self.features), after: 0.15)
-        deliver(.snapshot(snapshot(look: DemoMac.look)), after: 0.2)
+        // The demo PC has Trek's own look, so two machines' looks can be told apart.
+        deliver(.snapshot(snapshot(look: platform == "windows" ? MacLook(.trek, art: nil) : DemoMac.look)), after: 0.2)
         // `-TrekDemoMacCycle 5`: the demo Mac changes its Trek theme every few seconds (Trek,
         // Console, Journal, Alpenglow with its painting), each sent in a new snapshot as a Mac
         // sends a change, for "Match your Mac".
@@ -206,7 +211,7 @@ final class MockHost: Backend {
 
     func wake() {
         // Found again `-TrekDemoReconnect` seconds after the app came back.
-        guard away else { return }
+        guard away, !silent else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + Launch.demoReconnect) { [weak self] in
             guard let self, self.away else { return }
             self.away = false

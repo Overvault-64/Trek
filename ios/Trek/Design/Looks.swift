@@ -438,21 +438,38 @@ final class LookStore {
     private(set) var generation = 0
     /// The art behind the lists and threads, and where it shows; none for none.
     private(set) var art: ArtChoice?
-    /// The last look the paired Mac sent (kept, so the phone opens in it before it reconnects).
+    /// The look "Match your Mac" shows: the followed computer's, as it last sent it (kept, so the
+    /// phone opens in it before it reconnects).
     private(set) var mac: MacLook?
+    /// The computer `mac` is from. Not always the followed one: until that answers, the look kept
+    /// from before stays, and with none kept another computer's stands in.
+    private(set) var macHost: String?
     /// Trek Plus's themes and art may be shown (`PlusFeature.themes`). Without, a theme or piece
     /// picked here is kept but Match your Mac's is shown, until Plus is back.
     private(set) var picksAllowed = true
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: AppearanceKey.macLook) {
-            mac = try? JSONDecoder.snake.decode(MacLook.self, from: data)
-        }
+        let look = defaults.data(forKey: AppearanceKey.macLook).flatMap { try? JSONDecoder.snake.decode(MacLook.self, from: $0) }
+        let host = defaults.string(forKey: AppearanceKey.macLookHost)
+        if look != nil || host != nil { saved = Saved(host: host, look: look) }
+        mac = look
+        macHost = host
         refresh()
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+
+    /// The look kept for the next launch.
+    private struct Saved: Equatable {
+        /// Nil from a version that didn't say whose it was.
+        var host: String?
+        /// Nil when that computer's Trek is too old to send one.
+        var look: MacLook?
+        /// The demo's: kept only where no computer's is, and gone with the demo.
+        var isDemo: Bool { PairedMac.isDemo(host) }
+    }
+    @ObservationIgnored private var saved: Saved?
 
     /// What Settings says: a built-in's id or `mac`.
     var themeSetting: String { defaults.string(forKey: AppearanceKey.trekTheme) ?? AppearanceKey.matchMac }
@@ -466,12 +483,33 @@ final class LookStore {
         return AppearanceKey.matchMac
     }
 
-    /// The Mac sent its look (none from an older Mac, or before its snapshot: the last one stays).
-    func macSent(_ look: MacLook?) {
-        guard let look, look != mac else { return }
-        mac = look
-        if let data = try? JSONEncoder.snake.encode(look) { defaults.set(data, forKey: AppearanceKey.macLook) }
+    /// Follow one computer's look. What another computer sends is neither shown nor kept, but for
+    /// one case: nothing was ever kept and the followed one hasn't answered yet, when another's
+    /// stands in (and isn't kept).
+    func follow(_ now: FollowedLook) {
+        if saved?.isDemo == true, !PairedMac.isDemo(now.host) { keep(nil) }
+        var shown = saved
+        if let host = now.host, now.heard {
+            // From a Trek too old to send a look, the last one it sent stays; never another's.
+            let said = Saved(host: host, look: now.look ?? (saved?.host == host ? saved?.look : nil))
+            if !said.isDemo || saved?.isDemo != false { keep(said) }
+            shown = said
+        } else if now.host != nil, saved == nil {
+            // The one standing in already goes on, whichever others answer.
+            let other = now.others.first { $0.host == macHost } ?? now.others.first
+            shown = other.map { Saved(host: $0.host, look: $0.look) }
+        }
+        if shown?.host != macHost { macHost = shown?.host }
+        guard shown?.look != mac else { return }
+        mac = shown?.look
         refresh()
+    }
+
+    private func keep(_ look: Saved?) {
+        guard look != saved else { return }
+        saved = look
+        defaults.set(look?.look.flatMap { try? JSONEncoder.snake.encode($0) }, forKey: AppearanceKey.macLook)
+        defaults.set(look?.host, forKey: AppearanceKey.macLookHost)
     }
 
     /// Plus came or went.
