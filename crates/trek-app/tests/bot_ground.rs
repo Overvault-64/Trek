@@ -957,6 +957,10 @@ fn a_calendar_is_reached_one_way() {
 #[test]
 fn a_bots_computer_use_keeps_off_messages() {
     let _one = alone();
+    // Any file stands in for `trek-mcp`, which may not be built here: its servers are listed,
+    // never started.
+    // SAFETY: every test here that reads the environment holds `alone`.
+    unsafe { std::env::set_var("TREK_MCP_BIN", std::env::current_exe().unwrap()) };
     run(async |cx| {
         let trek = open_with(cx, |s| s.tools.computer_use = true);
         let computer = "trek-computer";
@@ -996,9 +1000,16 @@ fn a_bots_computer_use_keeps_off_messages() {
             .filter(|(k, _)| k == trek_ipc::ENV_COMPUTER_MODE)
             .map(|(_, v)| v.as_str())
             .collect();
-        assert_eq!(mode, [trek_ipc::COMPUTER_BACKGROUND]);
+        // Windows has no working behind.
+        let want = match cfg!(windows) {
+            true => vec![],
+            false => vec![trek_ipc::COMPUTER_BACKGROUND],
+        };
+        assert_eq!(mode, want);
         assert_eq!(kept_off(&trek, cx, None), Some(None));
     });
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("TREK_MCP_BIN") };
 }
 
 /// The bot's settings: each a switch of its own, what macOS has to be asked, what to do when it

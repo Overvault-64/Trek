@@ -127,6 +127,7 @@ impl BotOfThread {
         let mut rules = self.access.rules.clone();
         rules.push(own_apps::rule());
         rules.extend(own_apps::asks());
+        rules.extend(own_apps::files());
         rules
     }
 }

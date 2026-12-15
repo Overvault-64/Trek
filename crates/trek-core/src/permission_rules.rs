@@ -114,6 +114,9 @@ impl PermissionRule {
 
     /// What one of Trek's own rules is called wherever a rule is named.
     fn built_in_name(&self) -> Option<&'static str> {
+        if own_apps::is_of_trek(self) {
+            return Some("Trek's own rule: no bot changes what Trek has of your bots and phones");
+        }
         if self.kind != RuleKind::Command || self.action != RuleAction::Deny {
             return None;
         }
@@ -784,6 +787,9 @@ impl Outcome {
 
 /// What a refused agent is told: why, and not to look for a way round.
 pub fn refusal(rule: &PermissionRule) -> String {
+    if own_apps::is_of_trek(rule) {
+        return "Refused by Trek: a bot may not change what Trek has of the owner's bots and paired phones. Say what you wanted to do, and let the owner decide. Don't try another way round.".to_string();
+    }
     if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
         return "Refused by Trek: a bot's commands may not use the owner's Messages, Contacts, Calendar or Reminders. If the owner gave you Trek's tools for one of these, use those: they ask the owner when they should. Otherwise say what you wanted to do. Don't try another way round.".to_string();
     }
@@ -810,6 +816,11 @@ pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
     } else {
         ""
     };
+    if own_apps::is_of_trek(rule) {
+        return format!(
+            "Trek stopped a change to `{shown}{cut}`: bots don't change what Trek has of your bots and phones."
+        );
+    }
     if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
         return format!(
             "Trek stopped `{shown}{cut}`: a bot's commands don't use your messages, contacts, calendar or reminders."

@@ -31,6 +31,26 @@ pub fn asks() -> Vec<PermissionRule> {
         .to_vec()
 }
 
+/// No edit of a bot's changes which bots there are, what each was given, or which phones may
+/// answer a card.
+pub fn files() -> Vec<PermissionRule> {
+    let dir = crate::paths::data_dir();
+    ["bots/bots.json", "mobile"]
+        .map(|f| {
+            PermissionRule::new(
+                RuleKind::Edit,
+                format!("{}/{f}", dir.display()),
+                RuleAction::Deny,
+            )
+        })
+        .to_vec()
+}
+
+/// Whether `rule` is one of [`files`].
+pub(super) fn is_of_trek(rule: &PermissionRule) -> bool {
+    rule.kind == RuleKind::Edit && rule.action == RuleAction::Deny && files().contains(rule)
+}
+
 /// The apps, by every name a script or `open -a` takes.
 const APPS: &[&str] = &[
     "messages",
@@ -256,6 +276,33 @@ mod tests {
             "python3 -m http.server --directory apps/calendar",
         ] {
             assert!(!refused(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_bot_never_edits_what_trek_has_of_bots_and_phones() {
+        let dir = crate::paths::data_dir();
+        let on = |path: &str| {
+            let call = Call {
+                kind: RuleKind::Edit,
+                tool: "Write".into(),
+                in_cmd: false,
+                target: dir.join(path).display().to_string(),
+            };
+            decide(&files(), &call, None)
+        };
+        for path in [
+            "bots/bots.json",
+            "mobile/devices.json",
+            "mobile/../mobile/x",
+        ] {
+            let v = on(path).expect(path);
+            assert_eq!(v.action, RuleAction::Deny, "{path}");
+            assert!(super::super::refusal(&files()[v.rule]).contains("paired phones"));
+        }
+        // A bot's own notes and a worktree of Trek's are there too.
+        for path in ["bots/b1/notes.md", "worktrees/x/mobile/a.rs"] {
+            assert!(on(path).is_none(), "{path}");
         }
     }
 
