@@ -6013,7 +6013,7 @@ The app is free with one paired computer. That covers all of its threads, your a
 
 - More than one computer.
 
-- Starting threads from the phone, on a computer or on the device itself. From version 0.4.82, threads on your own ChatGPT plan are free.
+- Starting threads from the phone, on a computer or on the device itself. From version 0.4.82, threads on your own ChatGPT plan are free, with or without Trek Plus, and Trek sets no limit on them. Trek Plus adds opening links in those threads, other models, and starting threads on your computer.
 
 - A row for every working thread in the Live Activity.
 
