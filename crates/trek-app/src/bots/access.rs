@@ -48,7 +48,14 @@ impl BotsView {
         };
         let a = t.access.clone().unwrap_or_default();
         // Those of the owner's day have rows of their own, below (`day_section`).
-        let day = trek_core::ground::is_server;
+        // And so do their CV, profile and looking for work (`desk_section`).
+        let day =
+            |name: &str| trek_core::ground::is_server(name) || trek_core::desk::is_server(name);
+        // With any of those, or a mailbox, it asks about every edit and command.
+        let (held, level_now) = {
+            let ws = self.workspace.read(cx);
+            (ws.bot_held(&a), ws.bot_level(&a))
+        };
         let mut offered = self.workspace.read(cx).bot_connections_offered();
         offered.retain(|o| !day(&o.name));
         let mut out: Vec<AnyElement> = vec![section("Access", cx)];
@@ -93,13 +100,14 @@ impl BotsView {
                 Button::new(("bot-level", i))
                     .small()
                     .map(|b| {
-                        if a.level() == level {
+                        if level_now == level {
                             b.primary()
                         } else {
                             b.outline()
                         }
                     })
                     .label(level.label())
+                    .disabled(held && level != level_now)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_access(&bid, cx, |a| a.level = level);
                     })),
@@ -110,10 +118,13 @@ impl BotsView {
                 .gap(px(5.))
                 .child(levels)
                 .child(caption(
-                    format!(
-                        "{} Full access isn't offered to bots.",
-                        a.level().description()
-                    ),
+                    match held {
+                        true => "A bot that can read your mail, CV or profile asks before every edit and command.".to_string(),
+                        false => format!(
+                            "{} Full access isn't offered to bots.",
+                            level_now.description()
+                        ),
+                    },
                     cx,
                 ))
                 .into_any_element(),
@@ -131,6 +142,7 @@ impl BotsView {
                     trek: access::is_trek_tool(c),
                     kind: None,
                     account: None,
+                    mail: false,
                 });
             }
         }
@@ -146,6 +158,13 @@ impl BotsView {
                 "It had this before. Give it back here.".to_string()
             } else if o.trek {
                 "Trek's tool, with its own approvals".to_string()
+            } else if o.mail {
+                match &o.account {
+                    Some(acct) if !grouped => {
+                        format!("{acct} · reads mail and writes drafts, never sends")
+                    }
+                    _ => "Reads mail and writes drafts, never sends".to_string(),
+                }
             } else if grouped {
                 format!("{}: every call is read first", o.name)
             } else {
@@ -328,6 +347,7 @@ impl BotsView {
                 .into_any_element(),
         );
         out.extend(self.day_section(bot, &a, cx));
+        out.extend(self.desk_section(bot, &a, cx));
         // Rules for its threads alone, before yours.
         let mut rule_rows: Vec<AnyElement> = vec![];
         for (i, r) in a.rules.iter().enumerate() {

@@ -14,6 +14,7 @@ pub mod bot_staff;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
+pub mod desk;
 mod diff_notes;
 mod follow_ups;
 pub mod ground;
@@ -2323,6 +2324,8 @@ pub struct Workspace {
     pub bots: bots::BotsState,
     /// What a bot can be given of the owner's day (`ground`).
     pub ground: ground::GroundState,
+    /// And of their professional presence (`desk`).
+    pub desk: desk::DeskState,
     pub updater: crate::updater::Updater,
     /// The agent CLIs' versions and updates asked for.
     pub agent_updates: crate::agent_updates::AgentUpdates,
@@ -2941,6 +2944,7 @@ impl Workspace {
             study: Default::default(),
             bots: Default::default(),
             ground: Default::default(),
+            desk: Default::default(),
             updater: Default::default(),
             agent_updates: Default::default(),
             sidebar_collapsed: false,
@@ -6566,6 +6570,7 @@ impl Workspace {
                 rules: b.rules(),
                 asks_all: b.asks_all,
                 offline: b.offline,
+                searches: b.searches,
                 outside: self.held_for_muse(id),
             }),
         });

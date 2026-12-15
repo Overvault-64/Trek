@@ -89,6 +89,7 @@ pub(super) fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules
     trek_agents::BotSession {
         asks_all: bot.as_ref().is_some_and(|b| b.asks_all),
         offline: bot.as_ref().is_some_and(|b| b.offline),
+        searches: bot.as_ref().is_some_and(|b| b.searches),
         rules: bot.map(|b| b.rules()).unwrap_or_default(),
         outside: ws.held_for_muse(thread),
     }
