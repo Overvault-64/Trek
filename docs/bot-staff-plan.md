@@ -58,6 +58,13 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > result to whoever has the role *Marketing & R&D*. No model sees the raw data and no key goes to
 > xAI. Posts that bot proposes come back as drafts at the top of Staff. What the lead hands the
 > routine already went through Trek since phase 2 (D13).
+>
+> **Phase 6 as built** (2026-12-15, the same note, "Phase 6"): a Trek bot can start by itself on a
+> Sentry error that happens too often, a recruiter's email, something due within 48 hours or two
+> things at the same time, each a switch in its settings. Trek's own code looks every 15 minutes
+> through what the bot was already given; a bot starts at most 4 times a day. The staff's lead isn't
+> offered any, and an event never asks the staff for anything, so the plan's "2 requests a day the
+> lead starts" stays at none. Google's and Outlook's calendars count where Apple's Calendar has them.
 
 ## 1. What exists today, and the gaps
 

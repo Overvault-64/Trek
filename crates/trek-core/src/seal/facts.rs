@@ -6,9 +6,10 @@
 
 use crate::bots::Config;
 use crate::bots::access::{self, Access, Grant};
+use crate::bots::events::On;
 use crate::bots::gateway::Person;
 use crate::bots::group::Group;
-use crate::bots::store::Bot;
+use crate::bots::store::{Bot, TrekBot};
 use crate::permission_rules::{PermissionRule, RuleAction};
 use crate::settings::Settings;
 use crate::types::HandHolding;
@@ -201,6 +202,50 @@ pub fn with_the_rest_of(kept: &Bot, b: &Bot) -> Bot {
     out
 }
 
+/// The threads Trek gave bot `ran` since it was `had` are bot `to`'s too, and held as they are: an
+/// edit of it made before knows nothing of them.
+pub fn threads_since(to: &mut Bot, had: &Bot, ran: &Bot) {
+    fn add(to: &mut Vec<String>, had: &[String], ran: &[String]) {
+        for t in ran {
+            if !had.contains(t) && !to.contains(t) {
+                to.push(t.clone());
+            }
+        }
+    }
+    let (Some(had), Some(ran)) = (&had.trek, &ran.trek) else {
+        return;
+    };
+    let of = |t: &TrekBot| t.events.clone().unwrap_or_default().threads;
+    let (had_by_events, by_events) = (of(had), of(ran));
+    let new = |had: &[String], ran: &[String]| ran.iter().any(|t| !had.contains(t));
+    if !new(&had.threads, &ran.threads)
+        && !new(&had.others, &ran.others)
+        && !new(&had_by_events, &by_events)
+    {
+        return;
+    }
+    // Also where the edit has nothing left of it.
+    let to = to.trek.get_or_insert_default();
+    add(&mut to.threads, &had.threads, &ran.threads);
+    add(&mut to.others, &had.others, &ran.others);
+    if new(&had_by_events, &by_events) {
+        let events = to.events.get_or_insert_default();
+        add(&mut events.threads, &had_by_events, &by_events);
+    }
+}
+
+/// What `b` watches for and `had` didn't, or not there, starts afresh: what's there already is old,
+/// as when the owner changes it in Trek.
+pub fn watch_afresh(b: &mut Bot, had: &Bot) {
+    let had = (had.trek.as_ref().and_then(|t| t.events.clone())).unwrap_or_default();
+    let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
+    for (on, w) in events.into_iter().flat_map(|e| &mut e.watches) {
+        if !w.same(&had.watch(*on)) {
+            w.rest();
+        }
+    }
+}
+
 fn take_noise(b: &mut Bot, from: Option<&Bot>) {
     b.detail = from.map(|f| f.detail.clone()).unwrap_or_default();
     b.conversation = from.and_then(|f| f.conversation.clone());
@@ -225,6 +270,18 @@ fn take_noise(b: &mut Bot, from: Option<&Bot>) {
         }
         if let Some(w) = &mut t.weekly {
             w.last = f.and_then(|f| f.weekly).map_or(0, |w| w.last);
+        }
+        if let Some(e) = &mut t.events {
+            let f = f.and_then(|f| f.events.as_ref());
+            e.started = f.map(|f| f.started.clone()).unwrap_or_default();
+            e.last = f.map(|f| f.last.clone()).unwrap_or_default();
+            for (on, w) in &mut e.watches {
+                let f = f.and_then(|f| f.watches.get(on));
+                w.looked = f.and_then(|f| f.looked);
+                w.failed = f.and_then(|f| f.failed.clone());
+                w.seen = f.map(|f| f.seen.clone()).unwrap_or_default();
+                w.full = f.is_some_and(|f| f.full);
+            }
         }
     }
     if let Some(c) = &mut b.control {
@@ -321,6 +378,16 @@ pub fn bot_may(b: &Bot) -> Vec<String> {
         if t.schedule.is_some() && !t.routine.is_empty() {
             out.push(format!("On its schedule it's asked: “{}”", t.routine));
         }
+        let events = t.events.iter().flat_map(|e| &e.watches);
+        out.extend(events.filter(|(_, w)| w.on).map(|(on, w)| {
+            let when = match on {
+                On::Error => "an error happens too often",
+                On::Recruiter => "a recruiter writes",
+                On::Deadline => "something is due",
+                On::Clash => "two things are at the same time",
+            };
+            format!("When {when}, it's asked: “{}”", w.asked(*on))
+        }));
     }
     if let Some(l) = &b.link {
         out.extend(l.people.iter().map(|p| {

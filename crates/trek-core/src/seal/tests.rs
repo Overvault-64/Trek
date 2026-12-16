@@ -855,6 +855,49 @@ fn what_changes_by_itself_isnt_a_change() {
 }
 
 #[test]
+fn what_starts_a_bot_is_a_change_and_what_it_started_on_isnt() {
+    use crate::bots::events::{Events, On, Watch};
+    let mut mine = ada();
+    let watch = Watch {
+        on: true,
+        from: 1,
+        ..Default::default()
+    };
+    mine.trek.as_mut().unwrap().events = Some(Events {
+        watches: [(On::Deadline, watch.clone())].into(),
+        threads: vec!["t".into()],
+        ..Default::default()
+    });
+    let record = list(std::slice::from_ref(&mine));
+    let with = |f: &dyn Fn(&mut Events)| {
+        let mut b = mine.clone();
+        f(b.trek.as_mut().unwrap().events.as_mut().unwrap());
+        b
+    };
+    // Every look changes these.
+    let now = with(&|e| {
+        e.began("Something is due", 5);
+        let w = e.watches.get_mut(&On::Deadline).unwrap();
+        (w.looked, w.failed, w.full) = (Some(5), Some("No".into()), true);
+        w.seen.insert("a".into(), 9);
+    });
+    let found = facts::bots(vec![now.clone()], &record);
+    assert!(found.changed.is_empty());
+    assert_eq!(found.run, vec![now]);
+    // Another thing to start on, other words for it, and a thread no longer held.
+    let on = with(&|e| drop(e.watches.insert(On::Clash, watch.clone())));
+    let words = with(&|e| e.watches.get_mut(&On::Deadline).unwrap().ask = "Pay it".into());
+    for theirs in [on, words, with(&|e| e.threads.clear())] {
+        let found = facts::bots(vec![theirs.clone()], &record);
+        assert_eq!(found.changed, vec![theirs.clone()]);
+        assert_eq!(found.run[0].trek, facts::deciding(&mine).trek);
+        assert!(!facts::bot_changes(&mine, &theirs).is_empty());
+    }
+    let says = facts::bot_may(&mine);
+    assert!(says.iter().any(|l| l.starts_with("When something is due")));
+}
+
+#[test]
 fn a_bot_nobody_added_isnt_run_and_a_missing_one_is_back() {
     let (mine, theirs) = (ada(), Bot::new(Platform::Trek, "Mallory"));
     let record = list(std::slice::from_ref(&mine));
@@ -932,4 +975,58 @@ fn settings_nobody_vouches_for_only_get_stricter() {
     let mut out = Settings::default();
     theirs.apply(&mut out);
     assert_eq!(Permissions::of(&out), theirs);
+}
+
+#[test]
+fn an_edit_let_in_keeps_the_threads_since_and_watches_afresh() {
+    use crate::bots::events::{On, Watch};
+    use crate::staff::digest::Pick;
+    let pick = |id: &str| {
+        Some(Pick {
+            id: id.into(),
+            ..Default::default()
+        })
+    };
+    let mut had = Bot::new(Platform::Trek, "Ada");
+    let t = had.trek.get_or_insert_default();
+    t.threads = vec!["old".into()];
+    for on in [On::Error, On::Deadline] {
+        let w = Watch {
+            on: true,
+            pick: pick("kite").filter(|_| on == On::Error),
+            from: 5,
+            looked: Some(9),
+            ..Default::default()
+        };
+        t.events.get_or_insert_default().watches.insert(on, w);
+    }
+    let mut ran = had.clone();
+    let t = ran.trek.as_mut().unwrap();
+    t.threads.push("new".into());
+    t.events.as_mut().unwrap().threads.push("new".into());
+
+    // It took a thread away, which the owner is asked about, and knows nothing of the new one.
+    let mut edit = had.clone();
+    let t = edit.trek.as_mut().unwrap();
+    t.threads.clear();
+    let watches = &mut t.events.as_mut().unwrap().watches;
+    watches.get_mut(&On::Error).unwrap().pick = pick("other");
+    facts::threads_since(&mut edit, &had, &ran);
+    facts::watch_afresh(&mut edit, &had);
+    let t = edit.trek.unwrap();
+    let events = t.events.unwrap();
+    assert_eq!(
+        (t.threads, &events.threads),
+        (vec!["new".into()], &vec!["new".to_string()])
+    );
+    assert_eq!(events.watch(On::Error).looked, None, "another project");
+    assert_eq!(events.watch(On::Deadline).looked, Some(9));
+
+    // Nothing left of it at all: the new thread is still held.
+    let mut edit = had.clone();
+    edit.trek = None;
+    facts::threads_since(&mut edit, &had, &had);
+    assert_eq!(edit.trek, None);
+    facts::threads_since(&mut edit, &had, &ran);
+    assert_eq!(edit.trek.unwrap().events.unwrap().threads, ["new"]);
 }

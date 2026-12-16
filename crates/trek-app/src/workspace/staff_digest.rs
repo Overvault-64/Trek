@@ -18,11 +18,13 @@ use std::sync::Arc;
 use trek_agents::McpHub;
 use trek_agents::mcp_remote::{self, Target};
 use trek_core::bots::Platform;
+use trek_core::bots::events;
 use trek_core::bots::schedule::Schedule;
 use trek_core::settings::McpServerConfig;
 use trek_core::staff::bus::MARKETING;
 use trek_core::staff::digest::{self, PAGE, Pick, Reading, Report, Source};
 use trek_core::staff::drafts::Draft;
+use trek_core::staff::redact::Redactor;
 use trek_core::staff::trail::{Entry, Kind};
 use trek_core::staff::writer;
 use trek_core::store::now_ms;
@@ -50,7 +52,7 @@ pub struct DigestState {
 
 /// How a source is reached.
 #[derive(Clone)]
-enum Through {
+pub(super) enum Through {
     Server(Box<McpServerConfig>),
     AppStore,
     StandIn(StandIn),
@@ -295,6 +297,50 @@ impl Line {
     }
 }
 
+/// What can be picked at `source` through each of `through`, by its connection's name. One that
+/// can't be listed only counts when none can.
+pub(super) async fn list(
+    source: Source,
+    through: Vec<(String, Result<Through, String>)>,
+) -> Result<Vec<Pick>, String> {
+    let (mut picks, mut why) = (vec![], None);
+    for (connection, through) in through {
+        let listed = async {
+            let line = through?.open(source).await?;
+            line.options(source, &connection).await
+        };
+        match listed.await {
+            Ok(l) => picks.extend(l),
+            Err(e) => why = Some(e),
+        }
+    }
+    match why {
+        Some(e) if picks.is_empty() => Err(e),
+        _ => Ok(picks),
+    }
+}
+
+/// The errors of `pick` that happened more than `over` times, for a bot that starts on them
+/// (`super::bot_events`): one of the digest's calls, and redacted as it is. `people`: names
+/// that aren't to be in it, beside those that come with the errors and this computer's user's.
+pub(super) async fn errors_over(
+    through: Result<Through, String>,
+    pick: Pick,
+    over: u32,
+    mut people: Vec<String>,
+) -> Result<events::Read, String> {
+    let line = through?.open(Source::Sentry).await?;
+    let asked = events::errors_asked(&pick, over);
+    let answer = line.ask(Source::Sentry, "search_issues", asked).await?;
+    let names = tokio::task::spawn_blocking(owner_names).await;
+    people.extend(names.unwrap_or_default());
+    let home = Some(trek_core::paths::home().display().to_string());
+    events::errors(&answer, &pick, over, |theirs| {
+        people.extend(theirs);
+        Redactor::new(home, people).keeping(&pick.id)
+    })
+}
+
 /// `owner/repository` of the folder at `path`, where its origin is on GitHub. Runs Git.
 fn on_github(path: &std::path::Path) -> Option<String> {
     let out = trek_core::procs::command("git")
@@ -373,7 +419,11 @@ impl Workspace {
             .collect()
     }
 
-    fn digest_through(&self, source: Source, connection: &str) -> Result<Through, String> {
+    pub(super) fn digest_through(
+        &self,
+        source: Source,
+        connection: &str,
+    ) -> Result<Through, String> {
         if let Some(f) = &self.bots.staff.digest.stand_in {
             return Ok(Through::StandIn(f.clone()));
         }
@@ -554,25 +604,7 @@ impl Workspace {
                 .await
                 .map_err(|e| e.to_string());
             }
-            // Each account's; one that can't be listed only counts when none can.
-            let (mut picks, mut why) = (vec![], None);
-            for (connection, through) in through {
-                let listed = async {
-                    through?
-                        .open(source)
-                        .await?
-                        .options(source, &connection)
-                        .await
-                };
-                match listed.await {
-                    Ok(l) => picks.extend(l),
-                    Err(e) => why = Some(e),
-                }
-            }
-            match why {
-                Some(e) if picks.is_empty() => Err(e),
-                _ => Ok(picks),
-            }
+            list(source, through).await
         });
         cx.spawn(async move |this, cx| {
             let listed = listing.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -645,8 +677,7 @@ impl Workspace {
             .collect();
         self.bots.staff.digest.busy = true;
         self.staff_save();
-        let mut people: Vec<String> = self.paired_devices().into_iter().map(|d| d.name).collect();
-        people.extend(self.machines.list.iter().map(|m| m.entry.name.clone()));
+        let mut people = self.device_names();
         let reading = trek_core::runtime().spawn(async move {
             // That this run started is on disk before anything is read.
             let names = tokio::task::spawn_blocking(|| {
@@ -678,6 +709,13 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// What this computer's user calls their devices: often their own name.
+    pub(super) fn device_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.paired_devices().into_iter().map(|d| d.name).collect();
+        names.extend(self.machines.list.iter().map(|m| m.entry.name.clone()));
+        names
     }
 
     /// Every source answered, or didn't: write the digest, and hand it over.
@@ -796,6 +834,11 @@ impl Workspace {
     pub fn digest_stand_in(&mut self, f: StandIn, cx: &mut Context<Self>) {
         self.bots.staff.digest.stand_in = Some(f);
         cx.notify();
+    }
+
+    #[cfg(feature = "shots")]
+    pub(super) fn digest_stand_in_gone(&mut self) {
+        self.bots.staff.digest.stand_in = None;
     }
 
     /// For the isolated app, after `bots staff demo`: an invented app's Sentry, App Store and

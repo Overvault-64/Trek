@@ -460,6 +460,8 @@ pub struct SignedIn {
     pub key: String,
     /// Whose it is.
     pub address: String,
+    /// The sign-in said so itself. If not, `address` is the one it was meant for.
+    pub sure: bool,
     /// The connections it was started from: an account's, or none for a new account.
     pub from: Vec<String>,
     /// The apps it was asked for.
@@ -713,6 +715,7 @@ mod tests {
             family: Family::Google,
             key: key.into(),
             address: address.into(),
+            sure: !address.is_empty(),
             from: from.to_vec(),
             asked: all(),
             given: given.to_vec(),

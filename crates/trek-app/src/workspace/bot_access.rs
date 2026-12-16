@@ -409,6 +409,7 @@ impl Workspace {
             searches: false,
         };
         self.staff_access(thread, &mut bot);
+        self.events_access(thread, &mut bot);
         self.desk_access(thread, &mut bot);
         Some(bot)
     }
@@ -518,6 +519,8 @@ impl Workspace {
     /// account added may be given its name (`mcp_catalog::Entry::another_account`) and a grant
     /// was for the account it was then. A grant of every account of its kind stays.
     pub fn bots_forget_connection(&mut self, name: &str) {
+        // With a grant of every account too.
+        self.events_forget_mailbox(name);
         let mut changed = vec![];
         for b in self.bots.bots.iter_mut() {
             if let Some(a) = b.trek.as_mut().and_then(|t| t.access.as_mut())
@@ -553,6 +556,7 @@ impl Workspace {
         let before = t.access.replace(access.clone());
         let level = self.bot_level(&access);
         let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
+        self.events_access_changed(id);
         self.bots_save();
         self.bot_note(id, "Changed its access", false);
         if level_changed {

@@ -94,6 +94,9 @@ pub struct Staff {
     /// Limits the owner raised: the day, whose ([`ALL`]), and by how much.
     #[serde(default)]
     pub raises: Vec<(String, String, f64)>,
+    /// The day, and the threads of the bots removed on it: what they used stays part of everyone's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<(String, Vec<String>)>,
     /// What the owner was told about limits: the day and what (`bot id` or [`ALL`], `near` or
     /// `reached`), so it's said once.
     #[serde(default)]
@@ -938,6 +941,21 @@ impl Staff {
             .sum::<f64>()
     }
 
+    /// A bot that worked in `threads` is removed on `day`.
+    pub fn went(&mut self, day: &str, threads: Vec<String>) {
+        let mut all = self.gone_on(day).to_vec();
+        all.extend(threads);
+        self.gone = Some((day.to_string(), all));
+    }
+
+    /// The threads of the bots removed on `day`.
+    pub fn gone_on(&self, day: &str) -> &[String] {
+        match &self.gone {
+            Some((d, threads)) if d == day => threads,
+            _ => &[],
+        }
+    }
+
     pub fn raise(&mut self, who: &str, day: &str) {
         self.raises.retain(|(d, ..)| d == day);
         self.raises.push((day.to_string(), who.to_string(), RAISE));
@@ -1385,6 +1403,17 @@ pub fn save(staff: &Staff) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removed_bots_threads_count_for_the_day() {
+        let mut s = Staff::default();
+        s.went("2026-12-16", vec!["a".into()]);
+        s.went("2026-12-16", vec!["b".into()]);
+        assert_eq!(s.gone_on("2026-12-16"), ["a", "b"]);
+        assert!(s.gone_on("2026-12-17").is_empty());
+        s.went("2026-12-17", vec!["c".into()]);
+        assert_eq!(s.gone_on("2026-12-17"), ["c"]);
+    }
 
     fn staff() -> (Staff, String) {
         let mut s = Staff {

@@ -6,6 +6,7 @@ mod agent_updates;
 pub mod app_store_connect;
 pub mod attention;
 pub mod bot_access;
+pub mod bot_events;
 pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;
@@ -3682,6 +3683,7 @@ impl Workspace {
             self.check_for_updates(true, cx);
         }
         self.sync_remote(cx);
+        self.events_settings_changed();
         cx.notify();
     }
 
@@ -9987,6 +9989,14 @@ impl Workspace {
         };
         fork.reopen = reopen.clone();
         let _ = self.store.save_thread(&fork);
+        // After a restart nothing would hold it.
+        if let Err(e) = self.events_forked(id, &fork.id) {
+            let _ = self.store.delete_thread(&fork.id);
+            cx.emit(WorkspaceEvent::Failure {
+                message: format!("Couldn't fork: {e}"),
+            });
+            return None;
+        }
         let mut transcript = Transcript::unsaved(kept);
         let new_ids: HashMap<&str, &str> = kept_ids
             .iter()

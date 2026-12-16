@@ -271,6 +271,9 @@ pub struct TrekBot {
     /// The weekly check of the owner's profiles against their CV (docs/pr-desk.md), while it's on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<Weekly>,
+    /// What it starts work on by itself when it happens (`super::events`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<super::events::Events>,
 }
 
 /// When the weekly check runs. It's a routine beside the bot's own, started by the same tick.

@@ -5551,6 +5551,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             // `bots desk …`: the demo's Juniper with its owner's CV, profile and job search, all
             // made up (`Workspace::desk_demo` has the verbs).
             ("bots", n) if n.starts_with("desk ") => ws.desk_demo(n["desk ".len()..].trim(), cx)?,
+            // `bots events …`: the demo's Wren started by what happens, all made up
+            // (`Workspace::events_demo` has the verbs).
+            ("bots", n) if n.starts_with("events ") => {
+                ws.events_demo(n["events ".len()..].trim(), cx)?
+            }
             // `bots connect-telegram <file>`: connect a real Telegram bot whose token is the
             // file's contents, for a check against Telegram itself. The token is never on a
             // command line or in a log; the isolated app keeps it in memory only.
