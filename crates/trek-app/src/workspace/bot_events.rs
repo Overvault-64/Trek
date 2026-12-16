@@ -459,6 +459,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether something is being read or listed for events, for tests.
+    #[doc(hidden)]
+    pub fn events_reading(&self) -> bool {
+        let e = &self.bots.events;
+        !e.busy.is_empty() || (e.projects.values()).any(|p| matches!(p, Options::Listing))
+    }
+
     /// Nothing is kept of bot `id`, which is being removed.
     pub(super) fn events_drop_bot(&mut self, id: &str) {
         self.bots.events.looked.remove(id);

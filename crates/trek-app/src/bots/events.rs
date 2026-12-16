@@ -136,12 +136,10 @@ impl BotsView {
                             menu
                         }),
                 )
-                .child(word(
-                    "a day, an hour apart. What comes in between is one piece of work.",
-                    cx,
-                ))
+                .child(word("a day, an hour apart.", cx))
                 .into_any_element(),
         );
+        out.push(caption("What comes in between is one piece of work.", cx));
         if let Some(why) = halted {
             out.push(
                 div()

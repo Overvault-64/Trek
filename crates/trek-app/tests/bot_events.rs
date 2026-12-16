@@ -139,20 +139,29 @@ fn give(trek: &Trek, cx: &mut TestAppContext, bot: &str, given: &[&str]) {
     trek.update(cx, |ws, cx| ws.bot_set_access(bot, access, cx));
 }
 
-/// Let what's being read come back.
-async fn settle(cx: &mut TestAppContext) {
-    for _ in 0..40 {
+/// Let what's being read come back, and what it starts begin.
+async fn settle(trek: &Trek, cx: &mut TestAppContext) {
+    let mut quiet = 0;
+    for _ in 0..2000 {
         cx.run_until_parked();
+        quiet = match trek.read(cx, |ws, _| ws.events_reading()) {
+            true => 0,
+            false => quiet + 1,
+        };
+        if quiet == 5 {
+            return;
+        }
         cx.background_executor
             .timer(std::time::Duration::from_millis(5))
             .await;
     }
+    panic!("still reading");
 }
 
 /// The watch looks, `later` ms from now.
 async fn look(trek: &Trek, cx: &mut TestAppContext, later: i64) {
     trek.update(cx, |ws, cx| ws.events_tick(now_ms() + later, cx));
-    settle(cx).await;
+    settle(trek, cx).await;
 }
 
 fn events(trek: &Trek, cx: &TestAppContext, bot: &str) -> Events {
@@ -165,7 +174,7 @@ fn threads(trek: &Trek, cx: &TestAppContext, bot: &str) -> Vec<String> {
 
 async fn switch(trek: &Trek, cx: &mut TestAppContext, bot: &str, on: On) {
     trek.update(cx, |ws, cx| ws.bot_event_switch(bot, on, true, cx));
-    settle(cx).await;
+    settle(trek, cx).await;
     assert!(events(trek, cx, bot).watch(on).on, "{on:?}");
 }
 
@@ -253,7 +262,7 @@ fn an_error_starts_one_piece_of_work_ever() {
             ws.bot_event_switch(&quill, On::Error, false, cx);
             ws.bot_event_switch(&quill, On::Error, true, cx);
         });
-        settle(cx).await;
+        settle(&trek, cx).await;
         look(&trek, cx, 9 * DAY).await;
         assert_eq!(threads(&trek, cx, &quill).len(), 1);
     });
@@ -419,7 +428,7 @@ fn nothing_is_learned_from_an_event() {
                 cx,
             )
         });
-        settle(cx).await;
+        settle(&trek, cx).await;
         trek.wait_done(cx, &thread, RunState::Idle).await;
         assert!(trek.read(cx, |ws, _| ws.bot_memory(&quill).notes.is_empty()));
     });
@@ -449,7 +458,7 @@ fn a_pause_and_a_limit_stop_it() {
         trek.update(cx, |ws, cx| {
             ws.bot_send(&quill, None, "mock:say hi".into(), vec![], cx)
         });
-        settle(cx).await;
+        settle(&trek, cx).await;
         world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
         let calls = world.calls();
 
@@ -474,7 +483,7 @@ fn a_pause_and_a_limit_stop_it() {
             ws.events_tick(now_ms() + 4 * HOUR, cx);
             ws.staff_pause(true, cx);
         });
-        settle(cx).await;
+        settle(&trek, cx).await;
         assert!(world.calls() > calls);
         assert!(threads(&trek, cx, &quill).is_empty());
         trek.update(cx, |ws, cx| ws.staff_pause(false, cx));
@@ -493,7 +502,7 @@ fn a_bot_that_isnt_on_the_staff_has_the_same_limits() {
             ws.bot_send(&quill, None, "mock:say hi".into(), vec![], cx);
             ws.bot_event_ask(&quill, On::Error, "mock:long 60s", cx);
         });
-        settle(cx).await;
+        settle(&trek, cx).await;
         world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
         look(&trek, cx, HOUR).await;
         let thread = threads(&trek, cx, &quill).pop().expect("a thread");
@@ -507,7 +516,7 @@ fn a_bot_that_isnt_on_the_staff_has_the_same_limits() {
 
         // At $5 what it's doing stops, and nothing starts again today.
         trek.update(cx, |ws, cx| ws.staff_running(&thread, 5.1, 0, cx));
-        settle(cx).await;
+        settle(&trek, cx).await;
         assert_ne!(state(cx), RunState::Working);
         let halted = trek.read(cx, |ws, _| ws.events_halted(&quill));
         assert!(halted.unwrap().contains("Quill spent $5.10 of "));
@@ -652,7 +661,7 @@ fn a_grant_taken_away_stops_it_at_once() {
         // While it's being read.
         trek.update(cx, |ws, cx| ws.events_tick(now_ms() + HOUR, cx));
         give(&trek, cx, &quill, &[]);
-        settle(cx).await;
+        settle(&trek, cx).await;
         assert!(threads(&trek, cx, &quill).is_empty());
         let calls = world.calls();
         look(&trek, cx, 2 * HOUR).await;
@@ -687,7 +696,7 @@ fn a_recruiters_email_starts_it_from_the_mailbox_the_owner_named() {
             assert!(ws.bot_events(&quill).watch(On::Recruiter).mailbox.is_none());
             ws.bot_event_mailbox(&quill, "gmail-2", cx);
         });
-        settle(cx).await;
+        settle(&trek, cx).await;
         assert!(threads(&trek, cx, &quill).is_empty());
         std::thread::sleep(std::time::Duration::from_millis(5));
         world.set(|w| {
@@ -737,7 +746,7 @@ fn another_account_is_another_mailbox_and_stays_off_till_its_turned_on() {
         let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Recruiter);
         signed_in(cx, "robin@example.com");
         pick(cx);
-        settle(cx).await;
+        settle(&trek, cx).await;
         assert_eq!(watch(cx).account, "robin@example.com");
 
         // Signed out: nothing is read, and the same one, however it's written, goes on.
@@ -909,7 +918,7 @@ fn whats_in_a_list_its_given_later_is_old() {
         stand_in::with(|s| s.events.push(soon("a", "Grant deadline", 20)));
         trek.update(cx, |ws, cx| ws.events_tick(now_ms() + 4 * HOUR, cx));
         give(&trek, cx, &quill, &[REMINDERS]);
-        settle(cx).await;
+        settle(&trek, cx).await;
         assert!(threads(&trek, cx, &quill).is_empty());
     });
 }
@@ -923,7 +932,7 @@ fn another_project_or_number_starts_afresh() {
         world.set(|w| w.errors = vec![error(1, 30, "Boom"), error(2, 20, "Boom")]);
         // A lower number brings in what was there all along.
         trek.update(cx, |ws, cx| ws.bot_event_over(&quill, 10, cx));
-        settle(cx).await;
+        settle(&trek, cx).await;
         look(&trek, cx, HOUR).await;
         assert!(threads(&trek, cx, &quill).is_empty());
         let other = Pick {
@@ -934,7 +943,7 @@ fn another_project_or_number_starts_afresh() {
         };
         world.set(|w| w.errors = vec![error(7, 30, "Boom")]);
         trek.update(cx, |ws, cx| ws.bot_event_pick(&quill, other, cx));
-        settle(cx).await;
+        settle(&trek, cx).await;
         look(&trek, cx, 2 * HOUR).await;
         assert!(threads(&trek, cx, &quill).is_empty());
         // The owner's sentence changes nothing about what's old, and is what the bot is asked.
