@@ -55,10 +55,18 @@ extension AppModel {
                 self?.answerSecret(entry, ask, in: tid, declined: false)
             }) else { return }
         }
+        let tidyClipboard = entry.clipboardTidy()
         let value = declined ? nil : entry.send()
         guard declined || value != nil else { return }
+        // Typed into a message box first, as it was: it mustn't go from there later by accident.
+        if let typed = value?.reveal() {
+            for c in composers.values where c.draft.trimmingCharacters(in: .whitespacesAndNewlines) == typed { c.put("") }
+        }
         let machine = link.name
         request(.answer(threadId: tid, requestId: ask.requestId, response: .secret(value))) { [weak self, weak entry] reply in
+            var refused = false
+            if case .error = reply { refused = true }
+            if !declined, !refused { tidyClipboard() }
             // Another request's card by now: this one's answer has nothing to change there.
             guard let entry, entry.request == key else { return }
             guard case .error(_, let code, let text) = reply else {

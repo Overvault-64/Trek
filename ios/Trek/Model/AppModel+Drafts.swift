@@ -19,12 +19,13 @@ extension AppModel {
     }
 
     private func draftChanged(_ tid: String, _ text: String) {
+        // Under a secret's card it may be the secret, typed in the wrong place: kept in the
+        // composer, not on disk, and not once the card has gone either, till the box is emptied.
+        if text.isEmpty { offDisk.remove(tid) } else if secretUp(over: tid) != nil { offDisk.insert(tid) }
         // A message on its way empties the composer; its text stays kept until the Mac has it,
         // whatever is typed meanwhile (`sendSettled` then keeps what the composer holds).
         if sending[tid, default: 0] > 0 { return }
-        // Under a secret's card it may be the secret, typed in the wrong place: kept in the
-        // composer, not on disk.
-        if secretUp(over: tid) != nil { return }
+        if offDisk.contains(tid) { return }
         drafts.set(tid, text)
     }
 
@@ -35,6 +36,7 @@ extension AppModel {
             for f in c.files { f.discard() }
         }
         sending[tid] = nil
+        offDisk.remove(tid)
         seen.forget(tid)
         drafts.clear(tid)
     }
@@ -58,7 +60,7 @@ extension AppModel {
         sending[tid] = out > 1 ? out - 1 : nil
         let c = composer(tid)
         if let held { c.restore(text: held.text, photos: held.photos) }
-        guard secretUp(over: tid) == nil else { return }
+        guard !offDisk.contains(tid) else { return }
         drafts.set(tid, c.draft)
     }
 

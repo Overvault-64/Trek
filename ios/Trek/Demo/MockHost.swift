@@ -134,6 +134,7 @@ final class MockHost: Backend {
                 t.runState = .idle
                 t.needs = nil
                 t.needsThread = nil
+                t.secret = nil
                 t.unseen = false
                 t.pinned = false
                 t.activity = nil
@@ -546,6 +547,7 @@ final class MockHost: Backend {
             t.title = "Fork of \(t.title)"
             t.runState = .idle
             t.needs = nil
+            t.secret = nil
             t.activity = nil
             t.workingSince = nil
             t.section = .inbox
@@ -597,7 +599,7 @@ final class MockHost: Backend {
         items[tid] = Array((items[tid] ?? []).prefix(i))
         let n = nextSeq(tid)
         rewritten[tid] = n
-        update(tid) { $0.runState = .idle; $0.needs = nil; $0.activity = nil; $0.workingSince = nil; $0.updatedAt = Self.now }
+        update(tid) { $0.runState = .idle; $0.needs = nil; $0.secret = nil; $0.activity = nil; $0.workingSince = nil; $0.updatedAt = Self.now }
     }
 
     private func rewound(_ tid: String, restoreFiles: Bool) {

@@ -112,7 +112,7 @@ export function ThreadScreen({ threadId }) {
         )}
       </div>`}
       ${row && threadParts.strips.map((Strip, i) => html`<${Strip} key=${i} row=${row} threadId=${threadId} />`)}
-      <${Composer} row=${row} threadId=${threadId} secret=${secret || subSecret} onPicker=${() => setPicker(true)} />
+      <${Composer} row=${row} threadId=${threadId} secret=${secret || subSecret} asker=${(secret ? row : subRow)?.agent?.name} onPicker=${() => setPicker(true)} />
     </footer>
     ${menu && html`<${ThreadMenu} row=${row} threadId=${threadId} onClose=${() => setMenu(false)} />`}
     ${picker && row && html`<${PrefsSheet} row=${row} onClose=${() => setPicker(false)} />`}
@@ -160,7 +160,7 @@ function draftKey(threadId) {
   return `trek-remote-draft:${threadId}`;
 }
 
-export function Composer({ row, threadId, secret = null, onPicker }) {
+export function Composer({ row, threadId, secret = null, asker, onPicker }) {
   const [text, setText] = useState(() => {
     try {
       return sessionStorage.getItem(draftKey(threadId)) || '';
@@ -178,6 +178,16 @@ export function Composer({ row, threadId, secret = null, onPicker }) {
     window.addEventListener('trek-draft', take);
     return () => window.removeEventListener('trek-draft', take);
   }, [threadId]);
+  const offDisk = useRef(false); // it holds something typed under a secret's card
+  useEffect(() => {
+    const sent = (e) => {
+      if (area.current?.value.trim() !== e.detail) return;
+      offDisk.current = false;
+      setText('');
+    };
+    window.addEventListener('trek-secret-sent', sent);
+    return () => window.removeEventListener('trek-secret-sent', sent);
+  }, []);
   const online = app.state.status === 'online';
 
   useLayoutEffect(() => {
@@ -189,8 +199,10 @@ export function Composer({ row, threadId, secret = null, onPicker }) {
 
   const keep = (value) => {
     setText(value);
-    // While a secret's card is up what's typed here may be the secret: it isn't kept.
-    if (secret && value) return;
+    // While a secret's card is up what's typed here may be the secret: it isn't kept, and not once
+    // the card has gone either, till the box is emptied.
+    offDisk.current = !!value && (offDisk.current || !!secret);
+    if (offDisk.current) return;
     try {
       if (value) sessionStorage.setItem(draftKey(threadId), value);
       else sessionStorage.removeItem(draftKey(threadId));
@@ -204,7 +216,7 @@ export function Composer({ row, threadId, secret = null, onPicker }) {
   const send = async () => {
     const said = text.trim() || (attachments.length ? parts.get('caption')?.(attachments) || '' : '');
     if ((!said && attachments.length === 0) || busy || uploading) return;
-    if (secret) return app.toast(held(secret, row?.agent?.name), 'negative');
+    if (secret) return app.toast(held(secret, asker), 'negative');
     setBusy(true);
     try {
       const ack = await app.ask({ type: 'send', thread_id: threadId, text: said, mode: working ? mode : undefined, ...attached(attachments) }, { timeout: 120_000 });

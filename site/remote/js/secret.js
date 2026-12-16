@@ -18,6 +18,7 @@ export function SecretCard({ row, ask }) {
   const pasted = useRef(null); // what the Paste button brought, to take it off the clipboard after
   const left = useRef(0);
   const holds = useRef(false);
+  const cleared = useRef(0); // bumped each time: a paste still being read then is let go
   holds.current = !!value && phase === 'typing';
 
   const machine = state.machine?.name || 'your computer';
@@ -29,6 +30,7 @@ export function SecretCard({ row, ask }) {
     setValue('');
     setOpen(false);
     pasted.current = null;
+    cleared.current += 1;
   };
 
   // Out of sight: hidden at once, and cleared when it stays away. A page that's frozen meanwhile
@@ -72,8 +74,10 @@ export function SecretCard({ row, ask }) {
   };
 
   const paste = async () => {
+    const at = cleared.current;
     try {
       const text = await navigator.clipboard.readText();
+      if (cleared.current !== at) return undefined;
       if (!text.trim()) return setNote('There’s nothing copied to paste.');
       pasted.current = text;
       type(text);
@@ -93,6 +97,8 @@ export function SecretCard({ row, ask }) {
     const copied = pasted.current;
     setPhase('sending');
     setNote('');
+    // Typed into a message box first, as it was: it mustn't go from there later by accident.
+    if (secret != null) window.dispatchEvent(new CustomEvent('trek-secret-sent', { detail: secret }));
     try {
       const response = secret == null ? { kind: 'secret' } : { kind: 'secret', value: secret };
       await app.ask({ type: 'answer', thread_id: row.id, request_id: ask.request_id, response });
@@ -119,12 +125,14 @@ export function SecretCard({ row, ask }) {
     return html`<div class="notice" role="status">${ask.name} ${phase === 'given' ? 'given' : 'not given'}</div>`;
   }
   const sending = phase === 'sending';
+  const stop = () => app.ask({ type: 'interrupt', thread_id: row.id }).catch((err) => app.toast(refusal(err.message, machine), 'negative'));
   return html`<div class="card ask secret">
     <div class="card-head"><${Icon} name="key" size="s" /><span class="grow">${row.agent?.name || 'The agent'} needs a secret</span></div>
     <div class="secret-name mono">${ask.name}</div>
     ${ask.why && html`<p class="muted">${ask.why}</p>`}
     ${!served
-      ? html`<p class="muted">${machine} needs Trek ${SINCE} or later to take it from here.</p>`
+      ? html`<p class="muted">${machine} needs Trek ${SINCE} or later to take it from here.</p>
+          <div class="row-btns"><button class="btn" type="button" disabled=${!online} onClick=${stop}>Stop the turn</button></div>`
       : html`<div class="secret-field">
             ${lines > 1
               ? html`<div class="input muted">${lines} lines, hidden</div>`

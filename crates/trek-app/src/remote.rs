@@ -1757,12 +1757,14 @@ impl Workspace {
                 Some("") => {
                     return Err(tr::HostError::bad_request("The secret is empty"));
                 }
-                Some(value) => self.answer(
-                    &id,
-                    &req.request_id,
-                    vec![(String::new(), value.to_string())],
-                    cx,
-                ),
+                Some(value) => {
+                    if !self.secret_answer(&id, &req.request_id, value, cx) {
+                        return Err(tr::HostError::other(format!(
+                            "Trek on {} couldn't save it, so the agent carries on without it.",
+                            crate::words::words().this_computer
+                        )));
+                    }
+                }
                 // Declined: its agent is told to carry on without it.
                 None => self.respond(&id, &req.request_id, trek_agents::Decision::Deny, cx),
             }

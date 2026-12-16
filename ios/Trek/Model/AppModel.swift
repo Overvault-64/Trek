@@ -187,6 +187,8 @@ final class AppModel {
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]
+    /// Threads whose composer holds something typed under a secret's card: never kept on disk.
+    @ObservationIgnored var offDisk: Set<String> = []
     /// The thread screens up, the one in view last (a side chat's sheet is over its thread's).
     @ObservationIgnored private(set) var screens: [String] = []
     /// The app is in front (not in the background, nor under the app switcher).

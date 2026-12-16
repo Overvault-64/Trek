@@ -63,6 +63,7 @@ test('one answered while the page was away is one line', () => {
 
 test('a refusal names the computer', () => {
   assert.equal(refusal('Trek on this Mac could not save it', 'T-Book'), 'Trek on T-Book could not save it');
+  assert.equal(refusal('Trek on this Mac could not save it', 'Desk $&'), 'Trek on Desk $& could not save it');
 });
 
 const chrome = findChrome();
@@ -70,11 +71,9 @@ const chrome = findChrome();
 test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no Chrome here', timeout: 120_000 }, async (t) => {
   const port = 8741;
   const site = await serve(port);
+  t.after(() => site.close());
   const page = await openChrome(chrome);
-  t.after(async () => {
-    await page.close();
-    site.close();
-  });
+  t.after(() => page.close());
   const secret = ['made', 'up', Math.random().toString(36).slice(2)].join('-');
   const until = async (what, expression) => {
     for (let i = 0; i < 100; i += 1) {
@@ -100,6 +99,8 @@ test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no
   await until('held back', `document.body.innerText.includes('goes in the card')`);
   assert.equal(await page.run(`JSON.stringify(sessionStorage).includes(${JSON.stringify(secret)})`), false);
   await page.run(type('textarea[aria-label=Message]', ''));
+  // Left there as it was, it goes with the card's: it can't be sent from there later.
+  await page.run(type('textarea[aria-label=Message]', ` ${secret} `));
 
   await page.run(type('.card.secret input', secret));
   await until('what was typed', `[...document.querySelectorAll('.card.secret button')].some((b) => b.ariaLabel === 'Show what you typed')`);
@@ -109,6 +110,9 @@ test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no
   await page.run(`[...document.querySelectorAll('.card.secret button')].find((b) => b.textContent === 'Send').click()`);
   await until('given', `document.body.innerText.includes('SUMMIT_WEATHER_KEY given')`);
   await until('the card is gone', `!document.querySelector('.card.secret')`);
+  assert.equal(await page.run(`document.querySelector('textarea[aria-label=Message]').value`), '');
+  await page.run(type('textarea[aria-label=Message]', 'Now the huts'));
+  assert.equal(await page.run(`JSON.stringify(sessionStorage).includes('Now the huts')`), true, 'drafts are kept again');
   for (const where of ['document.documentElement.outerHTML', 'JSON.stringify(sessionStorage)', 'JSON.stringify(localStorage)', 'JSON.stringify(history.state)']) {
     assert.equal(await page.run(`${where}.includes(${JSON.stringify(secret)})`), false, where);
   }

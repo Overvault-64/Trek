@@ -1217,7 +1217,8 @@ private struct ComposerArea: View {
                                            link: model.link(for: tid), served: model.takesSecret(secret.ask, in: tid), entry: secretEntry,
                                            send: { felt = Felt(feedback: .impact(weight: .medium)); model.answerSecret(secretEntry, secret.ask, in: tid, declined: false) },
                                            decline: { felt = Felt(feedback: .impact(weight: .light)); model.answerSecret(secretEntry, secret.ask, in: tid, declined: true) },
-                                           pairAgain: { if let link = model.link(for: tid) { model.pairAgain(link) } })
+                                           pairAgain: { if let link = model.link(for: tid) { model.pairAgain(link) } },
+                                           stop: { felt = Felt(feedback: .impact(weight: .medium)); model.interrupt(tid) })
                                     .id(secret.key)
                                     .transition(requestTransition)
                             }

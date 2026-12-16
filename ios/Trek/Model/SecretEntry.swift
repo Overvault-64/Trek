@@ -84,9 +84,16 @@ final class SecretEntry {
         return true
     }
 
-    /// The computer took it. Gone from here, and from the clipboard if nothing else was copied since.
+    /// What empties the clipboard of a pasted secret once it's given, unless something else was
+    /// copied since. Taken as it's sent: the field may be cleared, or the card gone, by the time
+    /// the computer answers.
+    func clipboardTidy() -> () -> Void {
+        guard let pasted else { return {} }
+        return { [clipboard] in if clipboard.count() == pasted { clipboard.empty() } }
+    }
+
+    /// The computer took it (or the no): gone from here.
     func taken(declined: Bool) {
-        if !declined, let pasted, clipboard.count() == pasted { clipboard.empty() }
         forget()
         phase = declined ? .declined : .given
     }

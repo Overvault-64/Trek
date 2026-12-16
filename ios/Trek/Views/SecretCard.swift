@@ -13,6 +13,7 @@ struct SecretCard: View {
     var send: () -> Void
     var decline: () -> Void
     var pairAgain: () -> Void
+    var stop: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.requestScroller) private var scroller
@@ -35,6 +36,10 @@ struct SecretCard: View {
                 asked
                 if !served {
                     line("\(machine) needs Trek \(SecretAsk.since) or later to take it from here.")
+                    Button(action: stop) { Text("Stop the turn").frame(maxWidth: .infinity) }
+                        .buttonStyle(.glass)
+                        .controlSize(.large)
+                        .disabled(!connected)
                 } else if !encrypted {
                     line("The link to \(machine) isn’t encrypted, so a secret can’t go over it. Pair again to encrypt it.")
                     buttons { Button(action: pairAgain) { PrimaryLabel(title: "Pair again") } }

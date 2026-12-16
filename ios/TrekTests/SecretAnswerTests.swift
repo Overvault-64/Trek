@@ -199,25 +199,48 @@ struct SecretAnswerTests {
         var e = entry(clipboard: clipboard)
         e.paste(" \(Self.made())\n")
         #expect(!e.value.hasSuffix("\n"))
+        // Taken as it goes: the app may be left, or the card gone, before the answer comes.
+        let tidy = e.clipboardTidy()
         _ = e.send()
+        e.moved(to: nil)
         #expect(emptied == 0)
-        e.taken(declined: false)
+        tidy()
         #expect(emptied == 1)
         // Something else was copied since: that's left alone.
         e = entry(clipboard: clipboard)
         e.paste(Self.made())
-        _ = e.send()
+        let late = e.clipboardTidy()
         count = 8
-        e.taken(declined: false)
-        // And so is a clipboard nothing was pasted from, or one whose secret wasn't given.
+        late()
+        // And so is a clipboard nothing was pasted from.
         e = entry(Self.made(), clipboard: clipboard)
-        _ = e.send()
-        e.taken(declined: false)
-        e = entry(clipboard: clipboard)
-        e.paste(Self.made())
-        _ = e.decline()
-        e.taken(declined: true)
+        e.clipboardTidy()()
         #expect(emptied == 1)
+    }
+
+    /// Given: the clipboard is emptied even if the card has gone by then. Refused or declined: not.
+    @Test func theAnswerDecidesTheClipboard() {
+        for (declined, reply, emptied) in [(false, ServerMessage.ack(re: nil, threadId: nil), 1), (false, .error(re: nil, code: .badRequest, message: "No"), 0), (true, .ack(re: nil, threadId: nil), 0)] {
+            let (model, link, backend) = setUp()
+            var times = 0
+            let e = entry(clipboard: .init(count: { 1 }, empty: { times += 1 }))
+            e.paste(Self.made())
+            model.answerSecret(e, ask, in: "book:t", declined: declined)
+            e.moved(to: nil)
+            link.reply(backend.sent.last?.id, reply)
+            #expect(times == emptied)
+        }
+    }
+
+    /// Typed into the message box first, then given in the card: it isn't left to be sent as chat.
+    @Test func theCopyInTheMessageBoxGoesToo() {
+        let (model, _, _) = setUp()
+        let value = Self.made()
+        model.composer("book:t").draft = " \(value)\n"
+        model.composer("book:other").draft = "Something else"
+        model.answerSecret(entry(value), ask, in: "book:t", declined: false)
+        #expect(model.composer("book:t").draft.isEmpty)
+        #expect(model.composer("book:other").draft == "Something else")
     }
 
     /// A key file keeps its line breaks, which a one-line field would take out.
@@ -265,6 +288,10 @@ struct SecretAnswerTests {
         #expect(model.heldForSecret(.queueAction(threadId: "book:t", index: 0, reset: false, text: "a", edit: nil)) == nil)
         // Given: messages go, and drafts are kept, as ever.
         model.threads = [model.qualify(row("t", needs: nil), on: link)]
+        // What was typed under the card stays off the disk, edited or not, till the box is emptied.
+        model.composer("book:t").draft = value + " "
+        #expect(drafts.text("book:t") == nil)
+        model.composer("book:t").draft = ""
         model.composer("book:t").draft = "Now the huts"
         #expect(drafts.text("book:t") == "Now the huts")
         model.send("Carry on", to: "book:t", mode: nil)

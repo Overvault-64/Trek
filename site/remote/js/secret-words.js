@@ -91,5 +91,5 @@ export function waiting(row) {
 
 /** A refusal in words that are right from here: "this Mac" is the computer that said it. */
 export function refusal(message, name) {
-  return String(message || 'It didn’t go. Try again.').replace(/\bthis (Mac|PC|computer)\b/g, name);
+  return String(message || 'It didn’t go. Try again.').replace(/\bthis (Mac|PC|computer)\b/g, () => name);
 }
