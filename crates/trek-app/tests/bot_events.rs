@@ -136,12 +136,34 @@ fn set_up(cx: &mut TestAppContext, given: &[&str]) -> (Trek, World, String) {
     (trek, world, quill)
 }
 
-fn give(trek: &Trek, cx: &mut TestAppContext, bot: &str, given: &[&str]) {
+fn access(given: &[&str]) -> Access {
     let mut access = Access::safe();
     for g in given {
         access.set(g, true);
     }
-    trek.update(cx, |ws, cx| ws.bot_set_access(bot, access, cx));
+    access
+}
+
+fn give(trek: &Trek, cx: &mut TestAppContext, bot: &str, given: &[&str]) {
+    trek.update(cx, |ws, cx| ws.bot_set_access(bot, access(given), cx));
+}
+
+/// The watch looks, `later` ms from now, and before anything came back the bot is given each of
+/// `given` in turn. In one go: between two updates a quick reading would be over.
+async fn look_while(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    later: i64,
+    bot: &str,
+    given: &[&[&str]],
+) {
+    trek.update(cx, |ws, cx| {
+        ws.events_tick(now_ms() + later, cx);
+        for g in given {
+            ws.bot_set_access(bot, access(g), cx);
+        }
+    });
+    settle(trek, cx).await;
 }
 
 /// Another bot of Trek's, beside Quill.
@@ -699,6 +721,23 @@ fn what_cant_be_written_down_doesnt_start_and_isnt_used_up() {
         assert_eq!(started.len(), 1);
         trek.wait_done(cx, &started[0], RunState::Idle).await;
 
+        // Nor where its folder is gone, so that nothing could be sent there.
+        world.set(|w| w.errors.push(error(2, 80, "Boom")));
+        let project = |cx: &mut TestAppContext, to: Option<std::path::PathBuf>| {
+            trek.update(cx, |ws, _| {
+                ws.bots.bots[0].trek.as_mut().unwrap().project = to
+            })
+        };
+        project(cx, Some(store::dir().join("gone")));
+        look(&trek, cx, 5 * HOUR).await;
+        assert_eq!(threads(&trek, cx, &quill), started);
+        assert_eq!(events(&trek, cx, &quill).started.len(), 1);
+        project(cx, None);
+        look(&trek, cx, 7 * HOUR).await;
+        let started = threads(&trek, cx, &quill);
+        assert_eq!(started.len(), 2);
+        trek.wait_done(cx, &started[1], RunState::Idle).await;
+
         // Nor is there a fork that nothing would hold after a restart.
         let full = Unwritable::new();
         let fork = trek.update(cx, |ws, cx| ws.fork_quietly(&started[0], &ForkAt::End, cx));
@@ -754,6 +793,38 @@ fn what_it_spent_counts_after_its_turned_off() {
         assert!(threads(&trek, cx, &tern).is_empty());
         let halted = trek.read(cx, |ws, _| ws.events_halted(&tern));
         assert!(halted.expect("a limit").contains("Your bots spent $15.10"));
+    });
+}
+
+#[test]
+fn everyones_limit_stops_everyones_events() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &[SENTRY]);
+        let tern = another(&trek, cx, "Tern");
+        give(&trek, cx, &tern, &[SENTRY]);
+        for bot in [&quill, &tern] {
+            switch(&trek, cx, bot, On::Error).await;
+            trek.update(cx, |ws, cx| {
+                ws.bot_event_ask(bot, On::Error, "mock:long 60s", cx)
+            });
+        }
+        world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+        look(&trek, cx, HOUR).await;
+        let quills = threads(&trek, cx, &quill).pop().expect("a thread");
+        let terns = threads(&trek, cx, &tern).pop().expect("a thread");
+        working(&trek, cx, &quills).await;
+        working(&trek, cx, &terns).await;
+        trek.update(cx, |ws, cx| {
+            // Quill may spend $15 itself.
+            ws.staff_raise(&quill, cx);
+            ws.staff_raise(&quill, cx);
+            ws.staff_running(&terns, 1.1, 0, cx);
+        });
+        assert!(is_working(&trek, cx, &terns));
+        trek.update(cx, |ws, cx| ws.staff_running(&quills, 14., 0, cx));
+        settle(&trek, cx).await;
+        assert!(!is_working(&trek, cx, &quills) && !is_working(&trek, cx, &terns));
     });
 }
 
@@ -855,9 +926,7 @@ fn a_grant_taken_away_stops_it_at_once() {
             w.letters = vec![letter("m1", "talent@alder.example", "Hello")];
         });
         // While it's being read.
-        trek.update(cx, |ws, cx| ws.events_tick(now_ms() + HOUR, cx));
-        give(&trek, cx, &quill, &[]);
-        settle(&trek, cx).await;
+        look_while(&trek, cx, HOUR, &quill, &[&[]]).await;
         assert!(threads(&trek, cx, &quill).is_empty());
         let calls = world.calls();
         look(&trek, cx, 2 * HOUR).await;
@@ -867,10 +936,12 @@ fn a_grant_taken_away_stops_it_at_once() {
         give(&trek, cx, &quill, &[SENTRY]);
         look(&trek, cx, 2 * HOUR + HOUR / 2).await;
         world.set(|w| w.errors.push(error(9, 80, "Boom")));
-        trek.update(cx, |ws, cx| ws.events_tick(now_ms() + 3 * HOUR, cx));
-        give(&trek, cx, &quill, &[]);
-        give(&trek, cx, &quill, &[SENTRY]);
-        settle(&trek, cx).await;
+        look_while(&trek, cx, 3 * HOUR, &quill, &[&[], &[SENTRY]]).await;
+        let w = events(&trek, cx, &quill).watch(On::Error);
+        assert!(
+            w.looked.is_none(),
+            "the reading from before counts for nothing"
+        );
         assert!(threads(&trek, cx, &quill).is_empty());
         give(&trek, cx, &quill, &[]);
 
@@ -1156,9 +1227,16 @@ fn whats_in_a_list_its_given_later_is_old() {
 
         // Taken away while it's read: what was in it starts nothing.
         stand_in::with(|s| s.events.push(soon("a", "Grant deadline", 20)));
-        trek.update(cx, |ws, cx| ws.events_tick(now_ms() + 4 * HOUR, cx));
+        look_while(&trek, cx, 4 * HOUR, &quill, &[&[REMINDERS]]).await;
+        assert!(threads(&trek, cx, &quill).is_empty());
+
+        // Given back before the next look: what came meanwhile is old.
+        give(&trek, cx, &quill, &[CALENDAR, REMINDERS]);
+        look(&trek, cx, 5 * HOUR).await;
         give(&trek, cx, &quill, &[REMINDERS]);
-        settle(&trek, cx).await;
+        stand_in::with(|s| s.events.push(soon("b", "Essay due", 20)));
+        give(&trek, cx, &quill, &[CALENDAR, REMINDERS]);
+        look(&trek, cx, 6 * HOUR).await;
         assert!(threads(&trek, cx, &quill).is_empty());
     });
 }

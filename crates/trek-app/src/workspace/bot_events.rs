@@ -35,6 +35,10 @@ pub struct EventsState {
     looked: HashMap<String, i64>,
     /// The Sentry projects each bot can be pointed at, as last listed.
     projects: HashMap<String, Options>,
+    /// Which listing of them counts, of all there were: a later one, or a change of what the bot
+    /// was given, ends the one before.
+    listing: HashMap<String, u64>,
+    listed: u64,
     /// The day each bot's work was last stopped at a limit: the owner
     /// may go on with it after that.
     stopped: HashMap<String, String>,
@@ -220,24 +224,28 @@ impl Workspace {
     /// Bot `id` used something: what an event started for it is stopped when a day's limit is
     /// reached. The owner may go on with it.
     pub(super) fn events_hold_to_limits(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.bot(id).is_some_and(|b| self.events_spend(b)) {
+        let counts = |b| self.staff().has(id) || self.events_spend(b);
+        if !self.bot(id).is_some_and(counts) {
             return;
         }
         self.staff_count_spend();
-        let Some(why) = self.events_halted(id) else {
-            return;
-        };
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        if self.bots.events.stopped.get(id) == Some(&today) {
-            return;
-        }
-        self.bots.events.stopped.insert(id.into(), today);
-        if self.events_stop(id, cx) {
-            self.bot_note(
-                id,
-                format!("Stopped what it started by itself: {why}"),
-                false,
-            );
+        // At everyone's limit the others stop too. The staff stops its own at its limits.
+        let over: Vec<(String, String)> = (self.bots.bots.iter())
+            .filter(|b| {
+                let events = b.trek.as_ref().and_then(|t| t.events.as_ref());
+                events.is_some_and(|e| !e.threads.is_empty())
+            })
+            .filter(|b| self.bots.events.stopped.get(&b.id) != Some(&today))
+            .filter(|b| self.staff_halted(&b.id).is_none())
+            .filter_map(|b| Some((b.id.clone(), self.events_halted(&b.id)?)))
+            .collect();
+        for (id, why) in over {
+            self.bots.events.stopped.insert(id.clone(), today.clone());
+            if self.events_stop(&id, cx) {
+                let what = format!("Stopped what it started by itself: {why}");
+                self.bot_note(&id, what, false);
+            }
         }
     }
 
@@ -349,7 +357,9 @@ impl Workspace {
     /// rests at once, also where it's given again before the next look.
     pub(super) fn events_access_changed(&mut self, id: &str) {
         let gone: Vec<On> = (self.bot_events(id).watches.iter())
-            .filter(|(on, w)| !self.event_has(id, **on, w))
+            .filter(|(on, w)| {
+                !self.event_has(id, **on, w) || w.sources != self.event_sources(id, **on)
+            })
             .map(|(on, _)| *on)
             .collect();
         for on in gone {
@@ -362,6 +372,7 @@ impl Workspace {
         }
         // There may be other projects to choose from now.
         self.bots.events.projects.remove(id);
+        self.bots.events.listing.remove(id);
     }
 
     // ---------- the owner's settings ----------
@@ -489,10 +500,16 @@ impl Workspace {
             .collect();
         let id = id.to_string();
         (self.bots.events.projects).insert(id.clone(), Options::Listing);
+        self.bots.events.listed += 1;
+        let this_one = self.bots.events.listed;
+        self.bots.events.listing.insert(id.clone(), this_one);
         let listing = trek_core::runtime().spawn(staff_digest::list(Source::Sentry, through));
         cx.spawn(async move |this, cx| {
             let listed = listing.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update(cx, |ws, cx| {
+                if ws.bots.events.listing.get(&id) != Some(&this_one) {
+                    return;
+                }
                 let options = match listed {
                     Ok(picks) => {
                         let none = ws.bot_events(&id).watch(On::Error).pick.is_none();
@@ -522,6 +539,7 @@ impl Workspace {
     pub(super) fn events_drop_bot(&mut self, id: &str) {
         self.bots.events.looked.remove(id);
         self.bots.events.projects.remove(id);
+        self.bots.events.listing.remove(id);
         self.bots.events.stopped.remove(id);
         self.bots.events.failed.remove(id);
     }
@@ -605,19 +623,22 @@ impl Workspace {
         }
         self.bots.events.looked.insert(id.clone(), now);
         self.bots.events.busy.insert(id.clone());
+        let began = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let got = read(&this, &id, asks, now, cx).await;
             let _ = this.update(cx, |ws, cx| {
                 ws.bots.events.busy.remove(&id);
-                ws.events_read(&id, got, now, cx);
+                let at = now + began.elapsed().as_millis() as i64;
+                ws.events_read(&id, got, now, at, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// What bot `id` watches was read: what's new starts one piece of work.
-    fn events_read(&mut self, id: &str, got: Vec<Got>, now: i64, cx: &mut Context<Self>) {
+    /// What bot `id` watches was read from `now` on, which took until `at`: what's new starts one
+    /// piece of work.
+    fn events_read(&mut self, id: &str, got: Vec<Got>, now: i64, at: i64, cx: &mut Context<Self>) {
         // Paused, or at its limit, meanwhile: nothing counts as seen.
         self.staff_count_spend();
         if self.bot(id).is_none_or(|b| self.bot_halted(b)) || self.events_halted(id).is_some() {
@@ -627,7 +648,7 @@ impl Workspace {
         let events = self.bot_events(id);
         let before = events.clone();
         let mut missed = false;
-        let may = self.events_may(id, &events, now);
+        let may = self.events_may(id, &events, at);
         // Nothing Trek holds in secret is in it, whoever wrote it.
         let known = trek_core::session_secrets::known();
         let mut pieces = vec![];
@@ -683,7 +704,7 @@ impl Workspace {
         }
         let gist = events::gist(&pieces);
         if let Some(e) = self.events_mut(id) {
-            e.began(&gist, now);
+            e.began(&gist, at);
         }
         // What isn't on disk would start again after a restart.
         let started = match trek_core::bots::store::save(&self.bots.bots) {
@@ -708,7 +729,7 @@ impl Workspace {
                 (e.started, e.last) = (before.started, before.last);
             }
             let why = self.bots.errors.get(id).cloned().unwrap_or_default();
-            self.bots.events.failed.insert(id.into(), (now, why));
+            self.bots.events.failed.insert(id.into(), (at, why));
             return self.bots_save();
         }
         // A limit stops this one too.

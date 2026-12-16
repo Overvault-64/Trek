@@ -129,7 +129,7 @@ asked for; the first words of it that Google's summary of a conversation may hav
   than it could match again (errors: the last 2,000 that matched, however long they were quiet). If it
   can't be written down, nothing starts. So sleep, a restart or a crash never starts it twice; a crash
   in the moment between costs that one start. When the bot's thread can't be made (its agent isn't one
-  a bot may run on), neither what happened nor one of the day's starts is used up: it's tried again an
+  a bot may run on, its folder is gone), neither what happened nor one of the day's starts is used up: it's tried again an
   hour later.
 - **What's there when a switch is turned on doesn't count**, nor what's there after another project,
   number or mailbox is picked, after a grant comes back, in a calendar or list the bot is given later,

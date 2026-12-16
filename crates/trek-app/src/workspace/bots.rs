@@ -1138,6 +1138,15 @@ impl Workspace {
         let mut prefs = self.bot_thread_prefs(id, &trek, cx)?;
         if by == By::Event {
             prefs.hand_holding = HandHolding::Supervised;
+            // Its first message wouldn't be sent, and what happened would be used up.
+            if let Some(gone) = trek.project.as_ref().filter(|p| !p.is_dir()) {
+                let why = format!(
+                    "Couldn't start: its folder {} isn't there any more. Put it back, or pick another in its settings.",
+                    trek_core::paths::tildify(gone)
+                );
+                self.bot_failed(id, why, cx);
+                return None;
+            }
         }
         let mut memory = self.bot_memory_brief(id);
         let held = (trek.access.as_ref()).is_some_and(|a| self.bot_held(a));
