@@ -115,9 +115,62 @@ impl Workspace {
         self.bot_events_offered(id).contains(&on)
             && match (on, &watch.pick, &watch.mailbox) {
                 (On::Error, Some(p), _) => self.events_sentry(id).contains(&p.connection),
-                (On::Recruiter, _, Some(m)) => self.bot_mailboxes(id).contains(m),
+                (On::Recruiter, _, Some(m)) => {
+                    self.bot_mailboxes(id).contains(m)
+                        && (self.mailbox_account(m)).eq_ignore_ascii_case(&watch.account)
+                }
                 _ => true,
             }
+    }
+
+    /// Who connection `mailbox` is signed in as; empty where its sign-in doesn't say.
+    fn mailbox_account(&self, mailbox: &str) -> String {
+        (self.settings.tools.mcp_servers.iter())
+            .find(|s| s.name == mailbox)
+            .map(|s| s.signed_in_as.trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Turn off every watch on a mailbox that `lost` (its connection's name, whose it was) says
+    /// isn't the one the owner picked.
+    fn events_lose_mailbox(&mut self, lost: impl Fn(&str, &str) -> bool) {
+        let mut off = vec![];
+        for b in self.bots.bots.iter_mut() {
+            let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
+            let watch = events.and_then(|e| e.watches.get_mut(&On::Recruiter));
+            let Some(w) = watch else { continue };
+            if (w.mailbox.as_deref()).is_some_and(|m| lost(m, &w.account)) {
+                // One that was off just has none picked any more.
+                let on = w.on;
+                w.lose_mailbox();
+                match on {
+                    true => off.push(b.id.clone()),
+                    false => w.failed = None,
+                }
+            }
+        }
+        if off.is_empty() {
+            return;
+        }
+        self.bots_save();
+        for id in off {
+            let what = "Stopped looking for emails from recruiters: the inbox was signed in to again or removed";
+            self.bot_note(&id, what, false);
+        }
+    }
+
+    /// Someone signed in to connection `mailbox`, `who` where the sign-in says. Another account,
+    /// or one Trek can't tell is the same, is another mailbox.
+    pub(super) fn events_signed_in(&mut self, mailbox: &str, who: &str) {
+        let who = who.trim();
+        self.events_lose_mailbox(|m, was| {
+            m == mailbox && (who.is_empty() || !who.eq_ignore_ascii_case(was))
+        });
+    }
+
+    /// Connection `mailbox` was removed or renamed: the next one given its name is another.
+    pub(super) fn events_forget_mailbox(&mut self, mailbox: &str) {
+        self.events_lose_mailbox(|m, _| m == mailbox);
     }
 
     /// Which of the owner's calendars bot `id`'s `on` is read from now, as a watch keeps it.
@@ -302,10 +355,13 @@ impl Workspace {
             (On::Recruiter, [one]) => Some(one.clone()),
             _ => None,
         };
+        let picked = self.bot_events(id).watch(on).mailbox.or(only);
+        // Turned on, it's for whoever it's signed in as now.
+        let account = picked.as_deref().map(|m| self.mailbox_account(m));
         self.event_set(id, on, cx, |w| {
             w.on = to;
-            if to && w.mailbox.is_none() {
-                w.mailbox = only;
+            if to && let Some(account) = account {
+                (w.mailbox, w.account) = (picked, account);
             }
         });
         let what = match on {
@@ -352,7 +408,10 @@ impl Workspace {
 
     pub fn bot_event_mailbox(&mut self, id: &str, mailbox: &str, cx: &mut Context<Self>) {
         if self.bot_mailboxes(id).iter().any(|m| m == mailbox) {
-            self.event_set(id, On::Recruiter, cx, |w| w.mailbox = Some(mailbox.into()));
+            let account = self.mailbox_account(mailbox);
+            self.event_set(id, On::Recruiter, cx, |w| {
+                (w.mailbox, w.account) = (Some(mailbox.into()), account);
+            });
         }
     }
 
@@ -412,6 +471,14 @@ impl Workspace {
     /// Look for what bots are to start on (the watch does this every tick).
     #[doc(hidden)]
     pub fn events_tick(&mut self, now: i64, cx: &mut Context<Self>) {
+        // Signed in as someone else since, however that came about. One that's signed out says
+        // nobody: it rests, and goes on when the same account is back.
+        let accounts: HashMap<String, String> = (self.settings.tools.mcp_servers.iter())
+            .map(|s| (s.name.clone(), s.signed_in_as.trim().to_string()))
+            .collect();
+        self.events_lose_mailbox(|m, was| {
+            (accounts.get(m)).is_some_and(|a| !a.is_empty() && !a.eq_ignore_ascii_case(was))
+        });
         let watching: Vec<String> = (self.bots.bots.iter())
             .filter(|b| self.bot_watches(b))
             .map(|b| b.id.clone())

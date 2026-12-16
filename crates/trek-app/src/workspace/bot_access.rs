@@ -519,6 +519,8 @@ impl Workspace {
     /// account added may be given its name (`mcp_catalog::Entry::another_account`) and a grant
     /// was for the account it was then. A grant of every account of its kind stays.
     pub fn bots_forget_connection(&mut self, name: &str) {
+        // With a grant of every account too.
+        self.events_forget_mailbox(name);
         let mut changed = vec![];
         for b in self.bots.bots.iter_mut() {
             if let Some(a) = b.trek.as_mut().and_then(|t| t.access.as_mut())

@@ -3167,6 +3167,12 @@ windows = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_
 linux = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
 
 [[feature.promise]]
+what = "An inbox signed in to as someone else is off till the owner turns it on again"
+macos = "crates/trek-app/tests/bot_events.rs::another_account_is_another_mailbox_and_stays_off_till_its_turned_on"
+windows = "crates/trek-app/tests/bot_events.rs::another_account_is_another_mailbox_and_stays_off_till_its_turned_on"
+linux = "crates/trek-app/tests/bot_events.rs::another_account_is_another_mailbox_and_stays_off_till_its_turned_on"
+
+[[feature.promise]]
 what = "A grant taken away stops it at once"
 macos = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
 windows = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"

@@ -133,6 +133,11 @@ asked for; the first words of it that Google's summary of a conversation may hav
 - **What's there when a switch is turned on doesn't count**, nor what's there after another project,
   number or mailbox is picked, after a grant comes back, in a calendar or list the bot is given later,
   or after the clock was more than an hour ahead.
+- **An inbox is the connection's name and the account it's signed in to**, as they were when the owner
+  turned it on, never its place in a list. Signed in to as someone else, or again where the sign-in
+  doesn't say who (so Trek can't tell it's the same), or removed or renamed, it's another inbox: the
+  switch goes off, the page says why, and the owner turns it on again for the one they want. While
+  it's signed out, nothing is read.
 - A deadline is known by its title, as some calendars give everything a new id each time. Moved by an
   hour it's the same one, in two calendars it's one, and a reminder for every day starts one piece of
   work, not one a day. A clash is known by its two titles.

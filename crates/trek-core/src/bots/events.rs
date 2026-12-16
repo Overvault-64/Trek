@@ -119,6 +119,9 @@ impl On {
     }
 }
 
+/// Said when a watch lost its mailbox ([`Watch::lose_mailbox`]).
+pub const OTHER_ACCOUNT: &str = "This inbox was signed in to again or removed, so Trek stopped looking in it. Turn this on again for the inbox you want.";
+
 /// One event a bot watches for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {
@@ -140,6 +143,9 @@ pub struct Watch {
     /// The connection whose inbox is looked in ([`On::Recruiter`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mailbox: Option<String>,
+    /// Whose inbox that was when it was picked, where its sign-in says; empty: it doesn't.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account: String,
     /// From when on things count, in ms: when it was turned on, or set to something else. 0: from
     /// when it's next read.
     #[serde(default)]
@@ -198,6 +204,16 @@ impl Watch {
         had
     }
 
+    /// The mailbox may be someone else's now: it's off, with none picked, till the owner turns it
+    /// on again.
+    pub fn lose_mailbox(&mut self) {
+        self.on = false;
+        self.mailbox = None;
+        self.account.clear();
+        self.rest();
+        self.failed = Some(OTHER_ACCOUNT.into());
+    }
+
     /// Since when a mailbox is read: a day before the last time, for what came in late, though
     /// never from before it was turned on.
     pub fn since(&self, now: i64) -> i64 {
@@ -211,6 +227,7 @@ impl Watch {
         (self.on, &self.pick, self.over(), self.from)
             == (other.on, &other.pick, other.over(), other.from)
             && (&self.mailbox, &self.sources) == (&other.mailbox, &other.sources)
+            && self.account.eq_ignore_ascii_case(&other.account)
     }
 
     /// Take in what a reading at `now` found: what of it is new. It's remembered from here on,

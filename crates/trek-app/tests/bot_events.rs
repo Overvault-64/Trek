@@ -710,6 +710,77 @@ fn a_recruiters_email_starts_it_from_the_mailbox_the_owner_named() {
     });
 }
 
+#[test]
+fn another_account_is_another_mailbox_and_stays_off_till_its_turned_on() {
+    let _one = alone();
+    run(async |cx| {
+        // Given every Gmail account, so a grant alone wouldn't stop it.
+        let (trek, world, quill) = set_up(cx, &[]);
+        let mut access = Access::safe();
+        access.set_kind("gmail", true);
+        trek.update(cx, |ws, cx| ws.bot_set_access(&quill, access, cx));
+        let signed_in = |cx: &mut TestAppContext, who: &str| {
+            trek.update(cx, |ws, _| {
+                let s = &mut ws.settings.tools.mcp_servers;
+                s.iter_mut()
+                    .find(|s| s.name == "gmail")
+                    .unwrap()
+                    .signed_in_as = who.into();
+            })
+        };
+        let pick = |cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| {
+                ws.bot_event_switch(&quill, On::Recruiter, true, cx);
+                ws.bot_event_mailbox(&quill, "gmail", cx);
+            })
+        };
+        let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Recruiter);
+        signed_in(cx, "robin@example.com");
+        pick(cx);
+        settle(cx).await;
+        assert_eq!(watch(cx).account, "robin@example.com");
+
+        // Signed out: nothing is read, and the same one, however it's written, goes on.
+        world.set(|w| w.letters = vec![letter("m1", "talent@alder.example", "Hello")]);
+        signed_in(cx, "");
+        let calls = world.calls();
+        look(&trek, cx, HOUR).await;
+        assert!(watch(cx).on && world.calls() == calls);
+        signed_in(cx, "Robin@Example.com");
+        look(&trek, cx, 2 * HOUR).await;
+        assert!(watch(cx).on && world.calls() > calls);
+
+        // Someone else's under the same name: off, with why, and not read.
+        let calls = world.calls();
+        let started = threads(&trek, cx, &quill).len();
+        signed_in(cx, "wren@example.com");
+        look(&trek, cx, 4 * HOUR).await;
+        let w = watch(cx);
+        assert!(!w.on && w.mailbox.is_none() && w.failed.is_some());
+        assert_eq!(world.calls(), calls);
+        assert_eq!(threads(&trek, cx, &quill).len(), started);
+        pick(cx);
+        let w = watch(cx);
+        assert!(w.on && w.failed.is_none() && w.account == "wren@example.com");
+
+        // Removed: the next of its name is another, for a bot given every account too.
+        trek.update(cx, |ws, _| ws.bots_forget_connection("gmail"));
+        assert!(!watch(cx).on && watch(cx).mailbox.is_none());
+
+        // Where a sign-in doesn't say who, the list's order changes nothing.
+        signed_in(cx, "");
+        pick(cx);
+        trek.update(cx, |ws, _| ws.settings.tools.mcp_servers.reverse());
+        look(&trek, cx, 6 * HOUR).await;
+        let w = watch(cx);
+        assert!(w.on && w.mailbox.as_deref() == Some("gmail"));
+        // It says who now: Trek can't tell that it's the same.
+        signed_in(cx, "robin@example.com");
+        look(&trek, cx, 8 * HOUR).await;
+        assert!(!watch(cx).on);
+    });
+}
+
 fn soon(id: &str, title: &str, hours: i64) -> Event {
     let start = now_ms() / 1000 + hours * 3600;
     Event {

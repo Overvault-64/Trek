@@ -213,16 +213,17 @@ impl BotsView {
                     _ => None,
                 })
                 .child(self.event_ask(bot, on, &w, cx))
-                .when_some(w.failed.clone(), |el, why| {
-                    el.child(
-                        div()
-                            .id(("bot-event-failed", at(on)))
-                            .test_support()
-                            .text_size(px(text::LABEL))
-                            .text_color(crate::palette::failed(cx))
-                            .child(why),
-                    )
-                })
+            })
+            // Off, it says why, when Trek turned it off.
+            .when_some(w.failed.clone(), |el, why| {
+                el.child(
+                    div()
+                        .id(("bot-event-failed", at(on)))
+                        .test_support()
+                        .text_size(px(text::LABEL))
+                        .text_color(crate::palette::failed(cx))
+                        .child(why),
+                )
             })
             .into_any_element()
     }

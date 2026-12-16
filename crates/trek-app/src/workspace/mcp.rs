@@ -893,6 +893,7 @@ impl Workspace {
                         Step::Done(who) => {
                             this.mcp_sign_ins.remove(&name);
                             mcp_remote::forget(&name);
+                            this.events_signed_in(&name, who.as_deref().unwrap_or_default());
                             if let Some(s) = this
                                 .settings
                                 .tools
