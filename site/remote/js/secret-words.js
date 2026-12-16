@@ -29,6 +29,24 @@ const closed = (text) => between(text, 'Asked for ', ' on this ');
 const saved = (text) => between(text, '', ' saved for this session. ');
 
 /**
+ * The notice in `batch` that a closed request was given, for a request never seen here: it was asked
+ * and answered while this page was away, and such a batch has the notices before the requests they
+ * answer. The computer numbers the two together, the request last, so it's the newest one numbered
+ * below; one notice answers one request (`taken`, a Set of ids).
+ */
+export function noticeFor(request, batch, taken) {
+  const name = request.kind === 'notice' ? closed(request.text) : null;
+  if (!name) return null;
+  let found = null;
+  for (const item of batch) {
+    if (item.kind !== 'notice' || saved(item.text) !== name || !(item.seq < request.seq) || taken.has(item.id)) continue;
+    if (!found || item.seq > found.seq) found = item;
+  }
+  if (found) taken.add(found.id);
+  return found?.id ?? null;
+}
+
+/**
  * A thread's row as the remote shows it: what it needs, never "on this Mac", which is somewhere else
  * from here. A Trek before 0.4.68 sends no request to answer, but says the name.
  */
@@ -54,12 +72,11 @@ export function shown(items, waiting) {
     if (was) {
       given.set(was, (given.get(was) || 0) + 1);
       out.push({ ...item, text: `${was} given` });
-    } else if (over) {
-      const n = given.get(over) || 0;
-      if (n) given.set(over, n - 1);
-      else out.push({ ...item, text: `${over} not given` });
-    } else if (needs) {
-      if (waiting?.name !== needs) out.push({ ...item, text: `Needs ${needs}` });
+    } else if (over || needs) {
+      const n = given.get(over || needs) || 0;
+      if (n) given.set(over || needs, n - 1);
+      else if (over) out.push({ ...item, text: `${over} not given` });
+      else if (waiting?.name !== needs) out.push({ ...item, text: `Needs ${needs}` });
     } else {
       out.push(item);
     }

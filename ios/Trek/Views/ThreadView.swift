@@ -1470,10 +1470,7 @@ private struct ComposerArea: View {
         guard !composer.uploading, !text.isEmpty || !composer.photos.isEmpty || !composer.files.isEmpty else { return }
         // A secret's card is up: what's typed here may be the secret, in the wrong place. It stays
         // in the composer, as on the Mac, whichever of this thread and its sub-agent asks.
-        if let ask = model.secretUp(over: threadID) {
-            let asker = store.summary?.secret != nil ? threadID : store.summary?.needsThread ?? threadID
-            return model.show(model.holdWords(ask, in: asker, agent: model.thread(asker)?.agent.name ?? "The agent"), error: true)
-        }
+        if let held = model.secretHold(over: threadID) { return model.show(held, error: true) }
         // Nothing can go while the Mac is out of reach: what's typed stays in the composer.
         guard let link = model.link(for: threadID), link.connection == .connected else {
             model.show("\(AppModel.notConnected(model.link(for: threadID))) What you typed stays here.", error: true)

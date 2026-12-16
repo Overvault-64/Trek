@@ -6,7 +6,7 @@
 import { useEffect, useState } from '../vendor/hooks.mjs';
 import { Client } from './client.js';
 import * as store from './store.js';
-import { tidied } from './secret-words.js';
+import { noticeFor, tidied } from './secret-words.js';
 
 const listeners = new Set();
 
@@ -336,7 +336,16 @@ function takeTranscript(msg) {
     t.more = !!msg.more;
     reindex(t);
   } else {
-    for (const item of msg.items || []) upsert(t, item);
+    const batch = msg.items || [];
+    const taken = new Set();
+    for (const item of batch) {
+      // A secret asked for and given while this page was away: its request goes above its notice.
+      const above = t.index.has(item.id) ? null : noticeFor(item, batch, taken);
+      if (above !== null && t.index.has(above)) {
+        t.items = t.items.toSpliced(t.index.get(above), 0, item);
+        reindex(t);
+      } else upsert(t, item);
+    }
   }
   t.seq = msg.seq ?? t.seq;
   t.loading = false;

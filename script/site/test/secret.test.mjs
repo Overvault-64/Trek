@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { held, refusal, shown, tidied, waiting } from '../../../site/remote/js/secret-words.js';
+import { receive, state } from '../../../site/remote/js/model.js';
 import { serve } from '../serve.mjs';
 import { findChrome, openChrome } from './browser.mjs';
 
@@ -37,8 +38,27 @@ test('the notice gives its place to the card, and is one quiet line after', () =
   assert.deepEqual(shown([given[0]], null).map((i) => i.text), ['GITHUB_TOKEN not given']);
   // Asked twice, given the second time.
   assert.deepEqual(shown([given[0], ...given], null).map((i) => i.text), ['GITHUB_TOKEN not given', 'GITHUB_TOKEN given']);
+  assert.deepEqual(shown([asked[1], given[1]], null).map((i) => i.text), ['GITHUB_TOKEN given'], 'its end was missed');
   const plain = [said, notice('i9', 'Stopped')];
   assert.equal(shown(plain, null), plain);
+});
+
+test('one answered while the page was away is one line', () => {
+  const over = 'Asked for HUT_KEY on this Mac.';
+  const saved = 'HUT_KEY saved for this session. The agent has its file’s path, not the value.';
+  const item = (id, seq, text) => ({ ...notice(id, text), seq });
+  // The computer's catching-up reply has the notices first, then the requests.
+  const said = (...batches) => {
+    state.transcripts.set('t', { items: [], index: new Map(), seq: 1, more: false });
+    for (const items of batches) receive({ type: 'transcript', thread_id: 't', seq: 1, items });
+    return shown(state.transcripts.get('t').items, null).map((i) => i.text);
+  };
+  assert.deepEqual(said([item('i1', 5, saved), item('rA', 6, over)]), ['HUT_KEY given']);
+  // Declined, then asked for again and given: one of each.
+  assert.deepEqual(said([item('i1', 9, saved), item('rA', 6, over), item('rB', 10, over)]).sort(), ['HUT_KEY given', 'HUT_KEY not given']);
+  // Given before, and asked for again and declined while away: the old notice isn't its.
+  assert.deepEqual(said([item('i1', 5, saved)], [item('rB', 10, over)]), ['HUT_KEY given', 'HUT_KEY not given']);
+  assert.deepEqual(said([item('i1', 5, saved), item('rA', 6, over), item('rB', 10, over)]), ['HUT_KEY given', 'HUT_KEY not given']);
 });
 
 test('a refusal names the computer', () => {

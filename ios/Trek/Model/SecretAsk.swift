@@ -68,6 +68,20 @@ nonisolated enum SecretWords {
         return String(name)
     }
 
+    /// The notice in `batch` that a closed request was given, for a request never seen here: it was
+    /// asked and answered while this device was away, and such a batch has the notices before the
+    /// requests they answer. The Mac numbers the two together, the request last, so it's the newest
+    /// one numbered below; one notice answers one request (`taken`).
+    static func notice(for request: TItem, in batch: [TItem], taken: inout Set<String>) -> String? {
+        guard case .notice(let text) = request.body, let name = closed(text) else { return nil }
+        let given = batch.filter { item in
+            guard case .notice(let t) = item.body else { return false }
+            return saved(t) == name && item.seq < request.seq && !taken.contains(item.id)
+        }.max { $0.seq < $1.seq }
+        if let given { taken.insert(given.id) }
+        return given?.id
+    }
+
     static func needs(_ name: String) -> String { "Needs \(name)" }
     static func given(_ name: String) -> String { "\(name) given" }
     static func notGiven(_ name: String) -> String { "\(name) not given" }
@@ -108,10 +122,14 @@ nonisolated enum SecretWords {
             if let name = saved(t) {
                 givenBelow[name, default: 0] += 1
                 out.append(block.saying(given(name)))
-            } else if let name = closed(t) {
-                if let n = givenBelow[name], n > 0 { givenBelow[name] = n - 1 } else { out.append(block.saying(notGiven(name))) }
-            } else if let name = asked(t) {
-                if waiting?.name != name { out.append(block.saying(needs(name))) }
+            } else if let name = closed(t) ?? asked(t) {
+                if let n = givenBelow[name], n > 0 {
+                    givenBelow[name] = n - 1
+                } else if closed(t) != nil {
+                    out.append(block.saying(notGiven(name)))
+                } else if waiting?.name != name {
+                    out.append(block.saying(needs(name)))
+                }
             } else {
                 out.append(block)
             }

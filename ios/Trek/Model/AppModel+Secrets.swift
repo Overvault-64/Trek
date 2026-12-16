@@ -6,12 +6,24 @@ extension AppModel {
     /// The secret `tid`'s composer stands under: its own thread's, or the sub-agent's whose
     /// request is pinned there.
     func secretUp(over tid: String) -> SecretAsk? {
+        secretAsker(over: tid)?.secret
+    }
+
+    /// The thread asking for it: `tid`'s own, or that sub-agent's.
+    private func secretAsker(over tid: String) -> ThreadSummary? {
         guard let t = thread(tid) else { return nil }
-        return t.secret ?? t.needsThread.flatMap { thread($0)?.secret }
+        return t.secret != nil ? t : t.needsThread.flatMap { thread($0) }.flatMap { $0.secret == nil ? nil : $0 }
+    }
+
+    /// What's said when words for `tid` are held back under that card; nil with none up.
+    func secretHold(over tid: String) -> String? {
+        guard let asker = secretAsker(over: tid), let ask = asker.secret else { return nil }
+        return takesSecret(ask, in: asker.id) ? SecretWords.inCard : SecretWords.noMessage(ask.name, agent: asker.agent.name)
     }
 
     /// Why `message` can't go: it puts words in a thread that waits for a secret, which may be the
     /// secret itself, typed in the wrong place. The Mac holds the same back (`asks_for_secret`),
+    /// but not in the thread above a sub-agent that asks, whose message box is under the card too;
     /// and a Trek too old to would put it in the conversation.
     func heldForSecret(_ message: ClientMessage) -> String? {
         let tid: String
@@ -21,12 +33,7 @@ extension AppModel {
         case .answer(let id, _, .plan(_, let feedback)) where !(feedback ?? "").isEmpty: tid = id
         default: return nil
         }
-        return thread(tid).flatMap { t in t.secret.map { holdWords($0, in: tid, agent: t.agent.name) } }
-    }
-
-    /// What's said when a message is held back under the card for `ask`.
-    func holdWords(_ ask: SecretAsk, in tid: String, agent: String) -> String {
-        takesSecret(ask, in: tid) ? SecretWords.inCard : SecretWords.noMessage(ask.name, agent: agent)
+        return secretHold(over: tid)
     }
 
     /// The card for `ask` can be answered here, if only to say no.

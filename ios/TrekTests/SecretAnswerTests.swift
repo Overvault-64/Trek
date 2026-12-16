@@ -281,6 +281,12 @@ struct SecretAnswerTests {
         model.threads[0].needsThread = "book:kid"
         #expect(model.secretUp(over: "book:t") == ask)
         #expect(model.takesSecret(ask, in: "book:kid"))
+        // The Mac would take these, as the thread itself waits for nothing: they're held here.
+        let value = Self.made()
+        #expect(model.heldForSecret(.queueAction(threadId: "book:t", index: 0, reset: false, text: "a", edit: value)) == SecretWords.inCard)
+        #expect(model.heldForSecret(.send(threadId: "book:t", text: value, mode: nil, images: [])) == SecretWords.inCard)
+        #expect(model.heldForSecret(.queueAction(threadId: "book:t", index: 0, reset: false, text: "a", edit: nil)) == nil)
+        #expect(model.heldForSecret(.interrupt(threadId: "book:t")) == nil)
     }
 
     // MARK: What's said
@@ -352,6 +358,27 @@ struct SecretAnswerTests {
         #expect(notices(over, over, saved) == ["HUT_KEY not given", "HUT_KEY given"], "asked twice, given the second time")
         #expect(notices(over, saved, over) == ["HUT_KEY given", "HUT_KEY not given"])
         #expect(notices("Asked for a review on this PC.") == ["Asked for a review on this PC."])
+        #expect(notices(waiting, saved) == ["HUT_KEY given"], "its end was missed")
+    }
+
+    /// Asked and answered while this device was away: the Mac's catching-up reply has the notices
+    /// first, then the requests, and each is still one line.
+    @Test func oneAnsweredWhileAwayIsOneLine() {
+        func item(_ id: String, _ seq: Int64, _ text: String) -> TItem { TItem(id: id, seq: seq, body: .notice(text)) }
+        let over = "Asked for HUT_KEY on this Mac."
+        let saved = "HUT_KEY saved for this session. The agent has its file's path, not the value."
+        func said(_ batches: [TItem]...) -> [String] {
+            let s = ThreadStore(id: "h:t1", host: "h", summary: nil)
+            s.applyReply(reset: true, seq: 1, items: [TItem(id: "i0", seq: 1, body: .user(text: "Go", images: 0, aside: false))], more: false)
+            for batch in batches { s.applyReply(reset: false, seq: batch.map(\.seq).max() ?? 0, items: batch, more: false) }
+            return SecretWords.shown(s.blocks, waiting: nil).compactMap { if case .notice(let t) = $0.kind { t } else { nil } }
+        }
+        #expect(said([item("i1", 5, saved), item("rA", 6, over)]) == ["HUT_KEY given"])
+        // Declined, then asked for again and given: one of each.
+        #expect(said([item("i1", 9, saved), item("rA", 6, over), item("rB", 10, over)]).sorted() == ["HUT_KEY given", "HUT_KEY not given"])
+        // Given before, and asked for again and declined while away: the old notice isn't its.
+        #expect(said([item("i1", 5, saved)], [item("rB", 10, over)]) == ["HUT_KEY given", "HUT_KEY not given"])
+        #expect(said([item("i1", 5, saved), item("rA", 6, over), item("rB", 10, over)]) == ["HUT_KEY given", "HUT_KEY not given"])
     }
 
     @Test func aSubAgentsIsAnsweredOverItsParent() {

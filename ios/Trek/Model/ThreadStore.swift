@@ -520,6 +520,7 @@ final class ThreadStore {
         guard !batch.isEmpty else { return }
         var dirty = items.count
         var requests = false
+        var given: Set<String> = []
         for item in batch {
             if case .approval = item.body { requests = true }
             if case .question = item.body { requests = true }
@@ -530,9 +531,10 @@ final class ThreadStore {
             } else if more, let key = Self.order(item.id), let first = items.first.flatMap({ Self.order($0.id) }), key < first {
                 // An update to an item before the loaded ones: it comes with its page.
                 continue
-            } else if let at = place(for: item.id), at < items.count {
+            } else if let at = place(for: item.id) ?? SecretWords.notice(for: item, in: batch, taken: &given).flatMap({ index[$0] }), at < items.count {
                 // One that belongs before the end (a turn's changed files, counted after later
-                // turns were already here): put where it goes, not under the newest message.
+                // turns were already here; a secret's request, sent after the notice that it was
+                // given): put where it goes, not under the newest message.
                 items.insert(item, at: at)
                 for i in at..<items.count { index[items[i].id] = i }
                 dirty = min(dirty, at)
