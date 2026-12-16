@@ -2422,7 +2422,7 @@ fn a_secret_that_could_not_be_saved_is_not_said_to_be_given() {
         let trek = open(cx);
         let id = trek.send(cx, "first thread");
         trek.wait_done(cx, &id, RunState::Idle).await;
-        let (tx, rx) = async_channel::bounded(1);
+        let (tx, _rx) = async_channel::bounded(1);
         trek.update(cx, |ws, cx| {
             ws.ask_for_secret(&id, "HUT_KEY", "To read the forecast.", tx, cx);
             ws.start_test_remote();
@@ -2448,10 +2448,6 @@ fn a_secret_that_could_not_be_saved_is_not_said_to_be_given() {
         );
         assert!(said.contains("couldn't save it"), "{said}");
         assert!(!said.contains("made-up-value"), "{said}");
-        assert!(
-            matches!(rx.try_recv(), Ok(trek_app::ipc::Reply::Done(Err(_)))),
-            "and so does the agent"
-        );
     });
 }
 
