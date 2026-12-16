@@ -187,6 +187,7 @@ unclaimed = [
 "crates/trek-core/src/import/codex.rs" = 2
 "crates/trek-core/src/import/worktree_apps.rs" = 1
 "crates/trek-core/src/keychain.rs" = 10
+"crates/trek-core/src/keychain/watch.rs" = 1
 "crates/trek-core/src/mcp.rs" = 2
 "crates/trek-core/src/mcp_catalog.rs" = 1
 "crates/trek-core/src/media_tools.rs" = 4
