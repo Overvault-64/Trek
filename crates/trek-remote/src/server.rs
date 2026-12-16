@@ -82,8 +82,9 @@ pub struct ServerConfig {
     pub web: Option<WebConfig>,
 }
 
-/// What a held device is told ([`RemoteHandle::held_devices`]).
-const HELD: &str = "Trek on your computer isn't sure this phone is yours. Open Trek there and choose Review to let it in.";
+/// What a held device is told ([`RemoteHandle::held_devices`]): a phone, an iPad, a browser or
+/// another computer.
+const HELD: &str = "Trek on your computer isn't sure this device is yours. Open Trek there and choose Review to let it in.";
 
 /// The default port.
 pub const DEFAULT_PORT: u16 = 7420;

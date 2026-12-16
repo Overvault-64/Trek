@@ -184,6 +184,117 @@ struct NeverHangsTests {
         #expect(!ReachStatus.searching(ReachFacts(mac: "Studio", path: nil, elapsed: 60)).trying)
     }
 
+    // MARK: A Mac that won't let this phone in for now
+
+    /// A Mac whose owner hasn't said yet that this phone is theirs: it answers `hello` with why,
+    /// and closes. `says` is what it answers with now; nil when it isn't there at all.
+    final class AskingMac {
+        var says: ServerMessage?
+        init(_ says: ServerMessage?) { self.says = says }
+    }
+
+    final class AskingLink: MacLink {
+        let address: String
+        let mac: AskingMac
+        let timeline: Timeline
+        var onOpen: (() -> Void)?
+        var onMessage: ((ServerMessage) -> Void)?
+        var onClose: ((LinkFailure) -> Void)?
+        var fingerprint: String? { nil }
+        init(_ address: String, mac: AskingMac, timeline: Timeline) { self.address = address; self.mac = mac; self.timeline = timeline }
+        func start(timeout: TimeInterval) {
+            timeline.after(0.1) { [weak self] in
+                guard let self else { return }
+                if self.mac.says == nil { self.onClose?(.unreachable) } else { self.onOpen?() }
+            }
+        }
+        func send(_ text: String, done: @escaping @MainActor (Bool) -> Void) {
+            done(true)
+            guard text.contains("hello") else { return }
+            timeline.after(0.5) { [weak self] in
+                guard let self, let says = self.mac.says else { return }
+                self.onMessage?(says)
+                if case .error = says { self.onClose?(.dropped) }
+            }
+        }
+        func close() {}
+    }
+
+    private static let held = "Trek on your computer isn't sure this device is yours. Open Trek there and choose Review to let it in."
+
+    @Test func aMacThatAsksItsOwnerFirstIsQuotedWholeUntilItLetsThePhoneIn() {
+        let mac = AskingMac(.error(re: "auth", code: .hostError, message: Self.held))
+        let dials = Counter()
+        let (c, timeline) = client(.hello(deviceId: "d", token: "t"), opens: true, dials: dials)
+        c.makeLink = { address, _ in dials.n += 1; return AskingLink(address, mac: mac, timeline: timeline) }
+        var messages = 0
+        c.onMessage = { _ in messages += 1 }
+        c.start()
+        timeline.run(to: 1)
+        // From its first answer on, through every retry and past the search's own deadline.
+        var other: [String] = []
+        timeline.run(to: ReachStatus.answerDeadline * 3) { t in
+            if c.state != .offline(Self.held) || c.detail != Self.held { other.append("\(t): \(c.state), \(c.detail ?? "")") }
+        }
+        #expect(c.notLetIn)
+        #expect(other.isEmpty, "other words in between: \(other.prefix(3))")
+        #expect(messages == 0, "it's the connection's words, not a message at every retry")
+        #expect(!c.stopped && dials.n > 5, "the pairing is kept, and it goes on asking")
+
+        // Try now shows that it's trying, then says it again.
+        c.reconnect()
+        #expect(c.state == .connecting)
+        timeline.run(to: timeline.t + 2)
+        #expect(c.state == .offline(Self.held))
+
+        // The Mac goes away: that's what it says then, not what it said before.
+        mac.says = nil
+        timeline.run(to: timeline.t + 25)
+        #expect(!c.notLetIn && c.state != .offline(Self.held) && c.detail?.contains("isn't sure") == false, "\(c.state)")
+
+        // Back, asking again; then its owner says yes. Nobody touches the phone.
+        mac.says = .error(re: "auth", code: .hostError, message: Self.held)
+        timeline.run(to: timeline.t + 25)
+        #expect(c.state == .offline(Self.held))
+        mac.says = .welcome(re: "auth", host: HostInfo(id: "studio", name: "Studio", version: "0.4.82"), features: [])
+        timeline.run(to: timeline.t + 11)
+        #expect(c.state == .connected)
+        #expect(!c.notLetIn && c.detail?.hasPrefix("Connected") == true)
+    }
+
+    @Test func anOwnerWhoUnpairsThePhoneInsteadIsTheLastWord() {
+        let mac = AskingMac(.error(re: "auth", code: .hostError, message: Self.held))
+        let (c, timeline) = client(.hello(deviceId: "d", token: "t"), opens: true, dials: Counter())
+        c.makeLink = { address, _ in AskingLink(address, mac: mac, timeline: timeline) }
+        c.start()
+        timeline.run(to: 5)
+        #expect(c.notLetIn)
+        mac.says = .error(re: "auth", code: .unauthorized, message: "Unknown device or revoked token; pair again")
+        timeline.run(to: 20)
+        guard case .unauthorized = c.state else { Issue.record("not refused for good: \(c.state)"); return }
+        #expect(c.stopped && !c.notLetIn, "Settings says it needs pairing again, not that it waits")
+    }
+
+    @Test(arguments: [true, false])
+    func anotherNetworkAsksAfreshAndNeverLeavesTheOldWordsBehind(whileAsking: Bool) {
+        let mac = AskingMac(.error(re: "auth", code: .hostError, message: Self.held))
+        let (c, timeline) = client(.hello(deviceId: "d", token: "t"), opens: true, dials: Counter())
+        let wifi = WiFi()
+        c.paths = wifi
+        c.makeLink = { address, _ in AskingLink(address, mac: mac, timeline: timeline) }
+        c.start()
+        timeline.run(to: 5)
+        // Asked and not answered yet, or between two tries: the words and the state agree.
+        timeline.run(to: 20, every: 0.05) { _ in
+            guard c.path?.kind != .cellular, c.asking == whileAsking else { return }
+            wifi.onChange?(NetworkPath(kind: .cellular))
+            #expect(c.notLetIn == (c.detail == Self.held) && c.notLetIn == (c.state == .offline(Self.held)))
+        }
+        #expect(c.path?.kind == .cellular)
+        timeline.run(to: timeline.t + 12)
+        #expect(c.notLetIn && c.detail == Self.held, "it answers the same there")
+    }
+
     // MARK: A page's ask
 
     @Test func anAskNeverAnsweredOffersTryAgainAndAskingAgainClearsIt() {

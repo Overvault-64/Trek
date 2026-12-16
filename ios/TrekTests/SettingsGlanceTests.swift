@@ -13,6 +13,11 @@ struct SettingsGlanceTests {
         #expect(SettingsGlance.headline([mac()], demo: false) == "Connected to Toby's MacBook Air")
         #expect(SettingsGlance.headline([mac(.connecting)], demo: false) == "Connecting to Toby's MacBook Air…")
         #expect(SettingsGlance.headline([mac(.offline("Offline"))], demo: false) == "Can't reach Toby's MacBook Air")
+        // It answered, and waits for its owner: not out of reach.
+        var asking = mac(.offline("Open Trek there and choose Review to let it in."))
+        asking.notLetIn = true
+        #expect(SettingsGlance.headline([asking], demo: false) == "Toby's MacBook Air hasn't let this \(ThisDevice.noun) in yet")
+        #expect(SettingsGlance.way(asking) == "Not let in yet")
         #expect(SettingsGlance.headline([mac(.unauthorized("Refused"))], demo: false) == "Toby's MacBook Air needs pairing again")
     }
 

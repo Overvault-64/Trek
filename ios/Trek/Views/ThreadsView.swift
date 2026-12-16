@@ -1255,6 +1255,8 @@ struct ConnectionBanner: View {
     /// The words say to turn something on in iOS Settings (Local Network): Open Settings, as
     /// trying again won't help until it's on (coming back to the app tries again by itself).
     var opensSettings = false
+    /// The Mac answered, and won't let this iPhone in until its owner says so there.
+    var notLetIn = false
     @Environment(\.openURL) private var openURL
 
     private var waiting: Bool { if case .offline = state { true } else { false } }
@@ -1271,7 +1273,7 @@ struct ConnectionBanner: View {
             if state == .connecting {
                 ProgressView().controlSize(.small)
             } else {
-                Image(systemName: "wifi.exclamationmark").foregroundStyle(Trek.caution)
+                Image(systemName: notLetIn ? "exclamationmark.bubble" : "wifi.exclamationmark").foregroundStyle(Trek.caution)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(host ?? "Your Mac").font(.ui(.subheadline).weight(.semibold))
@@ -1400,7 +1402,7 @@ struct ThreadsHeader: View {
                         ConnectionBanner(state: link.connection, detail: link.connectionText,
                                          host: link.name,
                                          retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
-                                         opensSettings: link.detailOpensSettings)
+                                         opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn)
                     }
                 }
                 .padding(.horizontal, 16)

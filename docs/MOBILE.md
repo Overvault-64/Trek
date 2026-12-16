@@ -289,6 +289,12 @@ Names are added as features are (`trek_remote::feature`, `MacFeature` on the pho
 ignores names it doesn't know. Failures: `error` with code `unauthorized` (bad or revoked
 token), `pairing_failed` (wrong, used or expired code), `rate_limited`, then the socket closes.
 
+`host_error` with a message is a "not now": the device is in the Mac's list, and Trek doesn't know
+it put it there (its sealed record), so its owner is asked first (**Review** on the Mac). The phone
+and the web remote show the message whole where the connection is said, keep it there through every
+retry rather than "Connecting…" or "didn't answer", keep the pairing, and connect by themselves
+once the owner has said it's theirs.
+
 ### Snapshot and thread updates (Mac → phone)
 
 ```json

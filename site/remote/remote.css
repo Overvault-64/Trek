@@ -517,7 +517,8 @@ textarea.input {
   animation: breathe 1.4s ease-in-out infinite;
 }
 
-.dot.caution {
+.dot.caution,
+.dot.refused {
   background: var(--caution);
 }
 
