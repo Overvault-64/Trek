@@ -374,7 +374,7 @@ impl Workspace {
     /// staff's is, whose threads aren't.
     fn muse_needs(&self) -> String {
         let threads = says::needs(&self.muse_threads(None), now_ms());
-        match self.staff_needs_you() {
+        match self.staff_needs_you() - self.digest_needs_you() {
             0 => threads,
             n => format!(
                 "{threads}\n\nThe user's staff waits for {}, in Trek on the {}: Bots, Staff. look_at staff says for what.",
