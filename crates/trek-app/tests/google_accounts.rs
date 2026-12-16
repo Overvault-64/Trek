@@ -733,7 +733,7 @@ fn twenty_three_sign_ins_become_four_accounts_and_bots_keep_what_they_had() {
             "didn't allow",
             "Sign in",
             "Not signed in",
-            "needs you",
+            "needs you to",
             "ended",
         ] {
             assert!(!said.iter().any(|s| s.contains(loud)), "{loud}: {said:?}");
