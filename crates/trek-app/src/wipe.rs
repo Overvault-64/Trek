@@ -294,10 +294,13 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
     // What a sign-in gave, in parts (`secrets::set_mcp_sign_in`): more than any sign-in takes.
     const SIGN_IN_PARTS: usize = 16;
     for server in &s.tools.mcp_servers {
-        named.extend(
-            (0..SIGN_IN_PARTS)
-                .map(|n| trek_core::settings::secrets::mcp_sign_in_account(&server.name, n)),
-        );
+        for key in [&server.name, &server.sign_in] {
+            named.extend(
+                (0..SIGN_IN_PARTS)
+                    .filter(|_| !key.is_empty())
+                    .map(|n| trek_core::settings::secrets::mcp_sign_in_account(key, n)),
+            );
+        }
         named.extend(
             server
                 .headers

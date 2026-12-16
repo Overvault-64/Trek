@@ -1874,8 +1874,19 @@ async fn connections(this: &WeakEntity<Workspace>, cx: &mut AsyncApp) -> Answer 
                 tr::ConnectionState::NeedsKey => "needs its key",
                 tr::ConnectionState::Error => "not working. Trek says why",
             };
-            // The person's own command may have anything in it: only its name is said.
-            format!("- {}: {is}", quoted(&c.title, NAME))
+            // The person's own command may have anything in it: only its name is said. One of
+            // several accounts goes by its connection's name, with whose it is.
+            let account = (got.groups.iter().flat_map(|g| &g.accounts))
+                .find(|a| a.connections.contains(&c.name) && a.title.contains('@'));
+            let several = got.servers.iter().filter(|o| o.title == c.title).count() > 1;
+            let name = match several {
+                true => format!("{} ({})", quoted(&c.title, NAME), quoted(&c.name, NAME)),
+                false => quoted(&c.title, NAME),
+            };
+            match account {
+                Some(a) => format!("- {name}, the account {}: {is}", quoted(&a.title, NAME)),
+                None => format!("- {name}: {is}"),
+            }
         })
         .collect();
     Ok(match lines.is_empty() {
