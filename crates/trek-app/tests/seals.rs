@@ -576,6 +576,41 @@ fn settings_changed_while_the_store_is_locked_stay_changed() {
 }
 
 #[test]
+fn a_setting_put_on_and_off_again_while_locked_is_off() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let mut s = common::settings();
+        s.mobile.phone_rules = true;
+        s.save().unwrap();
+        quit(start(cx, &db), cx);
+        let dir = trek_core::paths::data_dir();
+        let store = Arc::new(Locks {
+            kept: trek_core::seal::vault(&dir),
+            locked: AtomicBool::new(true),
+        });
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.seal_now(Seals::new(&dir, store.clone(), true), cx);
+            assert!(!ws.settings.mobile.phone_rules);
+            for on in [true, false] {
+                ws.settings.mobile.phone_rules = on;
+                ws.save_settings(cx);
+            }
+            ws
+        });
+        store.locked.store(false, Ordering::Relaxed);
+        ws.update(cx, |ws, cx| ws.seal_unlock(cx));
+        cx.run_until_parked();
+        assert!(ws.read_with(cx, |ws, _| !ws.settings.mobile.phone_rules));
+        assert!(waits(&ws, cx).is_empty());
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        assert!(ws.read_with(cx, |ws, _| !ws.settings.mobile.phone_rules));
+        assert!(waits(&ws, cx).is_empty());
+    });
+}
+
+#[test]
 fn a_locked_store_costs_nothing_and_is_looked_at_again_by_itself() {
     run(async |cx| {
         let db = Store::in_memory().unwrap();

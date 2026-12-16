@@ -45,8 +45,9 @@ pub struct SealState {
     /// The permission settings as last put in force by what's checked here: what's different in
     /// the settings since is the owner's doing.
     before: Permissions,
-    /// The same, as it was when the list came to be in doubt.
-    in_doubt: Option<Permissions>,
+    /// What the owner did to them while the list was in doubt, each time as it was and as it
+    /// came to be: a setting put on and off again is off, whatever the list says.
+    steps: Vec<(Permissions, Permissions)>,
     /// Sessions of other apps are to be brought in once it's known at what level.
     pub(super) import: bool,
     /// The database couldn't be opened: the one in its place has no say in the list of threads.
@@ -215,17 +216,26 @@ impl Workspace {
         // The settings: what the list has is in force, and the file keeps its own.
         let now = Permissions::of(&self.settings);
         let before = std::mem::take(&mut self.seal.before);
-        let before = self.seal.in_doubt.take().unwrap_or(before);
+        let mut steps = std::mem::take(&mut self.seal.steps);
+        let done = |p: Permissions, steps: &[(Permissions, Permissions)]| {
+            (steps.iter()).fold(p, |p, (before, now)| p.with_changes(before, now))
+        };
         let file = self.settings.guard.aside.take();
         let file = file.map_or_else(|| now.clone(), |f| f.with_changes(&before, &now));
+        if now != before {
+            steps.push((before, now));
+        }
+        let changed = !steps.is_empty();
         let mine = match looked.standing {
-            Standing::Doubted(_) => file.tightened().with_changes(&before, &now),
-            Standing::Kept => record.permissions.with_changes(&before, &now),
+            Standing::Doubted(_) => done(file.tightened(), &steps),
+            Standing::Kept => done(record.permissions.clone(), &steps),
             _ => file.clone(),
         };
         mine.apply(&mut self.settings);
         self.seal.before = mine.clone();
-        self.seal.in_doubt = self.seal.doubt.is_some().then(|| before.clone());
+        if self.seal.doubt.is_some() {
+            self.seal.steps = steps;
+        }
         self.settings.guard.aside = (mine != file).then_some(file);
         self.store
             .set_import_level(self.settings.general.hand_holding);
@@ -253,8 +263,8 @@ impl Workspace {
                 false => seals.settle(record),
             }
         }
-        if now != before {
-            // The owner changed something while it was looked at.
+        if changed {
+            // The owner changed something while it was looked at, or in doubt.
             self.save_settings(cx);
         }
         // Phones that connected before an unlock told whose they are.
@@ -372,6 +382,9 @@ impl Workspace {
         if let Some(file) = self.settings.guard.aside.take() {
             let file = file.with_changes(&before, &now);
             self.settings.guard.aside = (file != now).then_some(file);
+        }
+        if self.seal.doubt.is_some() && before != now {
+            self.seal.steps.push((before, now.clone()));
         }
         // What this Trek may not save isn't to be held against the file (another has the folder).
         if self.settings.guard.blocked().is_none() {
@@ -491,7 +504,7 @@ impl Workspace {
         if self.seal.doubt.take().is_some()
             && let Some(seals) = self.seal.seals.clone()
         {
-            self.seal.in_doubt = None;
+            self.seal.steps.clear();
             seals.settle(self.seal_record(&seals));
         }
     }

@@ -1020,6 +1020,8 @@ impl Workspace {
                         for id in std::mem::take(&mut ws.unpaired_while_starting) {
                             remote.handle.revoke(&id);
                         }
+                        // And one the owner let in meanwhile.
+                        remote.handle.vouch_again();
                         remote.read_devices();
                         ws.remote = Some(remote);
                         // A port or address changed while it started (`sync_remote` waits for a start

@@ -276,6 +276,8 @@ fn secrets(ws: &Workspace) -> Secrets {
         );
     }
     let mut named = named_secrets(&ws.settings);
+    let bots = trek_core::bots::store::load();
+    named.extend(bots.iter().flat_map(|b| b.secret_accounts()));
     // Tests share one process's memory store: only what this profile's settings name.
     if !cfg!(any(test, feature = "test-support")) {
         named.extend(trek_core::keychain::accounts().unwrap_or_default());

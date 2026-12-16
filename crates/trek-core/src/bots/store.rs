@@ -166,6 +166,19 @@ impl Avatar {
 }
 
 impl Bot {
+    /// Everything kept for it in the credential store, by name: not every store can list what
+    /// it holds, and "Delete all Trek data" leaves none of it.
+    pub fn secret_accounts(&self) -> Vec<String> {
+        let mut all = vec![
+            super::secret_account(&self.id),
+            super::reply_account(&self.id),
+            super::muse_control::account(&self.id),
+        ];
+        let feeds = self.school.iter().flat_map(|s| &s.feeds);
+        all.extend(feeds.map(|f| crate::ground::feeds::account(&f.id)));
+        all
+    }
+
     pub fn new(platform: Platform, name: &str) -> Bot {
         Bot {
             id: uuid::Uuid::new_v4().simple().to_string(),
@@ -624,6 +637,23 @@ fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::super::Author;
     use super::*;
+
+    #[test]
+    fn a_bots_secrets_are_all_named() {
+        use crate::ground::feeds::{Feed, School};
+        let mut b = Bot::new(Platform::Trek, "Wren");
+        b.id = "w".into();
+        b.school = Some(School {
+            feeds: vec![Feed {
+                id: "f".into(),
+                name: "Assignments".into(),
+                deadlines: true,
+            }],
+            ..Default::default()
+        });
+        let all = ["bot:w", "bot-reply:w", "bot-muse:w", "bot-school:f"];
+        assert_eq!(b.secret_accounts(), all);
+    }
 
     fn msg(id: &str, conv: &str, author: Author, at: i64) -> Message {
         Message {
