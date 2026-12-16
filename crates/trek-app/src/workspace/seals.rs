@@ -15,6 +15,7 @@ use std::time::Duration;
 use trek_core::bots::Platform;
 use trek_core::bots::group::Group;
 use trek_core::bots::store::Bot;
+use trek_core::keychain::{Stays, stays};
 use trek_core::seal::facts::{self, Chat, Permissions, Phone, Record};
 use trek_core::seal::{Doubt, Seals, Standing};
 use trek_core::settings::Settings;
@@ -163,7 +164,8 @@ impl Workspace {
     pub fn seal_now(&mut self, seals: Arc<Seals>, cx: &mut Context<Self>) {
         self.seal.seals = Some(seals.clone());
         self.seal.hold(&mut self.settings);
-        self.seal_landed(look(&seals, false), cx);
+        let looked = stays(Stays::Driver, || look(&seals, false));
+        self.seal_landed(looked, cx);
     }
 
     /// Put the permission rules in force.
@@ -409,7 +411,8 @@ impl Workspace {
     }
 
     pub(super) fn seal_staff(&mut self) -> (Staff, bool) {
-        self.seal.staff.take().unwrap_or_else(|| bus::load(false))
+        // Read with the list, off this thread (`look`). Without one it's a test's workspace.
+        (self.seal.staff.take()).unwrap_or_else(|| stays(Stays::Driver, || bus::load(false)))
     }
 
     /// The phone server's word on who is paired.
@@ -538,7 +541,9 @@ impl Workspace {
                 let b = self.seal.bots.remove(i);
                 // Two under one id can't both be a bot: the one Trek runs stays.
                 if self.bot(&b.id).is_none() {
+                    let id = b.id.clone();
                     self.bot_take_in(b);
+                    self.bots_keys_fetch(vec![id], cx);
                 }
                 self.bots_save();
             }

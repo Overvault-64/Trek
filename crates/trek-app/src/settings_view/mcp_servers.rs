@@ -746,6 +746,7 @@ impl SettingsView {
     fn mcp_edit_form(&self, m: &McpServerConfig, cx: &mut Context<Self>) -> AnyElement {
         let remote = trek_core::settings::is_mcp_url(&self.mcp_command.read(cx).value());
         let keeps = !m.env.is_empty() || !m.headers.is_empty();
+        let saving = self.mcp_is_saving(cx);
         v_flex()
             .id("mcp-editing")
             .test_support()
@@ -784,7 +785,8 @@ impl SettingsView {
                         Button::new("mcp-save")
                             .small()
                             .primary()
-                            .label("Save")
+                            .label(if saving { "Saving…" } else { "Save" })
+                            .loading(saving)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_mcp_server(window, cx)),
                             ),
@@ -794,6 +796,7 @@ impl SettingsView {
                             .small()
                             .ghost()
                             .label("Cancel")
+                            .disabled(saving)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.cancel_mcp_edit(window, cx)),
                             ),
@@ -829,7 +832,7 @@ impl SettingsView {
     /// Return, or Add, in Connections' field: adds the server there, or opens the app it finds.
     pub(super) fn find_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.mcp_find.read(cx).value().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.mcp_adding {
             return;
         }
         let found = mcp_catalog::search(&text);
@@ -950,7 +953,8 @@ impl SettingsView {
                         Button::new("mcp-add")
                             .small()
                             .outline()
-                            .label("Add")
+                            .label(if self.mcp_adding { "Saving…" } else { "Add" })
+                            .loading(self.mcp_adding)
                             .disabled(!(ours || nothing))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.find_entered(window, cx)),

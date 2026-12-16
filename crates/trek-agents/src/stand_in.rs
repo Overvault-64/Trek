@@ -43,3 +43,27 @@ static BASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 pub fn google(base: Option<&str>) {
     *BASE.lock().unwrap_or_else(|e| e.into_inner()) = base.map(str::to_string);
 }
+
+/// What Trek asked Google for, for the app `id`, until 0.4.82: more than it does now. Sign-ins
+/// from then are still around, and go on working.
+#[cfg(any(test, feature = "stand-ins"))]
+pub fn scope_before(id: &str) -> String {
+    let names: &[&str] = match id {
+        "gmail" => &["gmail.readonly", "gmail.compose", "gmail.modify"],
+        "googledrive" => &["drive.readonly", "drive.file"],
+        "googledocs" => &["drive.readonly", "drive.file", "documents"],
+        "googlesheets" => &["drive.readonly", "drive.file", "spreadsheets"],
+        "googleslides" => &["drive.readonly", "drive.file", "presentations"],
+        "googlecalendar" => &[
+            "calendar.calendarlist.readonly",
+            "calendar.events.freebusy",
+            "calendar.events.readonly",
+            "calendar.events",
+        ],
+        _ => &[],
+    };
+    (names.iter())
+        .map(|n| format!("https://www.googleapis.com/auth/{n}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}

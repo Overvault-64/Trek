@@ -6,6 +6,7 @@ mod common;
 
 use common::{Trek, launch, open, run};
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use trek_app::workspace::{AgentInstall, Route, SettingsPage};
 use trek_core::AgentId;
 use trek_core::detect::Availability;
@@ -110,7 +111,16 @@ fn a_custom_command_becomes_an_agent_on_the_agents_page_and_survives_a_restart()
         trek.click(cx, "arg-add");
         trek.render(cx);
         trek.type_text(cx, "-c");
-        trek.click(cx, "command-add");
+        // Not `trek.click`, which lets the Keychain's work finish first: the sheet says it's
+        // saving, and pressed again it adds nothing twice.
+        let label = trek.window(cx, |window, cx| {
+            for _ in 0..2 {
+                window.click("command-add", cx);
+                window.render_frame(cx);
+            }
+            window.find("command-add").label().map(str::to_string)
+        });
+        assert_eq!(label.as_deref(), Some("Saving…"));
         let agent = AgentId::Acp("local-bot".into());
         let key = agent.key();
         let found = agent.clone();
@@ -224,6 +234,7 @@ fn an_agent_removed_while_its_update_installs_stays_removed() {
             icon: None,
         };
         trek.update(cx, |ws, cx| ws.add_custom_agent(agent("1.0"), vec![], cx))
+            .await
             .unwrap();
         // Its update is under way when the user removes it.
         trek.update(cx, |ws, cx| {
@@ -241,5 +252,37 @@ fn an_agent_removed_while_its_update_installs_stays_removed() {
             ws.install_step("auggie", InstallStep::Done(Err("offline".into())), cx)
         });
         assert!(trek.read(cx, |ws, _| ws.added_agents.installs.is_empty()));
+    });
+}
+
+#[test]
+fn an_agent_removed_and_added_again_at_once_keeps_its_new_secret() {
+    use trek_core::registry::{self, EnvVar};
+    run(async |cx| {
+        let trek = open(cx);
+        let key = || EnvVar {
+            name: "TOKEN".into(),
+            value: String::new(),
+            secret: true,
+        };
+        let agent = || registry::custom("Again", "", "again-acp", vec![], vec![key()], &[]);
+        let secret = |value: &str| vec![("TOKEN".to_string(), value.to_string())];
+        trek.update(cx, |ws, cx| {
+            ws.add_custom_agent(agent().unwrap(), secret("one"), cx)
+        })
+        .await
+        .unwrap();
+        assert_eq!(registry::secret("again", "TOKEN").as_deref(), Some("one"));
+        trek.update(cx, |ws, cx| {
+            ws.remove_added_agent("again", cx);
+            ws.add_custom_agent(agent().unwrap(), secret("two"), cx)
+        })
+        .await
+        .unwrap();
+        assert_eq!(registry::secret("again", "TOKEN").as_deref(), Some("two"));
+        assert_eq!(trek.read(cx, |ws, _| ws.settings.added_agents.len()), 1);
+        trek.update(cx, |ws, cx| ws.remove_added_agent("again", cx));
+        cx.run_until_parked();
+        assert_eq!(registry::secret("again", "TOKEN"), None);
     });
 }

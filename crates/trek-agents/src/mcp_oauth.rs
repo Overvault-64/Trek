@@ -951,7 +951,9 @@ pub async fn refresh(saved: &Saved) -> Result<Saved, Refused> {
 /// Whose Google account the sign-in kept under `key` is, asked of Google with the sign-in
 /// itself, for one that never said ([`Saved::who`]). `app` is the server it was made for
 /// (`mcp_catalog`'s id), which is what it may ask: Gmail's profile, whose Drive it is, or the
-/// first calendar, which goes by its owner's address. `None`: Google didn't say.
+/// first calendar, which goes by its owner's address. Docs, Sheets and Slides ask Drive too: the
+/// sign-ins that never said are from before 0.4.82, when those came with Drive's permissions.
+/// `None`: Google didn't say.
 pub async fn google_account(key: &str, app: &str) -> Option<String> {
     let (url, at) = match app {
         "gmail" => (

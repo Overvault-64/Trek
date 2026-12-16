@@ -667,37 +667,43 @@ impl SettingsView {
                     cx.notify();
                 }))
         });
-        let head = h_flex()
+        let buttons = (!choosing).then(|| {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .children(choose)
+                .children(self.fix_buttons(fix, key, "", false, &id, cx))
+        });
+        // As an account's line: the address's place, then where it stands across the row, with
+        // the buttons under it where the page is too narrow for both.
+        let head = v_flex()
             .id(id.clone())
             .test_support()
             .w_full()
-            .min_h(px(44.))
-            .py(px(9.))
-            .gap(px(12.))
+            .pt(px(9.))
+            .child(div().text_size(px(text::BODY)).child("New account"))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_size(px(text::BODY)).child("New account"))
-                    .child(Self::status_line(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_x(px(12.))
+                    .gap_y(px(4.))
+                    .child(div().flex_1().min_w(px(230.)).child(Self::status_line(
                         SharedString::from(format!("{id}-status")),
                         tone,
                         words,
                         detail,
                         cx,
-                    )),
-            )
-            .children(choose)
-            .when(!choosing, |el| {
-                el.children(self.fix_buttons(fix, key, "", false, &id, cx))
-            });
+                    )))
+                    .children(buttons),
+            );
         let family = Family::of_entry(asked[0]).unwrap_or(Family::Google);
         if !choosing {
             let instead = self.other_client_line(family, key, None, &id, cx);
-            let end = instead.is_some().then_some(px(9.));
             return v_flex()
                 .w_full()
-                .pb(end.unwrap_or_default())
+                .pb(px(9.))
                 .child(head)
                 .children(instead)
                 .into_any_element();
@@ -741,7 +747,7 @@ impl SettingsView {
             .pb(px(12.))
             .child(head)
             .children(instead)
-            .child(ticks)
+            .child(ticks.pt(px(6.)))
             .child(
                 h_flex()
                     .pt(px(8.))
@@ -1017,16 +1023,26 @@ impl SettingsView {
                 .py(px(10.))
                 .gap(px(4.))
                 .child(
+                    // On a narrow page "Edit client" goes under the choice, not past the edge.
                     h_flex()
                         .w_full()
                         .min_h(px(30.))
-                        .gap(px(10.))
-                        .child(words(match has_trek {
-                            true => "New accounts sign in as",
-                            false => "New accounts sign in as your own client",
-                        }))
-                        .children(choice)
-                        .child(div().flex_1())
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_x(px(10.))
+                        .gap_y(px(4.))
+                        .child(
+                            h_flex()
+                                .flex_grow()
+                                .flex_wrap()
+                                .gap_x(px(10.))
+                                .gap_y(px(4.))
+                                .child(words(match has_trek {
+                                    true => "New accounts sign in as",
+                                    false => "New accounts sign in as your own client",
+                                }))
+                                .children(choice),
+                        )
                         .children(edit),
                 )
                 .when(own, |el| el.child(words(mcp_family::OWN_CLIENT_WORDS)))

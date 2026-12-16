@@ -410,6 +410,21 @@ fn the_phone_adds_switches_and_removes_a_connection_its_key_in_the_keychain() {
         .unwrap_err();
         assert_eq!(twice.code, tr::ErrorCode::Conflict);
 
+        // Another key in its place: the answer ("Saved") comes once it's kept.
+        let other = format!("phone-test-{}", "o".repeat(12));
+        ask(&trek, cx, |reply| tr::HostRequest::ConnectionAction {
+            req: tr::ConnectionActionRequest::SetValues {
+                name: "brave".into(),
+                values: vec![tr::Secret::new(other.clone())],
+            },
+            reply,
+        })
+        .unwrap();
+        assert_eq!(
+            trek_core::settings::secrets::mcp_env("brave", "BRAVE_API_KEY").as_deref(),
+            Some(other.as_str())
+        );
+
         let off = ask(&trek, cx, |reply| tr::HostRequest::ConnectionAction {
             req: tr::ConnectionActionRequest::SetOn {
                 name: "brave".into(),

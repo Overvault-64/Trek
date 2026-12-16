@@ -392,6 +392,13 @@ pub fn run() {
     });
     app.run(|cx| {
         perf::phase("run");
+        // While Trek is being tried out, a call to the Keychain on this thread is an error in the
+        // log (`trek_core::keychain::watch`).
+        #[cfg(debug_assertions)]
+        trek_core::keychain::watch::window_thread(
+            || true,
+            trek_core::keychain::watch::Caught::Logged,
+        );
         #[cfg(target_os = "macos")]
         if std::env::var_os("TREK_SHOT_DIR").is_some()
             || std::env::var_os("TREK_BACKGROUND").is_some()

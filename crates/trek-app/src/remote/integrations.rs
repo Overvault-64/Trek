@@ -3,7 +3,7 @@
 //! says on the phone what it says here.
 //!
 //! What the phone types for a credential arrives once and goes where the page would put it: a
-//! bot's key into the keychain (`bots::save_secret`), a server's into the Keychain by
+//! bot's key into the keychain (`Workspace::bot_set_key`), a server's into the Keychain by
 //! `McpServerConfig::stash_secrets`, an OAuth client's secret by `save_oauth_client`. A bot's
 //! credential is checked first and held here, in memory only, under the check's id until the bot
 //! is added or [`CHECK_LIFE`] passes; MausBot's session is made and kept here and never sent.
@@ -18,7 +18,7 @@ use crate::settings_view::mcp_groups::{
 };
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
-use gpui_kit::{AssetSource as _, Context};
+use gpui_kit::{AssetSource as _, Context, Task};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -915,11 +915,41 @@ impl Workspace {
         }
     }
 
+    /// What a phone (or Muse) asks of a connection, answered with the connections after it. New
+    /// values are answered for once they're kept: the phone says "Saved" at that.
     pub(super) fn remote_connection_action(
         &mut self,
         req: tr::ConnectionActionRequest,
+        reply: tr::Reply<tr::ConnectionsList>,
         cx: &mut Context<Self>,
-    ) -> tr::HostResult<tr::ConnectionsList> {
+    ) {
+        let saved = match self.start_connection_action(req, cx) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => {
+                let _ = reply.send(Ok(self.remote_connections(cx)));
+                return;
+            }
+            Err(e) => {
+                let _ = reply.send(Err(e));
+                return;
+            }
+        };
+        let task = cx.spawn(async move |this, cx| {
+            let after = match saved.await {
+                Ok(()) => this.update(cx, |this, cx| this.remote_connections(cx)),
+                Err(e) => Err(anyhow::anyhow!("Not saved: {e}.")),
+            };
+            let _ = reply.send(after.map_err(bad));
+        });
+        self.keep(task);
+    }
+
+    /// Do it, or start to: what's returned is what there is to wait for.
+    fn start_connection_action(
+        &mut self,
+        req: tr::ConnectionActionRequest,
+        cx: &mut Context<Self>,
+    ) -> tr::HostResult<Option<Task<anyhow::Result<()>>>> {
         use tr::ConnectionActionRequest as A;
         let there =
             |ws: &Self, name: &str| ws.settings.tools.mcp_servers.iter().any(|s| s.name == name);
@@ -928,7 +958,7 @@ impl Workspace {
             A::Add { entry_id, values } => {
                 let entry = mcp_catalog::by_id(&entry_id)
                     .ok_or_else(|| tr::HostError::not_found("Trek doesn't list that one."))?;
-                if entry.added(&self.settings.tools.mcp_servers) {
+                if entry.added(&self.mcp_servers_and_saving()) {
                     return Err(tr::HostError::conflict(format!(
                         "{} is added already.",
                         entry.name
@@ -1017,8 +1047,7 @@ impl Workspace {
                     .iter()
                     .map(|v| v.expose().trim().to_string())
                     .collect();
-                self.set_listed_mcp_values(&name, values, cx)
-                    .map_err(|e| bad(format!("Not saved: {e}")))?;
+                return Ok(Some(self.set_listed_mcp_values(&name, values, cx)));
             }
             A::AddAccount { group, apps } => {
                 let family = Family::by_id(&group)
@@ -1095,7 +1124,7 @@ impl Workspace {
                 self.remove_connected_account(&name, cx);
             }
         }
-        Ok(self.remote_connections(cx))
+        Ok(None)
     }
 
     /// `icon {integration}`, `{pal}` or `{bot}`: a listed server's logo, a character, a bot's

@@ -133,8 +133,9 @@ fn stop_jobs(jobs: &[Job]) -> Vec<(std::path::PathBuf, String)> {
         .collect()
 }
 
-/// The folders this profile has, what stays in them, and its secrets, as Trek resolves them.
-pub fn request(ws: &Workspace) -> Request {
+/// The folders this profile has, what stays in them, and its secrets, as Trek resolves them:
+/// those its settings name, and those the store has `listed`.
+fn request(ws: &Workspace, listed: Vec<String>) -> Request {
     let root = |path: std::path::PathBuf, what: &str| Root {
         path,
         what: what.to_string(),
@@ -261,7 +262,7 @@ pub fn request(ws: &Workspace) -> Request {
         roots,
         files,
         keep: kept,
-        secrets: secrets(ws),
+        secrets: secrets(ws, listed),
     }
 }
 
@@ -269,7 +270,7 @@ pub fn request(ws: &Workspace) -> Request {
 /// lists them (the Keychain; an isolated process's memory), and those its settings name (Windows'
 /// and Linux's stores can't list). None for a profile in another folder that uses the user's real
 /// store: those keys are the user's own Trek's too.
-fn secrets(ws: &Workspace) -> Secrets {
+fn secrets(ws: &Workspace, listed: Vec<String>) -> Secrets {
     if paths::moved() && !paths::isolated() {
         return Secrets::Keep(
             "Its keys stay: this profile's data folder is elsewhere, and it shares the secret store with Trek's usual one.".into(),
@@ -279,11 +280,17 @@ fn secrets(ws: &Workspace) -> Secrets {
     let filed = trek_core::bots::store::load();
     let bots = filed.iter().chain(&ws.bots.bots);
     named.extend(bots.flat_map(|b| b.secret_accounts()));
-    // Tests share one process's memory store: only what this profile's settings name.
-    if !cfg!(any(test, feature = "test-support")) {
-        named.extend(trek_core::keychain::accounts().unwrap_or_default());
-    }
+    named.extend(listed);
     Secrets::Delete(named)
+}
+
+/// The names of what the secret store has of Trek's: asked off the window's thread. None in tests,
+/// which share one process's memory store: there it's only what this profile's settings name.
+fn listed() -> Vec<String> {
+    if cfg!(any(test, feature = "test-support")) {
+        return vec![];
+    }
+    trek_core::keychain::accounts().unwrap_or_default()
 }
 
 /// The secret store's accounts settings `s` name: all that's deleted where the store can't list
@@ -336,7 +343,7 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
         );
     }
     named.push(trek_core::plugins::grant::KEY_ACCOUNT.to_string());
-    // Password managers (Settings › Connections): Trek's own secrets, the tokens it holds for
+    // Password managers (Settings › Passwords & Keys): Trek's own secrets, the tokens it holds for
     // 1Password and Bitwarden Secrets Manager, the grants' seal and the audit log's last hash.
     {
         use trek_core::secrets::{audit, doppler, grants, infisical, providers};
@@ -379,7 +386,8 @@ fn bundle_id() -> Option<String> {
 /// The confirmation: what goes, what stays, and a word to type before Delete is offered. Cancel
 /// is the first button and Escape closes it; Return in the field does nothing.
 pub fn confirm(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
-    let plan = trek_core::wipe::plan(&request(ws.read(cx)));
+    // What's said of the secrets doesn't name them: they're listed when they go.
+    let plan = trek_core::wipe::plan(&request(ws.read(cx), vec![]));
     let running = {
         let ws = ws.read(cx);
         ws.live.keys().filter(|id| ws.turn_running(id)).count()
@@ -549,8 +557,16 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(1500))
             .await;
+        // Nothing on its way to the store lands there after it was emptied.
+        let saved = ws2.update(cx, |ws, cx| ws.secrets_saved(cx));
+        let listed = cx.background_spawn(async move {
+            saved.await;
+            listed()
+        });
+        let listed = listed.await;
         let (plan, jobs, log_end, seals) = ws2.update(cx, |ws, cx| {
-            let plan = trek_core::wipe::plan(&request(ws));
+            let request = request(ws, listed);
+            let plan = trek_core::wipe::plan(&request);
             // Worked out while the profile is still this one.
             let jobs = jobs();
             // Its log's end is this profile's alone, also where the store is shared: kept, the next
@@ -560,7 +576,7 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 .as_ref()
                 .map(|_| trek_core::secrets::audit::head_account());
             let seals = ws.seals();
-            ws.leave_profile_for_wipe(cx);
+            ws.leave_profile_for_wipe(request, cx);
             (plan, jobs, log_end, seals)
         });
         let kept = plan.clone();
@@ -681,14 +697,13 @@ impl Workspace {
     /// Right before deleting: nothing more is logged to files, counted or kept in the session's
     /// secrets folder, the database file is let go of, and (outside tests) the process leaves its profile
     /// for a throwaway folder, so what's saved on the way out doesn't make it again. As Trek
-    /// quits, the same plan runs once more for anything written meanwhile.
-    pub fn leave_profile_for_wipe(&mut self, cx: &mut Context<Self>) {
+    /// quits, what `request` says (worked out while the profile was still this one) is planned and
+    /// deleted once more, for anything written meanwhile.
+    fn leave_profile_for_wipe(&mut self, request: Request, cx: &mut Context<Self>) {
         trek_core::session_secrets::forget_all();
         if cfg!(any(test, feature = "test-support")) {
             return;
         }
-        // Resolved while the profile is still this one.
-        let request = request(self);
         trek_telemetry::stop();
         crate::logging::stop_files();
         crate::logging::freeze::stop();

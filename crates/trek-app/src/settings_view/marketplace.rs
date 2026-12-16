@@ -1514,13 +1514,18 @@ impl IntegrationsSheet {
             );
         }
         let ready = self.asks_filled(entry, cx) && missing_runtime(entry).is_none();
+        let saving = self.workspace.read(cx).mcp_server_saving(entry.id);
         form.child(
             h_flex().pt(px(2.)).child(
                 Button::new("mkt-asks-add")
                     .primary()
                     .small()
                     .icon(IconName::Plus)
-                    .label(format!("Add {}", entry.name))
+                    .label(match saving {
+                        true => "Saving…".to_string(),
+                        false => format!("Add {}", entry.name),
+                    })
+                    .loading(saving)
                     .disabled(!ready)
                     .on_click(cx.listener(move |this, _, _, cx| this.add_with_asks(entry, cx))),
             ),

@@ -40,7 +40,7 @@ fn entry(id: &str) -> &'static Entry {
     mcp_catalog::by_id(id).unwrap()
 }
 
-/// What an app's server wants of a token: the permission only it asks for (Drive's, for Drive).
+/// What an app's server wants of a token: the permission that does its work.
 fn scope_of(app: &str) -> &'static str {
     match app {
         "gmail" => "gmail.modify",
@@ -137,10 +137,7 @@ impl Google {
         let mut books = self.books();
         books.given += 1;
         let access = format!("older-{}", books.given);
-        let scope = match entry(app).access {
-            mcp_catalog::Access::OwnClient { scope, .. } => scope.to_string(),
-            _ => unreachable!(),
-        };
+        let scope = stand_in::scope_before(app);
         books
             .tokens
             .insert(access.clone(), (address.into(), scope.clone()));
@@ -618,10 +615,9 @@ fn a_declined_sign_in_changes_nothing_and_is_tried_again() {
             ws.retry_account_sign_in(&key, Some(two), cx)
         });
         let asked = page(&trek, cx, &key).await;
-        assert!(
-            !asked["scope"].contains("auth/documents"),
-            "{}",
-            asked["scope"]
+        assert_eq!(
+            asked["scope"].replace("https://www.googleapis.com/auth/", ""),
+            "openid email gmail.modify calendar.calendarlist.readonly calendar.events"
         );
         // Every box unticked is nothing to connect.
         allow(&trek, cx, &key, STUDIO, &["gmail", "googlecalendar"]).await;
@@ -760,7 +756,12 @@ fn twenty_three_sign_ins_become_four_accounts_and_bots_keep_what_they_had() {
         let key = school.lead().to_string();
         let asked = page(&trek, cx, &key).await;
         assert_eq!(asked["login_hint"], SCHOOL);
-        assert!(asked["scope"].contains("gmail.modify") && asked["scope"].contains("drive.file"));
+        // All six at once, and less than each of them asked for on its own before.
+        assert_eq!(
+            asked["scope"].replace("https://www.googleapis.com/auth/", ""),
+            "openid email gmail.modify drive.readonly drive.file documents spreadsheets \
+             presentations calendar.calendarlist.readonly calendar.events"
+        );
         allow(&trek, cx, &key, SCHOOL, &[]).await;
         assert_eq!(google.asked("oauth2.googleapis.com/token"), 1);
         let school = accounts(&trek, cx).remove(3);
@@ -788,6 +789,61 @@ fn twenty_three_sign_ins_become_four_accounts_and_bots_keep_what_they_had() {
             kind: Some("gmail"),
         };
         assert!(every.has(conn) && !given.has(conn));
+    });
+}
+
+/// Someone who only wants Docs doesn't give Trek their Drive. Drive is its own click, with a trip
+/// to Google that asks for it; and the list of calendars by itself isn't Calendar.
+#[test]
+fn docs_alone_never_asks_for_the_drive() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = common::open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.add_connected_account(Family::Google, &[entry("googledocs")], cx)
+        })
+        .expect("started");
+        let key = new_sign_in(&trek, cx);
+        let asked = page(&trek, cx, &key).await;
+        assert_eq!(
+            asked["scope"],
+            "openid email https://www.googleapis.com/auth/documents"
+        );
+        allow(&trek, cx, &key, MAYA, &[]).await;
+        assert_eq!(addresses(&trek, cx), [MAYA], "named without asking Drive");
+        assert_eq!(google.asked("www.googleapis.com/drive"), 0);
+        trek.wait(cx, "Docs to work", |ws| {
+            matches!(ws.mcp_checks.get("googledocs"), Some(McpCheck::Works(_)))
+        })
+        .await;
+        trek.update(cx, |ws, cx| {
+            ws.set_account_app("googledocs", entry("googledrive"), true, cx)
+        });
+        let asked = page(&trek, cx, "googledocs").await;
+        assert!(asked["scope"].contains("drive.readonly"));
+        allow(&trek, cx, "googledocs", MAYA, &[]).await;
+        let maya = accounts(&trek, cx).remove(0);
+        let on: Vec<_> = (maya.apps.iter())
+            .filter(|a| a.state == AppState::On)
+            .map(|a| a.entry.id)
+            .collect();
+        assert_eq!(on, ["googledrive", "googledocs"]);
+        // "Edit your events" unticked, the list of calendars left ticked.
+        trek.update(cx, |ws, cx| {
+            ws.set_account_app("googledocs", entry("googlecalendar"), true, cx)
+        });
+        let asked = page(&trek, cx, "googledocs").await;
+        let scope = asked["scope"].replace("https://www.googleapis.com/auth/calendar.events", "");
+        let code = json!({ "email": MAYA, "scope": scope.trim() }).to_string();
+        back(cx, &asked, &[("code", &code)]).await;
+        trek.wait(cx, "the sign-in to be over", |ws| {
+            !(ws.mcp_sign_ins.get("googledocs")).is_some_and(McpSignIn::busy)
+        })
+        .await;
+        let maya = accounts(&trek, cx).remove(0);
+        let calendar = maya.app(entry("googlecalendar")).unwrap();
+        assert_eq!(calendar.state, AppState::Refused);
     });
 }
 

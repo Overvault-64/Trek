@@ -356,6 +356,11 @@ impl Workspace {
     /// What's left to do once connections changed hands: the settings saved, then what nothing
     /// uses any more deleted, and no bot left with a connection that's gone.
     pub(super) fn settle_connections(&mut self, left: Left, cx: &mut Context<Self>) {
+        // A change to one of them that was being saved goes with it.
+        let (changes, rest) = std::mem::take(&mut self.mcp_saving)
+            .into_iter()
+            .partition::<Vec<_>, _>(|s| s.changes_one_of(&left.removed));
+        self.mcp_saving = rest;
         for gone in &left.removed {
             self.mcp_checks.remove(&gone.name);
             self.cancel_mcp_sign_in(&gone.name, cx);
@@ -372,9 +377,15 @@ impl Workspace {
         for key in left.unused {
             delete_sign_in(key);
         }
+        // Queued now, so before anything a server added by the same name keeps.
+        let tokens = left.removed.clone();
+        self.keychain.push(move || {
+            for server in tokens.iter().chain(changes.iter().map(|c| &c.server)) {
+                server.forget_secrets(None);
+            }
+        });
         let now = self.settings.tools.mcp_servers.clone();
         for gone in left.removed {
-            gone.forget_secrets(None);
             // Another Microsoft account's own sign-in, kept in files of its own; the last one on
             // the sign-in Microsoft's servers share signs that out. Not from an isolated process
             // (tests, the verify app): that sign-in is in the user's own Keychain.
@@ -425,11 +436,12 @@ impl Workspace {
         }
         if family.setup().is_none() {
             // Microsoft's: another of its servers, on the sign-in the account has.
+            let taken = self.mcp_servers_and_saving();
             let servers = &mut self.settings.tools.mcp_servers;
             let Some(first) = servers.iter().find(|s| s.name == account.lead()).cloned() else {
                 return;
             };
-            let mut server = entry.another_account(servers);
+            let mut server = entry.another_account(&taken);
             mcp_catalog::share_cache(&mut server, &first);
             let name = server.name.clone();
             servers.push(server);
@@ -922,7 +934,7 @@ mod demo {
                 .filter(|e| who != WHO[3] || e.id != "gmail")
                 .collect();
             if together {
-                self.demo_sign_in(&key, who, &apps);
+                self.demo_sign_in(&key, who, &apps, mcp_accounts::scope_for(&apps));
             }
             for entry in apps {
                 let mut server = entry.another_account(&self.settings.tools.mcp_servers);
@@ -932,7 +944,10 @@ mod demo {
                         server.sign_in = key.clone();
                         server.signed_in_as = who.into();
                     }
-                    false => self.demo_sign_in(&server.name, who, &[entry]),
+                    false => {
+                        let scope = trek_agents::stand_in::scope_before(entry.id);
+                        self.demo_sign_in(&server.name, who, &[entry], scope)
+                    }
                 }
                 self.demo_works(&server.name, entry.id);
                 self.settings.tools.mcp_servers.push(server);
@@ -942,12 +957,11 @@ mod demo {
 
         /// A sign-in the stand-in knows, kept as `key` (in this process's memory): its tokens say
         /// themselves whose they are and what for.
-        fn demo_sign_in(&self, key: &str, who: &str, apps: &[&'static Entry]) {
+        fn demo_sign_in(&self, key: &str, who: &str, apps: &[&'static Entry], scope: String) {
             use base64::Engine as _;
             let Some(base) = &self.demo_google_at else {
                 return;
             };
-            let scope = mcp_accounts::scope_for(apps);
             let token = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(serde_json::json!({ "email": who, "scope": scope }).to_string());
             let saved = Saved {
@@ -964,7 +978,12 @@ mod demo {
                 scope: Some(scope),
                 who: None,
             };
-            if let Err(e) = secrets::set_mcp_sign_in(key, &saved.text()) {
+            // In the isolated app's memory, at once: the check that asked for it goes on from here.
+            use trek_core::keychain::{Stays, stays};
+            let kept = stays(Stays::Driver, || {
+                secrets::set_mcp_sign_in(key, &saved.text())
+            });
+            if let Err(e) = kept {
                 tracing::warn!("the stand-in's sign-in wasn't kept: {e:#}");
             }
         }

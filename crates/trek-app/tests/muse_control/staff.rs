@@ -36,8 +36,8 @@ async fn look(trek: &Trek, cx: &mut TestAppContext, id: &str) -> String {
 }
 
 /// The newest line of kind `kind` in the staff's trail.
-fn trail(trek: &Trek, cx: &mut TestAppContext, kind: Kind) -> Entry {
-    let all = trek.update(cx, |ws, _| ws.staff_trail().0);
+fn trail(kind: Kind) -> Entry {
+    let all = trek_core::staff::trail::read(50).0;
     all.into_iter().find(|e| e.kind == kind).expect("a line")
 }
 
@@ -75,7 +75,7 @@ fn the_staff_is_paused_at_once_and_goes_on_with_a_yes() {
         want(&trek, cx, "turn_off", off()).await.unwrap();
         assert!(paused(&trek, cx));
         // Its trail says whose doing it was.
-        let e = trail(&trek, cx, Kind::Paused);
+        let e = trail(Kind::Paused);
         assert_eq!((&*e.from, &*e.from_name), ("muse", "Muse"));
         assert!(look(&trek, cx, "").await.starts_with("It's paused."));
 
@@ -85,13 +85,13 @@ fn the_staff_is_paused_at_once_and_goes_on_with_a_yes() {
         assert!(paused(&trek, cx));
         allowed(&trek, cx, "manage_staff", on).await.1.unwrap();
         assert!(!paused(&trek, cx));
-        let e = trail(&trek, cx, Kind::Resumed);
+        let e = trail(Kind::Resumed);
         assert_eq!((&*e.from, &*e.from_name), ("you", "You, asked by Muse"));
 
         want(&trek, cx, "turn_off", off()).await.unwrap();
         undo(&trek, cx);
         assert!(!paused(&trek, cx));
-        assert_eq!(trail(&trek, cx, Kind::Resumed).from_name, "You");
+        assert_eq!(trail(Kind::Resumed).from_name, "You");
 
         // Asked first, it's a card like anything else.
         trek.update(cx, |ws, cx| ws.muse_set_mode(Mode::Ask, cx));
@@ -127,10 +127,7 @@ fn who_is_on_the_staff_and_leads_it_needs_a_yes() {
             .await
             .1
             .unwrap();
-        assert_eq!(
-            trail(&trek, cx, Kind::Changed).from_name,
-            "You, asked by Muse"
-        );
+        assert_eq!(trail(Kind::Changed).from_name, "You, asked by Muse");
         let why = want(&trek, cx, "manage_staff", two).await.unwrap_err();
         assert!(why.contains("already"), "{why}");
         // The lead reads a role as Trek's own words, in the person's requests too, so it's one
@@ -264,7 +261,7 @@ fn what_muse_asks_the_staff_is_held_to_asking() {
         let r = newest(&trek, cx);
         assert!(said.contains(&format!("[id {}]", r.id)), "{said}");
         assert!(r.muse && r.text == text);
-        let e = trail(&trek, cx, Kind::Request);
+        let e = trail(Kind::Request);
         assert_eq!(
             (&*e.from_name, &*e.trust),
             ("You, asked by Muse", "outside")
@@ -387,10 +384,7 @@ fn nothing_leaves_for_a_routine_by_muses_word() {
         let g = grok.clone();
         trek.wait_until(cx, "the routine's run", move |_, _| !g.events().is_empty())
             .await;
-        assert_eq!(
-            trail(&trek, cx, Kind::Allowed).from_name,
-            "You, asked by Muse"
-        );
+        assert_eq!(trail(Kind::Allowed).from_name, "You, asked by Muse");
 
         // Stopped, it's over for good, so that's a card too.
         let stop = json!({ "action": "stop", "staff_request": r });
