@@ -52,6 +52,8 @@ pub struct WebConfig {
     /// Where the certificate series is kept (`web-certs.json`, the user's alone); `None` keeps it in
     /// memory (tests).
     pub certs_path: Option<PathBuf>,
+    /// Keeps the series instead of a file at `certs_path`, where the host has somewhere better.
+    pub safe: Option<std::sync::Arc<dyn crate::tls::KeySafe>>,
     /// The page origins let in (`https://trekdesktop.com`); a session from any other is refused.
     pub origins: Vec<String>,
     /// Where the web remote is served: the pairing link opens it ([`REMOTE_URL`]).
@@ -65,6 +67,7 @@ impl WebConfig {
     pub fn new(certs_path: Option<PathBuf>) -> Self {
         Self {
             certs_path,
+            safe: None,
             origins: ORIGINS.iter().map(|o| o.to_string()).collect(),
             page: REMOTE_URL.to_string(),
             push_key: None,
@@ -174,7 +177,12 @@ impl WebCert {
 pub struct WebCerts {
     certs: Vec<WebCert>,
     path: Option<PathBuf>,
+    /// Where they're saved instead of at `path` ([`crate::tls::KeySafe`]).
+    safe: Option<std::sync::Arc<dyn crate::tls::KeySafe>>,
 }
+
+/// The series' name in a [`crate::tls::KeySafe`].
+const WEB_CERTS: &str = "web-certs";
 
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -195,6 +203,7 @@ impl WebCerts {
         let mut certs = Self {
             certs: Vec::new(),
             path: None,
+            safe: None,
         };
         certs.extend(now)?;
         Ok(certs)
@@ -204,8 +213,29 @@ impl WebCerts {
     /// and new ones made to reach [`HORIZON_DAYS`] from `now`. A file that doesn't read is
     /// replaced: pages paired with it pair again.
     pub fn load_or_create(path: PathBuf, now: i64) -> io::Result<Self> {
-        let certs = std::fs::read(&path)
-            .ok()
+        Self::load(path, None, now)
+    }
+
+    /// [`Self::load_or_create`], kept in `safe` instead: a file from before there was one is
+    /// moved there. An error when `safe` can't be read, and no new series then.
+    pub fn load_or_create_in(
+        path: PathBuf,
+        safe: std::sync::Arc<dyn crate::tls::KeySafe>,
+        now: i64,
+    ) -> io::Result<Self> {
+        Self::load(path, Some(safe), now)
+    }
+
+    fn load(
+        path: PathBuf,
+        safe: Option<std::sync::Arc<dyn crate::tls::KeySafe>>,
+        now: i64,
+    ) -> io::Result<Self> {
+        let kept = safe.as_ref().map(|s| s.read(WEB_CERTS)).transpose()?;
+        let kept = kept.flatten().map(String::into_bytes);
+        let moves = safe.is_some() && kept.is_none() && path.exists();
+        let certs = kept
+            .or_else(|| std::fs::read(&path).ok())
             .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
             .map(|saved| {
                 saved
@@ -228,13 +258,16 @@ impl WebCerts {
         let mut series = Self {
             certs,
             path: Some(path),
+            safe,
         };
         // One that doesn't load as an identity (a damaged file) starts the series again.
         if series.certs.iter().any(|c| c.identity().is_err()) {
             tracing::warn!("the web remote's certificates don't load; making new ones");
             series.certs.clear();
         }
-        series.extend(now)?;
+        if !series.extend(now)? && moves {
+            series.save()?;
+        }
         Ok(series)
     }
 
@@ -307,11 +340,14 @@ impl WebCerts {
                 })
                 .collect(),
         };
+        let text = serde_json::to_string(&saved).map_err(io::Error::other)?;
+        if let Some(safe) = &self.safe {
+            return crate::tls::keep_in_safe(&**safe, WEB_CERTS, &text, path);
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let bytes = serde_json::to_vec(&saved).map_err(io::Error::other)?;
-        trek_private::write(path, &bytes)
+        trek_private::write(path, text.as_bytes())
     }
 }
 

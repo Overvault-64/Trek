@@ -2313,6 +2313,7 @@ impl Sidebar {
                 })
         });
         let interrupted = self.interrupted_notice(cx);
+        let sealed = crate::seal_review::notice("seal-notice", &self.workspace, cx);
         let plugin_foot = crate::plugins::render::slot(
             trek_core::plugins::Slot::SidebarFoot,
             &self.plugin_place(cx),
@@ -2323,6 +2324,7 @@ impl Sidebar {
             .pb_2()
             .gap(px(6.))
             .children(plugin_foot)
+            .children(sealed)
             .children(interrupted)
             .children(updater.map(|u| div().pt_1().child(u)))
             .child(

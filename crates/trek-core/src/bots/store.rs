@@ -166,6 +166,20 @@ impl Avatar {
 }
 
 impl Bot {
+    /// Everything kept for it in the credential store, by name: not every store can list what
+    /// it holds, and "Delete all Trek data" leaves none of it.
+    pub fn secret_accounts(&self) -> Vec<String> {
+        let mut all = vec![
+            super::secret_account(&self.id),
+            super::reply_account(&self.id),
+            super::muse_control::account(&self.id),
+        ];
+        let school = self.trek.iter().filter_map(|t| t.school.as_ref());
+        let feeds = school.flat_map(|s| &s.feeds);
+        all.extend(feeds.map(|f| crate::ground::feeds::account(&f.id)));
+        all
+    }
+
     pub fn new(platform: Platform, name: &str) -> Bot {
         Bot {
             id: uuid::Uuid::new_v4().simple().to_string(),
@@ -601,14 +615,14 @@ pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
     write(&log_path(id), &serde_json::to_vec(log)?)
 }
 
-/// Forget a bot: its record, its log, and its credential in the keychain.
-pub fn remove(bots: &mut Vec<Bot>, id: &str) -> std::io::Result<()> {
+/// Forget a bot: its record, its log, and its credential in the keychain. The caller saves the
+/// list ([`save`]).
+pub fn remove(bots: &mut Vec<Bot>, id: &str) {
     bots.retain(|b| b.id != id);
     let _ = std::fs::remove_file(log_path(id));
     super::memory::remove(id);
     crate::desk::store::remove(id);
     super::delete_secret(id);
-    save(bots)
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -624,6 +638,26 @@ fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::super::Author;
     use super::*;
+
+    #[test]
+    fn a_bots_secrets_are_all_named() {
+        use crate::ground::feeds::{Feed, School};
+        let mut b = Bot::new(Platform::Trek, "Wren");
+        b.id = "w".into();
+        b.trek = Some(TrekBot {
+            school: Some(School {
+                feeds: vec![Feed {
+                    id: "f".into(),
+                    name: "Assignments".into(),
+                    deadlines: true,
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let all = ["bot:w", "bot-reply:w", "bot-muse:w", "bot-school:f"];
+        assert_eq!(b.secret_accounts(), all);
+    }
 
     fn msg(id: &str, conv: &str, author: Author, at: i64) -> Message {
         Message {

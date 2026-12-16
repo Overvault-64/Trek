@@ -154,7 +154,10 @@ impl BotsView {
         };
         let account_row = |o: &Offered, grouped: bool, every: bool| {
             let on = every || a.has(Conn::named(&o.name));
-            let note = if was(&o.name) && !on {
+            // What the iPhone means is said whatever else there is to say of it.
+            let note = if o.name == access::PHONE {
+                access::PHONE_MEANS.to_string()
+            } else if was(&o.name) && !on {
                 "It had this before. Give it back here.".to_string()
             } else if o.trek {
                 "Trek's tool, with its own approvals".to_string()

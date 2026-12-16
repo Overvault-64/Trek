@@ -5,6 +5,7 @@
 //! changed or gone (`save_transcript`), so long threads stay cheap to save mid-turn.
 
 mod adopted;
+mod levels;
 mod pr_checks;
 mod restart;
 mod search;
@@ -488,6 +489,8 @@ pub struct Store {
     /// The access level a thread made for an imported session starts at (`set_import_level`):
     /// the user's own default, as a new thread's. Supervised until the app says.
     import_level: Arc<Mutex<HandHolding>>,
+    /// What Trek's own list says threads may run at (`keep_levels`).
+    levels: levels::Levels,
 }
 
 const SCHEMA: &str = r#"
@@ -811,6 +814,7 @@ impl Store {
             newer_schema,
             logs: None,
             import_level: Arc::new(Mutex::new(HandHolding::Supervised)),
+            levels: Default::default(),
         })
     }
 
@@ -971,7 +975,7 @@ impl Store {
                 Self::THREAD_COLS
             ))?;
             let rows = st.query_map([], Self::row_to_thread)?;
-            rows.collect()
+            rows.map(|t| Ok(self.levels.read(t?))).collect()
         })
     }
 
@@ -987,7 +991,7 @@ impl Store {
                 Self::THREAD_COLS
             ))?;
             let rows = st.query_map([limit as i64], Self::row_to_thread)?;
-            rows.collect()
+            rows.map(|t| Ok(self.levels.read(t?))).collect()
         })
     }
 
@@ -999,7 +1003,7 @@ impl Store {
                 Self::THREAD_COLS
             ))?;
             let rows = st.query_map([parent], Self::row_to_thread)?;
-            rows.collect()
+            rows.map(|t| Ok(self.levels.read(t?))).collect()
         })
     }
 
@@ -1011,6 +1015,7 @@ impl Store {
                 Self::row_to_thread,
             )
             .optional()
+            .map(|t| t.map(|t| self.levels.read(t)))
         })
     }
 
@@ -1072,7 +1077,7 @@ impl Store {
     pub fn save_thread(&self, t: &Thread) -> Result<()> {
         let mut conn = lock(&self.conn);
         let tx = conn.transaction()?;
-        Self::save_thread_in(&tx, t)?;
+        Self::save_thread_in(&tx, &self.levels.write(t))?;
         tx.commit()?;
         Ok(())
     }
@@ -1385,7 +1390,7 @@ impl Store {
         let tx = conn.transaction()?;
         let out = found
             .iter()
-            .map(|imp| Self::upsert_one(&tx, imp, level))
+            .map(|imp| Self::upsert_one(&tx, imp, level, &self.levels))
             .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.commit()?;
         Ok(out)
@@ -1395,6 +1400,7 @@ impl Store {
         c: &Connection,
         imp: &ImportedThread,
         level: HandHolding,
+        levels: &levels::Levels,
     ) -> rusqlite::Result<Upserted> {
         let mut out = Upserted::default();
         let existing = c
@@ -1409,7 +1415,7 @@ impl Store {
             .optional()?;
         let Some(mut t) = existing else {
             if imp.skip.is_none() {
-                Self::save_thread_in(c, &Self::new_imported(c, imp, level)?)?;
+                Self::save_thread_in(c, &levels.write(&Self::new_imported(c, imp, level)?))?;
                 out.added = true;
             }
             out.left_out = imp.skip.is_some();
@@ -1575,7 +1581,11 @@ impl Store {
             .optional()?;
         let mut t = match existing {
             Some(t) => t,
-            None => Self::new_imported(&tx, imp, level)?,
+            None => {
+                let t = Self::new_imported(&tx, imp, level)?;
+                self.levels.write(&t);
+                t
+            }
         };
         if t.import_hidden.take().is_some() {
             t.archived_at = None;
@@ -1583,7 +1593,7 @@ impl Store {
         t.import_kept = true;
         Self::save_thread_in(&tx, &t)?;
         tx.commit()?;
-        Ok(t)
+        Ok(self.levels.read(t))
     }
 
     /// Archive imported threads of `source` whose session is no longer in the agent's history
@@ -1659,6 +1669,7 @@ impl Store {
             tx.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
         }
         tx.commit()?;
+        self.forget_levels(&ids);
         if let Some(logs) = &self.logs {
             let mut logs = lock(logs);
             for gone in &ids {
