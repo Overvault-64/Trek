@@ -156,10 +156,21 @@ impl Store {
         (lock(&self.levels.0).as_ref()).is_some_and(|k| !k.held.is_empty())
     }
 
-    /// Threads `ids` are deleted.
+    /// Threads `ids` are deleted: a row of one that's put back says nothing any more.
     pub(super) fn forget_levels(&self, ids: &[String]) {
-        if let Some(k) = lock(&self.levels.0).as_mut() {
-            k.held.retain(|id, _| !ids.contains(id));
+        let mut kept = lock(&self.levels.0);
+        let Some(k) = kept.as_mut() else { return };
+        k.held.retain(|id, _| !ids.contains(id));
+        let before = k.allowed.clone();
+        for set in [
+            &mut k.allowed.auto,
+            &mut k.allowed.full,
+            &mut k.allowed.muse,
+        ] {
+            set.retain(|id| !ids.contains(id));
+        }
+        if k.allowed != before {
+            (k.keep)(&k.allowed);
         }
     }
 
@@ -249,6 +260,9 @@ mod tests {
         s.delete_thread(&gone.id).unwrap();
         assert_eq!(s.held_levels().0, 2);
         assert!(s.holds_levels());
+        // And one that ran unasked is off the list, so its row put back waits like any other.
+        s.delete_thread(&theirs.id).unwrap();
+        assert!(!s.allowed_levels().full.contains(&theirs.id));
     }
 
     #[test]

@@ -21,6 +21,10 @@ use trek_core::settings::Settings;
 use trek_core::staff::bus::{self, Staff};
 use trek_remote as tr;
 
+/// How long after finding the credential store locked Trek looks again, at first and at most.
+const AGAIN: Duration = Duration::from_secs(30);
+const AGAIN_MOST: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Default)]
 pub struct SealState {
     /// `None`: the files are taken as they are (tests, and a Trek with nothing to check by).
@@ -49,6 +53,8 @@ pub struct SealState {
     no_database: bool,
     /// The owner asked to unlock the credential store, and it's being asked.
     pub unlocking: bool,
+    /// It was locked, and is looked at again from time to time.
+    looking: bool,
 }
 
 /// Something that waits for the owner.
@@ -197,7 +203,9 @@ impl Workspace {
             }
         });
         if here && since != Default::default() {
-            seals.put(|r| r.threads = self.store.allowed_levels());
+            // (Read first: the store tells the list of a change with its levels in hand.)
+            let now = self.store.allowed_levels();
+            seals.put(|r| r.threads = now);
         }
         let threads = held.unwrap_or_else(|e| {
             tracing::warn!("seal: couldn't read the threads' levels: {e:#}");
@@ -255,8 +263,11 @@ impl Workspace {
             remote.read_devices();
         }
         *self.saved_devices.borrow_mut() = None;
-        // In doubt about nothing: the list starts again from here.
-        if !self.seal_waiting() {
+        // In doubt about nothing: the list starts again from here. One that only couldn't be
+        // looked at is as good as it was.
+        if self.seal.doubt == Some(Doubt::Locked) {
+            self.seal_look_again(cx);
+        } else if !self.seal_waiting() {
             self.seal_settled();
         }
         if self.seal_waiting() {
@@ -579,6 +590,49 @@ impl Workspace {
         }
         self.seal_settled();
         cx.notify();
+    }
+
+    /// Look again from time to time while the credential store is locked, asking nothing: once
+    /// it's open, everything is as it was, without a click.
+    fn seal_look_again(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.seal.looking, true) {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            let mut wait = AGAIN;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = (wait * 2).min(AGAIN_MOST);
+                let seals = this.update(cx, |ws, _| match ws.seal.doubt {
+                    Some(Doubt::Locked) => ws.seal.seals.clone(),
+                    _ => None,
+                });
+                let Ok(Some(seals)) = seals else { break };
+                let looked = cx
+                    .background_executor()
+                    .spawn(async move { look(&seals, false) })
+                    .await;
+                let over = this.update(cx, |ws, cx| {
+                    // The owner is being asked, or has answered: that's what counts.
+                    if ws.seal.unlocking {
+                        return false;
+                    }
+                    if ws.seal.doubt != Some(Doubt::Locked) {
+                        return true;
+                    }
+                    if looked.standing == Standing::Doubted(Doubt::Locked) {
+                        return false;
+                    }
+                    ws.seal_landed(looked, cx);
+                    true
+                });
+                if !matches!(over, Ok(false)) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |ws, _| ws.seal.looking = false);
+        });
+        self.keep(task);
     }
 
     /// Let Trek read the credential store: macOS may ask the owner, on a background thread.

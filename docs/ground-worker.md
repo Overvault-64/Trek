@@ -191,7 +191,8 @@ after it.
 - A bot, a rule or a thread that says something else than the list runs as the list has it.
 - A bot that's gone from its file is put back.
 - If the list itself can't be believed, or the Keychain is locked, all bots and phones wait, and
-  threads ask first.
+  threads ask first. A locked Keychain is looked at again by itself, asking nothing, and once it's
+  open everything is as it was.
 
 One line in the sidebar says so, with Review: what's the owner's is kept, the rest removed or undone.
 Until they answer, the files keep what they say.

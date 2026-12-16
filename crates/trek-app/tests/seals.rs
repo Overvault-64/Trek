@@ -576,6 +576,46 @@ fn settings_changed_while_the_store_is_locked_stay_changed() {
 }
 
 #[test]
+fn a_locked_store_costs_nothing_and_is_looked_at_again_by_itself() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let dir = trek_core::paths::data_dir();
+        let list = std::fs::read(file("sealed.json")).unwrap();
+        let store = Arc::new(Locks {
+            kept: trek_core::seal::vault(&dir),
+            locked: AtomicBool::new(true),
+        });
+        // Nothing in the files to ask about: a script took the bot and the phone out.
+        tamper(|bots| bots.clear());
+        phones(&[]);
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.seal_now(Seals::new(&dir, store.clone(), true), cx);
+            ws
+        });
+        assert!(waits(&ws, cx).is_empty());
+        let later = |cx: &mut TestAppContext| {
+            let time = cx.executor();
+            time.advance_clock(std::time::Duration::from_secs(16 * 60));
+            cx.run_until_parked();
+        };
+        later(cx);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.seal_doubt(), Some(Doubt::Locked));
+            ws.seal_flush();
+        });
+        assert_eq!(std::fs::read(file("sealed.json")).unwrap(), list);
+        store.locked.store(false, Ordering::Relaxed);
+        later(cx);
+        assert_eq!(standing(&ws, cx), Standing::Kept);
+        assert_eq!(waits(&ws, cx), [Waits::Back(vec!["Wren".into()])]);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.bots.bots.len()), 1);
+        quit(ws, cx);
+    });
+}
+
+#[test]
 fn unlocking_brings_each_bot_back_once_and_keeps_one_made_meanwhile() {
     run(async |cx| {
         let db = Store::in_memory().unwrap();
