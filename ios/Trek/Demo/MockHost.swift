@@ -1168,7 +1168,7 @@ final class MockHost: Backend {
         items[id] = []
         add(id, .user(text: "Show me one of each native visualization, so I can check how they draw on the phone.", images: 0), at: now - 2 * m)
         if let gallery = viz.gallery { add(id, .assistant(text: gallery, streaming: false)) }
-        if let invalid = viz.invalid { add(id, .assistant(text: invalid, streaming: false)) }
+        if let mended = viz.mended { add(id, .assistant(text: mended, streaming: false)) }
         add(id, .turnEnd(tookSecs: 38))
         if let streamed = viz.streamed {
             add(id, .user(text: "And one more, drawn as you write it.", images: 0), at: now - 10_000)

@@ -556,9 +556,12 @@ struct LivePageView: UIViewRepresentable {
         /// The page's own load is under way and may go ahead; anything after it may not.
         private var loading = false
         private var heightChanges = 0
+        /// Times this page took its web process down.
+        private var crashes = 0
         private var height: CGFloat = 0
 
         func load(_ html: String, theme: LivePageTheme) {
+            if html != self.html { crashes = 0 }
             self.html = html
             self.theme = theme
             heightChanges = 0
@@ -652,6 +655,9 @@ struct LivePageView: UIViewRepresentable {
 
         /// The page crashed or was let go for memory: run it again.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // Not for ever: a page that crashes as it starts would go round and round.
+            guard crashes < 3 else { return }
+            crashes += 1
             load(html, theme: theme)
         }
     }

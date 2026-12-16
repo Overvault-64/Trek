@@ -18,6 +18,16 @@ nonisolated enum VizFormat {
         if a >= 1e9 { return compact(1e9, "B") }
         if a >= 1e6 { return compact(1e6, "M") }
         if a >= 1e4 { return compact(1e3, "K") }
+        // Too small for two decimals: its own first two digits, so it never reads as zero.
+        if a > 0, a < 1e-6 {
+            let parts = String(format: "%.1e", value).split(separator: "e")
+            return "\(parts[0].hasSuffix(".0") ? parts[0].dropLast(2) : parts[0])e\(Int(parts[1]) ?? 0)"
+        }
+        if a > 0, a < 0.01 {
+            var text = String(format: "%.\(1 - Int(log10(a).rounded(.down)))f", value)
+            while text.hasSuffix("0") { text.removeLast() }
+            return text
+        }
         let decimals = abs(value.truncatingRemainder(dividingBy: 1)) < 1e-9 ? 0
             : abs((value * 10).truncatingRemainder(dividingBy: 1)) < 1e-9 ? 1 : 2
         return group(String(format: "%.\(decimals)f", value))
@@ -32,7 +42,7 @@ nonisolated enum VizFormat {
 
     /// A tick label: as many decimals as the step needs, and no more.
     static func tick(_ value: Double, step: Double) -> String {
-        if abs(value) >= 1e4 { return number(value) }
+        if abs(value) >= 1e4 || (step > 0 && step < 1e-5) { return number(value) }
         let decimals = (0..<6).first { abs((step * pow(10, Double($0))).truncatingRemainder(dividingBy: 1)) < 1e-6 } ?? 6
         return group(String(format: "%.\(decimals)f", value))
     }
@@ -71,6 +81,9 @@ nonisolated struct VizDataTable: Equatable, Sendable {
     var columns: [String]
     var rows: [[VizCell]]
 
+    /// What a table shows for a value that isn't there.
+    static let none = "—"
+
     static func text(_ cell: VizCell) -> String {
         switch cell {
         case .number(let n): n.truncatingRemainder(dividingBy: 1) == 0 && abs(n) < 1e15 ? String(format: "%.0f", n) : "\(n)"
@@ -102,12 +115,13 @@ nonisolated struct VizDataTable: Equatable, Sendable {
             case .tick(let s): .text(s)
             }
         }
+        func value(_ v: Double?) -> VizCell { v.map(VizCell.number) ?? .text(none) }
         switch viz.content {
         case .bar(let bars, let x, let y, _):
             return VizDataTable(columns: [y ?? "Label", x ?? "Value"], rows: bars.map { [.text($0.label), .number($0.value)] })
-        case .line(let xs, let series, _, _, _):
-            return VizDataTable(columns: [""] + series.map(\.label),
-                                rows: xs.indices.map { i in [.text(xs[i])] + series.map { .number($0.values[i]) } })
+        case .line(let xs, let series, _, let x, _, _):
+            return VizDataTable(columns: [x ?? ""] + series.map(\.label),
+                                rows: xs.indices.map { i in [.text(xs[i])] + series.map { value($0.values[i]) } })
         case .donut(let parts, _):
             let total = parts.reduce(0) { $0 + $1.value }
             return VizDataTable(columns: ["Part", "Value", "Share"],
@@ -116,16 +130,16 @@ nonisolated struct VizDataTable: Equatable, Sendable {
             return VizDataTable(columns: ["Figure", "Value", "Change"], rows: tiles.map { [.text($0.label), .text($0.value), .text($0.delta ?? "")] })
         case .table(let columns, let rows):
             return VizDataTable(columns: columns, rows: rows.map(\.cells))
-        case .heatmap(let xs, let ys, let values):
-            return VizDataTable(columns: [""] + xs, rows: zip(ys, values).map { y, row in [.text(y)] + row.map { .number($0) } })
-        case .treemap(let items):
+        case .heatmap(let xs, let ys, let values, _):
+            return VizDataTable(columns: [""] + xs, rows: zip(ys, values).map { y, row in [.text(y)] + row.map(value) })
+        case .treemap(let items, _):
             let total = items.reduce(0) { $0 + $1.value }
             return VizDataTable(columns: ["Item", "Weight", "Share"],
                                 rows: items.map { [.text($0.label), .number($0.value), .text(VizFormat.share($0.value, of: total))] })
         case .timeline(let events, _, _):
             let lanes = events.contains { $0.lane != nil }
             return VizDataTable(columns: ["Event"] + (lanes ? ["Lane"] : []) + ["Start", "End"], rows: events.map { e in
-                [.text(e.label)] + (lanes ? [.text(e.lane ?? "")] : []) + [time(e.start), e.end.map(time) ?? .text("—")]
+                [.text(e.label)] + (lanes ? [.text(e.lane ?? "")] : []) + [time(e.start), e.end.map(time) ?? .text(none)]
             })
         case .flow(let nodes, let edges):
             let label = { (id: String) in nodes.first { $0.id == id }?.label ?? "" }
@@ -137,7 +151,7 @@ nonisolated struct VizDataTable: Equatable, Sendable {
         case .layers(let layers):
             return VizDataTable(columns: ["Layer", "Detail", "Contains"],
                                 rows: layers.map { [.text($0.label), .text($0.detail ?? ""), .text($0.items.joined(separator: ", "))] })
-        case .mockup:
+        case .mockup, .plain:
             return nil
         }
     }
@@ -150,11 +164,13 @@ extension Array {
 extension Visualization {
     /// A text equivalent for VoiceOver: the values too, so nothing is told by colour alone.
     var accessibleDescription: String {
-        var out = "Visualization: \(title). \(summary)"
+        let said = [title, summary == title ? "" : summary].filter { !$0.isEmpty }.joined(separator: ". ")
+        var out = "Visualization: \(said.isEmpty ? content.name : said)"
         func push(_ s: String) {
             if out.count < 4096 { out += "; " + s }
         }
         switch content {
+        case .plain(let text): push(text)
         case .mockup(let nodes):
             func visit(_ nodes: [MockNode]) {
                 for n in nodes {

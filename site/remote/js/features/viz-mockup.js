@@ -68,7 +68,7 @@ function part(node) {
       );
     }
     case 'toggle':
-      return el('div', { class: 'mk-toggle' }, el('span', { class: 'viz-grow', text }), el('span', { class: `mk-switch${node.value === 'on' ? ' on' : ''}`, style: { '--c': color } }, el('i')));
+      return el('div', { class: 'mk-toggle' }, el('span', { class: 'viz-grow', text }), el('span', { class: `mk-switch${node.value === 'on' ? ' on' : ''}${!node.tone || node.tone === 'accent' ? ' accent' : ''}`, style: { '--c': color } }, el('i')));
     case 'progress': {
       const value = node.value ?? '';
       return el(
@@ -129,5 +129,5 @@ function chrome(node) {
 
 export function mockup(viz) {
   const framed = viz.nodes.some((n) => n.kind === 'frame');
-  return el('div', { class: `viz-mock${framed ? ' framed viz-inset' : ' plain'}` }, viz.nodes.map(part));
+  return el('div', { class: `viz-scroll viz-mock${framed ? ' framed viz-inset' : ' plain'}` }, viz.nodes.map(part));
 }

@@ -3,7 +3,7 @@ import Synchronization
 
 // Native visualizations in agent answers: strict JSON in a fenced `trek-viz` block. This mirrors
 // `trek_core::visualization` (the schema, its limits, its error wording and the reading of a block
-// still being written), so a block draws, or is refused, on the phone exactly as on the Mac.
+// still being written). What this strict reader refuses still draws: `VizRead` sees to that.
 
 nonisolated enum VizTone: String, Equatable, Sendable, CaseIterable {
     case neutral, accent, positive, warning, negative, info
@@ -18,7 +18,8 @@ nonisolated struct VizMark: Equatable, Sendable {
 
 nonisolated struct VizSeries: Equatable, Sendable {
     var label: String
-    var values: [Double]
+    /// Nil: a point with no value, drawn as a gap.
+    var values: [Double?]
     var tone: VizTone?
 }
 
@@ -98,16 +99,19 @@ nonisolated struct MockNode: Equatable, Sendable {
 
 nonisolated enum VizContent: Equatable, Sendable {
     case bar(bars: [VizMark], xLabel: String?, yLabel: String?, unit: String?)
-    case line(xLabels: [String], series: [VizSeries], area: Bool, yLabel: String?, unit: String?)
+    case line(xLabels: [String], series: [VizSeries], area: Bool, xLabel: String?, yLabel: String?, unit: String?)
     case donut(parts: [VizMark], unit: String?)
     case stats(tiles: [VizTile])
     case table(columns: [String], rows: [VizRow])
-    case heatmap(xLabels: [String], yLabels: [String], values: [[Double]])
-    case treemap(items: [VizMark])
+    /// A nil value is a cell with none, drawn as a gap.
+    case heatmap(xLabels: [String], yLabels: [String], values: [[Double?]], unit: String?)
+    case treemap(items: [VizMark], unit: String?)
     case timeline(events: [VizEvent], ticks: [String]?, unit: String?)
     case flow(nodes: [VizNode], edges: [VizEdge])
     case layers(layers: [VizLayer])
     case mockup(nodes: [MockNode])
+    /// What nothing could be read from, as it was written. Only `VizRead` makes one.
+    case plain(text: String)
 
     /// The wire name of its `type`.
     var kind: String {
@@ -123,6 +127,25 @@ nonisolated enum VizContent: Equatable, Sendable {
         case .flow: "flow"
         case .layers: "layers"
         case .mockup: "mockup"
+        case .plain: "text"
+        }
+    }
+
+    /// What a picture is called when its block gave it no title.
+    var name: String {
+        switch self {
+        case .bar: "Bar chart"
+        case .line: "Line chart"
+        case .donut: "Donut chart"
+        case .stats: "Figures"
+        case .table: "Table"
+        case .heatmap: "Heatmap"
+        case .treemap: "Treemap"
+        case .timeline: "Timeline"
+        case .flow: "Flow"
+        case .layers: "Layers"
+        case .mockup: "Mockup"
+        case .plain: "Text"
         }
     }
 }
@@ -155,16 +178,6 @@ nonisolated enum VizError: Error, Equatable, Sendable {
     case json(String)
     case version(Int)
     case invalid(String)
-
-    /// What went wrong, for a reader already told "Couldn't draw this visualization".
-    var reason: String {
-        switch self {
-        case .tooLarge(let bytes):
-            String(format: "it's %.1f KiB, over the %d KiB limit", Double(bytes) / 1024, VizSchema.maxPayloadBytes / 1024)
-        case .json(let s), .invalid(let s): s
-        case .version(let v): "schema version \(v) isn't supported (expected \(VizSchema.version))"
-        }
-    }
 }
 
 nonisolated enum VizSchema {
@@ -172,23 +185,29 @@ nonisolated enum VizSchema {
     static let maxPayloadBytes = 32 * 1024
     static let maxText = 256
     static let maxMarks = 128
-    static let maxMockDepth = 6
-    static let maxAbs = 1_000_000_000_000.0
+    static let maxMockDepth = 8
+    static let maxAbs = 1_000_000_000_000_000.0
     static let maxShort = 48
     static let maxSeries = 6
     static let maxParts = 12
-    static let maxTiles = 12
-    static let maxTrend = 64
-    static let maxColumns = 12
-    static let maxRows = 64
-    static let maxTableCells = 384
-    static let maxEvents = 48
-    static let maxFlowNodes = 24
-    static let maxFlowEdges = 48
-    static let maxFlowGroups = 6
-    static let maxLayers = 8
-    static let maxLayerItems = 8
-    static let maxTabs = 8
+    static let maxTiles = 24
+    static let maxTrend = 256
+    static let maxColumns = 20
+    static let maxRows = 100
+    static let maxTableCells = 1000
+    static let maxEvents = 64
+    static let maxFlowNodes = 40
+    static let maxFlowEdges = 80
+    static let maxLayers = 12
+    static let maxLayerItems = 16
+    static let maxTabs = 12
+    /// A year of days on one line.
+    static let maxLinePoints = 366
+    static let maxHeatCells = 400
+    /// A month of days across.
+    static let maxHeatColumns = 31
+    static let maxLanes = 24
+    static let maxTicks = 400
     static let imageShapes = ["wide", "square", "tall"]
 
     /// Every `type`, in the order the agent instructions list them.
@@ -197,10 +216,10 @@ nonisolated enum VizSchema {
     /// The top-level fields each type takes.
     static let fields: [String: [String]] = [
         "bar": ["version", "title", "summary", "type", "bars", "x_label", "y_label", "unit"],
-        "heatmap": ["version", "title", "summary", "type", "x_labels", "y_labels", "values"],
-        "treemap": ["version", "title", "summary", "type", "items"],
+        "heatmap": ["version", "title", "summary", "type", "x_labels", "y_labels", "values", "unit"],
+        "treemap": ["version", "title", "summary", "type", "items", "unit"],
         "mockup": ["version", "title", "summary", "type", "nodes"],
-        "line": ["version", "title", "summary", "type", "x_labels", "series", "area", "y_label", "unit"],
+        "line": ["version", "title", "summary", "type", "x_labels", "series", "area", "x_label", "y_label", "unit"],
         "donut": ["version", "title", "summary", "type", "parts", "unit"],
         "stats": ["version", "title", "summary", "type", "tiles"],
         "table": ["version", "title", "summary", "type", "columns", "rows"],
@@ -516,9 +535,17 @@ nonisolated enum VizParse {
         }
     }
 
+    /// What the forgiving reader made of a block (viz-read.js), which holds it to the schema's
+    /// limits itself: the same shapes, with gaps where there was no value.
+    static func salvaged(_ json: JSONValue) throws -> Visualization {
+        try Decoder(bytes: [], salvaged: true).visualization(JSONItem(value: json, end: 0))
+    }
+
     /// Reads the schema's types out of JSON, failing as serde would and saying where.
     private struct Decoder {
         let bytes: [UInt8]
+        /// Reading what `VizRead` made, not what an agent wrote.
+        var salvaged = false
         typealias Node = JSONItem
 
         struct Fields {
@@ -588,6 +615,13 @@ nonisolated enum VizParse {
 
         func strings(_ n: Node) throws -> [String] { try list(n).map(string) }
         func numbers(_ n: Node) throws -> [Double] { try list(n).map(number) }
+        /// Values of which any may be missing: only `VizRead` may say so.
+        func values(_ n: Node) throws -> [Double?] {
+            try list(n).map { v in
+                if salvaged, case .null = v.value { return nil }
+                return try number(v)
+            }
+        }
 
         func variant<E: RawRepresentable & CaseIterable>(_ n: Node, _ type: E.Type) throws -> E where E.RawValue == String {
             guard case .string(let s) = n.value else { throw typeError(n, "string or map") }
@@ -609,6 +643,10 @@ nonisolated enum VizParse {
             guard case .string(let kind)? = members.last(where: { $0.key == "type" })?.value else {
                 throw VizError.json("missing or non-string `type`")
             }
+            if salvaged, kind == "text", case .string(let text)? = members.last(where: { $0.key == "text" })?.value {
+                let f = try fields(root, "struct Visualization", [], deny: false)
+                return Visualization(title: try string(required(f, "title")), summary: try string(required(f, "summary")), content: .plain(text: text), json: root.value)
+            }
             guard let allowed = VizSchema.fields[kind] else { throw VizError.json("unsupported visualization type `\(kind)`") }
             if let field = members.map(\.key).first(where: { !allowed.contains($0) }) {
                 let takes = allowed.dropFirst(4).map { "`\($0)`" }.joined(separator: ", ")
@@ -625,7 +663,7 @@ nonisolated enum VizParse {
             }
             let title = try string(required(f, "title"))
             let summary = try string(required(f, "summary"))
-            return try Decoder(bytes: bytes, at: root.end).content(kind, f, version: version, title: title, summary: summary, json: root.value)
+            return try Decoder(bytes: bytes, salvaged: salvaged, at: root.end).content(kind, f, version: version, title: title, summary: summary, json: root.value)
         }
 
         func content(_ kind: String, _ f: Fields, version: Int, title: String, summary: String, json: JSONValue) throws -> Visualization {
@@ -637,15 +675,16 @@ nonisolated enum VizParse {
                                unit: try optional(f, "unit", string))
             case "heatmap":
                 content = .heatmap(xLabels: try strings(required(f, "x_labels")), yLabels: try strings(required(f, "y_labels")),
-                                   values: try list(required(f, "values")).map(numbers))
+                                   values: try list(required(f, "values")).map(values), unit: try optional(f, "unit", string))
             case "treemap":
-                content = .treemap(items: try list(required(f, "items")).map { try mark($0, "TreemapItem", value: "weight") })
+                content = .treemap(items: try list(required(f, "items")).map { try mark($0, "TreemapItem", value: "weight") },
+                                   unit: try optional(f, "unit", string))
             case "mockup":
                 content = .mockup(nodes: try list(required(f, "nodes")).map(mockNode))
             case "line":
                 let series = try list(required(f, "series")).map { n -> VizSeries in
                     let s = try fields(n, "struct LineSeries", ["label", "values", "tone"])
-                    return VizSeries(label: try string(required(s, "label")), values: try numbers(required(s, "values")), tone: try tone(s))
+                    return VizSeries(label: try string(required(s, "label")), values: try values(required(s, "values")), tone: try tone(s))
                 }
                 var area = false
                 if let a = f.map["area"] {
@@ -653,7 +692,7 @@ nonisolated enum VizParse {
                     area = b
                 }
                 content = .line(xLabels: try strings(required(f, "x_labels")), series: series, area: area,
-                                yLabel: try optional(f, "y_label", string), unit: try optional(f, "unit", string))
+                                xLabel: try optional(f, "x_label", string), yLabel: try optional(f, "y_label", string), unit: try optional(f, "unit", string))
             case "donut":
                 content = .donut(parts: try list(required(f, "parts")).map { try mark($0, "DonutPart", value: "value") },
                                  unit: try optional(f, "unit", string))
@@ -744,25 +783,29 @@ nonisolated enum VizParse {
             try optionalText("y_label", y)
             try shortOptional("unit", unit)
             for (i, bar) in bars.enumerated() {
-                try text("bars[\(i)].label", bar.label, required: true)
+                try text("bars[\(i)].label", bar.label, required: false)
                 try number("bars[\(i)].value", bar.value)
             }
-        case .heatmap(let xs, let ys, let values):
+        case .heatmap(let xs, let ys, let values, let unit):
+            try shortOptional("unit", unit)
             if xs.isEmpty || ys.isEmpty { throw invalid("heatmap axes must be nonempty") }
-            if xs.count * ys.count > VizSchema.maxMarks { throw invalid("heatmap has more than \(VizSchema.maxMarks) cells") }
+            if xs.count > VizSchema.maxHeatColumns || xs.count * ys.count > VizSchema.maxHeatCells {
+                throw invalid("heatmap has more than \(VizSchema.maxHeatCells) cells or \(VizSchema.maxHeatColumns) columns")
+            }
             if values.count != ys.count || values.contains(where: { $0.count != xs.count }) {
                 throw invalid("heatmap values must have one row per y label and one value per x label")
             }
             for (axis, labels) in [("x_labels", xs), ("y_labels", ys)] {
-                for (i, l) in labels.enumerated() { try text("\(axis)[\(i)]", l, required: true) }
+                for (i, l) in labels.enumerated() { try text("\(axis)[\(i)]", l, required: false) }
             }
             for (r, row) in values.enumerated() {
-                for (c, v) in row.enumerated() { try number("values[\(r)][\(c)]", v) }
+                for (c, v) in row.enumerated() { try point("values[\(r)][\(c)]", v) }
             }
-        case .treemap(let items):
+        case .treemap(let items, let unit):
             try dataset("treemap", items.count)
+            try shortOptional("unit", unit)
             for (i, item) in items.enumerated() {
-                try text("items[\(i)].label", item.label, required: true)
+                try text("items[\(i)].label", item.label, required: false)
                 try number("items[\(i)].weight", item.value)
                 if item.value <= 0 { throw invalid("items[\(i)].weight must be positive") }
             }
@@ -770,30 +813,32 @@ nonisolated enum VizParse {
             if nodes.isEmpty { throw invalid("mockup nodes must be nonempty") }
             var count = 0
             for (i, node) in nodes.enumerated() { try validateNode(node, depth: 1, inFrame: false, count: &count, path: "nodes[\(i)]") }
-        case .line(let xs, let series, _, let y, let unit):
+        case .line(let xs, let series, _, let x, let y, let unit):
             if xs.count < 2 { throw invalid("line needs at least two x labels") }
-            try dataset("line x_labels", xs.count)
+            if xs.count > VizSchema.maxLinePoints { throw invalid("line has more than \(VizSchema.maxLinePoints) points") }
             try labels("x_labels", xs, brief: false)
+            try optionalText("x_label", x)
             try optionalText("y_label", y)
             try shortOptional("unit", unit)
             if series.isEmpty || series.count > VizSchema.maxSeries { throw invalid("line needs 1 to \(VizSchema.maxSeries) series") }
             for (i, s) in series.enumerated() {
-                try text("series[\(i)].label", s.label, required: true)
+                try text("series[\(i)].label", s.label, required: false)
                 if s.values.count != xs.count { throw invalid("series[\(i)] must have one value per x label") }
-                for (p, v) in s.values.enumerated() { try number("series[\(i)].values[\(p)]", v) }
+                for (p, v) in s.values.enumerated() { try point("series[\(i)].values[\(p)]", v) }
             }
         case .donut(let parts, let unit):
             if parts.isEmpty || parts.count > VizSchema.maxParts { throw invalid("donut needs 1 to \(VizSchema.maxParts) parts") }
             try shortOptional("unit", unit)
             for (i, p) in parts.enumerated() {
-                try text("parts[\(i)].label", p.label, required: true)
+                try text("parts[\(i)].label", p.label, required: false)
                 try number("parts[\(i)].value", p.value)
-                if p.value <= 0 { throw invalid("parts[\(i)].value must be positive") }
+                if p.value < 0 { throw invalid("parts[\(i)].value must not be negative") }
             }
+            if parts.allSatisfy({ $0.value == 0 }) { throw invalid("donut needs a part above 0") }
         case .stats(let tiles):
             if tiles.isEmpty || tiles.count > VizSchema.maxTiles { throw invalid("stats needs 1 to \(VizSchema.maxTiles) tiles") }
             for (i, t) in tiles.enumerated() {
-                try text("tiles[\(i)].label", t.label, required: true)
+                try text("tiles[\(i)].label", t.label, required: false)
                 try short("tiles[\(i)].value", t.value)
                 try shortOptional("tiles[\(i)].delta", t.delta)
                 if let trend = t.trend {
@@ -821,13 +866,13 @@ nonisolated enum VizParse {
             if events.isEmpty || events.count > VizSchema.maxEvents { throw invalid("timeline needs 1 to \(VizSchema.maxEvents) events") }
             try shortOptional("unit", unit)
             if let ticks {
-                if ticks.isEmpty || ticks.count > VizSchema.maxMarks { throw invalid("timeline ticks need 1 to \(VizSchema.maxMarks) labels") }
+                if ticks.isEmpty || ticks.count > VizSchema.maxTicks { throw invalid("timeline ticks need 1 to \(VizSchema.maxTicks) labels") }
                 try labels("ticks", ticks, brief: true)
                 for (i, t) in ticks.enumerated() where ticks[..<i].contains(t) { throw invalid("ticks[\(i)] repeats `\(t)`") }
             }
             var lanes: [String] = []
             for (i, e) in events.enumerated() {
-                try text("events[\(i)].label", e.label, required: true)
+                try text("events[\(i)].label", e.label, required: false)
                 if let lane = e.lane {
                     try short("events[\(i)].lane", lane)
                     if !lanes.contains(lane) { lanes.append(lane) }
@@ -838,23 +883,18 @@ nonisolated enum VizParse {
                     if end < start { throw invalid("events[\(i)] ends before it starts") }
                 }
             }
-            if lanes.count > VizSchema.maxLayers { throw invalid("timeline has more than \(VizSchema.maxLayers) lanes") }
+            if lanes.count > VizSchema.maxLanes { throw invalid("timeline has more than \(VizSchema.maxLanes) lanes") }
         case .flow(let nodes, let edges):
             if nodes.isEmpty || nodes.count > VizSchema.maxFlowNodes { throw invalid("flow needs 1 to \(VizSchema.maxFlowNodes) nodes") }
             if edges.count > VizSchema.maxFlowEdges { throw invalid("flow has more than \(VizSchema.maxFlowEdges) edges") }
-            var groups: [String] = []
             for (i, n) in nodes.enumerated() {
                 let path = "nodes[\(i)]"
                 try identifier("\(path).id", n.id)
                 if nodes[..<i].contains(where: { $0.id == n.id }) { throw invalid("\(path).id `\(n.id)` is not unique") }
-                try text("\(path).label", n.label, required: true)
+                try text("\(path).label", n.label, required: false)
                 try optionalText("\(path).detail", n.detail)
-                if let g = n.group {
-                    try short("\(path).group", g)
-                    if !groups.contains(g) { groups.append(g) }
-                }
+                try shortOptional("\(path).group", n.group)
             }
-            if groups.count > VizSchema.maxFlowGroups { throw invalid("flow has more than \(VizSchema.maxFlowGroups) groups") }
             for (i, e) in edges.enumerated() {
                 for (end, id) in [("from", e.from), ("to", e.to)] where !nodes.contains(where: { $0.id == id }) {
                     throw invalid("edges[\(i)].\(end) names no node `\(id)`")
@@ -868,11 +908,12 @@ nonisolated enum VizParse {
         case .layers(let layers):
             if layers.isEmpty || layers.count > VizSchema.maxLayers { throw invalid("layers needs 1 to \(VizSchema.maxLayers) layers") }
             for (i, l) in layers.enumerated() {
-                try text("layers[\(i)].label", l.label, required: true)
+                try text("layers[\(i)].label", l.label, required: false)
                 try optionalText("layers[\(i)].detail", l.detail)
                 if l.items.count > VizSchema.maxLayerItems { throw invalid("layers[\(i)] has more than \(VizSchema.maxLayerItems) items") }
                 try labels("layers[\(i)].items", l.items, brief: true)
             }
+        case .plain: throw invalid("text isn't a type")
         }
     }
 
@@ -880,7 +921,7 @@ nonisolated enum VizParse {
         if depth > VizSchema.maxMockDepth { throw invalid("\(path) exceeds maximum mockup depth \(VizSchema.maxMockDepth)") }
         count += 1
         if count > VizSchema.maxMarks { throw invalid("mockup has more than \(VizSchema.maxMarks) nodes") }
-        try optionalText("\(path).text", node.text)
+        if let words = node.text { try text("\(path).text", words, required: false) }
         try optionalText("\(path).value", node.value)
         if !node.kind.isContainer, !node.children.isEmpty { throw invalid("\(path) leaf node cannot have children") }
         if (node.device != nil) != (node.kind == .frame) {
@@ -890,7 +931,7 @@ nonisolated enum VizParse {
             if node.value != nil { throw invalid("\(path) \(what) cannot have a value") }
         }
         func needs(_ v: String?, _ field: String) throws {
-            if v.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? true { throw invalid("\(field) is required") }
+            if v == nil { throw invalid("\(field) is required") }
         }
         switch node.kind {
         case .row, .column:
@@ -963,7 +1004,8 @@ nonisolated enum VizParse {
 
     private static func labels(_ field: String, _ values: [String], brief: Bool) throws {
         for (i, v) in values.enumerated() {
-            if brief { try short("\(field)[\(i)]", v) } else { try text("\(field)[\(i)]", v, required: true) }
+            try text("\(field)[\(i)]", v, required: false)
+            if brief, v.unicodeScalars.count > VizSchema.maxShort { throw invalid("\(field)[\(i)] is over \(VizSchema.maxShort) characters") }
         }
     }
 
@@ -989,8 +1031,13 @@ nonisolated enum VizParse {
 
     private static func number(_ field: String, _ value: Double) throws {
         if !value.isFinite || abs(value) > VizSchema.maxAbs {
-            throw invalid("\(field) must be finite and between -1000000000000 and 1000000000000")
+            throw invalid("\(field) must be finite and between -\(VizSchema.maxAbs) and \(VizSchema.maxAbs)")
         }
+    }
+
+    private static func point(_ field: String, _ value: Double?) throws {
+        guard let value else { throw invalid("\(field) has no value") }
+        try number(field, value)
     }
 
     // MARK: A block still being written
@@ -1105,12 +1152,10 @@ nonisolated enum VizParse {
 
 /// A `trek-viz` fence as the transcript draws it.
 nonisolated enum VizBlock: Equatable, Sendable {
-    /// Closed and valid.
-    case drawn(Visualization)
+    /// Finished: whatever was written, it draws.
+    case drawn(VizDrawn)
     /// Its fence hasn't closed: what's been written so far.
     case arriving(VizParse.Partial, source: String)
-    /// Closed, but not something Trek can draw: why, and the JSON as written.
-    case invalid(reason: String, source: String)
 
     private static let cache = Mutex<[String: VizBlock]>([:])
 
@@ -1121,11 +1166,7 @@ nonisolated enum VizBlock: Equatable, Sendable {
         if let hit = cache.withLock({ $0[key] }) { return hit }
         let block: VizBlock
         if closed {
-            do {
-                block = .drawn(try VizParse.parse(payload))
-            } catch {
-                block = .invalid(reason: error.reason, source: payload)
-            }
+            block = .drawn(VizRead.read(payload))
         } else {
             block = .arriving(VizParse.partial(payload), source: payload)
         }
