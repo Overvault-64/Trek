@@ -602,6 +602,19 @@ impl Workspace {
         self.bots.staff.counted = since;
     }
 
+    /// Bot `id` is about to be removed: what it spent today stays part of everyone's.
+    pub(super) fn staff_count_gone(&mut self, id: &str) {
+        let counts = |b| self.staff().has(id) || self.events_spend(b);
+        if !self.bot(id).is_some_and(counts) {
+            return;
+        }
+        let spent = self.bot_spent_since(id, midnight());
+        if spent > 0. {
+            self.bots.staff.staff.went(&today(), spent);
+            self.staff_save();
+        }
+    }
+
     /// A new day clears what was spent: nobody stays at yesterday's limit.
     pub(super) fn staff_new_day(&mut self) {
         if self.bots.staff.counted != midnight() {
@@ -655,7 +668,9 @@ impl Workspace {
         if self.staff().paused && !self.staff().members.is_empty() {
             return Some("Staff is paused. Resume it in Staff.".into());
         }
-        let all = self.staff_money(ALL).0 + self.bots.staff.apart.values().sum::<f64>();
+        let all = self.staff_money(ALL).0
+            + self.bots.staff.apart.values().sum::<f64>()
+            + self.staff().gone_spent(&today());
         let own = self.bots.staff.apart.get(id).copied().unwrap_or(0.);
         [(id, own), (ALL, all)]
             .into_iter()

@@ -202,6 +202,28 @@ pub fn with_the_rest_of(kept: &Bot, b: &Bot) -> Bot {
     out
 }
 
+/// The threads Trek gave bot `ran` since it was `had` are bot `to`'s too, and held as they are: an
+/// edit of it made before knows nothing of them.
+pub fn threads_since(to: &mut Bot, had: &Bot, ran: &Bot) {
+    fn add(to: &mut Vec<String>, had: &[String], ran: &[String]) {
+        for t in ran {
+            if !had.contains(t) && !to.contains(t) {
+                to.push(t.clone());
+            }
+        }
+    }
+    let (Some(to), Some(had), Some(ran)) = (&mut to.trek, &had.trek, &ran.trek) else {
+        return;
+    };
+    add(&mut to.threads, &had.threads, &ran.threads);
+    add(&mut to.others, &had.others, &ran.others);
+    let of = |t: &crate::bots::store::TrekBot| t.events.clone().unwrap_or_default().threads;
+    let (had, ran) = (of(had), of(ran));
+    if ran.iter().any(|t| !had.contains(t)) {
+        add(&mut to.events.get_or_insert_default().threads, &had, &ran);
+    }
+}
+
 fn take_noise(b: &mut Bot, from: Option<&Bot>) {
     b.detail = from.map(|f| f.detail.clone()).unwrap_or_default();
     b.conversation = from.and_then(|f| f.conversation.clone());

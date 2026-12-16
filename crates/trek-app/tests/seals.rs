@@ -362,6 +362,40 @@ fn a_fork_of_an_events_thread_keeps_what_waits_and_is_on_the_list() {
     });
 }
 
+/// Work an event started while an edit of its bot waits stays the bot's, and held: over a restart,
+/// and once the owner lets the edit in.
+#[test]
+fn a_thread_started_while_an_edit_waits_stays_the_bots() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        tamper(|bots| bolder(&mut bots[0]));
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            let t = ws.bots.bots[0].trek.as_mut().unwrap();
+            t.threads.push("by-an-event".into());
+            (t.events.get_or_insert_default().threads).push("by-an-event".into());
+            ws.bot_events_most(&id, 2, cx);
+        });
+        quit(ws, cx);
+        let kept = store::load().remove(0).trek.unwrap();
+        assert!(kept.threads.contains(&"by-an-event".to_string()));
+        assert_eq!(kept.events.unwrap().threads, ["by-an-event"]);
+
+        let ws = start(cx, &db);
+        let asked = waits(&ws, cx);
+        assert_eq!(asked.len(), 1, "the edit still waits");
+        ws.update(cx, |ws, cx| ws.seal_keep(&asked[0], cx));
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.bot_events(&id).threads, ["by-an-event"]);
+            let held = ws.thread_bot("by-an-event").expect("the bot's");
+            assert_eq!(held.access.level(), HandHolding::Supervised);
+        });
+        assert_eq!(access(&ws, &id, cx).level, HandHolding::Auto);
+        quit(ws, cx);
+    });
+}
+
 #[test]
 fn a_planted_bot_and_phone_do_nothing_until_the_owner_says() {
     run(async |cx| {

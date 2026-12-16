@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Trek, open_with, run};
+use common::{Trek, launch, open_with, run};
 use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -797,6 +797,60 @@ fn what_it_spent_counts_after_its_turned_off() {
 }
 
 #[test]
+fn what_a_removed_bot_spent_stays_part_of_everyones() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &[SENTRY]);
+        let tern = another(&trek, cx, "Tern");
+        give(&trek, cx, &tern, &[SENTRY]);
+        switch(&trek, cx, &quill, On::Error).await;
+        switch(&trek, cx, &tern, On::Error).await;
+        trek.update(cx, |ws, cx| ws.bot_control(&tern, Control::Pause, cx));
+        world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+        look(&trek, cx, HOUR).await;
+        let thread = threads(&trek, cx, &quill).pop().expect("a thread");
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.staff_spent(&quill, 15.1, cx).unwrap();
+            ws.bot_remove(&quill, cx);
+            ws.bot_control(&tern, Control::Resume, cx);
+        });
+        look(&trek, cx, 2 * HOUR).await;
+        assert!(threads(&trek, cx, &tern).is_empty());
+        let halted = trek.read(cx, |ws, _| ws.events_halted(&tern));
+        assert!(halted.expect("a limit").contains("Your bots spent $15.10"));
+    });
+}
+
+/// Trek was closed while it worked, and goes on with what was cut off by itself: not with this,
+/// at its limit.
+#[test]
+fn a_relaunch_doesnt_go_on_with_it_at_its_limit() {
+    let _one = alone();
+    run(async |cx| {
+        for (spent, goes_on) in [(5.1, false), (1., true)] {
+            let (trek, world, quill) = set_up(cx, &[SENTRY]);
+            switch(&trek, cx, &quill, On::Error).await;
+            world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
+            look(&trek, cx, HOUR).await;
+            let thread = threads(&trek, cx, &quill).pop().expect("a thread");
+            trek.wait_done(cx, &thread, RunState::Idle).await;
+            trek.update(cx, |ws, cx| ws.staff_spent(&quill, spent, cx).unwrap());
+            let (db, mut settings) = trek.read(cx, |ws, _| (ws.store.clone(), ws.settings.clone()));
+            db.note_interrupted(&thread, false, None, now_ms()).unwrap();
+            settings.general.resume_interrupted = true;
+            let (again, ..) = launch(cx, db, settings);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(10));
+            cx.run_until_parked();
+            let waits = again.read_with(cx, |ws, _| ws.interrupted_notice().working);
+            assert_eq!(waits.contains(&thread), !goes_on, "at ${spent}");
+            again.update(cx, |ws, cx| ws.bot_remove(&quill, cx));
+        }
+    });
+}
+
+#[test]
 fn everyones_limit_stops_everyones_events() {
     let _one = alone();
     run(async |cx| {
@@ -952,6 +1006,47 @@ fn a_grant_taken_away_stops_it_at_once() {
         world.set(|w| w.errors.push(error(2, 80, "Boom")));
         look(&trek, cx, 5 * HOUR).await;
         assert_eq!(threads(&trek, cx, &quill).len(), 1);
+    });
+}
+
+#[test]
+fn a_connection_switched_off_and_on_while_its_read_starts_nothing() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &["gmail"]);
+        switch(&trek, cx, &quill, On::Recruiter).await;
+        world.set(|w| w.letters = vec![letter("m1", "talent@alder.example", "Hello")]);
+        trek.update(cx, |ws, cx| {
+            ws.events_tick(now_ms() + HOUR, cx);
+            ws.set_mcp_enabled("gmail", false, cx);
+            // Without the check that switching it on has, which would go to Google.
+            ws.settings.tools.mcp_servers[0].enabled = true;
+        });
+        settle(&trek, cx).await;
+        assert!(threads(&trek, cx, &quill).is_empty());
+        let w = events(&trek, cx, &quill).watch(On::Recruiter);
+        assert!(w.on && w.looked.is_none(), "it starts afresh");
+    });
+}
+
+/// Switched off in the bot's settings, what it had picked is gone for good too.
+#[test]
+fn a_removed_mailbox_is_gone_from_a_switch_thats_off() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, _, quill) = set_up(cx, &[]);
+        let mut access = Access::safe();
+        access.set_kind("gmail", true);
+        trek.update(cx, |ws, cx| {
+            ws.bot_set_access(&quill, access, cx);
+            ws.bot_event_switch(&quill, On::Recruiter, true, cx);
+            ws.bot_event_mailbox(&quill, "gmail", cx);
+            ws.bot_event_switch(&quill, On::Recruiter, false, cx);
+            ws.bots_forget_connection("gmail");
+        });
+        let kept = store::load().into_iter().find(|b| b.id == quill).unwrap();
+        let w = kept.trek.unwrap().events.unwrap().watch(On::Recruiter);
+        assert!(!w.on && w.mailbox.is_none());
     });
 }
 

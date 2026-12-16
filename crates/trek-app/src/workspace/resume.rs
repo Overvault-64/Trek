@@ -116,11 +116,17 @@ impl Workspace {
             return;
         }
         let now = self.now();
+        self.bots_ensure(cx);
+        self.staff_count_spend();
         // Not a Google agent on a personal plan: only the user may drive it, so it's offered
-        // (`trek_core::google`).
+        // (`trek_core::google`). Nor what an event started, at a day's limit or on a pause.
         let due: Vec<String> = self
             .resumable(now, |o| o.turn.may_auto_resume())
             .into_iter()
+            .filter(|id| {
+                !self.event_thread(id)
+                    || (self.bot_of_thread(id)).is_some_and(|b| self.events_halted(&b).is_none())
+            })
             .filter(|id| {
                 self.thread(id).is_none_or(|t| {
                     trek_core::google::check(

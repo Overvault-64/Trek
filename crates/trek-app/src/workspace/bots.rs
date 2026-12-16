@@ -778,6 +778,7 @@ impl Workspace {
         if let Err(e) = self.bots_are_here() {
             return self.bot_failed(id, e.to_string(), cx);
         }
+        self.staff_count_gone(id);
         // It stops first, while Trek still knows which threads are its and what it may do there.
         self.staff_drop_bot(id, cx);
         self.bot_stop_everywhere(id, cx);

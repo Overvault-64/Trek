@@ -76,6 +76,8 @@ struct Books {
     clients: Vec<String>,
     /// Answer "who is this?" with an error.
     silent: bool,
+    /// Say nothing about who signed in with a sign-in either.
+    nameless: bool,
 }
 
 struct Google {
@@ -262,7 +264,7 @@ fn answer(mut sock: std::net::TcpStream, me: &str, books: &Mutex<Books>) {
                         "expires_in": 3600, "scope": scope,
                     });
                     // Only whoever asks who it is gets told.
-                    if scope.split(' ').any(|s| s == "openid") {
+                    if scope.split(' ').any(|s| s == "openid") && !books.nameless {
                         said["id_token"] = format!(
                             "{}.{}.x",
                             part(json!({ "alg": "none" })),
@@ -851,6 +853,29 @@ fn a_sign_in_google_wont_name_still_shows_with_a_way_to_fix_it() {
         trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
         allow(&trek, cx, "gmail", MAYA, &[]).await;
         assert!(addresses(&trek, cx).iter().any(|a| a == MAYA));
+        assert!(!watches(&trek, cx, &bot));
+    });
+}
+
+/// A sign-in that doesn't say whose it is keeps the account's name in the list, and is no proof
+/// that the inbox is the one a bot was told to look in.
+#[test]
+fn a_sign_in_that_names_nobody_stops_a_bot_that_looks_in_the_inbox() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &[]).await;
+        let bot = watcher(&trek, cx);
+        let first = servers(&trek, cx)[0].sign_in.clone();
+        {
+            let mut books = google.books();
+            (books.silent, books.nameless) = (true, true);
+        }
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        allow(&trek, cx, "gmail", MAYA, &[]).await;
+        assert_ne!(servers(&trek, cx)[0].sign_in, first, "it's signed in anew");
+        assert_eq!(addresses(&trek, cx), [MAYA]);
         assert!(!watches(&trek, cx, &bot));
     });
 }

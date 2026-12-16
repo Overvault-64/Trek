@@ -13,7 +13,7 @@ use super::bot_staff::midnight;
 use super::bots::By;
 use super::ground::{self, Day};
 use super::staff_digest::{self, Options, Through};
-use gpui_kit::{AsyncApp, Context, WeakEntity};
+use gpui_kit::{AsyncApp, Context, Task, WeakEntity};
 use std::collections::{HashMap, HashSet};
 use trek_core::RunState;
 use trek_core::bots::Bot;
@@ -130,6 +130,13 @@ impl Workspace {
             }
     }
 
+    /// Whether bot `id` still watches for `on` as it did when `was` was asked for, and has what
+    /// that reads. Other reading came first, which may have taken a while.
+    fn event_still(&self, id: &str, on: On, was: &Watch) -> bool {
+        let now = self.bot_events(id).watch(on);
+        now.same(was) && self.event_has(id, on, &now)
+    }
+
     /// Who connection `mailbox` is signed in as; empty where its sign-in doesn't say.
     fn mailbox_account(&self, mailbox: &str) -> String {
         (self.settings.tools.mcp_servers.iter())
@@ -141,7 +148,7 @@ impl Workspace {
     /// Turn off every watch on a mailbox that `lost` (its connection's name, whose it was) says
     /// isn't the one the owner picked.
     fn events_lose_mailbox(&mut self, lost: impl Fn(&str, &str) -> bool) {
-        let mut off = vec![];
+        let (mut off, mut changed) = (vec![], false);
         for b in self.bots.bots.iter_mut() {
             let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
             let watch = events.and_then(|e| e.watches.get_mut(&On::Recruiter));
@@ -150,13 +157,14 @@ impl Workspace {
                 // One that was off just has none picked any more.
                 let on = w.on;
                 w.lose_mailbox();
+                changed = true;
                 match on {
                     true => off.push(b.id.clone()),
                     false => w.failed = None,
                 }
             }
         }
-        if off.is_empty() {
+        if !changed {
             return;
         }
         self.bots_save();
@@ -356,23 +364,46 @@ impl Workspace {
     /// Bot `id` was given something, or had something taken away: what it hasn't got any more
     /// rests at once, also where it's given again before the next look.
     pub(super) fn events_access_changed(&mut self, id: &str) {
+        self.events_rest(id);
+        // There may be other projects to choose from now.
+        self.bots.events.projects.remove(id);
+        self.bots.events.listing.remove(id);
+    }
+
+    /// The settings changed, a connection's switch maybe: what a bot can't read for now rests at
+    /// once, also where it's back before the next look.
+    pub(super) fn events_settings_changed(&mut self) {
+        let watching: Vec<String> = (self.bots.bots.iter())
+            .filter(|b| self.bot_watches(b))
+            .map(|b| b.id.clone())
+            .collect();
+        let mut changed = false;
+        for id in watching {
+            changed |= self.events_rest(&id);
+        }
+        if changed {
+            self.bots_save();
+        }
+    }
+
+    /// What bot `id` watches and hasn't got now rests. Whether anything changed.
+    fn events_rest(&mut self, id: &str) -> bool {
         let gone: Vec<On> = (self.bot_events(id).watches.iter())
             .filter(|(on, w)| {
                 !self.event_has(id, **on, w) || w.sources != self.event_sources(id, **on)
             })
             .map(|(on, _)| *on)
             .collect();
+        let mut changed = false;
         for on in gone {
             let events = self
                 .bot_mut(id)
                 .and_then(|b| b.trek.as_mut()?.events.as_mut());
             if let Some(w) = events.and_then(|e| e.watches.get_mut(&on)) {
-                w.rest();
+                changed |= w.rest();
             }
         }
-        // There may be other projects to choose from now.
-        self.bots.events.projects.remove(id);
-        self.bots.events.listing.remove(id);
+        changed
     }
 
     // ---------- the owner's settings ----------
@@ -752,6 +783,7 @@ async fn read(
     cx: &mut AsyncApp,
 ) -> Vec<Got> {
     let gone = || "Trek is closing.".to_string();
+    const CHANGED: &str = "What it looks in was changed meanwhile.";
     // The calendar is read once for both.
     let due = asks.iter().any(|a| a.on == On::Deadline);
     let day = match due || asks.iter().any(|a| a.on == On::Clash) {
@@ -764,10 +796,9 @@ async fn read(
             On::Error => {
                 let started = this.update(cx, |ws, _| {
                     let pick = watch.pick.clone().unwrap_or_default();
-                    // The calendars took a while: the bot may not have it any more.
-                    let through = match ws.events_sentry(id).contains(&pick.connection) {
+                    let through = match ws.event_still(id, on, &watch) {
                         true => ws.digest_through(Source::Sentry, &pick.connection),
-                        false => Err("It isn't given that connection any more.".into()),
+                        false => Err(CHANGED.into()),
                     };
                     let people = ws.device_names();
                     let over = watch.over();
@@ -782,7 +813,10 @@ async fn read(
             On::Recruiter => {
                 let mailbox = watch.mailbox.clone().unwrap_or_default();
                 let since = watch.since(now);
-                let asked = this.update(cx, |ws, cx| ws.bot_new_mail(id, &mailbox, since, cx));
+                let asked = this.update(cx, |ws, cx| match ws.event_still(id, on, &watch) {
+                    true => ws.bot_new_mail(id, &mailbox, since, cx),
+                    false => Task::ready(Err(CHANGED.into())),
+                });
                 match asked {
                     Ok(task) => task.await.map(|new| Read {
                         full: new.more,

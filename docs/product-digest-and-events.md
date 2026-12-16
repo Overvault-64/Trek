@@ -115,7 +115,9 @@ happened more than **50** times. Then Quill does this: …* The sentence after i
 
 Trek looks every 15 minutes, on this computer, for each bot with a switch on. Looking and matching
 are ordinary code (`trek_core::bots::events`): no model runs and nothing is spent until something has
-matched. Nothing is read for a bot that's paused, at its limit, or that may not start anything yet.
+matched. Nothing is read for a bot that's paused, at its limit, or that may not start anything yet,
+except that a switch turned on meanwhile reads once to learn what's there already, so that counts as
+old; never an inbox, and not while the bot is paused or at its limit.
 Then the bot starts in a thread of its own, with what happened quoted and the owner's sentence after
 it.
 

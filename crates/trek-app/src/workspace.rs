@@ -3632,6 +3632,7 @@ impl Workspace {
             self.check_for_updates(true, cx);
         }
         self.sync_remote(cx);
+        self.events_settings_changed();
         cx.notify();
     }
 
