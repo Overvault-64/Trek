@@ -58,7 +58,7 @@ test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no
   const secret = ['made', 'up', Math.random().toString(36).slice(2)].join('-');
   const until = async (what, expression) => {
     for (let i = 0; i < 100; i += 1) {
-      if (await page.run(expression)) return;
+      if (await page.run(expression).catch(() => false)) return;
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.fail(`${what}: ${await page.run('document.body.innerText')}`);
@@ -66,7 +66,9 @@ test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no
   const type = (selector, text) => `(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
   const tap = (text) => `(() => { const b = [...document.querySelectorAll('button')].find((b) => (b.textContent.trim() || b.ariaLabel) === ${JSON.stringify(text)}); b?.click(); return !!b; })()`;
 
-  await page.go(`http://localhost:${port}/remote/?demo`, 390, 'dark');
+  // The demo takes `?demo` out of its address as it starts, so it's opened from a page that stays.
+  await page.go(`http://localhost:${port}/remote/iphone/`, 390, 'dark');
+  await page.run(`location.assign('/remote/?demo')`);
   await until('the thread is listed', `document.body.innerText.includes('Needs SUMMIT_WEATHER_KEY')`);
   assert.ok(!(await page.run(`document.body.innerText.includes('this Mac')`)));
   await page.run(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Daily weather')).click()`);
