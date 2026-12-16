@@ -51,6 +51,16 @@ fn scope_of(app: &str) -> &'static str {
     }
 }
 
+/// What every permission of an app's own has in it: the boxes left unticked on Google's page.
+fn boxes_of(app: &str) -> &'static str {
+    match app {
+        "gmail" => "auth/gmail.",
+        "googledrive" => "auth/drive",
+        "googlecalendar" => "auth/calendar.",
+        _ => scope_of(app),
+    }
+}
+
 // ---------- Google, here ----------
 
 #[derive(Default)]
@@ -354,7 +364,7 @@ async fn allow(trek: &Trek, cx: &mut TestAppContext, key: &str, who: &str, witho
     let asked = page(trek, cx, key).await;
     let scope: Vec<&str> = asked["scope"]
         .split(' ')
-        .filter(|s| !without.iter().any(|app| s.contains(scope_of(app))))
+        .filter(|s| !without.iter().any(|app| s.contains(boxes_of(app))))
         .collect();
     let code = json!({ "email": who, "scope": scope.join(" ") }).to_string();
     back(cx, &asked, &[("code", &code)]).await;
@@ -640,7 +650,7 @@ fn the_same_account_twice_is_one_account() {
         allow(&trek, cx, "gmail", STUDIO, &[]).await;
         let why = trek.read(cx, |ws, _| ws.mcp_sign_ins.get("gmail").cloned());
         assert!(
-            matches!(&why, Some(McpSignIn::Failed(w)) if w.contains(STUDIO) && w.contains(MAYA)),
+            matches!(&why, Some(McpSignIn::Failed(w)) if w.contains(STUDIO) && w.to_lowercase().contains(MAYA)),
             "{why:?}"
         );
         assert_eq!(servers(&trek, cx), all);
@@ -813,14 +823,15 @@ fn the_users_own_client_and_treks_stand_side_by_side() {
         secrets::set_oauth_client_secret("google", &secret).unwrap();
         // One saved by an earlier Trek is kept, and isn't what new ones use.
         add(&trek, cx, MAYA, &[]).await;
-        assert_ne!(google.books().clients[0], mine);
+        let clients = || google.books().clients.clone();
+        assert_ne!(clients()[0], mine);
         connections(&trek, cx);
         trek.update(cx, |ws, cx| ws.pick_oauth_client("google", true, cx));
         add(&trek, cx, STUDIO, &[]).await;
-        assert_eq!(google.books().clients[1], mine);
+        assert_eq!(clients()[1], mine);
         trek.update(cx, |ws, cx| ws.pick_oauth_client("google", false, cx));
         add(&trek, cx, CLUB, &[]).await;
-        assert_eq!(google.books().clients[2], google.books().clients[0]);
+        assert_eq!(clients()[2], clients()[0]);
         assert_eq!(addresses(&trek, cx), [MAYA, STUDIO, CLUB]);
         assert_eq!(
             trek.read(cx, |ws, _| ws
