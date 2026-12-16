@@ -341,7 +341,9 @@ fn an_inbox_switched_on_in_the_file_isnt_read_until_the_owner_says() {
         let id = set_up(cx, &db);
         let mut s = Settings::load();
         let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
-        s.tools.mcp_servers = vec![McpServerConfig::http("gmail", gmail, vec![])];
+        let mut server = McpServerConfig::http("gmail", gmail, vec![]);
+        server.signed_in = true;
+        s.tools.mcp_servers = vec![server];
         s.save().unwrap();
         // The owner gave it the inbox, to use when they ask.
         let ws = start(cx, &db);
