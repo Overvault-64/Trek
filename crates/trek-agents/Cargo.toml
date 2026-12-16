@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# A stand-in for Google's addresses (`stand_in`), for tests and the verify app.
+stand-ins = []
+
 [dependencies]
 trek-core.workspace = true
 trek-private.workspace = true

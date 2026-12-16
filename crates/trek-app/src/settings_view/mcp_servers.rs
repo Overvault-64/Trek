@@ -18,6 +18,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use trek_core::mcp_accounts::{self, Family, Group, Row};
 use trek_core::mcp_catalog::{self, Access, Entry};
 use trek_core::settings::McpServerConfig;
 
@@ -362,7 +363,7 @@ impl SettingsView {
     }
 
     /// Server `i`'s tools, each with its switch, in its details.
-    fn mcp_tools_panel(
+    pub(super) fn mcp_tools_panel(
         &self,
         i: usize,
         m: &McpServerConfig,
@@ -471,97 +472,116 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// The user's own servers: a row for each, with its details under the one that's open.
+    /// The user's own servers: a row for each, with its details under the one that's open; and
+    /// a block for a family of them, with its accounts (`mcp_groups`).
     pub(super) fn mcp_server_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.check_unchecked_mcp_servers(cx);
         let ws = self.workspace.read(cx);
-        let servers = ws.settings.tools.mcp_servers.clone();
-        let (checks, sign_ins) = (ws.mcp_checks.clone(), ws.mcp_sign_ins.clone());
-        servers
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let (check, sign_in) = (checks.get(&m.name), sign_ins.get(&m.name));
-                let open = self.mcp_open.as_deref() == Some(m.name.as_str());
-                let name = m.name.clone();
-                let controls = h_flex()
-                    .gap_1()
-                    .children(
-                        self.mcp_next_step(i, m, check, sign_in, cx)
-                            .map(|step| div().pr_1().child(step)),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("mcp-details-{i}")))
-                            .small()
-                            .ghost()
-                            .label(if open { "Hide" } else { "Details" })
-                            .accessibility_label(format!("{}'s details", m.name))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.toggle_mcp_details(&name, window, cx)
-                            })),
-                    )
-                    .child(
-                        div().pl_1().child(
-                            Switch::new(SharedString::from(format!("mcp-on-{i}")))
-                                .checked(m.enabled)
-                                .on_click(cx.listener(move |this, v: &bool, _, cx| {
-                                    let v = *v;
-                                    this.workspace.update(cx, |ws, cx| {
-                                        if let Some(m) = ws.settings.tools.mcp_servers.get_mut(i) {
-                                            m.enabled = v;
-                                        }
-                                        ws.save_settings(cx);
-                                    })
-                                })),
-                        ),
-                    );
-                let (_, _, detail) = server_status(m, check, sign_in);
-                // A listed server has its maker's name; whose account it is stands beside it
-                // where the status line doesn't say.
-                let shown = match mcp_catalog::of(m) {
-                    Some(entry) if entry.takes_accounts() || entry.id == m.name => {
-                        entry.name.to_string()
-                    }
-                    _ => m.name.clone(),
-                };
-                let who = m.signed_in_as.trim();
-                let who = (!who.is_empty() && !detail.is_some_and(|d| d.contains(who)))
-                    .then(|| who.to_string());
-                let title = h_flex().gap(px(8.)).child(shown).children(who.map(|who| {
-                    div()
-                        .text_size(px(text::BODY))
-                        .font_normal()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(who)
-                }));
-                let row = Self::integration(
-                    Self::mcp_mark(m, cx),
-                    title,
-                    "",
-                    Self::mcp_server_status(i, m, check, sign_in, cx),
-                    controls,
-                    cx,
-                );
-                if !open {
-                    return row;
-                }
-                v_flex()
-                    .w_full()
-                    .child(row)
-                    .child(self.mcp_details(i, m, check, &servers, cx))
-                    .into_any_element()
+        let mut rows = mcp_accounts::rows(&ws.settings.tools.mcp_servers);
+        // A first account is there from its sign-in on.
+        for family in [Family::Google, Family::Microsoft] {
+            let here = |r: &Row| matches!(r, Row::Group(g) if g.family == family);
+            if !rows.iter().any(here) && !ws.new_account_sign_ins(family).is_empty() {
+                let accounts = vec![];
+                rows.push(Row::Group(Group { family, accounts }));
+            }
+        }
+        rows.into_iter()
+            .filter_map(|row| match row {
+                Row::Group(group) => Some(self.mcp_group(&group, cx)),
+                Row::One(name) => self.mcp_server_row(&name, cx),
             })
             .collect()
     }
 
+    /// The row of a connection by itself.
+    fn mcp_server_row(&mut self, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ws = self.workspace.read(cx);
+        let servers = ws.settings.tools.mcp_servers.clone();
+        let (checks, sign_ins) = (ws.mcp_checks.clone(), ws.mcp_sign_ins.clone());
+        let i = servers.iter().position(|s| s.name == name)?;
+        let m = &servers[i];
+        let (check, sign_in) = (checks.get(&m.name), sign_ins.get(&m.name));
+        let open = self.mcp_open.as_deref() == Some(m.name.as_str());
+        let name = m.name.clone();
+        let controls = h_flex()
+            .gap_1()
+            .children(
+                self.mcp_next_step(i, m, check, sign_in, cx)
+                    .map(|step| div().pr_1().child(step)),
+            )
+            .child(
+                Button::new(SharedString::from(format!("mcp-details-{i}")))
+                    .small()
+                    .ghost()
+                    .label(if open { "Hide" } else { "Details" })
+                    .accessibility_label(format!("{}'s details", m.name))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_mcp_details(&name, window, cx)
+                    })),
+            )
+            .child(
+                div().pl_1().child(
+                    Switch::new(SharedString::from(format!("mcp-on-{i}")))
+                        .checked(m.enabled)
+                        .on_click(cx.listener(move |this, v: &bool, _, cx| {
+                            let v = *v;
+                            this.workspace.update(cx, |ws, cx| {
+                                if let Some(m) = ws.settings.tools.mcp_servers.get_mut(i) {
+                                    m.enabled = v;
+                                }
+                                ws.save_settings(cx);
+                            })
+                        })),
+                ),
+            );
+        let (_, _, detail) = server_status(m, check, sign_in);
+        // A listed server has its maker's name; whose account it is stands beside it
+        // where the status line doesn't say.
+        let shown = match mcp_catalog::of(m) {
+            Some(entry) if entry.takes_accounts() || entry.id == m.name => entry.name.to_string(),
+            _ => m.name.clone(),
+        };
+        let who = m.signed_in_as.trim();
+        let who =
+            (!who.is_empty() && !detail.is_some_and(|d| d.contains(who))).then(|| who.to_string());
+        let title = h_flex().gap(px(8.)).child(shown).children(who.map(|who| {
+            div()
+                .text_size(px(text::BODY))
+                .font_normal()
+                .text_color(cx.theme().muted_foreground)
+                .child(who)
+        }));
+        let row = Self::integration(
+            Self::mcp_mark(m, cx),
+            title,
+            "",
+            Self::mcp_server_status(i, m, check, sign_in, cx),
+            controls,
+            cx,
+        );
+        if !open {
+            return Some(row);
+        }
+        let details = self.mcp_details(i, m, check, true, cx);
+        Some(
+            v_flex()
+                .w_full()
+                .child(row)
+                .child(details)
+                .into_any_element(),
+        )
+    }
+
     /// Server `i`'s details, under its row: what it runs or its address (or the fields to
-    /// change that), what can be done with it, and its tools.
-    fn mcp_details(
+    /// change that), what can be done with it, and its tools. `another`: it offers another
+    /// account, which a block of several has at its top.
+    pub(super) fn mcp_details(
         &self,
         i: usize,
         m: &McpServerConfig,
         check: Option<&McpCheck>,
-        servers: &[McpServerConfig],
+        another: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -604,14 +624,7 @@ impl SettingsView {
             super::shown::text(&m.summary());
             super::shown::text(&sends.join(" "));
         }
-        // The last account of a kind that signs in, working, offers another.
-        let another = mcp_catalog::of(m).filter(|e| {
-            e.takes_accounts()
-                && matches!(check, Some(McpCheck::Works(_)))
-                && e.accounts(servers)
-                    .last()
-                    .is_some_and(|last| last.name == m.name)
-        });
+        let another = mcp_catalog::of(m).filter(|e| another && e.takes_accounts());
         let signs_out = next_step(m, check, None) == NextStep::SignOut;
         let named = || m.name.clone();
         let actions = h_flex()
@@ -651,8 +664,9 @@ impl SettingsView {
                     .icon(IconName::Plus)
                     .label("Add account")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.workspace
-                            .update(cx, |ws, cx| ws.add_mcp_account(entry, cx))
+                        this.workspace.update(cx, |ws, cx| {
+                            ws.add_mcp_account(entry, cx);
+                        })
                     }))
             }))
             .when(signs_out, |el| {

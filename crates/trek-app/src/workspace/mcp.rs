@@ -11,6 +11,7 @@ use trek_agents::mcp_oauth::{self, Begun};
 use trek_agents::mcp_remote::{self, Target};
 use trek_agents::{McpServer, McpTransport};
 use trek_core::ground::elsewhere::{self, Look, Now};
+use trek_core::mcp_accounts::{self, Family};
 use trek_core::settings::{McpServerConfig, SignInClient};
 use trek_core::staff;
 
@@ -49,7 +50,7 @@ impl McpSignIn {
         !matches!(self, McpSignIn::Failed(_))
     }
 
-    fn id(&self) -> Option<u64> {
+    pub(super) fn id(&self) -> Option<u64> {
         match self {
             McpSignIn::Starting(id)
             | McpSignIn::Waiting { id, .. }
@@ -77,7 +78,7 @@ enum Step {
 
 /// Open a server's sign-in page in the user's browser. A capture run opens nothing on the
 /// user's desktop: it logs the page, for the run's driver to follow.
-fn open_sign_in_page(url: &str, cx: &App) {
+pub(crate) fn open_sign_in_page(url: &str, cx: &App) {
     #[cfg(feature = "shots")]
     if std::env::var_os("TREK_SHOT_DIR").is_some() {
         tracing::info!("mcp sign-in: the browser would open {url}");
@@ -105,7 +106,7 @@ pub(super) fn sign_in_for_muse(name: &str) {
 }
 
 /// Whether the sign-in to `name` that's beginning is one of those, which it then was.
-fn is_for_muse(name: &str) -> bool {
+pub(super) fn is_for_muse(name: &str) -> bool {
     let mut all = FOR_MUSE.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|(_, at)| at.elapsed() < MUSE_SIGN_IN);
     let before = all.len();
@@ -113,7 +114,13 @@ fn is_for_muse(name: &str) -> bool {
     all.len() < before
 }
 
-fn from_phone(name: &str, set: Option<bool>) -> bool {
+/// A number no other sign-in under way has.
+pub(super) fn next_sign_in() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(super) fn from_phone(name: &str, set: Option<bool>) -> bool {
     let mut names = FROM_PHONE.lock().unwrap_or_else(|e| e.into_inner());
     let names = names.get_or_insert_with(Default::default);
     match set {
@@ -221,19 +228,29 @@ fn filter_line(s: &McpServerConfig, guard: bool, command: &str, args: &[String])
 /// and so is one whose tools come late (`mcp_catalog::LateTools`), for the agents that don't look;
 /// a remote server that goes through Trek is swapped for `trek-mcp remote` by `session_mcp`,
 /// which has the session's channel to give it.
-pub fn session_server_of(s: &McpServerConfig, trek_mcp: Option<&str>) -> McpServer {
+///
+/// `whose`: the account it is, where the user has several of it: each tool then says so.
+pub fn session_server_of(
+    s: &McpServerConfig,
+    trek_mcp: Option<&str>,
+    whose: Option<String>,
+) -> McpServer {
     let plain = mcp_server_of(s);
     match (&plain.transport, trek_mcp) {
         (McpTransport::Stdio { command, args, env }, Some(bin))
-            if !s.off_tools.is_empty() || trek_core::mcp_catalog::late_tools(s).is_some() =>
+            if !s.off_tools.is_empty()
+                || whose.is_some()
+                || trek_core::mcp_catalog::late_tools(s).is_some() =>
         {
+            let mut env = env.clone();
+            env.extend(whose.map(|w| (mcp_accounts::WHOSE_ENV.to_string(), w)));
             McpServer {
                 tool_timeout_secs: plain.tool_timeout_secs,
                 ..McpServer::stdio(
                     s.name.clone(),
                     bin,
                     filter_line(s, false, command, args),
-                    env.clone(),
+                    env,
                 )
             }
         }
@@ -256,6 +273,8 @@ pub fn guarded_server(
     };
     let mut env = env.clone();
     env.extend(channel);
+    // A bot given two mailboxes has to know them apart as anyone does.
+    env.extend(mcp_accounts::whose(s).map(|w| (mcp_accounts::WHOSE_ENV.to_string(), w)));
     // Time for the owner's card, and for the call itself where that may run long.
     let card = super::bot_access::TOOL_TIMEOUT_SECS;
     McpServer {
@@ -267,6 +286,11 @@ pub fn guarded_server(
             env,
         )
     }
+}
+
+/// What an agent is told connection `s` is, where it's one of several accounts that are on.
+pub(super) fn whose_of_several(all: &[McpServerConfig], s: &McpServerConfig) -> Option<String> {
+    mcp_accounts::whose(s).filter(|_| mcp_accounts::one_of_several(all, s))
 }
 
 /// `trek-mcp remote` for the user's server `name`, with the session's channel (`env`).
@@ -282,6 +306,7 @@ pub fn remote_server(name: &str, trek_mcp: &str, env: Vec<(String, String)>) -> 
 pub(super) fn target_of(s: &McpServerConfig) -> Option<Target> {
     Some(Target {
         name: s.name.clone(),
+        sign_in: s.sign_in_key().to_string(),
         url: s.url.clone()?,
         headers: s.resolved_headers(),
         signed_in: s.signed_in,
@@ -388,7 +413,8 @@ impl Workspace {
         // outside (`super::bot_access`).
         let guard = bot.as_ref().map(|_| name.to_string());
         let Some(b) = bot.filter(|_| !listing) else {
-            return ask_server(config, listing, tool, arguments, reply, guard);
+            let whose = whose_of_several(&self.settings.tools.mcp_servers, &config);
+            return ask_server(config, listing, tool, arguments, reply, guard, whose);
         };
         let thread = call.thread.clone();
         let server = name.to_string();
@@ -405,7 +431,7 @@ impl Workspace {
                 let (asked, args) = (tool.clone(), arguments.clone());
                 return self.bot_ruled(&thread, &b, &server, &asked, &args, None, cx, {
                     move |ok| match ok {
-                        Ok(()) => ask_server(config, false, tool, arguments, reply, guard),
+                        Ok(()) => ask_server(config, false, tool, arguments, reply, guard, None),
                         Err(why) => fail(why),
                     }
                 });
@@ -427,9 +453,9 @@ impl Workspace {
                             read_event(config.clone(), look, tx);
                             trek_core::runtime().spawn(async move {
                                 match rx.recv().await.ok().flatten() == Some(before) {
-                                    true => {
-                                        ask_server(config, false, tool, arguments, reply, guard)
-                                    }
+                                    true => ask_server(
+                                        config, false, tool, arguments, reply, guard, None,
+                                    ),
                                     false => fail(elsewhere::CHANGED.into()),
                                 }
                             });
@@ -463,7 +489,8 @@ fn read_event(
 /// Ask the user's remote server `config` for its tools (`listing`) or to run `tool`, and reply
 /// with its answer. `guard`: a bot's session, whose list leaves out what Trek can't read and
 /// what's never a bot's (`trek_core::staff`), and which reads what other people wrote (a
-/// calendar, mail, a job board) as a quote.
+/// calendar, mail, a job board) as a quote. `whose`: the account it is, said in each tool listed.
+#[allow(clippy::too_many_arguments)]
 fn ask_server(
     config: McpServerConfig,
     listing: bool,
@@ -471,6 +498,7 @@ fn ask_server(
     arguments: Value,
     reply: async_channel::Sender<Reply>,
     guard: Option<String>,
+    whose: Option<String>,
 ) {
     let fail = {
         let reply = reply.clone();
@@ -509,6 +537,10 @@ fn ask_server(
                                 _ => t,
                             }
                         })
+                        .map(|t| match &whose {
+                            Some(whose) => mcp_accounts::told_in(t, whose),
+                            None => t,
+                        })
                         .collect();
                     json!({ "tools": on })
                 })
@@ -540,7 +572,8 @@ fn ask_server(
 
 impl Workspace {
     /// Add a listed server (`trek_core::mcp_catalog`), unless it's there: one that signs in
-    /// opens its sign-in straight away; one that's open or takes a token is checked.
+    /// opens its sign-in straight away; one that's open or takes a token is checked. An app of
+    /// the one Google (or Microsoft) account that's here is switched on there.
     pub fn add_listed_mcp_server(
         &mut self,
         entry: &'static trek_core::mcp_catalog::Entry,
@@ -549,6 +582,15 @@ impl Workspace {
         if entry.added(&self.settings.tools.mcp_servers) {
             return;
         }
+        if let Some(family) = Family::of_entry(entry).filter(|f| f.has_apps())
+            && let [account] = mcp_accounts::group(&self.settings.tools.mcp_servers, family)
+                .accounts
+                .as_slice()
+            && account.signed_in
+        {
+            let name = account.lead().to_string();
+            return self.set_account_app(&name, entry, true, cx);
+        }
         self.settings.tools.mcp_servers.push(entry.server());
         self.save_settings(cx);
         self.after_listed_added(entry, entry.id, cx);
@@ -556,14 +598,14 @@ impl Workspace {
 
     /// Add another account of listed server `entry` (a second Gmail, say): a connection of its
     /// own at the same address (`gmail-2`), which signs in straight away. Bots' access gives it
-    /// on its own or with every account of its kind.
+    /// on its own or with every account of its kind. The connection's name.
     pub fn add_mcp_account(
         &mut self,
         entry: &'static trek_core::mcp_catalog::Entry,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<String> {
         if !entry.takes_accounts() {
-            return;
+            return None;
         }
         let server = entry.another_account(&self.settings.tools.mcp_servers);
         let name = server.name.clone();
@@ -574,6 +616,7 @@ impl Workspace {
             trek_core::mcp_catalog::Access::DeviceCode => self.sign_in_mcp_server(&name, cx),
             _ => self.after_listed_added(entry, &name, cx),
         }
+        Some(name)
     }
 
     /// Add a listed server with what the user filled in for what it asks (`Entry::asks`, in
@@ -653,43 +696,24 @@ impl Workspace {
         entry: &'static trek_core::mcp_catalog::Entry,
         cx: &mut Context<Self>,
     ) {
-        let (id, secret) = (id.trim().to_string(), secret.trim().to_string());
-        if id.is_empty() {
-            return;
-        }
-        self.settings.tools.set_oauth_client(vendor, &id);
-        self.save_settings(cx);
-        let vendor = vendor.to_string();
-        let saved = trek_core::runtime().spawn_blocking(move || match secret.is_empty() {
-            true => trek_core::settings::secrets::delete_oauth_client_secret(&vendor),
-            false => {
-                if let Err(e) =
-                    trek_core::settings::secrets::set_oauth_client_secret(&vendor, &secret)
-                {
-                    tracing::warn!("couldn't keep the {vendor} client's secret: {e:#}");
+        let at = vendor.to_string();
+        self.keep_oauth_client(vendor, id, secret, cx, move |this, cx| {
+            // Given for one of Google's apps, it's the one they're signed in with from now on;
+            // Google Cloud's servers use it whatever is picked for those.
+            if Family::of_entry(entry).is_some_and(|f| f.setup().is_some()) {
+                this.pick_oauth_client(&at, true, cx);
+            }
+            let there = (this.settings.tools.mcp_servers.iter())
+                .find(|s| entry.is(s))
+                .map(|s| s.name.clone());
+            match there {
+                Some(name) => {
+                    this.cancel_mcp_sign_in(&name, cx);
+                    this.sign_in_mcp_server(&name, cx);
                 }
+                None => this.add_listed_mcp_server(entry, cx),
             }
         });
-        let task = cx.spawn(async move |this, cx| {
-            let _ = saved.await;
-            let _ = this.update(cx, |this, cx| {
-                let there = this
-                    .settings
-                    .tools
-                    .mcp_servers
-                    .iter()
-                    .find(|s| entry.is(s))
-                    .map(|s| s.name.clone());
-                match there {
-                    Some(name) => {
-                        this.cancel_mcp_sign_in(&name, cx);
-                        this.sign_in_mcp_server(&name, cx);
-                    }
-                    None => this.add_listed_mcp_server(entry, cx),
-                }
-            });
-        });
-        self.keep(task);
     }
 
     /// Forget the client the user made with `vendor` (its ID here, its secret in the Keychain):
@@ -711,8 +735,9 @@ impl Workspace {
     /// Sign in to remote server `name` in the user's browser: find its sign-in, register Trek
     /// with it, open the page, wait for the browser to come back, and keep what it gives in
     /// the Keychain. `mcp_sign_ins` says how far it's got; signed in, the server is checked.
+    ///
+    /// One of a Google account's apps signs the whole account in ([`Self::sign_in_account`]).
     pub fn sign_in_mcp_server(&mut self, name: &str, cx: &mut Context<Self>) {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let Some(config) = self
             .settings
             .tools
@@ -725,6 +750,9 @@ impl Workspace {
         };
         if self.mcp_sign_ins.get(name).is_some_and(McpSignIn::busy) {
             return;
+        }
+        if Family::of(&config).is_some_and(|f| f.setup().is_some()) {
+            return self.sign_in_connected_account(name, &[], cx);
         }
         use trek_core::mcp_catalog::{self, Access};
         let access = mcp_catalog::of(&config).map(|e| e.access);
@@ -753,7 +781,7 @@ impl Workspace {
         let Some(url) = config.url.clone().or(device.then(String::new)) else {
             return;
         };
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let id = next_sign_in();
         self.mcp_sign_ins
             .insert(name.to_string(), McpSignIn::Starting(id));
         cx.notify();
@@ -810,11 +838,15 @@ impl Workspace {
                     id,
                     secret,
                     scope: Some(scope.to_string()),
+                    shared: false,
+                    hint: None,
                 },
                 SignInClient::Trek(trek) => mcp_oauth::OwnClient {
                     id: trek.id.to_string(),
                     secret: Some(trek.secret.to_string()),
                     scope: Some(scope.to_string()),
+                    shared: false,
+                    hint: None,
                 },
             });
             let step = match mcp_oauth::begin_with(&url, was.as_ref(), own.as_ref()).await {
@@ -937,51 +969,12 @@ impl Workspace {
         }
     }
 
-    /// Remove server `name`, its tokens with it.
+    /// Remove server `name`, its tokens with it (a sign-in other connections use stays theirs).
     pub fn remove_mcp_server(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(i) = self
-            .settings
-            .tools
-            .mcp_servers
-            .iter()
-            .position(|s| s.name == name)
-        else {
-            return;
-        };
-        let gone = self.settings.tools.mcp_servers.remove(i);
-        // Its tokens go with it.
-        gone.forget_secrets(None);
-        self.mcp_checks.remove(&gone.name);
-        self.cancel_mcp_sign_in(&gone.name, cx);
-        mcp_remote::forget(&gone.name);
-        // A sign-in being renewed right now doesn't come back once it lands: deleted again,
-        // after it (`mcp_oauth::in_turn`).
-        if gone.signed_in {
-            let name = gone.name.clone();
-            let deleted = mcp_oauth::in_turn(&gone.name, move || {
-                trek_core::settings::secrets::delete_mcp_sign_in(&name)
-            });
-            trek_core::runtime().spawn(deleted);
+        let left = mcp_accounts::remove(&mut self.settings.tools.mcp_servers, &[name.to_string()]);
+        if !left.removed.is_empty() {
+            self.settle_connections(left, cx);
         }
-        // Another Microsoft account's own sign-in, kept in files of its own; the last one on
-        // the sign-in Microsoft's servers share signs that out. Not from an isolated process
-        // (tests, the verify app): that sign-in is in the user's own Keychain.
-        let last =
-            trek_core::mcp_catalog::last_shared_sign_in(&gone, &self.settings.tools.mcp_servers)
-                && !trek_core::paths::isolated();
-        let files = gone.clone();
-        trek_core::runtime().spawn_blocking(move || {
-            trek_core::mcp_catalog::forget_account_files(&files);
-            if last && !trek_core::mcp_catalog::log_out_shared(&files) {
-                tracing::warn!(
-                    "couldn't sign {} out of Microsoft's shared sign-in",
-                    files.name
-                );
-            }
-        });
-        // No bot keeps it: the next account added may be given its name.
-        self.bots_forget_connection(&gone.name);
-        self.save_settings(cx);
     }
 
     /// Switch server `name` on or off for the sessions that start after; one switched on is
@@ -996,7 +989,16 @@ impl Workspace {
         else {
             return;
         };
-        server.enabled = on;
+        // One its account's sign-in doesn't give asks for it.
+        if on
+            && !server.signed_in
+            && (server.refused || !server.signed_in_as.is_empty())
+            && let Some(entry) = trek_core::mcp_catalog::of(server)
+            && Family::of_entry(entry).is_some_and(|f| f.setup().is_some())
+        {
+            return self.set_account_app(name, entry, true, cx);
+        }
+        (server.enabled, server.resumes) = (on, false);
         self.save_settings(cx);
         if on {
             self.check_mcp_server(name, cx);
@@ -1045,7 +1047,7 @@ impl Workspace {
         server.enabled = old.enabled;
         if server.url == old.url && server.command == old.command {
             server.off_tools = old.off_tools.clone();
-            (server.signed_in, server.signed_in_as) = (old.signed_in, old.signed_in_as.clone());
+            server.keep_sign_in_of(&old);
         }
         // What wasn't typed again stays as it was (its token in the Keychain).
         for h in &old.headers {
@@ -1087,6 +1089,7 @@ impl Workspace {
         if let Some(work) = self.mcp_sign_in_work.remove(name) {
             work.abort();
         }
+        self.mcp_asks.remove(name);
         if self.mcp_sign_ins.remove(name).is_some() {
             cx.notify();
         }
@@ -1096,24 +1099,28 @@ impl Workspace {
     /// the server as it is again.
     pub fn sign_out_mcp_server(&mut self, name: &str, cx: &mut Context<Self>) {
         self.cancel_mcp_sign_in(name, cx);
-        let Some(server) = self
-            .settings
-            .tools
-            .mcp_servers
-            .iter_mut()
-            .find(|s| s.name == name)
-        else {
+        let account = self.account_of(name).map(|(_, a)| a);
+        let servers = &mut self.settings.tools.mcp_servers;
+        // One of several apps of an account: it's off, and the account goes on with the others.
+        let stays = account.is_some_and(|a| {
+            (servers.iter()).any(|s| s.name != name && s.signed_in && a.has(&s.name))
+        });
+        let Some(server) = servers.iter_mut().find(|s| s.name == name) else {
             return;
         };
-        (server.signed_in, server.signed_in_as) = (false, String::new());
+        let key = server.sign_in_key().to_string();
+        (server.signed_in, server.refused) = (false, false);
+        server.sign_in.clear();
+        match stays {
+            true => (server.enabled, server.resumes) = (false, false),
+            false => server.signed_in_as.clear(),
+        }
+        let unused = !(servers.iter()).any(|s| s.signed_in && s.sign_in_key() == key);
         mcp_remote::forget(name);
-        // After a renewal under way, so it can't write the sign-in back (`mcp_oauth::in_turn`).
-        let gone = name.to_string();
-        let deleted = mcp_oauth::in_turn(name, move || {
-            trek_core::settings::secrets::delete_mcp_sign_in(&gone)
-        });
-        trek_core::runtime().spawn(deleted);
         self.save_settings(cx);
+        if unused {
+            super::mcp_accounts::delete_sign_in(key);
+        }
         self.check_mcp_server(name, cx);
     }
 
@@ -1171,7 +1178,7 @@ impl Workspace {
                 let server = mcp_server_of(&config);
                 // Read so a sign-in only an older build of Trek could read is found locked.
                 if config.signed_in && config.is_http() {
-                    let _ = trek_core::settings::secrets::mcp_sign_in(&config.name);
+                    let _ = trek_core::settings::secrets::mcp_sign_in(config.sign_in_key());
                 }
                 (server, config.locked_secrets())
             })
@@ -1320,7 +1327,7 @@ mod tests {
         let colab = trek_core::mcp_catalog::by_id("googlecolab").unwrap();
         let late = &trek_core::mcp_catalog::COLAB;
         let mut server = colab.server();
-        let session = session_server_of(&server, Some("/trek-mcp"));
+        let session = session_server_of(&server, Some("/trek-mcp"), None);
         assert_eq!(session.name, "googlecolab");
         assert_eq!(session.tool_timeout_secs, Some(late.call_secs));
         let McpTransport::Stdio {
@@ -1346,7 +1353,7 @@ mod tests {
         // What the user set stands, and a tool they switched off goes too.
         server.env.push(env("FASTMCP_ENV_FILE", "/mine"));
         server.off_tools = vec!["delete_cell".into()];
-        let session = session_server_of(&server, Some("/trek-mcp"));
+        let session = session_server_of(&server, Some("/trek-mcp"), None);
         assert_eq!(
             session
                 .env()
@@ -1375,7 +1382,7 @@ mod tests {
         // Any other command goes as it is.
         let time = trek_core::mcp_catalog::by_id("time").unwrap().server();
         assert_eq!(
-            session_server_of(&time, Some("/trek-mcp")),
+            session_server_of(&time, Some("/trek-mcp"), None),
             mcp_server_of(&time)
         );
         assert_eq!(mcp_server_of(&time).tool_timeout_secs, None);

@@ -321,28 +321,28 @@ impl Workspace {
         let key = ipc.open_session(thread);
         // A sign-in near its end is renewed now, as the session starts, rather than on the
         // agent's first call (each call renews it too, when it must).
-        for name in &through_trek {
-            let signed_in = self
-                .settings
-                .tools
-                .mcp_servers
-                .iter()
-                .any(|s| &s.name == name && s.signed_in);
-            if signed_in {
-                let name = name.clone();
-                trek_core::runtime().spawn(async move {
-                    if let Err(e) = trek_agents::mcp_oauth::token(&name, false).await {
-                        tracing::info!("MCP server {name}'s sign-in wasn't renewed: {}", e.words());
-                    }
-                });
-            }
+        let sign_ins: std::collections::BTreeSet<String> = (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.signed_in && through_trek.contains(&s.name))
+            .map(|s| s.sign_in_key().to_string())
+            .collect();
+        for key in sign_ins {
+            trek_core::runtime().spawn(async move {
+                if let Err(e) = trek_agents::mcp_oauth::token(&key, false).await {
+                    tracing::info!("the sign-in {key} wasn't renewed: {}", e.words());
+                }
+            });
         }
         if let Some(trek_mcp) = &trek_mcp {
             for server in servers[own..]
                 .iter_mut()
                 .filter(|s| through_trek.contains(&s.name))
             {
-                *server = super::mcp::remote_server(&server.name, trek_mcp, ipc.env(&key));
+                let mut env = ipc.env(&key);
+                let whose = (self.settings.tools.mcp_servers.iter())
+                    .find(|c| c.name == server.name)
+                    .and_then(trek_core::mcp_accounts::whose);
+                env.extend(whose.map(|w| (trek_core::mcp_accounts::WHOSE_ENV.to_string(), w)));
+                *server = super::mcp::remote_server(&server.name, trek_mcp, env);
                 // Time for the owner's card on top of the call.
                 if bot.is_some() {
                     server.tool_timeout_secs = Some(super::bot_access::TOOL_TIMEOUT_SECS);

@@ -1,0 +1,1068 @@
+//! Google accounts in Settings › Connections, with a stand-in for Google on this computer
+//! (`trek_agents::stand_in`): one sign-in an account for its six apps, what happens when one is
+//! refused, the same account twice, 23 sign-ins of an earlier Trek, what a bot was given, the
+//! user's own client beside Trek's, removing, what agents are told, and what a phone is sent.
+//!
+//! Nothing here is a real account, client or token.
+
+mod common;
+
+use base64::Engine as _;
+use common::{Trek, run};
+use gpui_kit::TestAppContext;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
+use std::sync::{Arc, Mutex, MutexGuard};
+use trek_agents::{McpTransport, mcp_oauth::Saved, stand_in};
+use trek_app::workspace::{McpCheck, McpSignIn, Route, SettingsPage};
+use trek_core::bots::access::{Access, Conn, Grant};
+use trek_core::mcp_accounts::{self, Account, AppState, Family};
+use trek_core::mcp_catalog::{self, Entry};
+use trek_core::settings::{McpServerConfig, secrets};
+use trek_remote as tr;
+
+const MAYA: &str = "maya@example.com";
+const STUDIO: &str = "studio@example.com";
+const CLUB: &str = "club@example.com";
+const SCHOOL: &str = "maya@school.example.com";
+const APPS: [&str; 6] = [
+    "gmail",
+    "googledrive",
+    "googledocs",
+    "googlesheets",
+    "googleslides",
+    "googlecalendar",
+];
+
+fn entry(id: &str) -> &'static Entry {
+    mcp_catalog::by_id(id).unwrap()
+}
+
+/// What an app's server wants of a token: the permission only it asks for (Drive's, for Drive).
+fn scope_of(app: &str) -> &'static str {
+    match app {
+        "gmail" => "gmail.modify",
+        "googledrive" => "drive.file",
+        "googledocs" => "auth/documents",
+        "googlesheets" => "auth/spreadsheets",
+        "googleslides" => "auth/presentations",
+        _ => "calendar.events",
+    }
+}
+
+/// What every permission of an app's own has in it: the boxes left unticked on Google's page.
+fn boxes_of(app: &str) -> &'static str {
+    match app {
+        "gmail" => "auth/gmail.",
+        "googledrive" => "auth/drive",
+        "googlecalendar" => "auth/calendar.",
+        _ => scope_of(app),
+    }
+}
+
+// ---------- Google, here ----------
+
+#[derive(Default)]
+struct Books {
+    /// Access tokens given, with whose each is and what it's for.
+    tokens: HashMap<String, (String, String)>,
+    given: usize,
+    /// Every request, as "METHOD path".
+    asked: Vec<String>,
+    /// The clients the codes were traded as.
+    clients: Vec<String>,
+    /// Answer "who is this?" with an error.
+    silent: bool,
+}
+
+struct Google {
+    base: String,
+    books: Arc<Mutex<Books>>,
+}
+
+impl Drop for Google {
+    fn drop(&mut self) {
+        stand_in::google(None);
+        mcp_catalog::with_trek_clients_for_tests(false);
+    }
+}
+
+/// One test at a time: the stand-in, Trek's client and the Keychain's stand-in are the process's.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Google {
+    fn open() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let books: Arc<Mutex<Books>> = Default::default();
+        let (me, its) = (base.clone(), books.clone());
+        std::thread::spawn(move || {
+            for sock in listener.incoming().flatten() {
+                let (me, its) = (me.clone(), its.clone());
+                std::thread::spawn(move || answer(sock, &me, &its));
+            }
+        });
+        // What another test left in the Keychain's stand-in isn't this one's.
+        for app in APPS {
+            secrets::delete_mcp_sign_in(app);
+            for n in 2..=4 {
+                secrets::delete_mcp_sign_in(&format!("{app}-{n}"));
+            }
+        }
+        stand_in::google(Some(&base));
+        mcp_catalog::with_trek_clients_for_tests(true);
+        Self { base, books }
+    }
+
+    fn books(&self) -> MutexGuard<'_, Books> {
+        self.books.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How often `path` was asked for.
+    fn asked(&self, path: &str) -> usize {
+        self.books()
+            .asked
+            .iter()
+            .filter(|a| a.contains(path))
+            .count()
+    }
+
+    /// A sign-in as an earlier Trek kept one: an app's own, with nothing saying whose it is.
+    fn older_sign_in(&self, address: &str, app: &str) -> String {
+        let mut books = self.books();
+        books.given += 1;
+        let access = format!("older-{}", books.given);
+        let scope = match entry(app).access {
+            mcp_catalog::Access::OwnClient { scope, .. } => scope.to_string(),
+            _ => unreachable!(),
+        };
+        books
+            .tokens
+            .insert(access.clone(), (address.into(), scope.clone()));
+        Saved {
+            issuer: format!("{}/accounts.google.com", self.base),
+            token_endpoint: format!("{}/oauth2.googleapis.com/token", self.base),
+            client_id: "an-older-client".into(),
+            client_secret: None,
+            auth_method: "none".into(),
+            port: 1,
+            resource: entry(app).url.into(),
+            access,
+            refresh: Some("older".into()),
+            expires_at: None,
+            scope: Some(scope),
+            who: None,
+        }
+        .text()
+    }
+}
+
+fn answer(mut sock: std::net::TcpStream, me: &str, books: &Mutex<Books>) {
+    let mut raw = vec![];
+    let mut buf = [0u8; 8192];
+    let (head, body) = loop {
+        let n = sock.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        raw.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&raw).to_string();
+        let Some(split) = text.find("\r\n\r\n") else {
+            continue;
+        };
+        let len = (text[..split].lines())
+            .find_map(|l| {
+                let l = l.to_ascii_lowercase();
+                l.strip_prefix("content-length:")?
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+            .unwrap_or(0);
+        if raw.len() >= split + 4 + len {
+            let body = String::from_utf8_lossy(&raw[split + 4..split + 4 + len]).to_string();
+            break (text[..split].to_string(), body);
+        }
+    };
+    let line = head.lines().next().unwrap_or_default().to_string();
+    let mut words = line.split_whitespace();
+    let (method, target) = (
+        words.next().unwrap_or_default(),
+        words.next().unwrap_or_default(),
+    );
+    let path = target.split('?').next().unwrap_or_default();
+    let mut books = books.lock().unwrap_or_else(|e| e.into_inner());
+    books.asked.push(format!("{method} {path}"));
+    let bearer = (head.lines())
+        .find_map(|l| {
+            l.strip_prefix("authorization: Bearer ")
+                .or(l.strip_prefix("Authorization: Bearer "))
+        })
+        .map(str::to_string);
+    let who = bearer.and_then(|b| books.tokens.get(&b).cloned());
+    let reply = |status: &str, headers: &str, body: Value| {
+        let body = body.to_string();
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let ok = |body: Value| reply("200 OK", "", body);
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let said = match (method, parts.as_slice()) {
+        // Where a server's sign-in is.
+        ("GET", [".well-known", "oauth-protected-resource", host, rest @ ..]) => ok(json!({
+            "resource": format!("{me}/{host}/{}", rest.join("/")),
+            "authorization_servers": [format!("{me}/accounts.google.com")],
+        })),
+        // As Google's is, it lists no scopes: `openid email` has to be asked for unprompted.
+        (
+            "GET",
+            [
+                ".well-known",
+                "oauth-authorization-server",
+                "accounts.google.com",
+            ],
+        ) => ok(json!({
+            "issuer": format!("{me}/accounts.google.com"),
+            "authorization_endpoint": format!("{me}/accounts.google.com/o/oauth2/v2/auth"),
+            "token_endpoint": format!("{me}/oauth2.googleapis.com/token"),
+            "code_challenge_methods_supported": ["S256"],
+            "token_endpoint_auth_methods_supported": ["client_secret_post"],
+        })),
+        ("POST", ["oauth2.googleapis.com", "token"]) => {
+            let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
+                .into_owned()
+                .collect();
+            let (code, client) = (form.get("code").cloned(), form["client_id"].clone());
+            match code.and_then(|c| serde_json::from_str::<Value>(&c).ok()) {
+                Some(code) => {
+                    books.given += 1;
+                    let n = books.given;
+                    let access = format!("access-{n}");
+                    let (email, scope) = (
+                        code["email"].as_str().unwrap().to_string(),
+                        code["scope"].as_str().unwrap().to_string(),
+                    );
+                    books
+                        .tokens
+                        .insert(access.clone(), (email.clone(), scope.clone()));
+                    books.clients.push(client);
+                    let part = |v: Value| {
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+                    };
+                    let mut said = json!({
+                        "access_token": access, "refresh_token": format!("refresh-{n}"),
+                        "expires_in": 3600, "scope": scope,
+                    });
+                    // Only whoever asks who it is gets told.
+                    if scope.split(' ').any(|s| s == "openid") {
+                        said["id_token"] = format!(
+                            "{}.{}.x",
+                            part(json!({ "alg": "none" })),
+                            part(json!({ "email": email }))
+                        )
+                        .into();
+                    }
+                    ok(said)
+                }
+                None => reply("400 Bad Request", "", json!({ "error": "invalid_grant" })),
+            }
+        }
+        // Whose a sign-in is, each asked with what it allows.
+        (
+            "GET",
+            [
+                host @ ("gmail.googleapis.com" | "www.googleapis.com"),
+                rest @ ..,
+            ],
+        ) => {
+            let (needs, body): (&str, fn(&str) -> Value) = match (*host, rest) {
+                ("gmail.googleapis.com", _) => ("gmail.", |w| json!({ "emailAddress": w })),
+                (_, ["drive", ..]) => ("drive.", |w| json!({ "user": { "emailAddress": w } })),
+                _ => ("calendar.", |w| json!({ "id": w })),
+            };
+            match who.filter(|(_, scope)| scope.contains(needs) && !books.silent) {
+                Some((email, _)) => ok(body(&email)),
+                None => reply("403 Forbidden", "", json!({})),
+            }
+        }
+        ("POST", [host, "mcp", "v1"]) => {
+            let app = host.trim_end_matches("mcp.googleapis.com");
+            let app = match app {
+                "gmail" => "gmail".to_string(),
+                other => format!("google{other}"),
+            };
+            let Some((email, scope)) = who else {
+                let at = format!(
+                    "WWW-Authenticate: Bearer resource_metadata=\"{me}/.well-known/oauth-protected-resource/{host}/mcp/v1\"\r\n"
+                );
+                let _ = sock.write_all(reply("401 Unauthorized", &at, json!({})).as_bytes());
+                return;
+            };
+            if !scope.contains(scope_of(&app)) {
+                let _ = sock.write_all(reply("403 Forbidden", "", json!({})).as_bytes());
+                return;
+            }
+            let asked: Value = serde_json::from_str(&body).unwrap_or_default();
+            let result = match asked["method"].as_str().unwrap_or_default() {
+                "initialize" => json!({
+                    "protocolVersion": "2025-06-18", "capabilities": { "tools": {} },
+                    "serverInfo": { "name": app, "version": "1" },
+                }),
+                "tools/list" => json!({ "tools": [
+                    { "name": "search", "description": "Find things.", "inputSchema": { "type": "object" } },
+                    { "name": "change", "description": "Change things.", "inputSchema": { "type": "object" } },
+                ] }),
+                "tools/call" => {
+                    json!({ "content": [{ "type": "text", "text": format!("{app} of {email}") }] })
+                }
+                _ => json!({}),
+            };
+            ok(json!({ "jsonrpc": "2.0", "id": asked["id"], "result": result }))
+        }
+        _ => reply("404 Not Found", "", json!({})),
+    };
+    drop(books);
+    let _ = sock.write_all(said.as_bytes());
+}
+
+// ---------- the user ----------
+
+/// Run `work`, which blocks, while the workspace carries on.
+async fn off_thread<T: Send + 'static>(
+    cx: &mut TestAppContext,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let work = std::thread::spawn(work);
+    while !work.is_finished() {
+        cx.run_until_parked();
+        cx.background_executor
+            .timer(std::time::Duration::from_millis(5))
+            .await;
+    }
+    work.join().unwrap()
+}
+
+/// The page the sign-in `key` sent the browser to.
+async fn page(trek: &Trek, cx: &mut TestAppContext, key: &str) -> HashMap<String, String> {
+    trek.wait(cx, "the browser to be sent off", |ws| {
+        matches!(ws.mcp_sign_ins.get(key), Some(McpSignIn::Waiting { .. }))
+    })
+    .await;
+    let Some(McpSignIn::Waiting { url, .. }) =
+        trek.read(cx, |ws, _| ws.mcp_sign_ins.get(key).cloned())
+    else {
+        unreachable!()
+    };
+    url::Url::parse(&url)
+        .unwrap()
+        .query_pairs()
+        .into_owned()
+        .collect()
+}
+
+/// Google's page: the user picks `who` and leaves every box ticked but `without`'s.
+async fn allow(trek: &Trek, cx: &mut TestAppContext, key: &str, who: &str, without: &[&str]) {
+    let asked = page(trek, cx, key).await;
+    let scope: Vec<&str> = asked["scope"]
+        .split(' ')
+        .filter(|s| !without.iter().any(|app| s.contains(boxes_of(app))))
+        .collect();
+    let code = json!({ "email": who, "scope": scope.join(" ") }).to_string();
+    back(cx, &asked, &[("code", &code)]).await;
+    let key = key.to_string();
+    trek.wait(cx, "the sign-in to be over", move |ws| {
+        !ws.mcp_sign_ins.get(&key).is_some_and(McpSignIn::busy)
+    })
+    .await;
+}
+
+/// The browser comes back to Trek's port.
+async fn back(cx: &mut TestAppContext, asked: &HashMap<String, String>, with: &[(&str, &str)]) {
+    let mut at = url::Url::parse(&asked["redirect_uri"]).unwrap();
+    (at.query_pairs_mut())
+        .extend_pairs(with)
+        .append_pair("state", &asked["state"]);
+    off_thread(cx, move || {
+        let host = format!("127.0.0.1:{}", at.port().unwrap());
+        let mut sock = std::net::TcpStream::connect(&host).unwrap();
+        let target = &at[url::Position::BeforePath..];
+        sock.write_all(
+            format!("GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .unwrap();
+        let _ = sock.read_to_string(&mut String::new());
+    })
+    .await;
+}
+
+fn servers(trek: &Trek, cx: &TestAppContext) -> Vec<McpServerConfig> {
+    trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.clone())
+}
+
+fn accounts(trek: &Trek, cx: &TestAppContext) -> Vec<Account> {
+    mcp_accounts::group(&servers(trek, cx), Family::Google).accounts
+}
+
+fn states(a: &Account) -> Vec<AppState> {
+    a.apps.iter().map(|a| a.state).collect()
+}
+
+fn addresses(trek: &Trek, cx: &TestAppContext) -> Vec<String> {
+    (accounts(trek, cx).iter())
+        .map(|a| a.address.clone())
+        .collect()
+}
+
+fn connections(trek: &Trek, cx: &mut TestAppContext) {
+    trek.update(cx, |ws, cx| {
+        ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+    });
+    cx.simulate_window_resize(
+        trek.window,
+        gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(4400.)),
+    );
+    trek.render(cx);
+}
+
+/// What the page says now.
+fn shown(trek: &Trek, cx: &mut TestAppContext) -> Vec<String> {
+    trek.render(cx);
+    trek_app::settings_view::shown::take();
+    trek.render(cx);
+    trek_app::settings_view::shown::take()
+}
+
+/// The key of the sign-in to a new account that's under way.
+fn new_sign_in(trek: &Trek, cx: &TestAppContext) -> String {
+    trek.read(cx, |ws, _| {
+        let all = ws.new_account_sign_ins(Family::Google);
+        all.last().expect("a sign-in to a new account").0.clone()
+    })
+}
+
+async fn add(trek: &Trek, cx: &mut TestAppContext, who: &str, without: &[&str]) {
+    trek.update(cx, |ws, cx| {
+        ws.add_connected_account(Family::Google, &[], cx)
+    })
+    .expect("started");
+    let key = new_sign_in(trek, cx);
+    allow(trek, cx, &key, who, without).await;
+}
+
+/// 23 connections of an earlier Trek: four accounts, each app signed in to on its own, nothing
+/// saying whose, and the fourth without Gmail.
+fn separate(google: &Google) -> Vec<McpServerConfig> {
+    let mut servers: Vec<McpServerConfig> = vec![];
+    for address in [MAYA, STUDIO, CLUB, SCHOOL] {
+        for app in APPS {
+            if address == SCHOOL && app == "gmail" {
+                continue;
+            }
+            let mut s = entry(app).another_account(&servers);
+            s.signed_in = true;
+            secrets::set_mcp_sign_in(&s.name, &google.older_sign_in(address, app)).unwrap();
+            servers.push(s);
+        }
+    }
+    servers
+}
+
+// ---------- the tests ----------
+
+/// One click on Add account, one trip to Google, six apps: and again, from the same button, for
+/// the next one, with nothing opened or closed in between.
+#[test]
+fn one_sign_in_covers_six_apps_and_add_account_stays_where_it_is() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &[]).await;
+        connections(&trek, cx);
+        assert_eq!(addresses(&trek, cx), [MAYA]);
+        let all = servers(&trek, cx);
+        assert_eq!(
+            all.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            APPS
+        );
+        let key = all[0].sign_in.clone();
+        assert!(!key.is_empty() && all.iter().all(|s| s.sign_in == key && s.enabled));
+        assert_eq!(
+            google.asked("oauth2.googleapis.com/token"),
+            1,
+            "one sign-in"
+        );
+        // Every app works with it.
+        for app in APPS {
+            trek.wait(cx, "each app to work", move |ws| {
+                matches!(ws.mcp_checks.get(app), Some(McpCheck::Works(_)))
+            })
+            .await;
+        }
+        // What's kept is in the Keychain once, and nowhere in the settings.
+        let kept = Saved::parse(&secrets::mcp_sign_in(&key).expect("kept")).unwrap();
+        assert!(APPS.iter().all(|a| secrets::mcp_sign_in(a).is_none()));
+        let file = trek.read(cx, |ws, _| ws.settings.to_toml().unwrap());
+        assert!(!file.contains(&kept.access));
+
+        for (n, who) in [STUDIO, CLUB].into_iter().enumerate() {
+            trek.render(cx);
+            trek.click(cx, "mcp-add-account-google");
+            trek.render(cx);
+            let key = new_sign_in(&trek, cx);
+            let line = gpui_kit::SharedString::from(format!("mcp-new-{key}-cancel"));
+            assert!(trek.visible(cx, line), "its own line has Cancel");
+            assert!(trek.visible(cx, "mcp-add-account-google"));
+            allow(&trek, cx, &key, who, &[]).await;
+            assert_eq!(accounts(&trek, cx).len(), n + 2);
+        }
+        let said = shown(&trek, cx);
+        for who in [MAYA, STUDIO, CLUB, "3 accounts"] {
+            assert!(said.iter().any(|t| t == who), "{who}: {said:?}");
+        }
+        // One whole account is switched off and on by its one switch.
+        trek.click(cx, "mcp-account-on-google-1");
+        trek.render(cx);
+        assert_eq!(states(&accounts(&trek, cx)[1]), [AppState::Off; 6]);
+        assert_eq!(states(&accounts(&trek, cx)[0]), [AppState::On; 6]);
+        trek.click(cx, "mcp-account-on-google-1");
+        assert_eq!(states(&accounts(&trek, cx)[1]), [AppState::On; 6]);
+    });
+}
+
+/// A box left unticked on Google's page costs that app alone: the others work, and it's asked for
+/// again by itself.
+#[test]
+fn an_app_google_didnt_allow_never_takes_the_others_with_it() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &["googlesheets"]).await;
+        connections(&trek, cx);
+        let maya = accounts(&trek, cx).remove(0);
+        assert_eq!(
+            maya.app(entry("googlesheets")).unwrap().state,
+            AppState::Refused
+        );
+        assert_eq!(
+            maya.apps.iter().filter(|a| a.state == AppState::On).count(),
+            5
+        );
+        let said = shown(&trek, cx);
+        assert!(
+            said.iter().any(|t| t == "Google didn't allow Sheets"),
+            "{said:?}"
+        );
+        // Asked for again, it starts with the same account and asks for all of it, as a sign-in
+        // takes the place of the last.
+        trek.update(cx, |ws, cx| {
+            ws.set_account_app("gmail", entry("googlesheets"), true, cx);
+            // Under way at once: a phone that asked keeps looking for how it goes.
+            let (_, account) = ws.account_of("gmail").expect("the account");
+            let (_, at) = ws.account_sign_in(&account).expect("a sign-in");
+            assert!(at.busy());
+        });
+        let asked = page(&trek, cx, "gmail").await;
+        assert_eq!(asked["login_hint"], MAYA);
+        assert_eq!(asked["prompt"], "consent");
+        allow(&trek, cx, "gmail", MAYA, &[]).await;
+        let all = accounts(&trek, cx);
+        assert_eq!(all.len(), 1);
+        assert_eq!(states(&all[0]), [AppState::On; 6]);
+        let said = shown(&trek, cx);
+        assert!(!said.iter().any(|t| t.contains("didn't allow")), "{said:?}");
+    });
+}
+
+/// A whole sign-in that's declined, or that comes back with nothing ticked, changes nothing and
+/// says why; it's tried again for fewer apps.
+#[test]
+fn a_declined_sign_in_changes_nothing_and_is_tried_again() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &[]).await;
+        let before = servers(&trek, cx);
+        trek.update(cx, |ws, cx| {
+            ws.add_connected_account(Family::Google, &[], cx)
+        });
+        let key = new_sign_in(&trek, cx);
+        let asked = page(&trek, cx, &key).await;
+        back(cx, &asked, &[("error", "access_denied")]).await;
+        let at = key.clone();
+        trek.wait(cx, "why it failed", move |ws| {
+            matches!(ws.mcp_sign_ins.get(&at), Some(McpSignIn::Failed(_)))
+        })
+        .await;
+        assert_eq!(servers(&trek, cx), before);
+        connections(&trek, cx);
+        let said = shown(&trek, cx);
+        assert!(
+            said.iter().any(|t| t == "It was declined in the browser."),
+            "{said:?}"
+        );
+        // Again, for two apps.
+        trek.update(cx, |ws, cx| {
+            let two = vec![entry("gmail"), entry("googlecalendar")];
+            ws.retry_account_sign_in(&key, Some(two), cx)
+        });
+        let asked = page(&trek, cx, &key).await;
+        assert!(
+            !asked["scope"].contains("auth/documents"),
+            "{}",
+            asked["scope"]
+        );
+        // Every box unticked is nothing to connect.
+        allow(&trek, cx, &key, STUDIO, &["gmail", "googlecalendar"]).await;
+        let why = trek.read(cx, |ws, _| ws.mcp_sign_ins.get(&key).cloned());
+        assert!(
+            matches!(&why, Some(McpSignIn::Failed(w)) if w.contains("No app was ticked")),
+            "{why:?}"
+        );
+        assert_eq!(servers(&trek, cx), before);
+        trek.update(cx, |ws, cx| ws.cancel_account_sign_in(&key, cx));
+        assert!(trek.read(cx, |ws, _| {
+            ws.new_account_sign_ins(Family::Google).is_empty()
+        }));
+    });
+}
+
+/// The account that's here already, picked again in the browser: one account still, refreshed,
+/// and its older sign-in gone from the Keychain. And one that isn't the one asked for changes
+/// nothing.
+#[test]
+fn the_same_account_twice_is_one_account() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &[]).await;
+        let first = servers(&trek, cx)[0].sign_in.clone();
+        add(&trek, cx, "Maya@Example.com", &[]).await;
+        let all = servers(&trek, cx);
+        assert_eq!((all.len(), accounts(&trek, cx).len()), (6, 1));
+        assert_ne!(all[0].sign_in, first);
+        trek.wait_until(cx, "the older sign-in to be deleted", |_, _| {
+            secrets::mcp_sign_in(&first).is_none()
+        })
+        .await;
+        assert!(secrets::mcp_sign_in(&all[0].sign_in).is_some());
+        // Signing in to Maya again and picking another account.
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        allow(&trek, cx, "gmail", STUDIO, &[]).await;
+        let why = trek.read(cx, |ws, _| ws.mcp_sign_ins.get("gmail").cloned());
+        assert!(
+            matches!(&why, Some(McpSignIn::Failed(w)) if w.contains(STUDIO) && w.to_lowercase().contains(MAYA)),
+            "{why:?}"
+        );
+        assert_eq!(servers(&trek, cx), all);
+    });
+}
+
+/// Someone with 23 separate sign-ins opens this version: four accounts, each by its address, with
+/// nobody sent to Google. The fourth, which never had Gmail, is calm about it; switching Gmail on
+/// there is one click and one trip. And a bot reaches afterwards exactly what it did before.
+#[test]
+fn twenty_three_sign_ins_become_four_accounts_and_bots_keep_what_they_had() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let older = separate(&google);
+        let trek = common::open_with(cx, |s| s.tools.mcp_servers = older.clone());
+        assert_eq!(older.len(), 23);
+
+        // A bot with one mailbox, every calendar, and one Drive by name.
+        let given = Access {
+            connections: vec![
+                Grant::Connection("gmail-2".into()),
+                Grant::Connection("googledrive".into()),
+                Grant::Kind {
+                    kind: "googlecalendar".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let reaches = |all: &[McpServerConfig]| -> Vec<String> {
+            (all.iter())
+                .filter(|s| {
+                    given.has(Conn {
+                        name: &s.name,
+                        kind: mcp_catalog::kind_of(s),
+                    })
+                })
+                .map(|s| format!("{} {} {}", s.name, s.url.as_deref().unwrap(), s.enabled))
+                .collect()
+        };
+        let before = reaches(&older);
+        assert_eq!(before.len(), 6);
+
+        connections(&trek, cx);
+        trek.wait(cx, "whose they are", |ws| {
+            ws.settings
+                .tools
+                .mcp_servers
+                .iter()
+                .all(|s| !s.signed_in_as.is_empty())
+        })
+        .await;
+        assert_eq!(addresses(&trek, cx), [MAYA, STUDIO, CLUB, SCHOOL]);
+        assert_eq!(
+            google.asked("oauth2.googleapis.com/token"),
+            0,
+            "nobody signed in again"
+        );
+        let named = servers(&trek, cx);
+        assert_eq!(reaches(&named), before);
+        for (was, is) in older.iter().zip(&named) {
+            assert_eq!((&was.name, was.sign_in_key()), (&is.name, is.sign_in_key()));
+        }
+        for name in named.iter().map(|s| s.name.clone()) {
+            assert!(
+                secrets::mcp_sign_in(&name).is_some(),
+                "{name} keeps its sign-in"
+            );
+            trek.wait(cx, "each to work as it did", move |ws| {
+                matches!(ws.mcp_checks.get(&name), Some(McpCheck::Works(_)))
+            })
+            .await;
+        }
+        let said = shown(&trek, cx);
+        for t in [MAYA, STUDIO, CLUB, SCHOOL, "4 accounts"] {
+            assert!(said.iter().any(|s| s == t), "{t}: {said:?}");
+        }
+        // Gmail is simply off at school: not an error, and nothing asks for anything.
+        for loud in [
+            "didn't allow",
+            "Sign in",
+            "Not signed in",
+            "needs you to",
+            "ended",
+        ] {
+            assert!(!said.iter().any(|s| s.contains(loud)), "{loud}: {said:?}");
+        }
+        let school = accounts(&trek, cx).remove(3);
+        assert_eq!(states(&school)[0], AppState::Off);
+        assert_eq!(states(&school)[1..], [AppState::On; 5]);
+
+        // One click on its faded Gmail, one trip to Google.
+        trek.click(cx, "mcp-app-google-3-gmail");
+        let key = school.lead().to_string();
+        let asked = page(&trek, cx, &key).await;
+        assert_eq!(asked["login_hint"], SCHOOL);
+        assert!(asked["scope"].contains("gmail.modify") && asked["scope"].contains("drive.file"));
+        allow(&trek, cx, &key, SCHOOL, &[]).await;
+        assert_eq!(google.asked("oauth2.googleapis.com/token"), 1);
+        let school = accounts(&trek, cx).remove(3);
+        assert_eq!(states(&school), [AppState::On; 6]);
+        let now = servers(&trek, cx);
+        assert_eq!(now.len(), 24);
+        // The account's five old sign-ins are replaced, and only they are.
+        let replaced = school.connections.clone();
+        trek.wait_until(cx, "its older sign-ins to be deleted", |_, _| {
+            (replaced.iter()).all(|c| secrets::mcp_sign_in(c).is_none())
+        })
+        .await;
+        assert!(secrets::mcp_sign_in("googledrive").is_some());
+        // The new mailbox is nobody's who was given others by name.
+        assert_eq!(reaches(&now), before);
+        // Every mailbox, given by kind, has always meant the ones added later too.
+        let every = Access {
+            connections: vec![Grant::Kind {
+                kind: "gmail".into(),
+            }],
+            ..Default::default()
+        };
+        let conn = Conn {
+            name: "gmail-4",
+            kind: Some("gmail"),
+        };
+        assert!(every.has(conn) && !given.has(conn));
+    });
+}
+
+/// Sign-ins nobody can put an address to are still shown under Google, with the way to fix it.
+#[test]
+fn a_sign_in_google_wont_name_still_shows_with_a_way_to_fix_it() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        google.books().silent = true;
+        let mut older = separate(&google);
+        older.truncate(2);
+        let trek = common::open_with(cx, |s| s.tools.mcp_servers = older);
+        connections(&trek, cx);
+        trek.wait(cx, "Trek to have asked", |ws| !ws.finding_accounts())
+            .await;
+        trek.wait_until(cx, "Google to have been asked", |_, _| {
+            google.asked("gmail.googleapis.com") > 0
+        })
+        .await;
+        trek.wait(cx, "Trek to be done asking", |ws| !ws.finding_accounts())
+            .await;
+        let said = shown(&trek, cx);
+        assert!(said.iter().any(|t| t == "Google"), "{said:?}");
+        assert!(
+            said.iter().any(|t| t == "Sign in again to name it"),
+            "{said:?}"
+        );
+        // Signed in again, it's the account it was all along.
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        allow(&trek, cx, "gmail", MAYA, &[]).await;
+        assert!(addresses(&trek, cx).iter().any(|a| a == MAYA));
+    });
+}
+
+/// Trek's client is the one new accounts sign in as, the user's own is picked beside it, and
+/// neither choice loses the other or touches an account that's here.
+#[test]
+fn the_users_own_client_and_treks_stand_side_by_side() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let mine = "123-mine.apps.example.com";
+        let trek = common::open_with(cx, |s| s.tools.set_oauth_client("google", mine));
+        let secret = format!("own-{}", "s".repeat(12));
+        secrets::set_oauth_client_secret("google", &secret).unwrap();
+        // One saved by an earlier Trek is kept, and isn't what new ones use.
+        add(&trek, cx, MAYA, &[]).await;
+        let clients = || google.books().clients.clone();
+        assert_ne!(clients()[0], mine);
+        connections(&trek, cx);
+        trek.update(cx, |ws, cx| ws.pick_oauth_client("google", true, cx));
+        add(&trek, cx, STUDIO, &[]).await;
+        assert_eq!(clients()[1], mine);
+        trek.update(cx, |ws, cx| ws.pick_oauth_client("google", false, cx));
+        add(&trek, cx, CLUB, &[]).await;
+        assert_eq!(clients()[2], clients()[0]);
+        assert_eq!(addresses(&trek, cx), [MAYA, STUDIO, CLUB]);
+        assert_eq!(
+            trek.read(cx, |ws, _| ws
+                .settings
+                .tools
+                .oauth_client("google")
+                .map(str::to_string)),
+            Some(mine.to_string())
+        );
+        assert_eq!(secrets::oauth_client_secret("google"), Some(secret));
+        // Each keeps the client it was made with.
+        let client = |name: &str| {
+            let key = servers(&trek, cx)
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap()
+                .sign_in_key()
+                .to_string();
+            Saved::parse(&secrets::mcp_sign_in(&key).unwrap())
+                .unwrap()
+                .client_id
+        };
+        assert_eq!(client("gmail-2"), mine);
+        assert_eq!(client("gmail"), client("gmail-3"));
+        secrets::delete_oauth_client_secret("google");
+    });
+}
+
+/// Removing one app leaves the account signed in, and it comes back without another trip;
+/// removing the account takes its sign-in with it, and what bots had of it.
+#[test]
+fn removing_an_app_and_removing_an_account() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &[]).await;
+        add(&trek, cx, STUDIO, &[]).await;
+        let key = servers(&trek, cx)[0].sign_in.clone();
+        let trips = google.asked("oauth2.googleapis.com/token");
+        // Off, nothing is signed out.
+        trek.update(cx, |ws, cx| {
+            ws.set_account_app("gmail", entry("googledocs"), false, cx)
+        });
+        assert!(secrets::mcp_sign_in(&key).is_some());
+        // Removed altogether, the others still work.
+        trek.update(cx, |ws, cx| ws.remove_mcp_server("googlesheets", cx));
+        cx.run_until_parked();
+        assert_eq!(servers(&trek, cx).len(), 11);
+        assert!(secrets::mcp_sign_in(&key).is_some());
+        trek.update(cx, |ws, cx| {
+            ws.set_account_app("gmail", entry("googlesheets"), true, cx)
+        });
+        trek.wait(cx, "Sheets back", |ws| {
+            (ws.settings.tools.mcp_servers.iter()).any(|s| s.name == "googlesheets" && s.signed_in)
+        })
+        .await;
+        assert_eq!(
+            google.asked("oauth2.googleapis.com/token"),
+            trips,
+            "no other trip"
+        );
+
+        trek.update(cx, |ws, cx| ws.remove_connected_account("gmail", cx));
+        assert_eq!(addresses(&trek, cx), [STUDIO]);
+        trek.wait_until(cx, "its sign-in to be deleted", |_, _| {
+            secrets::mcp_sign_in(&key).is_none()
+        })
+        .await;
+        let left = servers(&trek, cx)[0].sign_in.clone();
+        assert!(
+            secrets::mcp_sign_in(&left).is_some(),
+            "the other account's stays"
+        );
+        assert_eq!(google.asked("revoke"), 0);
+    });
+}
+
+/// An agent is told whose each mailbox is: as the server starts, and in every tool's description
+/// once there are two. The names its tools go by don't change.
+#[test]
+fn agents_can_tell_the_accounts_apart() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        add(&trek, cx, MAYA, &[]).await;
+        let listed = async |trek: &Trek, cx: &mut TestAppContext, server: &'static str| {
+            let (handed, key) = trek.update(cx, |ws, _| ws.session_mcp(&common::mock(), None));
+            let mine = handed.iter().find(|s| s.name == server).unwrap().clone();
+            let client = trek.read(cx, |ws, _| {
+                ws.ipc.as_ref().unwrap().client(&key.expect("a channel"))
+            });
+            let tools = off_thread(cx, move || {
+                client.call("remote_tools", &json!({ "server": server }))
+            })
+            .await
+            .unwrap();
+            (mine, tools["tools"][0]["description"].to_string())
+        };
+        let (one, said) = listed(&trek, cx, "gmail").await;
+        assert_eq!(
+            said, "\"Find things.\"",
+            "the only one needs no telling apart"
+        );
+        let whose = |s: &trek_agents::McpServer| match &s.transport {
+            McpTransport::Stdio { env, args, .. } => {
+                assert!(!args.iter().any(|a| a.contains('@')), "{args:?}");
+                env.iter()
+                    .find(|(k, _)| k == mcp_accounts::WHOSE_ENV)
+                    .map(|(_, v)| v.clone())
+            }
+            _ => None,
+        };
+        assert_eq!(whose(&one).as_deref(), Some("Gmail (maya@example.com)"));
+        add(&trek, cx, STUDIO, &[]).await;
+        let (one, said) = listed(&trek, cx, "gmail").await;
+        assert_eq!(said, "\"Gmail (maya@example.com): Find things.\"");
+        let (two, said) = listed(&trek, cx, "gmail-2").await;
+        assert_eq!(said, "\"Gmail (studio@example.com): Find things.\"");
+        assert_eq!(whose(&two).as_deref(), Some("Gmail (studio@example.com)"));
+        assert_eq!((one.name.as_str(), two.name.as_str()), ("gmail", "gmail-2"));
+    });
+}
+
+/// A phone gets the accounts beside the plain rows it always got: an app from before accounts
+/// shows those, and can switch one on and off as before.
+#[test]
+fn a_phone_gets_the_accounts_and_an_older_one_its_rows() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        let act = |trek: &Trek, cx: &mut TestAppContext, req: tr::ConnectionActionRequest| {
+            let (reply, mut rx) = tokio::sync::oneshot::channel();
+            trek.update(cx, |ws, cx| {
+                ws.remote_request(tr::HostRequest::ConnectionAction { req, reply }, cx)
+            });
+            cx.run_until_parked();
+            rx.try_recv().expect("answered")
+        };
+        use tr::ConnectionActionRequest as A;
+        let started = act(
+            &trek,
+            cx,
+            A::AddAccount {
+                group: "google".into(),
+                apps: vec![],
+            },
+        )
+        .unwrap();
+        assert!(started.groups.is_empty() || started.groups[0].adding.len() == 1);
+        let key = new_sign_in(&trek, cx);
+        allow(&trek, cx, &key, MAYA, &["googlesheets"]).await;
+        add(&trek, cx, STUDIO, &[]).await;
+
+        let list = act(
+            &trek,
+            cx,
+            A::AppOn {
+                name: "gmail".into(),
+                entry_id: "googledocs".into(),
+                on: false,
+            },
+        )
+        .unwrap();
+        let [google] = list.groups.as_slice() else {
+            panic!("{:?}", list.groups);
+        };
+        assert_eq!((google.id.as_str(), google.can_add), ("google", true));
+        let titles: Vec<&str> = google.accounts.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(titles, [MAYA, STUDIO]);
+        let maya = &google.accounts[0];
+        assert_eq!(maya.words, "Google didn't allow Sheets");
+        let app = |id: &str| maya.apps.iter().find(|a| a.entry == id).unwrap();
+        assert!(app("gmail").on && !app("googledocs").on && !app("googledocs").refused);
+        assert!(app("googlesheets").refused);
+
+        // The older app reads the same reply and knows nothing of `groups`: twelve rows, whose
+        // each is in the words it has always shown.
+        #[derive(serde::Deserialize)]
+        struct OlderList {
+            servers: Vec<tr::ConnectionRow>,
+        }
+        let older: OlderList =
+            serde_json::from_str(&serde_json::to_string(&list).unwrap()).unwrap();
+        assert_eq!(older.servers.len(), 12);
+        let two = older.servers.iter().find(|s| s.name == "gmail-2").unwrap();
+        assert!(two.on && two.title == "Gmail");
+        let off = act(
+            &trek,
+            cx,
+            A::SetOn {
+                name: "gmail-2".into(),
+                on: false,
+            },
+        )
+        .unwrap();
+        assert!(!off.servers.iter().find(|s| s.name == "gmail-2").unwrap().on);
+        let studio = &off.groups[0].accounts[1];
+        assert!(studio.on && !studio.apps[0].on);
+
+        let gone = act(
+            &trek,
+            cx,
+            A::RemoveAccount {
+                name: "gmail".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(gone.servers.len(), 6);
+        assert_eq!(gone.groups[0].accounts.len(), 1);
+        let err = act(
+            &trek,
+            cx,
+            A::CheckAccount {
+                name: "gmail".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, tr::ErrorCode::NotFound);
+    });
+}

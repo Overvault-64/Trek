@@ -507,6 +507,8 @@ fn rows_say_what_the_page_says_and_a_code_sign_in_shows_its_code() {
         );
 
         // A Google client from the phone: its ID in the settings, its secret in the Keychain.
+        // (Nothing here reaches Google: its addresses lead nowhere.)
+        trek_agents::stand_in::google(Some("http://127.0.0.1:9"));
         let secret = format!("phone-client-{}", "s".repeat(10));
         let _ = ask(&trek, cx, |reply| tr::HostRequest::ConnectionAction {
             req: tr::ConnectionActionRequest::SetClient {

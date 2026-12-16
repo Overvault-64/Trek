@@ -9,6 +9,7 @@ use gpui_kit::TestAppContext;
 use std::sync::{Mutex, MutexGuard};
 use trek_app::settings_view::shown;
 use trek_app::workspace::{McpCheck, McpSignIn, Route, SettingsPage};
+use trek_core::mcp_accounts::Family;
 use trek_core::mcp_catalog::{self, Category};
 use trek_core::settings::secrets;
 
@@ -271,33 +272,67 @@ fn each_card_says_where_its_server_stands() {
     });
 }
 
-/// Google's servers sign in as an OAuth client the user makes: its + opens its page, which says
-/// how to make one and takes it; kept (the secret in the Keychain, never the settings), the
-/// server is added and its sign-in starts.
+/// Google answers nowhere while this is held: what a test starts can't reach the real one.
+struct NoGoogle;
+
+impl NoGoogle {
+    fn new() -> Self {
+        trek_agents::stand_in::google(Some("http://127.0.0.1:9"));
+        NoGoogle
+    }
+}
+
+impl Drop for NoGoogle {
+    fn drop(&mut self) {
+        trek_agents::stand_in::google(None);
+        mcp_catalog::with_trek_clients_for_tests(false);
+    }
+}
+
+/// The sheet on Google's apps.
+async fn browse_google(trek: &Trek, cx: &mut TestAppContext) {
+    connections(trek, cx);
+    browse(trek, cx).await;
+    let google = Category::ALL
+        .iter()
+        .position(|c| *c == Category::Google)
+        .unwrap();
+    trek.click(
+        cx,
+        gpui_kit::SharedString::from(format!("mkt-scope-{google}")),
+    );
+    trek.render(cx);
+}
+
+/// What the one sign-in to a new Google account asks for, in order.
+fn asked(trek: &Trek, cx: &TestAppContext) -> Vec<&'static str> {
+    trek.read(cx, |ws, _| {
+        let all = ws.new_account_sign_ins(Family::Google);
+        assert_eq!(all.len(), 1, "one sign-in");
+        all[0].1.asked.iter().map(|e| e.id).collect()
+    })
+}
+
+const GOOGLES: [&str; 6] = [
+    "gmail",
+    "googledrive",
+    "googledocs",
+    "googlesheets",
+    "googleslides",
+    "googlecalendar",
+];
+
+/// In a build with no client of Trek's, Google signs in as one the user makes: an app's + opens
+/// Google's page, which says how to make one and takes it; kept (the secret in the Keychain, never
+/// the settings), one sign-in for all six starts.
 #[test]
-fn google_workspace_asks_for_your_own_client_then_signs_in_with_it() {
+fn google_asks_for_your_own_client_then_signs_in_with_it() {
     let _one = one_google_client_at_a_time();
+    let _none = NoGoogle::new();
     run(async |cx| {
         let trek = open(cx);
-        connections(&trek, cx);
-        browse(&trek, cx).await;
-        let google = Category::ALL
-            .iter()
-            .position(|c| *c == Category::Google)
-            .unwrap();
-        trek.click(
-            cx,
-            gpui_kit::SharedString::from(format!("mkt-scope-{google}")),
-        );
-        trek.render(cx);
-        for id in [
-            "gmail",
-            "googledrive",
-            "googledocs",
-            "googlesheets",
-            "googleslides",
-            "googlecalendar",
-        ] {
+        browse_google(&trek, cx).await;
+        for id in GOOGLES {
             assert!(
                 trek.visible(cx, gpui_kit::SharedString::from(format!("mkt-card-{id}"))),
                 "{id}"
@@ -310,154 +345,108 @@ fn google_workspace_asks_for_your_own_client_then_signs_in_with_it() {
         // Its + asks for the client first: nothing's added yet.
         trek.click(cx, "mkt-add-gmail");
         trek.render(cx);
-        assert!(trek.visible(cx, "mkt-detail"));
+        assert!(trek.visible(cx, "mcp-family"));
         assert!(trek.visible(cx, "mkt-client"));
         assert!(trek.visible(cx, "mkt-client-console"));
         assert!(!trek.visible(cx, "mkt-detail-add"), "the form comes first");
-        assert!(trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.is_empty()));
         // Pasted and saved.
         trek.click(cx, "mkt-client-id");
         trek.type_live(cx, "123-abc.apps.googleusercontent.com");
         trek.click(cx, "mkt-client-secret");
-        trek.type_live(cx, "GOCSPX-test");
-        // Return in the field keeps it (as Save and sign in, below, does).
-        trek.press_live(cx, "enter");
-        trek.wait_until(cx, "gmail added", |trek, cx| {
+        trek.type_live(cx, "made-up-secret");
+        trek.render(cx);
+        trek.click(cx, "mkt-client-save");
+        trek.wait_until(cx, "the sign-in to start", |trek, cx| {
             trek.read(cx, |ws, _| {
-                ws.settings
-                    .tools
-                    .mcp_servers
-                    .iter()
-                    .any(|s| s.name == "gmail")
+                !ws.new_account_sign_ins(Family::Google).is_empty()
             })
         })
         .await;
-        let (client, signing_in) = trek.read(cx, |ws, _| {
-            (
-                ws.settings.tools.oauth_client("google").map(str::to_string),
-                ws.mcp_sign_ins.get("gmail").cloned(),
-            )
-        });
-        assert_eq!(
-            client.as_deref(),
-            Some("123-abc.apps.googleusercontent.com")
-        );
-        assert!(signing_in.is_some_and(|s| s.busy()), "its sign-in started");
-        assert_eq!(
-            secrets::oauth_client_secret("google").as_deref(),
-            Some("GOCSPX-test")
-        );
-        let file = trek.read(cx, |ws, _| serde_json::to_string(&ws.settings).unwrap());
-        assert!(
-            !file.contains("GOCSPX-test"),
-            "the secret isn't in the settings"
-        );
-        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("gmail", cx));
-        // Another of Google's needs no client again: its + adds it and signs in.
-        trek.click(cx, "mkt-back");
-        trek.render(cx);
-        trek.click(cx, "mkt-add-googlecalendar");
-        trek.render(cx);
-        let calendar = trek.read(cx, |ws, _| {
-            (
-                ws.settings
-                    .tools
-                    .mcp_servers
-                    .iter()
-                    .any(|s| s.name == "googlecalendar"),
-                ws.mcp_sign_ins
-                    .get("googlecalendar")
-                    .is_some_and(|s| s.busy()),
-            )
-        });
-        assert_eq!(calendar, (true, true));
-        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("googlecalendar", cx));
-    });
-}
-
-/// A build with Trek's own Google client: Google's servers sign in with one click, as Trek, and
-/// the user's own client is folded away as the advanced way.
-#[test]
-fn google_workspace_signs_in_as_trek_with_one_click() {
-    let _one = one_google_client_at_a_time();
-    run(async |cx| {
-        mcp_catalog::with_trek_clients_for_tests(true);
-        let trek = open(cx);
-        connections(&trek, cx);
-        browse(&trek, cx).await;
-        let google = Category::ALL
-            .iter()
-            .position(|c| *c == Category::Google)
-            .unwrap();
-        trek.click(
-            cx,
-            gpui_kit::SharedString::from(format!("mkt-scope-{google}")),
-        );
-        trek.render(cx);
-        // Its + adds it and opens Google's sign-in at once: no client asked for.
-        trek.click(cx, "mkt-add-gmail");
-        trek.render(cx);
-        let (added, signing_in, own) = trek.read(cx, |ws, _| {
-            (
-                ws.settings
-                    .tools
-                    .mcp_servers
-                    .iter()
-                    .any(|s| s.name == "gmail"),
-                ws.mcp_sign_ins.get("gmail").is_some_and(|s| s.busy()),
-                ws.settings.tools.oauth_client("google").map(str::to_string),
-            )
-        });
-        assert_eq!((added, signing_in, own), (true, true, None));
-        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("gmail", cx));
-        // Drive's page: Sign in with Google first, the user's own client folded.
-        trek.click(cx, "mkt-card-googledrive");
-        trek.render(cx);
-        assert!(trek.visible(cx, "mkt-detail"));
-        assert!(trek.visible(cx, "mkt-detail-add"));
-        assert!(trek.visible(cx, "mkt-own-client"));
-        assert!(!trek.visible(cx, "mkt-client"), "the form is folded");
-        // Opened, the form is the one a build without Trek's client shows.
-        trek.click(cx, "mkt-own-client-open");
-        trek.render(cx);
-        assert!(trek.visible(cx, "mkt-client"));
-        // An older client's secret, which mustn't outlive it: this one is given none.
-        secrets::set_oauth_client_secret("google", "GOCSPX-older").unwrap();
-        trek.click(cx, "mkt-client-id");
-        trek.type_live(cx, "123-abc.apps.googleusercontent.com");
-        // Return in the field keeps it, the form being open.
-        trek.press_live(cx, "enter");
-        trek.wait_until(cx, "the user's client kept", |trek, cx| {
-            trek.read(cx, |ws, _| {
-                ws.settings.tools.oauth_client("google").is_some()
-            })
-        })
-        .await;
-        trek.wait_until(cx, "the older secret gone", |_, _| {
-            secrets::oauth_client_secret("google").is_none()
-        })
-        .await;
-        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("googledrive", cx));
-        trek.render(cx);
-        // Kept, it can be given up for Trek's again, its secret too.
-        secrets::set_oauth_client_secret("google", "GOCSPX-given-up").unwrap();
-        assert!(trek.visible(cx, "mkt-own-client-forget"));
-        trek.click(cx, "mkt-own-client-forget");
-        trek.render(cx);
+        assert_eq!(asked(&trek, cx), GOOGLES);
         assert_eq!(
             trek.read(cx, |ws, _| ws
                 .settings
                 .tools
                 .oauth_client("google")
-                .map(str::to_string)),
-            None
+                .map(str::to_string))
+                .as_deref(),
+            Some("123-abc.apps.googleusercontent.com")
         );
-        trek.wait_until(cx, "its secret forgotten", |_, _| {
+        assert_eq!(
+            secrets::oauth_client_secret("google").as_deref(),
+            Some("made-up-secret")
+        );
+        let file = trek.read(cx, |ws, _| serde_json::to_string(&ws.settings).unwrap());
+        assert!(
+            !file.contains("made-up-secret"),
+            "the secret isn't in the settings"
+        );
+        // Its line is on Connections, where the sheet went, with a way out.
+        trek.render(cx);
+        assert!(!trek.visible(cx, "mcp-family"));
+        secrets::delete_oauth_client_secret("google");
+    });
+}
+
+/// A build with Trek's own Google client: one page for any of Google's apps, the six ticked, one
+/// Sign in with Google as Trek; the user's own client is the other choice, and picking either
+/// keeps both.
+#[test]
+fn google_signs_in_as_trek_for_the_apps_that_are_ticked() {
+    let _one = one_google_client_at_a_time();
+    let _none = NoGoogle::new();
+    run(async |cx| {
+        mcp_catalog::with_trek_clients_for_tests(true);
+        let trek = open(cx);
+        browse_google(&trek, cx).await;
+        trek.click(cx, "mkt-card-googledrive");
+        trek.render(cx);
+        assert!(trek.visible(cx, "mcp-family"));
+        assert!(trek.visible(cx, "mkt-detail-add"));
+        assert!(!trek.visible(cx, "mkt-client"), "nothing to make first");
+        // Two of them, not six.
+        for id in ["googledocs", "googlesheets", "googleslides", "gmail"] {
+            trek.click(cx, gpui_kit::SharedString::from(format!("mkt-tick-{id}")));
+            trek.render(cx);
+        }
+        trek.click(cx, "mkt-detail-add");
+        trek.render(cx);
+        assert_eq!(asked(&trek, cx), ["googledrive", "googlecalendar"]);
+        assert!(!trek.visible(cx, "mcp-family"), "back on Connections");
+
+        // The user's own, kept beside Trek's and picked; then Trek's again, with theirs still
+        // there to pick.
+        trek.update(cx, |ws, cx| {
+            ws.use_own_client(Family::Google, "123-mine", "made-up-secret", vec![], cx)
+        });
+        trek.wait_until(cx, "the user's client picked", |trek, cx| {
+            trek.read(cx, |ws, _| ws.settings.tools.own_client_picked("google"))
+        })
+        .await;
+        trek.update(cx, |ws, cx| ws.pick_oauth_client("google", false, cx));
+        let (picked, kept) = trek.read(cx, |ws, _| {
+            let tools = &ws.settings.tools;
+            (
+                tools.own_client_picked("google"),
+                tools.oauth_client("google").map(str::to_string),
+            )
+        });
+        assert_eq!((picked, kept.as_deref()), (false, Some("123-mine")));
+        assert_eq!(
+            secrets::oauth_client_secret("google").as_deref(),
+            Some("made-up-secret")
+        );
+        // Another client's secret never outlives it: this one is given none.
+        trek.update(cx, |ws, cx| {
+            ws.use_own_client(Family::Google, "456-other", "", vec![], cx)
+        });
+        trek.wait_until(cx, "the older secret gone", |_, _| {
             secrets::oauth_client_secret("google").is_none()
         })
         .await;
-        // Google Cloud's servers (the user's own project) still want the user's client.
-        trek.update(cx, |ws, _| {
+        // Google Cloud's servers (the user's own project) use the user's client alone.
+        trek.update(cx, |ws, cx| {
+            ws.forget_oauth_client("google", cx);
             assert!(
                 ws.settings
                     .tools
@@ -465,7 +454,6 @@ fn google_workspace_signs_in_as_trek_with_one_click() {
                     .is_none()
             )
         });
-        mcp_catalog::with_trek_clients_for_tests(false);
     });
 }
 

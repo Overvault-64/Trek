@@ -10583,6 +10583,7 @@ dependencies = [
  "trek-window-place",
  "trek-winlook",
  "trek-words",
+ "url",
  "uuid",
  "vt100",
  "webkit2gtk",
