@@ -1139,6 +1139,7 @@ impl Workspace {
                             }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Waiting { id, url });
+                            this.found_open(&name, false, cx);
                             return false;
                         }
                         Step::Code { url, code } => {
@@ -1153,6 +1154,7 @@ impl Workspace {
                             }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Code { id, url, code });
+                            this.found_open(&name, false, cx);
                             return false;
                         }
                         Step::Failed(why) => {
@@ -1184,7 +1186,7 @@ impl Workspace {
                             this.check_mcp_server(&name, cx);
                             // Those that keep their own sign-in may share it: they're asked too.
                             let waiting: Vec<String> = (this.settings.tools.mcp_servers.iter())
-                                .filter(|s| device && s.unsigned)
+                                .filter(|s| device && s.unsigned && !s.is_http())
                                 .map(|s| s.name.clone())
                                 .collect();
                             for name in waiting {
@@ -1376,6 +1378,14 @@ impl Workspace {
         }
     }
 
+    /// Keep that server `name` answered (`open`), or wants a sign-in, for whether agents get it.
+    fn found_open(&mut self, name: &str, open: bool, cx: &mut Context<Self>) {
+        let server = (self.settings.tools.mcp_servers.iter_mut()).find(|s| s.name == name);
+        if server.is_some_and(|s| s.found_open(open)) {
+            self.save_settings(cx);
+        }
+    }
+
     /// Start server `name` (or call it, for a remote one) the way an agent would and list its
     /// tools, off the main thread; `mcp_checks` has the outcome.
     pub fn check_mcp_server(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -1512,12 +1522,8 @@ impl Workspace {
                         McpCheck::NeedsSignIn(_) => Some(false),
                         McpCheck::Checking(_) | McpCheck::Failed(_) => None,
                     };
-                    let server =
-                        (this.settings.tools.mcp_servers.iter_mut()).find(|s| s.name == name);
-                    if let (Some(open), Some(server)) = (open, server)
-                        && server.found_open(open)
-                    {
-                        this.save_settings(cx);
+                    if let Some(open) = open {
+                        this.found_open(&name, open, cx);
                     }
                     this.mcp_checks.insert(name, found);
                     cx.notify();

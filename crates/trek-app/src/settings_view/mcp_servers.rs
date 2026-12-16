@@ -1172,6 +1172,8 @@ mod tests {
         // Just added: the next step is to sign in, before any check has said so.
         assert_eq!(next_step(&m, None, None), NextStep::SignIn);
         assert_eq!(next_step(&m, Some(&needs), None), NextStep::SignIn);
+        // As its check leaves it.
+        assert!(m.found_open(false));
         assert_eq!(
             server_status(&m, Some(&needs), None),
             (

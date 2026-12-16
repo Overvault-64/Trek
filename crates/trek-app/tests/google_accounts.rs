@@ -1281,28 +1281,36 @@ fn one_never_signed_in_isnt_handed_to_agents() {
     });
 }
 
-/// One that runs here and keeps its own sign-in (Microsoft's) lists its tools to anyone too. Its
-/// check says nobody signed in to it, and it stays from agents while it's checked again.
+/// Any other listed server is judged by its check. After an update from an older Trek, which
+/// kept nothing of it, agents still have one nobody signed in to (its vendor may let anyone in);
+/// once its check finds it wants a sign-in they don't, also while it's checked again.
 #[test]
-fn one_that_keeps_its_own_sign_in_waits_for_it_too() {
+fn any_other_goes_to_agents_until_its_check_says_it_wants_a_sign_in() {
     let _one = alone();
     run(async |cx| {
         let trek = with_my_client(cx, false);
-        let handed = |trek: &Trek, cx: &mut TestAppContext| {
-            let (servers, _) = trek.update(cx, |ws, _| ws.session_mcp(&common::mock(), None));
-            servers.iter().any(|s| s.name == "outlook")
-        };
-        trek.update(cx, |ws, _| {
-            let servers = &mut ws.settings.tools.mcp_servers;
-            servers.push(entry("outlook").server());
-            assert!(servers[0].found_open(false));
-            (ws.mcp_checks).insert("outlook".into(), McpCheck::Checking(0));
-        });
-        assert!(!handed(&trek, cx));
-        trek.update(cx, |ws, _| {
-            assert!(ws.settings.tools.mcp_servers[0].found_open(true));
-        });
-        assert!(handed(&trek, cx));
+        for id in ["linear", "outlook"] {
+            let handed = |trek: &Trek, cx: &mut TestAppContext| {
+                let (servers, _) = trek.update(cx, |ws, _| ws.session_mcp(&common::mock(), None));
+                servers.iter().any(|s| s.name == id)
+            };
+            trek.update(cx, |ws, _| {
+                ws.settings.tools.mcp_servers = vec![entry(id).server()];
+            });
+            assert!(handed(&trek, cx), "{id}: not judged yet");
+            trek.update(cx, |ws, _| {
+                assert!(ws.settings.tools.mcp_servers[0].found_open(false));
+                (ws.mcp_checks).insert(id.into(), McpCheck::Checking(0));
+            });
+            assert!(!handed(&trek, cx), "{id}: it wants a sign-in");
+            trek.update(cx, |ws, _| {
+                assert!(ws.settings.tools.mcp_servers[0].found_open(true));
+            });
+            assert!(
+                handed(&trek, cx),
+                "{id}: it lets anyone in, or was signed in to"
+            );
+        }
     });
 }
 

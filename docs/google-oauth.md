@@ -53,11 +53,13 @@ organisations that let in only their own apps.
 ## Before the first sign-in
 
 - Google's servers list their tools to anyone and refuse only the calls, so a connection nobody
-  signed in to is kept from agents (`McpServerConfig::needs_sign_in`), as is any other the
-  catalogue says is signed in to. Its line says "Not signed in yet" with **Sign in** and
-  **Remove**. One whose sign-in ended still goes to agents: its calls say to sign in again.
-- Microsoft's keep their own sign-in, so only their check knows: what it last found is kept
-  (`McpServerConfig::unsigned`), and holds while the next check is under way.
+  signed in to is kept from agents from the start (`McpServerConfig::needs_sign_in`).
+- Any other the catalogue says is signed in to goes to agents until its check, or its sign-in's
+  start, finds that it wants one: its vendor may let anyone in. What was found is kept
+  (`McpServerConfig::unsigned`), so it holds while the next check is under way and after a
+  restart. Nothing is kept of one an older Trek saved, so an update takes none away unasked.
+- Its line says "Not signed in yet" with **Sign in** and **Remove**. One whose sign-in ended
+  still goes to agents: its calls say to sign in again.
 
 ## The client
 
