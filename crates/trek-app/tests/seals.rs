@@ -663,6 +663,10 @@ fn a_locked_store_leaves_the_staff_as_it_was() {
             ws.update(cx, |ws, cx| ws.staff_ask("Get me ready", cx))
                 .is_err()
         );
+        // Nor is a change taken that wouldn't be kept.
+        let paused = ws.read_with(cx, |ws, _| ws.staff().paused);
+        ws.update(cx, |ws, cx| ws.staff_pause(!paused, cx));
+        assert_eq!(ws.read_with(cx, |ws, _| ws.staff().paused), paused);
         trek_core::staff::writer::flush();
         assert_eq!(std::fs::read(&state).unwrap(), was);
         store.locked.store(false, Ordering::Relaxed);

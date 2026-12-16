@@ -70,6 +70,8 @@ pub struct StaffState {
     narrowed: HashSet<String>,
     /// Why the last refusal was, when it's in the trail already.
     refused: Option<String>,
+    /// Requests stopped while the store was locked, and why: the staff is read again once it opens.
+    stopped: Vec<(String, String)>,
     /// The trail's newest entries, newest first, as last read, and whether more was written since.
     trail: Option<(Vec<Entry>, Integrity)>,
     trail_old: bool,
@@ -147,6 +149,13 @@ impl Workspace {
                 text: "The staff's file isn't as Trek left it, or couldn't be checked. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
                 ..Default::default()
             });
+            self.staff_save();
+        }
+        // What was stopped while the store was locked is still stopped.
+        if !self.seal_locked() && !self.bots.staff.stopped.is_empty() {
+            for (id, why) in std::mem::take(&mut self.bots.staff.stopped) {
+                self.bots.staff.staff.stop(&id, &why, now_ms());
+            }
             self.staff_save();
         }
         // What a quit cut off goes on from Staff, not from its threads.
@@ -650,6 +659,17 @@ impl Workspace {
             .then(|| "Some of your staff wait for you: say whether they're yours first.".into())
     }
 
+    /// Whether the owner can't change the staff just now, as it isn't saved: says so.
+    pub(super) fn staff_shut(&self, cx: &mut Context<Self>) -> bool {
+        if !self.second_here() && !self.seal_locked() {
+            return false;
+        }
+        if let Some(message) = self.staff_waits() {
+            cx.emit(WorkspaceEvent::Failure { message });
+        }
+        true
+    }
+
     /// Why bot `id` does nothing for now, in words: the staff is paused, or it reached its day's
     /// limit (`None` for a bot that isn't on the staff); or another Trek runs it.
     pub fn staff_halted(&self, id: &str) -> Option<String> {
@@ -715,6 +735,9 @@ impl Workspace {
 
     /// The owner allows `who` ([`ALL`] or a bot) more today.
     pub fn staff_raise(&mut self, who: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         self.bots.staff.staff.raise(who, &today());
         let (_, limit) = self.staff_money(who);
         self.staff_save();
@@ -905,6 +928,9 @@ impl Workspace {
     /// Pause staff: every bot on it stops where it is, starts nothing, and takes no message.
     /// What was under way is held until Resume.
     pub fn staff_pause(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         if self.staff().paused == paused {
             return;
         }
@@ -1002,6 +1028,9 @@ impl Workspace {
 
     /// The owner ends request `id`: its bots stop.
     pub fn staff_stop(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         self.staff_stop_as(id, "You stopped it.", cx);
     }
 
@@ -1026,6 +1055,9 @@ impl Workspace {
             self.staff_unpause(t, cx);
         }
         self.bots.staff.staff.stop(id, why, now_ms());
+        if self.seal_locked() {
+            self.bots.staff.stopped.push((id.into(), why.into()));
+        }
         self.staff_save();
         self.staff_log(Entry {
             kind: Kind::Failed,
@@ -1049,6 +1081,9 @@ impl Workspace {
 
     /// Go on with request `id`, which a quit cut off.
     pub fn staff_go_on(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         if let Some(r) = self.bots.staff.staff.request_mut(id) {
             r.cut_off = false;
         }
@@ -1065,6 +1100,9 @@ impl Workspace {
 
     /// The owner's answer to a task that leaves this Mac.
     pub fn staff_allow(&mut self, request: &str, task: &str, yes: bool, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         let Some(t) = self
             .bots
             .staff

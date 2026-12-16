@@ -18,7 +18,7 @@ const WIDTH: f32 = 520.;
 
 /// What happened, in one sentence; `None` when nothing waits.
 pub fn sentence(ws: &Workspace) -> Option<String> {
-    if !ws.seal_waiting() {
+    if !ws.seal_waiting() && !ws.seal_needs_unlock() {
         return None;
     }
     let store = crate::words::words().your_credential_store;

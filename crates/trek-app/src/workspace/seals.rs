@@ -458,6 +458,11 @@ impl Workspace {
         self.seal.doubt == Some(Doubt::Locked)
     }
 
+    /// The same, and Trek won't look again by itself: only the owner can unlock it.
+    pub fn seal_needs_unlock(&self) -> bool {
+        self.seal_locked() && !trek_core::keychain::reads_quietly()
+    }
+
     /// Bot `id` waits for the owner's word.
     pub(super) fn seal_holds_bot(&self, id: &str) -> bool {
         self.seal.bots.iter().any(|b| b.id == id)
