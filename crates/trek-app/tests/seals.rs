@@ -647,6 +647,28 @@ fn a_planted_thread_and_group_wait() {
 }
 
 #[test]
+fn a_second_trek_on_the_folder_neither_runs_nor_saves_the_bots() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        let (before, threads) = (store::load(), db.threads().unwrap().len());
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            ws.come_second();
+            ws.bot_send(&id, None, "mock:say Hello".into(), vec![], cx);
+            assert!(ws.bots.errors[&id].contains("the other Trek"));
+            assert!(ws.staff_ask("Anything", cx).is_err());
+            ws.bot_remove(&id, cx);
+        });
+        cx.run_until_parked();
+        quit(ws, cx);
+        assert_eq!(store::load(), before);
+        assert_eq!(db.threads().unwrap().len(), threads);
+        assert!(waits(&start(cx, &db), cx).is_empty());
+    });
+}
+
+#[test]
 fn nothing_runs_or_is_written_before_the_check() {
     run(async |cx| {
         let db = Store::in_memory().unwrap();

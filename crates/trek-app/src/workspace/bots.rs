@@ -213,7 +213,8 @@ impl Workspace {
     }
 
     pub(super) fn bot_log_save(&self, id: &str) {
-        if let Some(log) = self.bots.logs.get(id)
+        if !self.second_here()
+            && let Some(log) = self.bots.logs.get(id)
             && let Err(e) = bots::store::save_log(id, log)
         {
             tracing::warn!("couldn't save a bot's log: {e}");
@@ -1137,6 +1138,10 @@ impl Workspace {
         brief: &str,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        // Its thread wouldn't be known as the bot's.
+        if self.second_here() {
+            return None;
+        }
         let bot = self.bot(id)?.clone();
         let trek = bot.trek.clone()?;
         let prefs = self.bot_thread_prefs(id, &trek, cx)?;

@@ -85,6 +85,11 @@ impl Workspace {
         self.unsent.borrowed
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn come_second(&mut self) {
+        self.unsent.borrowed = true;
+    }
+
     pub(super) fn load_unsent(&mut self, alone: bool) {
         self.unsent.borrowed = !alone;
         if !alone {

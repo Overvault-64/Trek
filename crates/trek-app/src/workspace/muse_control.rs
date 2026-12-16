@@ -623,7 +623,7 @@ impl Workspace {
     /// At Trek's start: what waited on the person when it quit is dropped, and the line opened
     /// if it's on.
     pub(super) fn muse_begin(&mut self, cx: &mut Context<Self>) {
-        if self.muse_control().is_some() {
+        if self.muse_control().is_some() && !self.second_here() {
             self.muse_drop_waiting(true, cx);
             self.muse_connect(cx);
         }
@@ -671,6 +671,9 @@ impl Workspace {
     /// Open the line, or open it again with what's set now. Off: closed.
     fn muse_connect(&mut self, cx: &mut Context<Self>) {
         self.muse_hang_up();
+        if self.second_here() {
+            return;
+        }
         let Some(bot) = self.muse_bot() else { return };
         let Some(worker) = (bot.control.as_ref())
             .filter(|c| c.on)

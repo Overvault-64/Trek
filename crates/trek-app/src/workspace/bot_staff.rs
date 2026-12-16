@@ -122,6 +122,9 @@ fn answer_to(items: &[Item], sent: &str) -> Option<String> {
     )
 }
 
+/// `Workspace::second_here`, for the owner.
+const ELSEWHERE: &str = "Your bots run in the other Trek that's open. Write to them there.";
+
 impl Workspace {
     pub fn staff(&self) -> &Staff {
         &self.bots.staff.staff
@@ -586,8 +589,11 @@ impl Workspace {
     }
 
     /// Why bot `id` does nothing for now, in words: the staff is paused, or it reached its day's
-    /// limit. `None` for a bot that isn't on the staff.
+    /// limit (`None` for a bot that isn't on the staff); or another Trek runs it.
     pub fn staff_halted(&self, id: &str) -> Option<String> {
+        if self.second_here() {
+            return Some(ELSEWHERE.into());
+        }
         if !self.staff().has(id) {
             return None;
         }
@@ -892,6 +898,9 @@ impl Workspace {
 
     /// The owner asks the staff for `text`.
     pub fn staff_ask(&mut self, text: &str, cx: &mut Context<Self>) -> Result<String, String> {
+        if self.second_here() {
+            return Err(ELSEWHERE.into());
+        }
         self.bots_ensure(cx);
         let others: Vec<(String, String, bool)> = self
             .staff()
