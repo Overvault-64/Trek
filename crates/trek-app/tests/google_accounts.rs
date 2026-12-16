@@ -15,8 +15,10 @@ use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::sync::{Arc, Mutex, MutexGuard};
 use trek_agents::{McpTransport, mcp_oauth::Saved, stand_in};
+use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::{McpCheck, McpSignIn, Route, SettingsPage};
 use trek_core::bots::access::{Access, Conn, Grant};
+use trek_core::bots::events::On;
 use trek_core::mcp_accounts::{self, Account, AppState, Family};
 use trek_core::mcp_catalog::{self, Entry};
 use trek_core::settings::{McpServerConfig, secrets};
@@ -474,6 +476,33 @@ fn separate(google: &Google) -> Vec<McpServerConfig> {
     servers
 }
 
+/// A bot that looks for recruiters' emails in connection `gmail` by itself.
+fn watcher(trek: &Trek, cx: &mut TestAppContext) -> String {
+    trek.update(cx, |ws, cx| {
+        let new = NewTrekBot {
+            name: "Quill".into(),
+            agent: Some(common::mock()),
+            ..Default::default()
+        };
+        let bot = ws.bot_add_trek(new, cx).expect("a bot");
+        let mut access = Access::safe();
+        access.set("gmail", true);
+        ws.bot_set_access(&bot, access, cx);
+        ws.bot_event_switch(&bot, On::Recruiter, true, cx);
+        ws.bot_event_mailbox(&bot, "gmail", cx);
+        assert!(
+            ws.bot_events(&bot)
+                .watch(On::Recruiter)
+                .ready(On::Recruiter)
+        );
+        bot
+    })
+}
+
+fn watches(trek: &Trek, cx: &TestAppContext, bot: &str) -> bool {
+    trek.read(cx, |ws, _| ws.bot_events(bot).watch(On::Recruiter).on)
+}
+
 // ---------- the tests ----------
 
 /// One click on Add account, one trip to Google, six apps: and again, from the same button, for
@@ -647,9 +676,11 @@ fn the_same_account_twice_is_one_account() {
         let trek = common::open(cx);
         add(&trek, cx, MAYA, &[]).await;
         let first = servers(&trek, cx)[0].sign_in.clone();
+        let bot = watcher(&trek, cx);
         add(&trek, cx, "Maya@Example.com", &[]).await;
         let all = servers(&trek, cx);
         assert_eq!((all.len(), accounts(&trek, cx).len()), (6, 1));
+        assert!(watches(&trek, cx, &bot), "it's the inbox it was");
         assert_ne!(all[0].sign_in, first);
         trek.wait_until(cx, "the older sign-in to be deleted", |_, _| {
             secrets::mcp_sign_in(&first).is_none()
@@ -814,10 +845,13 @@ fn a_sign_in_google_wont_name_still_shows_with_a_way_to_fix_it() {
             said.iter().any(|t| t == "Sign in again to name it"),
             "{said:?}"
         );
-        // Signed in again, it's the account it was all along.
+        // Signed in again, it's the account it was all along. Trek can't tell that, so a bot
+        // that looked in its inbox by itself waits to be turned on again.
+        let bot = watcher(&trek, cx);
         trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
         allow(&trek, cx, "gmail", MAYA, &[]).await;
         assert!(addresses(&trek, cx).iter().any(|a| a == MAYA));
+        assert!(!watches(&trek, cx, &bot));
     });
 }
 

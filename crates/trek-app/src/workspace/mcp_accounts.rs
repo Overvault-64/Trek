@@ -253,6 +253,14 @@ impl Workspace {
     fn signed_in_account(&mut self, came: &SignedIn, cx: &mut Context<Self>) {
         let left = mcp_accounts::adopt(&mut self.settings.tools.mcp_servers, came);
         let check = left.check.clone();
+        // A bot that looks in an inbox by itself does only while it's surely the same one.
+        let signed_in: Vec<String> = (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.is_http() && s.sign_in == came.key)
+            .map(|s| s.name.clone())
+            .collect();
+        for name in signed_in {
+            self.events_signed_in(&name, &came.address);
+        }
         self.settle_connections(left, cx);
         for name in check {
             mcp_remote::forget(&name);
