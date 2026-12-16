@@ -139,6 +139,11 @@ final class HostLink: Identifiable, Equatable {
             }
         }
         if let then { replies[id] = then }
+        // A key never goes over a link anyone on the network could read, whoever asks.
+        if message.carriesSecret, !takesSecrets {
+            reply(id, .error(re: id, code: .notSent, message: "The link to \(name) isn’t encrypted, so it wasn’t sent. Pair again to encrypt it."))
+            return id
+        }
         guard backend.send(message, id: id) else {
             // Not connected yet, though it's coming back (the app just came to the front, a
             // notification opened a thread before the Mac said hello): it goes once it's up.
@@ -206,6 +211,8 @@ final class HostLink: Identifiable, Equatable {
         case .send, .sendConsult, .newThread, .sideChat: false
         // What the user typed for a key isn't kept waiting: it goes now or not at all.
         case let m where m.carriesSecret: false
+        // Nor is saying no to one: by then the request may be another.
+        case .answer(_, _, .secret): false
         default: true
         }
     }
@@ -265,7 +272,16 @@ final class HostLink: Identifiable, Equatable {
 
     func reply(_ re: String?, _ message: ServerMessage) {
         guard let re, let f = replies.removeValue(forKey: re) else { return }
-        f(message)
+        guard case .error(let re, let code, let text) = message else { return f(message) }
+        f(.error(re: re, code: code, message: Self.naming(name, in: text)))
+    }
+
+    /// A machine's own words for itself ("Codex isn't set up on this Mac"), read somewhere else:
+    /// by its name.
+    static func naming(_ machine: String, in text: String) -> String {
+        if text.hasPrefix(SecretWords.heldThere) { return SecretWords.inCard }
+        return ["this Mac", "This Mac", "this PC", "This PC", "this computer", "This computer"]
+            .reduce(text) { $0.replacingOccurrences(of: $1, with: machine) }
     }
 
     /// The connection went: the answers still awaited aren't coming (a request isn't sent again

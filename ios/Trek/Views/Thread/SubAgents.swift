@@ -56,7 +56,7 @@ struct SubAgentAskLine: View {
 }
 
 /// Above a parent's composer while one of its sub-agents waits on something that isn't answered
-/// from here (a secret typed on the Mac, or a Mac that sends no request for it): what it's waiting
+/// from here (a Mac that sends no request for it): what it's waiting
 /// for and a way into its thread (as the Mac's card says "Sub-agent needs you").
 struct SubAgentNeedsCard: View {
     var threadID: String

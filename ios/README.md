@@ -100,8 +100,8 @@ sh ios/scripts/embed-activity.sh /tmp/trek-ios-dd/Build/Products/Debug-iphonesim
 ## Demo mode
 
 Tap **Explore the demo** on the pairing screen (or launch with `-TrekDemo YES`). `MockHost` plays a
-Mac with 13 realistic threads across four projects and five agents: pending approval, question and
-plan, a failed build, threads that keep working, and replies to whatever you send. It answers the
+Mac with 14 realistic threads across five projects and five agents: pending approval, question,
+plan and secret, a failed build, threads that keep working, and replies to whatever you send. It answers the
 same protocol messages a Mac does, so everything in the app works without one. Like a Mac, it
 leaves a thread unread when its turn ends, and the app says it's seen while you're reading it.
 What you type and don't send is kept per thread, across launches too (`Application
@@ -119,7 +119,9 @@ four-backtick fence holding a three-backtick one, a picture on the line after te
 `-TrekOpen`: the model picker; `side`: the thread's side chat, e.g. `-TrekOpen t-tailscale` which
 has one from earlier, or `-TrekOpen t-worktree -TrekSideAsk "What does the job prune?"` to ask
 one as `/side …` does; `image`: a message's first picture full screen, e.g. `-TrekOpen t-offline`),
-`-TrekDemoSubAsk risky|question|plan` (what the sub-agent of `t-profile` asks, pinned in its
+`t-weather` (its agent asks for a secret, under an invented name; with `-TrekDemoWithout secret_answer` its
+Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on T-Book is over an unencrypted link),
+`-TrekDemoSubAsk risky|question|plan|secret` (what the sub-agent of `t-profile` asks, pinned in its
 parent's thread: an approval unless said), `-TrekAppearance light|dark`, `-TrekTextSize small|large|xxLarge`,
 `-TrekDemoOldMac YES` (the demo Mac is one from before rows carried `busy_in_background` and left
 out a chat folder's branch: `t-chat`, `t-waiting`; `t-quiz` asks five questions at once),

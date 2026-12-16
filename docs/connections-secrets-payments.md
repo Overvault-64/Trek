@@ -94,8 +94,9 @@ Read from the tree at `dc262981` (first read at `83f7f593`).
     file under `<data>/session-secrets/<thread>/`. The agent gets only the path.
   - `session_secrets::remember` registers the value so that `scrub` takes it out of transcripts,
     log lines (`trek-logging`), crash reports and anything a paired device is sent.
-  - A paired device may answer the card (`secret_answer`, docs/MOBILE.md). The iPhone app doesn't
-    offer that card yet.
+  - A paired device may answer the card (`secret_answer`, docs/MOBILE.md, "A secret from another
+    computer"): another computer's Trek, the iPhone and iPad app, and the web remote. The value goes
+    once, over the pinned encrypted connection, and the device keeps none of it.
   - Values shorter than 4 bytes aren't scrubbed (`MIN_SCRUBBED`).
 - **The Keychain wrapper** (`crates/trek-core/src/keychain.rs`). Reads are quiet: an item saved by
   another build comes back `Locked` instead of prompting. Since PR 195 there are two stores on a

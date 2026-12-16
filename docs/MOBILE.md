@@ -1081,8 +1081,42 @@ what kind of client answers. That is meant. A device that holds a token can alre
 thread's commands, which is more than handing it a value, and the value only ever travels
 towards the computer that asked: nothing a device is sent holds it. (The two things a phone
 can't do by default, allowing for a whole session and writing permission rules, widen what an
-agent may do without asking; a secret doesn't.) The iPhone app doesn't offer the card yet. A computer whose machine doesn't list `secret_answer` says so by name:
-"T-Book needs Trek 0.4.68 or later to take it from here."
+agent may do without asking; a secret doesn't.) A client of a machine that doesn't list
+`secret_answer` says so by name: "T-Book needs Trek 0.4.68 or later to take it from here."
+
+On the iPhone and iPad (`Views/SecretCard.swift`, `Model/SecretEntry.swift`, `SecretAsk.swift`,
+`AppModel+Secrets.swift`) the card is pinned over the composer, where the thread's other requests
+are, and over its parent's when a sub-agent asks:
+
+- **The field.** It hides what's typed (an eye shows it, off by default) and takes a paste or a
+  password manager's AutoFill. A value of several lines, a private key say, is kept whole and shown
+  as "12 lines".
+- **The link.** The value goes only over an encrypted, pinned connection (`HostLink.takesSecrets`).
+  Over one shown as Unencrypted the card says so and offers Pair again, and `HostLink.request`
+  refuses the message whatever asked for it.
+- **Sending.** It goes once. A send that doesn't get there leaves what was typed in the field:
+  nothing is queued for later (`HostLink.waits`).
+- **What's kept.** Nothing. It is in no draft, queue, default, log, widget, notification or Siri
+  answer, and the accessibility tree says "hidden". It's cleared when it's sent, when the card goes
+  (answered elsewhere, or the turn ended), and 25 seconds after the app is left, inside the half
+  minute iOS lets an app run on (`SecretEntry.keptAway`). While the app isn't in front the field is
+  covered, so the app switcher's picture has nothing. After a secret brought in with
+  the Paste button is sent the clipboard is emptied, if nothing else was copied since. One pasted
+  from the field's own menu stays there: looking at the clipboard then would bring up iOS's (or the
+  browser's) question about it.
+- **The composer.** A message waits in the box while the card is up, as on the Mac, and isn't
+  written to the drafts, then or later, till the box is emptied: it may be the secret, typed in the
+  wrong place. If it is, it goes from the box as the card's is sent. The thread a sub-agent works for
+  is held the same way.
+- **Not saved.** A computer that can't write the private file answers with an error, said as the card
+  goes. Until 0.4.82 it said yes; the transcript's "not given" was all there was to tell.
+- **The words.** "Enter it on this Mac" is wrong from another device, so rows, the Live Activity,
+  Siri and the transcript say "Needs GITHUB_TOKEN", then "GITHUB_TOKEN given" or "not given"
+  (`SecretWords`).
+
+The web remote has the same card (`js/secret.js`, `js/secret-words.js`). Its connection is as well
+protected: WebTransport over TLS, pinned to the computer's certificate, never unencrypted. A page
+isn't stopped half a minute after it's left, so there what was typed is cleared after two minutes.
 
 **`turn_preview`**: what the Mac's confirmation before an `undo`, `retry` or `rewind` says, for the
 same `item_id` `turn_action` would take (a turn's end, or for `rewind` one of the user's
@@ -1560,7 +1594,7 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   | The connection | `client.js` (dial every address at once, hello or pair, requests and replies, reconnecting) |
   | Storage | `store.js` (IndexedDB: the paired machines and their tokens) |
   | State | `model.js` (the app's state and what the computer says) |
-  | Screens | `screens.js`, `thread.js` and `items.js` (the screens) |
+  | Screens | `screens.js`, `thread.js` and `items.js` (the screens), `secret.js` (a secret's card) |
   | Feature areas | `features/*.js`, each registered through `routes.js` |
 
 - **The demo.** `?demo` (or "Explore the demo") plays a pretend computer in the page
@@ -1576,7 +1610,8 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   - `cargo test -p trek-remote --test web` drives the server with a WebTransport client that does
     what the page does.
   - `node script/site/remote-e2e.mjs` runs it end to end on one machine. A capture build makes
-    threads and a link, and headless Chrome or Edge pairs, allows a command and sends a follow-up.
+    threads and a link, and headless Chrome or Edge pairs, allows a command, sends a follow-up
+    and gives a secret the agent asks for.
 - **Browsers.**
   - **Supported:** Chrome, Edge and Samsung Internet on Android (and on a computer).
   - **Not supported:** a browser without WebTransport, or without `serverCertificateHashes`.
@@ -1706,7 +1741,8 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Changes card (`changes_card.rs`) | same | `Thread/ChangesCard.swift`, DiffSheet | |
 | Rewind/undo/retry confirmation with its files (`confirm_card`) | same | `Thread/ConfirmSheet.swift` | `turn_preview`: "Also restore files" with each file and what happens to it, and the recap note. An older Mac: the two-button dialog. |
 | Approval card (`live_footer`) | same | `RequestCards.swift` | |
-| A sub-agent's approval, question or plan on its parent (`live_footer`, `sub_agent_asking`) | same | `Thread/SubAgents.swift` SubAgentAskLine, `Model/SubAgentAsk.swift` | The sub-agent's own card over the parent's composer, under "Sub-agent “…” is asking" and Open it; the answer goes to the sub-agent's thread. The same card as the thread's own: the destructive-command warning, Face ID before Allow for this session. A secret (typed on the Mac) keeps the card that opens its thread. |
+| A sub-agent's approval, question or plan on its parent (`live_footer`, `sub_agent_asking`) | same | `Thread/SubAgents.swift` SubAgentAskLine, `Model/SubAgentAsk.swift` | The sub-agent's own card over the parent's composer, under "Sub-agent “…” is asking" and Open it; the answer goes to the sub-agent's thread. The same card as the thread's own: the destructive-command warning, Face ID before Allow for this session. A secret's card too. |
+| A secret's card (`secret_card`) | same | `SecretCard.swift`, `Model/SecretEntry.swift` | In the notice's place, the thread's own or its sub-agent's. See "A secret from another computer". |
 | Question card (`question_card`) | same | RequestCards QuestionCard, `AnswerField.swift` | A secret answer is masked as it's typed (an eye to check it) and in the transcript after. |
 | Plan card (`plan_card`) | same | RequestCards PlanCard | |
 | Working bar and live group (`working_bar.rs`, `activity.rs`) | reduced | WorkingLine, WorkingFooter | One "doing now" line. |

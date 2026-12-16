@@ -67,6 +67,8 @@ const SHELL = [
   '/remote/js/push.js',
   '/remote/js/routes.js',
   '/remote/js/screens.js',
+  '/remote/js/secret-words.js',
+  '/remote/js/secret.js',
   '/remote/js/store.js',
   '/remote/js/thread.js',
   '/remote/js/ui.js',

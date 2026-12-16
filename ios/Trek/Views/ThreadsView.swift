@@ -182,6 +182,11 @@ struct ThreadsView: View {
             SettingsView(done: { showingSettings = false })
                 .presentationSizing(.form)
         }
+        // "Pair again", tapped in Settings: its scanner is the app's own sheet, which can't come up
+        // over this one (it waited behind it, unseen, till Settings was closed).
+        .onChange(of: model.pairingAgain?.id) { _, machine in
+            if machine != nil { showingSettings = false }
+        }
     }
 
     /// The list of threads, in a stack or a sidebar alike.
