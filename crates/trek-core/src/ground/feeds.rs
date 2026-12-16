@@ -159,7 +159,7 @@ fn public(ip: std::net::IpAddr) -> bool {
 }
 
 /// Where a feed's address is in the Keychain.
-fn account(id: &str) -> String {
+pub fn account(id: &str) -> String {
     format!("bot-school:{id}")
 }
 

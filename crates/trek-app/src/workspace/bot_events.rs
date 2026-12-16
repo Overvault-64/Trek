@@ -292,7 +292,7 @@ impl Workspace {
             t.threads.push(fork.into());
             t.events.get_or_insert_default().threads.push(fork.into());
         }
-        let saved = trek_core::bots::store::save(&self.bots.bots);
+        let saved = self.bots_saved();
         if saved.is_err() {
             self.bots.bots[at] = before;
         }
@@ -707,7 +707,7 @@ impl Workspace {
             e.began(&gist, at);
         }
         // What isn't on disk would start again after a restart.
-        let started = match trek_core::bots::store::save(&self.bots.bots) {
+        let started = match self.bots_saved() {
             Ok(()) => {
                 let ask = events::ask(&pieces);
                 // It says itself why it couldn't.

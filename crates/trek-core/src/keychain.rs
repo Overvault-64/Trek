@@ -29,8 +29,14 @@
 //! Browser's saved passwords, passkeys and plugin permissions. The shared stores refuse those
 //! names outright, and one a build of this change had put there moves back ([`reclaim_in`]).
 //!
-//! Windows' Credential Manager and Linux's secret service never prompt: there a read is a read.
-//! An isolated process (tests, the verify app) keeps everything in memory and never reaches the
+//! What Trek checks its own files and grants by ([`guards`]) is kept apart from all of that on a
+//! released macOS build: in the data protection keychain, where macOS lets only a program with
+//! Trek's own app identity read, change or delete an item ([`Guarded`]). In the login keychain
+//! another program can't read an item, but it can put other data in it or delete it without being
+//! asked, so a check kept there holds only against what doesn't try.
+//!
+//! Windows' Credential Manager and Linux's secret service never prompt: there a read is a read,
+//! and any program of the same user may read and write what Trek keeps. An isolated process (tests, the verify app) keeps everything in memory and never reaches the
 //! user's store.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +73,29 @@ pub const BUILD_ONLY_PREFIXES: &[&str] = &["ref:", "provider-token:", "audit:"];
 pub fn follows_builds(account: &str) -> bool {
     SHARED_PREFIXES.iter().any(|p| account.starts_with(p))
         && !BUILD_ONLY_PREFIXES.iter().any(|p| account.starts_with(p))
+}
+
+/// Whether `account` is something Trek checks its own files, grants or limits by, rather than a
+/// secret it uses: the seal over who may approve and what a bot may do (`crate::seal`), the keys
+/// saved secret grants and plugin permissions are sealed with, the logs' last hashes, spending and
+/// its limits, and the keys Muse signs with. Kept where no other program can write, on a macOS
+/// build that can ([`Guarded`]).
+pub fn guards(account: &str) -> bool {
+    [
+        crate::secrets::grants::KEY_ACCOUNT,
+        crate::plugins::grant::KEY_ACCOUNT,
+    ]
+    .contains(&account)
+        || ["audit:", "bot-muse:"]
+            .iter()
+            .any(|p| account.starts_with(p))
+        || never_elsewhere(account)
+}
+
+/// Of those, the ones no Trek kept anywhere else before: nothing under these names in the login
+/// keychain is ever taken for Trek's.
+fn never_elsewhere(account: &str) -> bool {
+    account.starts_with(crate::seal::PREFIX)
 }
 
 /// How many names one secret may take: its own, then `name (2)` … for each locked item in the way.
@@ -311,6 +340,159 @@ pub fn reclaim_in(shared: &dyn Store, own: &dyn Store) -> Vec<String> {
     stranded
 }
 
+// ---------- what Trek checks by ----------
+
+/// In the protected store, that what Trek checks by has been moved there, and the names it
+/// couldn't move then (locked: another build's), one a line after the first.
+const MOVED_ACCOUNT: &str = "moved";
+
+/// What [`guards`], in a store only Trek can write (`protected`), moved there once from the login
+/// keychain (`login`). What it's given there is also kept in the login keychain, where a Trek from
+/// before this looks, so going back to one finds its logs and grants as they were; but nothing is
+/// read from there again once moved, whatever has been put there since.
+pub struct Guarded<'a> {
+    pub protected: &'a dyn Store,
+    pub login: &'a dyn Store,
+    /// What couldn't be moved the first time ([`MOVED_ACCOUNT`]).
+    locked: BTreeSet<String>,
+}
+
+/// What a [`Guarded`] store's protected keychain says when this build may not use it at all.
+#[derive(Debug)]
+pub struct NotEntitled;
+
+impl std::fmt::Display for NotEntitled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this build has no protected keychain")
+    }
+}
+
+impl std::error::Error for NotEntitled {}
+
+/// Why there's no [`Guarded`] store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoGuard {
+    /// This build has no protected keychain: it isn't signed with Trek's app identity.
+    Unsigned,
+    /// It has, and it can't be used just now (nobody has unlocked this Mac since it started).
+    NotNow,
+}
+
+impl NoGuard {
+    fn why(e: &anyhow::Error) -> NoGuard {
+        match e.is::<NotEntitled>() {
+            true => NoGuard::Unsigned,
+            false => NoGuard::NotNow,
+        }
+    }
+}
+
+impl<'a> Guarded<'a> {
+    /// The store, with what Trek checks by moved over if it never was.
+    pub fn open(protected: &'a dyn Store, login: &'a dyn Store) -> Result<Self, NoGuard> {
+        match protected.read(MOVED_ACCOUNT, Access::Quiet) {
+            Read::Value(v) => Ok(Guarded {
+                protected,
+                login,
+                locked: v.lines().skip(1).map(str::to_string).collect(),
+            }),
+            Read::Locked => Err(NoGuard::NotNow),
+            Read::Missing => {
+                let mut locked = BTreeSet::new();
+                // Not listed isn't empty: what's there is moved another time.
+                for account in login.accounts().ok_or(NoGuard::NotNow)? {
+                    if !guards(&account) || never_elsewhere(&account) {
+                        continue;
+                    }
+                    match read_in(login, &account, Access::Quiet) {
+                        Lookup::Found(v) => {
+                            protected.add(&account, &v).map_err(|e| NoGuard::why(&e))?;
+                        }
+                        Lookup::Locked => {
+                            locked.insert(account);
+                        }
+                        Lookup::Missing => {}
+                    }
+                }
+                let mut said = String::from("1");
+                for a in &locked {
+                    said.push('\n');
+                    said.push_str(a);
+                }
+                protected
+                    .add(MOVED_ACCOUNT, &said)
+                    .map_err(|e| NoGuard::why(&e))?;
+                Ok(Guarded {
+                    protected,
+                    login,
+                    locked,
+                })
+            }
+        }
+    }
+
+    /// Whether `account` was there and unreadable when the rest moved: the login keychain's is
+    /// still asked for, and the owner may allow it.
+    fn left(&self, account: &str) -> bool {
+        self.locked.contains(account) && !never_elsewhere(account)
+    }
+}
+
+impl Store for Guarded<'_> {
+    /// None: each name has one item here, never a slot beside a locked one.
+    fn accounts(&self) -> Option<BTreeSet<String>> {
+        None
+    }
+
+    fn read(&self, account: &str, access: Access) -> Read {
+        match self.protected.read(account, Access::Quiet) {
+            Read::Missing if self.left(account) => match read_in(self.login, account, access) {
+                Lookup::Found(v) => {
+                    if let Err(e) = self.protected.add(account, &v) {
+                        tracing::warn!("couldn't move {account}: {e:#}");
+                    }
+                    Read::Value(v)
+                }
+                Lookup::Locked => Read::Locked,
+                Lookup::Missing => Read::Missing,
+            },
+            read => read,
+        }
+    }
+
+    fn add(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        self.protected.add(account, value)?;
+        if !never_elsewhere(account) {
+            let _ = write_in(self.login, account, value);
+        }
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> anyhow::Result<()> {
+        if !never_elsewhere(account) {
+            delete_in(self.login, account);
+        }
+        self.protected.delete(account)
+    }
+
+    fn overwrite(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        self.add(account, value)
+    }
+}
+
+/// Save `value` as `account` over what's there, in one step where the store has one: unlike
+/// [`write_in`], there's no moment at which nothing is saved, which would read as someone having
+/// deleted it should Trek be cut off just then.
+pub fn replace_in(store: &dyn Store, account: &str, value: &str) -> anyhow::Result<()> {
+    if store.accounts().is_none() {
+        return store.add(account, value);
+    }
+    match store.read(account, Access::Quiet) {
+        Read::Value(_) => store.overwrite(account, value),
+        _ => write_in(store, account, value),
+    }
+}
+
 // ---------- the process's store ----------
 
 /// Accounts the last read found locked (for Settings to say so without reading again).
@@ -337,6 +519,14 @@ fn with_stores<T>(account: &str, f: impl FnOnce(&dyn Store, Option<&dyn Store>) 
     } else {
         &platform::Platform(SERVICE)
     };
+    #[cfg(target_os = "macos")]
+    if guards(account) && !crate::paths::isolated() {
+        return match guarded() {
+            Ok(store) => f(&store, None),
+            Err(NoGuard::Unsigned) => f(own, None),
+            Err(NoGuard::NotNow) => f(&NotNow, None),
+        };
+    }
     match every_builds_store() {
         Some(shared) if follows_builds(account) => f(own, Some(shared)),
         Some(shared) => {
@@ -345,6 +535,100 @@ fn with_stores<T>(account: &str, f: impl FnOnce(&dyn Store, Option<&dyn Store>) 
         }
         None => f(own, None),
     }
+}
+
+/// What Trek checks by, on a build that has the protected keychain: opened once, and looked for
+/// again while it can't be read yet.
+#[cfg(target_os = "macos")]
+fn guarded() -> Result<Guarded<'static>, NoGuard> {
+    static LOGIN: platform::Platform = platform::Platform(SERVICE);
+    static PROTECTED: platform::Protected = platform::Protected(SERVICE);
+    // What was left behind in the login keychain, once that's known.
+    static OPEN: Mutex<Option<Result<BTreeSet<String>, NoGuard>>> = Mutex::new(None);
+    let with = |locked| Guarded {
+        protected: &PROTECTED,
+        login: &LOGIN,
+        locked,
+    };
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = &*open {
+        return known.clone().map(with);
+    }
+    // What an older build left with every build's secrets comes back first, to be moved.
+    if let Some(shared) = every_builds_store() {
+        reclaim(shared, &LOGIN);
+    }
+    let found = Guarded::open(&PROTECTED, &LOGIN);
+    match &found {
+        Ok(_) => tracing::info!("seals: in the protected keychain"),
+        Err(e) => tracing::info!("seals: no protected keychain ({e:?})"),
+    }
+    let found = found.map(|g| g.locked);
+    if found != Err(NoGuard::NotNow) {
+        *open = Some(found.clone());
+    }
+    found.map(with)
+}
+
+/// The protected keychain while it can't be read: everything in it is locked, and nothing is
+/// saved elsewhere in its place.
+#[cfg(target_os = "macos")]
+struct NotNow;
+
+#[cfg(target_os = "macos")]
+impl Store for NotNow {
+    fn accounts(&self) -> Option<BTreeSet<String>> {
+        None
+    }
+    fn read(&self, _: &str, _: Access) -> Read {
+        Read::Locked
+    }
+    fn add(&self, account: &str, _: &str) -> anyhow::Result<()> {
+        anyhow::bail!("{account} can't be saved until this Mac is unlocked")
+    }
+    fn delete(&self, account: &str) -> anyhow::Result<()> {
+        anyhow::bail!("{account} can't be deleted until this Mac is unlocked")
+    }
+    fn overwrite(&self, account: &str, value: &str) -> anyhow::Result<()> {
+        self.add(account, value)
+    }
+}
+
+/// Forget everything kept in the protected keychain, for "Delete all Trek data": `also` names
+/// what isn't in the login keychain beside it. The names of those that are still there.
+pub fn forget_guards(also: &[String]) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    if !crate::paths::isolated() {
+        let all = || also.iter().map(String::as_str).chain([MOVED_ACCOUNT]);
+        return match guarded() {
+            Ok(g) => all()
+                .filter(|a| {
+                    let _ = g.protected.delete(a);
+                    !matches!(g.protected.read(a, Access::Quiet), Read::Missing)
+                })
+                .map(str::to_string)
+                .collect(),
+            Err(NoGuard::Unsigned) => vec![],
+            Err(NoGuard::NotNow) => all().map(str::to_string).collect(),
+        };
+    }
+    let _ = also;
+    vec![]
+}
+
+/// Whether what [`guards`] is out of other programs' reach here, to read and to write: only a
+/// macOS build signed with Trek's app identity can say so. `None`: it has such a place, which
+/// can't be opened just now. Not on the main thread.
+pub fn out_of_reach() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    if !crate::paths::isolated() {
+        return match guarded() {
+            Ok(_) => Some(true),
+            Err(NoGuard::Unsigned) => Some(false),
+            Err(NoGuard::NotNow) => None,
+        };
+    }
+    Some(false)
 }
 
 /// The store every build reads, where there is one (macOS, and an isolated process standing
@@ -430,6 +714,12 @@ pub fn read(account: &str) -> Lookup {
     })
 }
 
+/// Whether [`read`] truly asks the owner nothing, also when the store is locked. Linux's keyrings
+/// may put up their own question for a locked one.
+pub fn reads_quietly() -> bool {
+    crate::paths::isolated() || cfg!(not(target_os = "linux"))
+}
+
 /// Read `account`, letting macOS ask the user for a locked one. Only for a user's explicit
 /// action, after Trek has said a prompt is coming; it blocks until they answer, so call it off
 /// the main thread.
@@ -448,6 +738,15 @@ pub fn write(account: &str, value: &str) -> anyhow::Result<()> {
             Some(shared) => write_layered(shared, own, account, value),
             None => write_in(own, account, value),
         })?;
+        locked_set().remove(account);
+        Ok(())
+    })
+}
+
+/// [`write`], never leaving `account` without a value on the way ([`replace_in`]).
+pub fn replace(account: &str, value: &str) -> anyhow::Result<()> {
+    in_turn(account, || {
+        with_stores(account, |own, _| replace_in(own, account, value))?;
         locked_set().remove(account);
         Ok(())
     })
@@ -655,6 +954,7 @@ mod platform {
     //! stop it): a locked item then fails with errSecAuthFailed or errSecInteractionNotAllowed
     //! instead of asking.
     use super::{Access, Read, Store};
+    use security_framework::access_control::{ProtectionMode, SecAccessControl};
     use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
     use security_framework::os::macos::keychain::{KeychainUserInteractionLock, SecKeychain};
     use security_framework::passwords;
@@ -744,6 +1044,68 @@ mod platform {
             self.add(account, value)
         }
     }
+
+    /// `errSecMissingEntitlement`.
+    const ERR_MISSING_ENTITLEMENT: i32 = -34018;
+
+    /// The same names in the data protection keychain, which macOS opens only to a program whose
+    /// signature has Trek's app identity (`script/lib/icloud.entitlements`): nothing is ever
+    /// asked there, and another program, or another build, finds nothing and can add nothing.
+    pub(super) struct Protected(pub &'static str);
+
+    impl Protected {
+        fn options(&self, account: &str) -> passwords::PasswordOptions {
+            let mut o = passwords::PasswordOptions::new_generic_password(self.0, account);
+            o.use_protected_keychain();
+            o
+        }
+    }
+
+    impl Store for Protected {
+        fn accounts(&self) -> Option<BTreeSet<String>> {
+            None
+        }
+
+        fn read(&self, account: &str, _: Access) -> Read {
+            match passwords::generic_password(self.options(account)) {
+                Ok(bytes) => String::from_utf8(bytes).map_or(Read::Missing, Read::Value),
+                Err(e) if matches!(e.code(), -25300 | ERR_MISSING_ENTITLEMENT) => Read::Missing,
+                // Anything else isn't a "no": what's taken for missing here is started anew.
+                Err(e) => {
+                    tracing::warn!("couldn't read {account}: {e}");
+                    Read::Locked
+                }
+            }
+        }
+
+        fn add(&self, account: &str, value: &str) -> anyhow::Result<()> {
+            let mut o = self.options(account);
+            // Readable with the screen locked, which is when a phone asks, and on this Mac alone.
+            o.set_access_control(SecAccessControl::create_with_protection(
+                Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly),
+                0,
+            )?);
+            match passwords::set_generic_password_options(value.as_bytes(), o) {
+                Ok(()) => Ok(()),
+                Err(e) if e.code() == ERR_MISSING_ENTITLEMENT => Err(super::NotEntitled.into()),
+                // There already: its data alone is replaced.
+                Err(_) => Ok(passwords::set_generic_password_options(
+                    value.as_bytes(),
+                    self.options(account),
+                )?),
+            }
+        }
+
+        fn delete(&self, account: &str) -> anyhow::Result<()> {
+            passwords::delete_generic_password_options(self.options(account))?;
+            Ok(())
+        }
+
+        fn overwrite(&self, account: &str, value: &str) -> anyhow::Result<()> {
+            self.add(account, value)
+        }
+    }
+
     /// The items every build of Trek reads (`SHARED_SERVICE`), saved and read through Apple's
     /// `/usr/bin/security`: the item is that tool's (partition `apple-tool:`), so it reads
     /// without a prompt whichever build of Trek runs the tool. Values go to it on its standard
@@ -876,6 +1238,8 @@ mod platform {
         fn read(&self, account: &str, _: Access) -> Read {
             match keyring::Entry::new(self.0, account).and_then(|e| e.get_password()) {
                 Ok(v) => Read::Value(v),
+                // There and locked, or it said no: not the same as nothing saved.
+                Err(keyring::Error::NoStorageAccess(_)) => Read::Locked,
                 Err(_) => Read::Missing,
             }
         }
@@ -1012,6 +1376,165 @@ mod tests {
                 None => anyhow::bail!("errSecItemNotFound"),
             }
             Ok(())
+        }
+    }
+
+    /// The protected keychain, as another program or an unsigned build finds it, or before this
+    /// Mac was first unlocked.
+    struct Shut(Option<Read>);
+
+    impl Store for Shut {
+        fn accounts(&self) -> Option<BTreeSet<String>> {
+            None
+        }
+        fn read(&self, _: &str, _: Access) -> Read {
+            self.0.clone().unwrap_or(Read::Missing)
+        }
+        fn add(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            match self.0 {
+                None => Err(NotEntitled.into()),
+                Some(_) => anyhow::bail!("not now"),
+            }
+        }
+        fn delete(&self, _: &str) -> anyhow::Result<()> {
+            anyhow::bail!("no")
+        }
+        fn overwrite(&self, a: &str, v: &str) -> anyhow::Result<()> {
+            self.add(a, v)
+        }
+    }
+
+    fn protected() -> Fake {
+        Fake {
+            cannot_list: true,
+            ..Fake::default()
+        }
+    }
+
+    const GRANTS: &str = crate::secrets::grants::KEY_ACCOUNT;
+
+    #[test]
+    fn what_trek_checks_by_moves_once_and_is_never_taken_from_outside_again() {
+        let (p, login) = (
+            protected(),
+            Fake::default()
+                .ours(GRANTS, "the owner's")
+                .ours("seal:list", "planted before the first run")
+                .ours("openai", "sk"),
+        );
+        let g = Guarded::open(&p, &login).unwrap();
+        assert_eq!(
+            read_in(&g, GRANTS, Access::Quiet),
+            Lookup::Found("the owner's".into())
+        );
+        assert_eq!(read_in(&g, "seal:list", Access::Quiet), Lookup::Missing);
+        assert!(!p.names().contains(&"openai".into()));
+
+        // Another program writes over it, or takes it away: Trek's own stands.
+        login.overwrite(GRANTS, "another's").unwrap();
+        login.add("audit:theirs", "another's").unwrap();
+        let g = Guarded::open(&p, &login).unwrap();
+        assert_eq!(
+            read_in(&g, GRANTS, Access::Quiet),
+            Lookup::Found("the owner's".into())
+        );
+        assert_eq!(read_in(&g, "audit:theirs", Access::Quiet), Lookup::Missing);
+        delete_in(&login, GRANTS);
+        assert_eq!(
+            read_in(&g, GRANTS, Access::Quiet),
+            Lookup::Found("the owner's".into())
+        );
+
+        // What's saved is where an older Trek looks too, except what it never knew.
+        write_in(&g, GRANTS, "now").unwrap();
+        replace_in(&g, "seal:list", "mine").unwrap();
+        assert_eq!(
+            read_in(&login, GRANTS, Access::Quiet),
+            Lookup::Found("now".into())
+        );
+        assert_eq!(
+            read_in(&p, "seal:list", Access::Quiet),
+            Lookup::Found("mine".into())
+        );
+        assert_eq!(
+            read_in(&login, "seal:list", Access::Quiet),
+            Lookup::Found("planted before the first run".into())
+        );
+        delete_in(&g, GRANTS);
+        assert_eq!(read_in(&g, GRANTS, Access::Quiet), Lookup::Missing);
+        assert_eq!(read_in(&login, GRANTS, Access::Quiet), Lookup::Missing);
+    }
+
+    #[test]
+    fn what_was_locked_when_the_rest_moved_is_still_the_owners_to_allow() {
+        let (p, login) = (
+            protected(),
+            Fake {
+                allow: true,
+                ..Fake::default()
+            }
+            .theirs(GRANTS, "the owner's"),
+        );
+        for _ in 0..2 {
+            let g = Guarded::open(&p, &login).unwrap();
+            assert_eq!(read_in(&g, GRANTS, Access::Quiet), Lookup::Locked);
+        }
+        assert_eq!(login.prompts.get(), 0, "nothing asks by itself");
+        let g = Guarded::open(&p, &login).unwrap();
+        // (A store that can't list asks for an item by its one name.)
+        assert_eq!(
+            read_in(&g, GRANTS, Access::Ask),
+            Lookup::Found("the owner's".into())
+        );
+        assert_eq!(
+            read_in(&g, GRANTS, Access::Quiet),
+            Lookup::Found("the owner's".into())
+        );
+        assert_eq!(login.prompts.get(), 1);
+    }
+
+    #[test]
+    fn a_build_without_the_protected_keychain_says_so_and_one_thats_shut_isnt_taken_for_empty() {
+        let login = Fake::default().ours(GRANTS, "the owner's");
+        let open = |p: &Shut| Guarded::open(p, &login).map(|_| ()).unwrap_err();
+        assert_eq!(open(&Shut(None)), NoGuard::Unsigned);
+        assert_eq!(open(&Shut(Some(Read::Locked))), NoGuard::NotNow);
+        assert_eq!(login.names(), [GRANTS], "left as it was");
+    }
+
+    #[test]
+    fn replacing_never_leaves_a_moment_without_a_value() {
+        /// Fails any delete: `replace_in` must not need one.
+        struct NoDelete(Fake);
+        impl Store for NoDelete {
+            fn accounts(&self) -> Option<BTreeSet<String>> {
+                self.0.accounts()
+            }
+            fn read(&self, a: &str, how: Access) -> Read {
+                self.0.read(a, how)
+            }
+            fn add(&self, a: &str, v: &str) -> anyhow::Result<()> {
+                self.0.add(a, v)
+            }
+            fn delete(&self, _: &str) -> anyhow::Result<()> {
+                panic!("deleted on the way")
+            }
+            fn overwrite(&self, a: &str, v: &str) -> anyhow::Result<()> {
+                self.0.overwrite(a, v)
+            }
+        }
+        for cannot_list in [false, true] {
+            let kc = NoDelete(Fake {
+                cannot_list,
+                ..Fake::default()
+            });
+            for v in ["1", "2"] {
+                replace_in(&kc, "seal:x", v).unwrap();
+                assert_eq!(
+                    read_in(&kc, "seal:x", Access::Quiet),
+                    Lookup::Found(v.into())
+                );
+            }
         }
     }
 

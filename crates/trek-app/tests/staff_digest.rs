@@ -324,7 +324,7 @@ fn what_is_due_is_made_once() {
         assert_eq!(digests(&trek, cx).len(), 1);
         let calls = s.product.calls();
         // Trek starts again: the run is on disk as started.
-        let (kept, ok) = bus::load();
+        let (kept, ok) = bus::load(true);
         assert!(ok && kept.digest.last > now_ms() - 60_000);
         trek.update(cx, |ws, _| ws.bots.staff.staff = kept);
         tick(cx);

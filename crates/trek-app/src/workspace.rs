@@ -47,6 +47,7 @@ mod recover;
 pub mod relocate;
 pub mod resume;
 mod review;
+pub mod seals;
 pub mod secret_use;
 pub use secret_use::FillPage;
 pub mod shop;
@@ -2336,6 +2337,8 @@ pub struct Workspace {
     pub study: study::StudyDraft,
     /// Bots from other platforms and Trek's own (`bots`).
     pub bots: bots::BotsState,
+    /// What Trek checks its files by, and what waits for the owner (`seals`).
+    pub seal: seals::SealState,
     /// What a bot can be given of the owner's day (`ground`).
     pub ground: ground::GroundState,
     /// And of their professional presence (`desk`).
@@ -2355,7 +2358,8 @@ pub struct Workspace {
     pub remote_starting: bool,
     /// The paired devices as the devices file has them, read while the phone server is off (so
     /// Settings can list them and unpair one); `None` until read again (`remote::paired_devices`).
-    pub saved_devices: std::cell::RefCell<Option<Vec<trek_remote::DeviceInfo>>>,
+    pub saved_devices:
+        std::cell::RefCell<Option<(Vec<trek_remote::DeviceInfo>, Vec<trek_remote::DeviceInfo>)>>,
     /// Devices unpaired while the server was starting: the server it started takes them off too.
     pub unpaired_while_starting: Vec<String>,
     /// What "Delete all Trek data" planned and what it couldn't delete, once it has run (`wipe`).
@@ -2687,7 +2691,7 @@ impl Workspace {
             settings
                 .guard
                 .block("another Trek is using this data folder");
-            launch_toasts.push("Another Trek is using this data folder, so settings changed in this one aren't saved.".into());
+            launch_toasts.push("Another Trek is using this data folder. Settings and bots changed in this one aren't saved, and your bots run in the other.".into());
         }
         // Side chats an earlier run started from a draft can't be reopened: they go before any
         // opens. Their file checkpoints go in the background, with those of threads put away
@@ -2721,8 +2725,10 @@ impl Workspace {
         }
         // TREK_ONBOARDING=1 replays onboarding without resetting anything (design review, support).
         let replay = std::env::var("TREK_ONBOARDING").is_ok_and(|v| v == "1");
-        let mut this = Self::build(store, settings, alone, cx);
+        let mut this = Self::build(store, settings, alone, true, cx);
         this.store_error = store_error;
+        // What the files say of bots, phones and permissions, against what Trek wrote itself.
+        this.seal_begin(cx);
         if replay {
             this.route = Route::Onboarding;
         }
@@ -2864,12 +2870,19 @@ impl Workspace {
     /// housekeeping is started (`new` adds those). Tests build on this.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with(store: Store, settings: Settings, cx: &mut Context<Self>) -> Self {
-        Self::build(store, settings, true, cx)
+        Self::build(store, settings, true, false, cx)
     }
 
-    /// `with`, where `alone`: no other Trek is using the data folder (`hold_data_folder`).
-    fn build(store: Store, settings: Settings, alone: bool, cx: &mut Context<Self>) -> Self {
-        trek_core::permission_rules::set_current(&settings.permissions.rules);
+    /// `with`, where `alone`: no other Trek is using the data folder (`hold_data_folder`), and
+    /// `sealed`: what decides in it is checked before it counts (`seals`, begun by `new`).
+    fn build(
+        store: Store,
+        mut settings: Settings,
+        alone: bool,
+        sealed: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let seal = seals::SealState::begun(sealed, &mut settings);
         // Whatever a crash left of the secrets agents asked for.
         trek_core::session_secrets::forget_all();
         // No session runs yet: turns an earlier run left open (it quit or crashed mid-turn, or
@@ -2962,6 +2975,7 @@ impl Workspace {
             draft_prefs,
             study: Default::default(),
             bots: Default::default(),
+            seal,
             ground: Default::default(),
             desk: Default::default(),
             updater: Default::default(),
@@ -3111,6 +3125,11 @@ impl Workspace {
             end_children_on_quit: (!cfg!(any(test, feature = "test-support")))
                 .then_some(trek_core::procs::end_all as fn(std::time::Duration)),
         };
+        this.rules_in_force();
+        if sealed {
+            // Every thread asks until the list is known (`seal_landed`).
+            let _ = this.store.keep_levels(Default::default(), |_| {});
+        }
         this.reload(cx);
         // The machines paired before connect again.
         this.start_machines(cx);
@@ -3151,6 +3170,7 @@ impl Workspace {
                 end(std::time::Duration::from_millis(150));
             }
             this.install_on_quit();
+            this.seal_flush();
             // The socket goes with the process.
             this.ipc = None;
             async {}
@@ -3591,13 +3611,14 @@ impl Workspace {
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        self.seal_the_settings();
         if let Err(e) = self.settings.save() {
             tracing::warn!("save settings: {e}");
             self.save_failed(&e, cx);
         }
         #[cfg(windows)]
         self.sync_update_task(cx);
-        trek_core::permission_rules::set_current(&self.settings.permissions.rules);
+        self.rules_in_force();
         if default_prefs_key(&self.settings) != self.applied_defaults {
             self.apply_default_prefs(cx);
         }
@@ -11867,6 +11888,10 @@ impl Workspace {
     }
 
     pub fn import_threads(&mut self, cx: &mut Context<Self>) {
+        if self.seal_pending() {
+            self.seal.import = true;
+            return;
+        }
         if self.importing {
             return;
         }

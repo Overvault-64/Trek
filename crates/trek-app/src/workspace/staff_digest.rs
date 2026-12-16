@@ -444,6 +444,9 @@ impl Workspace {
 
     /// Why no digest can be made now, in words for the owner.
     pub fn digest_cant(&self) -> Option<String> {
+        if let Some(why) = self.staff_waits() {
+            return Some(why);
+        }
         let staff = self.staff();
         if staff.paused {
             return Some("Staff is paused.".into());
@@ -480,6 +483,9 @@ impl Workspace {
 
     /// Turn `source` on or off. On, with nothing picked, it lists what can be.
     pub fn digest_switch(&mut self, source: Source, on: bool, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         self.bots.staff.staff.digest_switch(source, on, now_ms());
         self.staff_save();
         self.staff_log(Entry {
@@ -499,6 +505,9 @@ impl Workspace {
     }
 
     pub fn digest_pick(&mut self, source: Source, pick: Pick, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         self.bots.staff.staff.digest_pick(source, pick, now_ms());
         self.staff_save();
         cx.notify();
@@ -506,6 +515,9 @@ impl Workspace {
 
     /// The vendor number sales reports are asked for with: digits, or none.
     pub fn digest_vendor(&mut self, number: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         let number: String = number
             .chars()
             .filter(char::is_ascii_digit)
@@ -521,6 +533,9 @@ impl Workspace {
     }
 
     pub fn digest_schedule(&mut self, schedule: Option<Schedule>, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         let d = &mut self.bots.staff.staff.digest;
         if d.schedule != schedule {
             d.schedule = schedule;
@@ -534,6 +549,9 @@ impl Workspace {
 
     /// Whether a digest for a routine outside Trek goes without the owner's OK.
     pub fn digest_unasked(&mut self, unasked: bool, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         let to = self.staff().marketing().map(String::from);
         let to = to.filter(|_| unasked);
         if self.digest().unasked == to {

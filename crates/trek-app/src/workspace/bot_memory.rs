@@ -77,6 +77,7 @@ impl Workspace {
                 })
             })
             .or_else(|| self.staff().whose(thread).map(|(b, _)| b.to_string()))
+            .or_else(|| self.seal.bot_of_thread(thread))
     }
 
     /// A turn of `thread` ended: if it's a bot's, what its answer says to remember is kept.

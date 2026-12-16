@@ -274,7 +274,9 @@ enum LivePage {
     static func external(_ url: URL?) -> URL? {
         guard let url, let scheme = url.scheme?.lowercased(), url.absoluteString.count <= 2048 else { return nil }
         switch scheme {
-        case "http", "https": return url.host?.isEmpty == false ? url : nil
+        case "http", "https":
+            guard let host = url.host?.lowercased(), !host.isEmpty, host != LivePageWall.address.host else { return nil }
+            return url
         case "mailto": return url.absoluteString.count > 7 ? url : nil
         default: return nil
         }
@@ -285,7 +287,8 @@ enum LivePage {
     /// Inline code runs; scripts, styles, images, fonts, media and `fetch` reach only the hosts
     /// that load without asking on the Mac (cdnjs's library files, Google Fonts, the map card's
     /// sources), and the sites the user allows when the card asks (`LivePageNet.csp`). Nothing
-    /// over http or from files, no frames, no forms.
+    /// over http or from files, no frames, no forms. WebKit doesn't act on `webrtc 'block'` (nor
+    /// has the policy a say over a preconnect): `LivePageWall` closes both.
     nonisolated static let csp = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; style-src 'unsafe-inline' https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; img-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; font-src data: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; media-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; connect-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; worker-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'"
 
     /// `text` if a page may send or copy it: not blank, at most `maxActionBytes`, and no control
@@ -369,7 +372,8 @@ enum LivePage {
         if (!a) return;
         let u;
         try { u = new URL(a.href, location.href); } catch (_) { return; }
-        if (u.protocol === 'about:' || (u.origin === location.origin && u.pathname === location.pathname && u.hash)) return;
+        // A place in the page, or a file beside it (there are none).
+        if (u.protocol === 'about:' || u.origin === location.origin) return;
         e.preventDefault();
         if (/^(https?|mailto):$/.test(u.protocol)) post({ t: 'open', u: u.href });
       });
@@ -501,7 +505,7 @@ struct LivePageTheme: Equatable {
 }
 
 /// The page, running: a web view with nothing kept (a store of its own, forgotten when it goes),
-/// that loads only its own document and https subresources, sends links to Safari, takes the
+/// walled in (`LivePageWall`), that loads only its own document and https subresources, sends links to Safari, takes the
 /// theme as it changes, and is as tall as its content (`onHeight`). It doesn't scroll by itself
 /// unless the page is taller than the card can be, so the transcript scrolls straight past it.
 struct LivePageView: UIViewRepresentable {
@@ -533,12 +537,16 @@ struct LivePageView: UIViewRepresentable {
         let controller = config.userContentController
         controller.addUserScript(WKUserScript(source: LivePage.bootstrap, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Coordinator.world))
         controller.addUserScript(WKUserScript(source: LivePageHealth.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Coordinator.world))
+        controller.addUserScript(WKUserScript(source: LivePageWall.own, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         // The controller keeps its handlers: a weak go-between, so it doesn't keep the coordinator.
         controller.add(WeakScriptHandler(coordinator), contentWorld: Coordinator.world, name: "trek")
         // `trek.send` and `trek.copy` live in the page's world, with a channel of their own that
         // carries nothing else.
         controller.addUserScript(WKUserScript(source: LivePage.actions(extras), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         controller.add(WeakScriptHandler(coordinator), contentWorld: .page, name: Coordinator.actionChannel)
+        // Formulas for a page that asks for Trek's KaTeX (a study card).
+        controller.addUserScript(WKUserScript(source: LivePageMath.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        controller.addScriptMessageHandler(WeakScriptHandler(coordinator), contentWorld: .page, name: LivePageMath.channel)
 
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
@@ -585,6 +593,7 @@ struct LivePageView: UIViewRepresentable {
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.stopLoading()
         coordinator.silence?.cancel()
+        coordinator.starting?.cancel()
         web.configuration.userContentController.removeAllScriptMessageHandlers()
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -612,8 +621,12 @@ struct LivePageView: UIViewRepresentable {
         private(set) var hosts: [String] = []
         var round = 0
         var theme = LivePageTheme(dark: true, fontSize: 15)
-        /// The page's own load is under way and may go ahead; anything after it may not.
+        /// The page's own load is about to begin and may go ahead; anything after it may not.
         private var loading = false
+        /// Gets the page's rules ready, then loads it.
+        fileprivate var starting: Task<Void, Never>?
+        /// Formulas the page may still have drawn (`LivePageMath`).
+        private var formulas = LivePageMath.maxFormulas
         private var heightChanges = 0
         /// Times this page took its web process down.
         private var crashes = 0
@@ -630,8 +643,24 @@ struct LivePageView: UIViewRepresentable {
             awaitWord()
             heightChanges = 0
             touched = nil
-            loading = true
-            web?.loadHTMLString(LivePage.document(html, theme: theme, hosts: hosts), baseURL: nil)
+            formulas = LivePageMath.maxFormulas
+            loading = false
+            starting?.cancel()
+            starting = Task { [weak self] in
+                let rules = await LivePageWall.list(hosts)
+                guard !Task.isCancelled, let self, let web = self.web else { return }
+                let controller = web.configuration.userContentController
+                controller.removeAllContentRuleLists()
+                if let rules { controller.add(rules) }
+                self.loading = true
+                let page = LivePage.document(html, theme: self.theme, hosts: hosts)
+                web.loadSimulatedRequest(URLRequest(url: LivePageWall.address), response: LivePageWall.response, responseData: Data(page.utf8))
+            }
+        }
+
+        /// The page's formulas, drawn (`LivePageMath`).
+        func typeset(_ body: Any) -> Any {
+            LivePageMath.wanted(html) ? LivePageMath.typeset(body, left: &formulas) : []
         }
 
         /// The card hears how the page is doing, once this turn of the view is over.
@@ -723,7 +752,11 @@ struct LivePageView: UIViewRepresentable {
                 // Only the page's own document; a link that got past the script goes to Safari,
                 // and only on the user's own tap as Trek's script saw it: a script's `a.click()`
                 // asks the same way.
-                if loading && scheme == "about" { return .allow }
+                if loading, action.request.url == LivePageWall.address, action.navigationType == .other {
+                    // This once: the page asking for its own address is no load of Trek's.
+                    loading = false
+                    return .allow
+                }
                 if action.navigationType == .linkActivated,
                    let touched, Date().timeIntervalSince(touched) < LivePage.gestureWindow,
                    let url = LivePage.external(action.request.url) {
@@ -733,14 +766,6 @@ struct LivePageView: UIViewRepresentable {
             }
             // Frames inside the page: only ones it made itself.
             return ["about", "blob", "data"].contains(scheme) ? .allow : .cancel
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            loading = false
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            loading = false
         }
 
         /// `target=_blank` and `window.open`: no new windows; a tapped link goes to Safari, on
@@ -758,7 +783,7 @@ struct LivePageView: UIViewRepresentable {
         /// The page crashed or was let go for memory: run it again.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             // Not for ever: a page that crashes as it starts would go round and round.
-            guard crashes < 3 else { return heard { $0.ended() } }
+            guard crashes < LivePageHealth.runsAgain else { return heard { $0.ended() } }
             crashes += 1
             load(html, theme: theme, hosts: hosts, again: true)
         }
@@ -766,10 +791,15 @@ struct LivePageView: UIViewRepresentable {
 }
 
 /// Holds the coordinator weakly for the content controller, which keeps its handlers strongly.
-private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
-    weak var target: WKScriptMessageHandler?
+private final class WeakScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    weak var target: LivePageView.Coordinator?
 
-    init(_ target: WKScriptMessageHandler) { self.target = target }
+    init(_ target: LivePageView.Coordinator) { self.target = target }
+
+    /// `LivePageMath.channel` alone is answered.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        (target?.typeset(message.body) ?? [], nil)
+    }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message)

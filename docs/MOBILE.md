@@ -47,7 +47,7 @@ questions; glance across all agents; steer; then review diffs. Phase 1 follows t
     explicit "Unencrypted connection" warning (see below).
   - **1b (now, default):** `wss://` with a self-signed certificate generated once per Mac
     (`trek-remote/src/tls.rs`; kept as `identity.der`/`identity.key` beside the devices file, the
-    key mode 0600). Its SHA-256 fingerprint is in the QR code and the phone pins it; no CA is
+    key mode 0600, or on a released macOS build in the Keychain, where only Trek reads it). Its SHA-256 fingerprint is in the QR code and the phone pins it; no CA is
     involved. Same protocol, same tokens. Details in [TLS and pinning](#tls-and-pinning-phone-side).
   - **2:** Noise (XX, X25519 + ChaCha20-Poly1305) or iroh QUIC end to end, so the same bytes can go
     through a blind relay. The protocol below is the payload either way.
@@ -1470,7 +1470,8 @@ at most. So (`trek_remote::web`):
     a day. The newer one is served from the middle of that day, because a phone's clock may be
     hours out either way.
   - The series reaches six months ahead and grows as days pass. It's kept in
-    `<data>/mobile/web-certs.json`, readable by the user alone.
+    `<data>/mobile/web-certs.json`, readable by the user alone, and on a released macOS build in
+    the Keychain, where only Trek reads it.
   - The pairing link carries the hashes of the first two certificates. `paired` and `welcome`
     over WebTransport carry them all (`web_certs`, with when each is valid).
   - So a page that has connected once in six months knows the certificate it will meet. One that
@@ -1685,7 +1686,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Tables (`md.rs`) | same | MarkdownText | Scroll sideways. |
 | Math, inline and display (`math`) | same | `Views/Math` | |
 | `trek-viz` visualizations, all 11 kinds (`visualization/`) | same | `Views/Viz`, `Model/VizRead.swift` | Every kind draws, and so does every finished block: one the strict reader refuses goes through the web remote's forgiving reader (`Resources/viz-read.js`, run in JavaScriptCore), held to the Mac's by the cases in `crates/trek-core/fixtures/viz-broken.json`. |
-| `trek-html` interactive artifacts (`artifact/`) | reduced | `LivePage.swift` | Run on a tap (the Mac runs it by itself). While its fence is open: a quiet "Building…" card (a `trek-study` block too), nothing to run. The Mac's rules for everything else: a line when a page fails or has nothing to see (`LivePageHealth.swift`, the same script), the question about a blocked site (`LivePageNet.swift`; its "Always allow" list is the phone's own, in Settings › Interactive pages), the 2 MB limit, a tutor's question that can't be asked as its words. WebKit doesn't give the phone an error's own words, so "Details" there has the addresses that didn't load. Of the page API only `send`, `copy` and a study card's own calls. |
+| `trek-html` interactive artifacts (`artifact/`) | reduced | `LivePage.swift` | Run on a tap (the Mac runs it by itself). While its fence is open: a quiet "Building…" card (a `trek-study` block too), nothing to run. The Mac's rules for everything else: a line when a page fails or has nothing to see (`LivePageHealth.swift`, the same script), the question about a blocked site (`LivePageNet.swift`; its "Always allow" list is the phone's own, in Settings › Interactive pages), the 2 MB limit, a tutor's question that can't be asked as its words, and a page whose process ends run again three times before it says so. WebRTC and preconnects, which WebKit has no public switch for, are closed by `LivePageWall.swift`; a study card's maths is drawn by the app (`LivePageMath.swift`), as in an answer. WebKit doesn't give the phone an error's own words, so "Details" there has the addresses that didn't load. Of the page API only `send`, `copy` and a study card's own calls. |
 | Local images in answers, `![](path)` (`md.rs` LocalImage) | reduced | `Thread/MediaViews.swift` AnswerImages | A line of pictures, on its own or straight after text, in a list item or a quote: drawn under the text; from the Mac (`media`, scaled) or the web; tap for full screen. A picture in the middle of a sentence still shows as its alt text. |
 | Videos linked in answers (`video::AnswerVideos`) | same | `Thread/MediaViews.swift` AnswerVideo | A link to a video on a line of its own: a file on the Mac comes in pieces (`media`), an https one plays from the web. |
 | File and path chips in answers (`md::link_path`) | reduced | `InlineMarkdown.swift` | Drawn, but a tap doesn't open the file. |
@@ -1876,6 +1877,9 @@ Where the phone was paired doesn't matter: it looks for the Mac afresh wherever 
   those with a higher seq). A connection that falls behind on events gets a fresh `snapshot` and a
   `transcript_reset` for each subscribed thread. A phone silent for three ping intervals is dropped.
 - `devices.json` is written with mode 0600; an unreadable one is moved aside and phones pair again.
+- A device in it that this Trek didn't pair is held: it gets an error that says so when it connects,
+  and nothing else, until the owner says it's theirs (docs/ground-worker.md, "What Trek checks its
+  own files by").
 - The Mac sets `advertise` (its LAN and tailnet addresses) for the QR code and the `routes` in
   `welcome`, and listens on every interface (`[::]:7420`, or `0.0.0.0:7420` without IPv6), judging
   each connection by the addresses it arrived on; an address change updates what is advertised
@@ -1938,7 +1942,7 @@ instead and queue).
   Tailscale is up (the user's own network) and names both in `alt` and `routes`, while
   "Tailscale" is the tailnet alone. It asks `tailscale status --json` whether an iPhone is in the
   tailnet, and says so when none is (or none is online). TLS comes from `mobile/identity.{der,key}` in Trek's
-  data folder (the key 0600), and keeps paired devices in `mobile/devices.json`. The Tailscale
+  data folder (the key 0600; in the Keychain on a released macOS build), and keeps paired devices in `mobile/devices.json`. The Tailscale
   address is the one `tailscale ip -4` names, else a 100.64/10 address on a `utun` tunnel (that
   range alone is also carrier-grade NAT). The page
   shows the QR code, the code and the 16-character fingerprint, and the paired phones with Unpair.

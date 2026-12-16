@@ -79,7 +79,7 @@ pub struct BotsState {
     pub(super) alerted: HashMap<(String, String), i64>,
     /// Waits to read each bot again after a rate limit, until ms.
     pub(super) held: HashMap<String, i64>,
-    loaded: bool,
+    pub(super) loaded: bool,
     ticker: Option<Task<()>>,
     /// Ticks in flight, so a slow platform isn't asked twice at once.
     pub(super) polling: HashSet<String>,
@@ -145,35 +145,29 @@ pub(super) enum By {
 impl Workspace {
     /// Bots read from disk once, the first time they're asked for, and the watch started.
     pub fn bots_ensure(&mut self, cx: &mut Context<Self>) {
+        // Not before what the file says has been held to what Trek wrote (`seals`).
+        if self.seal_pending() {
+            self.seal_note_bots();
+            return;
+        }
         if !self.bots.loaded {
             self.bots.loaded = true;
-            self.bots.bots = bots::store::load();
-            if Avatar::assign_missing(&mut self.bots.bots) {
-                self.bots_save();
-            }
+            let mut file = bots::store::load();
             // A chat app's bot from before Trek's bots could answer for one: nobody is paired
-            // and the user answers, as they did, until they pick a bot on its page.
-            for b in self.bots.bots.iter_mut() {
+            // and the user answers, as they did, until they pick a bot on its page. (Anything else
+            // changed here for an older file goes for Trek's list too, or it reads as changed
+            // outside Trek.)
+            for b in file.iter_mut() {
                 if b.link.is_none() && bots::chat(b.platform, Http::shared()).is_some() {
                     b.link = Some(Default::default());
                 }
             }
-            self.bots.groups = bots::group::load();
-            for b in &self.bots.bots {
-                self.bots
-                    .logs
-                    .insert(b.id.clone(), bots::store::load_log(&b.id));
-                // Its credential joins what's scrubbed before it's ever used, and so does where
-                // it answers (below). Muse has none: it's signed in to on its own page.
-                if !matches!(b.platform, Platform::Trek | Platform::Muse)
-                    && bots::read_secret(&b.id).is_none()
-                    && b.platform != Platform::Custom
-                {
-                    self.bots.missing_keys.insert(b.id.clone());
-                }
-                if b.replies.is_some() {
-                    let _ = bots::read_reply_route(&b.id);
-                }
+            self.bots.groups = self.seal_groups(bots::group::load());
+            for b in self.seal_bots(file) {
+                self.bot_take_in(b);
+            }
+            if Avatar::assign_missing(&mut self.bots.bots) {
+                self.bots_save();
             }
             if self.bots.selected.is_none() {
                 self.bots.selected = self.bots.bots.first().map(|b| b.id.clone());
@@ -188,6 +182,25 @@ impl Workspace {
         self.bots_ensure_ticker(cx);
     }
 
+    /// Run bot `b`, read from the file.
+    pub(super) fn bot_take_in(&mut self, b: Bot) {
+        self.bots
+            .logs
+            .insert(b.id.clone(), bots::store::load_log(&b.id));
+        // Its credential joins what's scrubbed before it's ever used, and so does where it
+        // answers (below). Muse has none: it's signed in to on its own page.
+        if !matches!(b.platform, Platform::Trek | Platform::Muse)
+            && bots::read_secret(&b.id).is_none()
+            && b.platform != Platform::Custom
+        {
+            self.bots.missing_keys.insert(b.id.clone());
+        }
+        if b.replies.is_some() {
+            let _ = bots::read_reply_route(&b.id);
+        }
+        self.bots.bots.push(b);
+    }
+
     pub fn bot(&self, id: &str) -> Option<&Bot> {
         self.bots.bots.iter().find(|b| b.id == id)
     }
@@ -196,10 +209,32 @@ impl Workspace {
         self.bots.bots.iter_mut().find(|b| b.id == id)
     }
 
+    /// An error, in words for the owner, where another Trek has the bots
+    /// ([`Self::second_here`]): their keys aren't to be changed here either.
+    pub(super) fn bots_are_here(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.second_here(), super::bot_staff::ELSEWHERE);
+        Ok(())
+    }
+
     pub(super) fn bots_save(&self) {
-        if let Err(e) = bots::store::save(&self.bots.bots) {
+        // Nothing has been read: an empty list would go over what's there.
+        if self.seal_pending() || self.second_here() {
+            return;
+        }
+        if let Err(e) = bots::store::save(&self.bots_for_the_file()) {
             tracing::warn!("couldn't save bots: {e}");
         }
+        self.seal_the_bots();
+    }
+
+    /// [`Self::bots_save`], for what may only go on once it's on disk.
+    pub(super) fn bots_saved(&self) -> std::io::Result<()> {
+        if self.seal_pending() || self.second_here() {
+            return Err(std::io::Error::other(super::bot_staff::ELSEWHERE));
+        }
+        bots::store::save(&self.bots_for_the_file())?;
+        self.seal_the_bots();
+        Ok(())
     }
 
     pub(super) fn bot_log_mut(&mut self, id: &str) -> &mut Log {
@@ -207,7 +242,8 @@ impl Workspace {
     }
 
     pub(super) fn bot_log_save(&self, id: &str) {
-        if let Some(log) = self.bots.logs.get(id)
+        if !self.second_here()
+            && let Some(log) = self.bots.logs.get(id)
             && let Err(e) = bots::store::save_log(id, log)
         {
             tracing::warn!("couldn't save a bot's log: {e}");
@@ -525,6 +561,7 @@ impl Workspace {
         model: Option<String>,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<String> {
+        self.bots_are_here()?;
         self.bots_ensure(cx);
         let name = remote
             .as_ref()
@@ -655,6 +692,7 @@ impl Workspace {
         new: NewTrekBot,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<String> {
+        self.bots_are_here()?;
         self.bots_ensure(cx);
         if new.name.trim().is_empty() {
             anyhow::bail!("Give the bot a name.");
@@ -704,6 +742,7 @@ impl Workspace {
         secret: &str,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        self.bots_are_here()?;
         let Some(bot) = self.bot(id) else {
             anyhow::bail!("That bot isn't here any more.");
         };
@@ -735,6 +774,10 @@ impl Workspace {
 
     /// Forget a bot, its log and its credential. Trek bots' threads stay, as any thread.
     pub fn bot_remove(&mut self, id: &str, cx: &mut Context<Self>) {
+        // What's kept of it would go, and the bot would stay.
+        if let Err(e) = self.bots_are_here() {
+            return self.bot_failed(id, e.to_string(), cx);
+        }
         // It stops first, while Trek still knows which threads are its and what it may do there.
         self.staff_drop_bot(id, cx);
         self.bot_stop_everywhere(id, cx);
@@ -746,7 +789,7 @@ impl Workspace {
         self.ground_drop_bot(id);
         self.desk_drop_bot(id);
         self.events_drop_bot(id);
-        let _ = bots::store::remove(&mut self.bots.bots, id);
+        bots::store::remove(&mut self.bots.bots, id);
         self.groups_drop_bot(id);
         // Its browser profile goes with it: no sign-in of the bot's is kept.
         if browses {
@@ -1133,6 +1176,10 @@ impl Workspace {
         brief: &str,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        // Its thread wouldn't be known as the bot's.
+        if self.second_here() {
+            return None;
+        }
         let bot = self.bot(id)?.clone();
         let trek = bot.trek.clone()?;
         let mut prefs = self.bot_thread_prefs(id, &trek, cx)?;
@@ -1199,7 +1246,7 @@ impl Workspace {
                 By::Owner => {}
             }
         }
-        match bots::store::save(&self.bots.bots) {
+        match self.bots_saved() {
             Ok(()) => {}
             // After a restart nothing would hold it, so nothing is said there.
             Err(e) if by == By::Event => {
@@ -1349,6 +1396,9 @@ impl Workspace {
         let Some(bot) = self.bot(id).cloned() else {
             return;
         };
+        if let Err(e) = self.bots_are_here() {
+            return self.bot_failed(id, e.to_string(), cx);
+        }
         if bot.platform == Platform::Trek {
             match control {
                 Control::Pause | Control::Resume => {
@@ -1444,7 +1494,7 @@ impl Workspace {
     // ---------- the watch ----------
 
     fn bots_ensure_ticker(&mut self, cx: &mut Context<Self>) {
-        if self.bots.ticker.is_some() || cfg!(test) {
+        if self.bots.ticker.is_some() || cfg!(test) || self.second_here() {
             return;
         }
         self.bots.ticker = Some(cx.spawn(async move |this, cx| {
@@ -1657,6 +1707,7 @@ impl Workspace {
         relay: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.bots_are_here().map_err(|e| e.to_string())?;
         let Some(bot) = self.bot(id) else {
             return Err("That bot is gone.".into());
         };
@@ -1686,6 +1737,9 @@ impl Workspace {
     /// Turn replies off for `id`: its topic and token are forgotten, so an answer signed with the
     /// old token is never taken again.
     pub fn bot_replies_off(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(e) = self.bots_are_here() {
+            return self.bot_failed(id, e.to_string(), cx);
+        }
         bots::delete_reply_route(id);
         *self
             .bots
