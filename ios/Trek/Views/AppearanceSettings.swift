@@ -30,8 +30,10 @@ struct AppearanceSection: View {
 
     private var size: TextSizeChoice { TextSizeChoice(rawValue: textSize) ?? .system }
     private var store: LookStore { LookStore.shared }
-    /// The Mac's name, as the phone knows it.
-    private var macName: String { model.selected?.name ?? "your Mac" }
+    /// The followed computer's name, as the phone knows it.
+    private var macName: String { model.lookComputer?.name ?? "your Mac" }
+    /// What "Match your Mac" shows is the followed computer's own, not what stands in until it answers.
+    private var macKnown: Bool { store.macHost != nil && store.macHost == model.lookComputer?.id }
     /// Trek Plus's themes, icons and art may be picked. Without, they show a lock and open the paywall.
     private var picks: Bool { model.allows(.themes) }
 
@@ -53,6 +55,8 @@ struct AppearanceSection: View {
             Text("The Mac's themes, drawn here: colours, fonts, corners and density. Match your Mac follows the one it has on, its own and its agents' themes too." + (picks ? "" : " Trek's own themes come with Trek Plus."))
                 .font(.ui(.footnote))
         }
+
+        if model.lookComputers.count > 1 { followedComputer }
 
         Section {
             HStack(spacing: 10) {
@@ -115,7 +119,7 @@ struct AppearanceSection: View {
             Text("Text size")
         }
 
-        BackgroundSection(macName: macName, picks: picks) { model.askForPlus(.themes) }
+        BackgroundSection(macName: macName, macKnown: macKnown, picks: picks) { model.askForPlus(.themes) }
 
         Section {
             Toggle(isOn: $calm) {
@@ -137,9 +141,29 @@ struct AppearanceSection: View {
         .tint(Trek.done)
     }
 
+    /// With several computers paired: whose theme and art "Match your Mac" takes.
+    private var followedComputer: some View {
+        Section {
+            ForEach(model.lookComputers) { computer in
+                ArtRow(title: computer.name, detail: lookName(of: computer), selected: computer.id == model.lookComputer?.id, machine: computer.kind) {
+                    withAnimation(.snappy(duration: 0.25)) { model.lookHostId = computer.id }
+                }
+                .accessibilityIdentifier("look-of-\(computer.id)")
+            }
+        } header: {
+            Text("Match your Mac follows")
+        }
+    }
+
+    /// The theme `computer` has on, as it last said.
+    private func lookName(of computer: LookComputer) -> String {
+        if let look = computer.link?.look ?? (store.macHost == computer.id ? store.mac : nil) { return look.theme.name }
+        return computer.link?.lookHeard == true ? Look.trek.name : "Its theme shows once it connects"
+    }
+
     private var macDetail: String {
-        guard let mac = store.mac else { return "Trek's own look until \(macName) says which it has on" }
-        return "\(mac.theme.name) on \(macName)"
+        guard macKnown else { return "\(store.mac?.theme.name ?? "Trek's own look") until \(macName) says which it has on" }
+        return "\(store.mac?.theme.name ?? Look.trek.name) on \(macName)"
     }
 
     private var motionNote: String {
@@ -274,6 +298,8 @@ private struct LookMini: View {
 /// phone's own Classic art where it shows; Dim for the phone's own.
 private struct BackgroundSection: View {
     var macName: String
+    /// The art "Match your Mac" shows is that computer's own, not what stands in until it answers.
+    var macKnown = true
     /// Pieces may be picked (Trek Plus); without, they show Trek Plus's mark and `locked` opens the paywall.
     var picks = true
     var locked: () -> Void = {}
@@ -352,9 +378,8 @@ private struct BackgroundSection: View {
     }
 
     private var macDetail: String {
-        guard let mac = store.mac else { return "None until \(macName) says which it has" }
-        guard let art = mac.art else { return "None on \(macName)" }
-        return "\(art.piece.name) on \(macName)"
+        let art = store.mac?.art?.piece.name ?? "None"
+        return macKnown ? "\(art) on \(macName)" : "\(art) until \(macName) says which it has"
     }
 
     private func placementNote(_ piece: ArtPiece) -> String {
@@ -371,15 +396,19 @@ private struct BackgroundSection: View {
     }
 }
 
+/// A plain row of this page: what it is, a line about it, and a tick on the one picked. `machine`
+/// for a computer, with its platform's mark.
 private struct ArtRow: View {
     var title: String
     var detail: String
     var selected: Bool
+    var machine: MachineKind? = nil
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack {
+                if let machine { MachineMark(kind: machine, size: 18).frame(width: 26).padding(.trailing, 6).accessibilityHidden(true) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(Trek.foreground)
                     Text(detail).font(.ui(.footnote)).foregroundStyle(Trek.muted)

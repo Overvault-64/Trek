@@ -40,6 +40,8 @@ final class HostLink: Identifiable, Equatable {
     var release: TrekRelease?
     /// How it looks (its Trek theme and art), from its snapshot: "Match your Mac" draws it.
     var look: MacLook?
+    /// Its snapshot has come, with a look or (from an older Trek) without.
+    var lookHeard = false
     /// Its snapshot has come since it was paired or the app started: it has said what its threads are.
     @ObservationIgnored var listed = false
 

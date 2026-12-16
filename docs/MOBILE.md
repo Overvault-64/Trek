@@ -422,6 +422,12 @@ your Mac": the Trek theme in use, whole (a built-in, or the user's or an agent's
 `<data>/themes`), and the background art and where it shows. A new snapshot goes whenever it
 changes. An older Mac has no `look` (the phone draws Trek's own look), and older phones ignore it.
 
+With several computers paired the phone follows one of them, always the same: the one picked in
+Settings › Appearance ("Match your Mac follows"), else the first paired (`AppModel.lookComputer`,
+`LookStore.follow`). Which of them is connected, or shown on another screen, doesn't change it. Its
+last look is kept with its host id, and the app opens in it. Another computer's look is never kept;
+it's shown only on a phone that has kept none, until the followed one first answers.
+
 ```json
 "look":{"theme":{"id":"journal","name":"Journal","description":"Warm paper, the conversation set in a serif, olive-ink accents.",
                  "mode":"light","ui_font":"sans","conversation_font":"serif","ui_size":15.0,"conversation_size":16.0,
