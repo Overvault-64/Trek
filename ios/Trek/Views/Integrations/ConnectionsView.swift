@@ -249,6 +249,7 @@ struct ConnectionDetailView: View {
                 act(.setValues(row.name, values: typed), said: "Saved")
             }
             .disabled(busy || !link.takesSecrets || values.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty })
+            PairAgainRow(link: link)
         } header: {
             Text(row.next.from.map { "Key from \($0)" } ?? "Key")
         } footer: {
@@ -442,6 +443,7 @@ struct CatalogEntryView: View {
                             }
                         }
                     }
+                    if asksSecret { PairAgainRow(link: link) }
                 } header: {
                     Text("It asks for")
                 } footer: {
@@ -510,6 +512,7 @@ struct CatalogEntryView: View {
                 .disabled(busy || !link.takesSecrets
                           || clientId.trimmingCharacters(in: .whitespaces).isEmpty
                           || clientSecret.trimmingCharacters(in: .whitespaces).isEmpty)
+            PairAgainRow(link: link)
         } header: {
             Text("Your \(entry.access.vendorName ?? "") client")
         } footer: {

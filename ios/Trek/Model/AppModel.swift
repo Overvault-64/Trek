@@ -187,6 +187,8 @@ final class AppModel {
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]
+    /// Threads whose composer holds something typed under a secret's card: never kept on disk.
+    @ObservationIgnored var offDisk: Set<String> = []
     /// The thread screens up, the one in view last (a side chat's sheet is over its thread's).
     @ObservationIgnored private(set) var screens: [String] = []
     /// The app is in front (not in the background, nor under the app switcher).
@@ -575,6 +577,7 @@ final class AppModel {
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
         sending = sending.filter { !link.owns($0.key) }
+        offDisk = offDisk.filter { !link.owns($0) }
         sideChats = sideChats.filter { !link.owns($0.key) }
         commands = commands.filter { !link.owns($0.key) }
         gitStatus = gitStatus.filter { !$0.key.owned(by: link) }
@@ -643,6 +646,7 @@ final class AppModel {
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
         sending = [:]
+        offDisk = []
         sideChats = [:]
         unlisted = [:]
         gitStatus = [:]
@@ -659,7 +663,7 @@ final class AppModel {
     /// links to (sub-agents, parents, forks) and rows that open one. All become `link.qualified`
     /// the moment they enter shared state, and `bare` again on the way out (`stripped`).
     func qualify(_ t: ThreadSummary, on link: HostLink) -> ThreadSummary {
-        var t = t
+        var t = SecretWords.tidied(t)
         t.id = link.qualified(t.id)
         if let pid = t.project?.id { t.project?.id = link.qualified(pid) }
         t.parentId = t.parentId.map { link.qualified($0) }
@@ -951,6 +955,10 @@ final class AppModel {
         guard let link = explicit ?? route(message) else {
             // No machine to ask: whoever waits for the answer hears so, rather than never.
             then?(.error(re: nil, code: .notSent, message: Self.notConnected))
+            return ""
+        }
+        if let why = heldForSecret(message) {
+            then?(.error(re: nil, code: .notSent, message: why))
             return ""
         }
         // A model on this phone other than Apple's is Trek Plus (AppModel+Plus.swift): asked

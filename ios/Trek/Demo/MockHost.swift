@@ -134,6 +134,7 @@ final class MockHost: Backend {
                 t.runState = .idle
                 t.needs = nil
                 t.needsThread = nil
+                t.secret = nil
                 t.unseen = false
                 t.pinned = false
                 t.activity = nil
@@ -546,6 +547,8 @@ final class MockHost: Backend {
             t.title = "Fork of \(t.title)"
             t.runState = .idle
             t.needs = nil
+            t.needsThread = nil
+            t.secret = nil
             t.activity = nil
             t.workingSince = nil
             t.section = .inbox
@@ -597,7 +600,7 @@ final class MockHost: Backend {
         items[tid] = Array((items[tid] ?? []).prefix(i))
         let n = nextSeq(tid)
         rewritten[tid] = n
-        update(tid) { $0.runState = .idle; $0.needs = nil; $0.activity = nil; $0.workingSince = nil; $0.updatedAt = Self.now }
+        update(tid) { $0.runState = .idle; $0.needs = nil; $0.secret = nil; $0.activity = nil; $0.workingSince = nil; $0.updatedAt = Self.now }
     }
 
     private func rewound(_ tid: String, restoreFiles: Bool) {
@@ -611,7 +614,37 @@ final class MockHost: Backend {
 
     // MARK: Behaviour
 
+    /// The request as the Mac sends it: a notice for devices that can't answer, and (where it
+    /// takes the answer from one) the request itself on the thread's row.
+    private func askForSecret(_ tid: String, _ request: String, _ name: String, _ why: String) {
+        items[tid, default: []].append(TItem(id: "r\(request)", seq: nextSeq(tid), body: .notice(DemoSecret.waiting(name, platform))))
+        guard Self.features.contains(MacFeature.secretAnswer.rawValue), let i = threads.firstIndex(where: { $0.id == tid }) else { return }
+        threads[i].secret = DemoSecret.ask(request, name, why)
+    }
+
+    /// Given or declined, as the Mac does it. What was typed is let go of here: the demo keeps no
+    /// more of it than the Mac's transcript would.
+    private func answerSecret(_ tid: String, _ rid: String, given: Bool, empty: Bool, id: String?) {
+        guard let ask = thread(tid)?.secret, ask.requestId == rid else { return refuse(id, .conflict, "Already answered") }
+        if empty { return refuse(id, .badRequest, "The secret is empty") }
+        ack(id, after: 0.5)
+        later(0.6) { [weak self] in
+            guard let self else { return }
+            self.put(tid, TItem(id: "r\(rid)", seq: 0, body: .notice(DemoSecret.closed(ask.name, self.platform))), keepID: true)
+            if given { self.append(tid, .notice(DemoSecret.saved(ask.name))) }
+            self.update(tid) { $0.secret = nil; $0.needs = nil; $0.runState = .working; $0.workingSince = Self.now; $0.activity = "Thinking" }
+            self.subAgentChanged(tid, to: .running)
+            self.later(2.5) { [weak self] in
+                self?.finish(tid, with: given ? "The key works: all 14 huts have tomorrow's high, low and wind under their pins."
+                    : "I'll carry on without it. The pins show “No forecast” until a key is set, and nothing else changes.", took: 96)
+            }
+        }
+    }
+
     private func answer(_ tid: String, _ rid: String, _ response: AnswerResponse, id: String?) {
+        if case .secret(let value) = response {
+            return answerSecret(tid, rid, given: value != nil, empty: value?.reveal().isEmpty == true, id: id)
+        }
         guard let item = items[tid]?.first(where: { $0.isPendingRequest && Self.requestId($0) == rid }) else {
             deliver(.error(re: id, code: .conflict, message: "That request was already answered."))
             return
@@ -956,6 +989,9 @@ final class MockHost: Backend {
               branch: "feat/login-rate-limit", worktree: true, ago: 9, add: 12, del: 0),
             t("t-settings", "Migrate settings to the v2 schema", "p-atlas", "claude-code", "claude-sonnet-5-5", .needsYou,
               needs: Needs(kind: .plan, text: "Plan ready: 5 steps"), section: .inbox, unseen: true, branch: "develop", ago: 14),
+            t(DemoSecret.thread, "Hut forecasts on the trail map", "p-mobile", "claude-code", "claude-opus-5-5", .needsYou,
+              needs: Needs(kind: .question, text: DemoSecret.waiting(DemoSecret.name, platform)), section: .inbox,
+              branch: "feat/hut-weather", worktree: true, ago: 18, add: 37, del: 2),
             t("t-vite", "Upgrade to Vite 7", "p-atlas", "opencode", "kimi-k3", .failed,
               needs: Needs(kind: .failed, text: "Build failed: 3 type errors"), section: .inbox, branch: "chore/vite-7",
               worktree: true, ago: 31, add: 120, del: 96),
@@ -1053,6 +1089,15 @@ final class MockHost: Backend {
                 QuestionOption(label: "Postgres", description: "No new infra; one UPSERT per attempt"),
                 QuestionOption(label: "In memory", description: "Per replica; simplest, but limits multiply")],
                      multi: false, secret: false)], state: .pending, answers: nil)))
+
+        // A secret, which the Mac asks for in a card of its own
+        id = DemoSecret.thread
+        add(id, .user(text: "Show tomorrow’s weather beside each hut on the trail map.", images: 0), at: now - 24 * m)
+        add(id, tool(.read, "Read", "app/map/HutPin.tsx"))
+        add(id, tool(.edit, "Write", "app/weather/forecast.ts", add: 29, del: 0))
+        add(id, tool(.edit, "Edit", "app/map/HutPin.tsx", add: 8, del: 2))
+        add(id, .assistant(text: "The pins have room for tomorrow's high, low and wind. The forecast service wants a key with every request, so I'm asking you for it. It stays in a private file and never goes into the repository.", streaming: false))
+        askForSecret(id, "secret-demo-1", DemoSecret.name, DemoSecret.why)
 
         // Plan
         id = "t-settings"
@@ -1409,6 +1454,12 @@ extension MockHost {
         case "plan":
             add("t-profile-bench", .plan(PlanRequest(requestId: "r-bench", markdown: "## Benchmark the scroll path\n\n1. Build `main` and this branch in release\n2. Run `transcript_scroll` five times on each\n3. Report dropped frames per second, with the spread", state: .pending)))
             setNeeds("t-profile", .plan)
+        case "secret":
+            askForSecret("t-profile-bench", "secret-demo-2", DemoSecret.subName, DemoSecret.subWhy)
+            if let i = threads.firstIndex(where: { $0.id == "t-profile-bench" }) {
+                threads[i].needs = Needs(kind: .question, text: DemoSecret.waiting(DemoSecret.subName, platform))
+            }
+            setNeeds("t-profile", .question)
         default:
             add("t-profile-bench", .approval(ApprovalRequest(requestId: "r-bench", title: "Run command", detail: "cargo bench -p trek-app --bench transcript_scroll", state: .pending)))
         }

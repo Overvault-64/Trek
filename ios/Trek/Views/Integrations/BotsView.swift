@@ -198,6 +198,7 @@ struct BotDetailView: View {
                         SecretField(label: platform.credential ?? "Key", text: $key)
                         Button("Save to \(link.name)") { saveKey(bot) }
                             .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || busy || !link.takesSecrets)
+                        PairAgainRow(link: link)
                         if let page = platform.credentialPage.flatMap(URL.init(string:)) {
                             Link("Get one", destination: page)
                         }
