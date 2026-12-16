@@ -422,6 +422,12 @@ your Mac": the Trek theme in use, whole (a built-in, or the user's or an agent's
 `<data>/themes`), and the background art and where it shows. A new snapshot goes whenever it
 changes. An older Mac has no `look` (the phone draws Trek's own look), and older phones ignore it.
 
+With several computers paired the phone follows one of them, always the same: the one picked in
+Settings › Appearance ("Match your Mac follows"), else the first paired (`AppModel.lookComputer`,
+`LookStore.follow`). Which of them is connected, or shown on another screen, doesn't change it. Its
+last look is kept with its host id, and the app opens in it. Another computer's look is never kept;
+it's shown only on a phone that has kept none, until the followed one first answers.
+
 ```json
 "look":{"theme":{"id":"journal","name":"Journal","description":"Warm paper, the conversation set in a serif, olive-ink accents.",
                  "mode":"light","ui_font":"sans","conversation_font":"serif","ui_size":15.0,"conversation_size":16.0,
@@ -1678,7 +1684,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Code blocks (`md.rs`) | same | `CodeBlockView.swift` | Language over the code, Copy. A fence closes only on its own character and at least its own length, so Markdown shown inside Markdown survives. |
 | Tables (`md.rs`) | same | MarkdownText | Scroll sideways. |
 | Math, inline and display (`math`) | same | `Views/Math` | |
-| `trek-viz` visualizations, all 11 kinds (`visualization/`) | reduced | `Views/Viz` | Every kind draws, but the phone reads the block strictly where the Mac forgives (type aliases such as `pie`, trailing commas, a missing `version`): such a block says "Couldn't draw this visualization" with its JSON behind a button. |
+| `trek-viz` visualizations, all 11 kinds (`visualization/`) | same | `Views/Viz`, `Model/VizRead.swift` | Every kind draws, and so does every finished block: one the strict reader refuses goes through the web remote's forgiving reader (`Resources/viz-read.js`, run in JavaScriptCore), held to the Mac's by the cases in `crates/trek-core/fixtures/viz-broken.json`. |
 | `trek-html` interactive artifacts (`artifact/`) | reduced | `LivePage.swift` | Run on a tap (the Mac runs it by itself). While its fence is open: a quiet "Building…" card (a `trek-study` block too), nothing to run. No refusal of a page past the Mac's 512 KB, and of the page API only `send` and `copy`. |
 | Local images in answers, `![](path)` (`md.rs` LocalImage) | reduced | `Thread/MediaViews.swift` AnswerImages | A line of pictures, on its own or straight after text, in a list item or a quote: drawn under the text; from the Mac (`media`, scaled) or the web; tap for full screen. A picture in the middle of a sentence still shows as its alt text. |
 | Videos linked in answers (`video::AnswerVideos`) | same | `Thread/MediaViews.swift` AnswerVideo | A link to a video on a line of its own: a file on the Mac comes in pieces (`media`), an https one plays from the web. |

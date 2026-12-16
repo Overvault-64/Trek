@@ -34,7 +34,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use surface::{Coverage, Placement, Surface};
 use trek_core::artifact as core;
@@ -131,6 +131,20 @@ impl Doc {
             || core::net::host_of(url).is_some_and(|host| always_hosts(cx).contains(&host))
     }
 
+    /// A page an agent wrote; `written` is the block's own text, which finds its thread.
+    fn page(html: &str, title: Option<String>, source: Arc<str>, written: Arc<str>) -> Self {
+        Self {
+            html: html.into(),
+            hash: core::content_hash(html),
+            title,
+            hosts: core::hosts(html, 3),
+            source,
+            written,
+            media: None,
+            remote: None,
+        }
+    }
+
     /// The player for the video file at `path`, titled `title`; `source` is what named it.
     pub fn video(path: std::path::PathBuf, title: String, source: &str) -> Self {
         Self {
@@ -174,6 +188,15 @@ enum Block {
         title: Option<String>,
         bytes: usize,
         source: Arc<str>,
+        written: Arc<str>,
+        /// The page as far as it got, for an answer that ended before it did: `None` when
+        /// there's nothing on it yet, or it's too big to run.
+        ended: OnceLock<Option<Arc<Doc>>>,
+    },
+    /// Closed, with nothing to put on the page: a blank card, if it ran.
+    Blank {
+        source: Arc<str>,
+        empty: bool,
     },
     /// Closed, but too big to run.
     TooBig {
@@ -227,7 +250,9 @@ impl MarkdownPlugin for ArtifactPlugin {
         let card = question
             .then(|| trek_core::study::card(&code.value))
             .flatten();
-        let html = card.as_deref().unwrap_or(code.value.as_str());
+        let html = card
+            .as_deref()
+            .unwrap_or_else(|| core::unfenced(&code.value));
         let title = if question {
             Some("Study".to_string())
         } else {
@@ -242,6 +267,13 @@ impl MarkdownPlugin for ArtifactPlugin {
                 title: title.clone(),
                 bytes: html.len(),
                 source: source.into(),
+                written: code.value.as_str().into(),
+                ended: OnceLock::new(),
+            }
+        } else if !core::shows(html) {
+            Block::Blank {
+                source: source.into(),
+                empty: html.trim().is_empty(),
             }
         } else if html.len() > core::MAX_BYTES {
             Block::TooBig {
@@ -249,16 +281,12 @@ impl MarkdownPlugin for ArtifactPlugin {
                 source: source.into(),
             }
         } else {
-            Block::Ready(Arc::new(Doc {
-                html: html.into(),
-                hash: core::content_hash(html),
-                title: title.clone(),
-                hosts: core::hosts(html, 3),
-                source: source.into(),
-                written: code.value.as_str().into(),
-                media: None,
-                remote: None,
-            }))
+            Block::Ready(Arc::new(Doc::page(
+                html,
+                title.clone(),
+                source.into(),
+                code.value.as_str().into(),
+            )))
         };
         let text = format!(
             "Interactive artifact{}",
@@ -277,18 +305,54 @@ impl MarkdownPlugin for ArtifactPlugin {
         let on = enabled(cx);
         let shown = match node.data::<Block>() {
             Some(Block::Ready(doc)) if on => card(doc, key, window, cx),
+            // Nothing to run and nothing to read: no card, rather than an empty one.
+            Some(Block::Blank { empty: true, .. }) => return div().into_any_element(),
+            Some(Block::Blank { source, .. }) => as_code(source, key, self.size, cx),
             Some(Block::Ready(doc)) => as_code(&doc.source, key, self.size, cx),
             Some(Block::Building { source, .. }) if !on => as_code(source, key, self.size, cx),
             Some(Block::Building { title, bytes, .. }) if self.live => {
                 building(title.as_deref(), *bytes, key, window, cx)
             }
-            Some(Block::Building { source, .. }) => note(
-                "the answer ended before the block was finished",
+            // The answer ended before the page did: the browser closes what was left open, so
+            // it runs as far as it got, and says so.
+            Some(Block::Building {
+                title,
                 source,
-                key,
-                self.size,
-                cx,
-            ),
+                written,
+                ended,
+                ..
+            }) => {
+                let doc = ended.get_or_init(|| {
+                    let html = core::unfenced(written);
+                    (html.len() <= core::MAX_BYTES && core::shows(html)).then(|| {
+                        Arc::new(Doc::page(
+                            html,
+                            title.clone(),
+                            source.clone(),
+                            written.clone(),
+                        ))
+                    })
+                });
+                let shown = match doc {
+                    Some(doc) => card(doc, key, window, cx),
+                    None => as_code(source, key, self.size, cx),
+                };
+                let text = "The answer ended before this page was finished.";
+                v_flex()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(shown)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("artifact-ended-{key}")))
+                            .test_support()
+                            .aria_label(text)
+                            .text_size(px(text::LABEL))
+                            .text_color(Look::of(cx).muted)
+                            .child(text),
+                    )
+                    .into_any_element()
+            }
             Some(Block::TooBig { bytes, source }) => note(
                 &format!(
                     "it's {} KB, past the {} KB Trek runs",

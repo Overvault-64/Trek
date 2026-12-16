@@ -8,8 +8,8 @@
 // read and drawn again, and a formula already set is copied from the one set before.
 
 import * as routes from '../routes.js';
-import { parse, parsePartial, unwrapInnerFence } from './viz-spec.js';
-import { card, pending, refused } from './viz-card.js';
+import { parsePartial, read, unnest } from './viz-spec.js';
+import { card, pending } from './viz-card.js';
 import { markdownMath, typesetMath } from './viz-math.js';
 
 /** The marked extension that hands formulas to `typesetMath` whole (see viz-math.js). */
@@ -59,27 +59,22 @@ function streaming(root) {
 /** What a chart has to lay out in: the answer's width less the card's edges and padding. */
 const chartWidth = (root) => Math.max((root.clientWidth || 360) - 30, 200);
 
-/** A block's card, its skeleton, or the note saying why it can't be drawn. `open`: its fence is
- * still being written; `ended`: it's the last thing in an answer that's finished. */
-function build(json, open, ended, width) {
+/** A second fence models sometimes open inside the block (```json), while it's being written. */
+const INNER = /^\s*(?:```|~~~)[^\n]*\n/;
+
+/** A block's card, or its skeleton while there's nothing whole to draw. `open`: its fence is
+ * still being written; a finished one always draws (viz-read.js). */
+function build(json, open, width) {
   if (!open) {
-    let viz;
-    try {
-      viz = parse(json);
-    } catch (err) {
-      // An answer that ended with its last block still open: as the iPhone says it.
-      const cut = ended && !parsePartial(json).complete;
-      return refused(cut ? 'the answer ended before the block was finished' : err.reason || String(err.message || err));
-    }
-    return card(viz, { width });
+    const { viz, notes, whole } = read(json);
+    return card(viz, { width, notes, whole, source: json });
   }
-  const partial = parsePartial(json);
+  const partial = parsePartial(json.replace(INNER, ''));
   if (partial.drawable) return card(partial.drawable, { drawing: !partial.complete, width });
   return pending(partial.kind, partial.title);
 }
 
-/** Every ```trek-viz block in `root` (marked's `pre > code.language-trek-viz`) as its card, or
- * left as code under a note saying why it can't be drawn. */
+/** Every ```trek-viz block in `root` (marked's `pre > code.language-trek-viz`) as its card. */
 export function drawVisualizations(root, ctx = {}) {
   const codes = root.querySelectorAll('pre > code.language-trek-viz');
   if (!codes.length) return;
@@ -87,35 +82,24 @@ export function drawVisualizations(root, ctx = {}) {
   const width = chartWidth(root);
   for (const code of codes) {
     const pre = code.parentElement;
-    if (pre.dataset.viz) continue;
-    const text = code.textContent;
-    const json = unwrapInnerFence(text);
+    const json = code.textContent;
     // A fence still open runs to the end of the answer, so only the last block can be one.
     const atEnd = lastBlock(pre, root);
     const open = live && atEnd;
     const which = open ? 'open' : 'closed';
-    const key = `${!live && atEnd ? 'end' : ''}\n${json}`;
-    let node = take(which, key);
+    let node = take(which, json);
     try {
       if (node) {
         node.classList.remove('enter');
         node.vizFit?.(width);
       } else {
-        node = build(json, open, !live && atEnd, width);
-        keep(which, key, node);
+        node = build(json, open, width);
+        keep(which, json, node);
       }
     } catch {
       // A block this can't draw stays as code rather than costing the answer its drawing.
       continue;
     }
-    if (node.classList.contains('viz-refused')) {
-      pre.dataset.viz = 'refused';
-      pre.before(node);
-      continue;
-    }
-    // The closing line of a ```json fence inside the block left an empty block after it.
-    const next = pre.nextElementSibling;
-    if (json !== text && next?.tagName === 'PRE' && !next.textContent.trim()) next.remove();
     pre.replaceWith(node);
   }
 }
@@ -129,3 +113,4 @@ routes.registerMarkdownEnhancer((root, ctx) => {
 // math needs the transcript's marked to use `markdownMath`: through `registerMarkdownExtension`
 // where routes.js has it. Without it an answer's math shows as written, as before.
 routes.registerMarkdownExtension?.(markdownMath);
+routes.registerMarkdownExtension?.({ hooks: { preprocess: unnest } });

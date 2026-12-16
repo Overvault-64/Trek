@@ -34,6 +34,8 @@ fn span(event: &TimelineEvent, ticks: Option<&[String]>) -> (f64, f64, bool) {
 }
 
 const EVENT_ROW: f32 = 28.;
+/// The widest a name on the axis may be.
+const AXIS_NAME: f32 = 84.;
 
 pub(super) fn timeline(
     events: &[TimelineEvent],
@@ -46,7 +48,7 @@ pub(super) fn timeline(
     let narrow = frame.narrow();
     let spans: Vec<(f64, f64, bool)> = events.iter().map(|e| span(e, ticks)).collect();
     // The axis: the ticks' slots, or a nice scale over the numbers.
-    let (lo, hi, marks): (f64, f64, Vec<(f64, String, f64)>) = match ticks {
+    let (lo, hi, mut marks): (f64, f64, Vec<(f64, String, f64)>) = match ticks {
         Some(ts) => (
             0.,
             ts.len() as f64,
@@ -71,22 +73,31 @@ pub(super) fn timeline(
         }
     };
     let frac = move |v: f64| ((v - lo) / (hi - lo).max(f64::EPSILON)) as f32;
-    let lanes: Vec<String> =
-        events
-            .iter()
-            .filter_map(|e| e.lane.clone())
-            .fold(Vec::new(), |mut acc, l| {
-                if !acc.contains(&l) {
-                    acc.push(l);
-                }
-                acc
-            });
-    let laned = !lanes.is_empty();
+    // As many names along the axis as have room, the rest left out evenly.
+    let label_share = if narrow { 0.34 } else { 0.24 };
+    let widest = marks.iter().map(|m| m.1.chars().count()).max().unwrap_or(0);
+    let widest = (widest as f32 * 6.8).min(AXIS_NAME) + 8.;
+    let track = (frame.width - 34. - (frame.width * label_share).min(180.)).max(80.);
+    let every = ((marks.len() as f32 * widest / track).ceil() as usize).max(1);
+    marks = marks.into_iter().step_by(every).collect();
+    let lanes: Vec<String> = events
+        .iter()
+        .filter_map(|e| e.lane.clone().filter(|lane| !lane.is_empty()))
+        .fold(Vec::new(), |mut acc, l| {
+            if !acc.contains(&l) {
+                acc.push(l);
+            }
+            acc
+        });
+    let laned = events.iter().any(|e| e.lane.is_some());
     // Rows: one per event, or per lane with its events packed into as few rows as fit.
     let mut rows: Vec<(Option<String>, Vec<usize>)> = Vec::new();
     if laned {
         let mut lane_names = lanes.clone();
-        if events.iter().any(|e| e.lane.is_none()) {
+        if events
+            .iter()
+            .any(|e| e.lane.as_deref().unwrap_or_default().is_empty())
+        {
             lane_names.push(String::new());
         }
         for lane in lane_names {
@@ -138,13 +149,12 @@ pub(super) fn timeline(
             .collect();
     }
     let n = events.len();
-    let label_w = if narrow {
-        relative(0.34)
-    } else {
-        relative(0.24)
-    };
+    let label_w = relative(label_share);
     let grid_at: Vec<f32> = match ticks {
-        Some(ts) => (0..=ts.len()).map(|i| i as f32 / ts.len() as f32).collect(),
+        Some(ts) => (0..=ts.len())
+            .filter(|i| i % every == 0 || *i == ts.len())
+            .map(|i| i as f32 / ts.len() as f32)
+            .collect(),
         None => marks.iter().map(|m| frac(m.2)).collect(),
     };
     let (grid, hairline) = (look.grid, look.hairline);
@@ -192,13 +202,13 @@ pub(super) fn timeline(
                         .absolute()
                         .top_0()
                         .left(relative(frac(*at)))
-                        .ml(px(-40.))
-                        .w(px(80.))
+                        .ml(px(-AXIS_NAME / 2.))
+                        .w(px(AXIS_NAME))
                         .flex()
                         .justify_center()
                         .child(
                             div()
-                                .whitespace_nowrap()
+                                .truncate()
                                 .when(ticks.is_none(), |el| el.font_family(look.mono.clone()))
                                 .text_size(px(text::META))
                                 .text_color(look.muted)
@@ -222,19 +232,15 @@ pub(super) fn timeline(
                         el.border_t_1().border_color(look.hairline)
                     })
                     .when_some(label.clone(), |el, label| {
-                        el.child(
-                            div()
-                                .w_full()
-                                .truncate()
-                                .text_size(px(text::LABEL))
-                                .when(laned, |el| el.font_medium().text_color(look.fg))
-                                .when(solo, |el| {
-                                    el.text_color(
-                                        look.fg.opacity(0.86 * frame.presence(members[0])),
-                                    )
-                                })
-                                .child(label),
-                        )
+                        let el_label = div()
+                            .w_full()
+                            .truncate()
+                            .text_size(px(text::LABEL))
+                            .when(laned, |el| el.font_medium().text_color(look.fg))
+                            .when(solo, |el| {
+                                el.text_color(look.fg.opacity(0.86 * frame.presence(members[0])))
+                            });
+                        el.child(frame.named(el_label, "rowname", r, &label))
                     })
             }));
     let track_rows = v_flex().children(rows.iter().map(|(_, members)| {
@@ -253,9 +259,12 @@ pub(super) fn timeline(
                     TimePoint::Number(v) => with_unit(format_tick(*v, 1.), unit),
                     TimePoint::Tick(t) => t.clone(),
                 };
+                let name = frame
+                    .whole(&event.label)
+                    .unwrap_or_else(|| event.label.clone());
                 let tip = match &event.end {
-                    Some(e) => format!("{} · {} – {}", event.label, when(&event.start), when(e)),
-                    None => format!("{} · {}", event.label, when(&event.start)),
+                    Some(e) => format!("{} · {} – {}", name, when(&event.start), when(e)),
+                    None => format!("{} · {}", name, when(&event.start)),
                 };
                 if milestone {
                     let diamond = canvas(
@@ -278,6 +287,7 @@ pub(super) fn timeline(
                             }
                         },
                     )
+                    .flex_none()
                     .size(px(14.));
                     h_flex()
                         .id(frame.id("event", ix))
@@ -287,6 +297,10 @@ pub(super) fn timeline(
                         .h_full()
                         .left(relative(frac(start)))
                         .ml(px(-7.))
+                        // Its label ends where the axis does.
+                        .w(relative((1. - frac(start)).max(0.)))
+                        .when(!laned, |el| el.w(px(14.)))
+                        .min_w(px(14.))
                         .gap(px(5.))
                         .opacity(grown)
                         .on_hover(frame.on_hover(ix))
@@ -295,7 +309,8 @@ pub(super) fn timeline(
                         .when(laned, |el| {
                             el.child(
                                 div()
-                                    .whitespace_nowrap()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(text::META))
                                     .text_color(look.fg.opacity(0.86 * presence))
                                     .child(event.label.clone()),
@@ -371,6 +386,9 @@ pub(super) fn timeline(
 }
 
 // ---------- flow ----------
+
+/// The least width of a place in a rank.
+const MIN_SLOT: f32 = 88.;
 
 pub(super) fn flow(nodes: &[FlowNode], edges: &[FlowEdge], frame: &Frame, cx: &App) -> AnyElement {
     let look = frame.look.clone();
@@ -650,23 +668,28 @@ pub(super) fn flow(nodes: &[FlowNode], edges: &[FlowEdge], frame: &Frame, cx: &A
                                     .w_full()
                                     .gap(px(6.))
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(if narrow {
-                                                text::META
-                                            } else {
-                                                text::LABEL
-                                            }))
-                                            .font_medium()
-                                            .text_color(look.fg)
-                                            .child(node.label.clone()),
+                                        frame.named(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(if narrow {
+                                                    text::META
+                                                } else {
+                                                    text::LABEL
+                                                }))
+                                                .font_medium()
+                                                .text_color(look.fg),
+                                            "nodename",
+                                            v,
+                                            &node.label,
+                                        ),
                                     )
                                     .when_some(tag.clone(), |el, tag| {
                                         el.child(
                                             div()
-                                                .flex_none()
+                                                .max_w(relative(0.4))
+                                                .truncate()
                                                 .text_size(px(text::META))
                                                 .text_color(look.muted)
                                                 .child(tag),
@@ -675,12 +698,16 @@ pub(super) fn flow(nodes: &[FlowNode], edges: &[FlowEdge], frame: &Frame, cx: &A
                             )
                             .when(details, |el| {
                                 el.child(
-                                    div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_size(px(text::META))
-                                        .text_color(look.muted)
-                                        .child(node.detail.clone().unwrap_or_default()),
+                                    frame.named(
+                                        div()
+                                            .w_full()
+                                            .truncate()
+                                            .text_size(px(text::META))
+                                            .text_color(look.muted),
+                                        "nodedetail",
+                                        v,
+                                        node.detail.as_deref().unwrap_or_default(),
+                                    ),
                                 )
                             }),
                     ),
@@ -696,9 +723,16 @@ pub(super) fn flow(nodes: &[FlowNode], edges: &[FlowEdge], frame: &Frame, cx: &A
                 .iter()
                 .map(|v| layout.x[*v])
                 .fold(f32::MAX, f32::min);
+            let hi = members
+                .iter()
+                .map(|v| layout.x[*v])
+                .fold(f32::MIN, f32::max);
             let r0 = members.iter().map(|v| layout.rank[*v]).min()?;
             Some(
                 div()
+                    .max_w(relative(((hi + 1. - lo) / slots).min(1.)))
+                    .pr(px(24.))
+                    .truncate()
                     .absolute()
                     .left(relative(lo / slots))
                     .ml(px(12.))
@@ -741,8 +775,8 @@ pub(super) fn flow(nodes: &[FlowNode], edges: &[FlowEdge], frame: &Frame, cx: &A
                         .bg(look.popover)
                         .text_size(px(text::META))
                         .text_color(if linked(e) { look.fg } else { look.muted })
-                        .whitespace_nowrap()
-                        .child(label),
+                        .max_w_full()
+                        .child(div().min_w_0().truncate().child(label)),
                 ),
         )
     });
@@ -752,10 +786,15 @@ pub(super) fn flow(nodes: &[FlowNode], edges: &[FlowEdge], frame: &Frame, cx: &A
         .w_full()
         .p_3()
         .when(layout.back.iter().any(|b| *b), |el| el.pr(px(36.)))
+        // Boxes side by side keep a width their names can be read at: past it, it scrolls.
+        .when(slots * MIN_SLOT > frame.width - 26., |el| {
+            el.overflow_x_scroll()
+        })
         .child(
             div()
                 .relative()
                 .w_full()
+                .min_w(px(slots * MIN_SLOT))
                 .h(px(height))
                 .child(canvas(|_, _, _| {}, paint).absolute().inset_0())
                 .children(group_labels)
@@ -954,13 +993,17 @@ pub(super) fn layers(layers: &[Layer], frame: &Frame, cx: &App) -> AnyElement {
                             .child(format!("{:02}", ix + 1)),
                     )
                     .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(text::BODY))
-                            .font_semibold()
-                            .text_color(look.fg)
-                            .child(layer.label.clone()),
+                        frame.named(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(text::BODY))
+                                .font_semibold()
+                                .text_color(look.fg),
+                            "layername",
+                            ix,
+                            &layer.label,
+                        ),
                     ),
             )
             .when_some(layer.detail.clone(), |el, detail| {
@@ -989,7 +1032,8 @@ pub(super) fn layers(layers: &[Layer], frame: &Frame, cx: &App) -> AnyElement {
                                 .bg(look.fg.opacity(0.03))
                                 .text_size(px(text::META))
                                 .text_color(look.fg.opacity(0.82))
-                                .child(item.clone())
+                                .max_w_full()
+                                .child(div().min_w_0().truncate().child(item.clone()))
                         })),
                 )
             })

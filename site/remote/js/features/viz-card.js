@@ -1,14 +1,15 @@
 // A `trek-viz` block in an answer, as the iPhone draws it (VizCard.swift): a card with a hairline
 // edge, its kind's icon, its title and summary, and the chart on an inset surface; Chart | Data
 // shows the values behind it, and the menu copies them. A block still being written draws as far
-// as it's written ("Drawing…"), or as a quiet skeleton of its kind until it can; one that can't be
-// drawn says why over its JSON.
+// as it's written ("Drawing…"), or as a quiet skeleton of its kind until it can. A finished one
+// always draws: what had to be left out is one quiet line under the picture, and text cut to fit
+// shows whole on hover or a long press.
 
 import { h, render } from '../../vendor/preact.mjs';
-import { Menu, addIcons } from '../ui.js';
+import { Menu, Sheet, addIcons } from '../ui.js';
 import * as app from '../model.js';
-import { dataTable, describeViz, tableCsv, tableMarkdown, toJson } from './viz-spec.js';
-import { el, icon } from './viz-dom.js';
+import { dataTable, describeViz, kindName, tableCsv, tableMarkdown, toJson } from './viz-spec.js';
+import { el, icon, scroller } from './viz-dom.js';
 import { bars, donut, heatmap, line, stats, table, tableView, treemap } from './viz-charts.js';
 import { flow, layers, timeline } from './viz-diagrams.js';
 import { mockup } from './viz-mockup.js';
@@ -18,7 +19,10 @@ addIcons({
   'viz-json': '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
 });
 
-const DRAW = { bar: bars, line, donut, stats, table, heatmap, treemap, timeline, flow, layers, mockup };
+/** A block nothing could be read from, as it was written. */
+const plain = (viz) => viz.text.trim() && scroller('viz-inset viz-plain', el('pre', { text: viz.text }));
+
+const DRAW = { bar: bars, line, donut, stats, table, heatmap, treemap, timeline, flow, layers, mockup, text: plain };
 
 /** Visualizations whose entrance has played (by type and title, both written before their marks),
  * so one streaming in, or scrolled back to, doesn't replay it. */
@@ -33,28 +37,46 @@ async function copyText(text, done) {
   }
 }
 
-function openMenu(viz, data) {
+/** Draws what `make(close)` makes over the page, until it's closed. */
+function overlay(make) {
   const host = document.createElement('div');
   document.body.append(host);
   const close = () => {
     render(null, host);
     host.remove();
   };
+  render(make(close), host);
+}
+
+function openMenu(viz, data, source) {
   const items = [
     data && { label: 'Copy as Markdown table', icon: 'viz-table', onClick: () => copyText(tableMarkdown(data), 'Table copied') },
     data && { label: 'Copy as CSV', icon: 'copy', onClick: () => copyText(tableCsv(data), 'CSV copied') },
-    { label: 'Copy data as JSON', icon: 'viz-json', onClick: () => copyText(toJson(viz), 'Visualization data copied') },
+    { label: 'Copy data as JSON', icon: 'viz-json', onClick: () => copyText(source ?? toJson(viz), 'Visualization data copied') },
   ].filter(Boolean);
-  render(h(Menu, { title: viz.title, items, onClose: close }), host);
+  overlay((onClose) => h(Menu, { title: viz.title || kindName(viz.type), items, onClose }));
 }
 
 function head(kind, title, actions) {
   return el('div', { class: 'viz-head' }, el('span', { class: 'viz-kind' }, icon(kind)), title, actions);
 }
 
+/** A long press on text cut to fit shows the whole of it, where there's no pointer to hover. */
+function onLongPress(root, whole) {
+  let timer = 0;
+  const stop = () => clearTimeout(timer);
+  root.addEventListener('pointerdown', (e) => {
+    stop();
+    const text = e.pointerType !== 'mouse' && whole.get(e.target.closest('[data-cut]')?.textContent);
+    if (text) timer = setTimeout(() => overlay((onClose) => h(Sheet, { title: 'Full text', onClose }, h('p', { class: 'viz-whole' }, text))), 450);
+  });
+  for (const end of ['pointerup', 'pointermove', 'pointercancel']) root.addEventListener(end, stop);
+}
+
 /** A visualization's card. `drawing`: its marks are still arriving (nothing whole to copy yet);
- * `width`: what its chart has to lay out in. */
-export function card(viz, { drawing = false, width = 330 } = {}) {
+ * `width`: what its chart has to lay out in; `notes`: what was left out; `whole`: the text cut to
+ * fit, each with all of it; `source`: the block as it was written. */
+export function card(viz, { drawing = false, width = 330, notes = [], whole = [], source } = {}) {
   const state = { showData: false, selected: null, hidden: new Set() };
   const data = dataTable(viz);
   const ident = `${viz.type}\n${viz.title}`;
@@ -71,16 +93,20 @@ export function card(viz, { drawing = false, width = 330 } = {}) {
           el('button', { type: 'button', 'data-view': 'data', text: 'Data' }),
         )
       : null;
+  const uncut = new Map(whole);
+  const named = viz.title.trim();
+  const summary = viz.summary.trim();
   const actions = drawing
     ? el('span', { class: 'viz-drawing', text: 'Drawing…' })
     : el('div', { class: 'viz-actions' }, seg, el('button', { type: 'button', class: 'viz-more', 'data-menu': '', 'aria-label': 'Copy', title: 'Copy' }, icon('more')));
   const body = el('div', { class: 'viz-body' });
   const root = el(
     'figure',
-    { class: `viz${entering ? ' enter' : ''}`, 'data-kind': viz.type, 'aria-label': `Visualization: ${viz.title}` },
-    head(viz.type, el('div', { class: 'viz-title', text: viz.title }), actions),
-    el('p', { class: 'viz-summary', text: viz.summary }),
+    { class: `viz${entering ? ' enter' : ''}`, 'data-kind': viz.type, 'aria-label': `Visualization: ${named || kindName(viz.type)}` },
+    head(viz.type, el('div', { class: `viz-title${named ? '' : ' unnamed'}`, text: named ? viz.title : kindName(viz.type) }), actions),
+    summary && summary !== named && el('p', { class: 'viz-summary', text: viz.summary }),
     body,
+    notes.length > 0 && el('p', { class: 'viz-note', text: notes.join(' · ') }),
     el('p', { class: 'sr', text: describeViz(viz) }),
   );
 
@@ -89,8 +115,17 @@ export function card(viz, { drawing = false, width = 330 } = {}) {
       drawBody();
     } catch {
       // Marks this can't lay out: the values behind them instead.
-      state.showData = !!data;
-      if (data) drawBody();
+      root.setAttribute('data-listed', '');
+      if (data) body.replaceChildren(table({ columns: data.columns, rows: data.rows.map((cells) => ({ cells })) }));
+      else body.replaceChildren(plain({ text: toJson(viz) }));
+    }
+    if (!uncut.size) return;
+    // Text cut to fit: the whole of it on hover, or a long press.
+    for (const node of root.querySelectorAll('*')) {
+      const all = node.childElementCount === 0 && uncut.get(node.textContent);
+      if (!all) continue;
+      node.setAttribute('title', all);
+      node.setAttribute('data-cut', '');
     }
   };
   const drawBody = () => {
@@ -103,7 +138,7 @@ export function card(viz, { drawing = false, width = 330 } = {}) {
         !drawing && el('button', { type: 'button', class: 'viz-csv', 'data-csv': '' }, icon('copy', 'viz-ico xs'), 'CSV'),
       );
     } else {
-      body.replaceChildren(DRAW[viz.type](viz, ctx));
+      body.replaceChildren(DRAW[viz.type](viz, ctx) || '');
     }
     for (const b of seg?.children || []) b.setAttribute('aria-pressed', String((b.dataset.view === 'data') === state.showData));
   };
@@ -116,7 +151,7 @@ export function card(viz, { drawing = false, width = 330 } = {}) {
       state.showData = t.dataset.view === 'data';
       state.selected = null;
     } else if (t.hasAttribute('data-menu')) {
-      return openMenu(viz, data);
+      return openMenu(viz, data, notes.length ? source : undefined);
     } else if (t.hasAttribute('data-csv')) {
       return copyText(tableCsv(data), 'CSV copied');
     } else if (t.dataset.toggle !== undefined) {
@@ -144,6 +179,7 @@ export function card(viz, { drawing = false, width = 330 } = {}) {
     draw();
   };
   draw();
+  if (uncut.size) onLongPress(root, uncut);
   if (entering) setTimeout(() => root.classList.remove('enter'), 1400);
   return root;
 }
@@ -174,9 +210,4 @@ export function pending(kind, title) {
     el('p', { class: 'viz-summary' }, el('span', { class: 'viz-stub summary' })),
     el('div', { class: 'viz-body' }, el('div', { class: 'viz-skeleton', style: { height: `${SKELETON_HEIGHT[kind] || 180}px` } }, marks)),
   );
-}
-
-/** A block that can't be drawn: a short note saying why, over its JSON (left as code). */
-export function refused(reason) {
-  return el('div', { class: 'viz-refused', role: 'note' }, icon('alert', 'viz-ico s'), el('span', { text: `Couldn’t draw this visualization: ${reason}` }));
 }

@@ -67,11 +67,11 @@ const ICONS = {
     ['path', 'm22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65'],
   ],
   mockup: [['rect', { x: 2, y: 4, width: 20, height: 16, rx: 2 }], ['path', 'M10 4v4'], ['path', 'M2 8h20'], ['path', 'M6 4v4']],
+  text: [['path', 'M15 18H3'], ['path', 'M17 6H3'], ['path', 'M21 12H3']],
   chart: [['path', 'M3 3v16a2 2 0 0 0 2 2h16'], ['path', 'M18 17V9'], ['path', 'M13 17V5'], ['path', 'M8 17v-3']],
   more: [['circle', { cx: 12, cy: 12, r: 1 }], ['circle', { cx: 19, cy: 12, r: 1 }], ['circle', { cx: 5, cy: 12, r: 1 }]],
   up: [['path', 'M7 7h10v10'], ['path', 'M7 17 17 7']],
   down: [['path', 'm7 7 10 10'], ['path', 'M17 7v10H7']],
-  alert: [['path', 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'], ['path', 'M12 9v4'], ['path', 'M12 17h.01']],
   copy: [['rect', { width: 14, height: 14, x: 8, y: 8, rx: 2 }], ['path', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2']],
   search: [['circle', { cx: 11, cy: 11, r: 8 }], ['path', 'm21 21-4.3-4.3']],
   chevron: [['path', 'm9 18 6-6-6-6']],
@@ -133,3 +133,6 @@ export const caption = (text, cls = '') => el('div', { class: `viz-caption ${cls
 
 /** A floating readout over the marks. */
 export const readout = (style, ...kids) => el('div', { class: 'viz-readout', style }, ...kids);
+
+/** A box its contents scroll inside when they're bigger than it: reachable by keyboard too. */
+export const scroller = (cls, ...kids) => el('div', { class: `viz-scroll ${cls}`, tabindex: '0' }, ...kids);
