@@ -263,6 +263,7 @@ fn files_from_the_last_releases_come_through_whole() {
                     );
                     assert_eq!(ws.bot("b-tg").unwrap().link, was[2].link);
                     assert!(ws.bot("b-old").unwrap().paused);
+                    assert_eq!(ws.bots.groups.len(), 1);
                     assert_eq!(ws.bots.groups, group::load());
                     assert_eq!(ws.settings.permissions, s.permissions);
                     assert_eq!(ws.settings.general, s.general);
@@ -571,6 +572,49 @@ fn settings_changed_while_the_store_is_locked_stay_changed() {
         quit(ws, cx);
         assert_eq!(Settings::load().permissions.rules, both);
         assert!(waits(&start(cx, &db), cx).is_empty());
+    });
+}
+
+#[test]
+fn unlocking_brings_each_bot_back_once_and_keeps_one_made_meanwhile() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let dir = trek_core::paths::data_dir();
+        let store = Arc::new(Locks {
+            kept: trek_core::seal::vault(&dir),
+            locked: AtomicBool::new(true),
+        });
+        let seals = Seals::new(&dir, store.clone(), true);
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.seal_with(seals, cx);
+            // Before the look has come back.
+            let quill = NewTrekBot {
+                name: "Quill".into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            };
+            ws.bot_add_trek(quill, cx).unwrap();
+            ws
+        });
+        cx.run_until_parked();
+        let names = |cx: &TestAppContext| {
+            let bots = ws.read_with(cx, |ws, _| ws.bots.bots.clone());
+            let mut names: Vec<String> = bots.into_iter().map(|b| b.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(cx), ["Quill"], "Wren waits: the store is locked");
+        store.locked.store(false, Ordering::Relaxed);
+        ws.update(cx, |ws, cx| ws.seal_unlock(cx));
+        cx.run_until_parked();
+        assert_eq!(names(cx), ["Quill", "Wren"]);
+        assert!(waits(&ws, cx).is_empty());
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.bots.bots.len()), 2);
+        assert!(waits(&ws, cx).is_empty());
     });
 }
 

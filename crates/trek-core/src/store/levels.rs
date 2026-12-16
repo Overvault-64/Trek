@@ -151,6 +151,18 @@ impl Store {
         (ids.len(), titles)
     }
 
+    /// Whether any waits.
+    pub fn holds_levels(&self) -> bool {
+        (lock(&self.levels.0).as_ref()).is_some_and(|k| !k.held.is_empty())
+    }
+
+    /// Threads `ids` are deleted.
+    pub(super) fn forget_levels(&self, ids: &[String]) {
+        if let Some(k) = lock(&self.levels.0).as_mut() {
+            k.held.retain(|id, _| !ids.contains(id));
+        }
+    }
+
     /// The owner says what those rows say is theirs: they run at it again.
     pub fn allow_held_levels(&self) {
         let mut kept = lock(&self.levels.0);
@@ -230,6 +242,13 @@ mod tests {
         s.allow_held_levels();
         assert_eq!(level(&theirs.id), HandHolding::FullAccess);
         assert_eq!(s.held_levels().0, 0);
+
+        // One that's deleted waits for nobody.
+        let gone = at(&s, HandHolding::FullAccess);
+        assert_eq!(s.keep_levels(Threads::default(), |_| {}).unwrap(), 3);
+        s.delete_thread(&gone.id).unwrap();
+        assert_eq!(s.held_levels().0, 2);
+        assert!(s.holds_levels());
     }
 
     #[test]

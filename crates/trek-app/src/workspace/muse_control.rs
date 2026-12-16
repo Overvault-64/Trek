@@ -462,6 +462,7 @@ impl Workspace {
     /// The Worker written to its folder with a key of this Trek's, and the command that deploys
     /// it. What the Copy button does.
     pub fn muse_worker(&mut self) -> Result<String, String> {
+        self.bots_are_here().map_err(|e| e.to_string())?;
         let id = self.muse_bot().ok_or("Add Muse first.")?.id.clone();
         if control::keys_locked(&id) {
             return Err(LOCKED.into());
@@ -513,6 +514,12 @@ impl Workspace {
 
     /// [`Self::muse_off`], with what its Activity says of it.
     pub(crate) fn muse_off_noted(&mut self, said: &str, cx: &mut Context<Self>) {
+        if let Err(e) = self.bots_are_here() {
+            if let Some(bot) = self.muse_bot().map(|b| b.id.clone()) {
+                self.bot_failed(&bot, e.to_string(), cx);
+            }
+            return;
+        }
         let was = self.muse_control().is_some_and(|c| c.on);
         self.muse_disconnect(cx);
         self.muse_change(|c| c.on = false, cx);
@@ -556,6 +563,7 @@ impl Workspace {
     /// Worker has the new one. Whoever had the old one may have asked for what's waiting and
     /// what's running, so that stops as on Turn off.
     pub fn muse_replace_keys(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.bots_are_here().map_err(|e| e.to_string())?;
         let id = self.muse_bot().ok_or("Add Muse first.")?.id.clone();
         if control::keys_locked(&id) {
             return Err(LOCKED.into());

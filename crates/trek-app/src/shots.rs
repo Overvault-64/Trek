@@ -481,6 +481,9 @@ fn written_outside(
     ws.seal_flush();
     let on = |part: &str| what == part || (what == "all" && part != "rule" && part != "record");
     if on("phone") {
+        // As with a restart: a server that runs goes by the phones it has, not by the file.
+        ws.settings.mobile.enabled = false;
+        ws.sync_remote(cx);
         let file = dir.join("mobile/devices.json");
         let mut all: serde_json::Value = std::fs::read(&file)
             .ok()

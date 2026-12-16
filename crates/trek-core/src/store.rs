@@ -1669,6 +1669,7 @@ impl Store {
             tx.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
         }
         tx.commit()?;
+        self.forget_levels(&ids);
         if let Some(logs) = &self.logs {
             let mut logs = lock(logs);
             for gone in &ids {

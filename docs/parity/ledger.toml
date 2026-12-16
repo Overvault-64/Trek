@@ -2543,6 +2543,7 @@ windows = "yes"
 linux = "yes"
 live = ["route bots", "wait 300", "bots demo", "wait 600", "count seal-notice 0", "bots outside all", "wait 400", "count seal-notice 1", "click seal-notice-review", "wait 300", "count seal-row* 3", "click seal-drop#0", "wait 300", "count seal-row* 2", "click seal-drop#0", "wait 300", "click seal-drop#0", "wait 400", "count seal-notice 0", "count seal-review 0"]
 how = { macos = "The hash of Trek's record is in the data protection keychain on a released build, which no other program can read, change or delete.", windows = "In the Credential Manager, where any program of the same user can write: it catches a file that was edited, restored or lost, not a program written to change both (docs/ground-worker.md).", linux = "In the secret service, as on Windows; with none running, Trek goes by its files." }
+note = "Four of its tests make what only a Unix can: a pipe, a link and a folder nobody may write in, and the lock a Mac puts on a file. The rest run on all three."
 code = ["crates/trek-core/src/seal/mod.rs", "crates/trek-core/src/seal/facts.rs", "crates/trek-core/src/store/levels.rs", "crates/trek-core/src/keychain.rs", "crates/trek-remote/src/pairing.rs", "crates/trek-app/src/workspace/seals.rs", "crates/trek-app/src/seal_review.rs"]
 tests = ["crates/trek-core/src/seal/tests.rs", "crates/trek-core/src/store/levels.rs", "crates/trek-core/src/keychain.rs", "crates/trek-remote/tests/vouched.rs", "crates/trek-app/tests/seals.rs"]
 

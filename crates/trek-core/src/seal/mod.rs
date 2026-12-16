@@ -63,7 +63,9 @@ impl Vault for Keychain {
         crate::keychain::replace(account, value)
     }
     fn delete(&self, account: &str) {
-        let _ = crate::keychain::delete(account);
+        if let Err(e) = crate::keychain::delete(account) {
+            tracing::warn!("seal: couldn't delete its hash: {e:#}");
+        }
     }
 }
 
@@ -172,6 +174,8 @@ pub struct Seals {
     may_start: bool,
     state: Mutex<State>,
     changed: Condvar,
+    /// Held while the hash is changed: none is written after [`Self::forget`].
+    commit: Mutex<()>,
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -247,6 +251,7 @@ impl Seals {
                 closed: false,
             }),
             changed: Condvar::new(),
+            commit: Mutex::new(()),
         })
     }
 
@@ -318,6 +323,10 @@ impl Seals {
             s.record.add(since);
             let gone = std::mem::take(&mut s.unpaired);
             s.record.phones.retain(|p| !gone.contains(&p.id));
+        } else if matches!(s.standing, Standing::Doubted(_))
+            && matches!(standing, Standing::Doubted(_))
+        {
+            s.record = since;
         }
         s.view = s.record.clone();
         let differs = s.record != s.base;
@@ -360,7 +369,7 @@ impl Seals {
                 (None, _) => doubted(Doubt::Gone),
             },
             Lookup::Locked => doubted(Doubt::Locked),
-            Lookup::Missing => match self.vault.read(begun) {
+            Lookup::Missing => match read(begun) {
                 Lookup::Locked => doubted(Doubt::Locked),
                 Lookup::Found(_) => doubted(Doubt::Gone),
                 // A list and no hash of it: deleted, or the folder came from another computer.
@@ -525,11 +534,21 @@ impl Seals {
     /// Save `record`: what was saved, its hash, and whether the list itself could be written.
     fn save(&self, record: &Record) -> anyhow::Result<(Record, String, anyhow::Result<()>)> {
         let [account, begun] = &self.names;
+        let _commit = self.commit.lock().unwrap_or_else(PoisonError::into_inner);
         let (base, hash) = {
             let s = self.state();
+            anyhow::ensure!(!s.closed, "the profile is being deleted");
             (s.base.clone(), s.hash.clone())
         };
         let mut record = record.clone();
+        // The copy may be the only one that's right (a save was cut short): it's the list before
+        // it's written over.
+        if let Some(b) = read_plain(&self.dir.join(COPY))
+            && digest(&b) == hash
+            && read_plain(&self.dir.join(FILE)).is_none_or(|f| f != b)
+        {
+            let _ = write_over(&self.dir.join(FILE), &b);
+        }
         // Another Trek on this folder has saved since: what it changed and this one didn't stays.
         if let Lookup::Found(now) = self.vault.read(account)
             && !hash.is_empty()
@@ -571,14 +590,17 @@ impl Seals {
         }
     }
 
-    /// "Delete all Trek data": nothing more is written, and the hash goes.
-    pub fn forget(&self) {
+    /// "Delete all Trek data": nothing more is written, and the hash goes. What's still there.
+    pub fn forget(&self) -> Vec<String> {
         self.state().closed = true;
         self.changed.notify_all();
         self.flush(Duration::from_secs(2));
-        for a in &self.names {
-            self.vault.delete(a);
-        }
+        let _commit = self.commit.lock().unwrap_or_else(PoisonError::into_inner);
+        self.names.iter().for_each(|a| self.vault.delete(a));
+        (self.names.iter())
+            .filter(|a| self.vault.read(a) != Lookup::Missing)
+            .cloned()
+            .collect()
     }
 }
 

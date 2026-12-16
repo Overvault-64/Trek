@@ -176,7 +176,7 @@ neither runs the bots nor saves them or the settings.
 **The first time.** Trek 0.4.82 starts the list from what the files say: phones and bots carry on,
 and nothing is asked. Whatever was planted before that is taken as the owner's, so look once at
 Settings › Phone & Machines and at Bots. The phone server's private keys move out of the data folder
-then and stay the same, so a copy taken earlier stays good until phones are paired anew. On a Mac a
+then and stay the same, so a copy taken earlier stays good. On a Mac a
 data folder kept somewhere else (`TREK_DATA_DIR`) asks once, as any program could have made it. If
 the database or the settings can't be read on that first start, nothing is kept until one when it can.
 

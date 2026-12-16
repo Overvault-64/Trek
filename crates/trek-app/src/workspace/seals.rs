@@ -35,8 +35,6 @@ pub struct SealState {
     /// Bots that were gone from the file, by name: said once.
     back: Vec<String>,
     groups: Vec<Group>,
-    /// How many threads say in the database that they run unasked, and the list doesn't.
-    threads: usize,
     /// While pending, the threads the file says are bots'.
     bots_threads: HashSet<String>,
     staff: Option<(Staff, bool)>,
@@ -201,7 +199,7 @@ impl Workspace {
         if here && since != Default::default() {
             seals.put(|r| r.threads = self.store.allowed_levels());
         }
-        self.seal.threads = held.unwrap_or_else(|e| {
+        let threads = held.unwrap_or_else(|e| {
             tracing::warn!("seal: couldn't read the threads' levels: {e:#}");
             0
         });
@@ -209,8 +207,7 @@ impl Workspace {
         // The settings: what the list has is in force, and the file keeps its own.
         let now = Permissions::of(&self.settings);
         let before = std::mem::take(&mut self.seal.before);
-        let in_doubt = self.seal.in_doubt.take();
-        let before = in_doubt.clone().unwrap_or(before);
+        let before = self.seal.in_doubt.take().unwrap_or(before);
         let file = self.settings.guard.aside.take();
         let file = file.map_or_else(|| now.clone(), |f| f.with_changes(&before, &now));
         let mine = match looked.standing {
@@ -220,16 +217,26 @@ impl Workspace {
         };
         mine.apply(&mut self.settings);
         self.seal.before = mine.clone();
-        self.seal.in_doubt =
-            (self.seal.doubt.is_some()).then(|| in_doubt.unwrap_or_else(|| mine.clone()));
+        self.seal.in_doubt = self.seal.doubt.is_some().then(|| before.clone());
         self.settings.guard.aside = (mine != file).then_some(file);
         self.store
             .set_import_level(self.settings.general.hand_holding);
         self.apply_default_prefs(cx);
         self.rules_in_force();
         // The bots (read here for the first time, against the list).
+        // One the owner made while it was looked at isn't in the file yet.
+        let had = std::mem::take(&mut self.bots.bots);
         self.bots.loaded = false;
         self.bots_ensure(cx);
+        let made: Vec<Bot> = had
+            .into_iter()
+            .filter(|b| !self.bots.bots.iter().any(|x| x.id == b.id))
+            .filter(|b| !self.seal.bots.iter().any(|x| x.id == b.id))
+            .collect();
+        if !made.is_empty() {
+            self.bots.bots.extend(made);
+            self.bots_save();
+        }
         if first {
             let mut record = self.seal_record(&seals);
             record.phones = looked.phones;
@@ -258,7 +265,7 @@ impl Workspace {
                 self.seal.bots.len(),
                 self.seal.changed.len(),
                 self.seal.groups.len(),
-                self.seal.threads,
+                threads,
                 self.held_phones().len(),
                 self.settings.guard.aside.is_some(),
             );
@@ -444,11 +451,9 @@ impl Workspace {
                 out.push(Waits::Permissions(beside));
             }
         }
-        if self.seal.threads > 0 {
+        if self.store.holds_levels() {
             let (n, some) = self.store.held_levels();
-            if n > 0 {
-                out.push(Waits::Threads(n, some));
-            }
+            out.push(Waits::Threads(n, some));
         }
         if !self.seal.back.is_empty() {
             out.push(Waits::Back(self.seal.back.clone()));
@@ -464,7 +469,7 @@ impl Workspace {
                 || !self.seal.changed.is_empty()
                 || !self.seal.groups.is_empty()
                 || !self.seal.back.is_empty()
-                || self.seal.threads > 0
+                || self.store.holds_levels()
                 || self.settings.guard.aside.is_some()
                 || !self.held_phones().is_empty())
     }
@@ -523,7 +528,6 @@ impl Workspace {
             }
             Waits::Threads(..) => {
                 self.store.allow_held_levels();
-                self.seal.threads = 0;
                 self.reload(cx);
             }
             Waits::Back(_) => self.seal.back.clear(),
@@ -561,7 +565,6 @@ impl Workspace {
                 if let Err(e) = self.store.drop_held_levels() {
                     self.save_failed(&e, cx);
                 }
-                self.seal.threads = 0;
                 self.reload(cx);
             }
             Waits::Back(_) => self.seal.back.clear(),

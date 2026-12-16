@@ -1146,6 +1146,7 @@ impl Workspace {
         config.devices_path = Some(devices_file());
         config.tls = Some(identity);
         config.features = server_features();
+        config.vouch = self.vouch();
         let web = self.settings.mobile.web;
         config.web = web.then(web_config);
         let routes = config.routes.clone();

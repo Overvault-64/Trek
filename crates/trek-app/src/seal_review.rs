@@ -191,13 +191,24 @@ pub fn row(ws: &Workspace, w: &Waits) -> Row {
 
 struct Sheet {
     ws: Entity<Workspace>,
+    /// The credential store was being asked, when last looked.
+    unlocking: bool,
     _sub: Subscription,
 }
 
 /// Open the sheet in `window`.
 pub fn open(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     let sheet = cx.new(|cx| Sheet {
-        _sub: cx.observe(&ws, |_, _, cx| cx.notify()),
+        _sub: cx.observe_in(&ws, window, |this: &mut Sheet, ws, window, cx| {
+            // Unlocking takes its time, and may be all it needed.
+            let ws = ws.read(cx);
+            let (now, waits) = (ws.seal.unlocking, ws.seal_waiting());
+            if std::mem::replace(&mut this.unlocking, now) && !now && !waits {
+                window.close_dialog(cx);
+            }
+            cx.notify();
+        }),
+        unlocking: false,
         ws,
     });
     window.open_dialog(cx, move |dialog, _, _| {

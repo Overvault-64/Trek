@@ -399,7 +399,8 @@ impl<'a> Guarded<'a> {
             Read::Locked => Err(NoGuard::NotNow),
             Read::Missing => {
                 let mut locked = BTreeSet::new();
-                for account in login.accounts().unwrap_or_default() {
+                // Not listed isn't empty: what's there is moved another time.
+                for account in login.accounts().ok_or(NoGuard::NotNow)? {
                     if !guards(&account) || never_elsewhere(&account) {
                         continue;
                     }
@@ -594,18 +595,25 @@ impl Store for NotNow {
 }
 
 /// Forget everything kept in the protected keychain, for "Delete all Trek data": `also` names
-/// what isn't in the login keychain beside it.
-pub fn forget_guards(also: &[String]) {
+/// what isn't in the login keychain beside it. The names of those that are still there.
+pub fn forget_guards(also: &[String]) -> Vec<String> {
     #[cfg(target_os = "macos")]
-    if !crate::paths::isolated()
-        && let Ok(g) = guarded()
-    {
-        for account in also.iter().map(String::as_str).chain([MOVED_ACCOUNT]) {
-            let _ = g.protected.delete(account);
-        }
+    if !crate::paths::isolated() {
+        let all = || also.iter().map(String::as_str).chain([MOVED_ACCOUNT]);
+        return match guarded() {
+            Ok(g) => all()
+                .filter(|a| {
+                    let _ = g.protected.delete(a);
+                    !matches!(g.protected.read(a, Access::Quiet), Read::Missing)
+                })
+                .map(str::to_string)
+                .collect(),
+            Err(NoGuard::Unsigned) => vec![],
+            Err(NoGuard::NotNow) => all().map(str::to_string).collect(),
+        };
     }
-    #[cfg(not(target_os = "macos"))]
     let _ = also;
+    vec![]
 }
 
 /// Whether what [`guards`] is out of other programs' reach here, to read and to write: only a

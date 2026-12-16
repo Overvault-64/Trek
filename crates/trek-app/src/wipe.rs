@@ -564,19 +564,24 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 // Off the schedule before their files go: a LaunchAgent whose file is gone can
                 // no longer be found by it, and stays loaded until the next login.
                 let still = stop_jobs(&jobs);
-                // What Trek checks its files by goes with them, and isn't written again.
-                if let Some(seals) = seals {
-                    seals.forget();
-                }
-                if kept.secrets_kept.is_none() {
-                    trek_core::keychain::forget_guards(&crate::remote::phone_key_accounts());
-                }
-                let mut outcome = trek_core::wipe::execute(&kept, forget_secret);
-                outcome.left.extend(still);
-                if let Some(account) = log_end {
-                    let _ = trek_core::keychain::delete(&account);
-                }
-                outcome
+                // The profile's secrets are where it had them, not where this process keeps its
+                // own since it left.
+                paths::before_leaving(|| {
+                    // What Trek checks its files by goes with them, and isn't written again.
+                    let mut secrets = seals.map(|s| s.forget()).unwrap_or_default();
+                    let mut outcome = trek_core::wipe::execute(&kept, forget_secret);
+                    if kept.secrets_kept.is_none() {
+                        let keys = crate::remote::phone_key_accounts();
+                        secrets.extend(trek_core::keychain::forget_guards(&keys));
+                    }
+                    secrets.retain(|s| !outcome.secrets_left.contains(s));
+                    outcome.secrets_left.extend(secrets);
+                    outcome.left.extend(still);
+                    if let Some(account) = log_end {
+                        let _ = trek_core::keychain::delete(&account);
+                    }
+                    outcome
+                })
             })
             .await;
         ws2.update(cx, |ws, cx| {

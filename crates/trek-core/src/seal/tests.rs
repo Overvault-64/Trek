@@ -296,6 +296,38 @@ fn a_locked_store_holds_back_until_the_owner_allows_it() {
 }
 
 #[test]
+fn a_refused_unlock_keeps_what_the_owner_did_meanwhile() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    f.safe.lock(true);
+    let s = f.launch();
+    s.put(|r| r.phones.push(phone("tablet")));
+    assert_eq!(s.unlock(), Standing::Doubted(Doubt::Locked));
+    assert_eq!(s.record(), phones(&["tablet"]));
+    f.safe.lock(false);
+    assert_eq!(s.unlock(), Standing::Kept);
+    assert_eq!(s.record(), phones(&["mine", "tablet"]));
+    saved(&s);
+    assert_eq!(f.launch().record(), phones(&["mine", "tablet"]));
+}
+
+#[test]
+fn the_only_good_copy_isnt_written_over() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine", "sold"]));
+    let s = f.launch();
+    // As a save that was cut short leaves it: the copy is right, the list is older.
+    std::fs::write(f.file(FILE), "{}").unwrap();
+    f.safe.saves(Some(0));
+    s.unpaired("sold");
+    saved(&s);
+    let now = f.launch();
+    assert_eq!(now.standing(), Standing::Kept);
+    assert_eq!(now.record(), phones(&["mine", "sold"]));
+    s.forget();
+}
+
+#[test]
 fn a_phone_paired_meanwhile_is_the_owners_too() {
     let f = Folder::with(Safe {
         opens: true,

@@ -10,6 +10,8 @@ static LEFT: OnceLock<PathBuf> = OnceLock::new();
 thread_local! {
     /// A data folder of the calling thread's own, inside an isolated process (`isolate_thread`).
     static THREAD_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// This thread works on the profile that was left ([`before_leaving`]).
+    static BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Keep this process away from the user's data: everything Trek stores goes under `dir`, and API
@@ -40,7 +42,7 @@ pub(crate) fn set_thread_dir(dir: Option<PathBuf>) {
 /// The folder `isolate` set up. trek-core's own tests are isolated from the start, whichever
 /// of them runs first: none of them may reach the user's folder.
 fn isolated_dir() -> Option<&'static PathBuf> {
-    if let Some(left) = LEFT.get() {
+    if let Some(left) = left_for() {
         return Some(left);
     }
     #[cfg(test)]
@@ -59,6 +61,23 @@ pub fn isolated() -> bool {
 /// deleted folders aren't made again. The first call wins.
 pub fn leave(dir: PathBuf) {
     let _ = LEFT.set(dir);
+}
+
+/// Do `f` as before this process left its profile ([`leave`]), on this thread: deleting what the
+/// profile had outside its folder, its saved secrets, which would else be looked for in memory.
+pub fn before_leaving<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            BEFORE.set(self.0);
+        }
+    }
+    let _back = Back(BEFORE.replace(true));
+    f()
+}
+
+fn left_for() -> Option<&'static PathBuf> {
+    LEFT.get().filter(|_| !BEFORE.get())
 }
 
 /// Whether the data folder is somewhere other than the user's own: a test, the verify app, or
@@ -161,7 +180,7 @@ fn reaches_real_agents(isolated: bool, allowed: bool) -> bool {
 /// `~/Library/Application Support/Trek` on macOS (platform equivalent elsewhere).
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = isolated_dir() {
-        let dir = match LEFT.get() {
+        let dir = match left_for() {
             Some(left) => left.clone(),
             None => THREAD_DIR
                 .with(|d| d.borrow().clone())

@@ -197,6 +197,13 @@ impl Workspace {
         self.bots.bots.iter_mut().find(|b| b.id == id)
     }
 
+    /// An error, in words for the owner, where another Trek has the bots
+    /// ([`Self::second_here`]): their keys aren't to be changed here either.
+    pub(super) fn bots_are_here(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.second_here(), super::bot_staff::ELSEWHERE);
+        Ok(())
+    }
+
     pub(super) fn bots_save(&self) {
         // Nothing has been read: an empty list would go over what's there.
         if self.seal_pending() || self.second_here() {
@@ -532,6 +539,7 @@ impl Workspace {
         model: Option<String>,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<String> {
+        self.bots_are_here()?;
         self.bots_ensure(cx);
         let name = remote
             .as_ref()
@@ -662,6 +670,7 @@ impl Workspace {
         new: NewTrekBot,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<String> {
+        self.bots_are_here()?;
         self.bots_ensure(cx);
         if new.name.trim().is_empty() {
             anyhow::bail!("Give the bot a name.");
@@ -711,6 +720,7 @@ impl Workspace {
         secret: &str,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        self.bots_are_here()?;
         let Some(bot) = self.bot(id) else {
             anyhow::bail!("That bot isn't here any more.");
         };
@@ -743,8 +753,8 @@ impl Workspace {
     /// Forget a bot, its log and its credential. Trek bots' threads stay, as any thread.
     pub fn bot_remove(&mut self, id: &str, cx: &mut Context<Self>) {
         // What's kept of it would go, and the bot would stay.
-        if self.second_here() {
-            return self.bot_failed(id, super::bot_staff::ELSEWHERE.into(), cx);
+        if let Err(e) = self.bots_are_here() {
+            return self.bot_failed(id, e.to_string(), cx);
         }
         // It stops first, while Trek still knows which threads are its and what it may do there.
         self.staff_drop_bot(id, cx);
@@ -1331,6 +1341,9 @@ impl Workspace {
         let Some(bot) = self.bot(id).cloned() else {
             return;
         };
+        if let Err(e) = self.bots_are_here() {
+            return self.bot_failed(id, e.to_string(), cx);
+        }
         if bot.platform == Platform::Trek {
             match control {
                 Control::Pause | Control::Resume => {
@@ -1637,6 +1650,7 @@ impl Workspace {
         relay: &str,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        self.bots_are_here().map_err(|e| e.to_string())?;
         let Some(bot) = self.bot(id) else {
             return Err("That bot is gone.".into());
         };
@@ -1666,6 +1680,9 @@ impl Workspace {
     /// Turn replies off for `id`: its topic and token are forgotten, so an answer signed with the
     /// old token is never taken again.
     pub fn bot_replies_off(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(e) = self.bots_are_here() {
+            return self.bot_failed(id, e.to_string(), cx);
+        }
         bots::delete_reply_route(id);
         *self
             .bots
