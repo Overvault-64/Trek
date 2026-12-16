@@ -78,6 +78,9 @@ test('every broken block draws in a browser, at a phoneâ€™s width and a desktopâ
     for (const width of [320, 760]) {
       await browser.go(`http://127.0.0.1:${server.address().port}/remote/manifest.webmanifest`, width, 'dark');
       await browser.run(SET_UP);
+      // The first card of a page waits for the fonts and the styles, seconds on a busy machine:
+      // it's drawn once before any is timed.
+      await browser.run(`drawAll(${JSON.stringify(list.slice(0, 1))}, ${width})`, 60_000);
       const wrong = [];
       for (let i = 0; i < list.length; i += 100) {
         wrong.push(...(await browser.run(`drawAll(${JSON.stringify(list.slice(i, i + 100))}, ${width})`, 60_000)));
