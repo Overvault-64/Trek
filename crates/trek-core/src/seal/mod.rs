@@ -329,7 +329,8 @@ impl Seals {
             s.record = since;
         }
         s.view = s.record.clone();
-        let differs = s.record != s.base;
+        // While it's in doubt the list stays as it is.
+        let differs = standing == Standing::Kept && s.record != s.base;
         s.standing = standing;
         self.changed.notify_all();
         if settle || differs {

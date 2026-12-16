@@ -300,10 +300,14 @@ fn a_refused_unlock_keeps_what_the_owner_did_meanwhile() {
     let f = Folder::new();
     f.left_with(&phones(&["mine"]));
     f.safe.lock(true);
+    let list = std::fs::read(f.file(FILE)).unwrap();
     let s = f.launch();
     s.put(|r| r.phones.push(phone("tablet")));
     assert_eq!(s.unlock(), Standing::Doubted(Doubt::Locked));
     assert_eq!(s.record(), phones(&["tablet"]));
+    // And the list isn't written over with the little that's known.
+    saved(&s);
+    assert_eq!(std::fs::read(f.file(FILE)).unwrap(), list);
     f.safe.lock(false);
     assert_eq!(s.unlock(), Standing::Kept);
     assert_eq!(s.record(), phones(&["mine", "tablet"]));
