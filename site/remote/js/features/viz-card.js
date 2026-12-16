@@ -7,7 +7,7 @@
 
 import { h, render } from '../../vendor/preact.mjs';
 import { Menu, Sheet, addIcons } from '../ui.js';
-import * as app from '../model.js';
+import { copyText } from './copy.js';
 import { dataTable, describeViz, kindName, tableCsv, tableMarkdown, toJson } from './viz-spec.js';
 import { el, icon, scroller } from './viz-dom.js';
 import { bars, donut, heatmap, line, stats, table, tableView, treemap } from './viz-charts.js';
@@ -27,15 +27,6 @@ const DRAW = { bar: bars, line, donut, stats, table, heatmap, treemap, timeline,
 /** Visualizations whose entrance has played (by type and title, both written before their marks),
  * so one streaming in, or scrolled back to, doesn't replay it. */
 const played = new Set();
-
-async function copyText(text, done) {
-  try {
-    await navigator.clipboard.writeText(text);
-    app.toast(done);
-  } catch {
-    app.toast('Couldn’t copy', 'negative');
-  }
-}
 
 /** Draws what `make(close)` makes over the page, until it's closed. */
 function overlay(make) {
