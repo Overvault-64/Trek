@@ -51,13 +51,14 @@ struct LivePageWallTests {
     /// A page running in the app's view.
     private final class Running {
         let window: UIWindow
-        var actions: [LivePageAction] = []
+        private(set) var line: String?
         init(_ html: String, scene: UIWindowScene, dark: Bool = false, size: CGSize = CGSize(width: 360, height: 420)) {
             window = UIWindow(windowScene: scene)
             window.frame = CGRect(origin: .zero, size: size)
             window.overrideUserInterfaceStyle = dark ? .dark : .light
-            window.rootViewController = UIHostingController(rootView: LivePageView(html: html, theme: LivePageTheme(dark: dark, fontSize: 15), onHeight: { _ in })
-                .background(Trek.background))
+            window.rootViewController = UIHostingController(rootView: LivePageView(html: html, theme: LivePageTheme(dark: dark, fontSize: 15), onHeight: { _ in },
+                                                                                    onHealth: { [weak self] in self?.line = $0.line })
+                    .background(Trek.background))
             window.isHidden = false
         }
 
@@ -192,6 +193,32 @@ struct LivePageWallTests {
         #expect(rules.dropFirst(2).allSatisfy { $0["action"]?["type"] == "ignore-previous-rules" })
         #expect(rules.contains { $0["trigger"]?["url-filter"] == #"^https://api\.example\.com/"# })
         #expect(LivePage.external(URL(string: "http://page.invalid/a")) == nil, "a file beside the page is no link to Safari")
+    }
+
+    /// A page whose process ends (killed here, as iOS does for memory) is there again by itself,
+    /// walled in as before, three times; then its card says it stopped.
+    @Test(.timeLimit(.minutes(5))) func aPageThatCrashesComesBackThreeTimes() async throws {
+        let page = Running("<p>x</p><script>const ID = String(Math.random()), PEER = typeof RTCPeerConnection;</script>", scene: try await Self.scene())
+        defer { page.close() }
+        var id = try await page.ask("ID")
+        for _ in 0 ..< LivePageHealth.runsAgain {
+            try end(page)
+            id = try await page.ask("ID === '\(id)' ? null : ID")
+            #expect(try await page.ask("PEER") == "undefined")
+            #expect(page.line == nil || page.line != "This page stopped.")
+        }
+        try end(page)
+        let late = ContinuousClock.now + .seconds(30)
+        while page.line != "This page stopped.", .now < late { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(page.line == "This page stopped.")
+    }
+
+    /// Ends the process `page` runs in: its own, by its number.
+    private func end(_ page: Running) throws {
+        let web = try #require(Self.web(in: page.window))
+        let pid = try #require(web.value(forKey: "_webProcessIdentifier") as? Int32)
+        try #require(pid > 1)
+        #expect(kill(pid, SIGKILL) == 0)
     }
 
     // MARK: Formulas

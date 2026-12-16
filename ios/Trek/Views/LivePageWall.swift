@@ -10,7 +10,7 @@ import WebKit
 ///   makes has an origin of its own, at once and for good, so none hands it a clean window;
 /// - in the page and in each frame the constructors are gone before any of its scripts (`own`);
 /// - a content rule list stops every request to a host the page may not load from (`rules`),
-///   preconnects with them. Workers have no peer connection, and no window opens.
+///   preconnects and name lookups (`dns-prefetch`) with them. Workers have no peer connection, and no window opens.
 nonisolated enum LivePageWall {
     /// The page's address. Nothing is fetched from it: Trek hands WebKit the page with it
     /// (`loadSimulatedRequest`), and `.invalid` leads nowhere. It's http so the page is no secure
