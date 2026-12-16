@@ -234,6 +234,9 @@ final class TrekClient: Backend {
     private(set) var path: NetworkPath?
     /// iOS doesn't let Trek look on the local network.
     private var denied = false
+    /// What the Mac said when it wouldn't let this phone in for now (its owner is asked there
+    /// first), and the round it last said it in (`epoch`).
+    private var refusal: (why: String, epoch: Int)?
     private var search = Search()
     /// Bumped to call off what's scheduled for a round (its head starts, the retry after it).
     private var epoch = 0
@@ -243,6 +246,10 @@ final class TrekClient: Backend {
     private var starts = 0
     private(set) var state: ConnectionState = .idle
     private(set) var detail: String?
+    /// It answered, and won't let this phone in for now (`detail` is why).
+    var notLetIn: Bool { refusal != nil }
+    /// A socket is open and the Mac hasn't said yet whether this phone may come in.
+    var asking: Bool { live != nil && !authenticated }
     private var detailOpensSettings = false
     /// What the connection runs over (USB, Wi-Fi, Tailscale…), while connected.
     private(set) var connectedOver: LinkKind?
@@ -332,6 +339,8 @@ final class TrekClient: Backend {
 
     func stop() {
         stopped = true
+        // Its last word, if it has one, is why this stopped.
+        refusal = nil
         abandonRound()
         beat += 1
         heartbeat = nil
@@ -359,6 +368,7 @@ final class TrekClient: Backend {
             silent()
             return
         }
+        refusal = nil
         // A socket that opened and is still waiting for the Mac's welcome goes too: Try now
         // starts afresh, it doesn't wait on what didn't answer.
         if let link = live {
@@ -383,7 +393,9 @@ final class TrekClient: Backend {
         }
         finder?.cancel()
         finder = nil
+        // A Mac being asked now says for itself whether it's still "not yet".
         guard live == nil else { return }
+        refusal = nil
         abandonRound()
         search = Search(started: timeline.now())
         backoff.reset()
@@ -587,6 +599,8 @@ final class TrekClient: Backend {
     private func roundLost() {
         guard let r = round else { return }
         round = nil
+        // A round that went by without the Mac saying it again: what it last said is no longer why.
+        if let said = refusal, said.epoch != epoch { refusal = nil }
         for l in links.values { l.close() }
         links = [:]
         // Not a network problem: what answered had another certificate. Never trusted, never
@@ -731,7 +745,15 @@ final class TrekClient: Backend {
                 stop()
                 setState(.unauthorized("Update Trek on your Mac or this app: they speak different versions."))
             default:
-                setState(.offline(text))
+                guard case .hello = auth, !text.isEmpty else {
+                    setState(.offline(text))
+                    break
+                }
+                // Not now, though it may later ("Open Trek there and choose Review to let it in"):
+                // the connection's own words, so it isn't also a message that comes with every retry.
+                refusal = (text, epoch)
+                updateStatus()
+                return
             }
         default:
             break
@@ -744,6 +766,7 @@ final class TrekClient: Backend {
     private func welcomed(routes named: [String]) {
         guard let link = live else { return }
         authenticated = true
+        refusal = nil
         round = nil
         epoch += 1
         backoff.reset()
@@ -868,6 +891,13 @@ final class TrekClient: Backend {
 
     private func updateStatus() {
         guard !stopped, !authenticated else { return }
+        // It answered, and said why not: that stays up whole while the phone goes on asking,
+        // rather than giving way to "Connecting…" and "Looking for…" at each retry.
+        if let refusal {
+            setDetail(refusal.why)
+            setState(.offline(refusal.why))
+            return
+        }
         if live != nil {
             // A socket opened and the Mac is asked who this is: connecting, but not for ever. A
             // Mac (or whatever holds its port) that opens and never says welcome, round after

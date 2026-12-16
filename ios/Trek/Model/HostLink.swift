@@ -294,6 +294,10 @@ final class HostLink: Identifiable, Equatable {
         for (id, f) in waiting { f(.error(re: id, code: .dropped, message: why)) }
     }
 
+    /// The computer answers, and won't let this phone in until its owner says so there: it isn't out
+    /// of reach, and `connectionText` is why.
+    var notLetIn: Bool { connection != .connected && (backend as? TrekClient)?.notLetIn == true }
+
     /// The connection in words: what it's doing while connecting, connected or offline, else
     /// why it stopped.
     var connectionText: String {

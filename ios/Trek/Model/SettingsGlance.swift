@@ -8,16 +8,19 @@ nonisolated struct MachineGlance: Equatable {
     /// What the connection is doing, in words ("Connected over USB"), when the client says.
     var detail: String?
     var encrypted: Bool
+    /// It answered, and won't let this phone in for now.
+    var notLetIn = false
 }
 
 nonisolated enum SettingsGlance {
     /// "Connected to Toby's MacBook Air", "Connected to 2 machines", "1 of 2 machines connected",
-    /// "Connecting to T-Book…", "Can't reach T-Book".
+    /// "Connecting to T-Book…", "Can't reach T-Book", "T-Book hasn't let this iPhone in yet".
     static func headline(_ machines: [MachineGlance], demo: Bool) -> String {
         if demo { return "Exploring the demo" }
         guard let first = machines.first else { return "Not connected" }
         let connected = machines.count { $0.connection == .connected }
         if machines.count == 1 {
+            if first.notLetIn { return "\(first.name) hasn't let this \(ThisDevice.noun) in yet" }
             switch first.connection {
             case .connected: return "Connected to \(first.name)"
             case .connecting: return "Connecting to \(first.name)…"
@@ -38,6 +41,7 @@ nonisolated enum SettingsGlance {
     /// The way to a machine in a word or two, for its chip: "USB", "Wi-Fi", "Tailscale" while
     /// connected (from "Connected over …"), else what's wrong.
     static func way(_ m: MachineGlance) -> String {
+        if m.notLetIn { return "Not let in yet" }
         switch m.connection {
         case .connected:
             if let detail = m.detail, let r = detail.range(of: "Connected over ") { return String(detail[r.upperBound...]) }
