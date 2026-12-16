@@ -178,9 +178,18 @@ struct LivePageHealthTests {
         }
     }
 
+    /// The app's scene, which a simulator still busy starting gives it late.
+    private static func scene() async throws -> UIWindowScene {
+        for _ in 0 ..< 300 {
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { return scene }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return try #require(nil)
+    }
+
     /// Runs `html` until `until`, or for `limit` seconds.
     private func run(_ html: String, _ seen: Seen = Seen(), limit: Double = 25, until: (Seen) -> Bool) async throws -> Seen {
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await Self.scene()
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
         window.rootViewController = UIHostingController(rootView: Page(html: html, seen: seen))
@@ -286,7 +295,7 @@ struct LivePageHealthTests {
             ("4 nothing yet", "<div id=root></div>", 7),
             ("5 asks about a site", chart + "<script src=\"https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js\"></script>", 4),
         ]
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scene = try await Self.scene()
         func picture(_ name: String, _ view: some View, wait: Double, _ scheme: ColorScheme) async throws {
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 640)

@@ -310,14 +310,9 @@ impl MarkdownPlugin for ArtifactPlugin {
             Some(Block::Ready(doc)) if on => card(doc, key, window, cx),
             // Nothing to run and nothing to read: no card, rather than an empty one.
             Some(Block::Blank { empty: true, .. }) => return div().into_any_element(),
-            Some(Block::Blank { source, .. }) if on => folded(
-                "This page has nothing on it.",
-                source,
-                key,
-                self.size,
-                window,
-                cx,
-            ),
+            Some(Block::Blank { source, .. }) if on => {
+                folded("This page has nothing on it.", source, key, window, cx)
+            }
             Some(Block::Blank { source, .. }) => as_code(source, key, self.size, cx),
             Some(Block::Ready(doc)) => as_code(&doc.source, key, self.size, cx),
             // A question the answer ended inside, from elsewhere: as far as it got.
@@ -372,7 +367,7 @@ impl MarkdownPlugin for ArtifactPlugin {
             }
             Some(Block::TooBig { source, .. }) if !on => as_code(source, key, self.size, cx),
             Some(Block::TooBig { bytes, source }) => {
-                folded(&too_big(*bytes), source, key, self.size, window, cx)
+                folded(&too_big(*bytes), source, key, window, cx)
             }
             Some(Block::Unreadable { words }) => question_text(words, key, self.size, cx),
             None => return div().into_any_element(),
