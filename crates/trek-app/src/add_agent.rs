@@ -49,6 +49,8 @@ pub fn open(workspace: Entity<Workspace>, tab: Tab, window: &mut Window, cx: &mu
 
 /// The sheet went (the library took it down): let it leave (`motion::sheet_left`).
 fn left(sheet: &Entity<AddAgentSheet>, window: &mut Window, cx: &mut App) {
+    // An agent still being saved is added all the same, and a toast says so (`add_command`).
+    sheet.update(cx, |s, _| s.saving = false);
     let (bounds, motion) = {
         let s = sheet.read(cx);
         (s.bounds.clone(), s.workspace.read(cx).motion(cx))
@@ -58,7 +60,8 @@ fn left(sheet: &Entity<AddAgentSheet>, window: &mut Window, cx: &mut App) {
 
 impl AddAgentSheet {
     /// Take the sheet down from inside it, letting it leave.
-    fn close(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.saving = false;
         let motion = self.workspace.read(cx).motion(cx);
         window.close_dialog(cx);
         crate::motion::sheet_left(cx.entity().into(), &self.bounds, motion, window, cx);
@@ -83,6 +86,8 @@ pub struct AddAgentSheet {
     env: Vec<EnvRow>,
     /// Why the command form wasn't added.
     error: Option<String>,
+    /// The command form's agent is being added: its secrets are on their way to the Keychain.
+    saving: bool,
     /// Where it's drawn, for leaving from there.
     bounds: crate::motion::SheetBounds,
     _subscriptions: Vec<Subscription>,
@@ -156,6 +161,7 @@ impl AddAgentSheet {
             args: vec![],
             env: vec![],
             error: None,
+            saving: false,
             bounds: Default::default(),
             _subscriptions: subs,
         }
@@ -752,6 +758,9 @@ impl AddAgentSheet {
 
     /// Add the agent the form describes, or say what's wrong with it.
     fn add_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let read = |i: &Entity<InputState>, cx: &App| i.read(cx).value().trim().to_string();
         let (name, id, command) = (
             read(&self.name, cx),
@@ -789,33 +798,53 @@ impl AddAgentSheet {
             .iter()
             .map(|a| a.id.clone())
             .collect();
-        let added = registry::custom(&name, &id, &command, args, env, &taken).and_then(|agent| {
-            let name = agent.name.clone();
-            self.workspace
-                .update(cx, |ws, cx| ws.add_custom_agent(agent, secrets, cx))
-                .map(|_| name)
-        });
-        match added {
-            Ok(name) => {
-                self.error = None;
-                self.close(window, cx);
-                self.workspace.update(cx, |ws, cx| {
-                    if ws.route != Route::Settings(SettingsPage::Agents)
-                        && ws.route != Route::Onboarding
-                    {
-                        ws.navigate(Route::Settings(SettingsPage::Agents), cx);
-                    }
-                    cx.emit(WorkspaceEvent::Toast {
-                        message: format!("Added {name}"),
-                        undo: None,
-                    });
-                });
-            }
+        let agent = match registry::custom(&name, &id, &command, args, env, &taken) {
+            Ok(agent) => agent,
             Err(e) => {
                 self.error = Some(e.to_string());
-                cx.notify();
+                return cx.notify();
             }
-        }
+        };
+        let name = agent.name.clone();
+        let workspace = self.workspace.clone();
+        let added = workspace.update(cx, |ws, cx| ws.add_custom_agent(agent, secrets, cx));
+        (self.saving, self.error) = (true, None);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let added = added.await;
+            // Whether the sheet is still up: closed meanwhile, the user stays where they went.
+            let up = this
+                .update_in(cx, |this, window, cx| {
+                    let up = std::mem::take(&mut this.saving);
+                    match &added {
+                        Ok(()) if up => this.close(window, cx),
+                        Ok(()) => {}
+                        Err(e) => this.error = Some(e.to_string()),
+                    }
+                    cx.notify();
+                    up
+                })
+                .unwrap_or(false);
+            workspace.update(cx, |ws, cx| {
+                let message = match added {
+                    Ok(()) => format!("Added {name}"),
+                    // The sheet says it.
+                    Err(_) if up => return,
+                    Err(e) => format!("{name} wasn't added. {e}"),
+                };
+                if up
+                    && ws.route != Route::Settings(SettingsPage::Agents)
+                    && ws.route != Route::Onboarding
+                {
+                    ws.navigate(Route::Settings(SettingsPage::Agents), cx);
+                }
+                cx.emit(WorkspaceEvent::Toast {
+                    message,
+                    undo: None,
+                });
+            });
+        })
+        .detach();
     }
 
     fn footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -869,13 +898,19 @@ impl AddAgentSheet {
                         .small()
                         .ghost()
                         .label("Cancel")
+                        .disabled(self.saving)
                         .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                 )
                 .child(
                     Button::new("command-add")
                         .small()
                         .primary()
-                        .label("Add agent")
+                        .label(if self.saving {
+                            "Saving…"
+                        } else {
+                            "Add agent"
+                        })
+                        .loading(self.saving)
                         .on_click(cx.listener(|this, _, window, cx| this.add_command(window, cx))),
                 )
             })

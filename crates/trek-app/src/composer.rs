@@ -4410,6 +4410,7 @@ impl Composer {
                 .into_any_element()
         } else if is_draft {
             chip("env-local")
+                .test_support()
                 .child(
                     Icon::new(crate::assets::Lucide::Laptop)
                         .small()
@@ -4605,13 +4606,29 @@ impl Composer {
         let on_machine = self.on_machine_chip(cx);
         // A thread in no project on another machine runs in its home folder there, not "Local".
         let place = (!(elsewhere && draft_project.is_none())).then_some(place);
+        let project = with_project.then(|| self.project_chip(cx).into_any_element());
+        // Over the user's art each chip sits on the card's own ground, as it does in the card.
+        let on_art = self.workspace.read(cx).draft_on_art(&self.scope);
+        let grounded = |id: &'static str, chip: Option<AnyElement>| {
+            chip.map(|chip| {
+                if !on_art {
+                    return chip;
+                }
+                look::ground(div(), cx)
+                    .id(id)
+                    .test_support()
+                    .flex_none()
+                    .child(chip)
+                    .into_any_element()
+            })
+        };
         h_flex()
             .gap(px(look::GAP))
-            .when(with_project, |el| el.child(self.project_chip(cx)))
-            .children(machine)
-            .children(on_machine)
-            .children(place)
-            .children(branch.filter(|_| !elsewhere))
+            .children(grounded("ground-project", project))
+            .children(grounded("ground-machine", machine))
+            .children(grounded("ground-on-machine", on_machine))
+            .children(grounded("ground-place", place))
+            .children(grounded("ground-branch", branch.filter(|_| !elsewhere)))
             .into_any_element()
     }
 
@@ -5615,7 +5632,9 @@ impl Render for Composer {
                 this.add_paths(paths.paths(), window, cx)
             }));
 
-        // Status strip under the card (threads and drafts).
+        // Status strip under the card (threads and drafts). Over the user's art, each end of it on
+        // the card's own ground.
+        let on_art = self.workspace.read(cx).draft_on_art(&self.scope);
         let status = Some({
             h_flex()
                 .id("composer-status")
@@ -5625,7 +5644,8 @@ impl Render for Composer {
                 .w_full()
                 .min_w_0()
                 .overflow_hidden()
-                .px(px(FOOTER_PAD))
+                // On grounds of their own its ends line up with the setup card under them.
+                .px(px(if on_art { 4. } else { FOOTER_PAD }))
                 .pt(px(8.))
                 .gap(px(FOOTER_GAP))
                 .text_size(to_rems(text::META))
@@ -5636,6 +5656,7 @@ impl Render for Composer {
                         .test_support()
                         .min_w_0()
                         .gap(px(6.))
+                        .map(|el| look::ground_line(el, on_art, cx))
                         .child(div().flex_none().child(ui::agent_glyph(&prefs.agent, cx)))
                         .child(div().min_w_0().truncate().child(prefs.agent.display_name()))
                         // How the session is billed (what it would cost is the estimate beside it).
@@ -5709,6 +5730,7 @@ impl Render for Composer {
                             .test_support()
                             .flex_none()
                             .gap(px(6.))
+                            .map(|el| look::ground_line(el, on_art, cx))
                             .cursor_pointer()
                             .when(open, |el| el.text_color(theme.foreground))
                             .hover(|s| s.text_color(theme.foreground))

@@ -239,7 +239,7 @@ fn its_off_until_turned_on_and_then_reads_only_and_nowhere() {
         assert!(answer(&trek, cx, rx).await.is_err());
 
         // The Worker made ready isn't the permission given.
-        trek.update(cx, |ws, _| ws.muse_worker())
+        trek.update(cx, |ws, cx| ws.muse_worker(cx))
             .expect("a command");
         let refused = ask(&trek, cx, "list_projects", json!({})).await;
         assert!(refused.is_err(), "{refused:?}");

@@ -285,7 +285,7 @@ fn a_digest_waits_for_the_owner_and_goes_as_it_was_shown() {
                 .threads
                 .is_empty()
         }));
-        let trail = trek.update(cx, |ws, _| ws.staff_trail().0);
+        let trail = trek_core::staff::trail::read(50).0;
         assert!(
             trail
                 .iter()

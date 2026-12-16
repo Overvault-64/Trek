@@ -1810,8 +1810,8 @@ impl Workspace {
             .clone();
         let fake = bots::fake::Telegram::new("trek_helper_bot", &helper.name);
         self.bots_stand_in(Platform::Telegram, fake.arc());
-        // The isolated app's keychain is its own memory: nothing of the user's is touched.
-        let _ = bots::save_secret(&helper.id, &bots::fake::telegram_token());
+        // In memory alone: nothing of the user's is touched.
+        bots::set_secret(&helper.id, &bots::fake::telegram_token());
         if let Some(b) = self.bot_mut(&helper.id) {
             b.remote_id = Some(bots::fake::BOT_ID.to_string());
             b.cursor = None;

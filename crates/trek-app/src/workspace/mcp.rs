@@ -4,7 +4,7 @@
 
 use super::Workspace;
 use crate::ipc::{Call, Reply};
-use gpui_kit::{App, Context};
+use gpui_kit::{App, Context, Task};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use trek_agents::mcp_oauth::{self, Begun};
@@ -29,6 +29,41 @@ pub enum McpCheck {
     NeedsSignIn(String),
     /// Why it didn't, in words for Settings.
     Failed(String),
+}
+
+/// A server being added or changed, while its tokens go to the Keychain. Nothing else takes its
+/// name meanwhile.
+pub(super) struct McpSaving {
+    id: u64,
+    /// The server it takes the place of (its name may change with it); none is being added.
+    was: Option<String>,
+    /// As it will be, without its values (`McpServerConfig::without_values`).
+    pub(super) server: McpServerConfig,
+    /// The servers added after it whose save was back first: its place is ahead of them.
+    ahead_of: Vec<String>,
+}
+
+impl McpSaving {
+    /// Whether it's a change to one of `servers`.
+    pub(super) fn changes_one_of(&self, servers: &[McpServerConfig]) -> bool {
+        let was = self.was.as_ref();
+        was.is_some_and(|was| servers.iter().any(|s| s.name == *was))
+    }
+}
+
+/// Put `server`, whose `save` is back, among `servers`: in the order they were added, whichever
+/// save is back first. `saving`: those still under way.
+fn put_in_order(
+    servers: &mut Vec<McpServerConfig>,
+    saving: &mut [McpSaving],
+    save: McpSaving,
+    server: McpServerConfig,
+) {
+    for earlier in saving.iter_mut().filter(|s| s.id < save.id) {
+        earlier.ahead_of.push(server.name.clone());
+    }
+    let at = (servers.iter()).position(|s| save.ahead_of.contains(&s.name));
+    servers.insert(at.unwrap_or(servers.len()), server);
 }
 
 /// A sign-in to a remote server, while it's under way or after it failed.
@@ -174,17 +209,19 @@ pub fn is_reserved_server(name: &str) -> bool {
         .any(|r| r.eq_ignore_ascii_case(name.trim()))
 }
 
-/// `s` as a session is given it, its tokens read back from the Keychain (one that's gone isn't
-/// sent).
+/// `s` as a session is given it. Its tokens are read from the Keychain as the session starts
+/// (`McpServer::filled`; one that's gone isn't sent), so this may run on the window's thread.
 pub fn mcp_server_of(s: &McpServerConfig) -> McpServer {
+    let (values, mut kept) = s.values();
     match &s.url {
-        Some(url) => McpServer::http(s.name.clone(), url.clone(), s.resolved_headers()),
+        Some(url) => McpServer {
+            kept,
+            ..McpServer::http(s.name.clone(), url.clone(), values)
+        },
         None => {
-            let mut env: Vec<(String, String)> = s
-                .resolved_env()
-                .into_iter()
-                .filter(|(name, _)| !is_trek_channel(name))
-                .collect();
+            let mut env = values;
+            env.retain(|(name, _)| !is_trek_channel(name));
+            kept.retain(|k| !is_trek_channel(&k.name));
             let late = trek_core::mcp_catalog::late_tools(s);
             for (name, value) in late.into_iter().flat_map(|l| l.env) {
                 if !env.iter().any(|(k, _)| k == name) {
@@ -193,6 +230,7 @@ pub fn mcp_server_of(s: &McpServerConfig) -> McpServer {
             }
             McpServer {
                 tool_timeout_secs: late.map(|l| l.call_secs),
+                kept,
                 ..McpServer::stdio(s.name.clone(), s.command.clone(), s.args.clone(), env)
             }
         }
@@ -246,6 +284,7 @@ pub fn session_server_of(
             env.extend(whose.map(|w| (mcp_accounts::WHOSE_ENV.to_string(), w)));
             McpServer {
                 tool_timeout_secs: plain.tool_timeout_secs,
+                kept: plain.kept.clone(),
                 ..McpServer::stdio(
                     s.name.clone(),
                     bin,
@@ -279,6 +318,7 @@ pub fn guarded_server(
     let card = super::bot_access::TOOL_TIMEOUT_SECS;
     McpServer {
         tool_timeout_secs: Some(plain.tool_timeout_secs.map_or(card, |call| card + call)),
+        kept: plain.kept.clone(),
         ..McpServer::stdio(
             s.name.clone(),
             trek_mcp,
@@ -570,6 +610,16 @@ fn ask_server(
     }
 }
 
+/// What an edit doesn't say stays as it is on `old`: whether it's on, and, for the same server
+/// at the same address, its sign-in and its tools' switches.
+fn keep_standing(server: &mut McpServerConfig, old: &McpServerConfig) {
+    server.enabled = old.enabled;
+    if server.url == old.url && server.command == old.command {
+        server.off_tools = old.off_tools.clone();
+        server.keep_sign_in_of(old);
+    }
+}
+
 impl Workspace {
     /// Add a listed server (`trek_core::mcp_catalog`), unless it's there: one that signs in
     /// opens its sign-in straight away; one that's open or takes a token is checked. An app of
@@ -579,7 +629,7 @@ impl Workspace {
         entry: &'static trek_core::mcp_catalog::Entry,
         cx: &mut Context<Self>,
     ) {
-        if entry.added(&self.settings.tools.mcp_servers) {
+        if entry.added(&self.mcp_servers_and_saving()) {
             return;
         }
         if let Some(family) = Family::of_entry(entry).filter(|f| f.has_apps())
@@ -607,7 +657,7 @@ impl Workspace {
         if !entry.takes_accounts() {
             return None;
         }
-        let server = entry.another_account(&self.settings.tools.mcp_servers);
+        let server = entry.another_account(&self.mcp_servers_and_saving());
         let name = server.name.clone();
         self.settings.tools.mcp_servers.push(server);
         self.save_settings(cx);
@@ -628,34 +678,207 @@ impl Workspace {
         values: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        if entry.added(&self.settings.tools.mcp_servers) {
+        if entry.added(&self.mcp_servers_and_saving()) {
             return;
         }
-        let mut server = entry.server_with(&values);
-        let stashed = trek_core::runtime()
-            .spawn_blocking(move || server.stash_secrets(None).map(|()| server));
+        let added = self.add_mcp_server(entry.server_with(&values), cx);
         let task = cx.spawn(async move |this, cx| {
-            let server = match stashed.await {
-                Ok(Ok(server)) => server,
-                Ok(Err(e)) => {
-                    tracing::warn!("couldn't keep {}'s keys: {e:#}", entry.id);
-                    return;
-                }
-                Err(e) => {
-                    tracing::warn!("couldn't keep {}'s keys: {e}", entry.id);
-                    return;
-                }
-            };
-            let _ = this.update(cx, |this, cx| {
-                if entry.added(&this.settings.tools.mcp_servers) {
-                    return;
-                }
-                this.settings.tools.mcp_servers.push(server);
-                this.save_settings(cx);
-                this.after_listed_added(entry, entry.id, cx);
+            let added = added.await;
+            let _ = this.update(cx, |this, cx| match added {
+                Ok(()) => this.after_listed_added(entry, entry.id, cx),
+                Err(e) => cx.emit(super::WorkspaceEvent::Toast {
+                    message: format!("{} wasn't added: {e}.", entry.name),
+                    undo: None,
+                }),
             });
         });
         self.keep(task);
+    }
+
+    /// The servers, with those being added or changed (`McpSaving`): what a new one's name is
+    /// checked against.
+    pub(crate) fn mcp_servers_and_saving(&self) -> Vec<McpServerConfig> {
+        let saving = self.mcp_saving.iter().map(|s| s.server.clone());
+        let servers = self.settings.tools.mcp_servers.iter().cloned();
+        servers.chain(saving).collect()
+    }
+
+    /// Whether server `name` is being added or changed: its tokens are on their way to the
+    /// Keychain.
+    pub fn mcp_server_saving(&self, name: &str) -> bool {
+        self.mcp_saving
+            .iter()
+            .any(|s| s.server.name == name || s.was.as_deref() == Some(name))
+    }
+
+    /// Send the tokens `server` still holds to the Keychain, after everything written there
+    /// before it, and take its name meanwhile. Answers with the server to save, its tokens out
+    /// of it; `mcp_saved` with the id gives the name back.
+    fn stash_mcp_secrets(
+        &mut self,
+        mut server: McpServerConfig,
+        was: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> (
+        u64,
+        impl Future<Output = anyhow::Result<McpServerConfig>> + Send + use<>,
+    ) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.mcp_saving.push(McpSaving {
+            id,
+            was: was.clone(),
+            server: server.without_values(),
+            ahead_of: vec![],
+        });
+        cx.notify();
+        let stashed = self.keychain.run(move || {
+            let name = server.name.clone();
+            // A sign-in that moves with a rename waits its turn: one by the new name may only
+            // just have been removed.
+            let moves = server.signed_in && was.as_ref().is_some_and(|w| *w != name);
+            let stash = move || server.stash_secrets(was.as_deref()).map(|()| server);
+            match moves {
+                false => stash(),
+                true => trek_core::runtime()
+                    .block_on(mcp_oauth::in_turn(&name, stash))
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("its sign-in couldn't be moved"))),
+            }
+        });
+        (id, stashed)
+    }
+
+    /// Save `id` is over. `None`: the server it was changing was removed meanwhile.
+    fn mcp_saved(&mut self, id: u64, cx: &mut Context<Self>) -> Option<McpSaving> {
+        cx.notify();
+        let at = self.mcp_saving.iter().position(|s| s.id == id)?;
+        Some(self.mcp_saving.remove(at))
+    }
+
+    /// Add `server`, once the tokens in it are in the Keychain. The error is why it wasn't, as
+    /// the end of a sentence.
+    pub fn add_mcp_server(
+        &mut self,
+        server: McpServerConfig,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let name = &server.name;
+        if self
+            .mcp_servers_and_saving()
+            .iter()
+            .any(|s| s.name == *name)
+        {
+            return Task::ready(Err(anyhow::anyhow!(
+                "there's already a server named {name}"
+            )));
+        }
+        let (id, stashed) = self.stash_mcp_secrets(server, None, cx);
+        cx.spawn(async move |this, cx| {
+            let stashed = stashed.await;
+            this.update(cx, |this, cx| {
+                let Some(save) = this.mcp_saved(id, cx) else {
+                    anyhow::bail!("it was removed meanwhile");
+                };
+                let servers = &mut this.settings.tools.mcp_servers;
+                // An account signed in to meanwhile may have taken the name.
+                let taken = servers.iter().any(|s| s.name == save.server.name);
+                match stashed {
+                    Ok(_) if taken => {
+                        let name = save.server.name.clone();
+                        this.keychain.push(move || save.server.forget_secrets(None));
+                        Err(anyhow::anyhow!("there's already a server named {name}"))
+                    }
+                    Ok(server) => {
+                        put_in_order(servers, &mut this.mcp_saving, save, server);
+                        this.save_settings(cx);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        // Those that did get there go again.
+                        this.keychain.push(move || save.server.forget_secrets(None));
+                        Err(anyhow::anyhow!(
+                            "its tokens couldn't be saved to {} ({e})",
+                            crate::words::words().your_credential_store
+                        ))
+                    }
+                }
+            })?
+        })
+    }
+
+    /// Put `server` in server `was`'s place, once the tokens in it are in the Keychain; what
+    /// `was` kept there and `server` doesn't use goes. Whether it's on stays, and for the same
+    /// server at the same address its sign-in and its tools' switches too. The error is why
+    /// nothing was saved, as the end of a sentence.
+    pub fn change_mcp_server(
+        &mut self,
+        was: &str,
+        mut server: McpServerConfig,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let gone = format!("{was} was removed meanwhile");
+        let refused = |why: String| Task::ready(Err(anyhow::anyhow!(why)));
+        let there = |ws: &Self, name: &str| {
+            let servers = &ws.settings.tools.mcp_servers;
+            servers.iter().position(|s| s.name == name)
+        };
+        let Some(at) = there(self, was) else {
+            return refused(gone);
+        };
+        if self.mcp_server_saving(was) {
+            return refused(format!("{was} is still being saved, so try again"));
+        }
+        let renamed = server.name != was;
+        let taken = self.mcp_servers_and_saving();
+        if renamed && taken.iter().any(|s| s.name == server.name) {
+            return refused(format!("there's already a server named {}", server.name));
+        }
+        keep_standing(&mut server, &self.settings.tools.mcp_servers[at]);
+        let was = was.to_string();
+        let (id, stashed) = self.stash_mcp_secrets(server, Some(was.clone()), cx);
+        cx.spawn(async move |this, cx| {
+            let stashed = stashed.await;
+            this.update(cx, |this, cx| {
+                // Removed while this was saved: `remove_mcp_server` has seen to the tokens.
+                let (Some(saving), Some(at)) = (this.mcp_saved(id, cx), there(this, &was)) else {
+                    anyhow::bail!(gone);
+                };
+                let saved = match stashed {
+                    Ok(saved) => saved,
+                    Err(e) => {
+                        // Those that did get there, and the server as it is has no use for,
+                        // go again.
+                        let old = this.settings.tools.mcp_servers[at].clone();
+                        this.keychain
+                            .push(move || saving.server.forget_secrets(Some(&old)));
+                        return Err(e);
+                    }
+                };
+                this.mcp_checks.remove(&was);
+                this.cancel_mcp_sign_in(&was, cx);
+                mcp_remote::forget(&was);
+                // Renamed: no bot keeps its grant of the old name, which is free again.
+                if renamed {
+                    this.bots_forget_connection(&was);
+                }
+                // As the old one stands now: it may have been switched off, or signed out,
+                // while this was saved.
+                let slot = &mut this.settings.tools.mcp_servers[at];
+                let mut server = saved.clone();
+                keep_standing(&mut server, slot);
+                // A sign-in of its own made meanwhile is under the old name.
+                if renamed && !saved.signed_in && server.sign_in.is_empty() {
+                    (server.signed_in, server.signed_in_as) = (false, String::new());
+                }
+                let old = std::mem::replace(slot, server.clone());
+                this.keychain.push(move || {
+                    old.forget_secrets(Some(&server));
+                    saved.forget_secrets(Some(&server));
+                });
+                this.save_settings(cx);
+                Ok(())
+            })?
+        })
     }
 
     /// What follows a listed server's adding, as connection `name`: its sign-in, or a check.
@@ -782,6 +1005,8 @@ impl Workspace {
             return;
         };
         let id = next_sign_in();
+        // One by this name removed just before takes its sign-in with it, not this one's.
+        let settled = self.keychain.settled();
         self.mcp_sign_ins
             .insert(name.to_string(), McpSignIn::Starting(id));
         cx.notify();
@@ -789,6 +1014,7 @@ impl Workspace {
         let server = name.to_string();
         let (command, args) = (config.command.clone(), config.args.clone());
         let work = trek_core::runtime().spawn(async move {
+            settled.await;
             if device {
                 // It signs in itself: Trek runs its `--login` and shows the code it gives.
                 let (code_tx, code_rx) =
@@ -1006,13 +1232,13 @@ impl Workspace {
 
     /// Fill in listed server `name`'s asks again (`Entry::asks`, in order; one left empty keeps
     /// what it had), as the page's edit row does: its keys go to the Keychain, its sign-in and
-    /// its tools' switches stay, and it's checked.
+    /// its tools' switches stay, and it's checked. The error is why nothing was saved.
     pub fn set_listed_mcp_values(
         &mut self,
         name: &str,
         values: Vec<String>,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
+    ) -> Task<anyhow::Result<()>> {
         let Some(old) = self
             .settings
             .tools
@@ -1021,10 +1247,12 @@ impl Workspace {
             .find(|s| s.name == name)
             .cloned()
         else {
-            anyhow::bail!("{name} isn't there any more.");
+            return Task::ready(Err(anyhow::anyhow!("{name} isn't there any more")));
         };
         let Some(entry) = trek_core::mcp_catalog::of(&old) else {
-            anyhow::bail!("{name} isn't one of the listed servers: change it on the Mac.");
+            return Task::ready(Err(anyhow::anyhow!(
+                "{name} isn't one of the listed servers: change it on the computer Trek runs on"
+            )));
         };
         let mut server = entry.server_with(&values);
         // An argument or an address not typed again stays as it was too.
@@ -1043,11 +1271,6 @@ impl Workspace {
             server.url = old.url.clone();
         }
         server.name = old.name.clone();
-        server.enabled = old.enabled;
-        if server.url == old.url && server.command == old.command {
-            server.off_tools = old.off_tools.clone();
-            server.keep_sign_in_of(&old);
-        }
         // What wasn't typed again stays as it was (its token in the Keychain).
         for h in &old.headers {
             if !server
@@ -1063,22 +1286,12 @@ impl Workspace {
                 server.env.push(e.clone());
             }
         }
-        server.stash_secrets(Some(name))?;
-        old.forget_secrets(Some(&server));
-        self.mcp_checks.remove(name);
-        mcp_remote::forget(name);
-        if let Some(slot) = self
-            .settings
-            .tools
-            .mcp_servers
-            .iter_mut()
-            .find(|s| s.name == name)
-        {
-            *slot = server;
-        }
-        self.save_settings(cx);
-        self.check_mcp_server(name, cx);
-        Ok(())
+        let changed = self.change_mcp_server(name, server, cx);
+        let name = name.to_string();
+        cx.spawn(async move |this, cx| {
+            changed.await?;
+            this.update(cx, |this, cx| this.check_mcp_server(&name, cx))
+        })
     }
 
     /// Give up the sign-in to `name` that's under way (the port for the browser closes), or
@@ -1174,7 +1387,7 @@ impl Workspace {
             // Trek saved is locked and left out, and the check says so rather than failing on it.
             let asked = config.clone();
             let server = tokio::task::spawn_blocking(move || {
-                let server = mcp_server_of(&config);
+                let server = mcp_server_of(&config).filled();
                 // Read so a sign-in only an older build of Trek could read is found locked.
                 if config.signed_in && config.is_http() {
                     let _ = trek_core::settings::secrets::mcp_sign_in(config.sign_in_key());
@@ -1282,6 +1495,38 @@ impl Workspace {
 mod tests {
     use super::*;
     use trek_core::settings::McpEnvVar;
+
+    /// Several servers pasted at once stay in the order they were in, whichever one's tokens are
+    /// saved first.
+    #[test]
+    fn servers_added_together_keep_their_order() {
+        let server = |id: u64| McpServerConfig::http(&id.to_string(), "https://x.example", vec![]);
+        for back in [
+            [1, 2, 3],
+            [1, 3, 2],
+            [2, 1, 3],
+            [2, 3, 1],
+            [3, 1, 2],
+            [3, 2, 1],
+        ] {
+            let mut servers = vec![server(0)];
+            let mut saving: Vec<McpSaving> = (1..=3)
+                .map(|id| McpSaving {
+                    id,
+                    was: None,
+                    server: server(id),
+                    ahead_of: vec![],
+                })
+                .collect();
+            for id in back {
+                let at = saving.iter().position(|s| s.id == id).unwrap();
+                let save = saving.remove(at);
+                put_in_order(&mut servers, &mut saving, save, server(id));
+            }
+            let names: Vec<_> = servers.iter().map(|s| s.name.as_str()).collect();
+            assert_eq!(names, ["0", "1", "2", "3"], "back as {back:?}");
+        }
+    }
 
     /// Paper's server goes to a session while it's switched on (it is unless turned off) and
     /// Paper is open; closed (or not installed), the session isn't handed a server that would

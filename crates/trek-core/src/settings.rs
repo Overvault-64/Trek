@@ -856,6 +856,20 @@ impl McpServerConfig {
         Ok(())
     }
 
+    /// This server as `stash_secrets` leaves it, before it has run: every value given inline
+    /// marked as kept in the Keychain, and none of them here. What to `forget_secrets` of one
+    /// that isn't wanted after all.
+    pub fn without_values(&self) -> McpServerConfig {
+        let mut server = self.clone();
+        for e in server.env.iter_mut().filter(|e| !e.value.is_empty()) {
+            (e.value, e.secret) = (String::new(), true);
+        }
+        for h in server.headers.iter_mut().filter(|h| !h.value.is_empty()) {
+            (h.value, h.secret) = (String::new(), true);
+        }
+        server
+    }
+
     /// Delete what this server keeps in the Keychain (it's been removed), but for what `kept`
     /// (the server it was edited into) still uses.
     pub fn forget_secrets(&self, kept: Option<&McpServerConfig>) {
@@ -890,17 +904,51 @@ impl McpServerConfig {
         self.env
             .iter()
             .filter_map(|e| {
-                let value = if e.secret {
-                    secrets::mcp_env(&self.name, &e.name)?
-                } else {
-                    e.value.clone()
+                let value = match e.secret {
+                    true => self.kept_env(e).read()?,
+                    false => e.value.clone(),
                 };
-                if e.secret {
-                    crate::session_secrets::remember(&format!("MCP env {}", e.name), &value);
-                }
                 Some((e.name.clone(), value))
             })
             .collect()
+    }
+
+    fn kept_env(&self, e: &McpEnvVar) -> KeptValue {
+        KeptValue {
+            name: e.name.clone(),
+            account: secrets::mcp_env_account(&self.name, &e.name),
+            what: "MCP env",
+        }
+    }
+
+    fn kept_header(&self, h: &McpHeader) -> KeptValue {
+        KeptValue {
+            name: h.name.clone(),
+            account: secrets::mcp_account(&self.name, &h.name),
+            what: "MCP header",
+        }
+    }
+
+    /// What `resolved_env` gives (for a command) or `resolved_headers` (for an address), without
+    /// calling the Keychain: the values that are in the settings, and those still to read.
+    pub fn values(&self) -> (Vec<(String, String)>, Vec<KeptValue>) {
+        let (mut plain, mut kept) = (vec![], vec![]);
+        if self.is_http() {
+            for h in &self.headers {
+                match h.secret {
+                    true => kept.push(self.kept_header(h)),
+                    false => plain.push((h.name.clone(), h.value.clone())),
+                }
+            }
+        } else {
+            for e in &self.env {
+                match e.secret {
+                    true => kept.push(self.kept_env(e)),
+                    false => plain.push((e.name.clone(), e.value.clone())),
+                }
+            }
+        }
+        (plain, kept)
     }
 
     /// Its headers, the same way.
@@ -908,14 +956,10 @@ impl McpServerConfig {
         self.headers
             .iter()
             .filter_map(|h| {
-                let value = if h.secret {
-                    secrets::mcp_header(&self.name, &h.name)?
-                } else {
-                    h.value.clone()
+                let value = match h.secret {
+                    true => self.kept_header(h).read()?,
+                    false => h.value.clone(),
                 };
-                if h.secret {
-                    crate::session_secrets::remember(&format!("MCP header {}", h.name), &value);
-                }
                 Some((h.name.clone(), value))
             })
             .collect()
@@ -964,6 +1008,25 @@ impl McpServerConfig {
             && secrets::mcp_sign_in_locked(self.sign_in_key())
             && !secrets::unlock_mcp_sign_in(self.sign_in_key());
         values + usize::from(sign_in)
+    }
+}
+
+/// One of a server's values that's kept in the Keychain: read as a session that has the server
+/// starts, off the window's thread (`trek_agents::start_on`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptValue {
+    /// The header's or the variable's name.
+    pub name: String,
+    account: String,
+    what: &'static str,
+}
+
+impl KeptValue {
+    /// Read quietly; `None` when it's gone, or locked. Off the window's thread.
+    pub fn read(&self) -> Option<String> {
+        let value = crate::keychain::read(&self.account).found()?;
+        crate::session_secrets::remember(&format!("{} {}", self.what, self.name), &value);
+        Some(value)
     }
 }
 
@@ -2692,7 +2755,9 @@ keep_in_tray = false
             value: "header-key".into(),
             secret: false,
         });
+        let before = gh.without_values();
         gh.stash_secrets(None).unwrap();
+        assert_eq!(before, gh, "known before it's saved");
         assert!(gh.env.iter().all(|e| e.secret && e.value.is_empty()) && gh.headers[0].secret);
         let saved = toml::to_string(&gh).unwrap();
         assert!(

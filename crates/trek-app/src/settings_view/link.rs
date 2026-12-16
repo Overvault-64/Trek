@@ -48,7 +48,10 @@ pub(crate) struct LinkProbe {
 }
 
 impl LinkProbe {
-    fn read(currency: String) -> Self {
+    /// `set`: the limits in settings, which are checked here for what the page shows of them.
+    fn read(set: Option<limits::Limits>) -> Self {
+        let currency =
+            limits::verified(set.as_ref()).map_or(home_currency().to_string(), |l| l.currency);
         let installed = link::installed();
         let mut session = link::session();
         let (mut account, mut methods, mut signed_out) = (None, None, false);
@@ -100,7 +103,7 @@ pub(crate) struct LinkRow {
 /// agents then can't use.
 pub(crate) fn shown() -> bool {
     (cfg!(target_os = "macos") || trek_core::paths::isolated())
-        && (region::link_offered() || link::session() != Session::None)
+        && (region::link_offered() || link::session_seen().is_some_and(|s| s != Session::None))
 }
 
 /// The currency Trek's limits are set in here.
@@ -228,15 +231,12 @@ impl SettingsView {
         if p.fresh || p.task.is_some() {
             return;
         }
-        let currency = self
-            .workspace
-            .read(cx)
-            .link_limits()
-            .map(|l| l.currency)
-            .unwrap_or_else(|| home_currency().to_string());
+        let set = (self.workspace.read(cx).settings.payments)
+            .link_limits
+            .clone();
         let (tx, rx) = async_channel::bounded(1);
         trek_core::runtime().spawn_blocking(move || {
-            let _ = tx.send_blocking(LinkProbe::read(currency));
+            let _ = tx.send_blocking(LinkProbe::read(set));
         });
         p.task = Some(cx.spawn(async move |this, cx| {
             let Ok(probe) = rx.recv().await else { return };
@@ -308,9 +308,6 @@ impl SettingsView {
         if self.link.sign_in.is_some() {
             return;
         }
-        if link::session() == Session::Locked {
-            link::forget_session();
-        }
         let cancel = Arc::new(AtomicBool::new(false));
         self.link.error = None;
         self.link.sign_in = Some(SignIn {
@@ -319,6 +316,9 @@ impl SettingsView {
         });
         let (tx, rx) = async_channel::unbounded::<Result<Option<link::Phrase>, String>>();
         trek_core::runtime().spawn_blocking(move || {
+            if link::session() == Session::Locked {
+                link::forget_session();
+            }
             let shown_tx = tx.clone();
             let done = link::sign_in(&cancel, &mut |p| {
                 let _ = shown_tx.try_send(Ok(Some(p)));
@@ -399,6 +399,11 @@ impl SettingsView {
     pub(super) fn payments_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = vec![];
         let mut note = "You pay on the shop's own page: agents can't buy anything.".to_string();
+        // Where Link isn't offered, whether Trek is signed in to it decides: asked once, off the
+        // window's thread.
+        if !shown() && link::session_seen().is_none() {
+            self.probe_link(cx);
+        }
         if shown() {
             rows.push(self.link_row(cx));
             note = format!(
@@ -506,7 +511,7 @@ impl SettingsView {
         let workspace = self.workspace.clone();
         let sheet = cx.new(|cx| LinkSheet::new(view.clone(), workspace, window, cx));
         window.open_dialog(cx, move |dialog, _, cx| {
-            let signed_in = link::session() == Session::Kept;
+            let signed_in = link::session_seen() == Some(Session::Kept);
             let view = view.clone();
             let mut footer = gpui_kit::component::dialog::DialogFooter::new()
                 .gap_2()
@@ -594,6 +599,7 @@ pub(crate) struct LinkSheet {
     per_purchase: Entity<InputState>,
     per_day: Entity<InputState>,
     per_month: Entity<InputState>,
+    saving: bool,
     saved: bool,
     _subs: Vec<Subscription>,
 }
@@ -648,6 +654,7 @@ impl LinkSheet {
             per_purchase,
             per_day,
             per_month,
+            saving: false,
             saved: false,
             _subs: subs,
         }
@@ -660,10 +667,26 @@ impl LinkSheet {
             read(&self.per_day),
             read(&self.per_month),
         );
-        let made = match (a, b, c) {
-            (Some(a), Some(b), Some(c)) => limits::make(home_currency(), a, b, c),
-            _ => Err("Type an amount for each limit.".into()),
+        let (Some(a), Some(b), Some(c)) = (a, b, c) else {
+            return self.limits_made(Err("Type an amount for each limit.".into()), cx);
         };
+        if std::mem::replace(&mut self.saving, true) {
+            return;
+        }
+        // Their seal and when they were made go in the Keychain, which can take seconds.
+        let made = cx.background_spawn(async move { limits::make(home_currency(), a, b, c) });
+        cx.spawn(async move |this, cx| {
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                this.limits_made(made, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn limits_made(&mut self, made: Result<limits::Limits, String>, cx: &mut Context<Self>) {
         match made {
             Ok(l) => {
                 self.workspace.update(cx, |ws, cx| {
@@ -871,7 +894,12 @@ impl Render for LinkSheet {
                     Button::new("link-save-limits")
                         .small()
                         .outline()
-                        .label(if self.saved { "Saved" } else { "Save limits" })
+                        .label(match (self.saving, self.saved) {
+                            (true, _) => "Saving…",
+                            (_, true) => "Saved",
+                            _ => "Save limits",
+                        })
+                        .disabled(self.saving)
                         .on_click(cx.listener(|this, _, _, cx| this.save_limits(cx))),
                 ),
             )

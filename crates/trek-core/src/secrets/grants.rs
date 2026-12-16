@@ -200,12 +200,19 @@ pub fn clear_in_memory() {
     IN_MEMORY.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+fn from_hex(text: &str) -> Option<[u8; 32]> {
+    hex::decode(text.trim()).ok()?.try_into().ok()
+}
+
 /// This install's key for sealing grants, made the first time it's needed. `None` when the
-/// Keychain can't be read: then no saved grant counts, and every use asks.
+/// Keychain can't be read: then no saved grant counts, and every use asks. It's read once and
+/// kept in memory (`keychain::copy`), so the first call is off the window's thread.
 pub fn key() -> Option<[u8; 32]> {
     use crate::keychain::{self, Lookup};
-    let from_hex = |t: &str| -> Option<[u8; 32]> { hex::decode(t.trim()).ok()?.try_into().ok() };
-    match keychain::read(KEY_ACCOUNT) {
+    // Two of the first calls at once would each make one.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    match keychain::copy::fetch(KEY_ACCOUNT) {
         Lookup::Found(text) => from_hex(&text),
         Lookup::Locked => None,
         Lookup::Missing => {
@@ -213,9 +220,14 @@ pub fn key() -> Option<[u8; 32]> {
             key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
             key[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
             keychain::write(KEY_ACCOUNT, &hex::encode(key)).ok()?;
-            from_hex(&keychain::read(KEY_ACCOUNT).found()?)
+            from_hex(&keychain::copy::read_again(KEY_ACCOUNT).found()?)
         }
     }
+}
+
+/// [`key`] if it's in memory, without asking the Keychain: for the window's thread.
+pub fn key_at_hand() -> Option<[u8; 32]> {
+    from_hex(&crate::keychain::copy::at_hand(KEY_ACCOUNT)?.found()?)
 }
 
 fn message(grant: &Grant) -> String {

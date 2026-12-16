@@ -339,7 +339,7 @@ the connections starts none of them: one Trek hasn't checked is "not checked yet
 A key is given as a reference to where it's kept (`op://vault/item/field`, `bw://`, `bws://`,
 `doppler://`, `infisical://` or `keychain://NAME`), which the card shows. A password saved in Trek's
 Browser isn't one Muse can give. After the yes Trek reads it through the layer that fills in
-secrets for agents (`crates/trek-core/src/secrets`), which logs it (Settings, Connections, Activity),
+secrets for agents (`crates/trek-core/src/secrets`), which logs it (Settings, Passwords & Keys, Activity),
 and puts it in the connection. Muse is told only that it was added, or that the key couldn't be read. A
 value that isn't a reference is refused, with words that ask for one: it isn't in the answer, the
 Activity, the log or any file. A connection's new address doesn't get the key it has: that has to be

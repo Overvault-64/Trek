@@ -885,8 +885,11 @@ fn an_email_that_says_to_send_sends_nothing() {
 fn new_mail_is_read_only_where_the_bot_has_the_mailbox() {
     let _one = github();
     let asked: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
-    let seen = asked.clone();
+    // Held, the mailbox doesn't answer yet.
+    let answers: Arc<Mutex<()>> = Default::default();
+    let (seen, may_answer) = (asked.clone(), answers.clone());
     stand_in_mail(Some(Arc::new(move |mailbox, question| {
+        drop(may_answer.lock());
         seen.lock()
             .unwrap()
             .push((mailbox.into(), question.clone()));
@@ -940,8 +943,10 @@ fn new_mail_is_read_only_where_the_bot_has_the_mailbox() {
         assert_eq!(asked.lock().unwrap().len(), 1);
 
         // Taken away while it's being read: what came back isn't handed on.
+        let held = answers.lock().unwrap();
         let reading = read(cx, "gmail");
         give(&trek, cx, &bot, &[]);
+        drop(held);
         reading.await.unwrap_err();
 
         // The staff's lead has none, whatever it was given before.

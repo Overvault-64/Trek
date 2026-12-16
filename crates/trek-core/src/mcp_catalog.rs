@@ -1317,7 +1317,7 @@ pub const ENTRIES: &[Entry] = &[
         about: "Search, read and draft mail, and sort it with labels.",
         access: Access::OwnClient {
             setup: &GOOGLE,
-            scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.modify",
+            scope: "https://www.googleapis.com/auth/gmail.modify",
         },
         docs: "https://developers.google.com/workspace/guides/configure-mcp-servers",
         category: Category::Google,
@@ -1345,7 +1345,7 @@ pub const ENTRIES: &[Entry] = &[
         about: "Read documents and write into them.",
         access: Access::OwnClient {
             setup: &GOOGLE,
-            scope: "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/documents",
+            scope: "https://www.googleapis.com/auth/documents",
         },
         docs: "https://developers.google.com/workspace/guides/configure-mcp-servers",
         category: Category::Google,
@@ -1359,7 +1359,7 @@ pub const ENTRIES: &[Entry] = &[
         about: "Read and update spreadsheets, their sheets and cells.",
         access: Access::OwnClient {
             setup: &GOOGLE,
-            scope: "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets",
+            scope: "https://www.googleapis.com/auth/spreadsheets",
         },
         docs: "https://developers.google.com/workspace/guides/configure-mcp-servers",
         category: Category::Google,
@@ -1373,7 +1373,7 @@ pub const ENTRIES: &[Entry] = &[
         about: "Read presentations and build slides.",
         access: Access::OwnClient {
             setup: &GOOGLE,
-            scope: "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/presentations",
+            scope: "https://www.googleapis.com/auth/presentations",
         },
         docs: "https://developers.google.com/workspace/guides/configure-mcp-servers",
         category: Category::Google,
@@ -1387,7 +1387,7 @@ pub const ENTRIES: &[Entry] = &[
         about: "See your calendars, find free time and manage events.",
         access: Access::OwnClient {
             setup: &GOOGLE,
-            scope: "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.events",
+            scope: "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events",
         },
         docs: "https://developers.google.com/workspace/guides/configure-mcp-servers",
         category: Category::Google,
@@ -3898,6 +3898,23 @@ mod tests {
                     .all(|s| s.starts_with("https://www.googleapis.com/auth/"))
             );
         }
+        // Exactly what Google has been told Trek asks for (docs/google-oauth.md): one more is
+        // refused there until it's been reviewed, and only Drive reaches the user's files.
+        let asked = |id: &str| match by_id(id).unwrap().access {
+            Access::OwnClient { scope, .. } => {
+                scope.replace("https://www.googleapis.com/auth/", "")
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(asked("gmail"), "gmail.modify");
+        assert_eq!(asked("googledrive"), "drive.readonly drive.file");
+        assert_eq!(asked("googledocs"), "documents");
+        assert_eq!(asked("googlesheets"), "spreadsheets");
+        assert_eq!(asked("googleslides"), "presentations");
+        assert_eq!(
+            asked("googlecalendar"),
+            "calendar.calendarlist.readonly calendar.events"
+        );
         for e in Category::Microsoft.entries() {
             let server = e.server();
             assert_eq!(server.command, "npx");

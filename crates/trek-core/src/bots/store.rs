@@ -1,6 +1,6 @@
 //! The bots Trek knows, in `bots/bots.json` in Trek's data folder, and each one's messages and
 //! activity in `bots/<id>.json`. No credential is ever written here: those are in the keychain
-//! (`super::save_secret`).
+//! (`super::set_secret`).
 
 use super::{Config, Message, Platform, Schedule};
 use serde::{Deserialize, Serialize};
@@ -615,14 +615,14 @@ pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
     write(&log_path(id), &serde_json::to_vec(log)?)
 }
 
-/// Forget a bot: its record, its log, and its credential in the keychain. The caller saves the
-/// list ([`save`]).
+/// Forget a bot: its record, its log, and its credential, which is out of the keychain once
+/// `super::store_keys` has run. The caller saves the list ([`save`]).
 pub fn remove(bots: &mut Vec<Bot>, id: &str) {
     bots.retain(|b| b.id != id);
     let _ = std::fs::remove_file(log_path(id));
     super::memory::remove(id);
+    super::forget_keys(id);
     crate::desk::store::remove(id);
-    super::delete_secret(id);
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {

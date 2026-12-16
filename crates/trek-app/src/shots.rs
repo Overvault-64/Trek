@@ -5292,15 +5292,21 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     if verb == "plugin" {
         let (what, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let rest = rest.trim();
+        use trek_core::keychain;
         match what {
             "install" => {
                 let dir = trek_core::plugins::dir();
                 let mut out = Vec::new();
-                let code = trek_core::plugins::cli::run(
-                    &["install".into(), rest.to_string()],
-                    &dir,
-                    &mut out,
-                );
+                // With the key read first, the folder is read again here and now, so that the step
+                // after this one finds the plugin.
+                let code = keychain::stays(keychain::Stays::Driver, || {
+                    crate::plugins::read_key();
+                    trek_core::plugins::cli::run(
+                        &["install".into(), rest.to_string()],
+                        &dir,
+                        &mut out,
+                    )
+                });
                 anyhow::ensure!(
                     code == 0,
                     "plugin install {rest}: {}",
@@ -5382,7 +5388,10 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 None => crate::plugins::set_on(rest, true, &ws, cx),
             },
             "off" => crate::plugins::set_on(rest, false, &ws, cx),
-            "reread" => crate::plugins::reread(&ws, cx),
+            "reread" => {
+                keychain::stays(keychain::Stays::Driver, crate::plugins::read_key);
+                crate::plugins::reread(&ws, cx);
+            }
             "running" => anyhow::ensure!(
                 crate::plugins::running(rest, cx),
                 "plugin running {rest}: it isn't"

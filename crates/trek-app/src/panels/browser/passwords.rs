@@ -1430,6 +1430,8 @@ impl BrowserPanel {
     /// password.
     #[cfg(feature = "shots")]
     pub(super) fn passwords_state(&self) -> Value {
+        use trek_core::keychain::{Stays, stays};
+        let kept = stays(Stays::Driver, || Vault::default().list()).ok();
         json!({
             "tabs": self.passwords.tabs.iter().map(|(id, t)| json!({
                 "tab": id,
@@ -1454,8 +1456,8 @@ impl BrowserPanel {
                     "yes": w.yes,
                 })
             }),
-            "kept": Vault::default().list().map(|l| l.len()).ok(),
-            "list": Vault::default().list().unwrap_or_default().iter().take(50).map(|e| json!({
+            "kept": kept.as_ref().map(|l| l.len()),
+            "list": kept.unwrap_or_default().iter().take(50).map(|e| json!({
                 "site": e.site(),
                 "origin": e.origin,
                 "username": e.username,

@@ -39,7 +39,7 @@ impl BotsView {
 
     /// The Worker written for a deploy that hasn't begun, or why it can't be.
     fn muse_ready_to_deploy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.replies_error = self.workspace.update(cx, |ws, _| ws.muse_worker()).err();
+        self.replies_error = self.workspace.update(cx, |ws, cx| ws.muse_worker(cx)).err();
         self.deploy = self.replies_error.is_none().then(|| Deploy {
             window: window.window_handle(),
             terminal: None,
@@ -162,7 +162,7 @@ impl BotsView {
             .ghost()
             .label("Copy command")
             .on_click(cx.listener(|this, _, _, cx| {
-                match this.workspace.update(cx, |ws, _| ws.muse_worker()) {
+                match this.workspace.update(cx, |ws, cx| ws.muse_worker(cx)) {
                     Ok(command) => {
                         this.replies_error = None;
                         cx.write_to_clipboard(ClipboardItem::new_string(command));
