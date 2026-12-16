@@ -15,10 +15,16 @@ pub const MAX_TROUBLES: usize = 8;
 /// A page that has said nothing at all after this long (its script never lets go) gets a word too.
 pub const SILENT_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How often a page whose process ended is run again by itself, until the user runs it again: one
+/// that crashes as it starts mustn't go round for ever. Then the card says it stopped.
+pub const RUNS_AGAIN: u8 = 3;
+
 pub const STILL_LOADING: &str = "Still loading…";
 pub const NOTHING_YET: &str = "Nothing has shown on this page yet.";
 pub const NOT_ANSWERING: &str = "This page isn’t answering yet.";
 pub const STOPPED: &str = "This page stopped.";
+/// `STOPPED`, for a video's card.
+pub const VIDEO_STOPPED: &str = "This video stopped.";
 pub const PART_NOT_LOADED: &str = "Part of this page couldn’t load.";
 pub const NOT_LOADED: &str = "This page couldn’t load what it needs.";
 pub const PART_NOT_RUN: &str = "Part of this page didn’t run.";
@@ -217,8 +223,10 @@ pub struct Health {
     troubles: Vec<Report>,
     /// Nothing heard since it was started (`SILENT_AFTER`).
     silent: bool,
-    /// The process it ran in ended.
+    /// The process it ran in ended, for good.
     stopped: bool,
+    /// Times that process ended and the page was run again by itself.
+    crashes: u8,
     /// What's said is about the page's last run: a view made again (scrolled away and back) keeps
     /// its line until the new one has something to say, so the answer doesn't jump.
     old: bool,
@@ -230,13 +238,17 @@ impl Health {
         self.old = true;
         self.silent = false;
         self.stopped = false;
+        self.crashes = 0;
     }
 
     /// The page reported something. Whether the card changes.
     pub fn heard(&mut self, report: Report) -> bool {
         let before = (self.line(), self.troubles.len());
         if std::mem::take(&mut self.old) {
-            *self = Self::default();
+            *self = Self {
+                crashes: self.crashes,
+                ..Self::default()
+            };
         }
         self.silent = false;
         match report {
@@ -260,9 +272,18 @@ impl Health {
         !std::mem::replace(&mut self.silent, true)
     }
 
-    /// The process the page ran in ended. Whether the card changes.
+    /// The process the page ran in ended. Whether the page is to be run again by itself: it
+    /// starts over, with nothing said of it yet. After `RUNS_AGAIN` times it has stopped.
     pub fn ended(&mut self) -> bool {
-        !std::mem::replace(&mut self.stopped, true)
+        if self.crashes >= RUNS_AGAIN {
+            self.stopped = true;
+            return false;
+        }
+        *self = Self {
+            crashes: self.crashes + 1,
+            ..Self::default()
+        };
+        true
     }
 
     /// What the card says under the page: nothing for a page that's fine.
@@ -375,8 +396,35 @@ mod tests {
         assert_eq!(h.details().len(), MAX_TROUBLES);
         // The line itself never holds a word of the page's.
         assert!(LINES.contains(&h.line().unwrap()));
-        assert!(h.ended());
+    }
+
+    /// A page is run again by itself a few times and no more, until the user runs it again.
+    #[test]
+    fn a_page_that_keeps_crashing_stops_going_round() {
+        let mut h = Health::default();
+        for _ in 0..RUNS_AGAIN {
+            h.heard(Report::Shown);
+            h.heard(Report::Script("boom".into()));
+            assert!(h.ended(), "run again");
+            assert_eq!(h.line(), None, "what its last run said goes with it");
+        }
+        h.heard(Report::Shown);
+        assert!(!h.ended());
         assert_eq!(h.line(), Some(STOPPED));
+        assert!(!h.ended(), "and it stays so");
+        // Run again by the user, or its view made anew: it may crash as often again.
+        let mut again = h.clone();
+        again.restarted();
+        assert!(again.ended());
+        assert!(Health::default().ended());
+        // A report from before its view was made anew doesn't forget what happened since.
+        let mut h = Health::default();
+        h.restarted();
+        for _ in 0..RUNS_AGAIN {
+            assert!(h.ended());
+        }
+        h.heard(Report::Slow);
+        assert!(!h.ended());
     }
 
     #[test]
@@ -569,6 +617,7 @@ process.stdout.write(JSON.stringify(sent));
             theirs.windows(ours.len()).any(|w| w == ours),
             "LivePageHealth.swift's `watch` should hold `WATCH_JS` line for line"
         );
+        assert!(swift.contains(&format!("static let runsAgain = {RUNS_AGAIN}\n")));
         for line in LINES {
             assert!(swift.contains(&format!("\"{line}\"")), "{line}");
         }

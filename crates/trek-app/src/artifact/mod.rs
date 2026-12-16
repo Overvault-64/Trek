@@ -1294,10 +1294,15 @@ fn health_line(
     cx: &App,
 ) -> Option<AnyElement> {
     let s = state.read(cx);
-    if asking || s.doc.is_video() {
+    if asking {
         return None;
     }
-    let line = s.health.line()?;
+    let line = match s.health.line()? {
+        // A video's player says what's wrong with its file itself.
+        core::watch::STOPPED if s.doc.is_video() => core::watch::VIDEO_STOPPED,
+        _ if s.doc.is_video() => return None,
+        line => line,
+    };
     let (details, open) = (s.health.details(), s.details);
     let (again, fold) = (state.clone(), state.clone());
     Some(
@@ -2084,11 +2089,19 @@ impl ArtifactState {
             }
             native::Event::Wants { url, engine } => self.open_link(&url, engine, cx),
             native::Event::Ended => {
-                tracing::warn!("artifact: the page's process ended");
                 self.heard = true;
-                if !self.doc.is_video() && self.health.ended() {
-                    self.resized(cx);
+                // By itself a few times, then the user is asked (`core::watch::RUNS_AGAIN`).
+                let again = self.health.ended();
+                tracing::warn!("artifact: the page's process ended; run again: {again}");
+                if again && let Some(surface) = &self.surface {
+                    self.loaded = false;
+                    self.video_ready = false;
+                    self.height_changes = 0;
+                    self.details = false;
+                    surface.run_again();
+                    self.await_word(cx);
                 }
+                self.resized(cx);
             }
             native::Event::Message(body) => match core::parse_message(&body, &self.nonce) {
                 Some(core::Message::Health(report)) => {
@@ -3170,6 +3183,8 @@ pub struct FakeLog {
     pub made: usize,
     pub scripts: Vec<String>,
     pub reloads: usize,
+    /// Times a page was loaded anew after its process ended.
+    pub runs_again: usize,
     /// The bootstrap each view was made with.
     pub bootstraps: Vec<String>,
     /// A page has the keys, as the platform has it (a click in it gave them; giving them back
@@ -3231,6 +3246,9 @@ impl Surface for FakeSurface {
         let mut log = self.log.borrow_mut();
         log.reloads += 1;
         log.policies.push(self.spec.csp.borrow().clone());
+    }
+    fn run_again(&self) {
+        self.log.borrow_mut().runs_again += 1;
     }
     fn clicked(&self) -> Option<Instant> {
         self.log.borrow().clicked
@@ -3413,8 +3431,19 @@ pub fn click_web_view(web: &wry::WebView, x: f64, y: f64) -> Result<(), String> 
 /// delivers one, at (`x`, `y`) of the first live card's page.
 #[cfg(feature = "shots")]
 pub fn click_page(window: &Window, x: f64, y: f64, cx: &App) -> anyhow::Result<()> {
-    let state = cx
-        .try_global::<Registry>()
+    let state = first_live(window, cx)?;
+    let s = state.read(cx);
+    match &s.surface {
+        Some(surface) => surface.click_at(x, y).map_err(|e| anyhow::anyhow!(e)),
+        None => Ok(()),
+    }
+}
+
+/// The first live card's page and what the line under it says, for the capture build's `artifacts
+/// crash` (which ends the process the page runs in, as a crash would) and `artifacts says`.
+#[cfg(feature = "shots")]
+fn first_live(window: &Window, cx: &App) -> anyhow::Result<Entity<ArtifactState>> {
+    cx.try_global::<Registry>()
         .and_then(|r| r.windows.get(&window.window_handle().window_id()))
         .and_then(|entry| {
             entry
@@ -3423,12 +3452,26 @@ pub fn click_page(window: &Window, x: f64, y: f64, cx: &App) -> anyhow::Result<(
                 .filter_map(|s| s.upgrade())
                 .find(|s| s.read(cx).live && s.read(cx).surface.is_some())
         })
-        .ok_or_else(|| anyhow::anyhow!("no card's page is on screen"))?;
+        .ok_or_else(|| anyhow::anyhow!("no card's page is on screen"))
+}
+
+#[cfg(feature = "shots")]
+pub fn crash_page(window: &Window, cx: &App) -> anyhow::Result<()> {
+    let state = first_live(window, cx)?;
+    let ended = match &state.read(cx).surface {
+        Some(surface) => surface.end_process().map_err(|e| anyhow::anyhow!(e))?,
+        None => 0,
+    };
+    anyhow::ensure!(ended > 0, "no page process to end");
+    Ok(())
+}
+
+/// Whether the first live card's page has loaded, and the line under it (empty: none).
+#[cfg(feature = "shots")]
+pub fn page_says(window: &Window, cx: &App) -> anyhow::Result<(bool, &'static str)> {
+    let state = first_live(window, cx)?;
     let s = state.read(cx);
-    match &s.surface {
-        Some(surface) => surface.click_at(x, y).map_err(|e| anyhow::anyhow!(e)),
-        None => Ok(()),
-    }
+    Ok((s.loaded, s.health.line().unwrap_or_default()))
 }
 
 /// The capture build: the links that would have opened in the user's browser (it opens none),
