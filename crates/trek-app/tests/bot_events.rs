@@ -113,10 +113,11 @@ fn letter(id: &str, from: &str, subject: &str) -> Value {
 fn set_up(cx: &mut TestAppContext, given: &[&str]) -> (Trek, World, String) {
     let trek = open_with(cx, |s| {
         let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
-        s.tools.mcp_servers = vec![
-            McpServerConfig::http("gmail", gmail, vec![]),
-            McpServerConfig::http("gmail-2", gmail, vec![]),
-        ];
+        let signed_in = |name: &str| McpServerConfig {
+            signed_in: true,
+            ..McpServerConfig::http(name, gmail, vec![])
+        };
+        s.tools.mcp_servers = vec![signed_in("gmail"), signed_in("gmail-2")];
     });
     let world = World::default();
     let (sentry, mail) = (world.clone(), world.clone());
