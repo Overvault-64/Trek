@@ -11,32 +11,39 @@ struct ConnectionsView: View {
 
     var body: some View {
         Form {
-            Section {
-                if let list {
-                    if list.servers.isEmpty {
-                        Text("Nothing connected on \(link.name) yet.")
-                            .foregroundStyle(Trek.muted)
-                    }
-                    ForEach(list.servers) { row in
-                        NavigationLink {
-                            ConnectionDetailView(link: link, name: row.name, list: $list)
-                        } label: {
-                            ConnectionRowLabel(row: row, link: link)
+            ForEach(list?.groups ?? []) { group in
+                ConnectionGroupSection(group: group, link: link, list: $list) { act($0) }
+            }
+
+            // With only accounts connected there's nothing else to list.
+            if list == nil || list?.single.isEmpty == false || list?.groups.isEmpty == true {
+                Section {
+                    if let list {
+                        if list.servers.isEmpty {
+                            Text("Nothing connected on \(link.name) yet.")
+                                .foregroundStyle(Trek.muted)
                         }
-                        .swipeActions {
-                            Button("Remove", role: .destructive) { removing = row }
-                            Button(row.on ? "Turn off" : "Turn on") { act(.setOn(row.name, !row.on)) }
-                                .tint(Trek.muted)
+                        ForEach(list.single) { row in
+                            NavigationLink {
+                                ConnectionDetailView(link: link, name: row.name, list: $list)
+                            } label: {
+                                ConnectionRowLabel(row: row, link: link)
+                            }
+                            .swipeActions {
+                                Button("Remove", role: .destructive) { removing = row }
+                                Button(row.on ? "Turn off" : "Turn on") { act(.setOn(row.name, !row.on)) }
+                                    .tint(Trek.muted)
+                            }
                         }
+                    } else {
+                        MachineAsk(link: link, asking: "Asking your Mac…", ask: .connections) { load() }
                     }
-                } else {
-                    MachineAsk(link: link, asking: "Asking your Mac…", ask: .connections) { load() }
+                } header: {
+                    Text(list?.groups.isEmpty == false ? "Other apps" : "Connections")
+                } footer: {
+                    Text("Apps and services the agents on \(link.name) can use. Sign-ins and keys stay on \(link.name).")
+                        .font(.ui(.footnote))
                 }
-            } header: {
-                Text("Connections")
-            } footer: {
-                Text("Apps and services the agents on \(link.name) can use. Sign-ins and keys stay on \(link.name).")
-                    .font(.ui(.footnote))
             }
 
             if list != nil {
@@ -64,8 +71,8 @@ struct ConnectionsView: View {
         }
         .task { load() }
         .asksAgainOnConnect(link) { if list == nil { load() } }
-        .task(id: list?.servers.contains { $0.state.moving } ?? false) {
-            guard list?.servers.contains(where: { $0.state.moving }) == true else { return }
+        .task(id: list?.moving ?? false) {
+            guard list?.moving == true else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
@@ -124,12 +131,10 @@ struct ConnectionDetailView: View {
     @Binding var list: ConnectionsList?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @State private var values: [String] = []
     @State private var catalog: ConnectionCatalog?
     @State private var busy = false
     @State private var removing = false
-    @State private var copied = false
 
     private var row: ConnectionRow? { list?.servers.first { $0.name == name } }
     private var entry: CatalogEntry? { catalog?.entry(row?.entry) }
@@ -163,7 +168,7 @@ struct ConnectionDetailView: View {
                 }
 
                 if row.state == .signingIn, let step = row.signIn {
-                    signInSection(row, step)
+                    SignInStepSection(step: step, link: link) { act(.cancelSignIn(row.name)) }
                 }
 
                 switch row.next.kind {
@@ -188,6 +193,11 @@ struct ConnectionDetailView: View {
                 }
 
                 Section {
+                    if let group = row.another {
+                        Button("Add account") { act(.addAccount(group: group, apps: [])) }
+                            .disabled(busy)
+                            .accessibilityLabel("Add another \(row.title) account")
+                    }
                     Button("Check again") { act(.check(row.name)) }.disabled(busy || row.state.moving)
                     if let docs = entry?.docs, let url = URL(string: docs) {
                         Link("About \(row.title)", destination: url)
@@ -221,58 +231,6 @@ struct ConnectionDetailView: View {
             }
         }
         .onDisappear { values = [] }
-    }
-
-    @ViewBuilder private func signInSection(_ row: ConnectionRow, _ step: SignInStep) -> some View {
-        if let code = step.code {
-            Section {
-                HStack {
-                    Text(code)
-                        .font(.code(.title2).weight(.semibold))
-                        .textSelection(.enabled)
-                        .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
-                    Spacer()
-                    Button(copied ? "Copied" : "Copy") {
-                        UIPasteboard.general.string = code
-                        copied = true
-                    }
-                    .buttonStyle(.glass)
-                }
-                if let url = URL(string: step.url) {
-                    Button {
-                        UIPasteboard.general.string = code
-                        openURL(url)
-                    } label: {
-                        Label("Open \(url.host() ?? step.url)", systemImage: "safari")
-                    }
-                }
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Waiting for you to sign in…").foregroundStyle(Trek.muted)
-                }
-                Button("Cancel sign-in", role: .cancel) { act(.cancelSignIn(row.name)) }
-            } header: {
-                Text("Sign in")
-            } footer: {
-                Text("Open the page, enter the code and sign in. \(link.name) keeps the sign-in.")
-                    .font(.ui(.footnote))
-            }
-        } else {
-            Section {
-                HStack(spacing: 10) {
-                    Image(systemName: "macbook").foregroundStyle(Trek.foreground)
-                    Text("Finish signing in on \(link.name): its browser has the page open.")
-                        .foregroundStyle(Trek.foreground)
-                }
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Waiting for the sign-in…").foregroundStyle(Trek.muted)
-                }
-                Button("Cancel sign-in", role: .cancel) { act(.cancelSignIn(row.name)) }
-            } header: {
-                Text("Sign in")
-            }
-        }
     }
 
     @ViewBuilder private func keySection(_ row: ConnectionRow) -> some View {
@@ -383,9 +341,16 @@ struct CatalogView: View {
     @ViewBuilder private func rows(_ entries: [CatalogEntry]) -> some View {
         ForEach(entries) { e in
             NavigationLink {
-                CatalogEntryView(link: link, entry: e) { after in
-                    added(after)
-                    model.loadCatalog(on: link) { catalog = $0 }
+                if let group = e.group, !e.access.needsClient {
+                    CatalogGroupView(link: link, entry: e, apps: catalog?.entries.filter { $0.group == group } ?? [e]) { after in
+                        added(after)
+                        model.loadCatalog(on: link) { catalog = $0 }
+                    }
+                } else {
+                    CatalogEntryView(link: link, entry: e) { after in
+                        added(after)
+                        model.loadCatalog(on: link) { catalog = $0 }
+                    }
                 }
             } label: {
                 HStack(spacing: 12) {

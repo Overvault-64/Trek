@@ -100,7 +100,7 @@ extension ServerState {
     }
 
     /// Something is under way: the page asks again shortly.
-    var moving: Bool { self == .checking || self == .signingIn }
+    nonisolated var moving: Bool { self == .checking || self == .signingIn }
 }
 
 /// A row's state line: a dot in the state's colour and the Mac's words.
