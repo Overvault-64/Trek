@@ -5533,7 +5533,7 @@ Trek has no account of its own and no server between you and Google or Microsoft
 
 - Signing in. Adding one of Google’s opens Google’s own sign-in page in your browser. From version 0.4.81, Trek signs in as its own Google app, named Trek. You can use an OAuth client you made in your own Google Cloud project instead. From version 0.4.82, one sign-in covers all the Google tools you turn on for an account. Google sends the sign-in back to Trek on your computer, and Trek keeps it in your system’s secret store, the Keychain on a Mac or Credential Manager on Windows. It is never sent to Trek or to anyone else.
 
-- What Trek asks Google for. Only what each tool needs. For Gmail: reading your messages and settings, writing drafts, and changing labels. For Calendar: your list of calendars, free and busy times, and reading and editing events. For Drive, Docs, Sheets and Slides: reading your files, and creating or editing the documents you work on with it. And your account’s email address, so Trek can show you, and the agents you run, whose account each connection is. Google lists all of this on its sign-in page before you agree.
+- What Trek asks Google for. Only what each tool needs. For Gmail: reading your mail, writing and sending it, and sorting it with labels, the archive and the bin. For Calendar: your list of calendars, and reading and editing events. For Drive: reading your files, and saving new ones. For Docs, Sheets and Slides: reading and editing your documents, spreadsheets and presentations. Up to version 0.4.81, Docs, Sheets and Slides also asked to read your Drive; from version 0.4.82 only Drive does. And your account’s email address, so Trek can show you, and the agents you run, whose account each connection is. Google lists all of this on its sign-in page before you agree.
 
 - Where your data goes. When an agent you run uses one of these tools, Trek sends the request from your computer to Google’s own server for it, such as gmailmcp.googleapis.com, and hands the answer to that agent. The agent then sends it to its model provider, such as Anthropic for Claude Code or OpenAI for Codex, under your account and their terms, as it does with anything else in a thread. Trek keeps no copy apart from the thread on your computer, and has nowhere else to send it.
 
@@ -5585,7 +5585,7 @@ Trek is made by one person, named in the footer of this page, who is responsible
 
 Trek isn’t affiliated with or endorsed by Anthropic, OpenAI, Google, Microsoft or any other maker of the agents it runs. Their names belong to their owners and are used only to say which agents Trek works with.
 
-Last updated 15 December 2026.
+Last updated 16 December 2026.
 
 ---
 
