@@ -296,15 +296,29 @@ impl Seals {
     /// Look at the list: whether it's as Trek left it. Reads the credential store, so never on
     /// the main thread; asks the owner nothing.
     pub fn check(self: &Arc<Self>) -> Standing {
-        self.look(false)
+        let standing = self.look(false);
+        self.landed();
+        standing
     }
 
     /// [`Self::check`] again because the owner asked: macOS may ask them to let Trek read it.
     pub fn unlock(self: &Arc<Self>) -> Standing {
-        self.look(true)
+        let standing = self.look(true);
+        self.landed();
+        standing
     }
 
-    fn look(self: &Arc<Self>, ask: bool) -> Standing {
+    /// Who called [`Self::look`] goes by what it found from here on: what's put after this is put
+    /// over all of the list.
+    pub fn landed(&self) {
+        let mut s = self.state();
+        s.view = s.record.clone();
+    }
+
+    /// [`Self::check`], or with `ask` [`Self::unlock`], for a caller that takes up what's found
+    /// only later ([`Self::landed`]): until then what it puts is still over what it had, so that
+    /// what it doesn't know of yet isn't taken for removed.
+    pub fn look(self: &Arc<Self>, ask: bool) -> Standing {
         let (standing, record, hash, settle) = self.found(ask);
         match standing {
             Standing::Kept => {}
@@ -317,6 +331,7 @@ impl Seals {
         }
         // What the owner set up while the list was in doubt is theirs as much as what's on it.
         let since = std::mem::replace(&mut s.record, record);
+        s.view = since.clone();
         s.base = s.record.clone();
         s.hash = hash;
         if standing == Standing::Kept {
@@ -328,7 +343,6 @@ impl Seals {
         {
             s.record = since;
         }
-        s.view = s.record.clone();
         // While it's in doubt the list stays as it is.
         let differs = standing == Standing::Kept && s.record != s.base;
         s.standing = standing;

@@ -394,8 +394,8 @@ impl Workspace {
 
     /// Why no digest can be made now, in words for the owner.
     pub fn digest_cant(&self) -> Option<String> {
-        if self.second_here() {
-            return Some(super::bot_staff::ELSEWHERE.into());
+        if let Some(why) = self.staff_waits() {
+            return Some(why);
         }
         let staff = self.staff();
         if staff.paused {

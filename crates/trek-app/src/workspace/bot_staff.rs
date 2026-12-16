@@ -139,7 +139,8 @@ impl Workspace {
     pub(super) fn staff_load(&mut self) {
         let (staff, kept) = self.seal_staff();
         self.bots.staff.staff = staff;
-        if !kept {
+        // (While the store is locked it's read again once that opens.)
+        if !kept && !self.seal_locked() {
             self.staff_log(Entry {
                 kind: Kind::Altered,
                 from: "trek".into(),
@@ -158,13 +159,13 @@ impl Workspace {
         for t in cut {
             self.forget_interrupted(&t);
         }
-        // A bot removed while this wasn't looking has no work.
+        // A bot removed while this wasn't looking has no work. One that waits for the owner does.
         let gone: Vec<String> = self
             .staff()
             .members
             .iter()
             .map(|m| m.bot.clone())
-            .filter(|id| self.bot(id).is_none())
+            .filter(|id| self.bot(id).is_none() && !self.seal_holds_bot(id))
             .collect();
         for id in gone {
             self.bots.staff.staff.drop_bot(&id, now_ms());
@@ -175,7 +176,8 @@ impl Workspace {
     /// Save the staff as it is now. Written off the main thread, as it's sealed in the Keychain,
     /// and after what was saved before it.
     pub(super) fn staff_save(&self) {
-        if self.second_here() {
+        // In doubt only because the store is locked, the file is as good as it was.
+        if self.second_here() || self.seal_locked() {
             return;
         }
         let staff = self.staff().clone();
@@ -326,6 +328,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.bots_ensure(cx);
+        if let Some(why) = self.staff_waits() {
+            return Err(why);
+        }
         if self.bot(lead).is_none_or(|b| b.platform != Platform::Trek) {
             return Err("The lead is one of Trek's own bots.".into());
         }
@@ -630,6 +635,21 @@ impl Workspace {
             .map(String::from)
     }
 
+    /// Why the staff can't work or be changed here just now, in words: another Trek has it, the
+    /// store it's checked by is locked, or some of its bots wait for the owner's word.
+    pub(super) fn staff_waits(&self) -> Option<String> {
+        if self.second_here() {
+            return Some(ELSEWHERE.into());
+        }
+        if self.seal_locked() {
+            let store = crate::words::words().your_credential_store;
+            return Some(format!("Your staff waits, as {store} is locked."));
+        }
+        let held = |m: &Member| self.seal_holds_bot(&m.bot);
+        (self.staff().members.iter().any(held))
+            .then(|| "Some of your staff wait for you: say whether they're yours first.".into())
+    }
+
     /// Why bot `id` does nothing for now, in words: the staff is paused, or it reached its day's
     /// limit (`None` for a bot that isn't on the staff); or another Trek runs it.
     pub fn staff_halted(&self, id: &str) -> Option<String> {
@@ -638,6 +658,9 @@ impl Workspace {
         }
         if !self.staff().has(id) {
             return None;
+        }
+        if let Some(why) = self.staff_waits() {
+            return Some(why);
         }
         if self.staff().paused {
             return Some("Staff is paused. Resume it in Staff.".into());
@@ -940,10 +963,10 @@ impl Workspace {
 
     /// The owner asks the staff for `text`.
     pub fn staff_ask(&mut self, text: &str, cx: &mut Context<Self>) -> Result<String, String> {
-        if self.second_here() {
-            return Err(ELSEWHERE.into());
-        }
         self.bots_ensure(cx);
+        if let Some(why) = self.staff_waits() {
+            return Err(why);
+        }
         let others: Vec<(String, String, bool)> = self
             .staff()
             .members
@@ -1168,7 +1191,7 @@ impl Workspace {
     /// Send whatever can go: the lead's next message, and each task whose bot is free. What
     /// can't yet says why.
     pub(super) fn staff_pump(&mut self, cx: &mut Context<Self>) {
-        if self.staff().paused {
+        if self.staff().paused || self.staff_waits().is_some() {
             return;
         }
         let names = self.staff_names();
@@ -1660,6 +1683,9 @@ impl Workspace {
 
     /// The watch (every `bots::TICK`): tasks out of time, held ones whose limit has passed.
     pub(super) fn staff_tick(&mut self, cx: &mut Context<Self>) {
+        if self.staff_waits().is_some() {
+            return;
+        }
         self.digest_tick(cx);
         if self.staff().requests.iter().all(|r| !r.open()) || self.staff().paused {
             return;

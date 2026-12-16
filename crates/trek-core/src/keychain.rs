@@ -714,6 +714,12 @@ pub fn read(account: &str) -> Lookup {
     })
 }
 
+/// Whether [`read`] truly asks the owner nothing, also when the store is locked. Linux's keyrings
+/// may put up their own question for a locked one.
+pub fn reads_quietly() -> bool {
+    crate::paths::isolated() || cfg!(not(target_os = "linux"))
+}
+
 /// Read `account`, letting macOS ask the user for a locked one. Only for a user's explicit
 /// action, after Trek has said a prompt is coming; it blocks until they answer, so call it off
 /// the main thread.

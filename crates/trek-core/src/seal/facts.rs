@@ -466,6 +466,14 @@ impl Permissions {
         }
     }
 
+    /// `self`, and `file`'s rules that ask for more than it: those hold whoever put them there.
+    pub fn and_stricter(mut self, file: &Permissions) -> Permissions {
+        let more = (file.rules.iter()).filter(|r| r.action != RuleAction::Allow);
+        let more: Vec<PermissionRule> = more.filter(|r| !self.rules.contains(r)).cloned().collect();
+        self.rules.extend(more);
+        self
+    }
+
     /// What of them can stand with nothing to check them against: everything that asks more, and
     /// nothing that asks less.
     pub fn tightened(&self) -> Permissions {

@@ -316,6 +316,24 @@ fn a_refused_unlock_keeps_what_the_owner_did_meanwhile() {
 }
 
 #[test]
+fn what_isnt_taken_up_yet_isnt_taken_for_removed() {
+    let f = Folder::new();
+    f.left_with(&phones(&["mine"]));
+    f.safe.lock(true);
+    let s = f.launch();
+    s.put(|r| r.phones.push(phone("tablet")));
+    f.safe.lock(false);
+    assert_eq!(s.look(false), Standing::Kept);
+    // The app saves what it has, before it has heard.
+    s.put(|r| r.phones = vec![phone("tablet"), phone("new")]);
+    s.landed();
+    assert_eq!(s.record(), phones(&["mine", "tablet", "new"]));
+    s.put(|r| r.phones.retain(|p| p.id != "mine"));
+    saved(&s);
+    assert_eq!(f.launch().record(), phones(&["tablet", "new"]));
+}
+
+#[test]
 fn the_only_good_copy_isnt_written_over() {
     let f = Folder::new();
     f.left_with(&phones(&["mine", "sold"]));

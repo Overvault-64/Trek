@@ -83,10 +83,7 @@ struct Looked {
 }
 
 fn look(seals: &Arc<Seals>, unlock: bool) -> Looked {
-    let standing = match unlock {
-        true => seals.unlock(),
-        false => seals.check(),
-    };
+    let standing = seals.look(unlock);
     Looked {
         standing,
         phones: match standing {
@@ -178,6 +175,7 @@ impl Workspace {
         let Some(seals) = self.seal.seals.clone() else {
             return;
         };
+        seals.landed();
         self.seal.pending = false;
         self.seal.unlocking = false;
         self.seal.bots_threads.clear();
@@ -225,12 +223,13 @@ impl Workspace {
         if now != before {
             steps.push((before, now));
         }
-        let changed = !steps.is_empty();
         let mine = match looked.standing {
             Standing::Doubted(_) => done(file.tightened(), &steps),
-            Standing::Kept => done(record.permissions.clone(), &steps),
+            Standing::Kept => done(record.permissions.clone(), &steps).and_stricter(&file),
             _ => file.clone(),
         };
+        let changed =
+            !steps.is_empty() || (looked.standing == Standing::Kept && mine != record.permissions);
         mine.apply(&mut self.settings);
         self.seal.before = mine.clone();
         if self.seal.doubt.is_some() {
@@ -264,7 +263,8 @@ impl Workspace {
             }
         }
         if changed {
-            // The owner changed something while it was looked at, or in doubt.
+            // The owner changed something while it was looked at, or in doubt (maybe in an earlier
+            // run).
             self.save_settings(cx);
         }
         // Phones that connected before an unlock told whose they are.
@@ -276,7 +276,9 @@ impl Workspace {
         // In doubt about nothing: the list starts again from here. One that only couldn't be
         // looked at is as good as it was.
         if self.seal.doubt == Some(Doubt::Locked) {
-            self.seal_look_again(cx);
+            if trek_core::keychain::reads_quietly() {
+                self.seal_look_again(cx);
+            }
         } else if !self.seal_waiting() {
             self.seal_settled();
         }
@@ -451,6 +453,16 @@ impl Workspace {
         self.seal.doubt
     }
 
+    /// The credential store was locked when Trek looked.
+    pub(super) fn seal_locked(&self) -> bool {
+        self.seal.doubt == Some(Doubt::Locked)
+    }
+
+    /// Bot `id` waits for the owner's word.
+    pub(super) fn seal_holds_bot(&self, id: &str) -> bool {
+        self.seal.bots.iter().any(|b| b.id == id)
+    }
+
     pub fn seal_waits(&self) -> Vec<Waits> {
         if self.seal.pending || self.seal.seals.is_none() {
             return vec![];
@@ -572,6 +584,9 @@ impl Workspace {
             Waits::Bot(b) => {
                 self.seal.bots.retain(|x| x != &**b);
                 self.bots_save();
+                if self.bot(&b.id).is_none() {
+                    self.staff_drop_bot(&b.id, cx);
+                }
             }
             Waits::Changed(b) => {
                 self.seal.changed.retain(|x| x.id != b.id);

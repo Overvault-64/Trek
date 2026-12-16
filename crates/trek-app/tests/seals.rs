@@ -20,6 +20,7 @@ use trek_core::keychain::Lookup;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
 use trek_core::seal::{Doubt, Seals, Standing, Vault};
 use trek_core::settings::Settings;
+use trek_core::staff::bus::Member;
 use trek_core::store::Store;
 use trek_core::{AgentId, Effort, HandHolding};
 
@@ -607,6 +608,122 @@ fn a_setting_put_on_and_off_again_while_locked_is_off() {
         let ws = start(cx, &db);
         assert!(ws.read_with(cx, |ws, _| !ws.settings.mobile.phone_rules));
         assert!(waits(&ws, cx).is_empty());
+    });
+}
+
+/// A staff of two, led by the first, by a Trek that then quit.
+fn set_up_staff(cx: &mut TestAppContext, db: &Store) {
+    common::settings().save().unwrap();
+    let ws = start(cx, db);
+    ws.update(cx, |ws, cx| {
+        let ids = ["Wren", "Quill"].map(|name| {
+            let bot = NewTrekBot {
+                name: name.into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            };
+            ws.bot_add_trek(bot, cx).expect("a bot")
+        });
+        let members = ids.iter().map(|id| Member {
+            bot: id.clone(),
+            role: "Notes".into(),
+        });
+        let members = members.collect();
+        ws.staff_set(&ids[0], members, cx).expect("a staff");
+    });
+    quit(ws, cx);
+    trek_core::staff::writer::flush();
+}
+
+fn on_staff(ws: &Entity<Workspace>, cx: &TestAppContext) -> usize {
+    ws.read_with(cx, |ws, _| ws.staff().members.len())
+}
+
+#[test]
+fn a_locked_store_leaves_the_staff_as_it_was() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up_staff(cx, &db);
+        let dir = trek_core::paths::data_dir();
+        let state = trek_core::staff::bus::file();
+        let was = std::fs::read(&state).unwrap();
+        let store = Arc::new(Locks {
+            kept: trek_core::seal::vault(&dir),
+            locked: AtomicBool::new(true),
+        });
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.mock_agent = true;
+            ws.seal_now(Seals::new(&dir, store.clone(), true), cx);
+            ws
+        });
+        assert_eq!(waits(&ws, cx).len(), 2, "both bots");
+        assert_eq!(on_staff(&ws, cx), 2);
+        assert!(
+            ws.update(cx, |ws, cx| ws.staff_ask("Get me ready", cx))
+                .is_err()
+        );
+        trek_core::staff::writer::flush();
+        assert_eq!(std::fs::read(&state).unwrap(), was);
+        store.locked.store(false, Ordering::Relaxed);
+        ws.update(cx, |ws, cx| ws.seal_unlock(cx));
+        cx.run_until_parked();
+        assert!(waits(&ws, cx).is_empty());
+        assert_eq!(on_staff(&ws, cx), 2);
+        quit(ws, cx);
+    });
+}
+
+#[test]
+fn bots_that_wait_are_still_on_the_staff_once_the_owner_says() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up_staff(cx, &db);
+        for f in ["sealed.json", "sealed-copy.json"] {
+            std::fs::remove_file(file(f)).unwrap();
+        }
+        let ws = start(cx, &db);
+        assert_eq!(waits(&ws, cx).len(), 2, "both bots");
+        ws.update(cx, |ws, cx| ws.seal_keep_all(cx));
+        assert_eq!(on_staff(&ws, cx), 2);
+        quit(ws, cx);
+        trek_core::staff::writer::flush();
+        let ws = start(cx, &db);
+        assert!(waits(&ws, cx).is_empty());
+        assert_eq!(on_staff(&ws, cx), 2);
+        quit(ws, cx);
+    });
+}
+
+#[test]
+fn a_rule_that_asks_for_more_made_while_locked_holds_after_a_quit() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        set_up(cx, &db);
+        let dir = trek_core::paths::data_dir();
+        let store = Arc::new(Locks {
+            kept: trek_core::seal::vault(&dir),
+            locked: AtomicBool::new(true),
+        });
+        let never = [PermissionRule::new(
+            RuleKind::Command,
+            "git push",
+            RuleAction::Deny,
+        )];
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.seal_now(Seals::new(&dir, store, true), cx);
+            ws.settings.permissions.rules = never.to_vec();
+            ws.save_settings(cx);
+            ws
+        });
+        quit(ws, cx);
+        for _ in 0..2 {
+            let ws = start(cx, &db);
+            ws.read_with(cx, |ws, _| assert_eq!(ws.settings.permissions.rules, never));
+            assert!(waits(&ws, cx).is_empty());
+            quit(ws, cx);
+        }
     });
 }
 
