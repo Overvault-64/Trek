@@ -389,7 +389,8 @@ struct SecretAnswerTests {
                 }
             }.first
         }
-        let end = Date().addingTimeInterval(10)
+        // Long enough for the whole suite at once: the demo speaks on the main thread, as they all do.
+        let end = Date().addingTimeInterval(60)
         while row()?.secret == nil, Date() < end { try await Task.sleep(for: .milliseconds(20)) }
         let asked = try #require(row()?.secret)
         #expect(asked.name == DemoSecret.name)

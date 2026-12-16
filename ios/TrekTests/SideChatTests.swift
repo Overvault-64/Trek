@@ -123,7 +123,8 @@ struct SideChatTests {
         #expect(thread == "t")
         #expect(text == "What does retry() do?")
         model.handle(.error(re: asked.id, code: .notFound, message: "Codex isn't set up on this Mac"), from: link)
-        #expect(got == .failure(SideChatFailure(message: "Codex isn't set up on this Mac")))
+        // In the Mac's words, but for "this Mac": read here, that's another machine.
+        #expect(got == .failure(SideChatFailure(message: "Codex isn't set up on \(link.name)")))
         #expect(model.sideChats["demo:t"] == nil)
     }
 
