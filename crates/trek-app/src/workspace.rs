@@ -21,6 +21,7 @@ pub mod ground;
 mod limits;
 mod lineage;
 mod mcp;
+mod mcp_accounts;
 mod media_setup;
 pub mod muse_control;
 mod muse_deeds;
@@ -69,7 +70,9 @@ pub use added_agents::{AddedAgents, Install as AgentInstall, is_added};
 pub use agent_updates::Hold;
 pub use limits::Clock;
 pub use lineage::{LineageRow, ThreadState};
+pub(crate) use mcp::open_sign_in_page;
 pub use mcp::{McpCheck, McpSignIn, mcp_server_of};
+pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
@@ -2303,6 +2306,15 @@ pub struct Workspace {
     pub mcp_sign_ins: HashMap<String, McpSignIn>,
     /// The work of each sign-in under way, to give it up.
     mcp_sign_in_work: HashMap<String, tokio::task::AbortHandle>,
+    /// What each sign-in to a Google account is for, by the same key (`sign_in_account`).
+    pub mcp_asks: HashMap<String, AccountAsk>,
+    /// Whether Trek is finding out whose the old sign-ins are (`find_out_accounts`).
+    mcp_naming: bool,
+    /// When Trek last asked whose the sign-ins are that don't say.
+    mcp_named_at: Option<Instant>,
+    /// Where the verify app's stand-in for Google is (`mcp_accounts::demo`).
+    #[cfg(feature = "shots")]
+    demo_google_at: Option<String>,
     pub detecting: bool,
     /// The cloud providers the user has a key for, as last read (each is a Keychain read, and
     /// `ready_agents` runs while drawing). Kept up as keys are saved and removed, and read again
@@ -2926,6 +2938,11 @@ impl Workspace {
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
+            mcp_asks: HashMap::new(),
+            mcp_naming: false,
+            mcp_named_at: None,
+            #[cfg(feature = "shots")]
+            demo_google_at: None,
             detecting: false,
             keyed_providers: vec![],
             importing: false,
@@ -10632,6 +10649,12 @@ impl Workspace {
             }
         });
         self.keep(task);
+        // Whose the Google sign-ins of an earlier Trek are, once the window is up.
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| this.find_out_accounts(cx));
+        });
+        self.keep(task);
         // Idle threads' agent processes go within `REAP_EVERY` of being quiet `IDLE_SESSION`.
         let task = cx.spawn(async move |this, cx| {
             loop {
@@ -11707,7 +11730,10 @@ impl Workspace {
             .mcp_servers
             .iter()
             .filter(|s| s.enabled && !mcp::is_reserved_server(&s.name))
-            .map(|s| mcp::session_server_of(s, trek_mcp))
+            .map(|s| {
+                let whose = mcp::whose_of_several(&self.settings.tools.mcp_servers, s);
+                mcp::session_server_of(s, trek_mcp, whose)
+            })
             .collect()
     }
 

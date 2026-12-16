@@ -678,7 +678,8 @@ impl Workspace {
             let found = asked.await.map_err(|e| e.to_string())?;
             let still = this.update(cx, |ws, _| {
                 ws.bot_mailboxes(&id).contains(&mailbox)
-                    && ws.settings.tools.mcp_servers.contains(&config)
+                    && (ws.settings.tools.mcp_servers.iter())
+                        .any(|s| config.reaches_the_same(s) && config.headers == s.headers)
             });
             match still {
                 Ok(true) => found,

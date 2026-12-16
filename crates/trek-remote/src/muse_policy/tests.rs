@@ -757,6 +757,48 @@ fn bots_and_connections_are_turned_off_freely_and_on_by_the_person() {
         (C::SignOut { name: name() }, Class::Tap),
         (C::Check { name: name() }, Class::Tap),
         (
+            C::AccountOn {
+                name: name(),
+                on: false,
+            },
+            Class::Everyday,
+        ),
+        (
+            C::AccountOn {
+                name: name(),
+                on: true,
+            },
+            Class::Tap,
+        ),
+        (
+            C::AppOn {
+                name: name(),
+                entry_id: name(),
+                on: false,
+            },
+            Class::Everyday,
+        ),
+        (
+            C::AppOn {
+                name: name(),
+                entry_id: name(),
+                on: true,
+            },
+            Class::Tap,
+        ),
+        (
+            C::AddAccount {
+                group: name(),
+                apps: vec![],
+            },
+            Class::Tap,
+        ),
+        (C::RetryAccount { key: name() }, Class::Tap),
+        (C::CancelAccount { key: name() }, Class::Tap),
+        (C::AccountSignIn { name: name() }, Class::Tap),
+        (C::CheckAccount { name: name() }, Class::Tap),
+        (C::RemoveAccount { name: name() }, Class::Tap),
+        (
             C::SetClient {
                 vendor: String::new(),
                 entry_id: name(),

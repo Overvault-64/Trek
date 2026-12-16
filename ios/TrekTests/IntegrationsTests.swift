@@ -49,10 +49,19 @@ struct IntegrationsTests {
         let brave = connections.servers[1]
         #expect(brave.state == .needsKey && brave.next == ConnectionStep(kind: "add_key", from: "brave.com"))
         #expect(brave.entry == nil && brave.detail == "401 from brave.com")
+        #expect(outlook.another == "microsoft365" && brave.another == nil)
+        let google = try #require(connections.group("google"))
+        #expect(google.canAdd && google.finding && connections.moving)
+        let maya = try #require(google.accounts.first)
+        #expect(maya.title == "maya@example.com" && maya.state == .needsSignIn && maya.next.kind == "sign_in")
+        #expect(maya.apps?.map(\.on) == [true, false] && maya.apps?.last?.refused == true)
+        #expect(maya.connections == ["gmail", "googledrive"])
+        #expect(google.adding.first?.key == "google+7" && google.adding.first?.failed == nil)
 
         guard case .connectionCatalog(_, let catalog) = replies[3] else { Issue.record("not connection_catalog"); return }
         #expect(catalog.entries.map(\.access.kind) == ["sign_in", "open", "token", "own_client", "device_code", "cli"])
-        #expect(catalog.entry("gmail")?.access.needsClient == true)
+        #expect(catalog.entry("gmail")?.access.needsClient == true && catalog.entry("gmail")?.group == "google")
+        #expect(catalog.entry("linear")?.group == nil)
         #expect(catalog.entry("brave")?.asks?.first?.secret == true)
         #expect(catalog.entry("brave")?.added == true)
         #expect(catalog.featured == ["linear"])
@@ -67,6 +76,38 @@ struct IntegrationsTests {
         let rows = #"{"type":"connections","servers":[{"name":"n","title":"N","on":true,"state":"warp","words":"?","next":{"kind":"teleport"}}]}"#
         guard case .connections(_, let c) = try ServerMessage.decode(Data(rows.utf8)) else { Issue.record("not connections"); return }
         #expect(c.servers.first?.state == .unknown)
+    }
+
+    /// A Mac from before accounts sends none: its servers are listed as they always were.
+    @Test func anOlderMacsConnectionsAreAllListed() throws {
+        let rows = #"{"type":"connections","servers":[{"name":"gmail","title":"Gmail","on":true,"state":"connected","words":"Connected","next":{"kind":"sign_out"}},{"name":"gmail-2","title":"Gmail","on":true,"state":"connected","words":"Connected","next":{"kind":"sign_out"}}]}"#
+        guard case .connections(_, let c) = try ServerMessage.decode(Data(rows.utf8)) else { Issue.record("not connections"); return }
+        #expect(c.groups.isEmpty && c.single.map(\.name) == ["gmail", "gmail-2"] && !c.moving)
+        #expect(c.servers.allSatisfy { $0.another == nil })
+    }
+
+    /// A newer one says which belong to an account: those aren't listed again by themselves, and
+    /// an account is found by any connection it has, as the one it goes by can change.
+    @Test func anAccountsServersAreListedOnce() throws {
+        let row = { (n: String) in #"{"name":"\#(n)","title":"T","on":true,"state":"connected","words":"Connected","next":{"kind":"none"}}"# }
+        let json = #"{"type":"connections","servers":[\#(row("gmail")),\#(row("linear")),\#(row("googledrive"))],"groups":[{"id":"google","name":"Google","can_add":true,"accounts":[{"name":"gmail","title":"maya@example.com","on":true,"state":"connected","next":{"kind":"none"},"connections":["gmail","googledrive"]},{"broken":1}]}]}"#
+        guard case .connections(_, let c) = try ServerMessage.decode(Data(json.utf8)) else { Issue.record("not connections"); return }
+        #expect(c.single.map(\.name) == ["linear"])
+        #expect(c.group("google")?.accounts.count == 1)
+        #expect(c.account("googledrive")?.title == "maya@example.com")
+        #expect(c.account("linear") == nil)
+    }
+
+    @Test func accountActionsEncodeAsTheMacReadsThem() {
+        func json(_ a: ConnectionAction) -> [String: Any] { ClientMessage.connectionAction(a).json(id: nil) }
+        let add = json(.addAccount(group: "google", apps: ["gmail"]))
+        #expect(add["action"] as? String == "add_account" && add["group"] as? String == "google" && add["apps"] as? [String] == ["gmail"])
+        let app = json(.appOn("gmail-4", entryId: "gmail", true))
+        #expect(app["action"] as? String == "app_on" && app["name"] as? String == "gmail-4")
+        #expect(app["entry_id"] as? String == "gmail" && app["on"] as? Bool == true)
+        #expect(json(.cancelAccount(key: "google+1"))["key"] as? String == "google+1")
+        #expect(json(.removeAccount("gmail"))["action"] as? String == "remove_account")
+        #expect(json(.accountOn("gmail", false))["on"] as? Bool == false)
     }
 
     private func bots(_ json: String) throws -> BotsList {
@@ -182,5 +223,6 @@ struct IntegrationsTests {
         #expect(!DemoIntegrations.botsList.bots.isEmpty)
         #expect(DemoIntegrations.botsList.muse?.state == .connected)
         #expect(DemoIntegrations.servers.contains { $0.state == .needsSignIn })
+        #expect(DemoIntegrations.connections.group("google")?.accounts.isEmpty == false)
     }
 }

@@ -1,8 +1,43 @@
 # Trek's Google sign-in
 
 Gmail, Calendar, Drive, Docs, Sheets and Slides sign in as **Trek's own Google client**, so
-people press "Sign in with Google" and never make a Cloud project. "Use your own client" stays
-as an option on each connection's page, for organisations that let in only their own apps.
+people press "Sign in with Google" and never make a Cloud project. Their own client is the other
+choice, under the accounts in Settings › Connections ("New accounts sign in as"), for
+organisations that let in only their own apps.
+
+## One sign-in an account
+
+- One sign-in covers every app the account has on: the scopes of those apps together, and
+  `openid email`, always, as Google's metadata doesn't list its scopes and an account with no
+  address can't be told from another. The scopes are the ones in the catalogue, no others.
+- Each app of each account is still a connection of its own (`gmail`, `gmail-2`…): bots' access,
+  switches and approvals are by connection, so grouping changes none of them. They share the
+  sign-in through `McpServerConfig::sign_in`, the name it's kept under in the credential store.
+  `trek_core::mcp_accounts` has the rules, `crates/trek-app/src/workspace/mcp_accounts.rs` the work.
+- What Google gave is read from the token's `scope`. An app left unticked there is off, marked
+  `refused`, and offered again; the others work. Nothing ticked, or Cancel: nothing changes.
+- An app that was never asked for is simply off. Switching it on goes to Google once, for what the
+  account has and that app.
+- The same account signed in twice is one account with the newer sign-in. Another account picked
+  than the one being signed in again: refused, in words, and nothing changes.
+- A new sign-in is kept first, then the settings point at it, and only then is what nothing uses
+  any more deleted.
+- **Sign-ins from before 0.4.82** (one an app, with no address) aren't made again: Trek asks Google
+  whose each is with the permission it has (Gmail's profile, Drive's `about`, the primary calendar;
+  Docs, Sheets and Slides carry Drive's), in the background, and groups them. They move to one
+  sign-in the next time the account is signed in to.
+- **Removing.** An app that's removed or switched off keeps the account's sign-in. Removing the
+  account deletes it on this computer and doesn't revoke it at Google: `oauth2.googleapis.com/revoke`
+  ends the whole grant the account gave this client, so another computer's Trek would be signed out
+  as well. myaccount.google.com/permissions does that when it's wanted.
+
+## Trek's client or the user's own
+
+- Trek's is used unless the user picks theirs (`OAuthClient::picked`). Picking either keeps the
+  other, and accounts already here keep the client they were signed in with: a renewal uses the
+  client saved with the sign-in.
+- A client made with Google's "Internal" or "personal" setup lets in only its own accounts;
+  anyone else gets `403 client_user_mismatch`. The choice says so in a line.
 
 ## The client
 

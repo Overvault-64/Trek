@@ -3129,25 +3129,46 @@ impl Workspace {
 
     // ---------- connections ----------
 
-    /// The connection called `name`: what Trek has it under, and how it's shown.
+    /// The connection called `name`: what Trek has it under, and how it's shown. One of several
+    /// accounts is named with its address ("Gmail maya@example.com").
     fn muse_connection(&self, name: &str) -> Result<(String, String), String> {
         let name = name.trim().to_lowercase();
-        let mut found = (self.settings.tools.mcp_servers.iter())
+        let servers = &self.settings.tools.mcp_servers;
+        let found: Vec<_> = (servers.iter())
             .map(|s| (s, mcp_catalog::of(s)))
             .filter(|(s, e)| {
-                s.name.to_lowercase() == name || e.is_some_and(|e| e.name.to_lowercase() == name)
+                let called = |n: &str| {
+                    s.name.to_lowercase() == n || e.is_some_and(|e| e.name.to_lowercase() == n)
+                };
+                let address = s.signed_in_as.trim().to_lowercase();
+                let before = match address.is_empty() {
+                    true => None,
+                    false => name.split_once(&address).map(|(before, _)| before),
+                };
+                called(&name)
+                    || before.is_some_and(|b| {
+                        called(b.trim_end_matches(|c: char| !c.is_alphanumeric()).trim())
+                    })
             })
             .map(|(s, e)| {
-                // One of several accounts goes by its own name.
+                // One of several accounts goes by its own name, and whose it is.
                 let title = e
                     .filter(|e| e.id == s.name)
                     .map_or(s.name.as_str(), |e| e.name);
-                (s.name.clone(), quoted(title, NAME))
-            });
-        match (found.next(), found.next()) {
-            (Some(one), None) => Ok(one),
-            (Some(_), Some(_)) => Err("More than one connection has that name.".into()),
-            _ => Err("There's no connection by that name. look_at connections lists them.".into()),
+                let whose = s.signed_in_as.trim();
+                let title = match e.is_some_and(|e| servers.iter().filter(|o| e.is(o)).count() > 1)
+                    && !whose.is_empty()
+                {
+                    true => format!("{} of {}", quoted(title, NAME), quoted(whose, NAME)),
+                    false => quoted(title, NAME),
+                };
+                (s.name.clone(), title)
+            })
+            .collect();
+        match found.as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err("There's no connection by that name. look_at connections lists them.".into()),
+            _ => Err("More than one connection has that name. For one of several accounts, give its address too, as in “Gmail maya@example.com”: look_at connections lists them.".into()),
         }
     }
 

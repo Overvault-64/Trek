@@ -13,6 +13,8 @@ pub(crate) mod marketplace;
 pub(crate) mod password_managers;
 #[cfg(any(test, feature = "test-support"))]
 pub use marketplace::MISSING_FOR_TESTS;
+mod mcp_family;
+pub(crate) mod mcp_groups;
 pub(crate) mod mcp_servers;
 pub(crate) mod mobile;
 mod pages;
@@ -442,6 +444,10 @@ pub struct SettingsView {
     /// The MCP server whose details (its address, its tools and their switches) show under its
     /// row.
     mcp_open: Option<String>,
+    /// The connection whose tools show, in its account's details.
+    mcp_tools_open: Option<String>,
+    /// The apps ticked for a sign-in to a new account that's being changed, by its key.
+    mcp_choosing: Option<(String, HashSet<&'static str>)>,
     /// The apps listed as connected since the page was opened: one switched off stays in its
     /// place until the user leaves.
     apps_listed: HashSet<connections::OwnApp>,
@@ -975,6 +981,8 @@ impl SettingsView {
             mcp_header_value,
             mcp_editing: None,
             mcp_open: None,
+            mcp_tools_open: None,
+            mcp_choosing: None,
             apps_listed: HashSet::new(),
             agents_own_open: false,
             resume_message,
@@ -1059,6 +1067,7 @@ impl SettingsView {
                 self.probe_figma_desktop(cx);
                 self.probe_paper(cx);
                 self.scan_locked_secrets(cx);
+                self.workspace.update(cx, |ws, cx| ws.find_out_accounts(cx));
             }
             SettingsPage::Passwords => self.probe_password_managers(cx),
             SettingsPage::Agents => self.scan_locked_secrets(cx),
@@ -2336,7 +2345,7 @@ impl SettingsView {
             // stay.
             if server.url == old.url && server.command == old.command {
                 server.off_tools = old.off_tools.clone();
-                (server.signed_in, server.signed_in_as) = (old.signed_in, old.signed_in_as.clone());
+                server.keep_sign_in_of(old);
             }
             // A header not typed again stays as it was (its token in the Keychain).
             if server.is_http() && old.is_http() {
