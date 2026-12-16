@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FrameReader, OP, closeFrame, encodeFrame, textFrame } from '../../../site/remote/js/frame.js';
 import { liveHashes, mayReplace, parsePairing, parseRoute, sessionUrl, toBase64 } from '../../../site/remote/js/link.js';
+import { Client, ClientError } from '../../../site/remote/js/client.js';
 import { ROOT, headersFor, parseHeaders } from '../serve.mjs';
 
 const enc = new TextEncoder();
@@ -187,4 +188,44 @@ test('the web remote gets its own security policy; the rest of the site keeps th
 test('the service worker keeps every file the remote loads, and nothing that isn’t there', async () => {
   const { listed, shell } = await import('../remote-shell.mjs');
   assert.deepEqual(listed(), shell(), 'out of date: node script/site/remote-shell.mjs');
+});
+
+test('a computer that asks its owner first is quoted whole, through every retry, until it lets the phone in', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const had = globalThis.WebTransport;
+  globalThis.WebTransport ??= class {};
+  t.after(() => (had ? null : delete globalThis.WebTransport));
+  const held = 'Trek on your computer isn’t sure this device is yours. Open Trek there and choose Review to let it in.';
+  const seen = [];
+  const client = new Client({ hostId: 'h', name: 'Studio', token: 't', routes: [], certs: [] }, { onStatus: (status, detail) => seen.push([status, detail]) });
+  t.after(() => client.stop());
+  let answer = () => {
+    throw new ClientError('host_error', held);
+  };
+  let tries = 0;
+  client.dial = async () => ({ close() {} });
+  client.greet = async () => {
+    tries += 1;
+    answer();
+  };
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  await client.connect();
+  assert.deepEqual(seen, [['connecting', ''], ['refused', held]]);
+  for (const wait of [1000, 2000, 4000]) {
+    t.mock.timers.tick(wait);
+    await settle();
+  }
+  assert.equal(tries, 4, 'it goes on asking by itself');
+  assert.ok(seen.slice(1).every(([status, detail]) => status === 'refused' && detail === held), JSON.stringify(seen));
+  // Retry shows that it's trying.
+  await client.connect({ gesture: true });
+  assert.deepEqual(seen.slice(-2), [['connecting', ''], ['refused', held]]);
+  // Its owner says yes: the next try is let in.
+  answer = () => {};
+  t.mock.timers.tick(30000);
+  await settle();
+  assert.equal(client.status, 'online');
+  assert.equal(client.detail, '');
 });

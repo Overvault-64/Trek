@@ -111,6 +111,8 @@ function statusWords(state) {
       return 'Connecting…';
     case 'permission':
       return 'Waiting for permission';
+    case 'refused':
+      return 'Not let in yet';
     case 'unauthorized':
       return 'Not paired any more';
     default:

@@ -219,7 +219,7 @@ private struct ThreadScreen: View {
                         if let link {
                             ConnectionBanner(state: link.connection, detail: link.connectionText, host: link.name,
                                              retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
-                                             opensSettings: link.detailOpensSettings)
+                                             opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn)
                         }
                         if let t { ThreadStatusStrip(thread: t) }
                     }
@@ -561,7 +561,7 @@ private struct TranscriptList: View, nonisolated Equatable {
             var waiting: LoadingWait?
             if let link = model.link(for: store.id) {
                 switch link.connection {
-                case .offline, .unauthorized, .identityChanged: waiting = LoadingWait(thread: store.id, machine: link.name)
+                case .offline, .unauthorized, .identityChanged: waiting = LoadingWait(thread: store.id, machine: link.name, notLetIn: link.notLetIn)
                 default:
                     if let why = store.failure { waiting = LoadingWait(thread: store.id, machine: link.name, failure: why) }
                 }
@@ -661,6 +661,8 @@ nonisolated struct LoadingWait: Hashable {
     /// The machine is connected and the transcript still didn't come: why (it refused, or never
     /// answered). Nil: the machine can't be reached.
     var failure: String? = nil
+    /// The machine answers, and won't let this phone in for now.
+    var notLetIn = false
 }
 
 /// Where the spinner would be when the transcript isn't on this iPhone and its machine can't be
@@ -671,7 +673,7 @@ struct TranscriptWaiting: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: wait.failure == nil ? "wifi.exclamationmark" : "exclamationmark.bubble")
+            Image(systemName: wait.failure == nil && !wait.notLetIn ? "wifi.exclamationmark" : "exclamationmark.bubble")
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(Trek.muted)
                 .accessibilityHidden(true)
@@ -685,8 +687,8 @@ struct TranscriptWaiting: View {
                     .buttonStyle(.glass)
                     .padding(.top, 4)
             } else {
-                Text("Can't reach \(wait.machine)").font(.ui(.headline))
-                Text("This thread isn't kept on this \(ThisDevice.noun) yet. It opens as soon as \(wait.machine) is back.")
+                Text(wait.notLetIn ? "Not let in yet" : "Can't reach \(wait.machine)").font(.ui(.headline))
+                Text("This thread isn't kept on this \(ThisDevice.noun) yet. It opens as soon as \(wait.machine) \(wait.notLetIn ? "lets it in" : "is back").")
                     .font(.ui(.subheadline))
                     .foregroundStyle(Trek.muted)
                     .multilineTextAlignment(.center)

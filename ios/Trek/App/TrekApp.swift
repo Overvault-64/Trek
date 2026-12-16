@@ -690,7 +690,7 @@ struct NewThreadAccessory: View {
                     // Every tab has this pill, so it's where a machine that can't be reached is said:
                     // beacons for work the phone can no longer see would claim more than it knows.
                     HStack(spacing: 6) {
-                        Image(systemName: "wifi.exclamationmark").foregroundStyle(Trek.caution)
+                        Image(systemName: away.allSatisfy(\.notLetIn) ? "exclamationmark.bubble" : "wifi.exclamationmark").foregroundStyle(Trek.caution)
                         Text(Self.away(away)).font(.ui(.footnote).weight(.medium)).foregroundStyle(Trek.muted).lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
@@ -717,9 +717,11 @@ struct NewThreadAccessory: View {
         }
     }
 
-    /// "Can't reach Toby's Mac", or how many machines can't be reached.
+    /// "Can't reach Toby's Mac", "Not let in yet" by one that answers, or how many machines can't be
+    /// reached.
     static func away(_ links: [HostLink]) -> String {
-        links.count == 1 ? "Can't reach \(MachineTag.short(links[0].name))" : "\(links.count) machines offline"
+        if links.count == 1, links[0].notLetIn { return "Not let in yet" }
+        return links.count == 1 ? "Can't reach \(MachineTag.short(links[0].name))" : "\(links.count) machines offline"
     }
 
     private var away: [HostLink] { model.unreachable }
