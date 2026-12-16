@@ -250,7 +250,9 @@ def compare_hub(reg):
         return ("<tr>" + f'<th scope="row">{name}</th>' + "".join(
             f'<td data-h="{h}">{html.escape(c)}</td>' for h, c in zip(("Agents", "Platforms", "Licence", "Price"), cells[1:])) + "</tr>")
     body = tr(trek, b.REPO) + "".join(tr((fm["product"], fm["agents"], fm["platforms"], fm["licence"], fm["price"]), f"/compare/{slug}/") for slug, fm in rows)
-    checked = max(fm["checked"] for _, fm in rows)
+    checked, first = max(fm["checked"] for _, fm in rows), min(fm["checked"] for _, fm in rows)
+    # The pages aren't all checked on one day: say from when to when, so no row claims a newer check than it had.
+    when = f"Checked {b.long_date(first)}" if first == checked else f"Checked {b.long_date(first).removesuffix(b.long_date(checked).split(' ', 1)[1]).strip()} to {b.long_date(checked)}"
     # Every product's marks in one matrix: the dots alone, each with its word and note for a reader;
     # a column's name leads to its page, where the notes show.
     cols, links, agents, mem = [("Trek", viz.DATA["trek"])], {}, [], []
@@ -276,7 +278,7 @@ def compare_hub(reg):
                f'<ul class="vs-list">{vs_items([f"/compare/{s}/" for s, _ in rows], reg)}</ul>'
                f'<p class="doc-hub"><a class="text-link" href="/guides/best-apps-to-run-coding-agents/">The best apps to run several coding agents at once, ranked</a></p></nav>')
     desc = ("Trek beside Claude Code’s apps, the Codex app, Conductor, Paradev, Nimbalyst, T3 Code, Orca, cmux and tmux, and Vibe Kanban. "
-            "Checked 4 December 2026.")
+            f"{when}.")
     ld = [b.crumbs("Compare", "/compare/"),
           {"@context": "https://schema.org", "@type": "CollectionPage", "name": "Trek compared", "url": b.ORIGIN + "/compare/",
            "description": desc, "dateModified": checked, "publisher": {"@id": b.ORG_ID},
@@ -287,7 +289,7 @@ def compare_hub(reg):
                   lede="Trek is a free, Apache-2.0 desktop app that runs Claude Code, Codex and other agent CLIs on your own computer, as all nine apps below can. Six of the nine are open source too. Trek lists every agent’s waiting threads in one inbox, and also runs models on an API key or from Ollama, LM Studio or llama.cpp as agents. It has no cloud option or team plan. Claude Code, Codex, Conductor, Paradev and cmux can run agents in the cloud, and Orca can start a cloud VM for a workspace.",
                   after=f'<div class="read-after read-wide">{table}</div>{listing}', date=checked,
                   parts=[("#table", "At a glance"), ("#numbers", "In numbers"), ("#details", "Agents, platforms, licence and price")] + [(f"/compare/{s}/", fm["link"]) for s, fm in rows]
-                  ).replace(f'<time class="read-date" datetime="{checked}">', f'<time class="read-date" datetime="{checked}">Checked on ', 1)
+                  ).replace(f'<time class="read-date" datetime="{checked}">{b.long_date(checked)}</time>', f'<time class="read-date" datetime="{checked}">{when}</time>', 1)
 
 
 # ---- what search engines and AI assistants read ----

@@ -8,6 +8,9 @@
   /* SF on a Mac, Segoe UI on Windows; on Linux a named face, not whatever system-ui finds. */
   --text: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
+  /* The longest line of running text: 70 to 78 characters. In em, because a ch is as wide as a
+     zero, and in SF that is a third wider than a letter: 68ch held 95 characters. */
+  --measure: 34em;
   --mark: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --track: 0.35;
   /* How many ems the widest line of the first answer and of the closing line takes in --display:
@@ -122,7 +125,7 @@ details::details-content { block-size: 0; overflow: clip; transition: block-size
 details[open]::details-content { block-size: auto; }
 .run { columns: 3 260px; column-gap: 40px; padding: 2px 0 28px; font-size: 16px; line-height: 1.45; color: var(--ink-2); }
 .run li { break-inside: avoid; padding: 5px 0; }
-details.qa p { padding: 0 0 26px; max-width: 64ch; color: var(--ink-2); font-size: 18px; }
+details.qa p { padding: 0 0 26px; max-width: var(--measure); color: var(--ink-2); font-size: 18px; }
 
 /* What stays on your computer gets a ground of its own: the one tinted band on the page. */
 .private { max-width: none; margin-top: clamp(76px, 9vw, 136px); padding-block: clamp(56px, 6.4vw, 96px); background: var(--surface); }
@@ -364,7 +367,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .thread main { padding-bottom: clamp(56px, 6vw, 96px); }
 /* Its two rows (.close-in, .foot-in) are inset 24px themselves, all a phone needs; the band adds what
    is left of the thread's own inset (5vw, up to 72px). */
-.close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); padding-bottom: 24px; background: var(--bg); box-shadow: inset 0 1px 0 var(--bd); }
+.close { --pad: max(0px, min(5vw, 72px) - 24px); padding-inline: var(--pad); padding-bottom: 24px; background: linear-gradient(var(--bd) 0 0) top / 100% 1px no-repeat var(--bg); }
 /* Its right edge is the thread's: past 1440 the thread centres its content, so the band follows it. */
 @media (min-width: 1101px) {
   .close { --side: 0px; --centre: max(0px, (100vw - var(--side) - 1440px) / 2); padding-left: calc(var(--side) + var(--centre) + var(--pad)); padding-right: calc(var(--centre) + var(--pad)); }
@@ -395,13 +398,13 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .doc > .q-first { margin-bottom: clamp(18px, 2.4vh, 30px); }
 .doc-head { display: grid; gap: 22px; }
 .doc h1 { font-size: clamp(44px, 6.2vw, 96px); line-height: 0.96; letter-spacing: calc(-0.032em * var(--track)); font-weight: 700; }
-.doc-intro p { max-width: 62ch; font-size: clamp(17.5px, 1.45vw, 20.5px); color: var(--ink-2); }
+.doc-intro p { max-width: var(--measure); font-size: clamp(17.5px, 1.45vw, 20.5px); color: var(--ink-2); }
 .doc-intro p + p { margin-top: 12px; }
 .doc-window { margin-top: clamp(40px, 5vw, 72px); }
 .doc-body { display: grid; gap: clamp(56px, 6vw, 96px); padding-top: clamp(56px, 6vw, 96px); }
 .doc-sec h2 { font-size: clamp(28px, 3vw, 42px); line-height: 1.05; letter-spacing: calc(-0.03em * var(--track)); margin-bottom: 18px; }
 .doc-sec h3 { font-size: 21px; letter-spacing: calc(-0.018em * var(--track)); margin-top: 26px; }
-.doc-sec p { max-width: 66ch; color: var(--ink-2); font-size: 18px; }
+.doc-sec p { max-width: var(--measure); color: var(--ink-2); font-size: 18px; }
 .doc-sec p + p { margin-top: 12px; }
 .doc-sec ul { display: grid; gap: 10px; font-size: 18px; }
 .doc-sec ul li { position: relative; padding-left: 26px; overflow-wrap: anywhere; }
@@ -411,7 +414,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .doc-picks { align-items: stretch; }
 .doc-picks .pick { padding: 24px 26px 28px; border-radius: 16px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--bd-2); }
 .doc-faq .qa:first-of-type { border-top: 1px solid var(--bd-2); }
-.doc-faq details.qa p { padding: 0 0 24px; max-width: 70ch; font-size: 18px; }
+.doc-faq details.qa p { padding: 0 0 24px; font-size: 18px; }
 .doc-faq summary h3 { margin-top: 0; }
 .doc-sources ul { gap: 6px; font-size: 15px; color: var(--ink-2); }
 .doc-sources h2 { font-family: var(--text); font-size: 28px; letter-spacing: calc(-0.02em * var(--track)); }
@@ -464,6 +467,8 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
    then one reading column in the site's type ---- */
 .read-date { display: block; margin-top: 14px; font-size: 15px; color: var(--ink-2); }
 .prose { max-width: 68ch; padding-top: clamp(40px, 5vw, 72px); font-size: 18px; line-height: 1.65; color: var(--ink); }
+/* The words keep to the measure. Captures, tables and code take the whole column. */
+.prose > :is(p, ul, ol, blockquote) { max-width: var(--measure); }
 .prose > * + * { margin-top: 16px; }
 .prose h2 { margin-top: clamp(48px, 5vw, 72px); font-size: clamp(28px, 2.6vw, 36px); line-height: 1.08; letter-spacing: calc(-0.028em * var(--track)); scroll-margin-top: 84px; }
 .prose h2:first-child { margin-top: 0; }
@@ -492,6 +497,9 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
   .prose tbody th { white-space: normal; }
 }
 
+/* A name and its explanation: the name takes enough room that the words beside it keep to the measure. */
+@media (min-width: 721px) { .prose tbody th:nth-last-child(2) { width: 30%; } }
+
 /* ---- guides, feature pages and the hubs: the reading page, with a capture that may be wider than
    the column, then questions, sources and what to read next ---- */
 .prose > .fig { margin-block: clamp(28px, 3vw, 40px); width: 100%; }
@@ -501,7 +509,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .prose > .fig.crop-menu { max-width: 253px; }
 .prose > .fig.crop-phone { max-width: 288px; }
 .crop-phone img { height: auto; border-radius: 0; box-shadow: none; }
-.prose > .fig figcaption { margin-top: 10px; font-size: 15px; color: var(--ink-2); }
+.prose > .fig figcaption { margin-top: 10px; text-wrap: pretty; font-size: 15px; color: var(--ink-2); }
 .table-even td:nth-child(2), .table-even td:nth-child(3) { width: auto; color: var(--ink); }
 .prose h3 { margin-top: 32px; font: 640 21px/1.2 var(--text); letter-spacing: calc(-0.02em * var(--track)); }
 .prose h3 + * { margin-top: 10px; }
@@ -511,7 +519,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .read-after .doc-sec h2 { margin-bottom: 18px; }
 .read-after .doc-faq h2, .read-after .hub-table h2 { font-size: clamp(28px, 2.6vw, 36px); }
 .doc-hub { margin-top: 28px; font-size: 16px; color: var(--ink-2); }
-.hub-note { margin-top: 16px; max-width: 70ch; font-size: 15px; color: var(--ink-2); }
+.hub-note { margin-top: 16px; max-width: var(--measure); font-size: 15px; color: var(--ink-2); }
 .table-hub table { min-width: 860px; font-size: 15.5px; }
 .table-hub tbody th { width: 14%; }
 .table-hub td:nth-child(2) { width: 38%; }
@@ -598,7 +606,7 @@ details.facts-all > ul { padding-bottom: 24px; }
 .bars tr.is-trek .bar { fill: var(--ink); }
 .bar-v { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .bar-acp { font-weight: 500; color: var(--ink-2); }
-.viz-note { margin-top: 12px; max-width: 62ch; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.viz-note { margin-top: 12px; max-width: var(--measure); font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
 .viz-h { margin: clamp(40px, 4.4vw, 60px) 0 16px; font-size: 21px; letter-spacing: calc(-0.016em * var(--track)); }
 .doc-sec .viz-note { font-size: 13.5px; }
 

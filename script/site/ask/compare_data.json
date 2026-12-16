@@ -159,8 +159,8 @@
           "free": "y|Cloud on paid plans",
           "worktree": "y|Every workspace",
           "review": "y|Line comments",
-          "undo": "y|Checkpoints per turn",
-          "pr": "y|A Checks tab",
+          "undo": "p|Reverts files one by one",
+          "pr": "y|Ship it, and a Checks tab",
           "inbox": "p|A needs-input state",
           "browser": "u|It has browser tabs",
           "cloud": "y|Paid cloud workspaces"
@@ -174,13 +174,14 @@
       "pick_other": [
         "A setup script and 10 ports per workspace",
         "Cloud workspaces teammates can share",
-        "Stacked pull requests, and a Checks tab before a merge"
+        "Several repositories in one workspace",
+        "Stacked pull requests, and an agent that ships them"
       ],
       "pick_trek": [
         "Windows and Linux as well as macOS",
         "Open source, Apache-2.0",
         "API-key and local models as agents",
-        "Computer use and an iOS Simulator"
+        "Computer use in other apps"
       ]
     },
     "nimbalyst": {
