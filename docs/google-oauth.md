@@ -87,11 +87,14 @@ Read on 16 December 2026 for all 72 tools, the smallest set that runs them is:
 | Sheets | `spreadsheets` | sensitive | The same, for a spreadsheet. |
 | Slides | `presentations` | sensitive | The same, for a presentation. |
 
-Two things to know:
+Three things to know:
 
-- Google's Gmail pages also name newer, smaller scopes (`gmail.messages`, `gmail.drafts`,
-  `gmail.send`…). Put together they'd be the same reach in more boxes to tick, and they leave out
-  forwarding.
+- Google also has newer Gmail scopes in smaller pieces. For the same tools Trek would have to ask
+  for `gmail.messages`, `gmail.drafts`, `gmail.labels` and `gmail.send` together, and that reaches
+  further: in the Console's words `gmail.messages` is "Read, update, and permanently delete all
+  your emails" (so is `gmail.messages.delete`, which moving to the bin takes). `gmail.modify`
+  can't delete for good. Forwarding would still be missing.
+- `calendar.events.owned` and `drive.item` are narrower too, and none of the tools takes them.
 - One Gmail tool, `create_filter`, takes only `gmail.settings.basic` or `gmail.settings.filters`,
   which Trek has never asked for: Google turns that one down.
 
@@ -113,37 +116,35 @@ Until 0.4.82 Trek asked for `gmail.readonly`, `gmail.compose`, `calendar.events.
 
 ## Justifications for the form
 
-Features chosen: Drive "Drive productivity"; Gmail "Email productivity".
+Each is at most 1,000 characters there. Features chosen: Drive "Drive productivity"; Gmail "Email productivity".
 
-**Sensitive (Calendar, Docs, Sheets, Slides).** Trek is a desktop app (macOS, Windows) where a
-person runs AI agents on their own computer. Each Google app is turned on by itself in
-Trek's Connections settings, and only its own scopes are asked for. Trek signs the user in and
-hands requests to Google's own Workspace MCP servers, so an agent can do what the user asks.
-calendar.events: read the week, and create, move and delete events; calendar.events.readonly and
-the free-busy scopes can't change one. calendar.calendarlist.readonly: which calendars there are,
-which calendar.events doesn't cover. documents, spreadsheets, presentations: read and edit an
-existing file the user names; the .readonly ones can't edit, and drive.file doesn't reach files
-the user already has. Trek has no server: tokens stay in the system's credential store, requests
-go from the user's computer to Google, and what's read goes to the AI agent the user chose to run.
+**Sensitive (Calendar, Docs, Sheets, Slides).** Trek is a desktop app where a person works with AI
+agents on their own computer. Each Google app is turned on by itself and asks only for its own
+scopes; requests go to Google's own Workspace MCP servers. calendar.events: an agent reads the
+week and creates, moves and deletes events when the user asks. calendar.events.readonly and
+freebusy can't change an event. documents, spreadsheets, presentations: an agent reads and edits
+an existing file the user names. The .readonly scopes can't edit, and drive.file doesn't reach
+files the user already has. Google's reference lists one of these for every tool used. No Google
+data passes through a server of Trek's: tokens stay in the system's credential store, requests go
+from the user's computer to Google, and what is read goes to the AI agent the user chose to run.
+Trek doesn't use Google data to train AI models.
 
 **Drive.** Trek is a desktop app where a person works with AI agents on their own computer. When
-the user turns on Google Drive in Trek's Connections settings, an agent can find and read the
-files they ask about ("summarise the design doc in my Drive") and save new ones, through Google's
-own Drive MCP server. drive.readonly is needed because the user asks about files they already
-have, by what's in them: drive.file reaches only files made or opened with Trek, and
-drive.metadata.readonly reads no contents. Saving uses drive.file, the narrowest scope that can
-create a file; Trek doesn't ask for drive. Docs, Sheets and Slides don't ask for Drive. Trek has
-no server: tokens stay in the system's credential store, requests go from the user's computer to
-Google, and what's read goes to the AI agent the user chose to run. Trek doesn't use
-Google data to train AI models.
+the user turns on Drive, an agent can find and read the files they ask about ("summarise the
+design doc in my Drive") through Google's own Drive MCP server. drive.readonly is needed because
+these are files the user already has, found by what's in them: drive.file reaches only files made
+or opened with Trek, and drive.metadata.readonly reads no contents. New files are saved with
+drive.file; the full drive scope is not requested, and Docs, Sheets and Slides no longer ask for
+Drive. No Google data passes through a server of Trek's: tokens stay in the system's credential
+store, requests go from the user's computer to Google, and what is read goes to the AI agent the
+user chose to run. Trek doesn't use Google data to train AI models.
 
 **Gmail.** Trek is a desktop app where a person works with AI agents on their own computer. When
-the user turns on Gmail in Trek's Connections settings, an agent can do what they ask with their
-mail, through Google's own Gmail MCP server: find and read it, draft a reply, send it, label it,
-archive it, move it to the bin. gmail.modify is the one scope asked for. gmail.readonly can't
-draft, send, label or archive; gmail.compose can't read the message being answered or label it;
-gmail.send only sends; gmail.labels can't put a label on a message. Permanent deletion
-(mail.google.com) is not asked for. Trek has no server: tokens stay in the system's credential
-store, requests go from the user's computer to Google, and what's read goes to the AI agent the
-user chose to run. Trek doesn't use Google data to train AI
-models.
+the user turns on Gmail, an agent can find and read mail, draft, send, label, archive and bin it
+when asked, through Google's own Gmail MCP server. gmail.modify is now the only Gmail scope.
+gmail.readonly can't draft, send or label; gmail.compose can't search mail or label it; gmail.send
+only sends; gmail.labels can't label a message. The newer split scopes would need gmail.messages
+or gmail.messages.delete, which allow permanent deletion; gmail.modify doesn't. No Google data
+passes through a server of Trek's: tokens stay in the system's credential store, requests go from
+the user's computer to Google, and what is read goes to the AI agent the user chose to run. Trek
+doesn't use Google data to train AI models.
