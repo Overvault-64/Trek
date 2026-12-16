@@ -26,7 +26,7 @@ pub use native::page_has_keys;
 
 use crate::assets::Lucide;
 use crate::scale::{radius, text};
-use crate::visualization::{Look, header, shell, summary_text, title_text};
+use crate::visualization::{Look, header, shell, summary_text, title_text, written};
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::component::{ActiveTheme as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -500,7 +500,6 @@ fn folded(
     text: &str,
     source: &Arc<str>,
     key: usize,
-    size: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -512,15 +511,18 @@ fn folded(
     );
     let shown = *open.read(cx);
     let whole = source.clone();
-    // Enough to see what it is: a block of megabytes set as code takes seconds to draw.
-    let first = (0..=source.len().min(SHOWN_CODE))
+    // Enough to see what it is: a block of megabytes takes seconds to draw.
+    let html = core::unfenced(source);
+    let first = (0..=html.len().min(SHOWN_CODE))
         .rev()
-        .find(|i| source.is_char_boundary(*i))
+        .find(|i| html.is_char_boundary(*i))
         .unwrap_or(0);
-    let part = if first < source.len() {
-        format!("{}\n…", &source[..first])
+    let part = if !shown {
+        String::new()
+    } else if first < html.len() {
+        format!("{}\n…", &html[..first])
     } else {
-        source.to_string()
+        html.to_string()
     };
     v_flex()
         .w_full()
@@ -562,7 +564,15 @@ fn folded(
                     },
                 )),
         )
-        .when(shown, |el| el.child(as_code(&part, key, size, cx)))
+        .when(shown, |el| {
+            // In a box that scrolls: at the thread's end, its full length would push this line
+            // and its button off the screen.
+            el.child(written(
+                SharedString::from(format!("artifact-shown-code-{key}")).into(),
+                &part,
+                &look,
+            ))
+        })
         .into_any_element()
 }
 

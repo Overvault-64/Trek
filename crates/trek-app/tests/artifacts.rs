@@ -930,6 +930,12 @@ fn a_page_past_the_limit_says_so_with_its_code_folded() {
         trek.click(cx, show);
         settle(&trek, cx);
         assert_eq!(label(&trek, cx).as_deref(), Some("Hide code"));
+        let code = said(&trek, cx, "artifact-shown-code-").expect("its code, as text");
+        assert!(
+            code.starts_with("<title>Big") && code.len() < 70_000,
+            "{}",
+            code.len()
+        );
         let copy = on_screen(&trek, cx, "artifact-copy-code-").unwrap();
         trek.click(cx, copy);
         let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();

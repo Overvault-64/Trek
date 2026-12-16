@@ -312,11 +312,10 @@ struct LivePageFolded: View {
                     UIPasteboard.general.string = code
                     model?.show("HTML copied")
                 }
-                LivePageQuietButton(title: open ? "Hide code" : "Show code", size: size) { open.toggle() }
+                LivePageQuietButton(title: "Show code", size: size) { open = true }
             }
-            // Enough to see what it is: megabytes set as code would stop the app for seconds.
-            if open { CodeBlockView(lang: "html", code: code.utf8.count > 65_536 ? String(code.prefix(65_536)) + "\n…" : code, size: size) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: $open) { LongTextSheet(title: "Page source", text: code) }
     }
 }
