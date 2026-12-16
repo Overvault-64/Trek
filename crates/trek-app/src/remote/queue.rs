@@ -4,6 +4,7 @@
 
 use crate::workspace::Workspace;
 use gpui_kit::Context;
+use trek_core::queue::Queued;
 use trek_core::store::Thread;
 use trek_remote as tr;
 
@@ -14,6 +15,15 @@ fn shown(text: &str) -> String {
     super::clip_text_to(text, MAX_QUEUED_TEXT)
 }
 
+fn row(q: &Queued, reset: bool) -> tr::QueuedMessage {
+    tr::QueuedMessage {
+        text: shown(&q.text),
+        images: q.images.len() as u32,
+        reset,
+        from: q.from.as_ref().map(|f| f.name.clone()),
+    }
+}
+
 impl Workspace {
     /// `t`'s queued follow-ups: after its running turn first, then those for its limit's reset.
     pub(crate) fn remote_queued(&self, t: &Thread) -> Vec<tr::QueuedMessage> {
@@ -22,25 +32,18 @@ impl Workspace {
             .get(&t.id)
             .into_iter()
             .flat_map(|l| &l.queued)
-            .map(|(text, images)| tr::QueuedMessage {
-                text: shown(text),
-                images: images.len() as u32,
-                reset: false,
-            });
+            .map(|q| row(q, false));
         let reset = t
             .paused
             .iter()
             .flat_map(|p| &p.queued)
-            .map(|q| tr::QueuedMessage {
-                text: shown(&q.text),
-                images: q.images.len() as u32,
-                reset: true,
-            });
+            .map(|q| row(q, true));
         turn.chain(reset).collect()
     }
 
-    /// Drop or change a queued follow-up, if it's still the one the phone shows. A dropped
-    /// one's text comes back.
+    /// Send, drop or change a queued follow-up, if it's still the one the phone shows. A dropped
+    /// one's text comes back, unless another thread's agent sent it: that isn't a draft of the
+    /// user's, nor theirs to change.
     pub(super) fn remote_queue_action(
         &mut self,
         req: tr::QueueActionRequest,
@@ -51,22 +54,34 @@ impl Workspace {
             return Err(tr::HostError::not_found("No such thread"));
         }
         let ix = req.index as usize;
-        let (text, images) = match req.reset {
-            false => self
-                .live
-                .get(id)
-                .and_then(|l| l.queued.get(ix))
-                .map(|(t, i)| (t.clone(), i.len())),
-            true => self
-                .pause(id)
-                .and_then(|p| p.queued.get(ix))
-                .map(|q| (q.text.clone(), q.images.len())),
+        let queued = match req.reset {
+            false => self.live.get(id).and_then(|l| l.queued.get(ix)),
+            true => self.pause(id).and_then(|p| p.queued.get(ix)),
         }
-        .filter(|(t, _)| shown(t) == req.text)
+        .filter(|q| shown(&q.text) == req.text)
+        .cloned()
         .ok_or_else(|| tr::HostError::conflict("That message isn't queued any more"))?;
         let edit = match req.action {
+            tr::QueueAction::Send if req.reset => {
+                return Err(tr::HostError::conflict(
+                    "It goes when the usage limit resets",
+                ));
+            }
+            tr::QueueAction::Send => {
+                return self
+                    .queue_send_now(id, ix, cx)
+                    .map(|()| None)
+                    .map_err(tr::HostError::conflict);
+            }
             tr::QueueAction::Remove => None,
-            tr::QueueAction::Edit { text } if text.trim().is_empty() && images == 0 => {
+            tr::QueueAction::Edit { .. } if queued.from_agent() => {
+                return Err(tr::HostError::conflict(
+                    "Another thread's agent wrote that: send it or remove it",
+                ));
+            }
+            tr::QueueAction::Edit { text }
+                if text.trim().is_empty() && queued.images.is_empty() =>
+            {
                 return Err(tr::HostError::bad_request("Write something, or remove it"));
             }
             // What's written may be the secret a card is up for: the queue would keep it and
@@ -97,14 +112,17 @@ impl Workspace {
             self.schedule_limits(cx);
         } else if let Some(l) = self.live.get_mut(id) {
             match &edit {
-                Some(new) => l.queued[ix].0 = new.clone(),
+                Some(new) => l.queued[ix].text = new.clone(),
                 None => {
                     l.queued.remove(ix);
                 }
             }
         }
+        if queued.from_agent() {
+            self.keep_agents_queue();
+        }
         self.threads_gen += 1;
         cx.notify();
-        Ok(edit.is_none().then_some(text))
+        Ok((edit.is_none() && !queued.from_agent()).then_some(queued.text))
     }
 }

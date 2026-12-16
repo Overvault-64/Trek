@@ -347,6 +347,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 QueueAction::Remove => Everyday,
                 // The person's own words made into others, and sent as theirs.
                 QueueAction::Edit { text: _ } => message,
+                // What waits for the turn's end sent into it.
+                QueueAction::Send => message,
             };
             thread(class, thread_id)
         }

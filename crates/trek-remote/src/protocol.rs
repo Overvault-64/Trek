@@ -716,6 +716,8 @@ pub mod feature {
     pub const USE_RESET: &str = "use_reset";
     /// `queue_action`: change or drop a queued follow-up.
     pub const QUEUE_ACTION: &str = "queue_action";
+    /// `queue_action` `send`, and who sent a queued message (`queued[].from`).
+    pub const QUEUE_SEND: &str = "queue_send";
     /// `attachment`: a message's images.
     pub const ATTACHMENT: &str = "attachment";
     /// `background_output` and `stop_background`.
@@ -841,6 +843,7 @@ pub mod feature {
         BOTS,
         CONNECTIONS,
         STUDY,
+        QUEUE_SEND,
     ];
 }
 

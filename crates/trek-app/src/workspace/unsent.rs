@@ -2,7 +2,8 @@
 //! goes with the process, so what's typed is noted here as it changes (and what was noted is
 //! saved now and then, for a crash, and as Trek quits). The next launch gives each composer back
 //! what was its own, the first time it shows that thread or draft. Messages queued behind a turn
-//! when Trek quit come back the same way, unsent: their turn is gone.
+//! when Trek quit come back the same way, unsent: their turn is gone. Not those another thread's
+//! agent sent (`follow_ups`): they're queued again, as they were.
 
 use super::switching::PendingSwitch;
 use super::{Scope, Workspace};
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use trek_core::queue::Queued;
 use trek_core::session_secrets;
 use trek_core::store::Unsent;
 use trek_core::{AgentId, Effort};
@@ -23,6 +25,18 @@ pub const TYPING_QUIET: Duration = Duration::from_secs(30);
 /// this key and the thread's id: it's the user's pick, as much as what they typed.
 const SWITCH_KEY: &str = "switch:";
 
+/// What agents sent that waits in a thread, by this key and the thread's id (`KeptQueue`).
+const QUEUE_KEY: &str = "queue:";
+
+/// What agents sent that waits in a thread, as it's kept.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptQueue {
+    /// The user had stopped the thread: it still waits for them.
+    #[serde(default)]
+    stopped: bool,
+    queued: Vec<Queued>,
+}
+
 /// What's known of the messages in progress.
 #[derive(Default)]
 pub struct UnsentBook {
@@ -30,6 +44,8 @@ pub struct UnsentBook {
     noted: HashMap<String, (Option<Scope>, Unsent)>,
     /// From the last run, until a composer asks for them.
     restored: HashMap<String, Unsent>,
+    /// By key, those being looked through (`old_drafts`): a message box gets one after that.
+    pub(super) sorting: HashMap<String, Sorting>,
     /// Noted since it was last saved.
     dirty: bool,
     /// When the user last changed a message they haven't sent.
@@ -39,6 +55,47 @@ pub struct UnsentBook {
     /// The values agents were given in secret this run, taken out of whatever's kept. Its own
     /// copy: as Trek quits the secrets' files go (and `known` with them) before the last save.
     secrets: Arc<Vec<(String, String)>>,
+}
+
+/// A draft being looked through for what agents wrote (`old_drafts`): whether a message box has
+/// asked for it meanwhile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sorting {
+    Unasked,
+    Asked,
+}
+
+impl UnsentBook {
+    /// What the last run kept for threads and no message box has had yet: key, thread and words.
+    pub(super) fn kept_for_threads(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.restored.iter().filter_map(|(key, m)| {
+            let thread = key.strip_prefix("thread:")?;
+            Some((key.as_str(), thread, m.text.as_str()))
+        })
+    }
+
+    /// `key`'s message says `text` now, where it said `was`. Nothing left of it, it's gone.
+    pub(super) fn reword(&mut self, key: &str, was: &str, text: &str) {
+        let change = |m: &mut Unsent| {
+            if m.text == was {
+                m.text = text.to_string();
+            }
+            !m.text.is_empty() || !m.images.is_empty()
+        };
+        if self.restored.get_mut(key).is_some_and(|m| !change(m)) {
+            self.restored.remove(key);
+        }
+        if (self.noted.get_mut(key)).is_some_and(|(by, m)| by.is_none() && !change(m)) {
+            self.noted.remove(key);
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn take(&mut self, key: &str) -> Option<(String, Vec<PathBuf>)> {
+        let m = self.restored.remove(key)?;
+        let images = m.images.into_iter().filter(|p| p.exists()).collect();
+        Some((m.text, images))
+    }
 }
 
 /// A switch as it's kept: the agent's key, model, effort and account.
@@ -115,6 +172,15 @@ impl Workspace {
                 }
                 continue;
             }
+            if let Some(id) = m.key.strip_prefix(QUEUE_KEY) {
+                let kept = serde_json::from_str::<KeptQueue>(&m.text);
+                if let Some(kept) = kept.ok().filter(|_| self.thread(id).is_some()) {
+                    let live = self.live.entry(id.to_string()).or_default();
+                    live.queued = kept.queued;
+                    live.stopped = kept.stopped;
+                }
+                continue;
+            }
             self.unsent.restored.insert(m.key.clone(), m.clone());
             self.unsent.noted.insert(m.key.clone(), (None, m));
         }
@@ -166,6 +232,10 @@ impl Workspace {
         let text = text.as_ref();
         let book = &mut self.unsent;
         if text.is_empty() && images.is_empty() {
+            // Empty because it's still waiting for what was kept.
+            if book.sorting.contains_key(&key) {
+                return;
+            }
             // Emptied: the message is gone, unless this composer never had it and another does (a
             // window opening on a thread whose message is in the main window's keeping).
             let theirs = book
@@ -204,9 +274,11 @@ impl Workspace {
         draft_key: &str,
     ) -> Option<(String, Vec<PathBuf>)> {
         let key = key_of(scope, draft_key)?;
-        let m = self.unsent.restored.remove(&key)?;
-        let images = m.images.into_iter().filter(|p| p.exists()).collect();
-        Some((m.text, images))
+        if let Some(s) = self.unsent.sorting.get_mut(&key) {
+            *s = Sorting::Asked;
+            return None;
+        }
+        self.unsent.take(&key)
     }
 
     /// Someone is in the middle of typing a message.
@@ -234,7 +306,30 @@ impl Workspace {
             .iter()
             .filter(|(id, _)| !crate::machines::is_remote(id))
         {
-            for (text, images) in live.queued.iter().chain(&live.left_over) {
+            let (theirs, mine): (Vec<&Queued>, Vec<&Queued>) =
+                (live.queued.iter().chain(&live.left_over)).partition(|q| q.from_agent());
+            if !theirs.is_empty() {
+                let key = format!("{QUEUE_KEY}{id}");
+                let mut queued: Vec<Queued> = theirs.into_iter().cloned().collect();
+                for q in &mut queued {
+                    session_secrets::scrub_string(&mut q.text, &secrets);
+                }
+                let kept = KeptQueue {
+                    stopped: live.stopped,
+                    queued,
+                };
+                if let Ok(text) = serde_json::to_string(&kept) {
+                    all.insert(
+                        key.clone(),
+                        Unsent {
+                            key,
+                            text,
+                            images: vec![],
+                        },
+                    );
+                }
+            }
+            for Queued { text, images, .. } in mine {
                 let key = format!("thread:{id}");
                 let m = all.entry(key.clone()).or_insert_with(|| Unsent {
                     key,
@@ -269,6 +364,12 @@ impl Workspace {
             tracing::warn!("save unsent messages: {e:#}");
         }
         self.unsent.dirty = false;
+    }
+
+    /// What agents sent and is waiting has changed: kept at once, since a crash would lose a
+    /// message its sender was told is waiting, or send one twice.
+    pub(crate) fn keep_agents_queue(&mut self) {
+        self.save_unsent();
     }
 
     /// Housekeeping: what changed since the last save, in case Trek doesn't get to quit.

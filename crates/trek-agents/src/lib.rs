@@ -1008,6 +1008,19 @@ impl Reopens {
     }
 }
 
+/// Whether a message sent to `agent` while it's in a turn always reaches it: Claude Code reads it
+/// from its stdin at the next step (or as a turn of its own), Codex steers the turn with it (or
+/// starts the next one with it), and Trek's own loop gives it to the model after the tools it's
+/// running. Over the Agent Client Protocol it's a second `session/prompt` while one is open, which
+/// each agent may join to the turn, queue or turn down: turned down, it's lost. The user, who sees
+/// that happen, may still steer one; another agent's message waits for the turn's end.
+pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
+    match agent {
+        AgentId::ClaudeCode | AgentId::Codex | AgentId::Direct(_) => true,
+        AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => false,
+    }
+}
+
 /// The last lines a session's agent processes wrote to stderr, oldest first.
 #[derive(Clone, Default, Debug)]
 pub struct SessionLog(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);

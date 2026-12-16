@@ -292,7 +292,8 @@ impl Workspace {
 
     /// `agent`'s CLI is no longer being replaced: what waited for it goes now, to a session of
     /// the new version. Only messages held for the update: follow-ups a failed turn left queued
-    /// are the user's to hand back or send, those ahead of held messages too.
+    /// are the user's to hand back or send, those ahead of held messages too. What agents sent
+    /// stays queued.
     fn agent_released(&mut self, agent: &str, cx: &mut Context<Self>) {
         let held: Vec<String> = self
             .threads
@@ -303,8 +304,14 @@ impl Workspace {
         for t in held {
             let left = self.agent_updates.held.remove(&t).unwrap_or(0);
             if let Some(l) = self.live.get_mut(&t).filter(|_| left > 0) {
-                let left: Vec<_> = l.queued.drain(..left.min(l.queued.len())).collect();
-                l.left_over.extend(left);
+                let (theirs, mine): (Vec<_>, Vec<_>) = l
+                    .queued
+                    .drain(..left.min(l.queued.len()))
+                    .partition(|q| q.from_agent());
+                l.left_over.extend(mine);
+                // Behind what the user wrote since, ahead of what agents did.
+                let at = (l.queued.iter().position(|q| q.from_agent())).unwrap_or(l.queued.len());
+                l.queued.splice(at..at, theirs);
             }
             self.send_queued(&t, cx);
             self.hand_back_queued(&t, cx);

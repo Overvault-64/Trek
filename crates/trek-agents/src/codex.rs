@@ -903,6 +903,12 @@ struct Out {
     send: Vec<Value>,
 }
 
+/// What's said of messages the turn was stopped before Codex took.
+fn unread(inputs: &[Value]) -> String {
+    let texts: Vec<String> = inputs.iter().map(input_text).collect();
+    format!("Stopped before Codex read this: {}", texts.join("\n\n"))
+}
+
 /// One Codex thread: app-server messages become events, commands become requests.
 struct Session {
     thread_id: String,
@@ -923,6 +929,11 @@ struct Session {
     after_turn: Vec<Value>,
     /// Interrupt the starting turn as soon as it has an id.
     interrupt: bool,
+    /// The turn last told to stop. A message from before that which it never took doesn't start
+    /// one of its own after it: the Stop would be undone.
+    stopped: Option<String>,
+    /// Messages sent after the Stop, while that turn still ends: they start the next turn.
+    after_stop: Vec<Value>,
     calls: HashMap<i64, Call>,
     next_id: i64,
     /// Questions and approvals by Trek request id.
@@ -1017,6 +1028,8 @@ impl Session {
             started: false,
             held: vec![],
             after_turn: vec![],
+            stopped: None,
+            after_stop: vec![],
             interrupt: false,
             calls: HashMap::new(),
             next_id,
@@ -1145,7 +1158,9 @@ impl Session {
                 let m = self.turn_start(input);
                 out.send.push(m);
             }
+            Turn::Starting if self.interrupt => self.after_stop.push(input),
             Turn::Starting => self.held.push(input),
+            Turn::Running(id) if self.stopped.as_ref() == Some(&id) => self.after_stop.push(input),
             Turn::Running(id) => {
                 let params =
                     json!({ "threadId": self.thread_id, "expectedTurnId": id, "input": input });
@@ -1166,6 +1181,10 @@ impl Session {
     /// Codex refused a steer. The message is never dropped: it goes into whatever turn is next.
     fn steer_failed(&mut self, input: Value, turn: String, retried: bool, out: &mut Out) {
         match self.turn.clone() {
+            // It was stopped, rather.
+            Turn::Idle if self.stopped.as_ref() == Some(&turn) => {
+                out.events.push(AgentEvent::Notice(unread(&[input])));
+            }
             // The turn ended first ("no active turn to steer"): the message starts the next one.
             Turn::Idle => self.prompt(input, true, out),
             Turn::Starting => self.held.push(input),
@@ -1184,6 +1203,7 @@ impl Session {
             self.prompt(input, false, out);
         }
         if std::mem::take(&mut self.interrupt) {
+            self.stopped = Some(id.clone());
             let m = self.request(
                 "turn/interrupt",
                 json!({ "threadId": self.thread_id, "turnId": id }),
@@ -1219,6 +1239,7 @@ impl Session {
             }
             Command::Interrupt => match self.turn.clone() {
                 Turn::Running(id) => {
+                    self.stopped = Some(id.clone());
                     let m = self.request(
                         "turn/interrupt",
                         json!({ "threadId": self.thread_id, "turnId": id }),
@@ -1385,7 +1406,10 @@ impl Session {
                 self.turn = Turn::Idle;
                 self.interrupt = false;
                 // Messages sent while the turn was starting were waiting for it: say which didn't go.
-                let unsent: Vec<String> = self.held.drain(..).map(|i| input_text(&i)).collect();
+                let unsent: Vec<String> = (self.held.drain(..))
+                    .chain(self.after_stop.drain(..))
+                    .map(|i| input_text(&i))
+                    .collect();
                 let e = if unsent.is_empty() {
                     e
                 } else {
@@ -1895,7 +1919,16 @@ impl Session {
         }
         out.events.push(AgentEvent::TurnComplete { error });
         // Messages that missed this turn start the next one, and answer its plan.
-        let mut late = std::mem::take(&mut self.after_turn).into_iter();
+        let mut late = std::mem::take(&mut self.after_turn);
+        // Stopped, only what was sent since does.
+        if self.stopped.is_some() && self.stopped.as_deref() == turn["id"].as_str() {
+            if !late.is_empty() {
+                out.events.push(AgentEvent::Notice(unread(&late)));
+            }
+            late.clear();
+        }
+        late.append(&mut self.after_stop);
+        let mut late = late.into_iter();
         if let Some(first) = late.next() {
             let m = self.turn_start(first);
             out.send.push(m);
@@ -4206,6 +4239,39 @@ mod tests {
         assert!(out.send.is_empty() && out.events.is_empty());
         let out = s.incoming(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"new","status":"completed","items":[]}}}));
         assert_eq!(out.send[0]["params"]["input"][0]["text"], "more");
+    }
+
+    /// A message Codex refused because its turn was ending would start the next one: not after a
+    /// Stop, which came later. One sent after the Stop does.
+    #[test]
+    fn a_stop_holds_what_the_turn_never_took_and_not_what_comes_after_it() {
+        let done = json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"turn-1","status":"interrupted","items":[]}}});
+        let refused = |id: &Value| json!({"id":id,"error":{"code":-32600,"message":"no active turn to steer"}});
+        let says = |out: &Out| {
+            (out.events.iter()).any(|e| matches!(e, AgentEvent::Notice(n) if n.contains("before")))
+        };
+        for stopped_first in [true, false] {
+            let mut s = session("t", false);
+            s.turn = Turn::Running("turn-1".into());
+            let steer = s.command(prompt("before")).send[0]["id"].clone();
+            s.command(Command::Interrupt);
+            let outs = if stopped_first {
+                [s.incoming(&done), s.incoming(&refused(&steer))]
+            } else {
+                [s.incoming(&refused(&steer)), s.incoming(&done)]
+            };
+            assert!(outs.iter().all(|o| o.send.is_empty()), "nothing starts");
+            assert!(outs.iter().any(says), "and it says what wasn't read");
+            assert_eq!(s.turn, Turn::Idle);
+        }
+
+        let mut s = session("t", false);
+        s.turn = Turn::Running("turn-1".into());
+        s.command(Command::Interrupt);
+        assert!(s.command(prompt("do this instead")).send.is_empty());
+        let out = s.incoming(&done);
+        assert_eq!(out.send[0]["method"], "turn/start");
+        assert_eq!(out.send[0]["params"]["input"][0]["text"], "do this instead");
     }
 
     #[test]

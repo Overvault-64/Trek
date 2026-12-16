@@ -1,5 +1,6 @@
 //! The follow-ups queued behind a running turn, each in its own row above the prompt: moved up or
-//! down, taken back into the prompt to change, or removed. The row's controls show as the pointer
+//! down, sent now, taken back into the prompt to change, or removed. One another thread's agent
+//! sent says whose it is, and isn't the user's to change. The row's controls show as the pointer
 //! comes to it, so a queue reads as a list of what's coming and nothing else.
 
 use super::Composer;
@@ -10,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 use trek_core::orchestrate::Consult;
+use trek_core::queue::Queued;
 
 /// A queued follow-up being changed in the prompt. It's off the queue meanwhile, so it can't go
 /// out half-edited as the turn ends; sending puts it back where it was.
@@ -17,7 +19,7 @@ pub(super) struct QueueEdit {
     pub(super) thread: String,
     ix: usize,
     /// As it was queued: back in its place on cancel.
-    original: (String, Vec<PathBuf>),
+    original: Queued,
     /// What the prompt held before: back once it's put away.
     draft: (String, Vec<PathBuf>),
     /// The consultants picked and Restate first as they were: a message that asked for them brings
@@ -51,6 +53,25 @@ pub(super) fn first_line(text: &str, images: usize) -> String {
     }
 }
 
+/// What a row shows of a queued message.
+struct Row {
+    text: String,
+    images: usize,
+    /// The thread whose agent sent it.
+    from: Option<String>,
+}
+
+/// Whose a message is that the user didn't write: the thread its sender was, by its name then.
+pub(super) fn sender_label(name: &str, muted: Hsla) -> AnyElement {
+    div()
+        .flex_none()
+        .max_w(px(180.))
+        .truncate()
+        .text_color(muted)
+        .child(format!("From {name}"))
+        .into_any_element()
+}
+
 impl Composer {
     /// `edit_queued`, for tests: the row's pencil.
     #[cfg(any(test, feature = "test-support"))]
@@ -74,7 +95,17 @@ impl Composer {
     ) {
         self.cancel_queue_edit(window, cx);
         self.cancel_edit(window, cx);
-        let Some((text, images)) = self
+        // An agent's isn't the user's to write over.
+        if self
+            .workspace
+            .read(cx)
+            .live
+            .get(thread)
+            .is_none_or(|l| l.queued.get(ix).is_none_or(|q| q.from_agent()))
+        {
+            return;
+        }
+        let Some(Queued { text, images, from }) = self
             .workspace
             .update(cx, |ws, cx| ws.queue_take(thread, ix, cx))
         else {
@@ -84,7 +115,11 @@ impl Composer {
         self.queue_edit = Some(QueueEdit {
             thread: thread.to_string(),
             ix,
-            original: (text.clone(), images.clone()),
+            original: Queued {
+                text: text.clone(),
+                images: images.clone(),
+                from,
+            },
             draft,
             asks: (self.consult.clone(), self.restate),
         });
@@ -117,9 +152,8 @@ impl Composer {
             return;
         };
         if self.workspace.read(cx).queue_waits(&e.thread) {
-            let (text, images) = e.original;
             self.workspace
-                .update(cx, |ws, cx| ws.queue_put(&e.thread, e.ix, text, images, cx));
+                .update(cx, |ws, cx| ws.queue_put(&e.thread, e.ix, e.original, cx));
             (self.consult, self.restate) = e.asks;
             self.bring_back_draft(e.draft, window, cx);
         } else {
@@ -158,9 +192,9 @@ impl Composer {
         let Some(e) = self.queue_edit.take() else {
             return false;
         };
-        let (text, images) = (text.to_string(), images.to_vec());
+        let message = Queued::new(text, images.to_vec());
         self.workspace
-            .update(cx, |ws, cx| ws.queue_put(&e.thread, e.ix, text, images, cx));
+            .update(cx, |ws, cx| ws.queue_put(&e.thread, e.ix, message, cx));
         (self.consult, self.restate) = e.asks;
         self.bring_back_draft(e.draft, window, cx);
         cx.notify();
@@ -199,13 +233,14 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ws = self.workspace.read(cx);
-        let queued: Vec<(String, usize)> = ws
-            .live
-            .get(id)?
-            .queued
-            .iter()
-            .map(|(text, images)| (first_line(text, images.len()), images.len()))
+        let queued: Vec<Row> = (ws.live.get(id)?.queued.iter())
+            .map(|q| Row {
+                text: first_line(&q.text, q.images.len()),
+                images: q.images.len(),
+                from: q.from.as_ref().map(|f| f.name.clone()),
+            })
             .collect();
+        let sends = ws.cant_send_now(id).is_none();
         let editing = self
             .queue_edit
             .as_ref()
@@ -213,7 +248,7 @@ impl Composer {
             .map(|e| {
                 (
                     e.ix.min(queued.len()),
-                    first_line(&e.original.0, e.original.1.len()),
+                    first_line(&e.original.text, e.original.images.len()),
                 )
             });
         if queued.is_empty() && editing.is_none() {
@@ -224,7 +259,7 @@ impl Composer {
         let mut rows: Vec<AnyElement> = queued
             .into_iter()
             .enumerate()
-            .map(|(ix, (text, images))| self.queue_row(id, ix, total, text, images, compact, cx))
+            .map(|(ix, row)| self.queue_row(id, ix, total, row, sends, compact, cx))
             .collect();
         if let Some((at, text)) = editing {
             rows.insert(at, self.editing_row(text, cx));
@@ -257,8 +292,8 @@ impl Composer {
         id: &str,
         ix: usize,
         total: usize,
-        text: String,
-        images: usize,
+        Row { text, images, from }: Row,
+        sends: bool,
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -271,6 +306,8 @@ impl Composer {
             }
         };
         let (edit_id, drop_ws, drop_id) = (id.to_string(), self.workspace.clone(), id.to_string());
+        let (send_ws, send_id) = (drop_ws.clone(), drop_id.clone());
+        let mine = from.is_none();
         h_flex()
             .id(("queue-row", ix))
             .test_support()
@@ -298,6 +335,7 @@ impl Composer {
                     if images == 1 { "" } else { "s" }
                 )))
             })
+            .children(from.map(|name| sender_label(&name, muted)))
             // Shown with the pointer on the row; laid out always, so nothing moves as it comes.
             .child(
                 h_flex()
@@ -325,16 +363,33 @@ impl Composer {
                                 .on_click(moved(ix + 1)),
                         )
                     })
-                    .child(
-                        Button::new(("queue-edit", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::new(crate::assets::Lucide::Pencil).text_color(muted))
-                            .tooltip("Edit")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.edit_queued(&edit_id, ix, window, cx)
-                            })),
-                    )
+                    .when(sends, |el| {
+                        el.child(
+                            Button::new(("queue-send", ix))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(crate::assets::Lucide::Send).text_color(muted))
+                                .tooltip("Send now")
+                                .on_click(move |_, _, cx| {
+                                    // Gone, or held, since the row was drawn: the rows say so.
+                                    send_ws.update(cx, |ws, cx| {
+                                        let _ = ws.queue_send_now(&send_id, ix, cx);
+                                    })
+                                }),
+                        )
+                    })
+                    .when(mine, |el| {
+                        el.child(
+                            Button::new(("queue-edit", ix))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(crate::assets::Lucide::Pencil).text_color(muted))
+                                .tooltip("Edit")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.edit_queued(&edit_id, ix, window, cx)
+                                })),
+                        )
+                    })
                     .child(
                         Button::new(("queue-remove", ix))
                             .ghost()

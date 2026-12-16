@@ -2,7 +2,7 @@
 //! messages that wait for the reset, resuming at the reset, snoozing until it, and the handoff
 //! to another agent.
 
-use super::{Command, Workspace, WorkspaceEvent};
+use super::{Command, Workspace, WorkspaceEvent, follow_ups};
 use gpui_kit::{Context, Task};
 use std::path::Path;
 use std::rc::Rc;
@@ -160,7 +160,7 @@ impl Workspace {
         }
         let now = self.now();
         let (resuming, queued) = match self.live.get_mut(id) {
-            Some(l) => (l.resuming.take(), std::mem::take(&mut l.queued)),
+            Some(l) => (l.resuming.take(), follow_ups::take_to_wait(l)),
             None => (None, vec![]),
         };
         let tries = resuming.as_ref().map_or(0, |r| r.tries + 1);
@@ -192,11 +192,7 @@ impl Workspace {
         pause
             .queued
             .extend(resuming.as_ref().and_then(|r| r.sent.clone()));
-        pause.queued.extend(
-            queued
-                .into_iter()
-                .map(|(text, images)| Queued { text, images }),
-        );
+        pause.queued.extend(queued);
         if muse_stopped {
             (pause.queued)
                 .retain(|q| trek_core::bots::muse_control::said_by_muse(&q.text).is_none());
@@ -227,6 +223,7 @@ impl Workspace {
             t.paused = Some(pause);
             t.run_state = RunState::Idle;
         });
+        self.keep_agents_queue();
         self.hand_back(id, handed_back, cx);
         if let Some(l) = self.live.get_mut(id) {
             l.revision += 1;
@@ -589,7 +586,8 @@ impl Workspace {
         trek_core::google::check(&t.agent, t.cwd.as_deref(), Driver::Schedule).err()
     }
 
-    /// Call the scheduled resume off. What was queued for it goes back to the composer.
+    /// Call the scheduled resume off. What was queued for it goes back to the composer (what
+    /// agents sent waits above it, as after any stop).
     pub fn cancel_resume(&mut self, id: &str, cx: &mut Context<Self>) {
         let queued = self.pause(id).map(|p| p.queued.clone()).unwrap_or_default();
         self.update_pause(id, cx, |p| {
@@ -599,7 +597,8 @@ impl Workspace {
         self.hand_back(id, queued, cx);
     }
 
-    /// Take one message off the queue for the reset; it goes back to the composer.
+    /// Take one message off the queue for the reset. The user's goes back to the composer; an
+    /// agent's is removed, with a toast to take that back.
     pub fn unqueue_for_reset(&mut self, id: &str, ix: usize, cx: &mut Context<Self>) {
         let Some(q) = self.pause(id).and_then(|p| p.queued.get(ix).cloned()) else {
             return;
@@ -607,6 +606,9 @@ impl Workspace {
         self.update_pause(id, cx, |p| {
             p.queued.remove(ix);
         });
+        if q.from_agent() {
+            return self.say_removed(id, ix, q, cx);
+        }
         self.hand_back(id, vec![q], cx);
     }
 
@@ -623,24 +625,6 @@ impl Workspace {
                 let q = p.queued.remove(ix);
                 p.queued.insert(to, q);
             }
-        });
-    }
-
-    fn hand_back(&mut self, id: &str, queued: Vec<Queued>, cx: &mut Context<Self>) {
-        if queued.is_empty() {
-            return;
-        }
-        let text = queued
-            .iter()
-            .map(|q| trek_core::bots::muse_control::to_compose(&q.text))
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let images = queued.into_iter().flat_map(|q| q.images).collect();
-        cx.emit(WorkspaceEvent::RestoreQueued {
-            thread: id.to_string(),
-            text,
-            images,
         });
     }
 
@@ -689,18 +673,17 @@ impl Workspace {
     pub(super) fn send_while_paused(
         &mut self,
         id: &str,
-        text: String,
-        images: Vec<std::path::PathBuf>,
+        message: Queued,
         cx: &mut Context<Self>,
-    ) -> Option<(String, Vec<std::path::PathBuf>)> {
+    ) -> Option<Queued> {
         let Some(pause) = self.pause(id).cloned() else {
-            return Some((text, images));
+            return Some(message);
         };
         // One no schedule may run tries again now, by hand, rather than wait for the reset. One
         // waiting for the connection is the user trying again too.
         if pause.resets_at.is_some() && !pause.offline && !self.held_from_schedules(id) {
             self.update_pause(id, cx, |p| {
-                p.queued.push(Queued { text, images });
+                p.queued.push(message);
                 p.resume = true;
             });
             return None;
@@ -712,10 +695,10 @@ impl Workspace {
             self.recovery_over(id);
         }
         if pause.queued.is_empty() {
-            return Some((text, images));
+            return Some(message);
         }
         let mut pause = pause;
-        pause.queued.push(Queued { text, images });
+        pause.queued.push(message);
         pause.tries = 0;
         self.send_resume(id, &pause, cx);
         None
@@ -889,18 +872,17 @@ impl Workspace {
         let running = self.turn_running(id);
         let live = self.live.entry(id.to_string()).or_default();
         if running {
-            live.queued.push((first.text, first.images));
+            live.queued.push(first);
         } else {
             live.resuming = Some(Resuming {
                 sent: (!pause.queued.is_empty()).then(|| first.clone()),
                 tries: pause.tries,
             });
-            self.send_to(id, first.text, first.images, cx);
+            self.deliver(id, first, None, true, cx);
         }
-        let live = self.live.entry(id.to_string()).or_default();
-        live.queued.extend(messages.map(|q| (q.text, q.images)));
-        live.revision += 1;
-        cx.notify();
+        (self.live.entry(id.to_string()).or_default().queued).extend(messages);
+        self.keep_agents_queue();
+        self.queue_changed(id, cx);
     }
 
     /// At launch: resumes that came due while Trek was closed go once it's up, with a word.

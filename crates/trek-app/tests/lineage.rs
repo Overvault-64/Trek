@@ -416,20 +416,26 @@ fn thread_tools_reach_only_threads_the_agent_started() {
                 .contains("didn't start")
         );
         assert!(
-            trek.update(cx, |ws, cx| ws.send_to_thread(&other, &new, Some("hi"), cx))
+            trek.update(cx, |ws, cx| ws.send_to_thread(&other, &new, Some("hi"), None, cx))
                 .unwrap_err()
                 .contains("didn't start")
         );
         // Nor can the starter reach a thread of the user's it didn't start.
         assert!(
-            trek.update(cx, |ws, cx| ws.send_to_thread(&id, &other, Some("hi"), cx))
+            trek.update(cx, |ws, cx| ws.send_to_thread(&id, &other, Some("hi"), None, cx))
                 .unwrap_err()
                 .contains("didn't start")
         );
-        // While it works, a follow-up waits for its turn.
+        // While it works, a follow-up can wait for its turn to end.
         let sent = trek
             .update(cx, |ws, cx| {
-                ws.send_to_thread(&id, &new, Some("and then the docs"), cx)
+                ws.send_to_thread(
+                    &id,
+                    &new,
+                    Some("and then the docs"),
+                    Some("after_turn"),
+                    cx,
+                )
             })
             .unwrap();
         assert!(sent["note"].as_str().unwrap().contains("waits"), "{sent}");
@@ -453,7 +459,7 @@ fn thread_tools_reach_only_threads_the_agent_started() {
             ws.reload(cx);
         });
         let refused = trek
-            .update(cx, |ws, cx| ws.send_to_thread(&id, &new, Some("hi"), cx))
+            .update(cx, |ws, cx| ws.send_to_thread(&id, &new, Some("hi"), None, cx))
             .unwrap_err();
         assert!(
             refused.contains("only message threads you started"),
@@ -472,6 +478,7 @@ fn thread_tools_reach_only_threads_the_agent_started() {
                 &id,
                 &asking,
                 Some("yes"),
+                None,
                 cx
             ))
             .unwrap_err()
@@ -787,7 +794,7 @@ fn a_message_to_a_thread_whose_worktree_is_gone_is_refused() {
         remove_worktree(&trek, cx, &new);
         let err = trek
             .update(cx, |ws, cx| {
-                ws.send_to_thread(&id, &new, Some("Stop here: it's merged."), cx)
+                ws.send_to_thread(&id, &new, Some("Stop here: it's merged."), None, cx)
             })
             .unwrap_err();
         assert!(err.contains("worktree folder is gone"), "{err}");
@@ -829,7 +836,7 @@ fn a_message_held_for_a_missing_worktree_doesnt_keep_its_thread_at_work() {
         assert_eq!(state(&trek, cx, &new), ThreadState::Paused);
         let sent = trek
             .update(cx, |ws, cx| {
-                ws.send_to_thread(&id, &new, Some("Stop here: it's merged."), cx)
+                ws.send_to_thread(&id, &new, Some("Stop here: it's merged."), None, cx)
             })
             .expect("kept for the reset");
         assert_eq!(sent["status"], "paused", "{sent}");
@@ -983,7 +990,7 @@ fn threads_wake_their_starter_as_asked_and_again_after_each_message() {
         // Stopped by the user: no news. A message from its starter wakes it again when it's done.
         assert_eq!(trek.read(cx, |ws, _| wakes_in(ws, &id)), 1);
         trek.update(cx, |ws, cx| {
-            ws.send_to_thread(&id, &asking, Some("explain the startup instead"), cx)
+            ws.send_to_thread(&id, &asking, Some("explain the startup instead"), None, cx)
         })
         .unwrap();
         let caller = id.clone();

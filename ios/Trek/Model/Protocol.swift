@@ -1127,6 +1127,7 @@ nonisolated enum ClientMessage {
     case useReset(creditId: String)
     /// `text`: the message as shown, so one that went out meanwhile isn't touched.
     case queueAction(threadId: String, index: Int, reset: Bool, text: String, edit: String?)
+    case queueSend(threadId: String, index: Int, text: String)
     case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?)
     case backgroundOutput(threadId: String, taskId: String)
     case stopBackground(threadId: String, taskId: String)
@@ -1311,7 +1312,7 @@ nonisolated enum ClientMessage {
         case .updatePhone(let version):
             o = ["type": "update_phone"]
             if let version { o["version"] = version }
-        case .useReset, .queueAction, .attachment, .backgroundOutput, .stopBackground, .icon, .noteAsset, .addNoteImage, .noteFile,
+        case .useReset, .queueAction, .queueSend, .attachment, .backgroundOutput, .stopBackground, .icon, .noteAsset, .addNoteImage, .noteFile,
              .cardAction:
             o = parityJSON
         case .media, .contextCard, .turnPreview, .sendConsult:

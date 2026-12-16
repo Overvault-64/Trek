@@ -17,6 +17,7 @@ const FEATURES = [
   'failed_checks',
   'background',
   'queue_action',
+  'queue_send',
   'sub_agents',
   'sub_agent_view',
   'switch_preview',
@@ -93,7 +94,7 @@ export function seed(demo) {
     Object.assign(work, {
       background: ['pnpm dev'],
       background_tasks: [{ id: 'bg-dev', kind: 'shell', title: 'pnpm dev', line: 'GET /api/health 200 in 4ms', since: now - 18 * MIN, readable: true, stoppable: true }],
-      queued: [{ text: 'Then update the build section of the README.' }, { text: 'And open a pull request against main.' }],
+      queued: [{ text: 'Then update the build section of the README.' }, { text: 'Leave the release script as it is.', from: 'Plan the release' }],
       shares_folder: true,
       context: { used: 61_200, window: 200_000, percent: 31 },
     });
@@ -686,7 +687,10 @@ export default {
     if (at == null || queued[at].text !== msg.text) throw fail('conflict', 'That message isn’t queued any more');
     let taken = null;
     if (msg.action?.kind === 'edit') queued[at] = { ...queued[at], text: msg.action.text };
-    else taken = queued.splice(at, 1)[0].text;
+    else {
+      const [gone] = queued.splice(at, 1);
+      if (!gone.from && msg.action?.kind !== 'send') taken = gone.text;
+    }
     demo.update(t.id, { queued: queued.length ? queued : undefined });
     return taken == null ? ACK : { type: 'ack', text: taken };
   },

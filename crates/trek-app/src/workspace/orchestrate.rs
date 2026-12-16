@@ -22,6 +22,7 @@ use trek_core::limit::LimitScope;
 use trek_core::orchestrate::{
     self as orch, MAX_DEPTH, MAX_PER_REQUEST, MAX_RUNNING, Mode, Outcome, Report,
 };
+use trek_core::queue::Queued;
 use trek_core::store::{Item, Thread, ToolStatus, now_ms};
 use trek_core::{AgentId, Effort, HandHolding, RunState};
 
@@ -839,7 +840,8 @@ impl Workspace {
             status: ToolStatus::Running,
         };
         self.push_row(caller, row, cx);
-        self.send_to(&id, orch::child_prompt(mode, prompt), vec![], cx);
+        let first = Queued::sent_by(self.sender(caller), orch::child_prompt(mode, prompt));
+        self.deliver(&id, first, None, false, cx);
         Ok(id)
     }
 
@@ -1189,9 +1191,10 @@ impl Workspace {
         let busy = self.live.get(child).is_some_and(|l| {
             l.turn_started.is_some()
                 || l.background_agents().next().is_some()
-                || !l.queued.is_empty()
+                // Not what an agent sent and a stop or a failure left: that waits for the user.
+                || l.queued.iter().any(|q| !q.from_agent())
                 || l.preparing
-        });
+        }) || (self.queued(child) > 0 && self.holds_queue(child));
         match t.run_state {
             RunState::NeedsYou => TaskState::NeedsYou,
             _ if busy => TaskState::Running,
@@ -1505,6 +1508,7 @@ impl Workspace {
             live.lose_background();
             live.revision += 1;
         }
+        self.keep_agents_queue();
         self.retire_ipc_session(child);
         self.persist_items(child, cx);
         // Paused at its usage limit, it mustn't take the task back up at the reset.
@@ -1927,7 +1931,7 @@ impl Workspace {
         let idle = self.live.get(parent).is_none_or(|l| {
             l.turn_started.is_none()
                 && l.background_agents().next().is_none()
-                && l.queued.is_empty()
+                && l.queued.iter().all(|q| q.from_agent())
                 && !l.preparing
         });
         let waiting = !self.running_children(parent).is_empty()

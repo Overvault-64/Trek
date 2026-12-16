@@ -23,12 +23,25 @@ extension MockHost {
                 if let edit {
                     queued[places[index]].text = edit
                 } else {
-                    taken = queued.remove(at: places[index]).text
+                    let gone = queued.remove(at: places[index])
+                    if gone.from == nil { taken = gone.text }
                 }
                 t.queued = queued.isEmpty ? nil : queued
             }
             if gone { return deliver(.error(re: id, code: .conflict, message: "That message isn't queued any more")) }
             deliver(.ack(re: id, threadId: nil, text: taken))
+        case .queueSend(let tid, let index, let text):
+            var gone = true
+            update(tid) { t in
+                var queued = t.queued ?? []
+                let places = queued.indices.filter { queued[$0].reset != true }
+                guard index < places.count, queued[places[index]].text == text else { return }
+                gone = false
+                queued.remove(at: places[index])
+                t.queued = queued.isEmpty ? nil : queued
+            }
+            if gone { return deliver(.error(re: id, code: .conflict, message: "That message isn't queued any more")) }
+            deliver(.ack(re: id, threadId: nil, text: nil))
         case .attachment(let tid, let itemId, let index, let maxPx):
             guard let (data, w, h) = DemoMac.attachment(index, maxPx: min(maxPx ?? 2048, 2048)) else { return }
             let a = Attachment(threadId: tid, itemId: itemId, index: index, mime: "image/jpeg", data: data.base64EncodedString(), width: w, height: h)

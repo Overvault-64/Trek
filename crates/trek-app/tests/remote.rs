@@ -3694,9 +3694,9 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
         trek.wait_done(cx, &id, RunState::Idle).await;
         trek.update(cx, |ws, _| {
             let live = ws.live.get_mut(&id).unwrap();
-            live.queued.push(("then write the docs".into(), vec![]));
+            live.queued.push(trek_core::queue::Queued::new("then write the docs", vec![]));
             live.queued
-                .push(("and open a PR".into(), vec!["/tmp/shot.png".into()]));
+                .push(trek_core::queue::Queued::new("and open a PR", vec!["/tmp/shot.png".into()]));
             let mut pause = trek_core::limit::Pause::new(
                 "limit".into(),
                 Some(ws.now() + 60_000),
@@ -3704,10 +3704,9 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
                 0,
                 true,
             );
-            pause.queued.push(trek_core::limit::Queued {
-                text: "carry on".into(),
-                images: vec![],
-            });
+            pause
+                .queued
+                .push(trek_core::limit::Queued::new("carry on", vec![]));
             ws.threads.iter_mut().find(|t| t.id == id).unwrap().paused = Some(pause);
             ws.threads_gen += 1;
         });
@@ -3759,7 +3758,7 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
             ws.live[&id]
                 .queued
                 .iter()
-                .map(|(t, i)| (t.clone(), i.len()))
+                .map(|q| (q.text.clone(), q.images.len()))
                 .collect()
         });
         assert_eq!(

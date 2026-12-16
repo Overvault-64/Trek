@@ -29,6 +29,7 @@ pub mod muse_control;
 mod muse_deeds;
 mod muse_looks;
 mod node_setup;
+mod old_drafts;
 mod orchestrate;
 mod paper;
 pub mod permission_requests;
@@ -99,6 +100,7 @@ use trek_agents::{
 use trek_core::catalog::{self, ModelInfo};
 use trek_core::detect::{Availability, DetectedAgent};
 use trek_core::import::ImportSummary;
+use trek_core::queue::{self, Queued};
 use trek_core::rewind::Reopen;
 use trek_core::settings::{FollowUp, Settings};
 use trek_core::store::{
@@ -444,8 +446,14 @@ pub struct LiveThread {
     /// A live group the user opened from the working bar: it shows in the transcript instead,
     /// open, with the call they clicked open too (`open_live_group`).
     pub opened: Option<crate::activity::Opened>,
-    /// Follow-ups held while a turn runs (`FollowUp::Queue`), sent one per finished turn.
-    pub queued: Vec<(String, Vec<PathBuf>)>,
+    /// Messages waiting to go: the user's follow-ups held while a turn runs (`FollowUp::Queue`),
+    /// sent one per finished turn, and what other threads' agents sent (`follow_ups`).
+    pub queued: Vec<Queued>,
+    /// The user stopped the last turn (or the running one): what agents sent waits for the user
+    /// (`follow_ups`), until a message starts a turn.
+    stopped: bool,
+    /// The running turn was told to stop for an agent's message, which goes as it has.
+    stop_first: bool,
     /// The turn running is a wake-up Trek sent while `queued` was left over from a turn that
     /// failed or stopped: those were written for that turn and don't follow this one out. They
     /// go back to the composer once the thread is on screen (`hand_back_queued`).
@@ -453,7 +461,7 @@ pub struct LiveThread {
     /// Follow-ups a failed turn left queued, set aside when the messages held for an agent
     /// update went without them: back to the composer once the thread is on screen
     /// (`hand_back_queued`).
-    left_over: Vec<(String, Vec<PathBuf>)>,
+    left_over: Vec<Queued>,
     /// Sub-agents launched this turn (and those still out from earlier ones), keyed by the tool
     /// call that started them.
     pub tasks: Vec<SubTask>,
@@ -2036,8 +2044,7 @@ pub enum UndoAction {
     Requeue {
         thread: String,
         ix: usize,
-        text: String,
-        images: Vec<PathBuf>,
+        message: Queued,
     },
     /// Put `paths` (relative to the top folder of `repo`) back as they were before a restore
     /// (`Restored::undo`, or the undo kept before a review's Undo); other files are left as they are.
@@ -3158,6 +3165,9 @@ impl Workspace {
             this.load_interrupted(cx);
         }
         this.load_unsent(alone);
+        if alone {
+            this.sort_old_drafts(cx);
+        }
         this.refresh_all_verification(cx);
         // Trek opens on a new thread in no project: which folder it works in is picked, not
         // guessed from whichever project happens to be first.
@@ -6176,6 +6186,21 @@ impl Workspace {
         follow: Option<FollowUp>,
         cx: &mut Context<Self>,
     ) {
+        self.deliver(id, Queued::new(text, images), follow, true, cx);
+    }
+
+    /// `send_as` for a message that may be another agent's (`Queued::from`). `along`: if it starts
+    /// a turn, what agents had sent and was left waiting goes with it (`follow_ups`). Not for one
+    /// that comes out of the queue itself: the rest keep their turns.
+    fn deliver(
+        &mut self,
+        id: &str,
+        message: Queued,
+        follow: Option<FollowUp>,
+        along: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Queued { text, images, from } = message;
         // The user's own typing, not a message Trek or another agent is sending (`send_typed`).
         let typed = std::mem::take(&mut self.typed_reply);
         // What agents were given in secret stays out of every message, whoever sends it (an
@@ -6234,10 +6259,7 @@ impl Workspace {
                 };
                 self.agent_updates.held.insert(id.clone(), left);
             }
-            let live = self.live.entry(id).or_default();
-            live.queued.push((text, images));
-            live.revision += 1;
-            cx.notify();
+            self.queue_push(&id, Queued { text, images, from }, cx);
             return;
         }
         if let Some(reply) = self.run_builtin_command(Some(&id), &text, cx) {
@@ -6315,20 +6337,26 @@ impl Workspace {
             .get(&id)
             .is_some_and(|l| l.turn_started.is_some() && l.commands.is_some());
         // Paused at a usage limit: it goes when the limit resets.
-        let (text, images) = match running {
-            false => match self.send_while_paused(&id, text, images, cx) {
+        let message = Queued { text, images, from };
+        let message = match running {
+            false => match self.send_while_paused(&id, message, cx) {
                 Some(message) => message,
                 None => return,
             },
-            true => (text, images),
+            true => message,
         };
         if running && follow.unwrap_or(self.settings.general.follow_up) == FollowUp::Queue {
-            let live = self.live.entry(id.clone()).or_default();
-            live.queued.push((text, images));
-            live.revision += 1;
-            cx.notify();
+            self.queue_push(&id, message, cx);
             return;
         }
+        let waited = (along && !running)
+            .then(|| self.takes_along(&id, &message))
+            .flatten();
+        let Queued {
+            text,
+            images,
+            from: sender,
+        } = message;
         let resume = self.resume_point(&id);
         // Where the session stands isn't known yet (an imported thread, or one an older Trek
         // kept): it's read from the agent's files before the message goes, or a rewind to it
@@ -6372,6 +6400,17 @@ impl Workspace {
                 item: item.to_string(),
             });
         }
+        // Under the message it goes with: a rewind to that one takes back both, as the agent's
+        // session then knows neither.
+        if let Some(w) = &waited {
+            live.items.push(Item::User {
+                text: w.text.clone(),
+                images: w.images.iter().map(|p| p.display().to_string()).collect(),
+                at: Some(now_ms()),
+                resume: None,
+                aside: true,
+            });
+        }
         live.streaming = None;
         live.reasoning = None;
         // A turn starting: the message it starts from (a review of its changes may open there).
@@ -6384,6 +6423,11 @@ impl Workspace {
             live.turn_error = false;
             live.wrap_up = None;
             live.stopped_out = None;
+            live.stop_first = false;
+            // Going on again, unless it's only told that what it had sent out is done.
+            if !trek_core::orchestrate::is_wake(&text) {
+                live.stopped = false;
+            }
             live.quiet_turn = false;
             live.self_started = false;
             live.muse_turn = muse_turn;
@@ -6413,8 +6457,17 @@ impl Workspace {
                 cx,
             );
             self.persist_items(&id, cx);
+            self.keep_agents_queue();
             return;
         }
+        let (text, mut images) = match &waited {
+            Some(w) => {
+                let goes_on = self.goes_on_with(&text);
+                (queue::with_waiting(w, &text, goes_on), images)
+            }
+            None => (text, images),
+        };
+        images.extend(waited.iter().flat_map(|w| w.images.clone()));
         let text = self.resume_prompt(&id, text);
         crate::privacy::count_agent(self, &id);
         self.dispatch(&id, Command::Prompt { text, images });
@@ -6430,6 +6483,16 @@ impl Workspace {
             t.last_seen_at = t.updated_at;
         });
         self.persist_items(&id, cx);
+        // It's in the transcript now: no longer kept as waiting.
+        if let Some(from) = sender.or_else(|| waited.and_then(|w| w.from)) {
+            // The thread that sent it hears how this goes, however long it had waited.
+            if (self.thread(&id))
+                .is_some_and(|t| t.notify_starter && t.started_by.as_ref() == Some(&from.thread))
+            {
+                self.awaited.insert(id.clone());
+            }
+            self.keep_agents_queue();
+        }
     }
 
     /// The agent restated the request and got it right: it goes ahead, with whatever else the
@@ -6510,14 +6573,10 @@ impl Workspace {
             && self.live.get(id).is_some_and(|l| l.turn_started.is_none())
         {
             self.muse_look_again(id, cx);
-            let Some((text, images)) = self
-                .live
-                .get_mut(id)
-                .and_then(|l| (!l.queued.is_empty()).then(|| l.queued.remove(0)))
-            else {
+            let Some(message) = self.next_queued(id, true) else {
                 break;
             };
-            self.send_to(id, text, images, cx);
+            self.deliver(id, message, None, false, cx);
         }
         // Ready to go but for an agent update that started meanwhile (its worktree or history
         // came in while it ran): held for it, so they go once it's done (`agent_released`).
@@ -7898,25 +7957,34 @@ impl Workspace {
             self.persist_items(id, cx);
             self.search_index_changed(cx);
             self.note_branch(id, turn_began, cx);
-            if self
-                .live
-                .get_mut(id)
-                .is_some_and(|l| std::mem::take(&mut l.hold_queue))
-            {
-                continue_queue = false;
+            let (hold, stop_first) = self.live.get_mut(id).map_or((false, false), |l| {
+                (
+                    std::mem::take(&mut l.hold_queue),
+                    std::mem::take(&mut l.stop_first),
+                )
+            });
+            if interrupted && !stop_first {
+                if let Some(l) = self.live.get_mut(id) {
+                    l.stopped = true;
+                }
             }
+            // Stopped for an agent's message: that goes now, whatever the turn ended on.
+            let first = stop_first
+                .then(|| self.next_queued_from_agents(id))
+                .flatten();
+            let stopped_for_it = first.is_some();
             // Restarted after a crash, or past its output limit: it carries on at once, and what
             // was queued follows that.
-            let next = if let Some(text) = recovery.as_ref().and_then(recover::Plan::resend) {
-                Some((text, vec![]))
+            let next = if first.is_some() {
+                first
+            } else if let Some(text) = recovery.as_ref().and_then(recover::Plan::resend) {
+                Some(Queued::new(text, vec![]))
             } else if continue_queue {
-                self.live
-                    .get_mut(id)
-                    .and_then(|l| (!l.queued.is_empty()).then(|| l.queued.remove(0)))
+                self.next_queued(id, !hold)
             } else {
                 None
             };
-            if !continue_queue && viewing && recovery.is_none() {
+            if (!continue_queue || hold) && viewing && recovery.is_none() && !stopped_for_it {
                 self.restore_queued(id, cx);
             }
             // A sub-agent reports how its turn ended; a parent stopped by the user isn't woken.
@@ -7945,9 +8013,9 @@ impl Workspace {
             if interrupted {
                 self.forget_wakes(id);
             }
-            if let Some((text, images)) = next {
-                // The thread keeps going with the user's queued follow-up: not "finished" yet.
-                self.send_to(id, text, images, cx);
+            if let Some(message) = next {
+                // The thread keeps going with a queued follow-up: not "finished" yet.
+                self.deliver(id, message, None, false, cx);
             } else {
                 self.maybe_auto_title(id, cx);
                 // Waiting on its sub-agents, it isn't done: it says so when it is.
@@ -8118,26 +8186,11 @@ impl Workspace {
         }));
     }
 
-    /// Put queued follow-ups back into the composer (the thread must be on screen).
+    /// Put the user's queued follow-ups back into the composer (the thread must be on screen).
+    /// What agents sent stays queued.
     fn restore_queued(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(queued) = self.live.get_mut(id).map(|l| std::mem::take(&mut l.queued)) else {
-            return;
-        };
-        if queued.is_empty() {
-            return;
-        }
-        let text = queued
-            .iter()
-            .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let images = queued.into_iter().flat_map(|(_, images)| images).collect();
-        cx.emit(WorkspaceEvent::RestoreQueued {
-            thread: id.to_string(),
-            text,
-            images,
-        });
+        let mine = self.take_mine(id);
+        self.hand_back(id, mine, cx);
     }
 
     /// Follow-ups held for a turn that stopped or failed while `id` was off screen go back to the
@@ -8153,18 +8206,7 @@ impl Workspace {
             .map(|l| std::mem::take(&mut l.left_over))
             .filter(|l| !l.is_empty())
         {
-            let text = left
-                .iter()
-                .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let images = left.into_iter().flat_map(|(_, images)| images).collect();
-            cx.emit(WorkspaceEvent::RestoreQueued {
-                thread: id.to_string(),
-                text,
-                images,
-            });
+            self.hand_back(id, left, cx);
         }
         // While its agent updates too: only messages sent meanwhile are held for that.
         if self.stale_queue(id) && !self.holds_queue(id) {
@@ -9037,10 +9079,21 @@ impl Workspace {
         self.respond(id, request_id, Decision::Allow, cx);
     }
 
+    /// Stop `id`, as the user's Stop does: nothing an agent had sent goes out after it by itself
+    /// (`follow_ups`).
     pub fn interrupt(&mut self, id: &str, cx: &mut Context<Self>) {
         if crate::machines::is_remote(id) {
             return self.machine_interrupt(id, cx);
         }
+        if let Some(live) = self.live.get_mut(id) {
+            live.stopped = true;
+            live.stop_first = false;
+        }
+        self.stop_turn(id, cx);
+    }
+
+    /// `interrupt`'s work, for an agent's message that asked for the stop too.
+    fn stop_turn(&mut self, id: &str, cx: &mut Context<Self>) {
         // A sub-agent the user stops between turns, while it waits on sub-agents of its own, has
         // no turn whose end would report that: it reports now, stopped. (Stopped from above, it
         // ends silently, `stop_task`.)
@@ -9134,7 +9187,12 @@ impl Workspace {
     /// next message starts a new one, from where this one stood.
     fn force_stop(&mut self, id: &str, cx: &mut Context<Self>) {
         tracing::warn!("{id}: the agent took no notice of a stop; ending its session");
+        // A message it was stopped for goes once the old session is gone, not into it.
+        let first = (self.live.get_mut(id)).is_some_and(|l| std::mem::take(&mut l.stop_first));
         self.stop_session(id, cx);
+        if first {
+            self.send_agents_queue(id, cx);
+        }
     }
 
     /// End `id`'s session, and every process of its, whether or not it's in a turn: one that's
@@ -10180,6 +10238,7 @@ impl Workspace {
             }
             live.revision += 1;
         }
+        self.keep_agents_queue();
         if cut {
             self.persist_items(id, cx);
         }
@@ -10636,9 +10695,8 @@ impl Workspace {
             UndoAction::Requeue {
                 thread,
                 ix,
-                text,
-                images,
-            } => self.queue_put(&thread, ix, text, images, cx),
+                message,
+            } => self.queue_put(&thread, ix, message, cx),
             UndoAction::Unarchive(id) => self.unarchive(&id, cx),
             // Not under a running turn: the agent's edits since would be lost under it.
             UndoAction::Unrestore { thread, .. } if self.turn_running(&thread) => {
@@ -10949,7 +11007,7 @@ impl Workspace {
                 || !self.running_children(id).is_empty()
                 || self.wakes.get(id).is_some_and(|w| !w.is_empty()),
             held: !live.held.is_empty()
-                || !live.queued.is_empty()
+                || (!live.queued.is_empty() && self.queue_waits(id))
                 || live.git_busy
                 || live.loading
                 || live.preparing,
@@ -12727,7 +12785,8 @@ fn whole_session(
 fn chat_at_work(l: &LiveThread) -> bool {
     (l.commands.is_some() && (l.turn_started.is_some() || l.background_agents().next().is_some()))
         || l.permissions.iter().any(|p| p.after_turn)
-        || !l.queued.is_empty()
+        // What agents sent is kept across a restart, and left as it is may wait for days.
+        || l.queued.iter().any(|q| !q.from_agent() || l.loading || l.preparing)
         || !l.left_over.is_empty()
 }
 

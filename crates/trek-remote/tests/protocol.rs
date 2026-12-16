@@ -1529,6 +1529,7 @@ fn parity_requests_and_replies() {
         r#"{"type":"use_reset","id":"1","credit_id":"rc-1"}"#,
         r#"{"type":"queue_action","id":"2","thread_id":"t","index":1,"text":"and open a PR","action":{"kind":"remove"}}"#,
         r#"{"type":"queue_action","id":"3","thread_id":"t","index":0,"reset":true,"text":"carry on","action":{"kind":"edit","text":"carry on, then stop"}}"#,
+        r#"{"type":"queue_action","id":"9","thread_id":"t","index":0,"text":"then the docs","action":{"kind":"send"}}"#,
         r#"{"type":"attachment","id":"4","thread_id":"t","item_id":"i12","index":0,"max_px":480}"#,
         r#"{"type":"background_output","id":"5","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"stop_background","id":"6","thread_id":"t","task_id":"b1"}"#,
@@ -1550,7 +1551,7 @@ fn parity_requests_and_replies() {
         .collect();
     assert_eq!(
         reads,
-        [false, false, false, true, true, false, true, true],
+        [false, false, false, false, true, true, false, true, true],
         "only reads may overtake"
     );
 

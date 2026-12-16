@@ -68,7 +68,7 @@ fn click_hovered(
 
 fn queued(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
     trek.read(cx, |ws, _| {
-        ws.live[id].queued.iter().map(|(t, _)| t.clone()).collect()
+        ws.live[id].queued.iter().map(|q| q.text.clone()).collect()
     })
 }
 

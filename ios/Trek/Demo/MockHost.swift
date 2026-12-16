@@ -274,7 +274,7 @@ final class MockHost: Backend {
             deliver(.pong(re: id))
         case .machineInfo:
             deliver(.machineInfo(re: id, MachineInfo(name: host.name, platform: platform)))
-        case .useReset, .queueAction, .attachment, .backgroundOutput, .stopBackground, .icon, .noteAsset, .addNoteImage, .noteFile:
+        case .useReset, .queueAction, .queueSend, .attachment, .backgroundOutput, .stopBackground, .icon, .noteAsset, .addNoteImage, .noteFile:
             takeParity(message, id: id)
         case .cardAction(let tid, let key, let action):
             takeCardAction(tid, key: key, action, id: id)

@@ -2089,8 +2089,22 @@ async fn session(
                         error.get_or_insert(err);
                     }
 
+                    let stopped = why == Stop::Error("Interrupted".into());
                     while let Some(cmd) = kept.pop_front() {
                         match cmd {
+                            // Sent before the Stop and not read yet: it doesn't start the turn up
+                            // again. The model has it once the next message comes.
+                            Command::Prompt { text, images } if stopped => {
+                                if text.trim() != "/compact" {
+                                    let (_, caps) =
+                                        facts.of(provider.id, options.context_window, &model);
+                                    history.push(
+                                        user_message(provider.wire, &text, &images, caps.as_ref())
+                                            .0,
+                                    );
+                                    trail.steer(&text);
+                                }
+                            }
                             Command::Prompt { text, images } => {
                                 next = Some((text, images));
                                 break;
@@ -12575,6 +12589,36 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert_eq!(s.turn_complete().await, None);
         assert_eq!(requests(&s), 4);
         assert!(asked_note(&s, 2).is_some());
+        s.finish().await;
+    }
+
+    /// A Stop ends the work, whatever had been sent into the turn before it; the next message
+    /// brings that along.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stop_wins_over_a_message_sent_into_the_turn() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call("c1", "bash", json!({ "command": "sleep 30" })),
+                openai_text("Done."),
+            ],
+        )
+        .await;
+        s.prompt("Wait a while").await;
+        s.until(|e| matches!(e, AgentEvent::ToolStarted { .. }).then_some(()))
+            .await;
+        s.prompt("Also the docs").await;
+        s.send(Command::Interrupt).await;
+        assert_eq!(s.turn_complete().await.as_deref(), Some("Interrupted"));
+        assert_eq!(requests(&s), 1);
+        s.prompt("Carry on").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 2);
+        let body = s.server.requests()[1].body.to_string();
+        let at = |t: &str| body.find(t).unwrap_or_else(|| panic!("{t} in {body}"));
+        assert!(at("Also the docs") < at("Carry on"));
         s.finish().await;
     }
 
