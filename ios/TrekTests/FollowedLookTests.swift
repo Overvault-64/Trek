@@ -142,10 +142,10 @@ final class FollowedLookTests {
     @Test func forgettingThePickedOneForgetsThePick() {
         model.lookHostId = "tbook"
         model.forgetLook(of: "macbook")
-        #expect(model.lookComputer === tbook)
+        #expect(model.lookComputer?.link === tbook)
         model.forgetLook(of: "tbook")
         #expect(model.lookHostId == nil)
-        #expect(model.lookComputer === macbook)
+        #expect(model.lookComputer?.link === macbook)
     }
 
     /// An install from before, with T-Book's look kept and nothing saying whose it was.
@@ -180,16 +180,41 @@ final class FollowedLookTests {
         #expect(store.look.id == "journal" && store.macHost == "tbook")
         answers(macbook, Self.console)
         #expect(store.look.id == "console")
-        // Not paired any more (or waiting for Plus): the first paired again.
+        // Not paired any more: the first paired again.
         model.lookHostId = "gone"
-        #expect(model.lookComputer === macbook)
+        #expect(model.lookComputer?.link === macbook)
     }
 
     /// Paired again, a computer's link goes to the end; its place in the pairings is what counts.
     @Test func pairingAgainKeepsItsPlace() {
-        let order = AppModel.inPairingOrder([tbook, macbook], ["macbook", "tbook"])
+        let order = AppModel.lookComputers([tbook, phone, macbook], paired: [macbook.paired, tbook.paired])
         #expect(order.map(\.id) == ["macbook", "tbook"])
-        #expect(AppModel.inPairingOrder([tbook, macbook], []).map(\.id) == ["tbook", "macbook"])
+        #expect(AppModel.lookComputers([tbook, macbook], paired: []).map(\.id) == ["tbook", "macbook"])
+    }
+
+    /// Trek Plus ended: T-Book, picked, waits with no link but is still paired. It stays the one
+    /// followed, its look kept, and the chooser still offers both.
+    @Test func thePickedOneWaitingForPlusIsStillFollowed() {
+        let before = PairedMac.all()
+        defer {
+            PairedMac.clear()
+            before.forEach(PairedMac.save)
+        }
+        PairedMac.clear()
+        PairedMac.save(macbook.paired)
+        PairedMac.save(tbook.paired)
+        model.mode = .live
+        model.lookHostId = "tbook"
+        answers(tbook, MacLook(.journal, art: nil))
+        model.links = [macbook, phone]
+        answers(macbook, Self.console)
+        #expect(model.lookComputers.map(\.id) == ["macbook", "tbook"])
+        #expect(model.lookComputer?.id == "tbook")
+        #expect(store.look.id == "journal" && opensIn == "journal")
+        // Forgotten, the next one is followed.
+        model.forgetPaused("tbook")
+        draw()
+        #expect(store.look.id == "console" && opensIn == "console")
     }
 
     /// The demo's look is kept only where no computer's is, and goes when the demo does.

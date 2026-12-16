@@ -94,7 +94,7 @@ struct TrekApp: App {
                         try? await Task.sleep(for: .seconds(0.6))
                         if let link = model.links.first(where: { $0.id == which || $0.name == which }) {
                             // Silent since the start: the name a pairing would have kept.
-                            if link.host == nil { link.host = HostInfo(id: "demo-mac", name: "Sam’s MacBook Pro", version: "0.3.2") }
+                            if link.host == nil { link.host = (link.backend as? MockHost)?.host }
                             link.connectionDetail = "This Wi-Fi may not let devices see each other. Tailscale didn't answer either: is it on, on this \(ThisDevice.noun) and on the Mac?"
                             link.connection = .offline("")
                         }

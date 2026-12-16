@@ -40,7 +40,7 @@ final class MockHost: Backend {
     private var cardStates: [String: String] = [:]
     /// Its run was re-run: this time it passes.
     private var cardRerun = false
-    private let host: HostInfo
+    let host: HostInfo
     /// What it says it runs on (`machine_info`).
     private let platform: String
     /// It never answers (`-TrekDemoOffline <machine> -TrekDemoSilent YES`).
@@ -60,7 +60,7 @@ final class MockHost: Backend {
         // `-TrekDemoHostVersion 9.9.9`: the demo Mac runs a newer Trek than the app (Settings says an update is coming).
         host = HostInfo(id: id, name: name, version: UserDefaults.standard.string(forKey: "TrekDemoHostVersion") ?? "0.3.2")
         self.platform = platform
-        silent = Launch.demoSilent && Launch.demoOffline == (id == "demo-mac" ? PairedMac.demo.hostId : id)
+        silent = Launch.demoSilent && [name, id == "demo-mac" ? PairedMac.demo.hostId : id].contains(Launch.demoOffline)
     }
 
     let projects: [ProjectSummary] = [

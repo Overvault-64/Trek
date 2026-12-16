@@ -144,21 +144,21 @@ struct AppearanceSection: View {
     /// With several computers paired: whose theme and art "Match your Mac" takes.
     private var followedComputer: some View {
         Section {
-            ForEach(model.lookComputers) { link in
-                ArtRow(title: link.name, detail: lookName(of: link), selected: link === model.lookComputer, machine: link.kind) {
-                    withAnimation(.snappy(duration: 0.25)) { model.lookHostId = link.id }
+            ForEach(model.lookComputers) { computer in
+                ArtRow(title: computer.name, detail: lookName(of: computer), selected: computer.id == model.lookComputer?.id, machine: computer.kind) {
+                    withAnimation(.snappy(duration: 0.25)) { model.lookHostId = computer.id }
                 }
-                .accessibilityIdentifier("look-of-\(link.id)")
+                .accessibilityIdentifier("look-of-\(computer.id)")
             }
         } header: {
             Text("Match your Mac follows")
         }
     }
 
-    /// The theme `link` has on, as it last said.
-    private func lookName(of link: HostLink) -> String {
-        if let look = link.look ?? (store.macHost == link.id ? store.mac : nil) { return look.theme.name }
-        return link.lookHeard ? Look.trek.name : "Its theme shows once it connects"
+    /// The theme `computer` has on, as it last said.
+    private func lookName(of computer: LookComputer) -> String {
+        if let look = computer.link?.look ?? (store.macHost == computer.id ? store.mac : nil) { return look.theme.name }
+        return computer.link?.lookHeard == true ? Look.trek.name : "Its theme shows once it connects"
     }
 
     private var macDetail: String {
