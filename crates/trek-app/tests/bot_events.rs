@@ -746,7 +746,7 @@ fn what_it_spent_counts_after_its_turned_off() {
         let thread = threads(&trek, cx, &quill).pop().expect("a thread");
         trek.wait_done(cx, &thread, RunState::Idle).await;
         trek.update(cx, |ws, cx| {
-            ws.staff_spent("Quill", 15.1, cx).unwrap();
+            ws.staff_spent(&quill, 15.1, cx).unwrap();
             ws.bot_event_switch(&quill, On::Error, false, cx);
             ws.bot_control(&tern, Control::Resume, cx);
         });
@@ -812,7 +812,7 @@ fn a_limit_stops_the_next_one_too_and_one_of_the_staffs_at_everyones() {
         let hers = threads(&trek, cx, &wren).pop().expect("a thread");
         working(&trek, cx, &hers).await;
         trek.update(cx, |ws, cx| {
-            ws.staff_spent("Quill", 12., cx).unwrap();
+            ws.staff_spent(&quill, 12., cx).unwrap();
             ws.staff_running(&hers, 1., 0, cx);
         });
         assert!(is_working(&trek, cx, &hers));
