@@ -1033,7 +1033,7 @@ impl SettingsView {
                         .gap_y(px(4.))
                         .child(
                             h_flex()
-                                .flex_grow()
+                                .flex_grow(1.)
                                 .flex_wrap()
                                 .gap_x(px(10.))
                                 .gap_y(px(4.))
