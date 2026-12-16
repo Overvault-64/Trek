@@ -426,6 +426,8 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
     match verb {
         "demo" => ws.staff_demo(false, cx).map_err(said)?,
         "busy" => ws.staff_demo(true, cx).map_err(said)?,
+        // An invented app's digest, for Scout; `digest drafts`: with two posts to look at.
+        "digest" => ws.digest_demo(rest == "drafts", cx).map_err(said)?,
         "clear" => ws.staff_demo_clear(cx),
         "ask" => {
             ws.staff_ask(rest, cx).map_err(said)?;
@@ -459,7 +461,7 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
         }
         other => {
             anyhow::bail!(
-                "bots staff {other}: demo|busy|clear|ask|pause|resume|allow|decline|spent|dump"
+                "bots staff {other}: demo|busy|digest|clear|ask|pause|resume|allow|decline|spent|dump"
             )
         }
     }

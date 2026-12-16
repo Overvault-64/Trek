@@ -205,6 +205,7 @@ fn write(mut entry: Entry) -> std::io::Result<String> {
 
 /// The newest `limit` entries, newest first, and whether the trail holds together.
 pub fn read(limit: usize) -> (Vec<Entry>, Integrity) {
+    super::writer::flush();
     // Never between a line and its hash.
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let text = std::fs::read_to_string(file()).unwrap_or_default();
@@ -229,6 +230,7 @@ pub fn read(limit: usize) -> (Vec<Entry>, Integrity) {
 
 /// Every entry as CSV, oldest first, for the owner to keep.
 pub fn csv() -> String {
+    super::writer::flush();
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let mut out = String::from("time,event,from,to,words_from,text,why,request,task\n");
     for e in text

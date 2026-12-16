@@ -20,7 +20,11 @@
 use serde_json::Value;
 
 pub mod bus;
+pub mod digest;
+pub mod drafts;
+pub mod redact;
 pub mod trail;
+pub mod writer;
 
 /// What a bot's call does to the world outside, where it has to ask every time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
