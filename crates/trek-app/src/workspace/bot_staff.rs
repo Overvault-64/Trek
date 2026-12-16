@@ -69,12 +69,10 @@ pub struct StaffState {
     narrowed: HashSet<String>,
     /// Why the last refusal was, when it's in the trail already.
     refused: Option<String>,
+    /// Requests stopped while the store was locked, and why: the staff is read again once it opens.
+    stopped: Vec<(String, String)>,
     /// The trail, as last read ([`Workspace::staff_trail`]).
     pub(super) trail: super::kept_log::KeptLog<Entry>,
-    /// Whether the staff's file was as Trek left it has been asked: nothing is sent before.
-    pub(super) checked: bool,
-    /// Something was to be sent before that.
-    pump_after: bool,
     /// The product digest's work (`super::staff_digest`).
     pub(super) digest: super::staff_digest::DigestState,
 }
@@ -128,24 +126,35 @@ fn answer_to(items: &[Item], sent: &str) -> Option<String> {
     )
 }
 
+/// `Workspace::second_here`, for the owner.
+pub(super) const ELSEWHERE: &str =
+    "Your bots run in the other Trek that's open. Write to them and change them there.";
+
 impl Workspace {
     pub fn staff(&self) -> &Staff {
         &self.bots.staff.staff
     }
 
-    pub(super) fn staff_load(&mut self, cx: &mut Context<Self>) {
-        let (staff, read) = bus::open();
+    pub(super) fn staff_load(&mut self) {
+        let (staff, kept) = self.seal_staff();
         self.bots.staff.staff = staff;
-        // Asked off the window's thread, and before anything is saved, which goes the same way.
-        let (said, kept) = async_channel::bounded(1);
-        writer::later(move || {
-            let _ = said.try_send(read.kept());
-        });
-        cx.spawn(async move |this, cx| {
-            let kept = kept.recv().await.unwrap_or(false);
-            let _ = this.update(cx, |ws, cx| ws.staff_checked(kept, cx));
-        })
-        .detach();
+        // (While the store is locked it's read again once that opens.)
+        if !kept && !self.seal_locked() {
+            self.staff_log(Entry {
+                kind: Kind::Altered,
+                from: "trek".into(),
+                text: "The staff's file isn't as Trek left it, or couldn't be checked. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
+                ..Default::default()
+            });
+            self.staff_save();
+        }
+        // What was stopped while the store was locked is still stopped.
+        if !self.seal_locked() && !self.bots.staff.stopped.is_empty() {
+            for (id, why) in std::mem::take(&mut self.bots.staff.stopped) {
+                self.bots.staff.staff.stop(&id, &why, now_ms());
+            }
+            self.staff_save();
+        }
         // What a quit cut off goes on from Staff, not from its threads.
         let cut: Vec<String> = self
             .interrupted
@@ -156,13 +165,13 @@ impl Workspace {
         for t in cut {
             self.forget_interrupted(&t);
         }
-        // A bot removed while this wasn't looking has no work.
+        // A bot removed while this wasn't looking has no work. One that waits for the owner does.
         let gone: Vec<String> = self
             .staff()
             .members
             .iter()
             .map(|m| m.bot.clone())
-            .filter(|id| self.bot(id).is_none())
+            .filter(|id| self.bot(id).is_none() && !self.seal_holds_bot(id))
             .collect();
         for id in gone {
             self.bots.staff.staff.drop_bot(&id, now_ms());
@@ -170,29 +179,13 @@ impl Workspace {
         self.staff_count_spend();
     }
 
-    /// Whether the staff's file was as Trek left it is known: its work goes on from here, or
-    /// waits for the owner.
-    fn staff_checked(&mut self, kept: bool, cx: &mut Context<Self>) {
-        self.bots.staff.checked = true;
-        if !kept {
-            self.bots.staff.staff.doubted();
-            self.staff_log(Entry {
-                kind: Kind::Altered,
-                from: "trek".into(),
-                text: "The staff's file was changed outside Trek. It's paused, with no limit raised and no task allowed to leave, until you resume it.".into(),
-                ..Default::default()
-            });
-            self.staff_save();
-        }
-        if std::mem::take(&mut self.bots.staff.pump_after) {
-            self.staff_pump(cx);
-        }
-        cx.notify();
-    }
-
     /// Save the staff as it is now. Written off the main thread, as it's sealed in the Keychain,
     /// and after what was saved before it.
     pub(super) fn staff_save(&self) {
+        // In doubt only because the store is locked, the file is as good as it was.
+        if self.second_here() || self.seal_locked() {
+            return;
+        }
         let staff = self.staff().clone();
         writer::later(move || {
             if let Err(e) = bus::save(&staff) {
@@ -300,6 +293,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.bots_ensure(cx);
+        if let Some(why) = self.staff_waits() {
+            return Err(why);
+        }
         if self.bot(lead).is_none_or(|b| b.platform != Platform::Trek) {
             return Err("The lead is one of Trek's own bots.".into());
         }
@@ -604,11 +600,43 @@ impl Workspace {
             .map(String::from)
     }
 
+    /// Why the staff can't work or be changed here just now, in words: another Trek has it, the
+    /// store it's checked by is locked, or some of its bots wait for the owner's word.
+    pub(super) fn staff_waits(&self) -> Option<String> {
+        if self.second_here() {
+            return Some(ELSEWHERE.into());
+        }
+        if self.seal_locked() {
+            let store = crate::words::words().your_credential_store;
+            return Some(format!("Your staff waits, as {store} is locked."));
+        }
+        let held = |m: &Member| self.seal_holds_bot(&m.bot);
+        (self.staff().members.iter().any(held))
+            .then(|| "Some of your staff wait for you: say whether they're yours first.".into())
+    }
+
+    /// Whether the owner can't change the staff just now, as it isn't saved: says so.
+    pub(super) fn staff_shut(&self, cx: &mut Context<Self>) -> bool {
+        if !self.second_here() && !self.seal_locked() {
+            return false;
+        }
+        if let Some(message) = self.staff_waits() {
+            cx.emit(WorkspaceEvent::Failure { message });
+        }
+        true
+    }
+
     /// Why bot `id` does nothing for now, in words: the staff is paused, or it reached its day's
-    /// limit. `None` for a bot that isn't on the staff.
+    /// limit (`None` for a bot that isn't on the staff); or another Trek runs it.
     pub fn staff_halted(&self, id: &str) -> Option<String> {
+        if self.second_here() {
+            return Some(ELSEWHERE.into());
+        }
         if !self.staff().has(id) {
             return None;
+        }
+        if let Some(why) = self.staff_waits() {
+            return Some(why);
         }
         if self.staff().paused {
             return Some("Staff is paused. Resume it in Staff.".into());
@@ -663,6 +691,9 @@ impl Workspace {
 
     /// The owner allows `who` ([`ALL`] or a bot) more today.
     pub fn staff_raise(&mut self, who: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         self.bots.staff.staff.raise(who, &today());
         let (_, limit) = self.staff_money(who);
         self.staff_save();
@@ -853,6 +884,9 @@ impl Workspace {
     /// Pause staff: every bot on it stops where it is, starts nothing, and takes no message.
     /// What was under way is held until Resume.
     pub fn staff_pause(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         if self.staff().paused == paused {
             return;
         }
@@ -912,6 +946,9 @@ impl Workspace {
     /// The owner asks the staff for `text`.
     pub fn staff_ask(&mut self, text: &str, cx: &mut Context<Self>) -> Result<String, String> {
         self.bots_ensure(cx);
+        if let Some(why) = self.staff_waits() {
+            return Err(why);
+        }
         let others: Vec<(String, String, bool)> = self
             .staff()
             .members
@@ -947,6 +984,9 @@ impl Workspace {
 
     /// The owner ends request `id`: its bots stop.
     pub fn staff_stop(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         self.staff_stop_as(id, "You stopped it.", cx);
     }
 
@@ -971,6 +1011,9 @@ impl Workspace {
             self.staff_unpause(t, cx);
         }
         self.bots.staff.staff.stop(id, why, now_ms());
+        if self.seal_locked() {
+            self.bots.staff.stopped.push((id.into(), why.into()));
+        }
         self.staff_save();
         self.staff_log(Entry {
             kind: Kind::Failed,
@@ -994,6 +1037,9 @@ impl Workspace {
 
     /// Go on with request `id`, which a quit cut off.
     pub fn staff_go_on(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         if let Some(r) = self.bots.staff.staff.request_mut(id) {
             r.cut_off = false;
         }
@@ -1010,6 +1056,9 @@ impl Workspace {
 
     /// The owner's answer to a task that leaves this Mac.
     pub fn staff_allow(&mut self, request: &str, task: &str, yes: bool, cx: &mut Context<Self>) {
+        if self.staff_shut(cx) {
+            return;
+        }
         let Some(t) = self
             .bots
             .staff
@@ -1136,11 +1185,7 @@ impl Workspace {
     /// Send whatever can go: the lead's next message, and each task whose bot is free. What
     /// can't yet says why.
     pub(super) fn staff_pump(&mut self, cx: &mut Context<Self>) {
-        if !self.bots.staff.checked {
-            self.bots.staff.pump_after = true;
-            return;
-        }
-        if self.staff().paused {
+        if self.staff().paused || self.staff_waits().is_some() {
             return;
         }
         let names = self.staff_names();
@@ -1632,6 +1677,9 @@ impl Workspace {
 
     /// The watch (every `bots::TICK`): tasks out of time, held ones whose limit has passed.
     pub(super) fn staff_tick(&mut self, cx: &mut Context<Self>) {
+        if self.staff_waits().is_some() {
+            return;
+        }
         self.digest_tick(cx);
         if self.staff().requests.iter().all(|r| !r.open()) || self.staff().paused {
             return;
@@ -1943,11 +1991,7 @@ impl Workspace {
             .chain(staff.past.keys())
             .cloned()
             .collect();
-        self.bots.staff = StaffState {
-            // Made here: there's no file to ask about before anything is sent.
-            checked: true,
-            ..Default::default()
-        };
+        self.bots.staff = StaffState::default();
         self.staff_save();
         for t in threads {
             self.archive_quietly(&t, cx);

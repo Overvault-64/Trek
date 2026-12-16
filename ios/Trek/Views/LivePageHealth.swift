@@ -19,6 +19,8 @@ nonisolated struct LivePageHealth: Equatable {
     private var silent = false
     private var stopped = false
 
+    /// A page whose process ends is run again by itself this many times, then said to have stopped.
+    static let runsAgain = 3
     static let maxTroubles = 8
     static let maxText = 300
     /// A page that has said nothing at all after this long gets a word too.
@@ -34,7 +36,8 @@ nonisolated struct LivePageHealth: Equatable {
             guard let text = body["m"] as? String else { return }
             let trouble: Trouble
             switch body["k"] as? String {
-            case "load": trouble = .load(Self.plain(text))
+            // A file beside the page (there is none): its own name.
+            case "load": trouble = .load(Self.plain(text.replacingOccurrences(of: LivePageWall.address.absoluteString, with: "", options: .anchored)))
             case "script": trouble = .script(Self.plain(text))
             default: return
             }

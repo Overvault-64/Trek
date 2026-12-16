@@ -106,8 +106,13 @@ impl Workspace {
 
     /// Resuming at launch turned on: the chats it covers go once the windows are up and the agents
     /// found (their CLIs may be mid-update, which messages wait for), with a word.
-    fn resume_at_launch(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.general.resume_interrupted {
+    pub(super) fn resume_at_launch(&mut self, cx: &mut Context<Self>) {
+        // Once what the threads may do has been checked, and not while that's in doubt: they're
+        // offered, and go on when the owner says so (`seals`).
+        if !self.settings.general.resume_interrupted
+            || self.seal_pending()
+            || self.seal_doubt().is_some()
+        {
             return;
         }
         let now = self.now();

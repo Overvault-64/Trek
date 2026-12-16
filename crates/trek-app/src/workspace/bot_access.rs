@@ -555,32 +555,49 @@ impl Workspace {
         let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
         self.bots_save();
         self.bot_note(id, "Changed its access", false);
-        // Its threads run at its level from their next message: the ones open now move too.
         if level_changed {
-            let threads: Vec<String> = self
-                .bot(id)
-                .and_then(|b| b.trek.as_ref())
-                .map(|t| t.threads.clone())
-                .unwrap_or_default();
-            for thread in threads {
-                if self.thread(&thread).is_some() {
-                    let level = self.thread_bot(&thread).map_or(level, |b| b.access.level());
-                    self.mutate_thread(&thread, cx, |t| t.hand_holding = level);
-                }
-            }
+            self.bot_threads_level(id, cx);
         }
         // A session open now was started with what it had: it ends, at once or with its turn, and
         // the next message starts one with what it has now. What was taken away stops at once.
         let lost =
             before.is_some_and(|b| (b.connections.iter()).any(|g| !access.connections.contains(g)));
+        self.bot_sessions_end(id, lost, cx);
+        cx.notify();
+    }
+
+    /// Bot `id` is something else now than its sessions started with (`seals`): its threads move
+    /// to its level, and they start again.
+    pub(super) fn bot_access_moved(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.bot_threads_level(id, cx);
+        self.bot_sessions_end(id, true, cx);
+    }
+
+    /// Its threads run at its level from their next message: the ones open now move too.
+    fn bot_threads_level(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(trek) = self.bot(id).and_then(|b| b.trek.as_ref()) else {
+            return;
+        };
+        let Some(level) = trek.access.as_ref().map(|a| self.bot_level(a)) else {
+            return;
+        };
+        for thread in trek.threads.clone() {
+            if self.thread(&thread).is_some() {
+                let level = self.thread_bot(&thread).map_or(level, |b| b.access.level());
+                self.mutate_thread(&thread, cx, |t| t.hand_holding = level);
+            }
+        }
+    }
+
+    /// `now`: what it's doing stops too.
+    fn bot_sessions_end(&mut self, id: &str, now: bool, cx: &mut Context<Self>) {
         for thread in self.bot_every_thread(id) {
-            if lost {
+            if now {
                 self.staff_interrupt(&thread, cx);
                 self.retire_ipc_session(&thread);
             }
             self.staff_end_session(&thread);
         }
-        cx.notify();
     }
 
     /// Why a bot's thread may not use Trek's tool server `server` (the Browser, the iPhone, App

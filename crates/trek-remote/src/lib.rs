@@ -103,11 +103,11 @@ pub mod webpush;
 pub use host::{
     ChannelHost, CloneProgress, HostError, HostEvent, HostRequest, HostResult, RemoteHost, Reply,
 };
-pub use pairing::{DeviceInfo, DeviceRegistry, PairingError, PairingOffer};
+pub use pairing::{DeviceInfo, DeviceRegistry, PairingError, PairingOffer, Vouch};
 pub use protocol::*;
 pub use server::{
     Admission, DEFAULT_PORT, LastConnection, RemoteHandle, RemoteServer, ServerConfig,
     ServerNotice, network_of,
 };
 pub use staff::*;
-pub use tls::TlsIdentity;
+pub use tls::{KeySafe, TlsIdentity};

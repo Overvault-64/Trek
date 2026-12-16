@@ -883,7 +883,7 @@ impl Staff {
     }
 
     /// What's here was changed outside Trek: what a change could loosen is set back.
-    pub fn doubted(&mut self) {
+    fn doubted(&mut self) {
         self.paused = true;
         self.altered = true;
         self.raises.clear();
@@ -1312,46 +1312,45 @@ pub fn seal_account() -> String {
     super::trail::account("state")
 }
 
+/// The next `state.json`, until its hash is saved: cut off there, it's the one that matches.
+fn next() -> PathBuf {
+    file().with_extension("next.json")
+}
+
 /// What was last written, so the same isn't written twice.
 static WRITTEN: Mutex<Option<(PathBuf, Vec<u8>)>> = Mutex::new(None);
 
-/// The staff's file as it was read, to hold against the Keychain ([`Read::kept`]).
-pub struct Read(Option<Vec<u8>>);
-
-impl Read {
-    /// Whether the file is as Trek left it: its hash is the one in the Keychain. Asked off the
-    /// window's thread, and before anything is saved.
-    pub fn kept(&self) -> bool {
-        match (&self.0, &crate::keychain::read(&seal_account())) {
-            // Either side of a write that a crash cut short.
-            (Some(b), Lookup::Found(h)) => h.split(' ').any(|h| h == digest(b)),
-            (None, Lookup::Found(_)) => false,
-            _ => true,
-        }
-    }
-}
-
-/// The staff its file tells of, which may have been changed outside Trek: nothing is sent until
-/// [`Read::kept`] says. If it was, nothing in it that loosens anything is believed
-/// ([`Staff::doubted`]): no limit raised, no task allowed to leave, and the staff is paused until
-/// the owner has looked.
-pub fn open() -> (Staff, Read) {
-    let bytes = std::fs::read(file()).ok();
-    let mut s: Staff = (bytes.as_ref())
-        .and_then(|b| serde_json::from_slice(b).ok())
-        .unwrap_or_default();
-    s.relaunched();
-    (s, Read(bytes))
-}
-
-/// [`open`] and [`Read::kept`] in one: the staff, and whether it's as Trek left it.
-pub fn load() -> (Staff, bool) {
+/// The staff as Trek left it. `false`: the file was changed outside Trek (its hash isn't the one
+/// in the Keychain). Then nothing in it that loosens anything is believed: no limit raised, no
+/// task allowed to leave, and the staff is paused until the owner has looked. `sealed`: Trek has
+/// kept hashes on this computer before (`crate::seal`), so a file without one had it deleted.
+pub fn load(sealed: bool) -> (Staff, bool) {
     super::writer::flush();
-    let (mut s, read) = open();
-    let kept = read.kept();
+    let mut bytes = crate::seal::read_plain(&file());
+    let hash = crate::keychain::read(&seal_account());
+    let kept = match (&bytes, &hash) {
+        (Some(b), Lookup::Found(h)) if digest(b) == *h => true,
+        // A save was cut off between its two steps.
+        (_, Lookup::Found(h)) => match crate::seal::read_plain(&next()) {
+            Some(b) if digest(&b) == *h => {
+                let _ = std::fs::rename(next(), file());
+                bytes = Some(b);
+                true
+            }
+            _ => false,
+        },
+        (Some(_), Lookup::Missing) => !sealed,
+        // It couldn't be read: nothing in it can be vouched for.
+        (Some(_), Lookup::Locked) => !sealed,
+        (None, _) => true,
+    };
+    let mut s: Staff = bytes
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     if !kept {
         s.doubted();
     }
+    s.relaunched();
     (s, kept)
 }
 
@@ -1365,21 +1364,19 @@ pub fn save(staff: &Staff) -> std::io::Result<()> {
     let text = serde_json::to_vec_pretty(staff).map_err(std::io::Error::other)?;
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     let path = file();
-    let before = written.as_ref().filter(|(p, _)| *p == path);
-    if before.is_some_and(|(_, b)| *b == text) {
+    if written
+        .as_ref()
+        .is_some_and(|(p, b)| *p == path && *b == text)
+    {
         return Ok(());
     }
-    let account = seal_account();
-    let was = match before {
-        Some((_, b)) => Some(digest(b)),
-        None => std::fs::read(&path).ok().map(|b| digest(&b)),
-    };
-    let new = digest(&text);
-    let both = was.map_or_else(|| new.clone(), |w| format!("{w} {new}"));
-    let sealed = crate::keychain::write(&account, &both).is_ok();
-    trek_private::write(&path, &text)?;
-    if sealed {
-        let _ = crate::keychain::write(&account, &new);
+    // The new file beside the old, its hash, then it takes the old one's place: at no point would
+    // another file than Trek's own do.
+    let beside = crate::seal::write_over(&next(), &text);
+    let _ = crate::keychain::replace(&seal_account(), &digest(&text));
+    match beside {
+        Ok(()) if std::fs::rename(next(), &path).is_ok() => {}
+        _ => crate::seal::write_over(&path, &text)?,
     }
     *written = Some((path, text));
     Ok(())

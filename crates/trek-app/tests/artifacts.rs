@@ -837,7 +837,7 @@ fn a_slow_page_isnt_called_broken_and_an_empty_one_has_a_word() {
 fn a_page_that_stops_answering_or_ends_gets_a_word() {
     use trek_core::artifact::watch;
     run(async |cx| {
-        let _log = fake_web(true).unwrap();
+        let log = fake_web(true).unwrap();
         let trek = open(cx);
         answered(&trek, cx, &answer(PAGE), true);
         assert_eq!(said(&trek, cx, "artifact-health-"), None);
@@ -852,16 +852,35 @@ fn a_page_that_stops_answering_or_ends_gets_a_word() {
         post(&trek, cx, r#"{"n":"{nonce}","t":"h","v":300}"#);
         assert_eq!(said(&trek, cx, "artifact-health-"), None);
 
-        trek.window(cx, |window, cx| trek_app::artifact::end_all(window, cx));
-        settle(&trek, cx);
+        // Its process ends: it's run again by itself, and no word is said.
+        let crash = |cx: &mut TestAppContext| {
+            trek.window(cx, |window, cx| trek_app::artifact::end_all(window, cx));
+            settle(&trek, cx);
+        };
+        let runs = usize::from(watch::RUNS_AGAIN);
+        for n in 1..=runs {
+            crash(cx);
+            assert_eq!(said(&trek, cx, "artifact-health-"), None);
+            assert_eq!(log.borrow().runs_again, n);
+            trek.window(cx, |window, cx| trek_app::artifact::load_all(window, cx));
+            post(&trek, cx, r#"{"n":"{nonce}","t":"state","v":"shown"}"#);
+        }
+        // Not for ever.
+        crash(cx);
         assert_eq!(
             said(&trek, cx, "artifact-health-").as_deref(),
             Some(watch::STOPPED)
         );
+        assert_eq!(log.borrow().runs_again, runs);
         let again = on_screen(&trek, cx, "artifact-again-").expect("a Run again button");
         trek.click(cx, again);
         settle(&trek, cx);
         assert_eq!(said(&trek, cx, "artifact-health-"), None);
+        assert_eq!((log.borrow().reloads, log.borrow().runs_again), (1, runs));
+        // The user's own run counts afresh.
+        crash(cx);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+        assert_eq!(log.borrow().runs_again, runs + 1);
     });
 }
 

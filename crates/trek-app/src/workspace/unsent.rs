@@ -79,6 +79,17 @@ fn key_of(scope: &Scope, draft_key: &str) -> Option<String> {
 
 impl Workspace {
     /// At launch: what the last run kept.
+    /// Another Trek has the data folder: what this one would save of the bots is as old as its
+    /// start, so it neither saves them nor runs them.
+    pub(super) fn second_here(&self) -> bool {
+        self.unsent.borrowed
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn come_second(&mut self) {
+        self.unsent.borrowed = true;
+    }
+
     pub(super) fn load_unsent(&mut self, alone: bool) {
         self.unsent.borrowed = !alone;
         if !alone {

@@ -59,6 +59,9 @@ pub struct ServerConfig {
     pub admit: Option<Admission>,
     /// Where paired devices are saved (`devices.json`); `None` keeps them in memory.
     pub devices_path: Option<PathBuf>,
+    /// Who among them the host paired itself; the others are held
+    /// ([`RemoteHandle::held_devices`]). `None` lets in every device in the file.
+    pub vouch: Option<crate::pairing::Vouch>,
     /// How long a new connection has to authenticate.
     pub auth_timeout: Duration,
     /// How long a pairing code stays valid.
@@ -78,6 +81,9 @@ pub struct ServerConfig {
     /// ([`crate::web`]). `None` by default.
     pub web: Option<WebConfig>,
 }
+
+/// What a held device is told ([`RemoteHandle::held_devices`]).
+const HELD: &str = "Trek on your computer isn't sure this phone is yours. Open Trek there and choose Review to let it in.";
 
 /// The default port.
 pub const DEFAULT_PORT: u16 = 7420;
@@ -196,6 +202,7 @@ impl ServerConfig {
             routes: Vec::new(),
             admit: None,
             devices_path: None,
+            vouch: None,
             auth_timeout: Duration::from_secs(10),
             pairing_ttl: Duration::from_secs(10 * 60),
             // Photos come base64 in `send`: a few of a megabyte each.
@@ -284,7 +291,10 @@ impl RemoteServer {
             web.push_key = None;
         }
         let registry = match &config.devices_path {
-            Some(path) => DeviceRegistry::load(path.clone())?,
+            Some(path) => match config.vouch.clone() {
+                Some(vouch) => DeviceRegistry::load_vouched(path.clone(), vouch)?,
+                None => DeviceRegistry::load(path.clone())?,
+            },
             None => DeviceRegistry::in_memory(),
         };
         let tls = config.tls.as_ref().map(|t| t.acceptor()).transpose()?;
@@ -292,7 +302,10 @@ impl RemoteServer {
         let web = config.web.clone().and_then(|config| {
             let now = now_ms();
             let certs = match &config.certs_path {
-                Some(path) => WebCerts::load_or_create(path.clone(), now),
+                Some(path) => match config.safe.clone() {
+                    Some(safe) => WebCerts::load_or_create_in(path.clone(), safe, now),
+                    None => WebCerts::load_or_create(path.clone(), now),
+                },
                 None => WebCerts::in_memory(now),
             };
             match certs {
@@ -502,6 +515,27 @@ impl RemoteHandle {
     /// Paired devices (without their token hashes).
     pub fn devices(&self) -> Vec<DeviceInfo> {
         self.inner.lock().registry.list()
+    }
+
+    /// Devices in the devices file that the host didn't pair, as far as it knows
+    /// ([`ServerConfig::vouch`]): they can't connect until [`Self::admit`].
+    pub fn held_devices(&self) -> Vec<DeviceInfo> {
+        self.inner.lock().registry.held()
+    }
+
+    /// What the host knows has changed ([`crate::pairing::Vouch::knows`]): held devices it knows
+    /// now may connect.
+    pub fn vouch_again(&self) {
+        self.inner.lock().registry.vouch_again();
+    }
+
+    /// The owner says held device `device_id` is theirs: it may connect. Whether there was one.
+    pub fn admit(&self, device_id: &str) -> bool {
+        let admitted = self.inner.lock().registry.admit(device_id);
+        if admitted {
+            tracing::info!(device_id, "held device let in by the owner");
+        }
+        admitted
     }
 
     /// Unpair a device and drop its live connection. Returns whether it was paired.
@@ -1526,6 +1560,13 @@ async fn authenticate(
                             kick,
                             web,
                         })
+                    }
+                    // Not Unauthorized: the phone would forget this computer and pair again,
+                    // where the owner's word is all that's missing. It keeps trying, and says why.
+                    None if inner.lock().registry.is_held(&device_id, &token) => {
+                        tracing::warn!(%peer, via, device_id, "held: this device waits for the owner's word");
+                        reject(ws, re, ErrorCode::HostError, HELD).await;
+                        None
                     }
                     None => {
                         tracing::warn!(%peer, via, device_id, "not authenticated: hello with an unknown device or a wrong token");

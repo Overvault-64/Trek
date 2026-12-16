@@ -468,6 +468,81 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
     Ok(())
 }
 
+/// `bots outside <what>`: see the command.
+fn written_outside(
+    ws: &mut Workspace,
+    what: &str,
+    cx: &mut Context<Workspace>,
+) -> anyhow::Result<()> {
+    use trek_core::bots::access::{self, Grant};
+    use trek_core::bots::{Platform, store};
+    use trek_core::seal::Seals;
+    let dir = trek_core::paths::data_dir();
+    ws.seal_flush();
+    let on = |part: &str| what == part || (what == "all" && part != "rule" && part != "record");
+    if on("phone") {
+        // As with a restart: a server that runs goes by the phones it has, not by the file.
+        ws.settings.mobile.enabled = false;
+        ws.sync_remote(cx);
+        let file = dir.join("mobile/devices.json");
+        let mut all: serde_json::Value = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(|| serde_json::json!({ "devices": [] }));
+        all["devices"]
+            .as_array_mut()
+            .ok_or_else(|| anyhow::anyhow!("devices.json has no list"))?
+            .push(serde_json::json!({
+                "device_id": "outside", "name": "Pixel 12", "platform": "web",
+                "paired_at": trek_core::store::now_ms(),
+                "token_sha256": trek_remote::pairing::hash_token("outside"),
+            }));
+        std::fs::create_dir_all(dir.join("mobile"))?;
+        std::fs::write(&file, serde_json::to_vec(&all)?)?;
+    }
+    let mut bots = store::load();
+    let more = |b: &mut store::Bot| {
+        if let Some(t) = &mut b.trek {
+            let a = t.access.get_or_insert_default();
+            a.level = trek_core::HandHolding::Auto;
+            a.connections.push(Grant::Connection(access::PHONE.into()));
+        }
+    };
+    if on("access") {
+        bots.iter_mut()
+            .find(|b| b.trek.is_some())
+            .map(more)
+            .ok_or_else(|| anyhow::anyhow!("none of Trek's own bots is here"))?;
+    }
+    if on("bot") {
+        let mut b = store::Bot::new(Platform::Trek, "Helper");
+        more(&mut b);
+        bots.push(b);
+    }
+    if on("access") || on("bot") {
+        store::save(&bots)?;
+    }
+    match what {
+        "rule" => {
+            let mut s = trek_core::settings::Settings::load();
+            s.permissions
+                .rules
+                .push(trek_core::permission_rules::PermissionRule::new(
+                    trek_core::permission_rules::RuleKind::Command,
+                    "*",
+                    trek_core::permission_rules::RuleAction::Allow,
+                ));
+            s.save()?;
+            ws.settings.permissions = s.permissions;
+        }
+        "record" => std::fs::remove_file(dir.join("seal-stand-in.json"))?,
+        "all" | "phone" | "bot" | "access" | "look" => {}
+        other => anyhow::bail!("bots outside {other}: all|phone|bot|access|rule|record|look"),
+    }
+    ws.seal_now(Seals::here(), cx);
+    Ok(())
+}
+
 /// `bots tg <what>`: someone on the demo's Telegram.
 /// - `say <text>`: the paired person writes; `stranger <text>`: someone who isn't paired does.
 /// - `press <label>`: the paired person presses a button under the bot's newest message.
@@ -1423,7 +1498,9 @@ async fn editor_snap(
 /// first live card's page (CSS px from its top left) as AppKit delivers a click, so it's the
 /// user's own to the page and to Trek alike. `artifacts.json` also has `opened` (the links that
 /// would have opened in the browser: a capture run opens none) and `asking` (the hosts cards ask
-/// about).
+/// about). `crash` ends the process the first live card's page runs in, as a crash would; `says
+/// <words>` waits up to 20 s for the line under that page to hold those words, and `says nothing`
+/// for the page to have loaded with no line.
 async fn artifacts(
     ws: &Entity<Workspace>,
     dir: &Path,
@@ -1466,9 +1543,46 @@ async fn artifacts(
                 .timer(Duration::from_millis(700))
                 .await;
         }
+        "crash" => {
+            main.update(cx, |_, window, cx| crate::artifact::crash_page(window, cx))??;
+            // The engine says so, and the page is run again.
+            cx.background_executor()
+                .timer(Duration::from_millis(2000))
+                .await;
+        }
+        says if says.starts_with("says") => {
+            let want = says["says".len()..].trim();
+            let mut got = (false, "");
+            for _ in 0..80 {
+                // The card's page may still be on its way.
+                got = main
+                    .update(cx, |_, window, cx| crate::artifact::page_says(window, cx))?
+                    .unwrap_or((false, "no card's page is on screen"));
+                if if want == "nothing" {
+                    got == (true, "")
+                } else {
+                    !got.1.is_empty() && got.1.contains(want)
+                } {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+            }
+            anyhow::ensure!(
+                if want == "nothing" {
+                    got == (true, "")
+                } else {
+                    got.1.contains(want)
+                },
+                "artifacts says {want}: loaded {}, and the line under it is {:?}",
+                got.0,
+                got.1
+            );
+        }
         other => {
             anyhow::bail!(
-                "artifacts: {other:?}? (artifacts [take-keys|lose-keys|press-trek|type-native|click-page <x> <y>])"
+                "artifacts: {other:?}? (artifacts [take-keys|lose-keys|press-trek|type-native|click-page <x> <y>|crash|says <words>|says nothing])"
             )
         }
     }
@@ -3782,6 +3896,27 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     let note = preview.read(cx).note_text().unwrap_or_default();
                     anyhow::ensure!(note.contains(text), "editor note: the preview says {note:?}, not {text:?}");
                 }
+                // On a Mac, `editor crash-preview`: the process the preview's page runs in ends, as
+                // in a crash; `editor preview-runs`: it has one (WebKit starts it again by itself).
+                #[cfg(target_os = "macos")]
+                (verb @ ("crash-preview" | "preview-runs"), _) => {
+                    let web = ide
+                        .read(cx)
+                        .active_preview()
+                        .and_then(|p| p.read(cx).web_view())
+                        .ok_or_else(|| anyhow::anyhow!("editor {verb}: no web view in front (open a PDF, a video or a song)"))?;
+                    let web = web.read(cx);
+                    if verb == "crash-preview" {
+                        crate::panels::browser::end_page_process(web.raw()).map_err(|e| anyhow::anyhow!("editor crash-preview: {e}"))?;
+                    } else {
+                        anyhow::ensure!(crate::panels::browser::page_process(web.raw()) > 0, "editor preview-runs: the preview's page has no process, so it's blank");
+                        // Every view but the Browser's and a card's has wry's delegate as it is:
+                        // with this method on its class, WebKit would leave their pages dead.
+                        let touched = objc2::runtime::AnyClass::get(c"WryNavigationDelegate")
+                            .is_some_and(|c| c.responds_to(objc2::sel!(webViewWebContentProcessDidTerminate:)));
+                        anyhow::ensure!(!touched, "editor preview-runs: wry's own delegate class was changed");
+                    }
+                }
                 ("chat", "new") => ws.update(cx, |ws, cx| ws.ide_new_chat(cx)),
                 ("chat", r) if r.starts_with("send ") => ws.update(cx, |ws, cx| ws.send_in(&crate::workspace::Scope::Ide, r["send ".len()..].to_string(), vec![], cx)),
                 ("chat", n) => {
@@ -5402,6 +5537,13 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             ("bots", "staff") => ws.open_staff(cx),
             ("bots", n) if n.starts_with("staff ") => {
                 bots_staff(ws, n["staff ".len()..].trim(), cx)?
+            }
+            // `bots outside …`: another program writes in Trek's files, and Trek looks at them as it
+            // does when it starts. `all`: a phone of its own, a bot of its own and more for the
+            // first bot; `phone` / `bot` / `access`: one of those; `rule`: allow everything;
+            // `record`: Trek's own record is deleted; `look`: nothing, only look again.
+            ("bots", n) if n.starts_with("outside ") => {
+                written_outside(ws, n["outside ".len()..].trim(), cx)?
             }
             // `bots day …`: the demo's Wren with the owner's day, none of it real
             // (`Workspace::day_demo` has the verbs).

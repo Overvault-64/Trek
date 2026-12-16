@@ -314,7 +314,8 @@ pub fn same(a: &str, b: &str) -> bool {
 
 // ---------- the keychain ----------
 
-pub(super) fn account(bot: &str) -> String {
+/// What bot `bot`'s keys are kept as.
+pub fn account(bot: &str) -> String {
     format!("bot-muse:{bot}")
 }
 

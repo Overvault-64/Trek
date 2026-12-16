@@ -901,21 +901,31 @@ fn the_trail_keeps_saying_it_was_changed() {
             "{integrity:?}"
         );
         // And the state: believed only as Trek left it.
-        let (kept, ok) = trek_core::staff::bus::load();
+        let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(ok && !kept.paused);
         let state = trek_core::staff::bus::file();
         let text = std::fs::read_to_string(&state).unwrap();
         std::fs::write(&state, text.replace("Ground worker", "Boss")).unwrap();
-        let (kept, ok) = trek_core::staff::bus::load();
+        let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(!ok && kept.paused && kept.altered);
         // Written again as Trek's, the next launch still says so, until the owner resumes it.
         trek_core::staff::bus::save(&kept).unwrap();
-        let (kept, ok) = trek_core::staff::bus::load();
+        let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(ok && kept.paused && kept.altered);
         trek.update(cx, |ws, cx| {
             ws.bots.staff.staff = kept;
             ws.staff_pause(false, cx);
             assert!(!ws.staff().altered);
         });
+        // Something in the way of the next save doesn't keep the old state good.
+        trek_core::staff::writer::flush();
+        let old = std::fs::read(&state).unwrap();
+        std::fs::create_dir_all(state.with_file_name("state.next.json").join("full")).unwrap();
+        trek.update(cx, |ws, cx| ws.staff_pause(true, cx));
+        let (now, ok) = trek_core::staff::bus::load(true);
+        assert!(ok && now.paused && !now.altered);
+        std::fs::write(&state, old).unwrap();
+        let (now, ok) = trek_core::staff::bus::load(true);
+        assert!(!ok && now.paused && now.altered);
     });
 }

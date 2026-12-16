@@ -658,6 +658,10 @@ impl SettingsView {
             )
         };
         let any = !phones.is_empty() || !machines.is_empty();
+        if let Some(notice) = crate::seal_review::notice("mobile-seal-notice", &self.workspace, cx)
+        {
+            out.push(div().pt(px(16.)).child(notice).into_any_element());
+        }
         out.push(Self::heading("Paired phones", cx));
         if phones.is_empty() {
             out.push(

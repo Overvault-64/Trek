@@ -277,6 +277,9 @@ fn secrets(ws: &Workspace, listed: Vec<String>) -> Secrets {
         );
     }
     let mut named = named_secrets(&ws.settings);
+    let filed = trek_core::bots::store::load();
+    let bots = filed.iter().chain(&ws.bots.bots);
+    named.extend(bots.flat_map(|b| b.secret_accounts()));
     named.extend(listed);
     Secrets::Delete(named)
 }
@@ -561,7 +564,7 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
             listed()
         });
         let listed = listed.await;
-        let (plan, jobs, log_end) = ws2.update(cx, |ws, cx| {
+        let (plan, jobs, log_end, seals) = ws2.update(cx, |ws, cx| {
             let request = request(ws, listed);
             let plan = trek_core::wipe::plan(&request);
             // Worked out while the profile is still this one.
@@ -572,8 +575,9 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 .secrets_kept
                 .as_ref()
                 .map(|_| trek_core::secrets::audit::head_account());
+            let seals = ws.seals();
             ws.leave_profile_for_wipe(request, cx);
-            (plan, jobs, log_end)
+            (plan, jobs, log_end, seals)
         });
         let kept = plan.clone();
         let outcome = cx
@@ -582,12 +586,24 @@ pub fn run(ws: Entity<Workspace>, window: &mut Window, cx: &mut App) {
                 // Off the schedule before their files go: a LaunchAgent whose file is gone can
                 // no longer be found by it, and stays loaded until the next login.
                 let still = stop_jobs(&jobs);
-                let mut outcome = trek_core::wipe::execute(&kept, forget_secret);
-                outcome.left.extend(still);
-                if let Some(account) = log_end {
-                    let _ = trek_core::keychain::delete(&account);
-                }
-                outcome
+                // The profile's secrets are where it had them, not where this process keeps its
+                // own since it left.
+                paths::before_leaving(|| {
+                    // What Trek checks its files by goes with them, and isn't written again.
+                    let mut secrets = seals.map(|s| s.forget()).unwrap_or_default();
+                    let mut outcome = trek_core::wipe::execute(&kept, forget_secret);
+                    if kept.secrets_kept.is_none() {
+                        let keys = crate::remote::phone_key_accounts();
+                        secrets.extend(trek_core::keychain::forget_guards(&keys));
+                    }
+                    secrets.retain(|s| !outcome.secrets_left.contains(s));
+                    outcome.secrets_left.extend(secrets);
+                    outcome.left.extend(still);
+                    if let Some(account) = log_end {
+                        let _ = trek_core::keychain::delete(&account);
+                    }
+                    outcome
+                })
             })
             .await;
         ws2.update(cx, |ws, cx| {
