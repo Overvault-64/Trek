@@ -1109,9 +1109,13 @@ fn plain(text: &str, frame: &Frame) -> AnyElement {
     if text.is_empty() {
         return div().into_any_element();
     }
-    let look = &frame.look;
+    written(frame.id("text", 0).into(), text, &frame.look)
+}
+
+/// Text as it was written, in a box that scrolls past a few hundred pixels.
+pub fn written(id: ElementId, text: &str, look: &Look) -> AnyElement {
     inset(look)
-        .id(frame.id("text", 0))
+        .id(id)
         .aria_label(text.to_string())
         .test_support()
         .w_full()

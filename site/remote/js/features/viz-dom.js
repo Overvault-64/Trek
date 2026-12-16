@@ -68,6 +68,7 @@ const ICONS = {
   ],
   mockup: [['rect', { x: 2, y: 4, width: 20, height: 16, rx: 2 }], ['path', 'M10 4v4'], ['path', 'M2 8h20'], ['path', 'M6 4v4']],
   text: [['path', 'M15 18H3'], ['path', 'M17 6H3'], ['path', 'M21 12H3']],
+  page: [['path', 'M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z'], ['rect', { width: 7, height: 7, x: 3, y: 14, rx: 1 }], ['circle', { cx: 17.5, cy: 17.5, r: 3.5 }]],
   chart: [['path', 'M3 3v16a2 2 0 0 0 2 2h16'], ['path', 'M18 17V9'], ['path', 'M13 17V5'], ['path', 'M8 17v-3']],
   more: [['circle', { cx: 12, cy: 12, r: 1 }], ['circle', { cx: 19, cy: 12, r: 1 }], ['circle', { cx: 5, cy: 12, r: 1 }]],
   up: [['path', 'M7 7h10v10'], ['path', 'M7 17 17 7']],
