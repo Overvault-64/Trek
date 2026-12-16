@@ -113,6 +113,11 @@ export function SecretCard({ row, ask }) {
         clear();
         app.toast(`${ask.name} was already answered.`);
       }
+      if (err?.code === 'host_error') {
+        // It couldn't be saved there, and the request is over: said here, as the card goes.
+        clear();
+        app.toast(refusal(err.message, machine), 'negative');
+      }
       setPhase((now) => (now === 'sending' ? 'typing' : now));
       setNote(refusal(err?.message, machine));
     }

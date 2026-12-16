@@ -547,6 +547,7 @@ final class MockHost: Backend {
             t.title = "Fork of \(t.title)"
             t.runState = .idle
             t.needs = nil
+            t.needsThread = nil
             t.secret = nil
             t.activity = nil
             t.workingSince = nil

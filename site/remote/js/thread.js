@@ -181,13 +181,20 @@ export function Composer({ row, threadId, secret = null, asker, onPicker }) {
   const offDisk = useRef(false); // it holds something typed under a secret's card
   useEffect(() => {
     const sent = (e) => {
-      if (area.current?.value.trim() !== e.detail) return;
-      offDisk.current = false;
-      setText('');
+      if (area.current?.value.trim() === e.detail) {
+        offDisk.current = false;
+        setText('');
+      }
+      // Kept as a draft before the card came up.
+      try {
+        if (sessionStorage.getItem(draftKey(threadId))?.trim() === e.detail) sessionStorage.removeItem(draftKey(threadId));
+      } catch {
+        // Nothing is kept here.
+      }
     };
     window.addEventListener('trek-secret-sent', sent);
     return () => window.removeEventListener('trek-secret-sent', sent);
-  }, []);
+  }, [threadId]);
   const online = app.state.status === 'online';
 
   useLayoutEffect(() => {

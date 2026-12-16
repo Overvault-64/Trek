@@ -45,7 +45,7 @@ extension AppModel {
     /// while the kept draft stays until the Mac has taken it (`send(…held:)` settles it).
     func takeComposed(_ tid: String) -> HeldMessage {
         let c = composer(tid)
-        let held = HeldMessage(text: c.draft, photos: c.photos)
+        let held = HeldMessage(text: c.draft, photos: c.photos, offDisk: offDisk.contains(tid))
         sending[tid, default: 0] += 1
         c.cleared(after: c.draft)
         return held
@@ -59,6 +59,7 @@ extension AppModel {
         guard let out = sending[tid] else { return }
         sending[tid] = out > 1 ? out - 1 : nil
         let c = composer(tid)
+        if held?.offDisk == true { offDisk.insert(tid) }
         if let held { c.restore(text: held.text, photos: held.photos) }
         guard !offDisk.contains(tid) else { return }
         drafts.set(tid, c.draft)

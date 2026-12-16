@@ -577,6 +577,7 @@ final class AppModel {
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
         sending = sending.filter { !link.owns($0.key) }
+        offDisk = offDisk.filter { !link.owns($0) }
         sideChats = sideChats.filter { !link.owns($0.key) }
         commands = commands.filter { !link.owns($0.key) }
         gitStatus = gitStatus.filter { !$0.key.owned(by: link) }
@@ -645,6 +646,7 @@ final class AppModel {
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
         sending = [:]
+        offDisk = []
         sideChats = [:]
         unlisted = [:]
         gitStatus = [:]

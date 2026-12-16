@@ -212,6 +212,11 @@ struct SecretAnswerTests {
         let late = e.clipboardTidy()
         count = 8
         late()
+        // And so is what was pasted, once something else was typed in its place.
+        e = entry(clipboard: clipboard)
+        e.paste(Self.made())
+        e.type(Self.made())
+        e.clipboardTidy()()
         // And so is a clipboard nothing was pasted from.
         e = entry(Self.made(), clipboard: clipboard)
         e.clipboardTidy()()
@@ -232,6 +237,37 @@ struct SecretAnswerTests {
         }
     }
 
+    /// A computer that couldn't save it says so, whether its card has gone by then or not.
+    @Test func aFailedSaveIsSaidAfterTheCardToo() {
+        for gone in [false, true] {
+            let (model, link, backend) = setUp()
+            let e = entry(Self.made())
+            model.answerSecret(e, ask, in: "book:t", declined: false)
+            if gone { e.moved(to: nil) }
+            link.reply(backend.sent.last?.id, .error(re: nil, code: .hostError, message: "Trek on this Mac couldn't save it, so the agent carries on without it."))
+            #expect(model.toast?.text == "Trek on T-Book couldn't save it, so the agent carries on without it.")
+            #expect(e.value.isEmpty && e.phase == .typing)
+            #expect(gone || !e.moved(to: nil), "no second word about it")
+        }
+    }
+
+    /// Typed under the card, sent as a message after it went, and refused: back in the box, and
+    /// still not on disk.
+    @Test func whatComesBackStaysOffTheDisk() {
+        let drafts = DraftStore(url: nil)
+        let (model, link, _) = setUp(drafts: drafts)
+        let value = Self.made()
+        model.composer("book:t").draft = value
+        model.threads = [model.qualify(row("t", needs: nil), on: link)]
+        let held = model.takeComposed("book:t")
+        model.sendSettled("book:t", restoring: held)
+        #expect(model.composer("book:t").draft == value)
+        #expect(drafts.text("book:t") == nil)
+        model.composer("book:t").draft = ""
+        model.composer("book:t").draft = "Now the huts"
+        #expect(drafts.text("book:t") == "Now the huts")
+    }
+
     /// Typed into the message box first, then given in the card: it isn't left to be sent as chat.
     @Test func theCopyInTheMessageBoxGoesToo() {
         let (model, _, _) = setUp()
@@ -249,6 +285,7 @@ struct SecretAnswerTests {
         let e = entry()
         e.paste(file + "\n")
         #expect(e.lines == 4)
+        #expect(entry(file.replacingOccurrences(of: "\n", with: "\r\n")).lines == 4, "Windows' line ends")
         #expect(try #require(e.send()).reveal() == file)
     }
 

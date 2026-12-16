@@ -1100,11 +1100,16 @@ are, and over its parent's when a sub-agent asks:
   answer, and the accessibility tree says "hidden". It's cleared when it's sent, when the card goes
   (answered elsewhere, or the turn ended), and 25 seconds after the app is left, inside the half
   minute iOS lets an app run on (`SecretEntry.keptAway`). While the app isn't in front the field is
-  covered, so the app switcher's picture has nothing. After a pasted secret is sent the clipboard is
-  emptied, if it still holds it.
+  covered, so the app switcher's picture has nothing. After a secret brought in with
+  the Paste button is sent the clipboard is emptied, if nothing else was copied since. One pasted
+  from the field's own menu stays there: looking at the clipboard then would bring up iOS's (or the
+  browser's) question about it.
 - **The composer.** A message waits in the box while the card is up, as on the Mac, and isn't
-  written to the drafts: it may be the secret, typed in the wrong place. The thread a sub-agent
-  works for is held the same way.
+  written to the drafts, then or later, till the box is emptied: it may be the secret, typed in the
+  wrong place. If it is, it goes from the box as the card's is sent. The thread a sub-agent works for
+  is held the same way.
+- **Not saved.** A computer that can't write the private file answers with an error, said as the card
+  goes. Until 0.4.82 it said yes; the transcript's "not given" was all there was to tell.
 - **The words.** "Enter it on this Mac" is wrong from another device, so rows, the Live Activity,
   Siri and the transcript say "Needs GITHUB_TOKEN", then "GITHUB_TOKEN given" or "not given"
   (`SecretWords`).

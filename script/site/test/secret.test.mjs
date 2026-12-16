@@ -102,6 +102,18 @@ test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no
   // Left there as it was, it goes with the card's: it can't be sent from there later.
   await page.run(type('textarea[aria-label=Message]', ` ${secret} `));
 
+  // A paste that's read only after the field was cleared doesn't bring it back.
+  await page.run(`navigator.clipboard.readText = () => new Promise((r) => { window.latePaste = r; })`);
+  await page.run(tap('Paste'));
+  await page.run(type('.card.secret input', 'x'));
+  await until('a Clear button', tap('Clear'));
+  await page.run(`window.latePaste(${JSON.stringify(secret)})`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.run(`document.querySelector('.card.secret input').value`), '');
+
+  // And as a draft from before the card came up.
+  await page.run(`sessionStorage.setItem('trek-remote-draft:t-weather', ${JSON.stringify(secret)})`);
+
   await page.run(type('.card.secret input', secret));
   await until('what was typed', `[...document.querySelectorAll('.card.secret button')].some((b) => b.ariaLabel === 'Show what you typed')`);
   assert.equal(await page.run(`document.body.innerText.includes(${JSON.stringify(secret)})`), false, 'hidden until the eye');
@@ -110,6 +122,7 @@ test('the card takes a secret once and keeps none of it', { skip: !chrome && 'no
   await page.run(`[...document.querySelectorAll('.card.secret button')].find((b) => b.textContent === 'Send').click()`);
   await until('given', `document.body.innerText.includes('SUMMIT_WEATHER_KEY given')`);
   await until('the card is gone', `!document.querySelector('.card.secret')`);
+  assert.equal(await page.run(`JSON.stringify(sessionStorage).includes(${JSON.stringify(secret)})`), false, 'the older draft went too');
   assert.equal(await page.run(`document.querySelector('textarea[aria-label=Message]').value`), '');
   await page.run(type('textarea[aria-label=Message]', 'Now the huts'));
   assert.equal(await page.run(`JSON.stringify(sessionStorage).includes('Now the huts')`), true, 'drafts are kept again');

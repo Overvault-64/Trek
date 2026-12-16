@@ -48,14 +48,16 @@ final class SecretEntry {
     var isEmpty: Bool { trimmed.isEmpty }
     /// How many lines it has: a whole key file is shown as one thing, not in a one-line field,
     /// which would take its line breaks out.
-    var lines: Int { trimmed.split(separator: "\n", omittingEmptySubsequences: false).count }
+    var lines: Int { trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count }
     var wasPasted: Bool { pasted != nil }
 
     func type(_ text: String) {
         guard phase == .typing, text != value else { return }
+        // Something else by now: what was pasted stays on the clipboard, as anything else there.
+        if text.trimmingCharacters(in: .whitespacesAndNewlines) != trimmed { pasted = nil }
         value = text
         note = nil
-        if text.isEmpty { shown = false; pasted = nil }
+        if text.isEmpty { shown = false }
     }
 
     func paste(_ text: String) {

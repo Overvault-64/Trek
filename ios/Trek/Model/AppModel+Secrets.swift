@@ -67,6 +67,12 @@ extension AppModel {
             var refused = false
             if case .error = reply { refused = true }
             if !declined, !refused { tidyClipboard() }
+            // It couldn't be saved there, and the request is over: said here, as the card goes.
+            if case .error(_, .hostError, let text) = reply {
+                if let entry, entry.request == key { entry.forget(); entry.failed(text) }
+                self?.show(text, error: true)
+                return
+            }
             // Another request's card by now: this one's answer has nothing to change there.
             guard let entry, entry.request == key else { return }
             guard case .error(_, let code, let text) = reply else {
