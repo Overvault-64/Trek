@@ -5,6 +5,8 @@ enum SettingsRoute: Hashable {
     case appearance
     case feedback
     case storage
+    /// The sites interactive pages may load from (`-TrekTab page-sites`).
+    case pageSites
     /// The selected Mac's permission rules (`-TrekTab settings -TrekSheet rules`).
     case rules
     /// This device's models, ChatGPT's page, the models from Hugging Face, the providers, a
@@ -23,6 +25,7 @@ enum SettingsRoute: Hashable {
         case "appearance": [.appearance]
         case "feedback": [.feedback]
         case "storage": [.storage]
+        case "page-sites": [.pageSites]
         case "settings" where Launch.sheet == "rules": [.rules]
         case "models": [.phoneModels]
         case "local-models": [.phoneModels, .localModels]
@@ -98,6 +101,7 @@ struct SettingsView: View {
                 case .appearance: AppearanceView()
                 case .feedback: FeedbackView()
                 case .storage: StorageView()
+                case .pageSites: PageSitesView()
                 case .rules: RulesView(link: model.selected)
                 case .phoneModels: PhoneModelsView()
                 case .chatGPT: ChatGPTView()
@@ -436,6 +440,9 @@ struct SettingsView: View {
                     Spacer()
                     Image(systemName: "arrow.up.right").font(.ui(.footnote).weight(.semibold)).foregroundStyle(Trek.muted)
                 }
+            }
+            NavigationLink(value: SettingsRoute.pageSites) {
+                SettingsLabel(title: "Interactive pages", subtitle: PageSitesView.summary(LivePageSites.shared.always), symbol: TrekSymbol.artifact)
             }
             // The yes asked for before the first message (SharingSheet), and taking it back.
             SettingsLabel(title: "Messages to AI agents", subtitle: model.sharingLine, symbol: "paperplane")
@@ -908,5 +915,48 @@ struct CloudPushDetails: View {
             .task { rows = await model.cloudPush.details() }
             .refreshable { rows = await model.cloudPush.details() }
         }
+    }
+}
+
+/// The sites interactive pages may load from, as "Always allow" put them there, each with a way to
+/// take it back (the Mac has the same list in its settings).
+struct PageSitesView: View {
+    private let sites = LivePageSites.shared
+
+    static func summary(_ sites: [String]) -> String {
+        switch sites.count {
+        case 0: "They ask before loading from a site"
+        case 1: "They may load from \(sites[0]); others ask"
+        default: "They may load from \(sites.count) sites; others ask"
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if sites.always.isEmpty {
+                    Text("No sites yet").foregroundStyle(Trek.muted)
+                }
+                ForEach(sites.always, id: \.self) { site in
+                    HStack {
+                        Text(verbatim: site).foregroundStyle(Trek.foreground).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        Button("Remove") { withAnimation { sites.forget(site) } }
+                            .foregroundStyle(Trek.failed)
+                            .accessibilityLabel("Remove \(site)")
+                    }
+                }
+            } header: {
+                Text("Sites pages may load from")
+            } footer: {
+                Text("An interactive page in an answer runs in a sandbox. When one wants to load something from another site it asks, and the sites you always allow are listed here. Once removed, a page asks again.")
+                    .font(.ui(.footnote))
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .readableMargins()
+        .background(Trek.grouped)
+        .navigationTitle("Interactive pages")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

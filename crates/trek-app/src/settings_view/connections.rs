@@ -1417,14 +1417,19 @@ impl SettingsView {
         if !none {
             out.push(Self::first_heading("Connected", cx));
             let servers = self.workspace.read(cx).settings.tools.mcp_servers.clone();
-            let locked: Vec<String> = servers
+            let mut locked: Vec<String> = servers
                 .iter()
                 .flat_map(|m| {
-                    m.locked_secrets()
-                        .into_iter()
-                        .map(move |n| format!("{}: {n}", m.name))
+                    // A sign-in several connections share is the account's, and said once.
+                    let of = match m.sign_in.is_empty() {
+                        true => m.name.clone(),
+                        false => m.signed_in_as.clone(),
+                    };
+                    (m.locked_secrets().into_iter()).map(move |n| format!("{of}: {n}"))
                 })
                 .collect();
+            let mut said = std::collections::HashSet::new();
+            locked.retain(|l| said.insert(l.clone()));
             out.extend(self.locked_banner(
                 "mcp-locked",
                 locked,

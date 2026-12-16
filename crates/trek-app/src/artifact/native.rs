@@ -41,6 +41,9 @@ pub enum Event {
     /// `url` is where. `engine`: what the engine itself says about a user gesture having started
     /// it (Windows); `None` where the app watches the clicks itself (`Surface::clicked`).
     Wants { url: String, engine: Option<bool> },
+    /// The process the page runs in ended (it crashed, or ran out of memory): nothing is drawn
+    /// until it's loaded again.
+    Ended,
 }
 
 /// What a view is made with.
@@ -134,6 +137,8 @@ impl NativeSurface {
         } = spec;
         #[cfg(windows)]
         let watched = (origin.clone(), events.clone());
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let ended = events.clone();
         let (t1, t2, t3, t4) = (events.clone(), events.clone(), events.clone(), events);
         let nav_origin = origin.clone();
         // A profile of the artifacts' own, beside the Browser panel's and not in it: a page an
@@ -211,6 +216,8 @@ impl NativeSurface {
         platform::harden(&web);
         #[cfg(windows)]
         platform::watch(&web, watched.0, watched.1);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        platform::watch_end(&web, ended);
         #[cfg(target_os = "linux")]
         let clicked = platform::watch_clicks(&web);
         Ok(Self {
@@ -714,6 +721,60 @@ mod platform {
         "DNSPrefetchingEnabled",
     ];
 
+    thread_local! {
+        /// Where each view's card hears from, by its address (`watch_end`).
+        static ENDS: std::cell::RefCell<
+            std::collections::HashMap<usize, async_channel::Sender<super::Event>>,
+        > = Default::default();
+    }
+
+    /// Report the page's process ending. wry's navigation delegate has no word for it, so it's
+    /// given WebKit's own method for it, and handed to the view again: WebKit notes which methods
+    /// a delegate has as it's set.
+    pub fn watch_end(web: &wry::WebView, events: async_channel::Sender<super::Event>) {
+        use objc2::runtime::{AnyClass, Imp, Sel};
+        use wry::WebViewExtMacOS as _;
+        extern "C-unwind" fn ended(_: &AnyObject, _: Sel, view: *mut AnyObject) {
+            let view = view as usize;
+            ENDS.with(|ends| {
+                // Cards that have gone take their senders with them.
+                let mut ends = ends.borrow_mut();
+                ends.retain(|_, tx| !tx.is_closed());
+                if let Some(tx) = ends.get(&view) {
+                    let _ = tx.try_send(super::Event::Ended);
+                }
+            });
+        }
+        let view = web.webview();
+        ENDS.with(|ends| {
+            let mut ends = ends.borrow_mut();
+            ends.retain(|_, tx| !tx.is_closed());
+            ends.insert(&*view as *const _ as usize, events);
+        });
+        let method = objc2::sel!(webViewWebContentProcessDidTerminate:);
+        // SAFETY: the view's own delegate, on the main thread. The method is added to its class
+        // once, with the types WKNavigationDelegate gives it (void, the delegate, the selector,
+        // the view).
+        unsafe {
+            let delegate: *mut AnyObject = msg_send![&*view, navigationDelegate];
+            let Some(delegate) = delegate.as_ref() else {
+                return;
+            };
+            let has: bool = msg_send![delegate, respondsToSelector: method];
+            if !has {
+                let imp: Imp = std::mem::transmute::<
+                    extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+                    Imp,
+                >(ended);
+                let class: *const AnyClass = delegate.class();
+                objc2::ffi::class_addMethod(class.cast_mut(), method, imp, c"v@:@".as_ptr());
+            }
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![&*view, setNavigationDelegate: none];
+            let _: () = msg_send![&*view, setNavigationDelegate: delegate];
+        }
+    }
+
     /// Turn `OFF` off in this view (its preferences are its own: the Browser's pages keep
     /// theirs). The switches are WebKit's own, not in its public headers, so each is used only
     /// if this WebKit has it; one it lacks is logged, and for WebRTC the bootstrap's removal of
@@ -1007,7 +1068,11 @@ mod platform {
     /// away from the document at `origin` (`NavigationStarting`; cancelled here as wry's own
     /// handler cancels it).
     pub fn watch(web: &wry::WebView, origin: String, events: async_channel::Sender<super::Event>) {
-        use webview2_com::{NavigationStartingEventHandler, NewWindowRequestedEventHandler};
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND;
+        use webview2_com::{
+            NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+            ProcessFailedEventHandler,
+        };
         use windows_61::core::{BOOL, PWSTR};
         use wry::WebViewExtWindows as _;
         fn text(get: impl FnOnce(*mut PWSTR) -> windows_61::core::Result<()>) -> String {
@@ -1019,7 +1084,7 @@ mod platform {
         }
         let webview = web.webview();
         let mut token = 0;
-        let (opened, away) = (events.clone(), events);
+        let (opened, away, ended) = (events.clone(), events.clone(), events);
         // SAFETY: COM calls on the view's own thread, which WebView2 calls the handlers back
         // on; the arguments are each event's own.
         unsafe {
@@ -1036,6 +1101,21 @@ mod platform {
                         url,
                         engine: Some(said && user.as_bool()),
                     });
+                    Ok(())
+                })),
+                &mut token,
+            );
+            let _ = webview.add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ProcessFailedKind(&mut kind)?;
+                    // The page's own process: it exited (1) or stopped responding (2).
+                    if matches!(kind.0, 1 | 2) {
+                        let _ = ended.try_send(super::Event::Ended);
+                    }
                     Ok(())
                 })),
                 &mut token,
@@ -1282,6 +1362,15 @@ mod platform {
             unref(list);
         }
         off
+    }
+
+    /// Report the page's process ending.
+    pub fn watch_end(web: &wry::WebView, events: async_channel::Sender<super::Event>) {
+        use webkit2gtk::WebViewExt as _;
+        use wry::WebViewExtUnix as _;
+        web.webview().connect_web_process_terminated(move |_, _| {
+            let _ = events.try_send(super::Event::Ended);
+        });
     }
 
     /// Note when GTK hands the page's view a mouse button: the system's own events, which

@@ -891,6 +891,7 @@ mod tests {
     fn github_is_asked_to_read_only() {
         let t = github_to_read(Target {
             name: "GitHub".into(),
+            sign_in: "GitHub".into(),
             url: "https://api.githubcopilot.com/mcp/".into(),
             headers: vec![
                 ("Authorization".into(), "Bearer x".into()),

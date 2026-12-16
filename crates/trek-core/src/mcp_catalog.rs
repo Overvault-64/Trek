@@ -3354,15 +3354,31 @@ pub fn account_dir(name: &str) -> std::path::PathBuf {
     crate::paths::data_dir().join("mcp-accounts").join(safe)
 }
 
-/// Delete what connection `server` kept of its own sign-in, if it's another account that kept
-/// one ([`Entry::another_account`]): its folder goes with it.
-pub fn forget_account_files(server: &McpServerConfig) {
-    let own = server
+/// The token cache connection `server` keeps its own sign-in in, if it's another account of a
+/// server that signs in itself ([`Entry::another_account`]).
+pub fn own_cache(server: &McpServerConfig) -> Option<&str> {
+    server
         .env
         .iter()
-        .any(|e| e.name == OWN_CACHE[1] && !e.value.is_empty());
-    if own {
-        let _ = std::fs::remove_dir_all(account_dir(&server.name));
+        .find(|e| e.name == OWN_CACHE[1] && !e.value.is_empty())
+        .map(|e| e.value.as_str())
+}
+
+/// Delete what connection `server` kept of its own sign-in, if it's another account that kept
+/// one ([`Entry::another_account`]) and none of `left` (its account's other services) uses it:
+/// its folder goes with it. Only ever a folder of Trek's own ([`account_dir`]).
+pub fn forget_account_files(server: &McpServerConfig, left: &[McpServerConfig]) {
+    let Some(cache) = own_cache(server) else {
+        return;
+    };
+    if left.iter().any(|s| own_cache(s) == Some(cache)) {
+        return;
+    }
+    let Some(dir) = std::path::Path::new(cache).parent() else {
+        return;
+    };
+    if dir.parent() == account_dir("x").parent() {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
@@ -3370,11 +3386,7 @@ pub fn forget_account_files(server: &McpServerConfig) {
 /// connection of its own: `gone` signed in there (a first account, with no files of its own),
 /// and none of `left` does.
 pub fn last_shared_sign_in(gone: &McpServerConfig, left: &[McpServerConfig]) -> bool {
-    let own = |s: &McpServerConfig| {
-        s.env
-            .iter()
-            .any(|e| e.name == OWN_CACHE[1] && !e.value.is_empty())
-    };
+    let own = |s: &McpServerConfig| own_cache(s).is_some();
     let listed = |s: &McpServerConfig| of(s).is_some_and(|e| e.access == Access::DeviceCode);
     // One the owner added by hand may run the same server: it shares the sign-in too.
     let shares = |s: &McpServerConfig| {
@@ -3455,22 +3467,38 @@ impl Entry {
         let mut server = self.server();
         server.name = name.clone();
         if self.access == Access::DeviceCode && name != self.id {
-            let dir = account_dir(&name);
-            let values = [
-                "0".to_string(),
-                dir.join("token-cache.json").display().to_string(),
-                dir.join("selected-account.json").display().to_string(),
-            ];
-            for (name, value) in OWN_CACHE.iter().zip(values) {
-                server.env.push(crate::settings::McpEnvVar {
-                    name: name.to_string(),
-                    value,
-                    secret: false,
-                });
-            }
+            server.env.extend(own_cache_env(&account_dir(&name)));
         }
         server
     }
+}
+
+/// The environment that keeps a server's own sign-in in `dir`.
+fn own_cache_env(dir: &std::path::Path) -> Vec<crate::settings::McpEnvVar> {
+    let values = [
+        "0".to_string(),
+        dir.join("token-cache.json").display().to_string(),
+        dir.join("selected-account.json").display().to_string(),
+    ];
+    OWN_CACHE
+        .iter()
+        .zip(values)
+        .map(|(name, value)| crate::settings::McpEnvVar {
+            name: name.to_string(),
+            value,
+            secret: false,
+        })
+        .collect()
+}
+
+/// Have `server` (one that signs in itself) use the sign-in `first` keeps: the same account.
+pub fn share_cache(server: &mut McpServerConfig, first: &McpServerConfig) {
+    server.env.retain(|e| !OWN_CACHE.contains(&e.name.as_str()));
+    server.env.extend(
+        (first.env.iter())
+            .filter(|e| OWN_CACHE.contains(&e.name.as_str()))
+            .cloned(),
+    );
 }
 
 /// The listed servers `servers` doesn't have yet.

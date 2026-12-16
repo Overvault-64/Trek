@@ -17,6 +17,10 @@
 //! (`trek_core::ground::elsewhere`). `--kind <id>`: which listed integration the server is, so
 //! a mailbox is held to reading and new drafts whatever the owner named it.
 //!
+//! `TREK_MCP_WHOSE` in its environment (`trek_core::mcp_accounts`): whose account the server is,
+//! where the user has several of it. Each tool's description begins with it, so an agent can tell
+//! one mailbox from another.
+//!
 //! `--late <tool> <note>`: the server's other tools come only once `<tool>` has connected it to
 //! something (`trek_core::mcp_catalog::LateTools`: Google Colab's, once its page is open). The
 //! note joins that tool's description. The server says when they come, but not every agent
@@ -32,6 +36,7 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use trek_core::ground::elsewhere::{self, Look};
+use trek_core::mcp_accounts;
 
 /// What a call to a tool that's off is answered with.
 fn off_words(tool: &str) -> String {
@@ -188,6 +193,9 @@ struct Held {
     kind: Option<String>,
     /// When its tools come late (`--late`).
     late: Option<Late>,
+    /// Whose account it is, where the user has several of it (`mcp_accounts::WHOSE_ENV`): each
+    /// tool says so.
+    whose: Option<String>,
 }
 
 impl Held {
@@ -353,6 +361,11 @@ fn outbound(mut msg: Value, held: &Held, listing: &Listing) -> Value {
     };
     if !ours && !as_text {
         return msg;
+    }
+    if let (Some(whose), Some(tools)) = (&held.whose, msg["result"]["tools"].as_array_mut()) {
+        for t in tools.iter_mut() {
+            *t = mcp_accounts::told_in(t.take(), whose);
+        }
     }
     let last_page = msg["result"]["nextCursor"]
         .as_str()
@@ -809,13 +822,14 @@ fn parse_args(args: &[String]) -> Result<(Held, &[String]), String> {
 
 /// Run the filter; the process's exit code.
 pub fn main(args: &[String]) -> i32 {
-    let (held, line) = match parse_args(args) {
+    let (mut held, line) = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("trek-mcp filter: {e}");
             return 2;
         }
     };
+    held.whose = (std::env::var(mcp_accounts::WHOSE_ENV).ok()).filter(|w| !w.trim().is_empty());
     let program = program_for(&line[0]);
     if let Some(problem) = trek_core::detect::batch_args_problem(&program, &line[1..]) {
         eprintln!("trek-mcp filter: {problem}");
@@ -825,6 +839,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut command = trek_core::procs::command(&program);
     command
         .args(&line[1..])
+        .env_remove(mcp_accounts::WHOSE_ENV)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit());
@@ -901,6 +916,7 @@ mod tests {
             guard: None,
             kind: None,
             late: None,
+            whose: None,
         }
     }
 
@@ -911,6 +927,7 @@ mod tests {
             guard: Some("slack".into()),
             kind: None,
             late: None,
+            whose: None,
         };
         let listing: Listing = Default::default();
         let call = |name: &str| json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": name, "arguments": { "to": "a@example.com" } } });
@@ -940,6 +957,25 @@ mod tests {
         assert_eq!(
             outbound(tools, &held, &listing)["result"]["tools"],
             json!([{ "name": "search_threads" }, { "name": "send_message" }])
+        );
+    }
+
+    #[test]
+    fn one_of_several_accounts_says_whose_it_is_in_every_tool() {
+        let held = Held {
+            whose: Some("Outlook (maya@example.com)".into()),
+            ..off(&["send-mail"])
+        };
+        let listing: Listing = Default::default();
+        inbound(
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+            &held,
+            &listing,
+        );
+        let tools = json!({ "jsonrpc": "2.0", "id": 1, "result": { "tools": [{ "name": "list-mail-messages", "description": "List mail." }, { "name": "send-mail" }] } });
+        assert_eq!(
+            outbound(tools, &held, &listing)["result"]["tools"],
+            json!([{ "name": "list-mail-messages", "description": "Outlook (maya@example.com): List mail." }])
         );
     }
 
@@ -1344,6 +1380,7 @@ done"#;
             guard: Some("slack".into()),
             kind: None,
             late: None,
+            whose: None,
         };
         let (mut reader, writer) = std::io::pipe().unwrap();
         relay(held, None, None, child, std::io::Cursor::new(input), writer);
@@ -1394,6 +1431,7 @@ done"#;
                 guard: Some("outlook".into()),
                 kind: None,
                 late: None,
+                whose: None,
             };
             let cards: Arc<Mutex<Vec<Value>>> = Default::default();
             let shown = cards.clone();

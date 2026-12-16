@@ -28,6 +28,11 @@ nonisolated enum VizRead {
         return Salvager.shared.withLock { $0.salvage(payload) } ?? plain(payload)
     }
 
+    /// A tutor's question block as words to read: the question and its options, never its answer.
+    static func questionWords(_ data: String) -> String {
+        Salvager.shared.withLock { $0.questionWords(data) } ?? "*A question was here, but it couldn’t be read.*"
+    }
+
     /// The block's own text, for when nothing else could be made of it.
     static func plain(_ payload: String) -> VizDrawn {
         let text = String(payload.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
@@ -49,6 +54,12 @@ private nonisolated final class Salvager: @unchecked Sendable {
         context.evaluateScript(("\n" + module).replacingOccurrences(of: "\nexport ", with: "\n"))
         return context.evaluateScript("(payload) => { const { viz, notes, whole } = salvage(payload); return JSON.stringify({ viz, notes, whole }); }")
     }()
+
+    func questionWords(_ data: String) -> String? {
+        defer { run?.context.exception = nil }
+        guard let said = run?.context.evaluateScript("questionWords")?.call(withArguments: [data]), said.isString else { return nil }
+        return said.toString()
+    }
 
     func salvage(_ payload: String) -> VizDrawn? {
         defer { run?.context.exception = nil }

@@ -1,0 +1,85 @@
+{
+  "askable": [
+    ["cdn.jsdelivr.net", "cdn.jsdelivr.net"],
+    [" CDN.Example.COM ", "cdn.example.com"],
+    ["a-b.example.co.uk", "a-b.example.co.uk"],
+    ["xn--80ak6aa92e.com", "xn--80ak6aa92e.com"],
+    ["example.xn--p1ai", "example.xn--p1ai"],
+    ["localhost", null],
+    ["printer.local", null],
+    ["nas.lan", null],
+    ["wiki.corp", null],
+    ["a.test", null],
+    ["evil.example", null],
+    ["192.168.1.1", null],
+    ["127.1", null],
+    ["1.2.3.4", null],
+    ["[::1]", null],
+    ["a..com", null],
+    ["-a.com", null],
+    ["a-.com", null],
+    [".com", null],
+    ["a.com.", null],
+    ["a_b.com", null],
+    ["a b.com", null],
+    ["exam\u212Aple.com", null],
+    ["\u0441dn.com", null],
+    ["a.c", null],
+    ["a.c0m", null],
+    ["", null]
+  ],
+  "host_of": [
+    ["https://cdn.jsdelivr.net/npm/three@0.160.0/x.js", "cdn.jsdelivr.net"],
+    ["HTTPS://CDN.JSDELIVR.NET?x", "cdn.jsdelivr.net"],
+    ["wss://live.example.com/socket", "live.example.com"],
+    ["https://a.example.com:443/x", "a.example.com"],
+    ["https://a.example.com:/x", "a.example.com"],
+    ["https://a.example.com#x", "a.example.com"],
+    ["https://a.example.com:8443/x", null],
+    ["https://user@a.example.com/x", null],
+    ["https://a.example.com\\@evil.com/x", null],
+    ["https://good.com:443@evil.com/", null],
+    ["http://a.example.com/x", null],
+    ["https://10.0.0.1/x", null],
+    ["https://router.home/x", null],
+    ["https:///x", null],
+    ["data:text/plain,x", null],
+    ["blob:https://a.example.com/x", null]
+  ],
+  "local": [
+    ["127.0.0.1", true], ["10.2.3.4", true], ["172.16.0.9", true], ["172.31.255.1", true], ["172.32.0.1", false], ["192.168.1.20", true],
+    ["169.254.169.254", true], ["100.64.0.1", true], ["100.127.0.1", true], ["100.128.0.1", false], ["0.0.0.0", true], ["255.255.255.255", true],
+    ["8.8.8.8", false], ["93.184.215.14", false],
+    ["::1", true], ["::", true], ["fd00::1", true], ["fc00::1", true], ["fe80::1", true], ["febf::1", true], ["::ffff:172.16.0.9", true],
+    ["::ffff:8.8.8.8", false], ["2001:4860:4860::8888", false], ["2606:2800:21f:cb07:6820:80da:af6b:8b2c", false]
+  ],
+  "clean": [
+    [["a.com", "A.com", "localhost", "b.com", "10.0.0.1", "a b.com"], ["a.com", "b.com"]],
+    [[], []]
+  ],
+  "list": [
+    [[], ""],
+    [["a.com"], "a.com"],
+    [["a.com", "b.com"], "a.com and b.com"],
+    [["a.com", "b.com", "c.com"], "a.com, b.com and c.com"]
+  ],
+  "leaks": [
+    ["cdn.jsdelivr.net", true], ["UNPKG.com", true], ["esm.sh", true], ["tile.openstreetmap.org", true], ["cdnjs.cloudflare.com", false], ["jsdelivr.net", false]
+  ],
+  "asks": [
+    {"stop": "https://a.com/1.js", "new": true, "shown": ["a.com"]},
+    {"stop": "https://a.com/2.js", "new": false, "shown": ["a.com"]},
+    {"stop": "https://printer.local/x", "new": false, "shown": ["a.com"]},
+    {"stop": "https://allowed.com/x", "new": false, "shown": ["a.com"]},
+    {"stop": "https://b.com/x", "new": true, "shown": ["a.com", "b.com"]},
+    {"stop": "https://c.com/x", "new": true, "shown": ["a.com", "b.com", "c.com"]},
+    {"stop": "wss://d.com/x", "new": true, "shown": ["a.com", "b.com", "c.com"]},
+    {"answer": false, "hosts": ["a.com"], "allowed": [], "shown": ["b.com", "c.com", "d.com"]},
+    {"stop": "https://a.com/3.js", "new": false, "shown": ["b.com", "c.com", "d.com"]},
+    {"answer": true, "hosts": ["b.com", "never-asked.com"], "allowed": ["b.com"], "shown": ["c.com", "d.com"]},
+    {"refuse": ["c.com"], "shown": ["d.com"]},
+    {"stop": "https://c.com/y", "new": false, "shown": ["d.com"]},
+    {"settle": ["d.com"], "shown": []}
+  ],
+  "csp": ["api.example.com", "cdn.jsdelivr.net", "localhost", "10.0.0.1"]
+}

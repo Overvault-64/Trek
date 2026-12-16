@@ -12,6 +12,8 @@
 //! sign-in opens in this computer's browser, since its page comes back to this computer.
 
 use crate::bots::Character;
+use crate::settings_view::connections::Tone;
+use crate::settings_view::mcp_groups::{Fix, account_status, sign_in_words, tools_words};
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
 use gpui_kit::{AssetSource as _, Context, Task};
@@ -20,6 +22,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use trek_core::AgentId;
 use trek_core::bots::{self, Avatar, Control, Platform, ROLES, Schedule, Status};
+use trek_core::mcp_accounts::{self, AppState, Family};
 use trek_core::mcp_catalog::{self, Access, Category};
 use trek_remote as tr;
 
@@ -104,6 +107,21 @@ pub(super) fn avatar_hash(a: &Avatar) -> String {
 fn logo_hash(id: &str) -> Option<String> {
     crate::settings_view::marketplace::logo_path(id)
         .map(|_| super::icons::hash_of(&format!("integration:{id}")))
+}
+
+/// Where a sign-in under way is finished, once it's got that far.
+fn sign_in_step(at: &McpSignIn) -> Option<tr::SignInStep> {
+    match at {
+        McpSignIn::Waiting { url, .. } => Some(tr::SignInStep {
+            url: url.clone(),
+            code: None,
+        }),
+        McpSignIn::Code { url, code, .. } => Some(tr::SignInStep {
+            url: url.clone(),
+            code: Some(code.clone()),
+        }),
+        McpSignIn::Starting(_) | McpSignIn::Failed(_) => None,
+    }
 }
 
 /// The check `id` as the phone sees it.
@@ -613,6 +631,7 @@ impl Workspace {
     // ---------- Connections ----------
 
     pub(super) fn remote_connections(&mut self, cx: &mut Context<Self>) -> tr::ConnectionsList {
+        self.find_out_accounts(cx);
         // As the page does: each server that's on and not known yet is checked, so its row says
         // what the check finds rather than that nobody asked.
         let unchecked: Vec<String> = self
@@ -670,17 +689,7 @@ impl Workspace {
                         from: from.to_string(),
                     },
                 };
-                let step = match sign_in {
-                    Some(McpSignIn::Waiting { url, .. }) => Some(tr::SignInStep {
-                        url: url.clone(),
-                        code: None,
-                    }),
-                    Some(McpSignIn::Code { url, code, .. }) => Some(tr::SignInStep {
-                        url: url.clone(),
-                        code: Some(code.clone()),
-                    }),
-                    _ => None,
-                };
+                let step = sign_in.and_then(sign_in_step);
                 tr::ConnectionRow {
                     name: m.name.clone(),
                     entry: entry.map(|e| e.id.to_string()),
@@ -694,10 +703,135 @@ impl Workspace {
                     next,
                     sign_in: step,
                     logo: entry.and_then(|e| logo_hash(e.id)),
+                    // As the Mac's row does: once the first one is signed in to.
+                    another: (entry.filter(|e| m.signed_in && e.takes_accounts()))
+                        .and_then(Family::of_entry)
+                        .map(|f| f.id().to_string()),
                 }
             })
             .collect();
-        tr::ConnectionsList { servers }
+        let groups = (mcp_accounts::rows(&self.settings.tools.mcp_servers).into_iter())
+            .filter_map(|row| match row {
+                mcp_accounts::Row::Group(group) => Some(self.remote_connection_group(&group)),
+                mcp_accounts::Row::One(_) => None,
+            })
+            .collect();
+        tr::ConnectionsList { servers, groups }
+    }
+
+    /// A family of connections by account, as the Mac's page shows it.
+    fn remote_connection_group(&self, group: &mcp_accounts::Group) -> tr::ConnectionGroup {
+        let family = group.family;
+        let adding = (self.new_account_sign_ins(family).into_iter())
+            .filter_map(|(key, _)| {
+                let at = self.mcp_sign_ins.get(&key)?;
+                let (_, words, _, _) = sign_in_words(at);
+                Some(tr::ConnectionAdding {
+                    words,
+                    failed: matches!(at, McpSignIn::Failed(_)),
+                    sign_in: sign_in_step(at),
+                    key,
+                })
+            })
+            .collect();
+        tr::ConnectionGroup {
+            id: family.id().to_string(),
+            name: family.name().to_string(),
+            logo: logo_hash(family.id()),
+            accounts: (group.accounts.iter())
+                .map(|a| self.remote_connection_account(family, a))
+                .collect(),
+            adding,
+            finding: family.setup().is_some() && self.finding_accounts(),
+            can_add: self.can_sign_in_to(family),
+        }
+    }
+
+    fn remote_connection_account(
+        &self,
+        family: Family,
+        account: &mcp_accounts::Account,
+    ) -> tr::ConnectionAccount {
+        let servers = &self.settings.tools.mcp_servers;
+        let sign_in = self.account_sign_in(account);
+        let status = account_status(
+            family,
+            account,
+            servers,
+            |n| self.mcp_checks.get(n).cloned(),
+            sign_in.as_ref().map(|(_, s)| s),
+        );
+        let on: Vec<&str> = (servers.iter())
+            .filter(|s| s.enabled && account.has(&s.name))
+            .map(|s| s.name.as_str())
+            .collect();
+        let checking = on
+            .iter()
+            .any(|n| matches!(self.mcp_checks.get(*n), None | Some(McpCheck::Checking(_))));
+        let calm = match (on.is_empty(), checking) {
+            (true, _) => tr::ConnectionState::Off,
+            (false, true) => tr::ConnectionState::Checking,
+            (false, false) => tr::ConnectionState::Connected,
+        };
+        let (state, words, next) = match status {
+            None => (calm, String::new(), tr::ConnectionStep::None),
+            Some((tone, words, _, fix)) => {
+                let next = match fix {
+                    Fix::Nothing => tr::ConnectionStep::None,
+                    Fix::SignIn(_) | Fix::SignInTo(_) | Fix::AskAgain(_) | Fix::Retry => {
+                        tr::ConnectionStep::SignIn
+                    }
+                    Fix::Wait { .. } => tr::ConnectionStep::Cancel,
+                };
+                let state = match (tone, &next) {
+                    (_, tr::ConnectionStep::Cancel) => tr::ConnectionState::SigningIn,
+                    (Tone::NeedsYou, _) => tr::ConnectionState::NeedsSignIn,
+                    (Tone::Bad, _) => tr::ConnectionState::Error,
+                    (Tone::Good | Tone::Quiet, _) => calm,
+                };
+                (state, words, next)
+            }
+        };
+        let apps = match family.has_apps() {
+            // One app: its switch is the account's.
+            false => vec![],
+            true => (account.apps.iter())
+                .map(|a| {
+                    let refused = a.state == AppState::Refused;
+                    tr::ConnectionApp {
+                        entry: a.entry.id.to_string(),
+                        title: mcp_accounts::short_name(a.entry).to_string(),
+                        logo: logo_hash(a.entry.id),
+                        on: a.state == AppState::On,
+                        words: match refused {
+                            true => format!("{} didn't allow it", family.name()),
+                            false => (a.lead().filter(|_| a.state == AppState::On))
+                                .and_then(|n| {
+                                    let m = servers.iter().find(|s| s.name == n)?;
+                                    match self.mcp_checks.get(n)? {
+                                        McpCheck::Works(tools) => Some(tools_words(m, tools)),
+                                        _ => None,
+                                    }
+                                })
+                                .unwrap_or_default(),
+                        },
+                        refused,
+                    }
+                })
+                .collect(),
+        };
+        tr::ConnectionAccount {
+            name: account.lead().to_string(),
+            title: account.label(),
+            on: account.on(),
+            state,
+            words,
+            next,
+            sign_in: sign_in.as_ref().and_then(|(_, s)| sign_in_step(s)),
+            key: sign_in.map(|(k, _)| k),
+            apps,
+            connections: account.connections.clone(),
+        }
     }
 
     pub(super) fn remote_connection_catalog(&self) -> tr::ConnectionCatalog {
@@ -750,6 +884,8 @@ impl Workspace {
                 added: e.added(servers),
                 runtime: e.runtime().map(|r| r.name.to_string()),
                 logo: logo_hash(e.id),
+                group: (Family::of_entry(e).filter(|f| f.setup().is_some()))
+                    .map(|f| f.id().to_string()),
             })
             .collect();
         tr::ConnectionCatalog {
@@ -902,6 +1038,71 @@ impl Workspace {
                     .map(|v| v.expose().trim().to_string())
                     .collect();
                 return Ok(Some(self.set_listed_mcp_values(&name, values, cx)));
+            }
+            A::AddAccount { group, apps } => {
+                let family = Family::by_id(&group)
+                    .ok_or_else(|| tr::HostError::not_found("Trek doesn't list that one."))?;
+                let all = family.apps();
+                let apps: Vec<_> = (apps.iter())
+                    .map(|id| {
+                        (all.iter().copied().find(|e| e.id == id))
+                            .ok_or_else(|| bad(format!("{} has no such app.", family.name())))
+                    })
+                    .collect::<Result<_, _>>()?;
+                if !self.can_sign_in_to(family) {
+                    return Err(bad(format!("Add your {} client first.", family.name())));
+                }
+                self.add_connected_account(family, &apps, cx);
+            }
+            A::RetryAccount { key } => {
+                if !self.mcp_asks.contains_key(&key) {
+                    return Err(tr::HostError::not_found("That sign-in is over."));
+                }
+                self.retry_account_sign_in(&key, None, cx);
+            }
+            A::CancelAccount { key } => self.cancel_account_sign_in(&key, cx),
+            A::AccountOn { name, on } => {
+                self.account_of(&name).ok_or_else(gone)?;
+                self.set_account_on(&name, on, cx);
+            }
+            A::AppOn { name, entry_id, on } => {
+                let (_, account) = self.account_of(&name).ok_or_else(gone)?;
+                let entry = (account.apps.iter().map(|a| a.entry))
+                    .find(|e| e.id == entry_id)
+                    .ok_or_else(|| tr::HostError::not_found("Trek doesn't list that one."))?;
+                self.set_account_app(&name, entry, on, cx);
+            }
+            A::AccountSignIn { name } => {
+                let (family, account) = self.account_of(&name).ok_or_else(gone)?;
+                match self.account_sign_in(&account) {
+                    Some((_, at)) if at.busy() => {}
+                    // What failed is what's tried again.
+                    Some((key, _)) if self.mcp_asks.contains_key(&key) => {
+                        self.retry_account_sign_in(&key, None, cx)
+                    }
+                    _ if family.setup().is_some() => {
+                        let refused: Vec<_> = account.refused().map(|a| a.entry).collect();
+                        self.sign_in_connected_account(&name, &refused, cx);
+                    }
+                    // Each of these signs in itself: the one that needs it.
+                    _ => {
+                        let needs = (account.connections.iter())
+                            .find(|c| {
+                                matches!(self.mcp_checks.get(*c), Some(McpCheck::NeedsSignIn(_)))
+                            })
+                            .cloned()
+                            .unwrap_or(name);
+                        self.sign_in_mcp_server_from_phone(&needs, cx);
+                    }
+                }
+            }
+            A::CheckAccount { name } => {
+                self.account_of(&name).ok_or_else(gone)?;
+                self.check_account(&name, cx);
+            }
+            A::RemoveAccount { name } => {
+                self.account_of(&name).ok_or_else(gone)?;
+                self.remove_connected_account(&name, cx);
             }
         }
         Ok(None)

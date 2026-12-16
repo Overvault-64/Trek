@@ -538,7 +538,14 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             trek(class.max(when(facts.muse, Never)))
         }
         HostRequest::ConnectionAction { req, reply: _ } => trek(match req {
-            ConnectionActionRequest::SetOn { name: _, on } => {
+            // Off is always free; on, an agent gets something.
+            ConnectionActionRequest::SetOn { name: _, on }
+            | ConnectionActionRequest::AccountOn { name: _, on }
+            | ConnectionActionRequest::AppOn {
+                name: _,
+                entry_id: _,
+                on,
+            } => {
                 if *on {
                     Tap
                 } else {
@@ -560,7 +567,13 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 client_id: _,
                 client_secret: _,
             }
-            | ConnectionActionRequest::SetValues { name: _, values: _ } => Tap,
+            | ConnectionActionRequest::SetValues { name: _, values: _ }
+            | ConnectionActionRequest::AddAccount { group: _, apps: _ }
+            | ConnectionActionRequest::RetryAccount { key: _ }
+            | ConnectionActionRequest::CancelAccount { key: _ }
+            | ConnectionActionRequest::AccountSignIn { name: _ }
+            | ConnectionActionRequest::CheckAccount { name: _ }
+            | ConnectionActionRequest::RemoveAccount { name: _ } => Tap,
         }),
     }
 }

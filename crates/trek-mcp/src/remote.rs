@@ -7,6 +7,7 @@ use crate::rpc;
 use serde_json::{Value, json};
 use std::io::{BufRead as _, Write as _};
 use std::sync::{Arc, Mutex};
+use trek_core::mcp_accounts;
 
 const NO_TREK: &str =
     "This server works only in agents that Trek started (Trek's connection details are missing).";
@@ -15,7 +16,8 @@ const NO_TREK: &str =
 type Trek<'a> = &'a (dyn Fn(&str, &Value) -> Result<Value, String> + Sync);
 
 /// The answer to one message from the agent (`None`: a notification, or a reply of its own).
-fn handle(server: &str, msg: &Value, trek: Trek) -> Option<Value> {
+/// `whose`: the account the server is signed in to, where that's known.
+fn handle(server: &str, whose: Option<&str>, msg: &Value, trek: Trek) -> Option<Value> {
     let obj = msg.as_object()?;
     let method = obj.get("method").and_then(Value::as_str)?;
     // Notifications have no id, and get no answer.
@@ -23,11 +25,18 @@ fn handle(server: &str, msg: &Value, trek: Trek) -> Option<Value> {
     let params = obj.get("params").cloned().unwrap_or(Value::Null);
     let named = json!({ "server": server });
     let outcome: Result<Value, (i64, String)> = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": rpc::negotiate_version(params.get("protocolVersion").and_then(Value::as_str)),
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": server, "version": env!("CARGO_PKG_VERSION") },
-        })),
+        "initialize" => {
+            let mut hello = json!({
+                "protocolVersion": rpc::negotiate_version(params.get("protocolVersion").and_then(Value::as_str)),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": server, "version": env!("CARGO_PKG_VERSION") },
+            });
+            if let Some(whose) = whose {
+                hello["serverInfo"]["title"] = whose.into();
+                hello["instructions"] = mcp_accounts::told(whose).into();
+            }
+            Ok(hello)
+        }
         "ping" => Ok(json!({})),
         // A server that can't be listed is one the agent should hear about, not one with no
         // tools: the error says why (signed out, unreachable).
@@ -69,6 +78,7 @@ pub fn serve(name: String) {
         "trek-mcp {} (remote {name}) ready on stdio",
         env!("CARGO_PKG_VERSION")
     );
+    let whose = (std::env::var(mcp_accounts::WHOSE_ENV).ok()).filter(|w| !w.trim().is_empty());
     let client = trek_ipc::Client::from_env();
     let trek = Arc::new(move |method: &str, params: &Value| match &client {
         Some(client) => client.call(method, params),
@@ -101,11 +111,12 @@ pub fn serve(name: String) {
         if msg["method"] == "tools/call" {
             let (name, trek, out) = (name.clone(), trek.clone(), out.clone());
             std::thread::spawn(move || {
-                if let Some(answer) = handle(&name, &msg, trek.as_ref()) {
+                // A call's answer doesn't say whose it is.
+                if let Some(answer) = handle(&name, None, &msg, trek.as_ref()) {
                     write(&out, &answer);
                 }
             });
-        } else if let Some(answer) = handle(&name, &msg, trek.as_ref())
+        } else if let Some(answer) = handle(&name, whose.as_deref(), &msg, trek.as_ref())
             && !write(&out, &answer)
         {
             break;
@@ -138,10 +149,11 @@ mod tests {
                 ),
             }
         };
-        let ask = |msg: Value| handle("linear", &msg, &trek);
+        let ask = |msg: Value| handle("linear", None, &msg, &trek);
         let hello = ask(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
         assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(hello["result"]["serverInfo"]["name"], "linear");
+        assert_eq!(hello["result"].get("instructions"), None);
         assert_eq!(
             ask(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })),
             None
@@ -188,10 +200,26 @@ mod tests {
         let down = |_: &str, _: &Value| Err::<Value, _>("Couldn't reach it.".to_string());
         let list = handle(
             "linear",
+            None,
             &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" }),
             &down,
         )
         .unwrap();
         assert_eq!(list["error"]["message"], "Couldn't reach it.");
+    }
+
+    #[test]
+    fn an_agent_is_told_whose_account_a_server_is() {
+        let hello = handle(
+            "gmail-2",
+            Some("Gmail (maya@example.com)"),
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }),
+            &|_, _| Ok(Value::Null),
+        )
+        .unwrap();
+        // The name is what its tools are called by, and stays.
+        assert_eq!(hello["result"]["serverInfo"]["name"], "gmail-2");
+        let said = hello["result"]["instructions"].as_str().unwrap();
+        assert!(said.contains("Gmail (maya@example.com)"), "{said}");
     }
 }
