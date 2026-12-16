@@ -10,7 +10,7 @@
 //! for step; `fixtures/viz-broken.json` holds all three to it.
 
 /// The most text read, in characters: past it a block counts as cut short.
-pub(super) const MAX_CHARS: usize = 256 * 1024;
+pub(crate) const MAX_CHARS: usize = 256 * 1024;
 /// How deep lists and objects are followed.
 const MAX_DEPTH: usize = 32;
 /// How many strings without an end are looked for to the end of the text. Past it each ends at
@@ -18,7 +18,7 @@ const MAX_DEPTH: usize = 32;
 const MAX_LOOSE: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Node {
+pub(crate) enum Node {
     Null,
     Bool(bool),
     /// The value, and its digits as written.
@@ -28,7 +28,35 @@ pub(super) enum Node {
     Object(Vec<(String, Node)>),
 }
 
-pub(super) struct Reading {
+impl Node {
+    /// As JSON. Of a key written twice, the last counts.
+    pub(crate) fn value(&self) -> serde_json::Value {
+        use serde_json::Value;
+        match self {
+            Node::Null => Value::Null,
+            Node::Bool(b) => Value::Bool(*b),
+            Node::Number(n, written) => written
+                .parse()
+                .map(Value::Number)
+                .or_else(|_| {
+                    serde_json::Number::from_f64(*n)
+                        .map(Value::Number)
+                        .ok_or(())
+                })
+                .unwrap_or(Value::Null),
+            Node::Text(t) => Value::String(t.clone()),
+            Node::List(items) => Value::Array(items.iter().map(Node::value).collect()),
+            Node::Object(members) => Value::Object(
+                members
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.value()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+pub(crate) struct Reading {
     pub root: Option<Node>,
     /// The text ended before the block did.
     pub cut: bool,
@@ -41,7 +69,7 @@ pub(super) struct Reading {
 }
 
 /// Whitespace, controls and the invisible marks that come with pasted text.
-pub(super) fn is_space(c: char) -> bool {
+pub(crate) fn is_space(c: char) -> bool {
     matches!(
         c as u32,
         0..=0x20
@@ -57,7 +85,7 @@ pub(super) fn is_space(c: char) -> bool {
     )
 }
 
-pub(super) fn trim(text: &str) -> &str {
+pub(crate) fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
@@ -155,7 +183,7 @@ struct Reader {
     repeats: bool,
 }
 
-pub(super) fn read(payload: &str, known_key: impl Fn(&str) -> bool) -> Reading {
+pub(crate) fn read(payload: &str, known_key: impl Fn(&str) -> bool) -> Reading {
     let mut c: Vec<char> = payload.chars().take(MAX_CHARS + 1).collect();
     let over = c.len() > MAX_CHARS;
     c.truncate(MAX_CHARS);
