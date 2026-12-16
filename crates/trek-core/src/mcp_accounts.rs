@@ -400,22 +400,9 @@ pub fn told_in(mut tool: serde_json::Value, whose: &str) -> serde_json::Value {
 
 // What a sign-in asks for.
 
-/// The permissions only `entry` asks for in its family; all of its own where it shares every one
-/// (Drive's, which Docs, Sheets and Slides need too).
-fn own_scopes(entry: &Entry, family: Family) -> Vec<&'static str> {
-    let of = |e: &Entry| match e.access {
-        Access::OwnClient { scope, .. } => scope.split_whitespace().collect::<Vec<_>>(),
-        _ => vec![],
-    };
-    let apps = family.apps();
-    let own: Vec<&str> = (of(entry).into_iter())
-        .filter(|s| !apps.iter().any(|e| e.id != entry.id && of(e).contains(s)))
-        .collect();
-    match own.is_empty() {
-        true => of(entry),
-        false => own,
-    }
-}
+/// The one permission that's no use by itself: the names of the user's calendars, with nothing in
+/// them.
+const ONLY_NAMES: &str = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
 
 /// What a sign-in for `apps` asks for: each permission once. Whose account it is goes along
 /// (`openid email`), as none of Google's servers says it.
@@ -433,13 +420,15 @@ pub fn scope_for(apps: &[&'static Entry]) -> String {
     all.join(" ")
 }
 
-/// Whether a sign-in that gave `scope` (a space between each) gives `entry`.
+/// Whether a sign-in that gave `scope` (a space between each) gives `entry`: any permission the
+/// app asks for, as each is of use alone (but [`ONLY_NAMES`]) and no two apps ask for the same.
+/// One from before 0.4.82 gave more than is asked for now, and so gives its app still.
 pub fn gives(scope: &str, entry: &'static Entry) -> bool {
-    let Some(family) = Family::of_entry(entry) else {
+    let Access::OwnClient { scope: asked, .. } = entry.access else {
         return false;
     };
-    let own = own_scopes(entry, family);
-    scope.split_whitespace().any(|s| own.contains(&s))
+    let mut asked = asked.split_whitespace().filter(|s| *s != ONLY_NAMES);
+    asked.any(|a| scope.split_whitespace().any(|s| s == a))
 }
 
 /// The apps a sign-in to `account` asks for: every one it's signed in to, on or off (one never
@@ -979,14 +968,42 @@ mod tests {
         each.dedup();
         assert_eq!(each.len(), many, "each once");
         assert!(all().into_iter().all(|e| gives(&scope, e)));
-        // Drive's permissions, which Docs needs too, don't make Docs given.
-        let drive = scope_for(&[entry("googledrive")]);
-        let given: Vec<&str> = (all().into_iter())
-            .filter(|e| gives(&drive, e))
-            .map(|e| e.id)
-            .collect();
-        assert_eq!(given, ["googledrive"]);
+        // Each app's are its own: none brings another with it, least of all Docs the whole Drive.
+        for one in all() {
+            let scope = scope_for(&[one]);
+            let given: Vec<&str> = (all().into_iter())
+                .filter(|e| gives(&scope, e))
+                .map(|e| e.id)
+                .collect();
+            assert_eq!(given, [one.id]);
+        }
+        assert!(!scope_for(&[entry("googledocs")]).contains("drive"));
         assert!(!gives("openid email", entry("gmail")));
+        // The names of the calendars alone aren't Calendar.
+        assert!(!gives(ONLY_NAMES, entry("googlecalendar")));
+    }
+
+    /// What Trek asked for until 0.4.82 was more, and gives each app as it did.
+    #[test]
+    fn a_wider_sign_in_from_before_still_gives_its_app() {
+        let auth = |names: &str| -> String {
+            (names.split(' '))
+                .map(|n| format!("https://www.googleapis.com/auth/{n} "))
+                .collect()
+        };
+        for (id, names) in [
+            ("gmail", "gmail.readonly gmail.compose gmail.modify"),
+            ("googledrive", "drive.readonly drive.file"),
+            ("googledocs", "drive.readonly drive.file documents"),
+            ("googlesheets", "drive.readonly drive.file spreadsheets"),
+            ("googleslides", "drive.readonly drive.file presentations"),
+            (
+                "googlecalendar",
+                "calendar.calendarlist.readonly calendar.events.freebusy calendar.events.readonly calendar.events",
+            ),
+        ] {
+            assert!(gives(&auth(names), entry(id)), "{id}");
+        }
     }
 
     /// Two accounts of another app are grouped, one is as it was; Microsoft's apps are one

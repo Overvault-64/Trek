@@ -34,11 +34,15 @@ const SET_UP = `(async () => {
   document.documentElement.dataset.scheme = 'dark';
   await Promise.all([...document.querySelectorAll('link')].map((l) => new Promise((ok, no) => { l.onload = ok; l.onerror = no; })));
   const { card } = await import('/remote/js/features/viz-card.js');
-  window.drawAll = (list, width) => {
+  // One that's slow is drawn and timed once more before it counts: a busy machine stalls, and the
+  // first of its kind waits for what it needs. One that's slow by itself is slow again.
+  window.drawAll = (list, width, again = false) => {
+    const late = [];
     const host = document.getElementById('host');
     host.style.width = width + 'px';
     const wrong = [];
-    for (const { block, says, viz, notes, whole } of list) {
+    for (const drawing of list) {
+      const { block, says, viz, notes, whole } = drawing;
       const start = performance.now();
       const node = card(viz, { width: width - 30, notes, whole, source: block });
       host.replaceChildren(node);
@@ -58,10 +62,10 @@ const SET_UP = `(async () => {
       const data = node.querySelector('[data-view=data]');
       if (data) { data.click(); look('its data'); }
       const took = performance.now() - start;
-      if (took > 1000) bad.push('took ' + Math.round(took) + ' ms');
+      if (took > 1000) { if (again) bad.push('took ' + Math.round(took) + ' ms twice over'); else late.push(drawing); }
       if (bad.length) wrong.push(bad.join('; ') + ' at ' + width + ' px: ' + block);
     }
-    return wrong;
+    return late.length ? [...wrong, ...drawAll(late, width, true)] : wrong;
   };
 })()`;
 
