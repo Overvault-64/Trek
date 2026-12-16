@@ -36,6 +36,7 @@ import { hideMath, markdownMath, mathRegions, regionTex, restoreMath } from '../
 import { Marked } from '../../../site/remote/vendor/marked.mjs';
 import { colour, lookStyle } from '../../../site/remote/js/features/look-mac.js';
 import { GOOD, common, slips } from './viz-slips.mjs';
+import { questionWords } from '../../../site/remote/js/features/viz-read.js';
 
 const ok = (kind, body) => parse(common(kind, body));
 /** The whole error, as the Mac's `to_string()` reads. */
@@ -732,4 +733,14 @@ test('the iPhone reads blocks with this same reader', () => {
     file('site/remote/js/features/viz-read.js'),
     'copy site/remote/js/features/viz-read.js over ios/Trek/Resources/viz-read.js',
   );
+});
+
+test('a tutor’s question that can’t be asked still says its words, and never its answer', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../../crates/trek-core/fixtures/study-broken.json', import.meta.url)));
+  assert.ok(cases.length >= 12);
+  for (const { name, block, words } of cases) {
+    assert.equal(questionWords(block), words, name);
+    assert.ok(!(questionWords(block) ?? '').includes('SECRET'), name);
+  }
+  assert.equal(questionWords('{"prompt":"Simplify $\\frac{1}{2}$ and $\\theta$.\\nShow it."}'), 'Simplify $\\frac{1}{2}$ and $\\theta$.\nShow it.');
 });

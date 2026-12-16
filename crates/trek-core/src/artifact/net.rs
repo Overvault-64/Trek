@@ -504,6 +504,80 @@ mod tests {
         assert!(local_address("::1".parse().unwrap()));
     }
 
+    /// The iPhone asks by the same rules (`LivePageNet.swift`): this fixture is read by its tests
+    /// too (`LivePageNetTests`), so neither can drift from the other.
+    #[test]
+    fn the_phone_asks_by_the_same_rules() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/page-net.json")).unwrap();
+        let list = |v: &serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect()
+        };
+        let pairs = |name: &str| cases[name].as_array().unwrap().clone();
+        for case in pairs("askable") {
+            let host = case[0].as_str().unwrap();
+            assert_eq!(askable_host(host).as_deref(), case[1].as_str(), "{host}");
+        }
+        for case in pairs("host_of") {
+            let url = case[0].as_str().unwrap();
+            assert_eq!(host_of(url).as_deref(), case[1].as_str(), "{url}");
+        }
+        for case in pairs("local") {
+            let ip = case[0].as_str().unwrap();
+            assert_eq!(local_address(ip.parse().unwrap()), case[1] == true, "{ip}");
+        }
+        for case in pairs("clean") {
+            assert_eq!(clean_hosts(&list(&case[0])), list(&case[1]));
+        }
+        for case in pairs("list") {
+            assert_eq!(host_list(&list(&case[0])), case[1].as_str().unwrap());
+        }
+        for case in pairs("leaks") {
+            assert_eq!(leak_host(case[0].as_str().unwrap()), case[1] == true);
+        }
+        let mut asks = Asks::default();
+        for step in pairs("asks") {
+            if let Some(url) = step["stop"].as_str() {
+                assert_eq!(
+                    asks.stopped(url, &hosts(&["allowed.com"])),
+                    step["new"] == true,
+                    "{url}"
+                );
+            } else if let Some(allow) = step["answer"].as_bool() {
+                assert_eq!(
+                    asks.answer_shown(allow, &list(&step["hosts"])),
+                    list(&step["allowed"])
+                );
+            } else if step["refuse"].is_array() {
+                asks.refuse(&list(&step["refuse"]));
+            } else {
+                asks.settle(&list(&step["settle"]));
+            }
+            assert_eq!(asks.shown(), list(&step["shown"]), "{step}");
+        }
+        // The phone adds the sites after the last open source of each directive.
+        let allowed = list(&cases["csp"]);
+        let last = OPEN_SOURCES.last().unwrap();
+        let more = " https://api.example.com https://cdn.jsdelivr.net";
+        assert_eq!(
+            page_csp(&allowed),
+            page_csp(&[]).replace(last, &format!("{last}{more}"))
+        );
+        let swift = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../ios/Trek/Views/LivePageNet.swift"
+        ))
+        .expect("LivePageNet.swift");
+        assert!(swift.contains(&format!("let last = \"{last}\"")));
+        for name in PRIVATE_TLDS.iter().chain(LEAK_HOSTS) {
+            assert!(swift.contains(&format!("\"{name}\"")), "{name}");
+        }
+    }
+
     #[test]
     fn the_policy_names_its_sources_and_no_scheme_wide_hole() {
         let csp = page_csp(&[]);
