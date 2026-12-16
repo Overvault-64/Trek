@@ -145,7 +145,8 @@ pub(super) fn split_run_together(value: &mut serde_json::Value) {
 fn run_together(text: &str) -> Vec<String> {
     let parts: Vec<&str> = text.split('"').collect();
     // Between every two, the space where the comma was.
-    let whole = parts.len() % 2 == 1
+    let whole = parts.len() > 1
+        && parts.len() % 2 == 1
         && parts.iter().enumerate().all(|(i, part)| {
             let gap = part.chars().all(char::is_whitespace) && !part.is_empty();
             if i % 2 == 1 {
