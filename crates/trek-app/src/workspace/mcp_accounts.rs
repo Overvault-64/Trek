@@ -757,7 +757,7 @@ mod demo {
 
         fn demo_clear(&mut self, family: Family, cx: &mut Context<Self>) {
             let servers = &mut self.settings.tools.mcp_servers;
-            servers.retain(|s| mcp_catalog::of(s).map(Family::of_entry) != Some(family));
+            servers.retain(|s| Family::of(s) != Some(family));
             self.mcp_sign_ins.clear();
             self.mcp_asks.clear();
             cx.notify();
