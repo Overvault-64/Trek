@@ -123,7 +123,8 @@ fn answer_to(items: &[Item], sent: &str) -> Option<String> {
 }
 
 /// `Workspace::second_here`, for the owner.
-const ELSEWHERE: &str = "Your bots run in the other Trek that's open. Write to them there.";
+pub(super) const ELSEWHERE: &str =
+    "Your bots run in the other Trek that's open. Write to them and change them there.";
 
 impl Workspace {
     pub fn staff(&self) -> &Staff {

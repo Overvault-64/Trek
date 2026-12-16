@@ -742,6 +742,10 @@ impl Workspace {
 
     /// Forget a bot, its log and its credential. Trek bots' threads stay, as any thread.
     pub fn bot_remove(&mut self, id: &str, cx: &mut Context<Self>) {
+        // What's kept of it would go, and the bot would stay.
+        if self.second_here() {
+            return self.bot_failed(id, super::bot_staff::ELSEWHERE.into(), cx);
+        }
         // It stops first, while Trek still knows which threads are its and what it may do there.
         self.staff_drop_bot(id, cx);
         self.bot_stop_everywhere(id, cx);
