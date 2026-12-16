@@ -9,19 +9,21 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use trek_app::workspace::bots::NewTrekBot;
+use trek_app::workspace::desk::stand_in_mail;
 use trek_app::workspace::seals::Waits;
 use trek_app::workspace::{ForkAt, Workspace};
 use trek_core::bots::access::{Access, Grant};
+use trek_core::bots::events::{On, Watch};
 use trek_core::bots::store::{self, Bot};
 use trek_core::bots::{Platform, group};
 use trek_core::keychain::Lookup;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
-use trek_core::seal::{Doubt, Seals, Standing, Vault};
-use trek_core::settings::Settings;
+use trek_core::seal::{Doubt, Seals, Standing, Vault, facts};
+use trek_core::settings::{McpServerConfig, Settings};
 use trek_core::staff::bus::Member;
-use trek_core::store::Store;
+use trek_core::store::{Store, now_ms};
 use trek_core::{AgentId, Effort, HandHolding};
 
 /// The credential store, which can be locked.
@@ -314,6 +316,107 @@ fn a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it() {
         let ws = start(cx, &db);
         assert!(waits(&ws, cx).is_empty());
         assert_eq!(access(&ws, &id, cx).level, HandHolding::Auto);
+    });
+}
+
+/// An inbox Trek reads by itself counts as asked for only where the owner turned that on: not for a
+/// switch set in the file, not before the list has been looked at, and not in a second Trek.
+#[test]
+fn an_inbox_switched_on_in_the_file_isnt_read_until_the_owner_says() {
+    struct Mail;
+    impl Drop for Mail {
+        fn drop(&mut self) {
+            stand_in_mail(None);
+        }
+    }
+    let asked = Arc::new(AtomicUsize::new(0));
+    let _mail = Mail;
+    let count = asked.clone();
+    stand_in_mail(Some(Arc::new(move |_, _| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(json!({ "structuredContent": { "threads": [] } }))
+    })));
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        let mut s = Settings::load();
+        let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
+        s.tools.mcp_servers = vec![McpServerConfig::http("gmail", gmail, vec![])];
+        s.save().unwrap();
+        // The owner gave it the inbox, to use when they ask.
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            let mut access = Access::safe();
+            access.set("gmail", true);
+            ws.bot_set_access(&id, access, cx);
+        });
+        quit(ws, cx);
+        // The watch looks, and whatever it asked has been answered.
+        async fn look(ws: &Entity<Workspace>, cx: &mut TestAppContext, hours: i64) {
+            ws.update(cx, |ws, cx| {
+                ws.events_tick(now_ms() + hours * 60 * 60 * 1000, cx)
+            });
+            for _ in 0..2000 {
+                cx.run_until_parked();
+                if !ws.read_with(cx, |ws, _| ws.events_reading()) {
+                    return;
+                }
+                let wait = std::time::Duration::from_millis(5);
+                cx.background_executor.timer(wait).await;
+            }
+            panic!("still reading");
+        }
+        let asks = || asked.load(Ordering::Relaxed);
+
+        tamper(|bots| {
+            let t = bots[0].trek.as_mut().unwrap();
+            let w = Watch {
+                on: true,
+                mailbox: Some("gmail".into()),
+                from: 1,
+                ..Default::default()
+            };
+            (t.events.get_or_insert_default().watches).insert(On::Recruiter, w);
+        });
+        // Before the list has been looked at.
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::with(db.clone(), Settings::load(), cx);
+            ws.mock_agent = true;
+            ws.seal_with(Seals::here(), cx);
+            ws.bots_ensure(cx);
+            ws.events_tick(now_ms(), cx);
+            assert!(!ws.events_reading());
+            ws
+        });
+        cx.run_until_parked();
+        // And once it has: the bot goes on as it was.
+        look(&ws, cx, 1).await;
+        assert_eq!(asks(), 0);
+        let waiting = waits(&ws, cx);
+        let [Waits::Changed(theirs)] = &waiting[..] else {
+            panic!("{waiting:?}");
+        };
+        ws.read_with(cx, |ws, _| {
+            assert!(!ws.bot_events(&id).watch(On::Recruiter).on);
+            let says = facts::bot_changes(ws.bot(&id).unwrap(), theirs);
+            assert!(says[0].contains("recruiter writes to gmail"), "{says:?}");
+        });
+
+        ws.update(cx, |ws, cx| ws.seal_keep(&waiting[0], cx));
+        look(&ws, cx, 2).await;
+        assert_eq!(asks(), 1, "it's the owner's now");
+        quit(ws, cx);
+
+        // A second Trek on the folder, whatever is switched there.
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            ws.come_second();
+            ws.bot_event_switch(&id, On::Recruiter, false, cx);
+            ws.bot_event_switch(&id, On::Recruiter, true, cx);
+            assert!(ws.events_held(&id).unwrap().contains("other Trek"));
+        });
+        look(&ws, cx, 3).await;
+        assert_eq!(asks(), 1);
     });
 }
 

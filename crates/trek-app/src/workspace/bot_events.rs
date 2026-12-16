@@ -583,6 +583,9 @@ impl Workspace {
     /// Look for what bots are to start on (the watch does this every tick).
     #[doc(hidden)]
     pub fn events_tick(&mut self, now: i64, cx: &mut Context<Self>) {
+        if self.events_not_here() {
+            return;
+        }
         // Signed in as someone else since, however that came about. One that's signed out says
         // nobody: it rests, and goes on when the same account is back.
         let accounts: HashMap<String, String> = (self.settings.tools.mcp_servers.iter())
@@ -600,9 +603,16 @@ impl Workspace {
         }
     }
 
+    /// Nothing is looked for in a second Trek on the same folder, nor before what the bots may do
+    /// has been held to Trek's own list.
+    fn events_not_here(&self) -> bool {
+        self.second_here() || self.seal_pending()
+    }
+
     /// Read what bot `id` watches, if it's time and it may start something.
     fn events_look(&mut self, id: &str, now: i64, cx: &mut Context<Self>) {
-        if self.bots.events.busy.contains(id) {
+        // A switch changed here looks at once, without the watch.
+        if self.events_not_here() || self.bots.events.busy.contains(id) {
             return;
         }
         let events = self.bot_events(id);

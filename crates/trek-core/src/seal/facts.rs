@@ -6,7 +6,7 @@
 
 use crate::bots::Config;
 use crate::bots::access::{self, Access, Grant};
-use crate::bots::events::On;
+use crate::bots::events::{On, Watch};
 use crate::bots::gateway::Person;
 use crate::bots::group::Group;
 use crate::bots::store::{Bot, TrekBot};
@@ -281,6 +281,10 @@ fn take_noise(b: &mut Bot, from: Option<&Bot>) {
                 w.failed = f.and_then(|f| f.failed.clone());
                 w.seen = f.map(|f| f.seen.clone()).unwrap_or_default();
                 w.full = f.is_some_and(|f| f.full);
+                // Since when it counts, and what it read then: Trek sets both as a source goes
+                // and comes back. What the bot was given is in its access.
+                w.from = f.map_or(0, |f| f.from);
+                w.sources = f.map(|f| f.sources.clone()).unwrap_or_default();
             }
         }
     }
@@ -313,7 +317,8 @@ pub fn bots(file: Vec<Bot>, record: &Record) -> Bots {
             None => out.unknown.push(b),
             // A second one under a known bot's id is nobody's.
             Some(_) if !seen.insert(b.id.clone()) => {}
-            Some(kept) if *kept == deciding(&b) => out.run.push(b),
+            // The list's may be from a Trek that kept more in it than decides anything.
+            Some(kept) if deciding(kept) == deciding(&b) => out.run.push(b),
             Some(kept) => {
                 out.run.push(with_the_rest_of(kept, &b));
                 out.changed.push(b);
@@ -338,6 +343,26 @@ pub fn bots_to_save(run: &[Bot], unknown: &[Bot], changed: &[Bot]) -> Vec<Bot> {
         })
         .chain(unknown.iter().cloned())
         .collect()
+}
+
+/// What a bot is started by, where that's looked for, and what it's asked then.
+fn starts_on((on, w): (&On, &Watch)) -> String {
+    let when = match (on, &w.pick, &w.mailbox) {
+        (On::Error, Some(p), _) => {
+            let name = if p.label.is_empty() { &p.id } else { &p.label };
+            let over = w.over();
+            format!("an error in {name} has happened more than {over} times")
+        }
+        (On::Error, None, _) => "an error happens too often".into(),
+        (On::Recruiter, _, Some(m)) if !w.account.is_empty() => {
+            format!("a recruiter writes to {m} ({})", w.account)
+        }
+        (On::Recruiter, _, Some(m)) => format!("a recruiter writes to {m}"),
+        (On::Recruiter, _, None) => "a recruiter writes".into(),
+        (On::Deadline, ..) => "something is due".into(),
+        (On::Clash, ..) => "two things are at the same time".into(),
+    };
+    format!("When {when}, it's asked: “{}”", w.asked(*on))
 }
 
 /// What a bot may do and who it listens to, a line each, for the owner to look over.
@@ -378,16 +403,16 @@ pub fn bot_may(b: &Bot) -> Vec<String> {
         if t.schedule.is_some() && !t.routine.is_empty() {
             out.push(format!("On its schedule it's asked: “{}”", t.routine));
         }
-        let events = t.events.iter().flat_map(|e| &e.watches);
-        out.extend(events.filter(|(_, w)| w.on).map(|(on, w)| {
-            let when = match on {
-                On::Error => "an error happens too often",
-                On::Recruiter => "a recruiter writes",
-                On::Deadline => "something is due",
-                On::Clash => "two things are at the same time",
-            };
-            format!("When {when}, it's asked: “{}”", w.asked(*on))
-        }));
+        if let Some(e) = &t.events {
+            out.extend(e.watches.iter().filter(|(_, w)| w.on).map(starts_on));
+            if e.watches.values().any(|w| w.on) {
+                let times = if e.most == 1 { "time" } else { "times" };
+                out.push(format!(
+                    "It starts by itself at most {} {times} a day",
+                    e.most
+                ));
+            }
+        }
     }
     if let Some(l) = &b.link {
         out.extend(l.people.iter().map(|p| {

@@ -655,6 +655,9 @@ impl Workspace {
     /// Why bot `id` starts nothing by itself now, in words: [`Self::events_halted`], or an edit of
     /// it waits for the owner, who may have more to look at than that.
     pub fn events_held(&self, id: &str) -> Option<String> {
+        if self.second_here() {
+            return Some(ELSEWHERE.into());
+        }
         if self.seal_edit_waits(id) {
             let why = "It starts nothing by itself until you've looked at what was changed in it outside Trek.";
             return Some(why.into());
