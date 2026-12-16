@@ -33,6 +33,8 @@ export class ClientError extends Error {
  * - `offline`: no address answered (asleep, another network, Trek closed); it tries again.
  * - `permission`: the browser needs a tap before it may look on the local network (Chrome's Local
  *   Network Access); `connect({ gesture: true })` from a tap.
+ * - `refused`: it answered, and won't let this phone in for now (its owner is asked there first):
+ *   `detail` is why, in its own words. It tries again, saying so all the while.
  * - `unauthorized`: the machine doesn't know this phone any more (unpaired there): pair again.
  * - `pairing_failed`: the code was refused. `pairing_conflict`: the computer that answered says
  *   it's one this phone keeps already, without its certificates (`mayReplace`): not kept.
@@ -62,7 +64,7 @@ export class Client {
     this.onVisible = () => {
       if (document.visibilityState !== 'visible' || this.stopped) return;
       if (this.status === 'online') this.check();
-      else if (this.status === 'offline') this.connect();
+      else if (this.status === 'offline' || this.status === 'refused') this.connect();
     };
     this.onOnline = () => {
       if (!this.stopped && this.status !== 'online' && this.status !== 'connecting') this.connect();
@@ -84,13 +86,23 @@ export class Client {
       this.setStatus('unsupported');
       return;
     }
-    if (this.status === 'connecting') return;
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      await this.attemptOnce(gesture);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async attemptOnce(gesture) {
     clearTimeout(this.retryTimer);
     if (!gesture && (await localNetworkPermission()) === 'prompt') {
       this.setStatus('permission');
       return;
     }
-    this.setStatus('connecting');
+    // Asking again by itself after it said why not: its words stay up meanwhile.
+    if (gesture || this.status !== 'refused') this.setStatus('connecting');
     let wire;
     try {
       wire = await this.dial();
@@ -124,6 +136,9 @@ export class Client {
         this.setStatus(err.code, err.message);
       } else if (err.code === 'unsupported_protocol') {
         this.setStatus('unsupported_protocol', err.message);
+      } else if ((err.code === 'host_error' || err.code === 'rate_limited') && !this.machine.pairing) {
+        this.setStatus('refused', err.message);
+        this.retry();
       } else {
         this.setStatus('offline', err.message);
         this.retry();

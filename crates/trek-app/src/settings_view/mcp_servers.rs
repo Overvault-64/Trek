@@ -7,6 +7,7 @@
 use super::SettingsView;
 use super::connections::{OwnApp, Tone};
 use super::marketplace;
+use super::mcp_groups::NOT_YET;
 use crate::scale::text;
 use crate::workspace::{McpCheck, McpSignIn, SettingsSection};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use trek_core::mcp_accounts::{self, Family, Group, Row};
+use trek_core::mcp_accounts::Row;
 use trek_core::mcp_catalog::{self, Access, Entry};
 use trek_core::settings::McpServerConfig;
 
@@ -73,9 +74,10 @@ fn signed_in_as(m: &McpServerConfig) -> Option<String> {
     (m.is_http() && m.signed_in && !who.is_empty()).then(|| format!("as {who}"))
 }
 
-/// A server's status line: one of a few exact words (Connected, Off, Checking…, Needs sign-in,
-/// Needs a token, Waiting for your browser, or what went wrong in the server's words), then
-/// what else is known: who it's signed in as, and how many tools it has (its details name them). A sign-in under way (or why the last one failed) comes before what the
+/// A server's status line: one of a few exact words (Connected, Off, Checking…, Not signed in
+/// yet, Needs sign-in, Needs a token, Waiting for your browser, or what went wrong in the
+/// server's words), then what else is known: who it's signed in as, and how many tools it has
+/// (its details name them). A sign-in under way (or why the last one failed) comes before what the
 /// last check found. A server the page hasn't checked yet is being checked: the page asks each
 /// one that's on as it shows.
 pub(crate) fn server_status(
@@ -138,7 +140,13 @@ pub(crate) fn server_status(
                 Some("Make one in your account, then add it here.".into()),
             )
         }
-        // One whose sign-in ended says so; one never signed in just needs it.
+        // One never signed in to is kept from agents until it is.
+        Some(McpCheck::NeedsSignIn(_)) if m.needs_sign_in() => (
+            Tone::NeedsYou,
+            "Not signed in yet".into(),
+            Some(NOT_YET.into()),
+        ),
+        // One whose sign-in ended says so; one Trek doesn't list just needs one.
         Some(McpCheck::NeedsSignIn(_)) => (
             Tone::NeedsYou,
             "Needs sign-in".into(),
@@ -253,14 +261,35 @@ impl SettingsView {
         let id = |what: &str| SharedString::from(format!("mcp-{what}-{i}"));
         Some(match next_step(m, check, sign_in) {
             NextStep::Nothing | NextStep::SignOut => return None,
-            NextStep::SignIn => Button::new(id("sign-in"))
-                .small()
-                .outline()
-                .label("Sign in")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.workspace
-                        .update(cx, |ws, cx| ws.sign_in_mcp_server(&name, cx))
-                }))
+            NextStep::SignIn => h_flex()
+                .gap_1()
+                .child(
+                    Button::new(id("sign-in"))
+                        .small()
+                        .outline()
+                        .label("Sign in")
+                        .on_click(cx.listener({
+                            let name = name.clone();
+                            move |this, _, _, cx| {
+                                this.workspace
+                                    .update(cx, |ws, cx| ws.sign_in_mcp_server(&name, cx))
+                            }
+                        })),
+                )
+                // Never signed in to, it's of no use yet: it can go as well.
+                .when(m.needs_sign_in(), |el| {
+                    el.child(
+                        Button::new(id("remove"))
+                            .small()
+                            .ghost()
+                            .label("Remove")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_connection(window, cx);
+                                this.workspace
+                                    .update(cx, |ws, cx| ws.remove_mcp_server(&name, cx))
+                            })),
+                    )
+                })
                 .into_any_element(),
             NextStep::Cancel => Button::new(id("sign-in-cancel"))
                 .small()
@@ -476,16 +505,7 @@ impl SettingsView {
     /// a block for a family of them, with its accounts (`mcp_groups`).
     pub(super) fn mcp_server_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.check_unchecked_mcp_servers(cx);
-        let ws = self.workspace.read(cx);
-        let mut rows = mcp_accounts::rows(&ws.settings.tools.mcp_servers);
-        // A first account is there from its sign-in on.
-        for family in [Family::Google, Family::Microsoft] {
-            let here = |r: &Row| matches!(r, Row::Group(g) if g.family == family);
-            if !rows.iter().any(here) && !ws.new_account_sign_ins(family).is_empty() {
-                let accounts = vec![];
-                rows.push(Row::Group(Group { family, accounts }));
-            }
-        }
+        let rows = self.workspace.read(cx).connection_rows();
         rows.into_iter()
             .filter_map(|row| match row {
                 Row::Group(group) => Some(self.mcp_group(&group, cx)),
@@ -693,10 +713,7 @@ impl SettingsView {
                     .on_click(cx.listener({
                         let name = named();
                         move |this, _, window, cx| {
-                            if this.mcp_editing.as_deref() == Some(name.as_str()) {
-                                this.cancel_mcp_edit(window, cx);
-                            }
-                            this.mcp_open = None;
+                            this.close_connection(window, cx);
                             // Its tokens go with it; another account of its kind stays.
                             this.workspace
                                 .update(cx, |ws, cx| ws.remove_mcp_server(&name, cx))
@@ -1096,6 +1113,7 @@ mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
     use super::{NextStep, agents_own_words, is_server, next_step, server_status};
     use crate::settings_view::connections::Tone;
+    use crate::settings_view::mcp_groups::NOT_YET;
     use crate::workspace::{McpCheck, McpSignIn};
     use trek_core::mcp_catalog;
     use trek_core::settings::McpServerConfig;
@@ -1154,9 +1172,15 @@ mod tests {
         // Just added: the next step is to sign in, before any check has said so.
         assert_eq!(next_step(&m, None, None), NextStep::SignIn);
         assert_eq!(next_step(&m, Some(&needs), None), NextStep::SignIn);
+        // As its check leaves it.
+        assert!(m.found_open(false));
         assert_eq!(
             server_status(&m, Some(&needs), None),
-            (Tone::NeedsYou, "Needs sign-in".into(), None)
+            (
+                Tone::NeedsYou,
+                "Not signed in yet".into(),
+                Some(NOT_YET.into())
+            )
         );
         // Not checked yet: the page is checking it.
         assert_eq!(server_status(&m, None, None).1, "Checking…");

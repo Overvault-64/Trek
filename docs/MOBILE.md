@@ -289,6 +289,12 @@ Names are added as features are (`trek_remote::feature`, `MacFeature` on the pho
 ignores names it doesn't know. Failures: `error` with code `unauthorized` (bad or revoked
 token), `pairing_failed` (wrong, used or expired code), `rate_limited`, then the socket closes.
 
+`host_error` with a message is a "not now": the device is in the Mac's list, and Trek doesn't know
+it put it there (its sealed record), so its owner is asked first (**Review** on the Mac). The phone
+and the web remote show the message whole where the connection is said, keep it there through every
+retry rather than "Connecting…" or "didn't answer", keep the pairing, and connect by themselves
+once the owner has said it's theirs.
+
 ### Snapshot and thread updates (Mac → phone)
 
 ```json
@@ -1402,6 +1408,12 @@ order (secrets go to the Mac's Keychain, never settings.json), removes, turns on
 cancels a sign-in, signs out, checks again, `set_values` a key again, or `set_client` keeps the
 user's own OAuth client for a vendor (Google) and adds the entry, its sign-in opened on the Mac;
 each answers with `connections`.
+
+A sign-in of Google's goes as Trek's client or as one the user made, and Google's page may let only
+one of them in without ever coming back to say so. While one waits or once it failed, its account
+(or its `adding` row) has `other_client`: what to call starting it over as the other, "Sign in as
+Trek instead" or "Use your own client instead". The action `other_client` with that row's `key`
+does it: the wait is given up and the Mac's browser opens again at once. Absent, there's only one.
 
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only
 over an encrypted link, are never held to send later, and are stored on the Mac alone: the phone
