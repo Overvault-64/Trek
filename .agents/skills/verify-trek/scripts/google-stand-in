@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""A stand-in for Google on this computer, for the isolated app: its sign-in, and the six servers
+a Google account's apps have. Nothing here reaches Google, and nobody in it is real.
+
+    google-stand-in serve [port]              answer as Google until it's stopped (default 8765)
+    google-stand-in pick <page> <address> [--without gmail,googledrive]
+                                              be the user in the browser: pick the account, with
+                                              these apps left unticked
+    google-stand-in decline <page>            be the user pressing Cancel
+
+Then `trek-dev control "connections google-at http://127.0.0.1:8765"` has the isolated app ask it.
+<page> is the address Trek's log says the browser would open (`trek-dev logs`).
+"""
+
+import base64
+import json
+import sys
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# What only each app's permission has in it.
+SCOPES = {
+    "gmail": "gmail.",
+    "googledrive": "auth/drive",
+    "googledocs": "auth/documents",
+    "googlesheets": "auth/spreadsheets",
+    "googleslides": "auth/presentations",
+    "googlecalendar": "auth/calendar",
+}
+# How many tools each app's server lists.
+TOOLS = {"gmail": 30, "googledrive": 18, "googledocs": 2, "googlesheets": 9, "googleslides": 4, "googlecalendar": 9}
+
+
+def pack(value):
+    return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+
+def unpack(text):
+    try:
+        return json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)))
+    except ValueError:
+        return None
+
+
+class Google(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def say(self, status, body, **headers):
+        raw = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def whose(self):
+        """Whose the token is and what it's for: it says so itself, so nothing is kept here."""
+        return unpack(self.headers.get("Authorization", "").removeprefix("Bearer "))
+
+    def do_GET(self):
+        me = f"http://{self.headers['Host']}"
+        path = self.path.split("?")[0].strip("/").split("/")
+        who = self.whose()
+        match path:
+            case [".well-known", "oauth-protected-resource", host, *rest]:
+                self.say(200, {"resource": f"{me}/{host}/{'/'.join(rest)}", "authorization_servers": [f"{me}/accounts.google.com"]})
+            case [".well-known", "oauth-authorization-server", "accounts.google.com"]:
+                self.say(200, {
+                    "issuer": f"{me}/accounts.google.com",
+                    "authorization_endpoint": f"{me}/accounts.google.com/o/oauth2/v2/auth",
+                    "token_endpoint": f"{me}/oauth2.googleapis.com/token",
+                    "code_challenge_methods_supported": ["S256"],
+                    "token_endpoint_auth_methods_supported": ["client_secret_post"],
+                })
+            case ["gmail.googleapis.com", *_] if who and "gmail." in who["scope"]:
+                self.say(200, {"emailAddress": who["email"]})
+            case ["www.googleapis.com", "drive", *_] if who and "auth/drive" in who["scope"]:
+                self.say(200, {"user": {"emailAddress": who["email"]}})
+            case ["www.googleapis.com", "calendar", *_] if who and "auth/calendar" in who["scope"]:
+                self.say(200, {"id": who["email"]})
+            case _:
+                self.say(404, {})
+
+    def do_POST(self):
+        me = f"http://{self.headers['Host']}"
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        match self.path.strip("/").split("/"):
+            case ["oauth2.googleapis.com", "token"]:
+                form = dict(urllib.parse.parse_qsl(body))
+                given = unpack(form.get("code") or form.get("refresh_token", ""))
+                if not given:
+                    return self.say(400, {"error": "invalid_grant"})
+                said = {"access_token": pack(given), "refresh_token": pack(given), "expires_in": 3600, "scope": given["scope"]}
+                if "openid" in given["scope"].split():
+                    said["id_token"] = f"{pack({'alg': 'none'})}.{pack({'email': given['email']})}.x"
+                self.say(200, said)
+            case [host, "mcp", "v1"]:
+                app = host.removesuffix("mcp.googleapis.com")
+                app = app if app == "gmail" else f"google{app}"
+                who = self.whose()
+                if not who:
+                    at = f'Bearer resource_metadata="{me}/.well-known/oauth-protected-resource/{host}/mcp/v1"'
+                    return self.say(401, {}, WWW_Authenticate=at)
+                if SCOPES.get(app, "?") not in who["scope"]:
+                    return self.say(403, {})
+                asked = json.loads(body or "{}")
+                results = {
+                    "initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": app, "version": "1"}},
+                    "tools/list": {"tools": [
+                        {"name": f"{app}_{n + 1}", "description": "A made-up tool.", "inputSchema": {"type": "object"}}
+                        for n in range(TOOLS.get(app, 1))
+                    ]},
+                }
+                self.say(200, {"jsonrpc": "2.0", "id": asked.get("id"), "result": results.get(asked.get("method"), {})})
+            case _:
+                self.say(404, {})
+
+
+def come_back(page, **what):
+    """Send the browser back to Trek with `what`."""
+    asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(page).query))
+    back = asked["redirect_uri"] + "?" + urllib.parse.urlencode({**what, "state": asked["state"]})
+    with urllib.request.urlopen(back) as answer:
+        print(f"Trek answered {answer.status}")
+
+
+def main(words):
+    match words:
+        case ["serve", *port]:
+            at = ("127.0.0.1", int(port[0]) if port else 8765)
+            print(f"Google, for now, at http://{at[0]}:{at[1]}", flush=True)
+            ThreadingHTTPServer(at, Google).serve_forever()
+        case ["pick", page, address, *rest]:
+            left_out = rest[1].split(",") if rest[:1] == ["--without"] else []
+            asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(page).query))["scope"].split()
+            given = [s for s in asked if not any(SCOPES[app] in s for app in left_out)]
+            come_back(page, code=pack({"email": address, "scope": " ".join(given)}))
+        case ["decline", page]:
+            come_back(page, error="access_denied")
+        case _:
+            sys.exit(__doc__)
+
+
+main(sys.argv[1:])
