@@ -72,8 +72,9 @@ nonisolated enum SecretWords {
     static func given(_ name: String) -> String { "\(name) given" }
     static func notGiven(_ name: String) -> String { "\(name) not given" }
 
-    /// Kept in the composer while the card is up, as the Mac keeps it.
-    static let inCard = "The secret goes in the card, not the chat. Choose “Don’t give it” to say something else."
+    /// Kept in the composer while the card is up, as the Mac keeps it: short, as it's said in a
+    /// notice of two lines.
+    static let inCard = "The secret goes in the card, not the chat. What you typed stays here."
 
     /// How the Mac refuses a message that reached it while it waits (its card came up meanwhile).
     static let heldThere = "This thread is waiting for a secret"

@@ -1604,7 +1604,8 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   - `cargo test -p trek-remote --test web` drives the server with a WebTransport client that does
     what the page does.
   - `node script/site/remote-e2e.mjs` runs it end to end on one machine. A capture build makes
-    threads and a link, and headless Chrome or Edge pairs, allows a command and sends a follow-up.
+    threads and a link, and headless Chrome or Edge pairs, allows a command, sends a follow-up
+    and gives a secret the agent asks for.
 - **Browsers.**
   - **Supported:** Chrome, Edge and Samsung Internet on Android (and on a computer).
   - **Not supported:** a browser without WebTransport, or without `serverCertificateHashes`.

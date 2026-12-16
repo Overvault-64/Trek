@@ -3,8 +3,8 @@
 // --features shots`, isolated: its own data folder, the scripted agent, a phone server on the
 // loopback at a port of its own) offers a pairing link for a phone's browser (`pair-web`); headless
 // Chrome or Edge opens it from site/ as served here (`serve.mjs`), pairs over WebTransport with the
-// certificate pinned from the link, lists the threads, allows a command the agent asks to run, and
-// sends a follow-up the agent answers. Screenshots of the page and of Trek go in the work folder,
+// certificate pinned from the link, lists the threads, allows a command the agent asks to run, sends
+// a follow-up the agent answers, and gives it a secret it asks for. Screenshots of the page and of Trek go in the work folder,
 // the scripted agent dressed as Claude Code (`dress`: its names alone), so they read like a real one.
 //
 //   node script/site/remote-e2e.mjs [--trek <trek binary>] [--browser <chrome or edge>] [--work <folder>]
@@ -12,7 +12,8 @@
 // It exits non-zero when a step didn't happen. Needs a display-less Chrome (`--headless=new`).
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, openSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,20 @@ const check = (ok, what) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) failures.push(what);
 };
+
+/** The files under `dir` that have `text` in them. */
+function filesWith(dir, text) {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath || e.path, e.name))
+    .filter((path) => {
+      try {
+        return readFileSync(path).includes(text);
+      } catch {
+        return false; // Gone, or held by the browser.
+      }
+    });
+}
 
 if (!existsSync(trekBin)) throw new Error(`no Trek at ${trekBin}: cargo build -p trek-app --features shots`);
 if (!browserBin) throw new Error('no Chrome or Edge found: --browser <path>');
@@ -161,6 +176,21 @@ try {
   check(await page.until("document.querySelector('.transcript').innerText.includes('Also list the entry points')"), 'a follow-up from the page reaches the thread');
   check(await page.until("document.querySelectorAll('.transcript .turn-end').length >= 2", 40000), 'and the agent answers it');
   await page.picture('web-follow-up');
+
+  // A secret the agent asks for (`secret-demo`), given from the page: into Trek's private file for the
+  // thread, and nowhere else on either side.
+  const secret = `made-up-${randomBytes(8).toString('hex')}`;
+  check((await batch(['route title:Tour the startup', 'wait 800', 'secret-demo'])) === 'ok', 'the agent asks for a secret');
+  check(await page.until("!!document.querySelector('.card.secret input')"), 'its card waits over the composer');
+  check(!(await page.js("document.body.innerText.includes('this Mac') || document.body.innerText.includes('this PC')")), 'and nothing says to enter it on the computer');
+  await page.js(`(() => { const t = document.querySelector('.card.secret input'); t.value = ${JSON.stringify(secret)}; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await sleep(200);
+  await page.picture('web-secret');
+  await page.js("[...document.querySelectorAll('.card.secret button')].find((b) => b.innerText.trim() === 'Send').click()");
+  check(await page.until("!document.querySelector('.card.secret') && document.querySelector('.transcript').innerText.includes('GITHUB_TOKEN given')"), 'given, the card is one quiet line');
+  const holding = filesWith(work, secret).filter((f) => !f.startsWith(join(work, 'browser')));
+  check(holding.length === 1 && holding[0].includes('session-secrets') && readFileSync(holding[0], 'utf8') === secret, 'Trek’s private file has exactly the value, and no other file of Trek’s has it');
+  check(filesWith(join(work, 'browser'), secret).length === 0 && !(await page.js(`document.documentElement.outerHTML.includes(${JSON.stringify(secret)})`)), 'the browser keeps none of it');
   check(page.errors.length === 0, `no errors in the page${page.errors.length ? `: ${page.errors.join(' | ')}` : ''}`);
 
   const devices = existsSync(join(data, 'mobile', 'devices.json')) ? JSON.parse(readFileSync(join(data, 'mobile', 'devices.json'), 'utf8')).devices : [];

@@ -148,22 +148,14 @@ extension HostLink {
     }
 }
 
-/// Under a key's field on a link that isn't encrypted: the way to one that is. Its own sheet,
-/// since the page it's on may itself be in one.
+/// Under a key's field on a link that isn't encrypted: the way to one that is.
 struct PairAgainRow: View {
     var link: HostLink
     @Environment(AppModel.self) private var model
-    @State private var scanning = false
 
     var body: some View {
         if !link.takesSecrets {
-            Button("Pair again…") { scanning = true }
-                .sheet(isPresented: $scanning) {
-                    ScannerSheet(again: link) { found in
-                        scanning = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.offer(found) }
-                    }
-                }
+            Button("Pair again…") { model.pairAgain(link) }
         }
     }
 }
