@@ -92,17 +92,28 @@ struct SecretCard: View {
 
     // MARK: The field
 
+    /// The system's own button: what was copied comes in without a question, and only when it's
+    /// tapped.
+    private var pasteButton: some View {
+        PasteButton(payloadType: String.self) { strings in
+            guard let text = strings.first else { return }
+            entry.paste(text)
+        }
+    }
+
     private var field: some View {
         HStack(alignment: .center, spacing: 4) {
             entered
             if entry.value.isEmpty {
-                // The system's own button: what was copied comes in without a question, and only
-                // when it's tapped.
-                PasteButton(payloadType: String.self) { strings in
-                    guard let text = strings.first else { return }
-                    entry.paste(text)
+                // The icon alone at the largest text sizes, where the word would leave the field no
+                // room. Two branches: this button heeds only the system's own label styles.
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        pasteButton.labelStyle(.iconOnly)
+                    } else {
+                        pasteButton.labelStyle(.titleAndIcon)
+                    }
                 }
-                .labelStyle(PasteLabel(iconOnly: typeSize.isAccessibilitySize))
                 .buttonBorderShape(.capsule)
                 .tint(Trek.accent)
                 .disabled(sending)
@@ -226,14 +237,5 @@ struct SecretCard: View {
             .foregroundStyle(Trek.muted)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
-    }
-}
-
-/// "Paste" with its icon; the icon alone at the largest text sizes, where the words would leave the
-/// field no room.
-private struct PasteLabel: LabelStyle {
-    var iconOnly: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        if iconOnly { Label(configuration).labelStyle(.iconOnly) } else { Label(configuration).labelStyle(.titleAndIcon) }
     }
 }
