@@ -90,6 +90,11 @@ final class AppModel {
     var selectedHostId: String? {
         didSet { UserDefaults.standard.set(selectedHostId, forKey: "selectedHost") }
     }
+    /// The computer picked for "Match your Mac" in Settings › Appearance, by host id; nil for the
+    /// first paired (`lookComputer`, AppModel+Look.swift).
+    var lookHostId: String? {
+        didSet { UserDefaults.standard.set(lookHostId, forKey: AppearanceKey.lookHost) }
+    }
     /// The client pairing right now, before it becomes a link (no host id until it pairs).
     private var pairingClient: TrekClient?
 
@@ -198,6 +203,7 @@ final class AppModel {
         self.plus = plus ?? PlusStore()
         followUpMode = SendMode(rawValue: UserDefaults.standard.string(forKey: "followUpMode") ?? "") ?? .steer
         selectedHostId = UserDefaults.standard.string(forKey: "selectedHost")
+        lookHostId = UserDefaults.standard.string(forKey: AppearanceKey.lookHost)
         self.plus.changed = { [weak self] _ in self?.applyPlus() }
     }
 
@@ -519,6 +525,7 @@ final class AppModel {
         detach(link)
         PairedMac.remove(hostId: link.id)
         VoiceCatalog.forget(host: link.id)
+        forgetLook(of: link.id)
         // What was typed for its threads and never sent goes with the pairing.
         drafts.forget(host: link.id)
         pairingError = nil
@@ -708,6 +715,7 @@ final class AppModel {
             link.fullAccessAllowed = s.fullAccess ?? false
             link.release = s.release
             link.look = s.look
+            if !link.lookHeard { link.lookHeard = true }
             // Rows the host no longer lists (a sub-agent deleted while this phone was away) go,
             // unless a thread is open on one. Other hosts' unlisted rows are theirs alone.
             let kept = Set(s.unlisted.map { link.qualified($0.id) })
@@ -1757,6 +1765,9 @@ struct PairedMac: Codable {
         p.platform = "windows"
         return p
     }
+
+    /// One of the demo's machines.
+    nonisolated static func isDemo(_ hostId: String?) -> Bool { hostId == "demo" || hostId == "demo-pc" }
 
     /// The Keychain read once: views ask for it as they draw (the Settings tab, the connection
     /// banner), and a Keychain query on every redraw made them slow to appear.

@@ -914,6 +914,7 @@ fn the_trail_keeps_saying_it_was_changed() {
             assert!(!ws.staff().altered);
         });
         // Something in the way of the next save doesn't keep the old state good.
+        trek_core::staff::writer::flush();
         let old = std::fs::read(&state).unwrap();
         std::fs::create_dir_all(state.with_file_name("state.next.json").join("full")).unwrap();
         trek.update(cx, |ws, cx| ws.staff_pause(true, cx));

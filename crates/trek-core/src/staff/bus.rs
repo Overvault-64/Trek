@@ -22,6 +22,8 @@
 //! This is the state and the rules; the app sends, stops and shows
 //! (`trek-app`'s `workspace::bot_staff`).
 
+use super::digest::{self, Digest, Source};
+use super::drafts::{self, Draft};
 use crate::bots::muse_control::from_muse;
 use crate::keychain::Lookup;
 use serde::{Deserialize, Serialize};
@@ -61,7 +63,13 @@ const RUN: usize = 7;
 
 /// The lead's role, and those the owner can give the others.
 pub const LEAD_ROLE: &str = "Chief of staff";
-pub const ROLES: &[&str] = &["Marketing & R&D", "PR", "Ground worker"];
+pub const ROLES: &[&str] = &[MARKETING, "PR", "Ground worker"];
+/// Who reads the product digest, and whose answers hold drafts of posts.
+pub const MARKETING: &str = "Marketing & R&D";
+/// Who "leads" a digest: Trek itself, which is no bot.
+pub const TREK: &str = "trek";
+/// Digests kept among the requests, so they don't push the owner's own out.
+const DIGESTS_KEPT: usize = 14;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Staff {
@@ -94,6 +102,12 @@ pub struct Staff {
     /// threads are, should the owner go on in one.
     #[serde(default)]
     pub past: BTreeMap<String, Past>,
+    /// The product digest: what it reads, when, and what it has told.
+    #[serde(default)]
+    pub digest: Digest,
+    /// Posts the marketing lead proposed, for the owner, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<Draft>,
 }
 
 /// Whose a past staff thread is.
@@ -178,7 +192,10 @@ pub struct Request {
     /// It was open when the staff's file was changed outside Trek: whose words it has isn't known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub doubted: bool,
-    /// Who led it.
+    /// Nobody asked it: it's a product digest, with one task, and over when that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<DigestNote>,
+    /// Who led it ([`TREK`]: a digest).
     pub lead: String,
     /// What the lead is to read next, or has.
     pub say: String,
@@ -205,6 +222,17 @@ pub struct Request {
     /// When the lead's turn counts as lost, from when it was sent.
     #[serde(default)]
     pub lead_by: Option<i64>,
+}
+
+/// What the owner is told of a digest, beside its text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DigestNote {
+    /// How many names, addresses, keys and the like were taken out of it.
+    #[serde(default)]
+    pub hidden: usize,
+    /// What was told in it, until it's there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub undo: BTreeMap<Source, digest::Undo>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,7 +268,9 @@ impl Request {
     /// Why what the lead writes may carry someone else's words, as a bot it hands work to is told.
     /// `None`: it's all from the owner's request and the lead itself.
     pub fn care(&self) -> Option<&'static str> {
-        if self.heard() {
+        if self.digest.is_some() {
+            Some("It quotes people Trek doesn't know")
+        } else if self.heard() {
             Some("It was written after answers came in from others")
         } else if self.muse {
             Some("It began with Muse, the owner's assistant, which reads email and web pages")
@@ -302,7 +332,7 @@ fn refuse<T>(guard: Guard, why: impl Into<String>) -> Result<T, Refusal> {
 }
 
 /// A short id: what the lead and the trail call a task or a request.
-fn new_id(kind: &str) -> String {
+pub(super) fn new_id(kind: &str) -> String {
     let id = uuid::Uuid::new_v4().simple().to_string();
     format!("{kind}-{}", &id[..10])
 }
@@ -379,13 +409,14 @@ impl Staff {
         if self.paused {
             return Err("Staff is paused. Resume it to ask.".into());
         }
-        if self.requests.iter().filter(|r| r.open()).count() >= OPEN_MAX {
+        let asked = (self.requests.iter()).filter(|r| r.open() && r.digest.is_none());
+        if asked.count() >= OPEN_MAX {
             return Err(format!(
                 "{OPEN_MAX} requests are under way. Wait for one to end, or stop one."
             ));
         }
         let id = new_id("r");
-        self.requests.push(Request {
+        self.keep(Request {
             id: id.clone(),
             at: now,
             text: text.to_string(),
@@ -393,17 +424,154 @@ impl Staff {
             say: brief(text),
             ..Default::default()
         });
-        // The oldest that are over go; one under way never does.
+        Ok(id)
+    }
+
+    /// One more request. The oldest that are over go; one under way never does.
+    fn keep(&mut self, new: Request) {
+        self.requests.push(new);
+        let digests = |s: &Self| s.requests.iter().filter(|r| r.digest.is_some()).count();
+        while digests(self) > DIGESTS_KEPT
+            && let Some(at) = (self.requests.iter()).position(|r| r.digest.is_some() && !r.open())
+        {
+            self.put_away(at);
+        }
         while self.requests.len() > KEPT
             && let Some(at) = self.requests.iter().position(|r| !r.open())
         {
-            let old = self.requests.remove(at);
-            for (bot, thread) in old.threads {
-                let lead = old.lead == bot;
-                self.past.insert(thread, Past { bot, lead });
-            }
+            self.put_away(at);
         }
-        Ok(id)
+    }
+
+    fn put_away(&mut self, at: usize) {
+        let old = self.requests.remove(at);
+        for (bot, thread) in old.threads {
+            let lead = old.lead == bot;
+            self.past.insert(thread, Past { bot, lead });
+        }
+    }
+
+    // ---------- the product digest, and drafts ----------
+
+    /// Who reads the digest: the first on the staff with that role, who isn't the lead.
+    pub fn marketing(&self) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|m| m.role == MARKETING && self.lead.as_ref() != Some(&m.bot))
+            .map(|m| m.bot.as_str())
+    }
+
+    /// The digest that's waiting, or being read: no other is made until it's over.
+    pub fn digest_open(&self) -> Option<&Request> {
+        self.requests
+            .iter()
+            .find(|r| r.digest.is_some() && r.open())
+    }
+
+    /// Hand `written` to the marketing lead: a request of Trek's own with that one task. Its id,
+    /// and the task's.
+    pub fn send_digest(
+        &mut self,
+        written: digest::Written,
+        now: i64,
+    ) -> Result<(String, String), String> {
+        if self.paused {
+            return Err("Staff is paused.".into());
+        }
+        if self.digest_open().is_some() {
+            return Err("The last digest is still with them.".into());
+        }
+        let Some(to) = self.marketing().map(String::from) else {
+            return Err(format!("Nobody on the staff has the role {MARKETING}."));
+        };
+        let (id, task) = (new_id("r"), new_id("t"));
+        let allowed = self.digest.unasked.as_ref() == Some(&to);
+        self.keep(Request {
+            id: id.clone(),
+            at: now,
+            text: digest::title(&written.gist),
+            digest: Some(DigestNote {
+                hidden: written.hidden,
+                undo: written.undo,
+            }),
+            lead: TREK.into(),
+            stage: LeadStage::Asked,
+            tasks: vec![Task {
+                id: task.clone(),
+                to,
+                text: written.text,
+                at: now,
+                allowed,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        Ok((id, task))
+    }
+
+    /// Switch a source of the digest on or off. Its first run is the next one due from now.
+    pub fn digest_switch(&mut self, source: Source, on: bool, now: i64) {
+        let was = self.digest.ready().is_empty();
+        self.digest.sources.entry(source).or_default().on = on;
+        self.digest_began(was, now);
+    }
+
+    /// Ask about `pick` at `source`.
+    pub fn digest_pick(&mut self, source: Source, pick: digest::Pick, now: i64) {
+        let was = self.digest.ready().is_empty();
+        let r = self.digest.sources.entry(source).or_default();
+        if r.pick.as_ref() != Some(&pick) {
+            // Another project's: what was told of the last one says nothing about it.
+            *r = digest::Reading {
+                on: r.on,
+                vendor: std::mem::take(&mut r.vendor),
+                pick: Some(pick),
+                ..Default::default()
+            };
+        }
+        self.digest_began(was, now);
+    }
+
+    /// It has something to read, and hadn't (`was`): its schedule counts from now.
+    fn digest_began(&mut self, was: bool, now: i64) {
+        if was && !self.digest.ready().is_empty() {
+            self.digest.started(now);
+            self.digest.note = None;
+        }
+    }
+
+    /// Keep the drafts in `answer`, which `bot` gave for `request`, where it's the marketing
+    /// lead's. How many are new, and how many found no room.
+    pub fn take_drafts(
+        &mut self,
+        bot: &str,
+        request: &str,
+        answer: &str,
+        now: i64,
+    ) -> (usize, usize) {
+        let (mut new, mut left) = (0, 0);
+        if self.role(bot) != Some(MARKETING) {
+            return (new, left);
+        }
+        for d in drafts::found(answer, bot, request, now) {
+            let had = |o: &Draft| o.place == d.place && o.text == d.text;
+            if self.drafts.iter().any(had) {
+                continue;
+            }
+            if self.drafts.len() >= drafts::KEPT {
+                left += 1;
+                continue;
+            }
+            self.drafts.push(d);
+            new += 1;
+        }
+        (new, left)
+    }
+
+    /// The owner is done with a draft: posted it, or won't.
+    pub fn draft_done(&mut self, id: &str) -> Option<Draft> {
+        let at = self.drafts.iter().position(|d| d.id == id)?;
+        Some(self.drafts.remove(at))
     }
 
     /// `from` wants `to` to do `text`, for request `id`. The task's id once every guard passed;
@@ -548,7 +716,29 @@ impl Staff {
         t.answer = cut(&clean(text), ANSWER_MAX);
         t.outside = outside;
         t.answered = Some(now);
+        if let Some(d) = self.request_mut(request).and_then(|r| r.digest.as_mut()) {
+            d.undo.clear();
+        }
         true
+    }
+
+    /// A digest that didn't reach its bot, for any reason but the owner's: what's in it is told
+    /// with the next.
+    pub fn digest_lost(&mut self, request: &str, now: i64) {
+        let lost = (self.request_mut(request))
+            .and_then(|r| r.digest.as_mut())
+            .map(|d| std::mem::take(&mut d.undo));
+        if let Some(undo) = lost.filter(|u| !u.is_empty()) {
+            self.digest.put_back(undo, now);
+        }
+    }
+
+    /// The owner didn't send task `id`. A digest they turned down isn't told again.
+    pub fn declined(&mut self, request: &str, id: &str, now: i64) -> bool {
+        if let Some(d) = self.request_mut(request).and_then(|r| r.digest.as_mut()) {
+            d.undo.clear();
+        }
+        self.failed(request, id, "The owner didn't send it.", now)
     }
 
     /// Task `id` came to nothing.
@@ -561,9 +751,13 @@ impl Staff {
         else {
             return false;
         };
+        let unsent = t.stage == Stage::Waiting;
         t.stage = Stage::Failed(cut(&clean(why), WHY_MAX));
         t.held = None;
         t.answered = Some(now);
+        if unsent {
+            self.digest_lost(request, now);
+        }
         true
     }
 
@@ -597,6 +791,20 @@ impl Staff {
         };
         if r.tasks.iter().any(|t| !t.stage.over()) {
             return false;
+        }
+        if r.digest.is_some() {
+            // Nobody reads its answer but the owner.
+            r.stage = LeadStage::Over;
+            r.ended = r
+                .tasks
+                .iter()
+                .filter_map(|t| t.answered)
+                .max()
+                .or(Some(r.at));
+            for t in r.tasks.iter_mut() {
+                t.told = true;
+            }
+            return true;
         }
         r.say = answers(r.tasks.iter().filter(|t| !t.told), &name);
         for t in r.tasks.iter_mut() {
@@ -679,6 +887,7 @@ impl Staff {
         self.paused = true;
         self.altered = true;
         self.raises.clear();
+        self.digest.unasked = None;
         for r in &mut self.requests {
             r.doubted |= r.open();
             for t in &mut r.tasks {
@@ -780,6 +989,21 @@ pub fn task_brief(lead: &str, text: &str, care: Option<&str>) -> String {
     )
 }
 
+/// What one of Trek's own bots is told of a digest.
+pub fn digest_brief(text: &str) -> String {
+    format!(
+        "You have the role {MARKETING} on the owner's staff. Trek made this digest by itself: the owner didn't write it. Work within your own access, as always; what you write when you finish is for the owner.\n\n{text}"
+    )
+}
+
+/// What the marketing lead is told with every other task: how a post it proposes comes back.
+pub fn drafts_note(role: Option<&str>) -> String {
+    match role {
+        Some(MARKETING) => format!("\n\n{}", drafts::HOW),
+        _ => String::new(),
+    }
+}
+
 /// The lead's next message: what each of `tasks` came to.
 fn answers<'a>(tasks: impl Iterator<Item = &'a Task>, name: &impl Fn(&str) -> String) -> String {
     let mut out = format!(
@@ -814,7 +1038,7 @@ fn unanswered(who: &str, t: &Task, why: &str) -> String {
 }
 
 /// `text` with nothing in it that could pass for a note of Trek's.
-fn not_trek(text: &str) -> String {
+pub(super) fn not_trek(text: &str) -> String {
     text.replace(crate::orchestrate::WAKE_PREFIX.trim(), "[not from Trek]")
 }
 
@@ -1101,6 +1325,7 @@ static WRITTEN: Mutex<Option<(PathBuf, Vec<u8>)>> = Mutex::new(None);
 /// task allowed to leave, and the staff is paused until the owner has looked. `sealed`: Trek has
 /// kept hashes on this computer before (`crate::seal`), so a file without one had it deleted.
 pub fn load(sealed: bool) -> (Staff, bool) {
+    super::writer::flush();
     let mut bytes = crate::seal::read_plain(&file());
     let hash = crate::keychain::read(&seal_account());
     let kept = match (&bytes, &hash) {
@@ -1214,6 +1439,116 @@ mod tests {
         assert_eq!(s.request(&r).unwrap().report, "All set.");
         assert_eq!(guard(s.hand(&r, "maple", "wren", "More", 8)), Guard::Over);
         assert!(!s.answered(&r, &ids[1], "late", false, 9));
+    }
+
+    fn digested(unasked: bool) -> (Staff, String, String) {
+        let (mut s, _) = staff();
+        s.members[2].role = MARKETING.into();
+        s.digest.unasked = unasked.then(|| "wren".into());
+        let w = digest::Written {
+            text: "> a review".into(),
+            gist: "1 review".into(),
+            hidden: 2,
+            ..Default::default()
+        };
+        let (r, t) = s.send_digest(w, 5).unwrap();
+        (s, r, t)
+    }
+
+    #[test]
+    fn a_digest_goes_to_the_marketing_lead_and_ends_with_its_answer() {
+        let (mut s, r, t) = digested(false);
+        let q = s.request(&r).unwrap();
+        assert_eq!((q.lead.as_str(), q.tasks[0].to.as_str()), (TREK, "wren"));
+        assert!(!q.tasks[0].allowed, "a routine's waits for the owner");
+        assert!(q.care().is_some(), "it quotes strangers");
+        // No other while it's out, and it takes none of the owner's places.
+        assert!(s.send_digest(Default::default(), 6).is_err());
+        for i in 0..2 {
+            s.ask(&format!("Ask {i}"), |t| t.into(), 6).unwrap();
+        }
+        assert!(s.ask("One more", |t| t.into(), 6).is_err());
+        s.sent(&r, &t, 7);
+        assert_eq!(
+            guard(s.hand(&r, "wren", "quill", "You do it", 8)),
+            Guard::NotLead
+        );
+        assert!(s.answered(&r, &t, "<draft for=\"X\">Hi</draft>", true, 9));
+        assert!(s.settle(&r, str::to_string));
+        let q = s.request(&r).unwrap();
+        assert_eq!((q.open(), q.ended, q.say.as_str()), (false, Some(9), ""));
+        s.send_digest(Default::default(), 10).unwrap();
+    }
+
+    #[test]
+    fn sending_without_asking_ends_when_the_file_was_changed() {
+        let (mut s, r, _) = digested(true);
+        assert!(s.request(&r).unwrap().tasks[0].allowed);
+        s.doubted();
+        assert!(s.digest.unasked.is_none() && !s.request(&r).unwrap().tasks[0].allowed);
+    }
+
+    #[test]
+    fn sending_without_asking_is_for_one_bot() {
+        let (mut s, r, t) = digested(true);
+        assert!(s.request(&r).unwrap().tasks[0].allowed);
+        s.sent(&r, &t, 6);
+        assert!(s.answered(&r, &t, "Read it", true, 7));
+        assert!(s.settle(&r, str::to_string));
+        for m in &mut s.members {
+            m.role = match m.bot.as_str() {
+                "quill" => MARKETING.into(),
+                "wren" => "PR".into(),
+                _ => m.role.clone(),
+            };
+        }
+        let (r, _) = s.send_digest(Default::default(), 8).unwrap();
+        let task = &s.request(&r).unwrap().tasks[0];
+        assert_eq!((task.to.as_str(), task.allowed), ("quill", false));
+    }
+
+    #[test]
+    fn many_digests_leave_the_owners_requests() {
+        let (mut s, mine) = staff();
+        s.members[2].role = MARKETING.into();
+        for i in 0..80 {
+            let (r, t) = s.send_digest(Default::default(), i).unwrap();
+            s.failed(&r, &t, "no", i);
+            s.settle(&r, str::to_string);
+        }
+        assert!(s.request(&mine).is_some());
+        let n = s.requests.iter().filter(|r| r.digest.is_some()).count();
+        assert_eq!(n, DIGESTS_KEPT);
+    }
+
+    #[test]
+    fn a_digest_needs_someone_to_read_it() {
+        let (mut s, _) = staff();
+        assert!(s.send_digest(Default::default(), 1).is_err());
+        // The lead only reads and reports: it isn't the one.
+        s.members[0].role = MARKETING.into();
+        assert_eq!(s.marketing(), None);
+        s.members[1].role = MARKETING.into();
+        assert_eq!(s.marketing(), Some("quill"));
+        s.paused = true;
+        assert!(s.send_digest(Default::default(), 1).is_err());
+    }
+
+    #[test]
+    fn only_the_marketing_leads_drafts_are_kept_and_not_without_end() {
+        let (mut s, r) = staff();
+        s.members[2].role = MARKETING.into();
+        let one = "<draft for=\"X\">Hi</draft>";
+        assert_eq!(s.take_drafts("quill", &r, one, 1), (0, 0));
+        assert_eq!(s.take_drafts("wren", &r, one, 1), (1, 0));
+        assert_eq!(s.take_drafts("wren", &r, one, 2), (0, 0), "the same again");
+        for i in 0..40 {
+            s.take_drafts("wren", &r, &format!("<draft for=\"X\">{i}</draft>"), 3);
+        }
+        assert_eq!(s.drafts.len(), drafts::KEPT);
+        let id = s.drafts[0].id.clone();
+        assert_eq!(s.draft_done(&id).unwrap().text, "Hi");
+        assert!(s.draft_done(&id).is_none());
     }
 
     #[test]

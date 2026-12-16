@@ -28,6 +28,15 @@ pub fn isolate_thread(dir: PathBuf) {
     }
 }
 
+/// The calling thread's own folder, for a thread that works for it ([`set_thread_dir`]).
+pub(crate) fn thread_dir() -> Option<PathBuf> {
+    THREAD_DIR.with(|d| d.borrow().clone())
+}
+
+pub(crate) fn set_thread_dir(dir: Option<PathBuf>) {
+    THREAD_DIR.with(|d| *d.borrow_mut() = dir);
+}
+
 /// The folder `isolate` set up. trek-core's own tests are isolated from the start, whichever
 /// of them runs first: none of them may reach the user's folder.
 fn isolated_dir() -> Option<&'static PathBuf> {

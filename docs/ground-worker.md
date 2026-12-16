@@ -150,7 +150,7 @@ same.
 | The permission rules, the default level, Full access unlocked, rules and “Allow for session” from a phone, chats going on by themselves after a quit | What runs unasked |
 | The threads at Auto or Full access, and those held for Muse | The same, thread by thread |
 
-The staff's file (tasks, limits, what may leave) has a hash of its own, as have the activity logs,
+The staff's file (tasks, limits, what may leave, the product digest) has a hash of its own, as have the activity logs,
 saved secret grants, plugin permissions and spending limits.
 
 **Not on it**, as none of it can say yes: the machines this Trek connects to, school feeds (their

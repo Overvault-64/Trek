@@ -20,6 +20,7 @@ mod activity;
 mod cast;
 mod chat_app;
 mod desk;
+mod digest;
 mod fold;
 mod ground;
 mod group;
@@ -160,6 +161,8 @@ struct Fields {
     memory_edit: Entity<InputState>,
     /// A rule for one bot alone, as typed in its Access.
     bot_rule: Entity<InputState>,
+    /// The vendor number the product digest's sales are asked for with.
+    vendor: Entity<InputState>,
     /// A school calendar to give a bot: what to call it, and its address.
     feed_name: Entity<InputState>,
     feed_address: Entity<InputState>,
@@ -292,6 +295,8 @@ impl BotsView {
             bot_rule: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("tool mcp__github__* or command git push")
             }),
+            vendor: cx
+                .new(|cx| InputState::new(window, cx).placeholder("For downloads and proceeds")),
             feed_name: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("What to call it, e.g. Assignments")
             }),
@@ -323,6 +328,7 @@ impl BotsView {
             },
         ));
         subs.push(cx.observe(&fields.search, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&fields.vendor, |_, _, cx| cx.notify()));
         // What's typed after an @ changes the names suggested.
         subs.push(cx.observe(&fields.message, |_, _, cx| cx.notify()));
         BotsView {
