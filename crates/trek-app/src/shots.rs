@@ -1479,7 +1479,10 @@ async fn artifacts(
             let want = says["says".len()..].trim();
             let mut got = (false, "");
             for _ in 0..80 {
-                got = main.update(cx, |_, window, cx| crate::artifact::page_says(window, cx))??;
+                // The card's page may still be on its way.
+                got = main
+                    .update(cx, |_, window, cx| crate::artifact::page_says(window, cx))?
+                    .unwrap_or((false, "no card's page is on screen"));
                 if if want == "nothing" {
                     got == (true, "")
                 } else {
