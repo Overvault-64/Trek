@@ -2645,7 +2645,7 @@ impl Workspace {
         }
         let log = self.bots.logs.get(&bot.id)?;
         (log.messages.iter().rev())
-            .find(|m| m.author == bots::Author::Bot)
+            .find(|m| m.author == bots::Author::Bot && !self.digest_answer(&m.id))
             .map(|m| m.text.clone())
     }
 
@@ -2881,7 +2881,13 @@ impl Workspace {
                 if staff.paused {
                     return Err("The staff is paused.".into());
                 }
-                if staff.requests.iter().filter(|r| r.open()).count() >= bus::OPEN_MAX {
+                if (staff
+                    .requests
+                    .iter()
+                    .filter(|r| r.open() && r.digest.is_none()))
+                .count()
+                    >= bus::OPEN_MAX
+                {
                     return Err(format!(
                         "The staff has {} requests under way, the most it takes at once.",
                         bus::OPEN_MAX

@@ -16,7 +16,7 @@ use super::bot_access::BotOfThread;
 use super::bots::ALERT_PREFIX;
 use super::{Route, ThreadState, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
-use gpui_kit::{AppContext as _, Context, Task};
+use gpui_kit::{Context, Task};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -25,6 +25,7 @@ use trek_core::permission_rules::RuleAction;
 use trek_core::settings::FollowUp;
 use trek_core::staff::bus::{self, ALL, Guard, LEAD_ROLE, LeadStage, Member, Staff, Stage};
 use trek_core::staff::trail::{self, Entry, Kind};
+use trek_core::staff::writer;
 use trek_core::store::{Item, UsageRow, now_ms};
 use trek_core::{AgentId, HandHolding, RunState};
 
@@ -71,9 +72,11 @@ pub struct StaffState {
     /// The trail, as last read ([`Workspace::staff_trail`]).
     pub(super) trail: super::kept_log::KeptLog<Entry>,
     /// Whether the staff's file was as Trek left it has been asked: nothing is sent before.
-    checked: bool,
+    pub(super) checked: bool,
     /// Something was to be sent before that.
     pump_after: bool,
+    /// The product digest's work (`super::staff_digest`).
+    pub(super) digest: super::staff_digest::DigestState,
 }
 
 /// The local day, as limits are kept by.
@@ -134,9 +137,12 @@ impl Workspace {
         let (staff, read) = bus::open();
         self.bots.staff.staff = staff;
         // Asked off the window's thread, and before anything is saved, which goes the same way.
-        let kept = self.keychain.run(move || Ok(read.kept()));
+        let (said, kept) = async_channel::bounded(1);
+        writer::later(move || {
+            let _ = said.try_send(read.kept());
+        });
         cx.spawn(async move |this, cx| {
-            let kept = kept.await.unwrap_or(false);
+            let kept = kept.recv().await.unwrap_or(false);
             let _ = this.update(cx, |ws, cx| ws.staff_checked(kept, cx));
         })
         .detach();
@@ -184,10 +190,11 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Saved off the window's thread, in the order it's asked for: its hash goes in the Keychain.
-    fn staff_save(&self) {
+    /// Save the staff as it is now. Written off the main thread, as it's sealed in the Keychain,
+    /// and after what was saved before it.
+    pub(super) fn staff_save(&self) {
         let staff = self.staff().clone();
-        self.keychain.push(move || {
+        writer::later(move || {
             if let Err(e) = bus::save(&staff) {
                 tracing::warn!("couldn't save the staff: {e}");
             }
@@ -223,7 +230,7 @@ impl Workspace {
     }
 
     /// Write one line in the trail.
-    fn staff_log(&mut self, mut e: Entry) {
+    pub(super) fn staff_log(&mut self, mut e: Entry) {
         e.at = now_ms();
         let word = self.bots.staff.word;
         if e.from == "you" && word == Word::Muse {
@@ -495,6 +502,9 @@ impl Workspace {
     /// Whom a bot's card in `thread` is for, as the card says it.
     pub(super) fn staff_card_note(&self, thread: &str) -> Option<String> {
         let (r, bot) = self.staff().of_thread(thread)?;
+        if r.digest.is_some() {
+            return Some("For the product digest Trek made, which quotes other people.".into());
+        }
         let of = if r.muse { "Muse's" } else { "your" };
         let by = match r.lead == bot {
             true => format!("For {of} request"),
@@ -753,7 +763,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn staff_alert(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(super) fn staff_alert(&mut self, message: String, cx: &mut Context<Self>) {
         if self.route == Route::Bots && self.bots.staff.open {
             return;
         }
@@ -1022,10 +1032,7 @@ impl Workspace {
             ..Default::default()
         });
         if !yes {
-            self.bots
-                .staff
-                .staff
-                .failed(request, task, "The owner didn't send it.", now_ms());
+            self.bots.staff.staff.declined(request, task, now_ms());
         }
         self.staff_save();
         self.staff_pump(cx);
@@ -1046,7 +1053,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Tasks that wait on the owner: to leave this Mac, to go on after a quit.
+    /// Tasks that wait on the owner: to leave this Mac, to go on after a quit. And drafts of
+    /// posts.
     pub fn staff_waiting(&self) -> usize {
         if self.staff().paused {
             return 0;
@@ -1062,7 +1070,38 @@ impl Workspace {
                         .filter(|t| t.held.as_deref() == Some(LEAVES))
                         .count()
             })
-            .sum()
+            .sum::<usize>()
+            + self.staff().drafts.len()
+    }
+
+    /// How much of [`Self::staff_needs_you`] is the digest's and its drafts': what strangers
+    /// wrote is in them, so Muse isn't shown them.
+    pub(super) fn digest_needs_you(&self) -> usize {
+        let s = self.staff();
+        let asks = |t: &String| self.thread_state(t) == ThreadState::NeedsApproval;
+        match s.digest_open().filter(|_| !s.paused) {
+            Some(r) => {
+                usize::from(r.cut_off)
+                    + (r.tasks.iter())
+                        .filter(|t| t.held.as_deref() == Some(LEAVES))
+                        .count()
+                    + r.threads.values().filter(|t| asks(t)).count()
+                    + s.drafts.len()
+            }
+            None if s.paused => 0,
+            None => s.drafts.len(),
+        }
+    }
+
+    /// Whether message `id` of a routine's is its answer to a digest: like the digest, not for
+    /// Muse.
+    pub(super) fn digest_answer(&self, id: &str) -> bool {
+        let Some(event) = bots::reply::event_of(id) else {
+            return false;
+        };
+        (self.staff().requests.iter().filter(|r| r.digest.is_some()))
+            .flat_map(|r| &r.tasks)
+            .any(|t| t.event.as_deref() == Some(event))
     }
 
     /// Everything of the staff's that waits on the owner: that, and its bots' own cards.
@@ -1180,17 +1219,27 @@ impl Workspace {
                         q.held = Some(why.clone());
                     }
                     if new && why == LEAVES {
-                        self.staff_alert(
-                            format!("{} wants to send {} a task", name(&r.lead), name(&t.to)),
-                            cx,
-                        );
+                        let alert = match r.digest.is_some() {
+                            true => "A product digest is ready for you to look at".to_string(),
+                            false => {
+                                format!("{} wants to send {} a task", name(&r.lead), name(&t.to))
+                            }
+                        };
+                        self.staff_alert(alert, cx);
                     }
                     continue;
                 }
                 let sent = match grok {
                     true => self.staff_run(&id, &t.id, &t.to, &t.text, cx),
                     false => {
-                        let say = bus::task_brief(&name(&r.lead), &t.text, r.care());
+                        let say = match r.digest.is_some() {
+                            true => bus::digest_brief(&t.text),
+                            false => {
+                                let role = self.staff().role(&t.to);
+                                bus::task_brief(&name(&r.lead), &t.text, r.care())
+                                    + &bus::drafts_note(role)
+                            }
+                        };
                         self.staff_send_to(&id, &t.to, &say, cx)
                     }
                 };
@@ -1349,9 +1398,16 @@ impl Workspace {
         // Nothing Trek holds in secret leaves with it.
         let known = trek_core::session_secrets::known();
         let text = trek_core::session_secrets::scrub(text, &known);
-        // Said in the note too: a routine may take every note for the owner's own word.
-        let text =
-            format!("{from}, one of the owner's bots, asks (not the owner in person):\n\n{text}");
+        let digest = (self.staff().request(request)).is_some_and(|r| r.digest.is_some());
+        let text = match digest {
+            // As the owner was shown it, to the letter.
+            true => text.into_owned(),
+            // Said in the note too: a routine may take every note for the owner's own word.
+            false => format!(
+                "{from}, one of the owner's bots, asks (not the owner in person):\n\n{text}{}",
+                bus::drafts_note(self.staff().role(bot))
+            ),
+        };
         let event = bots::reply::event_id();
         if let Some(t) = self.bots.staff.staff.task_mut(request, task) {
             t.event = Some(event.clone());
@@ -1379,6 +1435,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.staff_task_failed(&run.request, &run.task, why, cx);
+        self.bots.staff.staff.digest_lost(&run.request, now_ms());
         self.staff_pump(cx);
     }
 
@@ -1397,7 +1454,7 @@ impl Workspace {
                 all = false;
                 continue;
             };
-            any |= self.staff_task_answered(&r, &t, &bot, &m.text, true);
+            any |= self.staff_task_answered(&r, &t, &bot, &m.text, true, cx);
         }
         if any {
             self.staff_pump(cx);
@@ -1412,6 +1469,7 @@ impl Workspace {
         bot: &str,
         text: &str,
         outside: bool,
+        cx: &mut Context<Self>,
     ) -> bool {
         if !self
             .bots
@@ -1437,6 +1495,7 @@ impl Workspace {
             text: text.into(),
             ..Default::default()
         });
+        self.staff_take_drafts(bot, request, text, cx);
         true
     }
 
@@ -1563,7 +1622,7 @@ impl Workspace {
                     self.staff_task_failed(&request, &t.id, "It said nothing.", cx)
                 }
                 None => {
-                    self.staff_task_answered(&request, &t.id, &bot, &said, false);
+                    self.staff_task_answered(&request, &t.id, &bot, &said, false, cx);
                 }
             }
         }
@@ -1573,6 +1632,7 @@ impl Workspace {
 
     /// The watch (every `bots::TICK`): tasks out of time, held ones whose limit has passed.
     pub(super) fn staff_tick(&mut self, cx: &mut Context<Self>) {
+        self.digest_tick(cx);
         if self.staff().requests.iter().all(|r| !r.open()) || self.staff().paused {
             return;
         }
@@ -2101,11 +2161,12 @@ impl Workspace {
         Ok(())
     }
 
-    /// Save the trail as CSV in the owner's Downloads: where it is.
-    pub fn staff_export(&self, cx: &Context<Self>) -> Task<std::io::Result<PathBuf>> {
-        let name = format!("trek-staff-trail-{}.csv", today());
-        let path = trek_core::paths::home().join("Downloads").join(name);
-        cx.background_spawn(async move {
+    /// Where the trail's CSV goes when the owner exports it: Downloads, or the data folder.
+    /// Off the main thread, as it waits for what's still being written.
+    pub fn staff_export(&self, cx: &mut Context<Self>) -> Task<std::io::Result<PathBuf>> {
+        cx.background_executor().spawn(async {
+            let name = format!("trek-staff-trail-{}.csv", today());
+            let path = trek_core::paths::home().join("Downloads").join(name);
             trek_private::write(&path, trail::csv().as_bytes())?;
             Ok(path)
         })

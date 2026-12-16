@@ -1,11 +1,12 @@
 //! Work that asks the store and that nobody waits on, done in the order it came on a thread of
-//! its own: the lines of the audit log and of the staff's trail. Each line's hash goes into the
-//! store, which can take seconds, and lines are written as things happen in the window.
+//! its own: the lines of the audit log and of the staff's trail, and the staff's own file. Each
+//! is sealed in the store, which can take seconds, and is written as things happen in the window.
 //!
 //! Whoever reads what it writes calls [`settle`] first, so nothing written before is missed.
 
 use std::cell::Cell;
 use std::sync::{LazyLock, Mutex, PoisonError, mpsc};
+use std::time::Duration;
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -46,14 +47,26 @@ pub fn push(job: impl FnOnce() + Send + 'static) {
 
 /// Wait until everything that came before this is done. (One of the jobs asking has had it.)
 pub fn settle() {
-    if HERE.get() {
-        return;
+    if let Some(done) = done() {
+        let _ = done.recv();
     }
-    let (done, waits) = mpsc::channel();
-    push(move || {
-        let _ = done.send(());
-    });
-    let _ = waits.recv();
+}
+
+/// The same, `most` at most: a store that waits on the user doesn't keep Trek from quitting.
+pub fn settle_within(most: Duration) {
+    if let Some(done) = done() {
+        let _ = done.recv_timeout(most);
+    }
+}
+
+/// Closes once everything that came before is done; `None` on the thread that does it.
+fn done() -> Option<mpsc::Receiver<()>> {
+    if HERE.get() {
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    push(move || drop(tx));
+    Some(rx)
 }
 
 #[cfg(test)]
@@ -71,6 +84,8 @@ mod tests {
             let did = did.clone();
             push(move || {
                 did.lock().unwrap().push((n, crate::paths::data_dir()));
+                // One that waits for what came before it has had it.
+                settle();
                 // The ones after it still come.
                 assert_ne!(n, 3, "one that panics");
             });

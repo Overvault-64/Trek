@@ -81,8 +81,11 @@ impl Mock<'_> {
         tone(node.tone, cx)
     }
 
+    /// A node and what's in it. Its children are built here, before `part`: this small frame is
+    /// the only one that repeats for each level, where `part`'s, with a builder for every kind,
+    /// would take a small stack (a test's, the main one on Windows) with it.
     fn node(&self, node: &MockNode, cx: &App) -> AnyElement {
-        let el = self.part(node, cx);
+        let el = self.part(node, self.children(node, cx), cx);
         // Controls keep their own width in a column instead of stretching across it.
         match node.kind {
             MockNodeKind::Button | MockNodeKind::Badge | MockNodeKind::Avatar => {
@@ -92,22 +95,22 @@ impl Mock<'_> {
         }
     }
 
-    fn part(&self, node: &MockNode, cx: &App) -> AnyElement {
+    fn part(&self, node: &MockNode, children: Vec<AnyElement>, cx: &App) -> AnyElement {
         let look = &self.look;
         let text = node.text.clone().unwrap_or_default();
         match node.kind {
-            MockNodeKind::Frame => self.device(node, cx),
+            MockNodeKind::Frame => self.device(node, children, cx),
             MockNodeKind::Row => h_flex()
                 .w_full()
                 .items_stretch()
                 .gap_2()
                 .flex_wrap()
-                .children(self.children(node, cx))
+                .children(children)
                 .into_any_element(),
             MockNodeKind::Column => v_flex()
                 .w_full()
                 .gap_2()
-                .children(self.children(node, cx))
+                .children(children)
                 .into_any_element(),
             MockNodeKind::Card => v_flex()
                 .flex_1()
@@ -127,7 +130,7 @@ impl Mock<'_> {
                             .child(text),
                     )
                 })
-                .children(self.children(node, cx))
+                .children(children)
                 .into_any_element(),
             MockNodeKind::List => v_flex()
                 .w_full()
@@ -149,22 +152,24 @@ impl Mock<'_> {
                         .border_1()
                         .border_color(look.hairline)
                         .overflow_hidden()
-                        .children(node.children.iter().enumerate().map(|(i, child)| {
-                            h_flex()
-                                .w_full()
-                                .gap_2()
-                                .px_3()
-                                .py(px(9.))
-                                .when(i > 0, |el| el.border_t_1().border_color(look.grid))
-                                .child(div().flex_1().min_w_0().child(self.node(child, cx)))
-                                .when(matches!(child.kind, MockNodeKind::Text), |el| {
-                                    el.child(
-                                        Icon::new(gpui_kit::component::IconName::ChevronRight)
-                                            .size(px(12.))
-                                            .text_color(look.muted.opacity(0.7)),
-                                    )
-                                })
-                        })),
+                        .children(node.children.iter().zip(children).enumerate().map(
+                            |(i, (child, el))| {
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .px_3()
+                                    .py(px(9.))
+                                    .when(i > 0, |el| el.border_t_1().border_color(look.grid))
+                                    .child(div().flex_1().min_w_0().child(el))
+                                    .when(matches!(child.kind, MockNodeKind::Text), |el| {
+                                        el.child(
+                                            Icon::new(gpui_kit::component::IconName::ChevronRight)
+                                                .size(px(12.))
+                                                .text_color(look.muted.opacity(0.7)),
+                                        )
+                                    })
+                            },
+                        )),
                 )
                 .into_any_element(),
             MockNodeKind::Nav => h_flex()
@@ -177,6 +182,8 @@ impl Mock<'_> {
                 .when(node.text.is_some(), |el| {
                     el.child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(text::BODY))
                             .font_semibold()
                             .text_color(look.fg)
@@ -184,14 +191,16 @@ impl Mock<'_> {
                     )
                 })
                 .child(div().flex_1())
-                .children(node.children.iter().map(|child| {
+                .children(node.children.iter().zip(children).map(|(child, el)| {
                     match child.kind {
                         MockNodeKind::Text => div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(text::LABEL))
                             .text_color(look.muted)
                             .child(child.text.clone().unwrap_or_default())
                             .into_any_element(),
-                        _ => self.node(child, cx),
+                        _ => el,
                     }
                 }))
                 .into_any_element(),
@@ -210,10 +219,12 @@ impl Mock<'_> {
                         let label = tab.text.clone().unwrap_or_default();
                         let on = active.as_ref() == Some(&label);
                         v_flex()
+                            .min_w_0()
                             .gap(px(7.))
                             .pt(px(4.))
                             .child(
                                 div()
+                                    .truncate()
                                     .text_size(px(text::LABEL))
                                     .when(on, |el| el.font_medium())
                                     .text_color(if on { look.fg } else { look.muted })
@@ -260,7 +271,7 @@ impl Mock<'_> {
                 let primary = matches!(node.tone, None | Some(SemanticTone::Accent));
                 let neutral = node.tone == Some(SemanticTone::Neutral);
                 h_flex()
-                    .flex_none()
+                    .max_w_full()
                     .justify_center()
                     .px(px(12.))
                     .h(px(30.))
@@ -269,7 +280,7 @@ impl Mock<'_> {
                     .font_medium()
                     .when(primary, |el| {
                         el.bg(color)
-                            .text_color(gpui_kit::white())
+                            .text_color(cx.theme().primary_foreground)
                             .shadow(fluent::card_shadow(vec![BoxShadow {
                                 color: color.opacity(0.3),
                                 offset: point(px(0.), px(1.)),
@@ -286,13 +297,13 @@ impl Mock<'_> {
                     .when(!primary && !neutral, |el| {
                         el.bg(color.opacity(0.12)).text_color(color)
                     })
-                    .child(text)
+                    .child(div().min_w_0().truncate().child(text))
                     .into_any_element()
             }
             MockNodeKind::Badge => {
                 let color = self.color(node, cx);
                 h_flex()
-                    .flex_none()
+                    .max_w_full()
                     .gap(px(5.))
                     .px(px(8.))
                     .h(px(20.))
@@ -301,8 +312,8 @@ impl Mock<'_> {
                     .text_size(px(text::META))
                     .font_medium()
                     .text_color(color)
-                    .child(div().size(px(5.)).rounded_full().bg(color))
-                    .child(text)
+                    .child(div().flex_none().size(px(5.)).rounded_full().bg(color))
+                    .child(div().min_w_0().truncate().child(text))
                     .into_any_element()
             }
             MockNodeKind::Divider => div()
@@ -344,10 +355,14 @@ impl Mock<'_> {
                             )
                             .child(match typed {
                                 Some(v) => div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(text::LABEL))
                                     .text_color(look.fg)
                                     .child(v),
                                 None => div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_size(px(text::LABEL))
                                     .text_color(look.muted.opacity(0.8))
                                     .child(text),
@@ -357,6 +372,7 @@ impl Mock<'_> {
             }
             MockNodeKind::Toggle => {
                 let on = node.value.as_deref() == Some("on");
+                let accent = matches!(node.tone, None | Some(SemanticTone::Accent));
                 let color = self.color(node, cx);
                 h_flex()
                     .w_full()
@@ -364,6 +380,7 @@ impl Mock<'_> {
                     .gap_3()
                     .child(
                         div()
+                            .min_w_0()
                             .text_size(px(text::BODY))
                             .text_color(look.fg)
                             .child(text),
@@ -382,7 +399,12 @@ impl Mock<'_> {
                                 div()
                                     .size(px(16.))
                                     .rounded_full()
-                                    .bg(gpui_kit::white())
+                                    // The accent may itself be near white.
+                                    .bg(if on && accent {
+                                        cx.theme().primary_foreground
+                                    } else {
+                                        gpui_kit::white()
+                                    })
                                     .shadow(fluent::card_shadow(vec![BoxShadow {
                                         color: gpui_kit::black().opacity(0.25),
                                         offset: point(px(0.), px(1.)),
@@ -406,6 +428,7 @@ impl Mock<'_> {
                             .justify_between()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_size(px(text::LABEL))
                                     .text_color(look.fg)
                                     .child(text),
@@ -498,12 +521,12 @@ impl Mock<'_> {
         }
     }
 
-    fn device(&self, node: &MockNode, cx: &App) -> AnyElement {
+    fn device(&self, node: &MockNode, children: Vec<AnyElement>, cx: &App) -> AnyElement {
         let look = &self.look;
         let ix = self.frames.get();
         self.frames.set(ix + 1);
         let title = node.text.clone();
-        let content = v_flex().w_full().gap_3().children(self.children(node, cx));
+        let content = v_flex().w_full().gap_3().children(children);
         let shadow = fluent::flyout_shadow(
             vec![
                 BoxShadow {

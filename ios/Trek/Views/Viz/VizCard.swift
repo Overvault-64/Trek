@@ -3,7 +3,8 @@ import SwiftUI
 // A ```trek-viz block in an answer, drawn natively as the Mac draws it: a card with a hairline
 // edge and the sheen of Trek's glass, an inset surface the marks sit on, and readouts over both.
 // Marks wear Trek's status and series colours; text always wears text colours. A block still
-// being written draws as far as it's written; one that can't be drawn says why over its JSON.
+// being written draws as far as it's written; a finished one always draws (`VizRead`), with what had
+// to be left out in one quiet line under it.
 
 /// The colours every part of a visualization draws with (the Mac's `Look`).
 struct VizLook {
@@ -86,43 +87,39 @@ enum VizEntrance {
     static func play(_ ident: Int) { seen.insert(ident) }
 }
 
-/// One `trek-viz` block: drawn, still arriving, or refused.
+/// One `trek-viz` block: drawn, or still arriving.
 struct VizBlockView: View {
     var block: VizBlock
     /// The answer is still being written.
     var live: Bool
-    var size: CGFloat
 
     var body: some View {
         Group {
-            if let d = drawable {
-                VizCard(viz: d.viz, drawing: d.drawing)
-            } else if case .arriving(let p, _) = block, live {
-                VizPending(kind: p.kind, title: p.title)
-            } else if case .invalid(let reason, let source) = block {
-                VizInvalid(reason: reason, source: source, size: size)
-            } else if case .arriving(_, let source) = block {
-                VizInvalid(reason: "the answer ended before the block was finished", source: source, size: size)
+            switch block {
+            case .drawn(let drawn):
+                VizCard(drawn: drawn, drawing: false)
+            case .arriving(let p, let source) where live:
+                if let viz = p.drawable {
+                    VizCard(drawn: VizDrawn(viz: viz, source: source), drawing: !p.complete)
+                } else {
+                    VizPending(kind: p.kind, title: p.title)
+                }
+            case .arriving(_, let source):
+                // The answer ended with its fence still open: what there is of it is finished.
+                if case .drawn(let drawn) = VizBlock.make(payload: source, closed: true) {
+                    VizCard(drawn: drawn, drawing: false)
+                }
             }
         }
         .padding(.vertical, 4)
         .textSelection(.disabled)
-    }
-
-    /// What can be drawn, and whether its marks are still arriving.
-    private var drawable: (viz: Visualization, drawing: Bool)? {
-        switch block {
-        case .drawn(let viz): (viz, false)
-        case .arriving(let p, _): p.drawable.flatMap { live || p.complete ? ($0, live && !p.complete) : nil }
-        case .invalid: nil
-        }
     }
 }
 
 // MARK: The card
 
 struct VizCard: View {
-    var viz: Visualization
+    var drawn: VizDrawn
     /// Marks still arriving: nothing whole to copy or tabulate yet.
     var drawing: Bool
 
@@ -134,10 +131,12 @@ struct VizCard: View {
     @Environment(AppModel.self) private var model: AppModel?
     @MotionAllowed private var motion
 
-    init(viz: Visualization, drawing: Bool) {
-        self.viz = viz
+    private var viz: Visualization { drawn.viz }
+
+    init(drawn: VizDrawn, drawing: Bool) {
+        self.drawn = drawn
         self.drawing = drawing
-        _enter = State(initialValue: VizEntrance.played(viz.ident) ? 1 : 0)
+        _enter = State(initialValue: VizEntrance.played(drawn.viz.ident) ? 1 : 0)
     }
 
     private var look: VizLook { VizLook(dark: scheme == .dark) }
@@ -149,9 +148,14 @@ struct VizCard: View {
         let data = data
         VizShell(look: look) {
             VizHeader(kind: viz.kind, look: look) {
-                Text(viz.title).vizTitle(look)
+                if viz.title.isEmpty {
+                    // Its block gave no title: the picture's kind, quietly.
+                    Text(viz.content.name).scaledFont(15, weight: .medium, relativeTo: .subheadline).foregroundStyle(look.muted)
+                } else {
+                    Text(viz.title).vizTitle(look).vizWhole(viz.title)
+                }
             } summary: {
-                Text(viz.summary).vizSummary(look)
+                if !viz.summary.isEmpty, viz.summary != viz.title { Text(viz.summary).vizSummary(look).vizWhole(viz.summary) }
             } actions: {
                 if drawing {
                     DrawingLabel()
@@ -183,12 +187,21 @@ struct VizCard: View {
                         .buttonStyle(.plain)
                     }
                 } else {
-                    chart(VizContext(look: look, enter: enter, selected: $selected, hidden: $hidden))
+                    chart(VizContext(look: look, enter: enter, selected: $selected, hidden: $hidden)).vizTall(3600)
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .padding(.bottom, drawn.notes.isEmpty ? 14 : 10)
+            if !drawn.notes.isEmpty {
+                Text(drawn.notes.joined(separator: " · "))
+                    .scaledFont(12, relativeTo: .caption)
+                    .foregroundStyle(look.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+            }
         }
+        .environment(\.vizWhole, drawn.whole)
         .contextMenu {
             if !drawing {
                 if data != nil, !isTable {
@@ -212,7 +225,7 @@ struct VizCard: View {
             Button("Copy as Markdown table", systemImage: "tablecells") { copy(data.markdown, "Table copied") }
             Button("Copy as CSV", systemImage: "doc.on.doc") { copy(data.csv, "CSV copied") }
         }
-        Button("Copy data as JSON", systemImage: "curlybraces") { copy(viz.json.pretty(), "Visualization data copied") }
+        Button("Copy data as JSON", systemImage: "curlybraces") { copy(drawn.notes.isEmpty ? viz.json.pretty() : drawn.source, "Visualization data copied") }
     }
 
     private func copy(_ text: String, _ done: String) {
@@ -235,16 +248,17 @@ struct VizCard: View {
     private func chart(_ ctx: VizContext) -> some View {
         switch viz.content {
         case .bar(let bars, let x, let y, let unit): VizBars(bars: bars, xLabel: x, yLabel: y, unit: unit, ctx: ctx)
-        case .line(let xs, let series, let area, let y, let unit): VizLine(xLabels: xs, series: series, area: area, yLabel: y, unit: unit, ctx: ctx)
+        case .line(let xs, let series, let area, let x, let y, let unit): VizLine(xLabels: xs, series: series, area: area, xLabel: x, yLabel: y, unit: unit, ctx: ctx)
         case .donut(let parts, let unit): VizDonut(parts: parts, unit: unit, ctx: ctx)
         case .stats(let tiles): VizStats(tiles: tiles, ctx: ctx)
         case .table(let columns, let rows): VizTable(columns: columns, rows: rows, look: ctx.look)
-        case .heatmap(let xs, let ys, let values): VizHeatmap(xLabels: xs, yLabels: ys, values: values, ctx: ctx)
-        case .treemap(let items): VizTreemap(items: items, ctx: ctx)
+        case .heatmap(let xs, let ys, let values, let unit): VizHeatmap(xLabels: xs, yLabels: ys, values: values, unit: unit, ctx: ctx)
+        case .treemap(let items, let unit): VizTreemap(items: items, unit: unit, ctx: ctx)
         case .timeline(let events, let ticks, let unit): VizTimeline(events: events, ticks: ticks, unit: unit, ctx: ctx)
         case .flow(let nodes, let edges): VizFlowChart(nodes: nodes, edges: edges, ctx: ctx)
         case .layers(let layers): VizLayers(layers: layers, ctx: ctx)
         case .mockup(let nodes): VizMockup(nodes: nodes, look: ctx.look, enter: ctx.enter)
+        case .plain(let text): if !text.isEmpty { VizPlain(text: text, look: ctx.look) }
         }
     }
 }
@@ -315,6 +329,7 @@ struct VizHeader<Title: View, Summary: View, Actions: View>: View {
         case "flow": "flowchart"
         case "layers": "square.3.layers.3d"
         case "mockup": "macwindow"
+        case "text": "text.alignleft"
         default: "chart.bar"
         }
     }
@@ -396,7 +411,7 @@ private struct DrawingLabel: View {
     }
 }
 
-// MARK: Arriving and refused
+// MARK: Arriving
 
 /// A visualization still being written with nothing whole to draw yet: its card, with its type
 /// and title as soon as they're written, and a quiet skeleton of its marks where they will go.
@@ -497,59 +512,73 @@ struct VizPending: View {
     }
 }
 
-/// A block that closed but can't be drawn: a short note saying why, over its JSON (folded away).
-struct VizInvalid: View {
-    var reason: String
-    var source: String
-    var size: CGFloat
-    @State private var open = false
-    @Environment(\.colorScheme) private var scheme
+/// A block nothing could be read from, as it was written.
+struct VizPlain: View {
+    var text: String
+    var look: VizLook
 
     var body: some View {
-        let look = VizLook(dark: scheme == .dark)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Trek.caution).font(.system(size: 12))
-                Text("Couldn't draw this visualization: \(reason)")
-                    .scaledFont(13, relativeTo: .footnote)
-                    .foregroundStyle(look.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .background(Trek.foreground.opacity(look.dark ? 0.04 : 0.04), in: RoundedRectangle(cornerRadius: Trek.corner(10), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Trek.corner(10), style: .continuous).strokeBorder(look.hairline, lineWidth: 0.75))
-            Button {
-                withAnimation(.snappy(duration: 0.22)) { open.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                    Text(open ? "Hide JSON" : "Show JSON")
-                }
-                .font(.system(size: 13))
-                .foregroundStyle(look.muted)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if open {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(source)
-                        .scaledFont(size * 0.8, design: .monospaced)
-                        .foregroundStyle(Trek.foreground)
-                        .textSelection(.enabled)
-                        .padding(12)
-                }
-                .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(12), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Trek.corner(12), style: .continuous).strokeBorder(Trek.border, lineWidth: 0.5))
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .accessibilityElement(children: .contain)
+        Text(text)
+            .scaledFont(12, design: .monospaced, relativeTo: .caption)
+            .foregroundStyle(look.fg)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .vizTall(340)
+            .vizInset(look, padding: 0)
     }
+}
+
+/// As tall as it needs to be, up to a limit: past it, it scrolls in place.
+private struct VizTall: ViewModifier {
+    var limit: CGFloat
+    @State private var tall = false
+
+    func body(content: Content) -> some View {
+        let content = content.onGeometryChange(for: Bool.self) { [limit] in $0.size.height > limit } action: { tall = $0 }
+        if tall {
+            ScrollView(.vertical) { content }.frame(height: limit)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func vizTall(_ limit: CGFloat) -> some View { modifier(VizTall(limit: limit)) }
+}
+
+// MARK: Text cut to fit
+
+extension EnvironmentValues {
+    /// Text of this picture that was cut to fit, with the whole of it.
+    @Entry var vizWhole: [String: String] = [:]
+}
+
+/// A long press on text cut to fit shows the whole of it.
+private struct VizWhole: ViewModifier {
+    var text: String
+    @Environment(\.vizWhole) private var whole
+
+    func body(content: Content) -> some View {
+        if let all = whole[text] {
+            content
+                .contextMenu {
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = all }
+                } preview: {
+                    Text(all).scaledFont(14, relativeTo: .footnote).foregroundStyle(Trek.foreground).padding(16).frame(width: 320, alignment: .leading)
+                        .background(Trek.elevated)
+                }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Where `text` is shown, its whole shows on a long press if it was cut to fit.
+    func vizWhole(_ text: String) -> some View { modifier(VizWhole(text: text)) }
 }
 
 // MARK: Shared parts
@@ -600,7 +629,7 @@ struct VizWrap: Layout {
         let width = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
         for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
+            let size = size(of: s, in: width)
             if x > 0, x + size.width > width {
                 y += line + lineSpacing
                 x = 0
@@ -616,7 +645,7 @@ struct VizWrap: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
         for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
+            let size = size(of: s, in: bounds.width)
             if x > bounds.minX, x + size.width > bounds.maxX {
                 y += line + lineSpacing
                 x = bounds.minX
@@ -626,6 +655,12 @@ struct VizWrap: Layout {
             x += size.width + spacing
             line = max(line, size.height)
         }
+    }
+
+    /// A part's own size; one wider than the whole line is laid out within it.
+    private func size(of part: LayoutSubview, in width: CGFloat) -> CGSize {
+        let own = part.sizeThatFits(.unspecified)
+        return own.width > width ? part.sizeThatFits(ProposedViewSize(width: width, height: nil)) : own
     }
 }
 

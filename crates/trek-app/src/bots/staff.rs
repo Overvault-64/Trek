@@ -43,6 +43,7 @@ enum Tab {
     #[default]
     Requests,
     Trail,
+    Digest,
 }
 
 /// Who is on the staff, being chosen.
@@ -65,6 +66,8 @@ pub(super) struct StaffPage {
     trail_shown: usize,
     /// Why the last message didn't go, or where the export went.
     note: Option<(String, bool)>,
+    /// The draft whose text was copied last.
+    pub(super) copied: Option<String>,
 }
 
 impl StaffPage {
@@ -72,6 +75,11 @@ impl StaffPage {
     pub(super) fn leave(&mut self) {
         self.choosing = None;
         self.note = None;
+    }
+
+    /// Say `words` over the page.
+    pub(super) fn say(&mut self, words: String, failed: bool) {
+        self.note = Some((words, failed));
     }
 }
 
@@ -151,6 +159,7 @@ impl BotsView {
             )
         } else {
             match staff.requests.last() {
+                Some(r) if r.digest.is_some() => (one_line(&lead_words(ws, r), 60), quiet),
                 Some(r) if !r.report.is_empty() => (one_line(&plain(&r.report), 80), quiet),
                 Some(r) => (
                     r.stopped.clone().unwrap_or_else(|| "Nothing yet".into()),
@@ -270,9 +279,19 @@ impl BotsView {
         }
         let header = self.staff_header(cx);
         let notices = self.staff_notices(cx);
-        let trail = self.staff.tab == Tab::Trail;
-        let body = if trail {
+        // Without a staff there's nobody to make a digest for.
+        let tab = match self.staff.tab {
+            Tab::Digest if !set_up => Tab::Requests,
+            t => t,
+        };
+        let drafts = match tab {
+            Tab::Requests => self.post_cards(cx),
+            _ => vec![],
+        };
+        let mut body = if tab == Tab::Trail {
             self.staff_trail_rows(cx)
+        } else if tab == Tab::Digest {
+            self.digest_rows(cx)
         } else if asked {
             let requests: Vec<Request> = self
                 .workspace
@@ -288,10 +307,13 @@ impl BotsView {
                 .enumerate()
                 .map(|(i, r)| self.request_card(i, r, cx))
                 .collect()
-        } else {
+        } else if drafts.is_empty() {
             vec![self.staff_hello(cx)]
+        } else {
+            vec![]
         };
-        let composer = (!trail && set_up).then(|| self.staff_composer(cx));
+        body.splice(0..0, drafts);
+        let composer = (tab == Tab::Requests && set_up).then(|| self.staff_composer(cx));
         v_flex()
             .id("staff")
             .test_support()
@@ -302,10 +324,10 @@ impl BotsView {
             .children(notices)
             .child(
                 v_flex()
-                    .id(if trail {
-                        "staff-trail"
-                    } else {
-                        "staff-requests"
+                    .id(match tab {
+                        Tab::Requests => "staff-requests",
+                        Tab::Trail => "staff-trail",
+                        Tab::Digest => "staff-digest",
                     })
                     .test_support()
                     .flex_1()
@@ -318,7 +340,11 @@ impl BotsView {
                         v_flex()
                             .w_full()
                             .max_w(px(CHAT_W))
-                            .gap(px(if trail { 2. } else { 14. }))
+                            .gap(px(match tab {
+                                Tab::Requests => 14.,
+                                Tab::Trail => 2.,
+                                Tab::Digest => 10.,
+                            }))
                             .children(body),
                     ),
             )
@@ -533,13 +559,22 @@ impl BotsView {
                     .gap(px(6.))
                     .child(ui::segmented(
                         "staff-tab",
-                        vec![(Tab::Requests, "Requests"), (Tab::Trail, "Trail")],
+                        {
+                            let mut tabs = vec![(Tab::Requests, "Requests"), (Tab::Trail, "Trail")];
+                            if set_up {
+                                tabs.push((Tab::Digest, "Digest"));
+                            }
+                            tabs
+                        },
                         self.staff.tab,
                         {
                             let me = cx.entity().downgrade();
-                            move |tab, _, cx| {
+                            move |tab, window, cx| {
                                 let _ = me.update(cx, |this, cx| {
                                     this.staff.tab = tab;
+                                    if tab == Tab::Digest {
+                                        this.digest_opened(window, cx);
+                                    }
                                     this.staff.trail_shown = TRAIL_PAGE;
                                     this.workspace.update(cx, |ws, _| ws.logs_doubtful());
                                     cx.notify();
@@ -671,7 +706,14 @@ impl BotsView {
         let needs = thread
             .as_deref()
             .is_some_and(|t| ws.thread_state(t) == ThreadState::NeedsApproval);
-        let lead_name = lead.as_ref().map_or("A bot".into(), |b| b.name.clone());
+        let asks = r.digest.is_some()
+            && (r.tasks.iter()).any(|t| Workspace::staff_asks(t.held.as_deref()));
+        // A digest is nobody's request: Trek made it, and hands it to one bot.
+        let digest = r.digest.clone();
+        let lead_name = match &digest {
+            Some(_) => "Trek".into(),
+            None => lead.as_ref().map_or("A bot".into(), |b| b.name.clone()),
+        };
         let halted = r
             .stage
             .ne(&LeadStage::Over)
@@ -787,7 +829,8 @@ impl BotsView {
                         })),
                 )
             })
-            .when(r.open(), |el| {
+            // A digest that waits for an OK has its own yes and no.
+            .when(r.open() && !asks, |el| {
                 el.child(
                     Button::new("request-stop")
                         .xsmall()
@@ -798,6 +841,40 @@ impl BotsView {
                         })),
                 )
             });
+        if let Some(d) = digest {
+            let hidden = match d.hidden {
+                0 => None,
+                1 => Some("1 private detail taken out".to_string()),
+                n => Some(format!("{n} private details taken out")),
+            };
+            let tasks: Vec<AnyElement> = (r.tasks.iter().enumerate())
+                .map(|(n, t)| self.task_row(n, r, t, cx))
+                .collect();
+            return card
+                .gap(px(6.))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .id("digest-hidden")
+                                .test_support()
+                                .flex_1()
+                                .min_w(px(150.))
+                                .text_size(to_rems(text::META))
+                                .text_color(muted)
+                                .child(match hidden {
+                                    Some(h) => format!("Made by Trek. {h}."),
+                                    None => "Made by Trek.".into(),
+                                }),
+                        )
+                        .child(actions),
+                )
+                .children(tasks)
+                .into_any_element();
+        }
         let role = LEAD_ROLE.to_string();
         let count = (all > 0).then(|| format!("{done} of {all} answered"));
         let head = person_row(
@@ -877,6 +954,7 @@ impl BotsView {
         let lead = ws
             .bot(&r.lead)
             .map_or("The lead".into(), |b| b.name.clone());
+        let digest = r.digest.is_some();
         let key = format!("{}/{}", r.id, t.id);
         let shown = asks || self.staff.toggled.contains(&key);
         let last = n + 1 == r.tasks.len();
@@ -903,7 +981,11 @@ impl BotsView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .child(one_line(&plain(&t.text), 160)),
+                    .child(match (digest, t.answer.is_empty()) {
+                        (true, true) => "What it was sent".into(),
+                        (true, false) => one_line(&plain(&t.answer), 160),
+                        _ => one_line(&plain(&t.text), 160),
+                    }),
             )
             .child(
                 Icon::new(if shown {
@@ -1016,29 +1098,32 @@ impl BotsView {
             .test_support()
             .relative()
             .w_full()
-            .pl(px(24.))
             .pt(px(14.))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(px(1.))
-                    .map(|el| match last {
-                        true => el.h(px(middle)),
-                        false => el.bottom_0(),
-                    })
-                    .bg(line),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(middle))
-                    .w(px(18.))
-                    .h(px(1.))
-                    .bg(line),
-            )
+            .when(digest, |el| el.pt(px(4.)))
+            .when(!digest, |el| {
+                el.pl(px(24.))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .w(px(1.))
+                            .map(|el| match last {
+                                true => el.h(px(middle)),
+                                false => el.bottom_0(),
+                            })
+                            .bg(line),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top(px(middle))
+                            .w(px(18.))
+                            .h(px(1.))
+                            .bg(line),
+                    )
+            })
             .child(
                 v_flex()
                     .w_full()
@@ -1053,17 +1138,25 @@ impl BotsView {
                             .child(actions),
                     )
                     .when(shown, |el| {
-                        el.child(quote("task-text", format!("{lead} asks"), &t.text))
-                            .when(!t.answer.is_empty(), |el| {
-                                el.child(quote(
-                                    "task-answer",
-                                    match t.outside {
-                                        true => format!("{name} answered, from outside Trek"),
-                                        false => format!("{name} answered"),
-                                    },
-                                    &t.answer,
-                                ))
-                            })
+                        el.child(quote(
+                            "task-text",
+                            match (digest, t.stage == Stage::Waiting) {
+                                (true, true) => format!("What {name} gets"),
+                                (true, false) => format!("What {name} got"),
+                                _ => format!("{lead} asks"),
+                            },
+                            &t.text,
+                        ))
+                        .when(!t.answer.is_empty(), |el| {
+                            el.child(quote(
+                                "task-answer",
+                                match t.outside {
+                                    true => format!("{name} answered, from outside Trek"),
+                                    false => format!("{name} answered"),
+                                },
+                                &t.answer,
+                            ))
+                        })
                     }),
             )
             .into_any_element()
@@ -1144,7 +1237,7 @@ impl BotsView {
     fn staff_trail_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // Read in the background: it draws again once it's here.
         let Some(read) = self.workspace.update(cx, |ws, cx| ws.staff_trail(cx)) else {
-            return vec![];
+            return vec![caption("Reading…", cx)];
         };
         let (entries, integrity) = &*read;
         let ws = self.workspace.read(cx);
@@ -1830,6 +1923,16 @@ fn doing(ws: &Workspace, thread: &str) -> Option<String> {
 fn lead_words(ws: &Workspace, r: &Request) -> String {
     if let Some(why) = &r.stopped {
         return why.clone();
+    }
+    if r.digest.is_some() && !r.open() {
+        let t = r.tasks.first();
+        return match t.filter(|t| t.stage == Stage::Answered) {
+            Some(t) => {
+                let name = ws.bot(&t.to).map_or("A bot".into(), |b| b.name.clone());
+                format!("{name} answered")
+            }
+            None => "Nobody answered".into(),
+        };
     }
     if !r.open() {
         return "Reported back".into();

@@ -206,6 +206,8 @@ pub fn note(mut event: Event) {
     if event.at == 0 {
         event.at = chrono::Utc::now().timestamp_millis();
     }
+    // With what's secret now: by the time it's written, a quit may have let go of it.
+    scrub(&mut event);
     later::push(move || {
         if let Err(e) = append(event) {
             tracing::warn!("couldn't write the connections audit log: {e}");
@@ -251,6 +253,14 @@ fn newest(text: &str) -> Option<String> {
     text.lines().rfind(|l| !l.trim().is_empty()).map(hash)
 }
 
+/// Take what's secret out of `event`'s words.
+fn scrub(event: &mut Event) {
+    let known = crate::session_secrets::known();
+    for text in [&mut event.command, &mut event.detail] {
+        crate::session_secrets::scrub_string(text, &known);
+    }
+}
+
 /// Write one line, after whatever is there: its hash. `trusted`: the end the Keychain vouches for
 /// while it's written, where that isn't the line before it.
 fn write(mut event: Event, trusted: Option<String>) -> std::io::Result<String> {
@@ -260,10 +270,7 @@ fn write(mut event: Event, trusted: Option<String>) -> std::io::Result<String> {
     if event.at == 0 {
         event.at = chrono::Utc::now().timestamp_millis();
     }
-    let known = crate::session_secrets::known();
-    for text in [&mut event.command, &mut event.detail] {
-        crate::session_secrets::scrub_string(text, &known);
-    }
+    scrub(&mut event);
     let line = serde_json::to_string(&event).map_err(std::io::Error::other)?;
     let cutoff = event.at - RETENTION_DAYS * 86_400_000;
     let stale = existing

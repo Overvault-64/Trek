@@ -165,6 +165,7 @@ extension AppModel {
         pausedNotes[hostId] = nil
         PairedMac.remove(hostId: hostId)
         VoiceCatalog.forget(host: hostId)
+        forgetLook(of: hostId)
         drafts.forget(host: hostId)
         pairingsVersion += 1
     }

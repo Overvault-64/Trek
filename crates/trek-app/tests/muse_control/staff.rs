@@ -7,6 +7,7 @@ use super::*;
 use trek_core::bots::access::Access;
 use trek_core::bots::{Platform, fake};
 use trek_core::staff::bus::{self, ALL, Request, Stage};
+use trek_core::staff::digest::{Pick, Source};
 use trek_core::staff::trail::{Entry, Kind};
 
 /// Bots called `names` as a staff, the first leading it. Their ids.
@@ -550,5 +551,83 @@ fn what_waits_for_the_connection_stops_with_the_rest() {
         }
         assert_eq!(user_said(&trek, cx, &thread), before);
         assert!(!trek.read(cx, |ws, _| ws.turn_running(&thread)));
+    });
+}
+
+#[test]
+fn it_reads_no_digest_and_no_answer_to_one() {
+    run(async |cx| {
+        let trek = open(cx);
+        running_trek(&trek, cx);
+        let maple = bot(&trek, cx, "Maple", Access::safe());
+        let grok = fake::GrokBot::new();
+        let scout = trek.update(cx, |ws, cx| {
+            ws.muse_set_all_projects(true, cx);
+            ws.bots_stand_in(Platform::GrokBot, grok.arc());
+            let hook = "https://api2.cursor.sh/automations/webhook/abc".to_string();
+            let scout = ws
+                .bot_add(
+                    Platform::GrokBot,
+                    "routine-key",
+                    Some(hook),
+                    None,
+                    "Scout",
+                    None,
+                    cx,
+                )
+                .expect("a routine");
+            ws.bot_replies_on(&scout, "https://trek-replies.ada.workers.dev", cx)
+                .expect("replies on");
+            let roles = [(&maple, bus::LEAD_ROLE), (&scout, bus::MARKETING)];
+            let members = roles.map(|(bot, role)| Member {
+                bot: bot.clone(),
+                role: role.into(),
+            });
+            ws.staff_set(&maple, members.to_vec(), cx).expect("a staff");
+            let listed = |_, tool: &str, _: &Value| {
+                let now = chrono::Utc::now().to_rfc3339();
+                let body = match tool {
+                    "search_repositories" => json!({ "items": [{ "full_name": "marlow/kite" }] }),
+                    "list_issues" => json!({ "issues": [
+                        { "number": 1, "title": "Sorting by name", "created_at": now },
+                    ] }),
+                    "list_pull_requests" => json!({ "pull_requests": [] }),
+                    _ => json!({ "workflow_runs": [] }),
+                };
+                Ok(json!({ "structuredContent": body }))
+            };
+            ws.digest_stand_in(std::sync::Arc::new(listed), cx);
+            let kite = Pick {
+                connection: "GitHub".into(),
+                id: "marlow/kite".into(),
+                label: "marlow/kite".into(),
+                region: String::new(),
+            };
+            ws.digest_pick(Source::GitHub, kite, cx);
+            ws.digest_switch(Source::GitHub, true, cx);
+            ws.digest_unasked(true, cx);
+            ws.digest_make(cx).expect("one");
+            scout
+        });
+        let g = grok.clone();
+        trek.wait_until(cx, "the routine's run", move |_, _| !g.events().is_empty())
+            .await;
+        assert!(newest(&trek, cx).tasks[0].text.contains("Sorting by name"));
+        assert!(grok.answer("Sorting is what they ask for"));
+        trek.update(cx, |ws, cx| ws.bot_poll(&scout, cx));
+        trek.wait(cx, "its answer", |ws| ws.staff().digest_open().is_none())
+            .await;
+        let id = newest(&trek, cx).id;
+        for what in [
+            json!({ "what": "bots", "id": "Scout" }),
+            json!({ "what": "bots" }),
+            json!({ "what": "staff" }),
+            json!({ "what": "staff", "id": id }),
+        ] {
+            let said = match ask(&trek, cx, "look_at", what).await {
+                Ok(said) | Err(said) => said,
+            };
+            assert!(!said.contains("Sorting"), "{said}");
+        }
     });
 }

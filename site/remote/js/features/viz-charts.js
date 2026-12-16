@@ -3,8 +3,11 @@
 // it again lets go. Each takes the visualization and `ctx`: what the reader has picked
 // (`state.selected`), the series switched off (`state.hidden`) and the width to lay out in.
 
-import { formatExact, formatNumber, formatTick, niceScale, share, squarify, withUnit } from './viz-spec.js';
-import { caption, dark, el, icon, mix, pct, readout, seriesColor, sv, toneColor } from './viz-dom.js';
+import { NONE, formatExact, formatNumber, formatTick, niceScale, share, squarify, withUnit } from './viz-spec.js';
+import { caption, dark, el, icon, mix, pct, readout, scroller, seriesColor, sv, toneColor } from './viz-dom.js';
+
+/** An axis's name with the unit its values are in, whichever of them there is. */
+const axisName = (label, unit) => (label && unit ? `${label} (${unit})` : label || unit || '');
 
 const presence = (ctx, i) => (ctx.state.selected !== null && ctx.state.selected !== i ? 0.38 : 1);
 
@@ -50,8 +53,13 @@ export function bars(viz, ctx) {
   const lo = Math.min(0, ...values);
   const hi = Math.max(0, ...values);
   const scale = niceScale(lo, hi, 3);
+  // A short unit goes on each value, a long one once, on the axis.
+  const long = (viz.unit ?? '').length > 5;
+  const texts = values.map((v) => withUnit(formatNumber(v), long ? undefined : viz.unit));
   // Room past the scale for the value written at a bar's end.
-  const room = (scale.hi - scale.lo) * 0.22;
+  const track = Math.max(ctx.width - 130, 60);
+  const need = Math.min((Math.max(...texts.map((t) => t.length)) * 7 + 10) / track, 0.6);
+  const room = (scale.hi - scale.lo) * Math.max(0.22, need / (1 - need));
   const d0 = lo < 0 ? scale.lo - room : scale.lo;
   const d1 = hi > 0 ? scale.hi + room : scale.hi;
   const frac = (v) => (v - d0) / (d1 - d0 || 1);
@@ -83,7 +91,7 @@ export function bars(viz, ctx) {
               'span',
               { class: 'viz-bar-track' },
               el('span', { class: `viz-bar-fill${neg ? ' neg' : ''}`, style: { left: pct(Math.min(zero, f)), width: pct(Math.abs(f - zero)), '--c': toneColor(b.tone) } }),
-              el('span', { class: 'viz-bar-value', style: neg ? { right: `calc(${pct(1 - f)} + 6px)` } : { left: `calc(${pct(f)} + 6px)` }, text: withUnit(formatNumber(b.value), viz.unit) }),
+              el('span', { class: 'viz-bar-value', style: neg ? { right: `calc(${pct(1 - f)} + 6px)` } : { left: `calc(${pct(f)} + 6px)` }, text: texts[i] }),
             ),
           );
         }),
@@ -94,7 +102,7 @@ export function bars(viz, ctx) {
         scale.ticks.map((t) => el('span', { style: { left: pct(frac(t)) }, text: formatTick(t, scale.step) })),
       ),
     ),
-    viz.x_label && caption(viz.x_label, 'center'),
+    (viz.x_label || long) && caption(long ? axisName(viz.x_label, viz.unit) : viz.x_label, 'center'),
   );
 }
 
@@ -130,12 +138,23 @@ function legend(series, colors, hidden) {
   );
 }
 
+/** A line's unbroken runs: each the places in `values` with a value and no gap between them. */
+export function runs(values) {
+  const out = [];
+  values.forEach((v, i) => {
+    if (typeof v !== 'number') return;
+    if (i > 0 && typeof values[i - 1] === 'number') out[out.length - 1].push(i);
+    else out.push([i]);
+  });
+  return out;
+}
+
 export function line(viz, ctx) {
   const { x_labels: xs, series, unit } = viz;
   const n = xs.length;
   const hidden = ctx.state.hidden;
   const visible = series.map((_, i) => i).filter((i) => !hidden.has(i));
-  const all = visible.flatMap((i) => series[i].values);
+  const all = visible.flatMap((i) => series[i].values.filter((v) => typeof v === 'number'));
   const mn = all.length ? Math.min(...all) : 0;
   const mx = all.length ? Math.max(...all) : 1;
   // Zero unless the values sit far from it: a line's shape matters more than its base.
@@ -162,19 +181,28 @@ export function line(viz, ctx) {
       'svg',
       { class: 'viz-line-svg', viewBox: '0 0 1000 1000', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
       visible.map((s) => {
-        const pts = series[s].values.map((v, i) => [X(i) * 1000, Y(v) * 1000]);
-        const curve = monotone(pts);
+        const { values } = series[s];
         const floor = Y(base) * 1000;
-        return [
-          washed && sv('path', { d: `${curve}L1000,${floor}L0,${floor}Z`, style: { fill: colors[s], fillOpacity: wash } }),
-          sv('path', { class: 'viz-line-stroke', d: curve, style: { '--c': colors[s] } }),
-        ];
+        return runs(values)
+          .filter((run) => run.length > 1)
+          .map((run) => {
+            const curve = monotone(run.map((i) => [X(i) * 1000, Y(values[i]) * 1000]));
+            return [
+              washed && sv('path', { d: `${curve}L${X(run[run.length - 1]) * 1000},${floor}L${X(run[0]) * 1000},${floor}Z`, style: { fill: colors[s], fillOpacity: wash } }),
+              sv('path', { class: 'viz-line-stroke', d: curve, style: { '--c': colors[s] } }),
+            ];
+          });
       }),
     ),
     cursor !== null && el('span', { class: 'viz-cursor', style: { left: pct(X(cursor)) } }),
-    cursor !== null
-      ? visible.map((s) => dot(cursor, series[s].values[cursor], colors[s], true))
-      : visible.map((s) => el('span', { class: 'viz-end' }, dot(n - 1, series[s].values[n - 1], colors[s], false))),
+    // A value with a gap either side has no line to show it: a dot of its own.
+    visible.map((s) => runs(series[s].values).filter((run) => run.length === 1).map(([i]) => dot(i, series[s].values[i], colors[s], false))),
+    visible.map((s) => {
+      const { values } = series[s];
+      if (cursor !== null) return typeof values[cursor] === 'number' && dot(cursor, values[cursor], colors[s], true);
+      const last = values.findLastIndex((v) => typeof v === 'number');
+      return last >= 0 && el('span', { class: 'viz-end' }, dot(last, values[last], colors[s], false));
+    }),
     cursor !== null &&
       readout(
         X(cursor) <= 0.5 ? { left: `calc(${pct(X(cursor))} + 12px)`, top: '2px' } : { right: `calc(${pct(1 - X(cursor))} + 12px)`, top: '2px' },
@@ -184,7 +212,7 @@ export function line(viz, ctx) {
             'div',
             { class: 'viz-readout-row' },
             el('span', { class: 'viz-dash', style: { '--c': colors[s] } }),
-            el('b', { class: 'viz-mono', text: withUnit(formatNumber(series[s].values[cursor]), unit) }),
+            el('b', { class: 'viz-mono', text: typeof series[s].values[cursor] === 'number' ? withUnit(formatNumber(series[s].values[cursor]), unit) : NONE }),
             el('span', { class: 'muted', text: series[s].label }),
           ),
         ),
@@ -194,7 +222,7 @@ export function line(viz, ctx) {
   return el(
     'div',
     { class: 'viz-chart' },
-    viz.y_label && caption(viz.y_label + (unit ? ` (${unit})` : '')),
+    (viz.y_label || unit) && caption(axisName(viz.y_label, unit)),
     series.length > 1 && legend(series, colors, hidden),
     el(
       'div',
@@ -213,6 +241,7 @@ export function line(viz, ctx) {
         ),
       ),
     ),
+    viz.x_label && caption(viz.x_label, 'center'),
   );
 }
 
@@ -339,7 +368,7 @@ export function stats(viz) {
         el(
           'div',
           { class: 'viz-tile-figure' },
-          el('span', { class: 'viz-tile-value', text: t.value }),
+          el('span', { class: `viz-tile-value${t.value.length > 10 ? ' long' : ''}`, text: t.value }),
           t.delta && el('span', { class: 'viz-delta', style: { '--c': status } }, dir !== 0 && icon(dir > 0 ? 'up' : 'down', 'viz-ico xs'), el('span', { text: t.delta })),
         ),
         t.trend && sparkline(t.trend, accent),
@@ -357,15 +386,15 @@ export function tableView(columns, rows) {
   const numeric = columns.map(
     (_, c) =>
       rows.some((r) => typeof r.cells[c] === 'number') &&
-      rows.every((r) => typeof r.cells[c] !== 'string' || r.cells[c] === '' || r.cells[c] === '—'),
+      rows.every((r) => typeof r.cells[c] !== 'string' || r.cells[c] === '' || r.cells[c] === NONE),
   );
-  return el(
-    'div',
-    { class: 'viz-table-wrap viz-inset' },
+  return scroller(
+    `viz-table-wrap viz-inset${rows.length > 100 ? ' long' : ''}`,
     el(
       'table',
       { class: 'viz-table' },
-      el('thead', null, el('tr', null, columns.map((c, i) => el('th', { class: numeric[i] ? 'num' : null, scope: 'col', text: c })))),
+      // Headings that are all blank take no row.
+      columns.some((c) => c.trim()) && el('thead', null, el('tr', null, columns.map((c, i) => el('th', { class: numeric[i] ? 'num' : c.length > 26 ? 'wrap' : null, scope: 'col', text: c })))),
       el(
         'tbody',
         null,
@@ -393,8 +422,10 @@ export const table = (viz) => tableView(viz.columns, viz.rows);
 // Heatmap
 
 export function heatmap(viz, ctx) {
-  const { x_labels: xs, y_labels: ys, values } = viz;
-  const flat = values.flat();
+  const { x_labels: xs, y_labels: ys, values, unit } = viz;
+  const flat = values.flat().filter((v) => typeof v === 'number');
+  const read = (v) => (typeof v === 'number' ? withUnit(formatNumber(v), unit) : NONE);
+  if (!flat.length) flat.push(0);
   const mn = Math.min(...flat);
   const mx = Math.max(...flat);
   // Values on both sides of zero diverge from it (two hues); otherwise one hue, light to dark.
@@ -403,8 +434,9 @@ export function heatmap(viz, ctx) {
   const span = Math.max(mx - mn, Number.EPSILON);
   const cols = xs.length;
   const labelW = 72;
-  const cellW = (ctx.width - 26 - labelW - cols * 3) / Math.max(cols, 1);
-  const every = Math.max(Math.ceil(40 / Math.max(cellW, 1)), 1);
+  // Cells keep a size that can be told apart and tapped: past it the grid scrolls sideways.
+  const cellW = Math.max((ctx.width - 26 - labelW - cols * 3) / Math.max(cols, 1), 14);
+  const every = Math.max(Math.ceil(40 / (cellW + 3)), 1);
   const numbers = cellW >= 30;
   const sel = ctx.state.selected;
   const picked = sel !== null && sel < cols * ys.length ? [Math.floor(sel / cols), sel % cols] : null;
@@ -412,23 +444,30 @@ export function heatmap(viz, ctx) {
   const paint = (v) => (diverging ? [v < 0 ? 'var(--failed)' : 'var(--sky)', Math.abs(v) / reach] : ['var(--sky)', (v - mn) / span]);
   const grid = el(
     'div',
-    { class: 'viz-heat', style: { gridTemplateColumns: `${labelW}px repeat(${cols}, minmax(8px, 1fr))` } },
+    { class: 'viz-heat', style: { gridTemplateColumns: `${labelW}px repeat(${cols}, minmax(14px, 1fr))` } },
     el('span'),
-    xs.map((x, c) => el('span', { class: `viz-heat-x${picked?.[1] === c ? ' on' : ''}`, text: c % every === 0 ? x : '' })),
+    // Where not every column has room for its name, each name takes the columns it skips.
+    xs.map(
+      (x, c) =>
+        c % every === 0 &&
+        el('span', { class: `viz-heat-x${every > 1 ? ' apart' : ''}${picked?.[1] === c ? ' on' : ''}`, style: every > 1 ? { gridColumn: `${c + 2} / span ${Math.min(every, cols - c)}` } : null, text: x }),
+    ),
     values.map((row, r) => [
       el('span', { class: `viz-heat-y${picked?.[0] === r ? ' on' : ''}`, text: ys[r] }),
       row.map((v, c) => {
+        const at = r * cols + c;
+        // A cell with no value is a gap, not the palest colour.
+        if (typeof v !== 'number') return el('span', { class: `viz-cell none${sel === at ? ' on' : ''}`, 'data-pick': at, title: `${ys[r]} · ${xs[c]}: no value` });
         const [color, strength] = paint(v);
         const s = Math.min(Math.max(strength, 0), 1);
         const light = night === s < 0.55;
-        const ix = r * cols + c;
         return el(
           'span',
           {
-            class: `viz-cell${sel === ix ? ' on' : ''}${light ? ' light' : ''}`,
-            'data-pick': ix,
+            class: `viz-cell${sel === at ? ' on' : ''}${light ? ' light' : ''}`,
+            'data-pick': at,
             style: { background: mix(color, 0.07 + s * 0.85), '--d': c },
-            title: `${ys[r]} · ${xs[c]}: ${formatNumber(v)}`,
+            title: `${ys[r]} · ${xs[c]}: ${read(v)}`,
           },
           numbers && formatNumber(v),
         );
@@ -439,15 +478,15 @@ export function heatmap(viz, ctx) {
   return el(
     'div',
     { class: 'viz-chart' },
-    el('div', { class: 'viz-inset' }, grid),
+    scroller(`viz-inset${ys.length > 60 ? ' long' : ''}`, grid),
     el(
       'div',
       { class: 'viz-heat-key viz-mono' },
-      picked && el('span', { class: 'viz-heat-pick' }, `${ys[picked[0]]} · ${xs[picked[1]]}: `, el('b', { text: formatNumber(values[picked[0]][picked[1]]) })),
+      picked && el('span', { class: 'viz-heat-pick' }, `${ys[picked[0]]} · ${xs[picked[1]]}: `, el('b', { text: read(values[picked[0]][picked[1]]) })),
       el('span', { class: 'viz-grow' }),
-      el('span', { text: formatNumber(diverging ? -reach : mn) }),
+      el('span', { text: read(diverging ? -reach : mn) }),
       el('span', { class: 'viz-ramp', style: { background: ramp } }),
-      el('span', { text: formatNumber(diverging ? reach : mx) }),
+      el('span', { text: read(diverging ? reach : mx) }),
     ),
   );
 }
@@ -458,7 +497,8 @@ export function heatmap(viz, ctx) {
 export function treemap(viz, ctx) {
   const height = 230;
   const width = Math.max(ctx.width, 120);
-  const { items } = viz;
+  const { items, unit } = viz;
+  const read = (v) => withUnit(formatNumber(v), unit);
   const total = items.reduce((t, x) => t + x.weight, 0);
   const biggest = Math.max(...items.map((x) => x.weight), Number.EPSILON);
   const order = items.map((_, i) => i).sort((a, b) => items[b].weight - items[a].weight);
@@ -484,7 +524,7 @@ export function treemap(viz, ctx) {
       {
         class: 'viz-tm',
         'data-pick': i,
-        title: `${item.label}, ${formatNumber(item.weight)}, ${share(item.weight, total)}`,
+        title: `${item.label}, ${read(item.weight)}, ${share(item.weight, total)}`,
         style: {
           left: pct((r.x + 1.5) / width),
           top: `${r.y + 1.5}px`,
@@ -499,19 +539,19 @@ export function treemap(viz, ctx) {
       w > 54 && h > 30 && el('span', { class: 'viz-tm-label', text: item.label }),
       w > 54 &&
         h > 48 &&
-        el('span', { class: 'viz-tm-num viz-mono' }, el('span', { text: formatNumber(item.weight) }), w > 96 && el('span', { class: 'muted', text: share(item.weight, total, 0) })),
+        el('span', { class: 'viz-tm-num viz-mono' }, el('span', { text: read(item.weight) }), w > 96 && el('span', { class: 'muted', text: share(item.weight, total, 0) })),
     );
   });
-  let read = null;
+  let pop = null;
   if (picked !== null) {
     const r = tiles[picked];
     const left = r.x + r.w / 2 < width / 2;
     const top = r.y + r.h / 2 < height / 2;
-    read = readout(
+    pop = readout(
       { [left ? 'left' : 'right']: '8px', [top ? 'bottom' : 'top']: '8px' },
       el('div', { class: 'viz-readout-title', text: items[picked].label }),
-      el('div', { class: 'viz-mono muted', text: `${formatNumber(items[picked].weight)} · ${share(items[picked].weight, total)}` }),
+      el('div', { class: 'viz-mono muted', text: `${read(items[picked].weight)} · ${share(items[picked].weight, total)}` }),
     );
   }
-  return el('div', { class: 'viz-treemap', style: { height: `${height}px` } }, parts, read);
+  return el('div', { class: 'viz-treemap', style: { height: `${height}px` } }, parts, pop);
 }

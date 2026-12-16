@@ -5,7 +5,13 @@ import SwiftUI
 // mark picks it out and reads its value (the Mac's hover); tapping it again lets go.
 
 private func caption(_ text: String, _ look: VizLook) -> some View {
-    Text(text).font(.system(size: 12)).foregroundStyle(look.muted)
+    Text(text).font(.system(size: 12)).foregroundStyle(look.muted).vizWhole(text)
+}
+
+/// An axis's name with the unit its values are in, whichever of them there is.
+private func axisName(_ label: String?, _ unit: String?) -> String? {
+    guard let label, !label.isEmpty else { return unit }
+    return unit.map { "\(label) (\($0))" } ?? label
 }
 
 /// A plot that reveals left to right as `reveal` goes from 0 to 1 (overhanging a little, so the
@@ -30,13 +36,18 @@ struct VizBars: View {
     var yLabel: String?
     var unit: String?
     var ctx: VizContext
+    @State private var width: CGFloat = 330
 
     var body: some View {
         let look = ctx.look
         let lo = bars.map(\.value).reduce(0, min), hi = bars.map(\.value).reduce(0, max)
         let scale = VizScale.nice(lo, hi, target: 3)
+        // A short unit goes on each value, a long one once, on the axis.
+        let long = (unit?.count ?? 0) > 5
+        let texts = bars.map { VizFormat.withUnit(VizFormat.number($0.value), long ? nil : unit) }
         // Room past the scale for the value written at a bar's end.
-        let room = (scale.hi - scale.lo) * 0.22
+        let need = min((CGFloat(texts.map(\.count).max() ?? 0) * 7 + 10) / max(width - 130, 60), 0.6)
+        let room = (scale.hi - scale.lo) * max(0.22, need / (1 - need))
         let domain = (lo < 0 ? scale.lo - room : scale.lo)...(hi > 0 ? scale.hi + room : scale.hi)
         let picked = ctx.selected.wrappedValue
         VStack(alignment: .leading, spacing: 6) {
@@ -56,6 +67,7 @@ struct VizBars: View {
                                 .frame(width: 104, height: 30, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture { ctx.pick(i) }
+                                .vizWhole(bars[i].label)
                         }
                     }
                     Chart(Array(bars.indices), id: \.self) { i in
@@ -66,8 +78,9 @@ struct VizBars: View {
                             .cornerRadius(4)
                             .foregroundStyle(VizLook.tone(bar.tone).opacity(on ? 1 : 0.86 * ctx.presence(i)))
                             .annotation(position: bar.value < 0 ? .leading : .trailing, alignment: .center, spacing: 6) {
-                                Text(VizFormat.withUnit(VizFormat.number(bar.value), unit))
+                                Text(texts[i])
                                     .font(.system(size: 11.5, design: .monospaced))
+                                    .lineLimit(1)
                                     .foregroundStyle(look.fg.opacity(on ? 1 : 0.78 * ctx.presence(i)))
                                     .opacity(ctx.enter)
                             }
@@ -105,10 +118,11 @@ struct VizBars: View {
                 }
             }
             .vizInset(look)
-            if let xLabel {
-                caption(xLabel, look).frame(maxWidth: .infinity)
+            if let name = long ? axisName(xLabel, unit) : xLabel {
+                caption(name, look).frame(maxWidth: .infinity)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 
@@ -118,15 +132,17 @@ struct VizLine: View {
     var xLabels: [String]
     var series: [VizSeries]
     var area: Bool
+    var xLabel: String?
     var yLabel: String?
     var unit: String?
     var ctx: VizContext
+    @State private var width: CGFloat = 330
 
     var body: some View {
         let look = ctx.look
         let n = xLabels.count
         let visible = series.indices.filter { !ctx.hidden.wrappedValue.contains($0) }
-        let all = visible.flatMap { series[$0].values }
+        let all = visible.flatMap { series[$0].values.compactMap(\.self) }
         let mn = all.min() ?? 0, mx = all.max() ?? 1
         // Include zero unless the values sit far from it: a line's shape matters more than its base.
         let scale = VizScale.nice(mn >= 0 && mn <= mx * 0.5 ? 0 : mn, mx, target: 3)
@@ -136,37 +152,47 @@ struct VizLine: View {
         let wash = area ? (visible.count > 1 ? 0.06 : 0.14) : 0.06
         let washed = area || visible.count == 1
         let cursor = ctx.selected.wrappedValue.flatMap { $0 < n ? $0 : nil }
-        VStack(alignment: .leading, spacing: 8) {
-            if let yLabel {
-                caption(yLabel + (unit.map { " (\($0))" } ?? ""), look)
-            }
+        let shown = shownX(n)
+        // What each x label may take of the axis; those at its ends are drawn inwards.
+        let slot = max((width - 78) / CGFloat(max(shown.count, 1)) - 4, 24)
+        return VStack(alignment: .leading, spacing: 8) {
+            if let name = axisName(yLabel, unit) { caption(name, look) }
             if series.count > 1 { legend(colors, look) }
             Chart {
                 ForEach(visible, id: \.self) { s in
-                    ForEach(0..<n, id: \.self) { i in
-                        if washed {
-                            AreaMark(x: .value("x", i), yStart: .value("Base", base), yEnd: .value(series[s].label, series[s].values[i]),
-                                     series: .value("Wash", "w\(s)"))
+                    // Each unbroken run is a line of its own: nothing is drawn across a gap.
+                    ForEach(Self.points(series[s].values), id: \.x) { p in
+                        if p.alone {
+                            PointMark(x: .value("x", p.x), y: .value("v", p.y)).symbolSize(30).foregroundStyle(colors[s])
+                        } else {
+                            if washed {
+                                AreaMark(x: .value("x", p.x), yStart: .value("Base", base), yEnd: .value("v", p.y),
+                                         series: .value("Wash", "w\(s).\(p.run)"))
+                                    .interpolationMethod(.monotone)
+                                    .foregroundStyle(colors[s].opacity(wash))
+                            }
+                            LineMark(x: .value("x", p.x), y: .value("v", p.y), series: .value("Series", "s\(s).\(p.run)"))
                                 .interpolationMethod(.monotone)
-                                .foregroundStyle(colors[s].opacity(wash))
+                                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                                .foregroundStyle(colors[s])
                         }
-                        LineMark(x: .value("x", i), y: .value(series[s].label, series[s].values[i]), series: .value("Series", "s\(s)"))
-                            .interpolationMethod(.monotone)
-                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                            .foregroundStyle(colors[s])
                     }
                 }
                 if let c = cursor {
                     RuleMark(x: .value("x", c)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(look.fg.opacity(0.24))
                     ForEach(visible, id: \.self) { s in
-                        PointMark(x: .value("x", c), y: .value("v", series[s].values[c])).symbolSize(120).foregroundStyle(look.gap)
-                        PointMark(x: .value("x", c), y: .value("v", series[s].values[c])).symbolSize(52).foregroundStyle(colors[s])
+                        if let v = series[s].values[c] {
+                            PointMark(x: .value("x", c), y: .value("v", v)).symbolSize(120).foregroundStyle(look.gap)
+                            PointMark(x: .value("x", c), y: .value("v", v)).symbolSize(52).foregroundStyle(colors[s])
+                        }
                     }
                 } else if ctx.enter >= 1 {
                     // The latest value, marked at each line's end.
                     ForEach(visible, id: \.self) { s in
-                        PointMark(x: .value("x", n - 1), y: .value("v", series[s].values[n - 1])).symbolSize(84).foregroundStyle(look.gap)
-                        PointMark(x: .value("x", n - 1), y: .value("v", series[s].values[n - 1])).symbolSize(30).foregroundStyle(colors[s])
+                        if let p = Self.points(series[s].values).last {
+                            PointMark(x: .value("x", p.x), y: .value("v", p.y)).symbolSize(84).foregroundStyle(look.gap)
+                            PointMark(x: .value("x", p.x), y: .value("v", p.y)).symbolSize(30).foregroundStyle(colors[s])
+                        }
                     }
                 }
             }
@@ -174,11 +200,13 @@ struct VizLine: View {
             .chartXScale(domain: 0...max(n - 1, 1))
             .chartYScale(domain: scale.lo...scale.hi)
             .chartXAxis {
-                AxisMarks(values: shownX(n)) { v in
+                AxisMarks(values: shown) { v in
                     let i = v.as(Int.self) ?? 0
                     AxisValueLabel(anchor: i == 0 ? .topLeading : i == n - 1 ? .topTrailing : .top) {
                         Text(xLabels[min(max(i, 0), n - 1)])
                             .font(.system(size: 11))
+                            .lineLimit(1)
+                            .frame(maxWidth: slot)
                             .foregroundStyle(cursor == i ? look.fg : look.muted)
                     }
                 }
@@ -216,12 +244,36 @@ struct VizLine: View {
             .frame(height: 176)
             .padding(.top, 2)
             .vizInset(look, padding: 10)
+            if let xLabel { caption(xLabel, look).frame(maxWidth: .infinity) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private struct Point {
+        var x: Int
+        var y: Double
+        /// Which unbroken run it is in.
+        var run: Int
+        /// A gap on either side: there is no line to show it.
+        var alone: Bool
+    }
+
+    /// The values there are, in their unbroken runs.
+    private static func points(_ values: [Double?]) -> [Point] {
+        var run = 0
+        return values.indices.compactMap { i in
+            guard let v = values[i] else {
+                run += 1
+                return nil
+            }
+            let before = i > 0 && values[i - 1] != nil, after = i + 1 < values.count && values[i + 1] != nil
+            return Point(x: i, y: v, run: run, alone: !before && !after)
         }
     }
 
     /// As many x labels as fit, evenly spread, always the first and the last.
     private func shownX(_ n: Int) -> [Int] {
-        let room = max(Int((330 - 38 - 40) / 56.0), 2)
+        let room = max(Int((width - 38 - 40) / 56), 2)
         let every = max(Int((Double(n) / Double(min(room, n))).rounded(.up)), 1)
         return (0..<n).filter { $0 % every == 0 || $0 == n - 1 }.filter { $0 == n - 1 || n - 1 - $0 >= every / 2 + 1 || every == 1 }
     }
@@ -232,7 +284,7 @@ struct VizLine: View {
             ForEach(series.indices.filter { !ctx.hidden.wrappedValue.contains($0) }, id: \.self) { s in
                 HStack(spacing: 8) {
                     Capsule().fill(colors[s]).frame(width: 10, height: 2)
-                    Text(VizFormat.withUnit(VizFormat.number(series[s].values[c]), unit))
+                    Text(series[s].values[c].map { VizFormat.withUnit(VizFormat.number($0), unit) } ?? VizDataTable.none)
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .foregroundStyle(look.fg)
                     Text(series[s].label).foregroundStyle(look.muted).lineLimit(1)
@@ -255,6 +307,7 @@ struct VizLine: View {
                         Text(series[i].label)
                             .font(.system(size: 12))
                             .strikethrough(off)
+                            .lineLimit(1)
                             .foregroundStyle(off ? look.muted.opacity(0.7) : look.fg.opacity(0.85))
                     }
                     .padding(.horizontal, 9)
@@ -306,11 +359,11 @@ struct VizDonut: View {
                 .chartLegend(.hidden)
                 VStack(spacing: 1) {
                     if let p = picked {
-                        Text(VizFormat.withUnit(VizFormat.number(parts[p].value), unit)).font(.system(size: 21, weight: .semibold)).foregroundStyle(look.fg)
+                        Text(VizFormat.withUnit(VizFormat.number(parts[p].value), unit)).font(.system(size: 21, weight: .semibold)).foregroundStyle(look.fg).lineLimit(1).minimumScaleFactor(0.5)
                         Text(parts[p].label).font(.system(size: 11.5)).foregroundStyle(look.muted).lineLimit(1)
                         Text(VizFormat.share(parts[p].value, of: total)).font(.system(size: 11, design: .monospaced)).foregroundStyle(look.muted)
                     } else {
-                        Text(VizFormat.withUnit(VizFormat.number(total), unit)).font(.system(size: 21, weight: .semibold)).foregroundStyle(look.fg)
+                        Text(VizFormat.withUnit(VizFormat.number(total), unit)).font(.system(size: 21, weight: .semibold)).foregroundStyle(look.fg).lineLimit(1).minimumScaleFactor(0.5)
                         Text("Total").font(.system(size: 11.5)).foregroundStyle(look.muted)
                     }
                 }
@@ -326,8 +379,9 @@ struct VizDonut: View {
                         RoundedRectangle(cornerRadius: 2.5).fill(colors[i]).frame(width: 10, height: 10)
                         Text(parts[i].label).font(.system(size: 13)).foregroundStyle(look.fg).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .vizWhole(parts[i].label)
                         Text(VizFormat.withUnit(VizFormat.number(parts[i].value), unit))
-                            .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(look.fg.opacity(0.85))
+                            .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(look.fg.opacity(0.85)).lineLimit(1)
                         Text(VizFormat.share(parts[i].value, of: total, decimals: 0))
                             .font(.system(size: 12, design: .monospaced)).foregroundStyle(look.muted)
                             .frame(width: 40, alignment: .trailing)
@@ -394,14 +448,19 @@ struct VizStats: View {
         let status = tile.tone.map { VizLook.tone($0) } ?? look.muted
         let accent = tile.tone == nil || tile.tone == .neutral ? Trek.sky : VizLook.tone(tile.tone)
         return VStack(alignment: .leading, spacing: 4) {
-            Text(tile.label).font(.system(size: 12.5)).foregroundStyle(look.muted).lineLimit(1)
+            Text(tile.label).font(.system(size: 12.5)).foregroundStyle(look.muted).lineLimit(1).vizWhole(tile.label)
             VizWrap(spacing: 8, lineSpacing: 2) {
-                Text(tile.value).font(.system(size: 24, weight: .semibold)).foregroundStyle(look.fg).lineLimit(1).minimumScaleFactor(0.7)
+                if tile.value.count > 10 {
+                    // Words, or a long figure: smaller, and on as many lines as it takes.
+                    Text(tile.value).font(.system(size: 17, weight: .semibold)).foregroundStyle(look.fg).fixedSize(horizontal: false, vertical: true).vizWhole(tile.value)
+                } else {
+                    Text(tile.value).font(.system(size: 24, weight: .semibold)).foregroundStyle(look.fg).lineLimit(1).minimumScaleFactor(0.7)
+                }
                 if let delta = tile.delta {
                     let dir = Self.direction(delta)
                     HStack(spacing: 2) {
                         if dir != 0 { Image(systemName: dir > 0 ? "arrow.up.right" : "arrow.down.right").font(.system(size: 9.5, weight: .bold)) }
-                        Text(delta).font(.system(size: 12, weight: .medium))
+                        Text(delta).font(.system(size: 12, weight: .medium)).lineLimit(1)
                     }
                     .foregroundStyle(status)
                     .padding(.horizontal, 7)
@@ -476,7 +535,7 @@ struct VizTable: View {
     var body: some View {
         let numeric = columns.indices.map { c in
             rows.contains { if case .number? = $0.cells[safe: c] { true } else { false } }
-                && rows.allSatisfy { if case .text(let t)? = $0.cells[safe: c] { t.isEmpty || t == "—" } else { true } }
+                && rows.allSatisfy { if case .text(let t)? = $0.cells[safe: c] { t.isEmpty || t == VizDataTable.none } else { true } }
         }
         let widths = columns.indices.map { c -> CGFloat in
             let longest = rows.map { r -> Int in
@@ -490,38 +549,20 @@ struct VizTable: View {
         }
         let total = widths.reduce(0, +) + 8
         let stretch = width > total ? (width - 8) / (total - 8) : 1
+        let spans = widths.map { $0 * stretch - 20 }
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(columns.indices, id: \.self) { c in
-                        Text(columns[c])
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(look.muted)
-                            .lineLimit(1)
-                            .frame(width: widths[c] * stretch - 20, alignment: numeric[c] ? .trailing : .leading)
-                            .padding(.horizontal, 10)
+                // Headings that are all blank take no row.
+                if !columns.allSatisfy({ $0.allSatisfy(\.isWhitespace) }) { head(spans, numeric) }
+                // Past a screenful or two it scrolls in place, under its headings.
+                if rows.count > 100 {
+                    ScrollView(.vertical) {
+                        LazyVStack(alignment: .leading, spacing: 0) { body(spans, numeric) }
                     }
-                }
-                .padding(.vertical, 8)
-                .overlay(alignment: .bottom) { Rectangle().fill(look.hairline).frame(height: 1) }
-                ForEach(rows.indices, id: \.self) { r in
-                    let tint = rows[r].tone.map { VizLook.tone($0) }
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(columns.indices, id: \.self) { c in
-                            cell(rows[r].cells[safe: c], column: c)
-                                .frame(width: widths[c] * stretch - 20, alignment: numeric[c] ? .trailing : .leading)
-                                .padding(.horizontal, 10)
-                        }
-                    }
-                    .padding(.vertical, 8)
-                    .background(tint?.opacity(0.07) ?? .clear)
-                    .overlay(alignment: .leading) {
-                        if let tint { Capsule().fill(tint).frame(width: 2).padding(.vertical, 5) }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if r + 1 < rows.count { Rectangle().fill(look.grid).frame(height: 1) }
-                    }
+                    .frame(width: spans.reduce(0) { $0 + $1 + 20 }, height: 480)
+                } else {
+                    body(spans, numeric)
                 }
             }
             .padding(.horizontal, 4)
@@ -542,6 +583,45 @@ struct VizTable: View {
         }
     }
 
+    private func head(_ spans: [CGFloat], _ numeric: [Bool]) -> some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(columns.indices, id: \.self) { c in
+                Text(columns[c])
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(look.muted)
+                    .multilineTextAlignment(numeric[c] ? .trailing : .leading)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: spans[c], alignment: numeric[c] ? .trailing : .leading)
+                    .padding(.horizontal, 10)
+                    .vizWhole(columns[c])
+            }
+        }
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { Rectangle().fill(look.hairline).frame(height: 1) }
+    }
+
+    private func body(_ spans: [CGFloat], _ numeric: [Bool]) -> some View {
+        ForEach(rows.indices, id: \.self) { r in
+            let tint = rows[r].tone.map { VizLook.tone($0) }
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(columns.indices, id: \.self) { c in
+                    cell(rows[r].cells[safe: c], column: c)
+                        .frame(width: spans[c], alignment: numeric[c] ? .trailing : .leading)
+                        .padding(.horizontal, 10)
+                }
+            }
+            .padding(.vertical, 8)
+            .background(tint?.opacity(0.07) ?? .clear)
+            .overlay(alignment: .leading) {
+                if let tint { Capsule().fill(tint).frame(width: 2).padding(.vertical, 5) }
+            }
+            .overlay(alignment: .bottom) {
+                if r + 1 < rows.count { Rectangle().fill(look.grid).frame(height: 1) }
+            }
+        }
+    }
+
     @ViewBuilder
     private func cell(_ value: VizCell?, column c: Int) -> some View {
         switch value {
@@ -549,7 +629,7 @@ struct VizTable: View {
             // A table is where the exact figure lives: grouped, never abbreviated.
             Text(VizFormat.exact(n)).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(look.fg.opacity(c == 0 ? 1 : 0.86)).lineLimit(1)
         case .text(let t)?:
-            Text(t).font(.system(size: 13)).foregroundStyle(look.fg.opacity(c == 0 ? 1 : 0.86)).fixedSize(horizontal: false, vertical: true)
+            Text(t).font(.system(size: 13)).foregroundStyle(look.fg.opacity(c == 0 ? 1 : 0.86)).fixedSize(horizontal: false, vertical: true).vizWhole(t)
         case nil:
             Text("")
         }
@@ -561,96 +641,134 @@ struct VizTable: View {
 struct VizHeatmap: View {
     var xLabels: [String]
     var yLabels: [String]
-    var values: [[Double]]
+    var values: [[Double?]]
+    var unit: String?
     var ctx: VizContext
     @State private var width: CGFloat = 330
 
+    private let labelW: CGFloat = 72
+    private let gap: CGFloat = 3
+
+    /// What a cell says: its value, or that there is none.
+    private func read(_ v: Double?) -> String {
+        v.map { VizFormat.withUnit(VizFormat.number($0), unit) } ?? VizDataTable.none
+    }
+
     var body: some View {
         let look = ctx.look
-        let flat = values.flatMap { $0 }
-        let mn = flat.min() ?? 0, mx = flat.max() ?? 1
+        let flat = values.flatMap { $0.compactMap(\.self) }
+        let mn = flat.min() ?? 0, mx = flat.max() ?? 0
         // Values on both sides of zero diverge from it (two hues); otherwise one hue, light to dark.
         let diverging = mn < 0 && mx > 0
         let reach = max(abs(mn), abs(mx), .ulpOfOne)
         let span = max(mx - mn, .ulpOfOne)
-        let labelW: CGFloat = 72
-        let cols = xLabels.count
-        let cellW = (width - 24 - labelW - CGFloat(cols) * 3) / CGFloat(max(cols, 1))
-        let every = max(Int((40 / max(cellW, 1)).rounded(.up)), 1)
-        let numbers = cellW >= 30
-        let picked = ctx.selected.wrappedValue.map { ($0 / max(cols, 1), $0 % max(cols, 1)) }
+        let cols = max(xLabels.count, 1)
+        // Cells keep a size that can be told apart and tapped: past it the grid scrolls sideways.
+        let cellW = max((width - 24 - labelW) / CGFloat(cols) - gap, 14)
+        let every = max(Int((40 / (cellW + gap)).rounded(.up)), 1)
+        let picked = ctx.selected.wrappedValue.flatMap { $0 < cols * yLabels.count ? ($0 / cols, $0 % cols) : nil }
         let paint = { (v: Double) -> (Color, Double) in
             diverging ? (v < 0 ? Trek.failed : Trek.sky, abs(v) / reach) : (Trek.sky, (v - mn) / span)
         }
         VStack(alignment: .trailing, spacing: 8) {
-            VStack(spacing: 3) {
-                HStack(spacing: 3) {
-                    Color.clear.frame(width: labelW, height: 1)
-                    ForEach(xLabels.indices, id: \.self) { c in
-                        Text(c % every == 0 ? xLabels[c] : "")
-                            .font(.system(size: 11))
-                            .foregroundStyle(picked?.1 == c ? look.fg : look.muted)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                ForEach(values.indices, id: \.self) { r in
-                    HStack(spacing: 3) {
-                        Text(yLabels[safe: r] ?? "")
-                            .font(.system(size: 12))
-                            .foregroundStyle(picked?.0 == r ? look.fg : look.muted)
-                            .lineLimit(1)
-                            .frame(width: labelW - 8, alignment: .leading)
-                            .padding(.trailing, 8)
-                        ForEach(values[r].indices, id: \.self) { c in
-                            let (color, strength) = paint(values[r][c])
-                            let s = min(max(strength, 0), 1)
-                            let onDark = look.dark == (s < 0.55)
-                            let ix = r * cols + c
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(color.opacity((0.07 + s * 0.85) * ctx.enter))
-                                .overlay {
-                                    if numbers {
-                                        Text(VizFormat.number(values[r][c]))
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(onDark ? Color.white.opacity(0.92) : Color.black.opacity(0.8))
-                                            .opacity(ctx.enter)
-                                    }
-                                }
-                                .overlay {
-                                    if ctx.selected.wrappedValue == ix {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(look.fg.opacity(0.7), lineWidth: 1.5)
-                                    }
-                                }
-                                .frame(minWidth: 8, maxWidth: .infinity)
-                                .frame(height: 26)
-                                .contentShape(Rectangle())
-                                .onTapGesture { ctx.pick(ix) }
-                                .animation(.easeOut(duration: 0.45).delay(Double(c) * 0.05), value: ctx.enter)
-                                .accessibilityLabel("\(yLabels[safe: r] ?? "") · \(xLabels[safe: c] ?? ""): \(VizFormat.number(values[r][c]))")
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: gap) {
+                    HStack(spacing: gap) {
+                        Color.clear.frame(width: labelW - gap, height: 1)
+                        // Where not every column has room for its name, each takes the columns it skips.
+                        ForEach(Array(stride(from: 0, to: xLabels.count, by: every)), id: \.self) { c in
+                            Text(xLabels[c])
+                                .font(.system(size: 11))
+                                .foregroundStyle(picked?.1 == c ? look.fg : look.muted)
+                                .lineLimit(1)
+                                .frame(width: CGFloat(min(every, cols - c)) * (cellW + gap) - gap, alignment: every > 1 ? .leading : .center)
+                                .vizWhole(xLabels[c])
                         }
                     }
+                    if values.count > 60 {
+                        ScrollView(.vertical) {
+                            LazyVStack(alignment: .leading, spacing: gap) { grid(cellW, picked, paint) }
+                        }
+                        .frame(height: 480)
+                    } else {
+                        grid(cellW, picked, paint)
+                    }
                 }
+                .padding(12)
             }
-            .vizInset(look)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .vizInset(look, padding: 0)
             HStack(spacing: 8) {
-                if let p = picked, p.0 < values.count, p.1 < values[p.0].count {
-                    let value = Text(VizFormat.number(values[p.0][p.1])).foregroundStyle(look.fg).fontWeight(.semibold)
-                    Text("\(yLabels[safe: p.0] ?? "") · \(xLabels[safe: p.1] ?? ""): \(value)").foregroundStyle(look.muted)
+                if let p = picked, let row = values[safe: p.0], p.1 < row.count {
+                    let value = Text(read(row[p.1])).foregroundStyle(look.fg).fontWeight(.semibold)
+                    Text("\(yLabels[p.0]) · \(xLabels[p.1]): \(value)").foregroundStyle(look.muted)
                 }
                 Spacer(minLength: 8)
-                Text(VizFormat.number(diverging ? -reach : mn))
+                Text(read(diverging ? -reach : mn)).layoutPriority(1)
                 Capsule()
                     .fill(LinearGradient(colors: diverging ? [Trek.failed.opacity(0.9), Trek.sky.opacity(0.9)] : [Trek.sky.opacity(0.07), Trek.sky.opacity(0.92)],
                                          startPoint: .leading, endPoint: .trailing))
-                    .frame(width: 104, height: 6)
-                Text(VizFormat.number(diverging ? reach : mx))
+                    .frame(minWidth: 30, maxWidth: 104)
+                    .frame(height: 6)
+                Text(read(diverging ? reach : mx)).layoutPriority(1)
             }
             .font(.system(size: 11, design: .monospaced))
             .foregroundStyle(look.muted)
             .lineLimit(1)
         }
+    }
+
+    private func grid(_ cellW: CGFloat, _ picked: (Int, Int)?, _ paint: @escaping (Double) -> (Color, Double)) -> some View {
+        let look = ctx.look
+        return ForEach(values.indices, id: \.self) { r in
+            HStack(spacing: gap) {
+                Text(yLabels[safe: r] ?? "")
+                    .font(.system(size: 12))
+                    .foregroundStyle(picked?.0 == r ? look.fg : look.muted)
+                    .lineLimit(1)
+                    .padding(.trailing, 8)
+                    .frame(width: labelW - gap, alignment: .leading)
+                    .vizWhole(yLabels[safe: r] ?? "")
+                ForEach(values[r].indices, id: \.self) { c in
+                    cell(values[r][c], at: r * max(xLabels.count, 1) + c, width: cellW, paint)
+                        .animation(.easeOut(duration: 0.45).delay(Double(c) * 0.05), value: ctx.enter)
+                        .accessibilityLabel("\(yLabels[safe: r] ?? "") · \(xLabels[safe: c] ?? ""): \(values[r][c] == nil ? "no value" : read(values[r][c]))")
+                }
+            }
+        }
+    }
+
+    private func cell(_ value: Double?, at ix: Int, width: CGFloat, _ paint: (Double) -> (Color, Double)) -> some View {
+        let look = ctx.look
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let on = ctx.selected.wrappedValue == ix
+        let (color, strength) = value.map(paint) ?? (.clear, 0)
+        let s = min(max(strength, 0), 1)
+        let onDark = look.dark == (s < 0.55)
+        return shape
+            .fill(color.opacity((0.07 + s * 0.85) * ctx.enter))
+            .overlay {
+                if let value, width >= 30 {
+                    Text(VizFormat.number(value))
+                        .font(.system(size: 11, design: .monospaced))
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                        .foregroundStyle(onDark ? Color.white.opacity(0.92) : Color.black.opacity(0.8))
+                        .opacity(ctx.enter)
+                }
+            }
+            .overlay {
+                if on {
+                    shape.strokeBorder(look.fg.opacity(0.7), lineWidth: 1.5)
+                } else if value == nil {
+                    // A cell with no value is a gap, not the palest colour.
+                    shape.strokeBorder(look.hairline, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+            }
+            .frame(width: width, height: 26)
+            .contentShape(Rectangle())
+            .onTapGesture { ctx.pick(ix) }
     }
 }
 
@@ -658,9 +776,12 @@ struct VizHeatmap: View {
 
 struct VizTreemap: View {
     var items: [VizMark]
+    var unit: String?
     var ctx: VizContext
 
     private let height: CGFloat = 230
+
+    private func read(_ v: Double) -> String { VizFormat.withUnit(VizFormat.number(v), unit) }
 
     var body: some View {
         let look = ctx.look
@@ -677,7 +798,7 @@ struct VizTreemap: View {
                     let r = tiles[s]
                     VizReadout(look: look) {
                         Text(items[s].label).fontWeight(.medium).foregroundStyle(look.fg)
-                        Text("\(VizFormat.number(items[s].value)) · \(VizFormat.share(items[s].value, of: total))")
+                        Text("\(read(items[s].value)) · \(VizFormat.share(items[s].value, of: total))")
                             .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(look.muted)
                     }
                     // Clear of the tile it reads: in the other half, on the tile's side.
@@ -705,7 +826,7 @@ struct VizTreemap: View {
                 Text(item.label).font(.system(size: 12, weight: .medium)).foregroundStyle(look.fg).lineLimit(1)
                 if h > 48 {
                     HStack(spacing: 6) {
-                        Text(VizFormat.number(item.value)).foregroundStyle(look.fg.opacity(0.8))
+                        Text(read(item.value)).foregroundStyle(look.fg.opacity(0.8))
                         if w > 96 { Text(VizFormat.share(item.value, of: total, decimals: 0)).foregroundStyle(look.muted) }
                     }
                     .font(.system(size: 11, design: .monospaced))
@@ -724,6 +845,6 @@ struct VizTreemap: View {
         .offset(x: r.minX + 1.5, y: r.minY + 1.5)
         .animation(.easeOut(duration: 0.5).delay(Double(rank) * 0.03), value: ctx.enter)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.label), \(VizFormat.number(item.value)), \(VizFormat.share(item.value, of: total))")
+        .accessibilityLabel("\(item.label), \(read(item.value)), \(VizFormat.share(item.value, of: total))")
     }
 }

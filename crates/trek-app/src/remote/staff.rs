@@ -63,7 +63,11 @@ impl Workspace {
             members: staff.members.iter().filter_map(member).collect(),
             paused: staff.paused,
             money: self.staff_money(ALL),
-            requests: staff.requests.iter().rev().map(work).collect(),
+            // A digest quotes strangers, and is the owner's alone: Muse has no part in it.
+            requests: (staff.requests.iter().rev())
+                .filter(|r| r.digest.is_none())
+                .map(work)
+                .collect(),
             others: (self.bots.bots.iter())
                 .filter(|b| b.platform != Platform::Muse && !staff.has(&b.id))
                 .filter(|b| self.staff_cant_join(b).is_none())
@@ -81,7 +85,7 @@ impl Workspace {
         use tr::StaffActionRequest as S;
         self.bots_ensure(cx);
         let open = |ws: &Self, id: &str| match ws.staff().request(id) {
-            Some(r) if r.open() => Ok(r.clone()),
+            Some(r) if r.open() && r.digest.is_none() => Ok(r.clone()),
             _ => Err(gone()),
         };
         match req {

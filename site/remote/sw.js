@@ -50,6 +50,7 @@ const SHELL = [
   '/remote/js/features/viz-dom.js',
   '/remote/js/features/viz-math.js',
   '/remote/js/features/viz-mockup.js',
+  '/remote/js/features/viz-read.js',
   '/remote/js/features/viz-spec.js',
   '/remote/js/features/viz.js',
   '/remote/js/frame.js',

@@ -80,6 +80,8 @@ enum Trek {
     /// The look's own accent (the ink in Trek's own): what's picked or switched on. Never what
     /// needs you, which is always ember.
     static var accent: Color { paint.accent }
+    /// Text on the accent: white on ink, ink on Night's near-white.
+    static var onAccent: Color { paint.onAccent }
     /// Links in answers: the accent, a shade darker on Paper so it reads at body size.
     static var link: Color { paint.link }
     static let sunrise = LinearGradient(colors: [Color(hex: 0xFF4D2E), Color(hex: 0xFF8A3D), Color(hex: 0xFFC56B)],

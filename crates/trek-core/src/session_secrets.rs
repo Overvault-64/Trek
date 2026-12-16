@@ -271,6 +271,37 @@ mod tests {
     }
 
     #[test]
+    fn a_line_still_to_be_written_at_a_quit_holds_no_secret() {
+        use crate::secrets::audit;
+        use crate::staff::trail;
+        with_data_dir(|_| {
+            save("thread-1", "TOKEN", "hunter2-queued").unwrap();
+            // The store is slow: the lines wait behind it.
+            let (slow, wait) = std::sync::mpsc::channel::<()>();
+            crate::keychain::later::push(move || drop(wait.recv()));
+            audit::note(audit::Event {
+                command: "curl -H hunter2-queued".into(),
+                detail: "said hunter2-queued".into(),
+                ..Default::default()
+            });
+            trail::note(trail::Entry {
+                text: "use hunter2-queued".into(),
+                why: "as hunter2-queued".into(),
+                ..Default::default()
+            });
+            // Trek quits, which lets go of what's secret, and the lines are written after.
+            forget_all();
+            drop(slow);
+            crate::keychain::later::settle();
+            for file in [audit::file(), trail::file()] {
+                let log = std::fs::read_to_string(&file).unwrap();
+                assert_eq!(log.matches("[TOKEN hidden]").count(), 2, "{log}");
+                assert!(!log.contains("hunter2"), "{log}");
+            }
+        });
+    }
+
+    #[test]
     fn a_secrets_file_is_known_for_one_however_its_path_is_written() {
         with_data_dir(|data| {
             let path = save("thread-1", "TOKEN", "hunter2-value").unwrap();

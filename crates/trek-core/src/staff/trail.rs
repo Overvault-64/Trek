@@ -143,6 +143,8 @@ pub fn note(mut entry: Entry) {
     if entry.at == 0 {
         entry.at = chrono::Utc::now().timestamp_millis();
     }
+    // With what's secret now: by the time it's written, a quit may have let go of it.
+    scrub(&mut entry);
     later::push(move || {
         if let Err(e) = append(entry) {
             tracing::warn!("couldn't write the staff's trail: {e}");
@@ -183,6 +185,14 @@ pub fn append(entry: Entry) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Take what's secret out of `entry`'s words.
+fn scrub(entry: &mut Entry) {
+    let known = crate::session_secrets::known();
+    for text in [&mut entry.text, &mut entry.why] {
+        crate::session_secrets::scrub_string(text, &known);
+    }
+}
+
 /// Write one line, after whatever is there: its hash.
 fn write(mut entry: Entry) -> std::io::Result<String> {
     let path = file();
@@ -195,9 +205,8 @@ fn write(mut entry: Entry) -> std::io::Result<String> {
     if entry.at == 0 {
         entry.at = chrono::Utc::now().timestamp_millis();
     }
-    let known = crate::session_secrets::known();
+    scrub(&mut entry);
     for text in [&mut entry.text, &mut entry.why] {
-        crate::session_secrets::scrub_string(text, &known);
         if text.chars().count() > TEXT_KEPT {
             *text = text.chars().take(TEXT_KEPT).collect::<String>() + "…";
         }

@@ -51,6 +51,13 @@ publishing tools (`trek_core::app_store_connect::classify`, `browser_ask_every_c
 > A fresh reviewer's attacks (2026-12-15) tightened it: that bot also shows the owner each page
 > address, and what it types in the Browser, before it goes out; a mailbox is known by what it runs,
 > not by its name; and taking a switch away ends what the bot had open.
+>
+> **Phase 5 as built** (2026-12-15, [product-digest-and-events.md](product-digest-and-events.md)): the
+> product digest is Trek's own code, not a bot with three connections. It reads Sentry, App Store
+> Connect and GitHub with a fixed list of read calls, redacts and writes by rule, and gives the
+> result to whoever has the role *Marketing & R&D*. No model sees the raw data and no key goes to
+> xAI. Posts that bot proposes come back as drafts at the top of Staff. What the lead hands the
+> routine already went through Trek since phase 2 (D13).
 
 ## 1. What exists today, and the gaps
 
