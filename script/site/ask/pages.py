@@ -41,10 +41,20 @@ PICS = {
     "terminal": (611, 240, "crop-term", "The terminal under a Trek thread after cargo test: 14 passed, 0 failed."),
 }
 
+# The iPhone captures (docs/assets/screenshots/iphone, copied by build.py), which the home page shows too.
+PHONES = {
+    "iphone-threads": "Trek on an iPhone. Eight threads sit under Needs you, each with its reason: a question, or an approval such as Run ./migrate.",
+    "iphone-approval": "The thread Migrate the schema in Trek on an iPhone. A card says Claude Code wants to run a command, ./migrate, with Deny, Allow and a menu.",
+}
+
 
 def figure(name, caption=""):
-    w, h, cls, alt = PICS[name]
     cap = f"<figcaption>{caption}</figcaption>" if caption else ""
+    if name in PHONES:
+        src = f"/assets/img/ask/{name}"
+        return (f'<figure class="crop fig crop-phone"><picture><source media="(prefers-color-scheme: dark)" srcset="{src}-dark.png" width="576" height="1210">'
+                f'<img src="{src}-light.png" width="576" height="1210" alt="{html.escape(PHONES[name])}" loading="lazy" decoding="async"></picture>{cap}</figure>')
+    w, h, cls, alt = PICS[name]
     return f'<figure class="crop fig {cls}">{b.pic(name, w, h, alt)}{cap}</figure>'
 
 
@@ -186,7 +196,7 @@ def hub(kind, reg):
         lede = ("Install each agent’s CLI, run each in its own terminal or app, and give each its own git worktree so their edits stay apart. "
                 "Most guides below show the manual way first and then Trek, and <a href=\"/guides/best-apps-to-run-coding-agents/\">one ranks the apps</a> that run several agents at once.")
         desc = ("Guides to running Claude Code, Codex and other coding agents, with the apps ranked, two agents side by side, "
-                "T3 Code alternatives, worktrees, approvals, browser checks, Windows and Linux.")
+                "T3 Code and Conductor alternatives, worktrees, approvals, your phone, browser checks, Windows and Linux.")
     else:
         question, h1 = "What does Trek do?", "What Trek does"
         lede = ("Trek runs coding agents side by side in one desktop window, with one inbox for the threads waiting on you. "
@@ -438,7 +448,7 @@ def llms_full(pages):
     head = ("# Trek ADE: the text of every page on trekdesktop.com\n\n"
             "> Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding "
             "agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek\n\n"
-            f"Each page below starts with its address and the date it was last changed. Built {UPDATED}.\n")
+            f"Each page below starts with its address and the date it was last changed. Built {max(d for _, _, d, _, _ in pages)}.\n")
     parts = [head]
     for p, f, d, t, _ in pages:
         parts.append(f"\n---\n\nURL: {b.ORIGIN}{p}\nUpdated: {d}\n\n{page_text(f)}\n")

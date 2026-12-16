@@ -2,7 +2,7 @@
 
 > Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
 
-Each page below starts with its address and the date it was last changed. Built 2026-12-14.
+Each page below starts with its address and the date it was last changed. Built 2026-12-16.
 
 ---
 
@@ -1926,7 +1926,7 @@ In Conductor every task is a workspace with its own worktree, branch, terminal a
 
 [Conductor bundles Claude Code, Codex, OpenCode and Muse Code. Antigravity installs from its settings, and Cursor runs through the Cursor API](https://www.conductor.build/docs/reference/harnesses). [It can use your own Claude Code or Codex instead](https://www.conductor.build/docs/troubleshooting/issues). Trek starts the agent CLIs you have, and also runs API keys and local models.
 
-Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and phone features.
+Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and phone features. [Conductor alternatives](https://trekdesktop.com/guides/conductor-alternatives/) sets both phone apps beside those of Pane, Paseo, T3 Code and Orca.
 
 ## FAQ
 
@@ -3311,7 +3311,7 @@ No. [Since release 0.1.46](https://github.com/BloopAI/vibe-kanban/releases/tag/v
 ---
 
 URL: https://trekdesktop.com/guides/
-Updated: 2026-12-14
+Updated: 2026-12-16
 
 Guides
 
@@ -3319,7 +3319,7 @@ Guides
 
 Install each agent’s CLI, run each in its own terminal or app, and give each its own git worktree so their edits stay apart. Most guides below show the manual way first and then Trek, and [one ranks the apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) that run several agents at once.
 
-Updated 14 December 2026, for Trek 0.4.81
+Updated 16 December 2026, for Trek 0.4.81
 
 [Features](https://trekdesktop.com/features/) · [Trek compared](https://trekdesktop.com/compare/) · [Blog](https://trekdesktop.com/blog/)
 
@@ -4050,6 +4050,213 @@ T3 Code, Orca, Pane, Paseo and Trek run on both, with Trek’s Linux build a pre
 - [cmux README](https://github.com/manaflow-ai/cmux)
 
 - [Claude Squad README](https://github.com/smtg-ai/claude-squad)
+
+- [git worktree](https://git-scm.com/docs/git-worktree)
+
+---
+
+URL: https://trekdesktop.com/guides/conductor-alternatives/
+Updated: 2026-12-16
+
+What are the alternatives to Conductor that let me follow my agents from my phone?
+
+# Conductor alternatives with a phone app
+
+Pane, Paseo, T3 Code, Orca and Trek all let you follow your agents from a phone, and they run on Windows and Linux as well as a Mac. Conductor has an iPhone app too, so with a Mac and an iPhone you may not need to switch. Trek is ours, so check what we say about it.
+
+Updated 16 December 2026
+
+## Who should stay with Conductor
+
+Conductor is a Mac app from Meta, [free to use](https://www.conductor.build/docs/reference/harnesses) on your own computer. If most of this list fits you, stay.
+
+- You work on a Mac and carry an iPhone. [Conductor for iOS](https://www.conductor.build/changelog/0.90.0-conductor-for-ios) lets you chat with agents and merge pull requests from the phone.
+
+- You want work to go on with the laptop shut. [Cloud workspaces](https://www.conductor.build/docs/cloud/faq) keep running with the app closed. They need a Pro, Teams or Enterprise plan.
+
+- You work with other people in the same workspace. [Teammates can open yours](https://www.conductor.build/docs/cloud) and prompt the same agent. That is on the Team plan, which is by invitation for now.
+
+The iPhone app was made for cloud workspaces. For the ones on your Mac, turn on [Remote Control](https://www.conductor.build/docs/reference/remote-control), which Conductor calls experimental. Your Mac has to be awake with Conductor open, and both devices need the same Conductor account. Conductor’s pages aren’t clear on whether this needs a paid plan. The [cloud FAQ](https://www.conductor.build/docs/cloud/faq) lists the phone app under Pro, and the Remote Control page names no plan.
+
+Through it you can start a workspace, read a chat, send a message and stop an agent. Since [version 0.103.0](https://www.conductor.build/changelog/0.103.0-antigravity-in-conductor) you can also answer an agent’s question or its plan. The pages we read don’t say whether you can approve a single command from the phone, so try that first if you need it.
+
+## What each app gives your phone
+
+App | iPhone | Android | Away from your own Wi-Fi | Runs your agents on | Licence
+
+[Conductor](https://trekdesktop.com#who-should-stay) | [App Store, iOS 26](https://apps.apple.com/us/app/conductor-build/id6791228564) | None listed | With a Conductor account on both | [macOS](https://www.conductor.build/docs/installation) | [Proprietary](https://www.conductor.build/terms)
+
+[Orca](https://trekdesktop.com#orca) | [App Store, in beta](https://orca.dev/docs/mobile) | Google Play or an APK, in beta | Through its relay with a sign-in, or Tailscale | macOS, Windows, Linux | [MIT](https://github.com/stablyai/orca)
+
+[Pane](https://trekdesktop.com#pane) | [App Store, or TestFlight in the EU](https://runpane.com/docs/phone) | An APK you install yourself | Yes, with no account or Tailscale | [macOS, Windows, Linux](https://runpane.com/) | [AGPL-3.0](https://github.com/greenfield-inc/Pane)
+
+[Paradev](https://trekdesktop.com#paradev-and-nimbalyst) | [App Store, iOS 26, on the Pro plan](https://docs.paradev.com/mobile) | Google Play, on the Pro plan | With a Paradev account on both | [macOS, Linux (experimental)](https://docs.paradev.com/install) | [MIT](https://paradev.com/blog/paradev-is-now-mit)
+
+[Paseo](https://trekdesktop.com#paseo) | [App Store](https://paseo.sh/download) | Google Play or an APK | [Through its relay once you turn it on, or Tailscale](https://paseo.sh/docs/connectivity) | macOS, Windows, Linux | [Apache-2.0](https://github.com/getpaseo/paseo)
+
+[T3 Code](https://trekdesktop.com#t3-code) | [App Store](https://t3.codes/download) | Google Play | [Through T3 Connect with a sign-in, or Tailscale](https://t3.codes/docs/remote-access) | macOS, Windows, Linux | MIT
+
+[Trek](https://trekdesktop.com#trek) | [App Store, iOS 26](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) | [In the phone’s browser](https://trekdesktop.com/remote/) | Only with Tailscale | macOS, Windows, Linux (preview) | Apache-2.0
+
+The facts here come from each maker’s own pages, read on 16 December 2026. The rows go by name, after Conductor. In all of them the agents can run on your own computer, which then has to stay awake.
+
+Some can run in a cloud instead. Conductor and Paradev have paid ones. [Pane Cloud](https://runpane.com/cloud) is an alpha, free for now. Orca can [start a cloud machine](https://orca.dev/docs/ways-to-run) with a provider you pay.
+
+Nothing is scored here. [Our ranking of 15 apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) has scores on seven stated criteria. Paseo isn’t in it.
+
+## Pane, to answer from any network
+
+Pane works away from home with nothing more to set up. You [scan one code and it works on any network](https://runpane.com/docs/phone), with no account and no Tailscale. Its [relays pass on an encrypted connection they can’t read](https://runpane.com/).
+
+When an agent needs a decision, a card in Approvals shows the question and a few choices. You can answer [from the card or from a notification](https://apps.apple.com/us/app/pane-remote-coding-agents/id6808839038), and on an Apple Watch too. It runs any agent that works in a terminal.
+
+## Paseo, for the whole app on a phone
+
+Paseo says [its phone app has everything the desktop one has](https://paseo.sh/), including the diffs, terminals and files. The same app opens in a browser.
+
+It runs a small server on your computer, or on [another machine you own](https://github.com/getpaseo/paseo), and the phone connects to that. The [encrypted relay is off until you turn it on](https://paseo.sh/docs/connectivity). It is free and needs no login.
+
+## T3 Code, for agents on a server
+
+T3 Code’s phone apps let you [approve steps, review pull requests and steer threads](https://t3.codes/docs/faq). Agents can run on a server that is always on, and the same threads show on your desktop, in a browser and on your phone.
+
+T3 Connect links up to three host computers for free. You need to [sign in to it for push alerts](https://t3.codes/docs/mobile-notifications), even if you connect over Tailscale. If T3 Code doesn’t fit either, we have [a list of alternatives to that](https://trekdesktop.com/guides/t3-code-alternatives/).
+
+## Orca, for a terminal in your pocket
+
+[Orca’s phone app](https://orca.dev/docs/mobile) shows each agent as a chat or as its raw terminal, with keys such as Tab and Ctrl that a phone keyboard lacks. You can edit files, review changes and commit from it. The phone app is in beta.
+
+Orca [starts agents with their permission prompts bypassed](https://orca.dev/docs/agents/supported), so there may be nothing to approve. Choose Manual under Settings, Agents, Agent Permissions if you want to be asked.
+
+## Trek, for one inbox on a phone
+
+We make Trek. It is a free desktop app that runs Claude Code, Codex, Cursor, GitHub Copilot and other agents, and models from Ollama or LM Studio. On the phone, the threads waiting on you sit at the top, and each one says why in words.
+
+You can allow or deny a command, answer a question, approve a plan and send the next message. [Trek for iPhone and iPad](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) does all of that free with one paired computer. [Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and starting new threads from the phone.
+
+Trek on an iPhone, with sample threads. The ones that need an answer come first.
+
+The phone connects straight to your computer, with no Trek account and no server of ours between them. There are limits.
+
+- Away from your own Wi-Fi you need [Tailscale](https://tailscale.com) on both devices. Pane, Paseo, T3 Code and Orca have their own way in.
+
+- There is no Android app. An Android phone uses [Trek’s web remote](https://trekdesktop.com/remote/) in its browser.
+
+- The iPhone app needs iOS 26, and the App Store doesn’t offer it in every country.
+
+- Trek has no cloud workspaces and no version for a server. To run agents with your computer off, stay with Conductor, or put T3 Code, Paseo, Pane or Orca on a server.
+
+[Trek and Conductor, fact by fact](https://trekdesktop.com/compare/conductor/), has the desktop side.
+
+## Two more to know about
+
+[Paradev](https://docs.paradev.com/mobile), once called Superset, is close to Conductor in shape, with a workspace per task and paid cloud ones. Its phone apps start agents, answer them and merge pull requests. They need [the Pro plan, $20 a month per user](https://paradev.com/pricing). It doesn’t run on Windows.
+
+[Nimbalyst](https://nimbalyst.com/docs/mobile/mobile-app/) has an iPhone app that answers tool permissions, plans and commit proposals, and tells you only when you’re away from the desk. Its pages list no Android app. It is [free and MIT-licensed](https://nimbalyst.com/open-source/), for macOS, Windows and Linux.
+
+## If you only use one agent
+
+You may not need another desktop app. Claude Code, Codex and GitHub Copilot CLI can each be followed from their maker’s own phone app. [How to approve a coding agent from your phone](https://trekdesktop.com/guides/approve-coding-agent-from-phone/) covers all three.
+
+## Before you switch
+
+A Conductor workspace made from a git project is a worktree, so your work is in ordinary folders. Run this in each project to list them with their branches, then commit or push what you want to keep.
+
+```
+git worktree list
+```
+
+A folder you added without git isn’t in that list, so check those by hand.
+
+Trek can bring the worktrees in. Settings › Import Threads lists the ones Conductor left on your Mac with their agent sessions, and leaves them where they are. Conductor keeps working, so you can try both for a week.
+
+## Questions
+
+### Does Conductor have a phone app?
+
+Yes, for iPhone. Conductor for iOS has been on the App Store since September 2026 and was made for cloud workspaces. An experimental setting called Remote Control lets it work in the local workspaces on your Mac too. Its pages list no Android app.
+
+### Which Conductor alternative has an Android app?
+
+Pane, Paseo, T3 Code, Orca and Paradev do. Pane’s is a file you install yourself, and Paradev’s needs its Pro plan. Trek has no Android app, so an Android phone uses Trek in its browser.
+
+### Is there a Conductor for Windows or Linux?
+
+No. Conductor’s install page says it isn’t available for Windows or Linux yet. Pane, Paseo, T3 Code, Orca and Trek run on both, with Trek’s Linux build a preview.
+
+### Do my agents stop when I close my laptop?
+
+On your own computer, yes, in all of these apps. To shut the laptop, run the agents somewhere else. Conductor and Paradev have paid cloud workspaces, and Pane Cloud is a free alpha. T3 Code, Paseo, Pane and Orca can also run on a server of yours.
+
+## Sources
+
+- [Conductor for iOS, Conductor changelog](https://www.conductor.build/changelog/0.90.0-conductor-for-ios)
+
+- [Remote Control, Conductor docs](https://www.conductor.build/docs/reference/remote-control)
+
+- [Conductor 0.103.0 changelog](https://www.conductor.build/changelog/0.103.0-antigravity-in-conductor)
+
+- [Conductor on the App Store](https://apps.apple.com/us/app/conductor-build/id6791228564)
+
+- [Conductor Cloud, Conductor docs](https://www.conductor.build/docs/cloud)
+
+- [Cloud FAQ, Conductor docs](https://www.conductor.build/docs/cloud/faq)
+
+- [Install, Conductor docs](https://www.conductor.build/docs/installation)
+
+- [Harnesses, Conductor docs](https://www.conductor.build/docs/reference/harnesses)
+
+- [Conductor terms](https://www.conductor.build/terms)
+
+- [Use Pane on your phone, Pane docs](https://runpane.com/docs/phone)
+
+- [Pane](https://runpane.com/)
+
+- [Pane Cloud](https://runpane.com/cloud)
+
+- [Pane README](https://github.com/greenfield-inc/Pane)
+
+- [Pane on the App Store](https://apps.apple.com/us/app/pane-remote-coding-agents/id6808839038)
+
+- [Paseo](https://paseo.sh/)
+
+- [Paseo README](https://github.com/getpaseo/paseo)
+
+- [Connectivity, Paseo docs](https://paseo.sh/docs/connectivity)
+
+- [Download Paseo](https://paseo.sh/download)
+
+- [FAQ, T3 Code docs](https://t3.codes/docs/faq)
+
+- [Download T3 Code](https://t3.codes/download)
+
+- [Remote access, T3 Code docs](https://t3.codes/docs/remote-access)
+
+- [Mobile notifications, T3 Code docs](https://t3.codes/docs/mobile-notifications)
+
+- [Mobile companion, Orca docs](https://orca.dev/docs/mobile)
+
+- [Ways to run, Orca docs](https://orca.dev/docs/ways-to-run)
+
+- [Supported agents, Orca docs](https://orca.dev/docs/agents/supported)
+
+- [Orca README](https://github.com/stablyai/orca)
+
+- [Mobile app, Paradev docs](https://docs.paradev.com/mobile)
+
+- [Install, Paradev docs](https://docs.paradev.com/install)
+
+- [Pricing, Paradev](https://paradev.com/pricing)
+
+- [Paradev is now MIT, Paradev blog](https://paradev.com/blog/paradev-is-now-mit)
+
+- [Mobile app, Nimbalyst docs](https://nimbalyst.com/docs/mobile/mobile-app/)
+
+- [Open source, Nimbalyst](https://nimbalyst.com/open-source/)
+
+- [Trek README](https://github.com/dokyit/Trek)
+
+- [Trek on the App Store](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
 
 - [git worktree](https://git-scm.com/docs/git-worktree)
 
@@ -5124,6 +5331,191 @@ Pane and Agent Session Manager Desktop. Pane shows each request as a card with t
 
 ---
 
+URL: https://trekdesktop.com/guides/approve-coding-agent-from-phone/
+Updated: 2026-12-16
+
+How do I answer a coding agent’s approval prompts from my phone?
+
+# Answer a coding agent’s approval prompts from your phone
+
+With one agent, use its maker’s phone app, which is the Claude app for Claude Code, the ChatGPT app for Codex and GitHub Mobile for GitHub Copilot CLI. With several, Trek, Pane, T3 Code or Nimbalyst puts their prompts on your phone in one place. Trek is ours, so check what we say about it.
+
+Updated 16 December 2026
+
+## Which way suits you
+
+You run | Answer in | On | You also need
+
+[Claude Code](https://trekdesktop.com#claude-code) | The Claude app | iPhone, Android, a browser | A paid Claude plan
+
+[Codex](https://trekdesktop.com#codex) | The ChatGPT app | iPhone, Android | The ChatGPT desktop app, on a Mac or Windows
+
+[GitHub Copilot CLI](https://trekdesktop.com#copilot) | GitHub Mobile | A phone with GitHub Mobile, a browser | If your employer provides Copilot, a policy that allows this
+
+[Several agents](https://trekdesktop.com#several-agents) | Trek, Pane, T3 Code or Nimbalyst | iPhone. Android for Pane and T3 Code, and Trek in a browser | That app on your computer
+
+In all of these the agent can stay on your own computer. Keep that awake and online. The facts come from each maker’s own pages, read on 16 December 2026.
+
+If you only want to be told, and can walk back to your desk to answer, [a hook and a free push app](https://trekdesktop.com/blog/claude-code-phone-notifications/) is enough.
+
+## Claude Code, in the Claude app
+
+Claude Code calls this [Remote Control](https://code.claude.com/docs/en/remote-control). In a session that is already open, type this.
+
+```
+/remote-control
+```
+
+The session then shows up in the Claude app and at claude.ai/code, and a permission prompt waits there until you answer it. You can still type in the terminal. Whatever you do on the phone happens in the same session.
+
+For an alert on the phone, run `/config` and turn on Push when actions required. Claude Code skips the push while you are typing in that terminal.
+
+It works on every paid Claude plan but not with an API key. On Team and Enterprise an Owner has to allow it first. If you close the terminal, the session goes offline.
+
+Claude Code can also pass prompts to a chat app such as Telegram or Discord through [channels](https://code.claude.com/docs/en/channels). They are a research preview, and they do work with an API key. Anyone you let reply there can approve a command, so keep that list short.
+
+## Codex, in the ChatGPT app
+
+Setup starts on the computer, [in the ChatGPT desktop app and not in the Codex CLI](https://learn.chatgpt.com/docs/remote-connections). Go to Settings › Connections › Control this Mac or PC, choose Set up and scan the code with your phone.
+
+Then open Codex in the ChatGPT app. You can [review a command before Codex runs it](https://learn.chatgpt.com/docs/mobile), answer its questions and look at the diff. Some phones still call that tab Remote.
+
+The desktop app has to stay open on a Mac or Windows PC, signed in to the same account. In a work account an admin may have to allow remote access first. OpenAI says availability can vary as it rolls out.
+
+## GitHub Copilot CLI, in GitHub Mobile
+
+[Turn it on once](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/steer-remotely) in a Copilot CLI session. Enter `/environments`, pick Incoming connections and set Accept remote connections to On. After that, type this in the session you want on your phone.
+
+```
+/remote on
+```
+
+Open the session in GitHub Mobile or on GitHub.com. You can [approve or deny a tool, a file path or a web address](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-remote-control), and Copilot takes whichever answer comes first, from the phone or the terminal. `/keep-alive on` stops the computer going to sleep.
+
+If your Copilot seat comes from an organization, its policy has to allow remote control. The setting is called Store local sessions in the Cloud, and it has to say View and control.
+
+## Several agents, in one app
+
+With two or three agents from different makers, you would be checking two or three phone apps. These put them in one.
+
+- [Pane](https://runpane.com/docs/phone) works from any network after one scan, with no account. You can [answer from the notification itself](https://apps.apple.com/us/app/pane-remote-coding-agents/id6808839038). It has an iPhone app, and an Android app you install from a file.
+
+- [T3 Code](https://t3.codes/docs/faq) lets you approve steps from iPhone and Android. [Push alerts need its T3 Connect sign-in](https://t3.codes/docs/mobile-notifications).
+
+- [Nimbalyst](https://nimbalyst.com/docs/mobile/mobile-app/) answers tool permissions, plans and commit proposals from an iPhone or iPad. It needs a sign-in on both devices.
+
+- [Paseo shows approval cards](https://paseo.sh/changelog), and says [its phone app has everything the desktop one has](https://paseo.sh/). It is on iPhone and Android.
+
+- [Paradev](https://docs.paradev.com/mobile) marks an agent that needs your permission and lets you answer it, on iPhone and Android. Its phone apps need the paid Pro plan.
+
+- [Trek](https://trekdesktop.com#with-trek) has an iPhone and iPad app, and works in an Android phone’s browser. It needs no account.
+
+Check what an app does with prompts before you count on it. [Orca starts agents with their prompts bypassed](https://orca.dev/docs/agents/supported) unless you change a setting, so there may be nothing to approve. [Conductor’s iPhone app](https://www.conductor.build/changelog/0.103.0-antigravity-in-conductor) answers questions and plans. The pages we read don’t say whether it can approve a command.
+
+## With Trek on an iPhone
+
+Trek runs Claude Code, Codex, Cursor, GitHub Copilot and other agents in one desktop window. Your iPhone gets the same threads.
+
+- On your computer, open Trek’s Settings › Phone & Machines and turn on Let your phone connect.
+
+- Choose Show pairing code and pick Trek on iPhone, then scan the code with [Trek for iPhone](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022).
+
+- Open the thread at the top of the list, under Needs you. Its row says what the agent wants.
+
+- The card shows the command or the file. If it is folded, tap Show all to see the rest. Then tap Allow or Deny.
+
+A sample thread. Claude Code asks to run ./migrate, and says why above.
+
+A command that looks as if it could delete or overwrite something carries a warning. On your computer you can also let the phone allow a kind of request for the rest of a session, or write a lasting rule. Both are off until you turn them on.
+
+If a short command was already waiting when you left the app, its Live Activity can show Allow and Deny on the Lock Screen. A locked phone asks for Face ID or your passcode first. Later requests come as a notification, and tapping it opens the request.
+
+From a Mac on the same Apple Account, notifications come through your own iCloud. From Windows or Linux they come through the free ntfy app. [How to turn them on](https://trekdesktop.com/blog/claude-code-phone-notifications/#with-trek) is in another post.
+
+### What is free
+
+[The app](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) is free with one paired computer. That covers all of its threads, your answers to approvals, questions and plans, and notifications. [Trek Plus](https://trekdesktop.com/support/#trek-plus) is optional. It adds more computers and starting new threads from the phone, along with voice, themes and a Live Activity row for every working thread.
+
+It needs iOS or iPadOS 26, and the App Store doesn’t offer it in every country.
+
+### On an Android phone
+
+Trek has no Android app. Under Show pairing code, pick A phone’s browser and scan the code with the phone’s camera. [Trek’s web remote](https://trekdesktop.com/remote/) opens in Chrome, Edge or Samsung Internet with the same Allow and Deny, and it is free.
+
+### Away from home
+
+The phone connects straight to your computer, with no Trek server between them. On the same Wi-Fi that just works. Anywhere else you need [Tailscale](https://tailscale.com) on both devices. If you don’t want to run that, Pane or your agent’s own app is simpler.
+
+## Before you tap Allow
+
+A phone makes it easy to say yes to something you haven’t read. Open the whole command and read to the end, since the part that matters can be after the first `&&`. Check which project and branch the thread is in.
+
+If you aren’t sure, deny it and tell the agent what to do instead.
+
+Rather have fewer prompts? Allow the harmless commands in the agent’s own settings, and keep your phone for the ones that change things.
+
+## Questions
+
+### Can I approve Claude Code from my phone without another app?
+
+Yes, with Claude’s own app. Type `/remote-control` in the session and open it in the Claude app or at claude.ai/code. You need a paid Claude plan, because API keys don’t work with it.
+
+### Can I approve from an Android phone?
+
+Yes. The Claude and ChatGPT apps, T3 Code and Pane all have one for Android. Trek doesn’t, so an Android phone uses Trek’s web remote in its browser.
+
+### Is it free to approve agents in Trek for iPhone?
+
+Yes, with one paired computer. Answers to approvals, questions and plans are free, and so are notifications. Trek Plus is for more than one computer and for starting new threads from the phone.
+
+### Does my computer have to stay on?
+
+Yes, for an agent that runs on it. The phone only sends your answer. If the computer sleeps, the agent stops until it wakes.
+
+### Can I answer from a notification?
+
+Pane’s iPhone app can. In Trek, tapping the notification opens the request in the app. Trek’s Live Activity can show Allow and Deny on the Lock Screen, but only for a short command that was already waiting when you left the app.
+
+## Sources
+
+- [Remote Control, Claude Code docs](https://code.claude.com/docs/en/remote-control)
+
+- [Channels, Claude Code docs](https://code.claude.com/docs/en/channels)
+
+- [Codex on mobile, OpenAI docs](https://learn.chatgpt.com/docs/mobile)
+
+- [Remote connections, OpenAI docs](https://learn.chatgpt.com/docs/remote-connections)
+
+- [Steering a Copilot CLI session from another device, GitHub docs](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/steer-remotely)
+
+- [Remote control of Copilot CLI sessions, GitHub docs](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-remote-control)
+
+- [Conductor 0.103.0 changelog](https://www.conductor.build/changelog/0.103.0-antigravity-in-conductor)
+
+- [Paseo](https://paseo.sh/)
+
+- [Paseo changelog](https://paseo.sh/changelog)
+
+- [Mobile app, Paradev docs](https://docs.paradev.com/mobile)
+
+- [Pane on the App Store](https://apps.apple.com/us/app/pane-remote-coding-agents/id6808839038)
+
+- [Use Pane on your phone, Pane docs](https://runpane.com/docs/phone)
+
+- [FAQ, T3 Code docs](https://t3.codes/docs/faq)
+
+- [Mobile notifications, T3 Code docs](https://t3.codes/docs/mobile-notifications)
+
+- [Mobile app, Nimbalyst docs](https://nimbalyst.com/docs/mobile/mobile-app/)
+
+- [Supported agents, Orca docs](https://orca.dev/docs/agents/supported)
+
+- [Trek on the App Store](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
+
+- [Trek README](https://github.com/dokyit/Trek)
+
+---
+
 URL: https://trekdesktop.com/guides/agent-checks-its-change-in-a-browser/
 Updated: 2026-12-04
 
@@ -5659,7 +6051,7 @@ No. New versions arrive with your system’s updates, through apt or your softwa
 ---
 
 URL: https://trekdesktop.com/blog/
-Updated: 2026-11-28
+Updated: 2026-12-16
 
 Blog
 
@@ -5670,7 +6062,7 @@ Short posts about running coding agents. You don’t need Trek for any of them.
 ---
 
 URL: https://trekdesktop.com/blog/claude-code-phone-notifications/
-Updated: 2026-11-28
+Updated: 2026-12-16
 
 Can my phone tell me when Claude Code needs approval?
 
@@ -5716,7 +6108,9 @@ To test it, ask Claude to run a command it has to ask you about. Then wait a few
 
 ## Answering from the phone
 
-A push only tells you. To say yes you still need the terminal. Some people reach it with SSH and tmux from a phone app.
+A push only tells you. To say yes you still need the session itself. Some people reach it with SSH and tmux from a phone app.
+
+Claude’s own app can answer too, and so can a few others. [How to approve a coding agent from your phone](https://trekdesktop.com/guides/approve-coding-agent-from-phone/) has the steps for each.
 
 Claude Code also has a `PermissionRequest` hook. It can allow or deny a request by itself. Several open-source tools use it to put Allow and Deny buttons in a notification. Read what such a tool sends, and where, before you install it.
 

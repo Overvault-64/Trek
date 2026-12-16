@@ -48,7 +48,7 @@ In Conductor every task is a workspace with its own worktree, branch, terminal a
 
 [Conductor bundles Claude Code, Codex, OpenCode and Muse Code. Antigravity installs from its settings, and Cursor runs through the Cursor API](https://www.conductor.build/docs/reference/harnesses). [It can use your own Claude Code or Codex instead](https://www.conductor.build/docs/troubleshooting/issues). Trek starts the agent CLIs you have, and also runs API keys and local models.
 
-Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](/support/#trek-plus) adds more computers and phone features.
+Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](/support/#trek-plus) adds more computers and phone features. [Conductor alternatives](/guides/conductor-alternatives/) sets both phone apps beside those of Pane, Paseo, T3 Code and Orca.
 
 ## What Conductor does better
 

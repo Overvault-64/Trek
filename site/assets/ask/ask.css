@@ -499,6 +499,8 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .prose > .fig.crop-sub { max-width: 894px; }
 .prose > .fig.crop-pr, .prose > .fig.crop-term { max-width: 611px; }
 .prose > .fig.crop-menu { max-width: 253px; }
+.prose > .fig.crop-phone { max-width: 288px; }
+.crop-phone img { height: auto; border-radius: 0; box-shadow: none; }
 .prose > .fig figcaption { margin-top: 10px; font-size: 15px; color: var(--ink-2); }
 .table-even td:nth-child(2), .table-even td:nth-child(3) { width: auto; color: var(--ink); }
 .prose h3 { margin-top: 32px; font: 640 21px/1.2 var(--text); letter-spacing: calc(-0.02em * var(--track)); }
@@ -706,6 +708,8 @@ details.facts-all > ul { padding-bottom: 24px; }
 @media (min-width: 1080px) {
   .reading:has(.contents) { display: grid; grid-template-columns: minmax(0, 68ch) minmax(220px, 1fr); gap: 8vw; font-size: 18px; }
   .contents { grid-area: 1 / 2; position: sticky; top: 20px; align-self: start; max-height: 85vh; overflow: auto; padding: clamp(40px, 5vw, 72px) 6px 12px; }
+  /* A wide table runs under the list's column, so there the list scrolls away with the page. */
+  .reading:has(.prose > .table-wide) .contents { position: static; max-height: none; }
 }
 .d-ask .sec.private { background: transparent; border-block: 1px solid var(--bd); }
 .d-ask .doc, .d-ask .sec:not(.look) { max-width: 1324px; margin-inline: auto; }
