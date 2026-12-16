@@ -116,7 +116,11 @@ pub fn row(ws: &Workspace, w: &Waits) -> Row {
                 } else {
                     "A computer"
                 },
-                crate::time::relative(d.paired_at)
+                match crate::time::relative(d.paired_at).as_str() {
+                    "now" => "just now".into(),
+                    t if t.starts_with(|c: char| c.is_ascii_digit()) => format!("{t} ago"),
+                    day => day.to_string(),
+                }
             )],
             keep: yours,
             drop: Some("Unpair"),
