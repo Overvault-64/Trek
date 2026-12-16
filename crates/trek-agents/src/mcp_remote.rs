@@ -25,8 +25,10 @@ pub const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// The server to ask.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    /// Its name in Settings: what its sign-in is kept under.
+    /// Its name in Settings.
     pub name: String,
+    /// What its sign-in is kept under (`McpServerConfig::sign_in_key`).
+    pub sign_in: String,
     pub url: String,
     /// Sent with every request (the user's own headers, read back from the Keychain).
     pub headers: Vec<(String, String)>,
@@ -63,7 +65,7 @@ pub fn sign_in_again(name: &str) -> String {
 async fn headers(target: &Target, renew: bool) -> Result<Vec<(String, String)>, String> {
     let mut out = target.headers.clone();
     if target.signed_in {
-        let token = mcp_oauth::token(&target.name, renew)
+        let token = mcp_oauth::token(&target.sign_in, renew)
             .await
             .map_err(|e| match e {
                 Refused::SignInAgain(_) => sign_in_again(&target.name),
@@ -316,6 +318,7 @@ mod tests {
         .await;
         let target = Target {
             name: "fresh-token".into(),
+            sign_in: "fresh-token".into(),
             url: format!("{base}/mcp"),
             headers: vec![("X-Team".into(), "a".into())],
             signed_in: true,
@@ -395,6 +398,7 @@ mod tests {
         .await;
         let target = Target {
             name: "dropped".into(),
+            sign_in: "dropped".into(),
             url: format!("{base}/mcp"),
             headers: vec![("X-Key".into(), "k".into())],
             signed_in: false,

@@ -16,6 +16,10 @@ pub mod mcp_remote;
 pub mod mock;
 mod opencode;
 mod rules;
+#[cfg(not(any(test, feature = "stand-ins")))]
+mod stand_in;
+#[cfg(any(test, feature = "stand-ins"))]
+pub mod stand_in;
 mod status;
 #[cfg(all(test, windows))]
 mod tests_cmd_args;

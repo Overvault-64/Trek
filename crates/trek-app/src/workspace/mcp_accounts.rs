@@ -1,0 +1,844 @@
+//! The accounts of the user's connections (`trek_core::mcp_accounts`): one sign-in for all of a
+//! Google account's apps, switching one app or the whole account on and off, removing it, and
+//! finding out whose the sign-ins are that an earlier Trek made one by one.
+//!
+//! A sign-in that comes back is kept under a name of its own first, then the connections are
+//! pointed at it and the settings saved, and only then are the sign-ins it takes the place of
+//! deleted: whatever happens in between, every connection has one that works.
+
+use super::Workspace;
+use super::mcp::{McpSignIn, from_phone, is_for_muse, next_sign_in, open_sign_in_page};
+use gpui_kit::Context;
+use trek_agents::mcp_oauth::{self, Begun, Saved};
+use trek_agents::mcp_remote;
+use trek_core::mcp_accounts::{self, Account, Family, Left, SignedIn};
+use trek_core::mcp_catalog::{self, Access, Entry};
+use trek_core::settings::{McpServerConfig, SignInClient, secrets};
+
+/// How long after asking whose the sign-ins are Trek may ask again.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What a sign-in to an account is for. How far it's got is in `Workspace::mcp_sign_ins`, by the
+/// same key: the connection it was started from, or a made-up one for a new account
+/// ([`Workspace::new_account_sign_ins`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountAsk {
+    pub family: Family,
+    /// The account's connections; none: a new account.
+    pub from: Vec<String>,
+    /// Whose it is, where that's known.
+    pub address: String,
+    /// The apps it asks for.
+    pub asked: Vec<&'static Entry>,
+    /// Of those, the ones the user just switched on.
+    pub on: Vec<&'static Entry>,
+}
+
+/// What a sign-in under way tells the workspace.
+enum Step {
+    Browser(String),
+    Done {
+        key: String,
+        address: String,
+        given: Vec<&'static Entry>,
+    },
+    Failed(String),
+}
+
+impl Workspace {
+    /// The account connection `name` belongs to.
+    pub fn account_of(&self, name: &str) -> Option<(Family, Account)> {
+        mcp_accounts::account_of(&self.settings.tools.mcp_servers, name)
+    }
+
+    /// Whether signing in to `family` needs nothing more from the user: there's a client to sign
+    /// in as, where it takes one.
+    pub fn can_sign_in_to(&self, family: Family) -> bool {
+        (family.setup()).is_none_or(|s| self.settings.tools.sign_in_client(s).is_some())
+    }
+
+    /// The sign-ins to a new account of `family` under way, or that failed, by their keys.
+    pub fn new_account_sign_ins(&self, family: Family) -> Vec<(String, AccountAsk)> {
+        let mut all: Vec<_> = (self.mcp_asks.iter())
+            .filter(|(k, a)| {
+                a.family == family && a.from.is_empty() && self.mcp_sign_ins.contains_key(*k)
+            })
+            .map(|(k, a)| (k.clone(), a.clone()))
+            .collect();
+        let number = |k: &str| k.rsplit('+').next().and_then(|n| n.parse::<u64>().ok());
+        all.sort_by_key(|(k, _)| number(k));
+        all
+    }
+
+    /// The sign-in of `account` that's under way or failed: its key, and how far it's got.
+    pub fn account_sign_in(&self, account: &Account) -> Option<(String, McpSignIn)> {
+        (account.connections.iter())
+            .find_map(|c| Some((c.clone(), self.mcp_sign_ins.get(c)?.clone())))
+    }
+
+    /// Sign in to another account of `family`, for `apps` (none named: all of them). What it's
+    /// under way as, in `mcp_sign_ins`.
+    pub fn add_connected_account(
+        &mut self,
+        family: Family,
+        apps: &[&'static Entry],
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        if family.setup().is_none() {
+            // Each of these apps signs in itself: a connection first, then its sign-in.
+            let entry = apps.first().copied().or(family.apps().first().copied())?;
+            return self.add_mcp_account(entry, cx);
+        }
+        let key = format!("{}+{}", family.id(), next_sign_in());
+        let asked = match apps.is_empty() {
+            true => family.apps(),
+            false => apps.to_vec(),
+        };
+        let ask = AccountAsk {
+            family,
+            from: vec![],
+            address: String::new(),
+            asked,
+            on: vec![],
+        };
+        self.start_account_sign_in(&key, ask, cx);
+        Some(key)
+    }
+
+    /// Sign in to the account connection `name` belongs to again: one sign-in for every app it
+    /// has, and for `on`, which are switched on with it.
+    pub fn sign_in_connected_account(
+        &mut self,
+        name: &str,
+        on: &[&'static Entry],
+        cx: &mut Context<Self>,
+    ) {
+        let Some((family, account)) = self.account_of(name) else {
+            return;
+        };
+        if family.setup().is_none() {
+            return self.sign_in_mcp_server(name, cx);
+        }
+        if (account.connections.iter())
+            .any(|c| self.mcp_sign_ins.get(c).is_some_and(McpSignIn::busy))
+        {
+            return;
+        }
+        for c in &account.connections {
+            self.mcp_sign_ins.remove(c);
+            self.mcp_asks.remove(c);
+        }
+        let mut asked = mcp_accounts::apps_to_ask(&account, on);
+        if asked.is_empty() {
+            // Everything was refused the last time: that's what's asked for again.
+            asked = account.refused().map(|a| a.entry).collect();
+        }
+        let ask = AccountAsk {
+            family,
+            from: account.connections.clone(),
+            address: account.address.clone(),
+            asked,
+            on: on.to_vec(),
+        };
+        self.start_account_sign_in(name, ask, cx);
+    }
+
+    /// Start the sign-in `key` over, for `apps` when given: the one that failed, or one whose
+    /// page in the browser leads nowhere.
+    pub fn retry_account_sign_in(
+        &mut self,
+        key: &str,
+        apps: Option<Vec<&'static Entry>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut ask) = self.mcp_asks.get(key).cloned() else {
+            return self.sign_in_mcp_server(key, cx);
+        };
+        self.cancel_mcp_sign_in(key, cx);
+        if let Some(apps) = apps.filter(|a| !a.is_empty()) {
+            ask.asked = apps;
+        }
+        self.start_account_sign_in(key, ask, cx);
+    }
+
+    fn start_account_sign_in(&mut self, key: &str, ask: AccountAsk, cx: &mut Context<Self>) {
+        let Some(setup) = ask.family.setup() else {
+            return;
+        };
+        self.mcp_asks.insert(key.to_string(), ask.clone());
+        let Some(client) = self.settings.tools.sign_in_client(setup) else {
+            let why = format!("Add your {} client first.", setup.name);
+            self.mcp_sign_ins
+                .insert(key.to_string(), McpSignIn::Failed(why));
+            cx.notify();
+            return;
+        };
+        let id = next_sign_in();
+        self.mcp_sign_ins
+            .insert(key.to_string(), McpSignIn::Starting(id));
+        cx.notify();
+        let (tx, rx) = async_channel::unbounded();
+        let for_it = ask.clone();
+        let work = trek_core::runtime().spawn(async move {
+            let step = match sign_in(setup.vendor, client, &for_it, &tx).await {
+                Ok(done) => done,
+                Err(why) => Step::Failed(why),
+            };
+            let _ = tx.send(step).await;
+        });
+        self.mcp_sign_in_work
+            .insert(key.to_string(), work.abort_handle());
+        let key = key.to_string();
+        let task = cx.spawn(async move |this, cx| {
+            while let Ok(step) = rx.recv().await {
+                let over = this.update(cx, |this, cx| {
+                    // Cancelled, or started again since: this one's news is old.
+                    if this.mcp_sign_ins.get(&key).and_then(McpSignIn::id) != Some(id) {
+                        if let Step::Done { key, .. } = step {
+                            delete_sign_in(key);
+                        }
+                        return true;
+                    }
+                    cx.notify();
+                    match step {
+                        Step::Browser(url) => {
+                            // Muse asks by the app's name, or a connection's.
+                            let muse = is_for_muse(&key)
+                                || ask.from.iter().any(|c| is_for_muse(c))
+                                || ask.asked.iter().any(|e| is_for_muse(e.id));
+                            match muse {
+                                true => cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone())),
+                                false => open_sign_in_page(&url, cx),
+                            }
+                            this.mcp_sign_ins
+                                .insert(key.clone(), McpSignIn::Waiting { id, url });
+                            return false;
+                        }
+                        Step::Failed(why) => {
+                            this.mcp_sign_ins
+                                .insert(key.clone(), McpSignIn::Failed(why));
+                        }
+                        Step::Done {
+                            key: kept,
+                            address,
+                            given,
+                        } => {
+                            this.mcp_sign_ins.remove(&key);
+                            this.mcp_asks.remove(&key);
+                            let came = SignedIn {
+                                family: ask.family,
+                                key: kept,
+                                address,
+                                from: ask.from.clone(),
+                                asked: ask.asked.clone(),
+                                given,
+                                switched_on: ask.on.clone(),
+                            };
+                            this.signed_in_account(&came, cx);
+                        }
+                    }
+                    this.mcp_sign_in_work.remove(&key);
+                    from_phone(&key, Some(false));
+                    true
+                });
+                if !matches!(over, Ok(false)) {
+                    break;
+                }
+            }
+        });
+        self.keep(task);
+    }
+
+    /// Put a sign-in that came back into the connections, and check them.
+    fn signed_in_account(&mut self, came: &SignedIn, cx: &mut Context<Self>) {
+        let left = mcp_accounts::adopt(&mut self.settings.tools.mcp_servers, came);
+        let check = left.check.clone();
+        self.settle_connections(left, cx);
+        for name in check {
+            mcp_remote::forget(&name);
+            self.check_mcp_server(&name, cx);
+        }
+    }
+
+    /// What's left to do once connections changed hands: the settings saved, then what nothing
+    /// uses any more deleted, and no bot left with a connection that's gone.
+    pub(super) fn settle_connections(&mut self, left: Left, cx: &mut Context<Self>) {
+        for gone in &left.removed {
+            self.mcp_checks.remove(&gone.name);
+            self.cancel_mcp_sign_in(&gone.name, cx);
+            mcp_remote::forget(&gone.name);
+            // No bot keeps it: the next account added may be given its name.
+            self.bots_forget_connection(&gone.name);
+        }
+        self.save_settings(cx);
+        // Not while the settings on disk still point at them.
+        if let Err(e) = self.settings.save() {
+            tracing::warn!("sign-ins nothing uses were kept, as the settings weren't saved: {e}");
+            return;
+        }
+        for key in left.unused {
+            delete_sign_in(key);
+        }
+        let now = self.settings.tools.mcp_servers.clone();
+        for gone in left.removed {
+            gone.forget_secrets(None);
+            // Another Microsoft account's own sign-in, kept in files of its own; the last one on
+            // the sign-in Microsoft's servers share signs that out. Not from an isolated process
+            // (tests, the verify app): that sign-in is in the user's own Keychain.
+            let last =
+                mcp_catalog::last_shared_sign_in(&gone, &now) && !trek_core::paths::isolated();
+            let now = now.clone();
+            trek_core::runtime().spawn_blocking(move || {
+                mcp_catalog::forget_account_files(&gone, &now);
+                if last && !mcp_catalog::log_out_shared(&gone) {
+                    tracing::warn!(
+                        "couldn't sign {} out of Microsoft's shared sign-in",
+                        gone.name
+                    );
+                }
+            });
+        }
+    }
+
+    /// Switch `entry` on or off in the account connection `name` belongs to. Off, nothing is
+    /// signed out. On, it goes to the browser only when the account's sign-in doesn't cover it.
+    pub fn set_account_app(
+        &mut self,
+        name: &str,
+        entry: &'static Entry,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((family, account)) = self.account_of(name) else {
+            return;
+        };
+        let Some(app) = account.app(entry).cloned() else {
+            return;
+        };
+        let has = !app.connections.is_empty();
+        if !on || app.signed_in || (has && family.setup().is_none()) {
+            mcp_accounts::switch_connections(
+                &mut self.settings.tools.mcp_servers,
+                &app.connections,
+                on,
+            );
+            self.save_settings(cx);
+            if on {
+                for c in &app.connections {
+                    self.check_mcp_server(c, cx);
+                }
+            }
+            return;
+        }
+        if family.setup().is_none() {
+            // Microsoft's: another of its servers, on the sign-in the account has.
+            let servers = &mut self.settings.tools.mcp_servers;
+            let Some(first) = servers.iter().find(|s| s.name == account.lead()).cloned() else {
+                return;
+            };
+            let mut server = entry.another_account(servers);
+            mcp_catalog::share_cache(&mut server, &first);
+            let name = server.name.clone();
+            servers.push(server);
+            self.save_settings(cx);
+            self.check_mcp_server(&name, cx);
+            return;
+        }
+        // The account's sign-in may cover it already (it was given, then removed).
+        let shared = (self.settings.tools.mcp_servers.iter())
+            .find(|s| account.has(&s.name) && s.signed_in && !s.sign_in.is_empty())
+            .map(|s| s.sign_in.clone());
+        let name = name.to_string();
+        let Some(key) = shared else {
+            return self.sign_in_connected_account(&name, &[entry], cx);
+        };
+        if (account.connections.iter())
+            .any(|c| self.mcp_sign_ins.get(c).is_some_and(McpSignIn::busy))
+        {
+            return;
+        }
+        // Under way from the click, so a phone that asked hears so and keeps looking.
+        let id = next_sign_in();
+        self.mcp_sign_ins
+            .insert(name.clone(), McpSignIn::Starting(id));
+        cx.notify();
+        let asked = key.clone();
+        let covers = trek_core::runtime().spawn_blocking(move || {
+            (secrets::mcp_sign_in(&asked).and_then(|t| Saved::parse(&t)))
+                .and_then(|s| s.scope)
+                .is_some_and(|scope| mcp_accounts::gives(&scope, entry))
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let covers = covers.await.unwrap_or(false);
+            let _ = this.update(cx, |this, cx| {
+                if this.mcp_sign_ins.get(&name).and_then(McpSignIn::id) != Some(id) {
+                    return; // Cancelled meanwhile.
+                }
+                this.mcp_sign_ins.remove(&name);
+                match covers {
+                    true => {
+                        let came = SignedIn {
+                            family,
+                            key,
+                            address: account.address.clone(),
+                            from: account.connections.clone(),
+                            asked: vec![entry],
+                            given: vec![entry],
+                            switched_on: vec![entry],
+                        };
+                        this.signed_in_account(&came, cx);
+                        cx.notify();
+                    }
+                    false => this.sign_in_connected_account(&name, &[entry], cx),
+                }
+            });
+        });
+        self.keep(task);
+    }
+
+    /// Leave `entry`, which the account's sign-in came back without, off: nothing to put right.
+    pub fn leave_app_off(&mut self, name: &str, entry: &'static Entry, cx: &mut Context<Self>) {
+        let Some((_, account)) = self.account_of(name) else {
+            return;
+        };
+        for s in self.settings.tools.mcp_servers.iter_mut() {
+            if account.has(&s.name) && entry.is(s) {
+                s.refused = false;
+            }
+        }
+        self.save_settings(cx);
+    }
+
+    /// Switch the whole account connection `name` belongs to on or off.
+    pub fn set_account_on(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
+        let back = mcp_accounts::switch_account(&mut self.settings.tools.mcp_servers, name, on);
+        self.save_settings(cx);
+        for name in back {
+            self.check_mcp_server(&name, cx);
+        }
+    }
+
+    /// Remove the account connection `name` belongs to from Trek: its connections, what bots had
+    /// of them, and its sign-in on this computer. Google isn't told to end it: that would end
+    /// every sign-in the account gave this client, another computer's Trek too.
+    pub fn remove_connected_account(&mut self, name: &str, cx: &mut Context<Self>) {
+        let left = mcp_accounts::remove_account(&mut self.settings.tools.mcp_servers, name);
+        self.settle_connections(left, cx);
+    }
+
+    /// Give up the sign-in `key`, or put away why it failed. One that was only just added to be
+    /// signed in to, and never was, goes with it.
+    pub fn cancel_account_sign_in(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.cancel_mcp_sign_in(key, cx);
+        let servers = &self.settings.tools.mcp_servers;
+        let never = servers.iter().find(|s| s.name == key).is_some_and(|s| {
+            !s.signed_in && s.signed_in_as.is_empty() && s.sign_in.is_empty() && s.url.is_some()
+        });
+        if never
+            && let Some((family, account)) = self.account_of(key)
+            && mcp_accounts::group(servers, family).accounts.len() > 1
+            && account.connections.len() == 1
+        {
+            self.remove_mcp_server(key, cx);
+        }
+    }
+
+    /// Check every app of the account connection `name` belongs to that's on.
+    pub fn check_account(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some((_, account)) = self.account_of(name) else {
+            return;
+        };
+        let on: Vec<String> = (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.enabled && account.has(&s.name))
+            .map(|s| s.name.clone())
+            .collect();
+        for name in on {
+            self.check_mcp_server(&name, cx);
+        }
+    }
+
+    /// Have sign-ins to `vendor` from now on be as the user's own client (`own`), or as Trek.
+    /// The one that isn't picked is kept, and accounts that are here keep the sign-in they have.
+    pub fn pick_oauth_client(&mut self, vendor: &str, own: bool, cx: &mut Context<Self>) {
+        self.settings.tools.pick_own_client(vendor, own);
+        self.save_settings(cx);
+    }
+
+    /// Keep the client the user made with `vendor`: its ID in the settings, its secret in the
+    /// Keychain (an empty one leaves what's there for the same ID). `then` follows once it's kept.
+    pub(super) fn keep_oauth_client(
+        &mut self,
+        vendor: &str,
+        id: &str,
+        secret: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let (id, secret) = (id.trim().to_string(), secret.trim().to_string());
+        if id.is_empty() {
+            return;
+        }
+        let same = self.settings.tools.oauth_client(vendor) == Some(id.as_str());
+        self.settings.tools.set_oauth_client(vendor, &id);
+        self.save_settings(cx);
+        let vendor = vendor.to_string();
+        let saved = trek_core::runtime().spawn_blocking(move || match secret.is_empty() {
+            true if same => {}
+            true => secrets::delete_oauth_client_secret(&vendor),
+            false => {
+                if let Err(e) = secrets::set_oauth_client_secret(&vendor, &secret) {
+                    tracing::warn!("couldn't keep the {vendor} client's secret: {e:#}");
+                }
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let _ = saved.await;
+            let _ = this.update(cx, then);
+        });
+        self.keep(task);
+    }
+
+    /// Keep the user's own client with `vendor` and sign in as it from now on; then sign in to a
+    /// new account of `family` for `apps`, when there are any.
+    pub fn use_own_client(
+        &mut self,
+        family: Family,
+        id: &str,
+        secret: &str,
+        apps: Vec<&'static Entry>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(setup) = family.setup() else {
+            return;
+        };
+        self.keep_oauth_client(setup.vendor, id, secret, cx, move |this, cx| {
+            this.pick_oauth_client(setup.vendor, true, cx);
+            if !apps.is_empty() {
+                this.add_connected_account(family, &apps, cx);
+            }
+        });
+    }
+
+    /// Whether Trek is asking whose the sign-ins are that don't say.
+    pub fn finding_accounts(&self) -> bool {
+        self.mcp_naming
+    }
+
+    /// Find out whose the signed-in connections are that don't say (an earlier Trek signed each
+    /// in on its own and didn't ask): Google is asked with the sign-in each already has. In the
+    /// background, a few at a time; nothing is signed in again and no sign-in changes. Asked as
+    /// Trek starts and whenever the connections are looked at, but not over and over: one that
+    /// couldn't be asked (no network) is asked again after [`ASK_AGAIN`].
+    pub fn find_out_accounts(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_naming || self.mcp_named_at.is_some_and(|at| at.elapsed() < ASK_AGAIN) {
+            return;
+        }
+        let nameless = mcp_accounts::nameless(&self.settings.tools.mcp_servers);
+        if nameless.is_empty() {
+            return;
+        }
+        self.mcp_naming = true;
+        self.mcp_named_at = Some(std::time::Instant::now());
+        cx.notify();
+        let each = (nameless.iter())
+            .map(|s| {
+                let app = mcp_catalog::of(s).map_or("", |e| e.id);
+                (s.sign_in_key().to_string(), app)
+            })
+            .collect();
+        let asked = trek_core::runtime().spawn(mcp_oauth::google_accounts(each));
+        let task = cx.spawn(async move |this, cx| {
+            let found: Vec<(McpServerConfig, String)> = (nameless.into_iter())
+                .zip(asked.await.unwrap_or_default())
+                .filter_map(|(s, who)| Some((s, who?)))
+                .collect();
+            let _ = this.update(cx, |this, cx| {
+                this.mcp_naming = false;
+                if mcp_accounts::name_accounts(&mut this.settings.tools.mcp_servers, &found) {
+                    this.save_settings(cx);
+                }
+                cx.notify();
+            });
+        });
+        self.keep(task);
+    }
+}
+
+/// Delete the sign-in kept under `key`, after any renewal of it under way, so that can't write it
+/// back (`mcp_oauth::in_turn`).
+pub(super) fn delete_sign_in(key: String) {
+    let turn = key.clone();
+    trek_core::runtime().spawn(mcp_oauth::in_turn(&turn, move || {
+        secrets::delete_mcp_sign_in(&key)
+    }));
+}
+
+/// Sign in for `ask` as `client`: the page, the wait for the browser, and what it gave kept under
+/// a name of its own.
+async fn sign_in(
+    vendor: &'static str,
+    client: SignInClient,
+    ask: &AccountAsk,
+    tell: &async_channel::Sender<Step>,
+) -> Result<Step, String> {
+    let (id, secret) = match client {
+        SignInClient::Trek(trek) => (trek.id.to_string(), Some(trek.secret.to_string())),
+        // The user's own client keeps its secret in the Keychain.
+        SignInClient::Own(id) => (
+            id,
+            tokio::task::spawn_blocking(move || secrets::oauth_client_secret(vendor))
+                .await
+                .unwrap_or_default(),
+        ),
+    };
+    let own = mcp_oauth::OwnClient {
+        id,
+        secret,
+        scope: Some(mcp_accounts::scope_for(&ask.asked)),
+        shared: true,
+        hint: (!ask.address.is_empty()).then(|| ask.address.clone()),
+    };
+    // Any of its servers says where the sign-in is.
+    let first = (ask.asked.iter())
+        .find(|e| matches!(e.access, Access::OwnClient { .. }))
+        .ok_or("Pick at least one app.")?;
+    let sign_in = match mcp_oauth::begin_with(first.url, None, Some(&own)).await? {
+        Begun::Browser(sign_in) => sign_in,
+        Begun::Open => return Err("It didn't ask for a sign-in.".into()),
+    };
+    let _ = tell.send(Step::Browser(sign_in.url.clone())).await;
+    let saved = sign_in.finish().await?;
+    let given: Vec<&'static Entry> = {
+        let scope = saved.scope.as_deref().unwrap_or_default();
+        (ask.asked.iter().copied())
+            .filter(|e| mcp_accounts::gives(scope, e))
+            .collect()
+    };
+    let name = ask.family.name();
+    if given.is_empty() {
+        return Err(format!(
+            "No app was ticked on {name}'s page, so there's nothing to connect. Try again and tick the ones you want."
+        ));
+    }
+    let who = saved.who.clone().unwrap_or_default();
+    let who = who.trim();
+    // Another account than the one it was for: that one keeps the sign-in it has.
+    if !ask.address.is_empty() && !who.is_empty() && !who.eq_ignore_ascii_case(&ask.address) {
+        return Err(format!(
+            "You picked {who} in the browser, and this is {}. Try again and pick that one, or use Add account for {who}.",
+            ask.address
+        ));
+    }
+    let key = mcp_accounts::new_sign_in_key(ask.family);
+    let (under, text) = (key.clone(), saved.text());
+    tokio::task::spawn_blocking(move || secrets::set_mcp_sign_in(&under, &text))
+        .await
+        .map_err(|_| "Signed in, but it couldn't be kept.".to_string())?
+        .map_err(|e| {
+            format!(
+                "Signed in, but it couldn't be kept in {}: {e}.",
+                crate::words::words().your_credential_store
+            )
+        })?;
+    // Google says who it is with the sign-in; asked again should it ever not.
+    let address = match who.is_empty() {
+        false => who.to_string(),
+        true => mcp_oauth::google_account(&key, given[0].id)
+            .await
+            .unwrap_or_else(|| ask.address.clone()),
+    };
+    Ok(Step::Done {
+        key,
+        address,
+        given,
+    })
+}
+
+/// What the verify app's `connections …` verbs show (`crate::shots`).
+#[cfg(feature = "shots")]
+mod demo {
+    use super::*;
+    use crate::workspace::McpCheck;
+
+    /// Four people's accounts, none of them anyone's.
+    const WHO: [&str; 4] = [
+        "sam@example.com",
+        "sam.rivera@work.example.com",
+        "studio@example.com",
+        "sam@school.example.com",
+    ];
+
+    /// About as many tools as each app's server lists.
+    fn tools(id: &str) -> usize {
+        match id {
+            "gmail" => 30,
+            "googledrive" => 18,
+            "googledocs" => 2,
+            "googleslides" => 4,
+            "googlesheets" | "googlecalendar" => 9,
+            _ => 12,
+        }
+    }
+
+    impl Workspace {
+        /// - `google <n>`: Google with `n` accounts (one to four; the fourth has no Gmail), each
+        ///   on one sign-in, all working. `separate`: the same four as an earlier Trek kept
+        ///   them, 23 sign-ins that don't say whose they are.
+        /// - `waiting`: a new Google account's page open in the browser. `refused <app>`: the
+        ///   first account's sign-in came back without `app`. `declined`: a new account's sign-in
+        ///   was cancelled on Google's page.
+        /// - `others`: two Notions, and two Microsoft accounts. `clear`: no connection left.
+        /// - `google-at <address>`: Google is the stand-in there
+        ///   (`.agents/skills/verify-trek/scripts/google-stand-in`), so a whole sign-in can be
+        ///   gone through, and the accounts above have sign-ins it knows.
+        pub fn accounts_demo(&mut self, what: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+            let (verb, rest) = what.split_once(' ').unwrap_or((what, ""));
+            match verb {
+                "google-at" => {
+                    trek_agents::stand_in::google(Some(rest.trim()));
+                    self.demo_google_at = Some(rest.trim().to_string());
+                }
+                "google" => {
+                    let n = rest.trim().parse::<usize>()?.clamp(1, WHO.len());
+                    self.demo_clear(Family::Google, cx);
+                    for who in &WHO[..n] {
+                        self.demo_google(who, true, cx);
+                    }
+                }
+                "separate" => {
+                    self.demo_clear(Family::Google, cx);
+                    for who in WHO {
+                        self.demo_google(who, false, cx);
+                    }
+                    self.mcp_named_at = None;
+                }
+                "waiting" | "declined" => {
+                    let key = format!("{}+{}", Family::Google.id(), next_sign_in());
+                    let ask = AccountAsk {
+                        family: Family::Google,
+                        from: vec![],
+                        address: String::new(),
+                        asked: Family::Google.apps(),
+                        on: vec![],
+                    };
+                    let step = match verb {
+                        "waiting" => McpSignIn::Waiting {
+                            id: next_sign_in(),
+                            url: "https://accounts.example.com/".into(),
+                        },
+                        _ => McpSignIn::Failed("It was declined in the browser.".into()),
+                    };
+                    self.mcp_asks.insert(key.clone(), ask);
+                    self.mcp_sign_ins.insert(key, step);
+                }
+                "refused" => {
+                    let entry = mcp_catalog::by_id(rest.trim())
+                        .ok_or_else(|| anyhow::anyhow!("connections refused <app's id>"))?;
+                    let group =
+                        mcp_accounts::group(&self.settings.tools.mcp_servers, Family::Google);
+                    let account = (group.accounts.first())
+                        .ok_or_else(|| anyhow::anyhow!("run `connections google 4` first"))?;
+                    for s in &mut self.settings.tools.mcp_servers {
+                        if account.has(&s.name) && entry.is(s) {
+                            (s.enabled, s.refused) = (false, true);
+                        }
+                    }
+                }
+                "others" => {
+                    for (id, who) in [
+                        ("notion", WHO[0]),
+                        ("notion", WHO[2]),
+                        ("outlook", "s.rivera@work.example.com"),
+                        ("outlook", WHO[0]),
+                    ] {
+                        let entry = mcp_catalog::by_id(id)
+                            .ok_or_else(|| anyhow::anyhow!("no {id} in the catalogue"))?;
+                        let mut server = entry.another_account(&self.settings.tools.mcp_servers);
+                        (server.signed_in, server.signed_in_as) = (true, who.into());
+                        self.demo_works(&server.name, id);
+                        self.settings.tools.mcp_servers.push(server);
+                    }
+                }
+                "clear" => {
+                    self.settings.tools.mcp_servers.clear();
+                    self.mcp_checks.clear();
+                    self.mcp_sign_ins.clear();
+                    self.mcp_asks.clear();
+                }
+                _ => anyhow::bail!("connections: no {what}"),
+            }
+            self.save_settings(cx);
+            cx.notify();
+            Ok(())
+        }
+
+        fn demo_clear(&mut self, family: Family, cx: &mut Context<Self>) {
+            let servers = &mut self.settings.tools.mcp_servers;
+            servers.retain(|s| Family::of(s) != Some(family));
+            self.mcp_sign_ins.clear();
+            self.mcp_asks.clear();
+            cx.notify();
+        }
+
+        fn demo_works(&mut self, name: &str, id: &str) {
+            let tools = (1..=tools(id)).map(|n| format!("{id}_{n}")).collect();
+            self.mcp_checks
+                .insert(name.to_string(), McpCheck::Works(tools));
+        }
+
+        /// `who`'s six apps (the school's five): on one sign-in (`together`), or each on one of
+        /// its own that doesn't say whose it is.
+        fn demo_google(&mut self, who: &str, together: bool, cx: &mut Context<Self>) {
+            let key = mcp_accounts::new_sign_in_key(Family::Google);
+            let apps: Vec<&'static Entry> = (Family::Google.apps().into_iter())
+                .filter(|e| who != WHO[3] || e.id != "gmail")
+                .collect();
+            if together {
+                self.demo_sign_in(&key, who, &apps);
+            }
+            for entry in apps {
+                let mut server = entry.another_account(&self.settings.tools.mcp_servers);
+                server.signed_in = true;
+                match together {
+                    true => {
+                        server.sign_in = key.clone();
+                        server.signed_in_as = who.into();
+                    }
+                    false => self.demo_sign_in(&server.name, who, &[entry]),
+                }
+                self.demo_works(&server.name, entry.id);
+                self.settings.tools.mcp_servers.push(server);
+            }
+            cx.notify();
+        }
+
+        /// A sign-in the stand-in knows, kept as `key` (in this process's memory): its tokens say
+        /// themselves whose they are and what for.
+        fn demo_sign_in(&self, key: &str, who: &str, apps: &[&'static Entry]) {
+            use base64::Engine as _;
+            let Some(base) = &self.demo_google_at else {
+                return;
+            };
+            let scope = mcp_accounts::scope_for(apps);
+            let token = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(serde_json::json!({ "email": who, "scope": scope }).to_string());
+            let saved = Saved {
+                issuer: format!("{base}/accounts.google.com"),
+                token_endpoint: format!("{base}/oauth2.googleapis.com/token"),
+                client_id: "stand-in".into(),
+                client_secret: None,
+                auth_method: "none".into(),
+                port: 1,
+                resource: apps.first().map(|e| e.url.to_string()).unwrap_or_default(),
+                access: token.clone(),
+                refresh: Some(token),
+                expires_at: None,
+                scope: Some(scope),
+                who: None,
+            };
+            if let Err(e) = secrets::set_mcp_sign_in(key, &saved.text()) {
+                tracing::warn!("the stand-in's sign-in wasn't kept: {e:#}");
+            }
+        }
+    }
+}

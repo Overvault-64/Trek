@@ -11,7 +11,9 @@
 //! A server whose sign-in takes no registration (Google's Workspace servers) signs in with a
 //! client the user made with its vendor ([`OwnClient`]): Trek asks for it even when the server
 //! answers a first hello without a token (Google's do, and only refuse a tool call), and asks a
-//! Google sign-in for offline access, or it gives no refresh token and ends within the hour.
+//! Google sign-in for offline access, or it gives no refresh token and ends within the hour. One
+//! Google sign-in serves all six of an account's servers ([`OwnClient::shared`]): it's asked for
+//! what they all need, and names none of them as its `resource`.
 //!
 //! Not done: Client ID Metadata Documents (the spec's newer way to name a client, which needs
 //! a page of Trek's on the web). A server that offers neither dynamic registration nor an open
@@ -117,12 +119,18 @@ pub struct OwnClient {
     pub secret: Option<String>,
     /// What to ask for (the server's own list can be long, and much of it more than's needed).
     pub scope: Option<String>,
+    /// The sign-in is for several of the vendor's servers, so its tokens aren't asked for this
+    /// one alone.
+    pub shared: bool,
+    /// Whose sign-in it should be, when that's known: the vendor's page starts with them.
+    pub hint: Option<String>,
 }
 
 /// Where a server's sign-in lives and how it works.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
-    /// The server, as its sign-in names it: what tokens are asked for (`resource`).
+    /// The server, as its sign-in names it: what tokens are asked for (`resource`). Empty: for
+    /// no one server ([`OwnClient::shared`]).
     pub resource: String,
     pub issuer: String,
     pub authorize: String,
@@ -243,6 +251,7 @@ pub async fn discover(url: &str) -> Result<Door, String> {
 /// [`discover`], for a sign-in as `own`: then the server is signed in to even when it answers
 /// a first hello without a token, and `own`'s scope is what's asked for.
 pub async fn discover_with(url: &str, own: Option<&OwnClient>) -> Result<Door, String> {
+    let url = &*crate::stand_in::at(url);
     let server = safe(url)?;
     let client = http()?;
     let resp = client
@@ -353,17 +362,27 @@ pub async fn discover_with(url: &str, own: Option<&OwnClient>) -> Result<Door, S
     // them all itself.
     let scope = base.map(|base| {
         let mut all: Vec<String> = base.split_whitespace().map(str::to_string).collect();
-        let identity = offered.iter().any(|s| s == "openid");
+        let offers = |extra: &str| offered.iter().any(|s| s == extra);
+        // Google says who signed in when it's asked to, and its metadata doesn't say so: the
+        // document read first lists no scopes at all.
+        let google = is_google(&issuer);
         for extra in ["offline_access", "openid", "profile", "email"] {
-            let wanted = extra == "offline_access" || identity;
-            if wanted && offered.iter().any(|s| s == extra) && !all.iter().any(|s| s == extra) {
+            let wanted = match extra {
+                "offline_access" => offers(extra),
+                "profile" => offers("openid") && offers(extra) && !google,
+                _ => google || (offers("openid") && offers(extra)),
+            };
+            if wanted && !all.iter().any(|s| s == extra) {
                 all.push(extra.to_string());
             }
         }
         all.join(" ")
     });
     Ok(Door::SignIn(Found {
-        resource,
+        resource: match own.is_some_and(|o| o.shared) {
+            true => String::new(),
+            false => resource,
+        },
         issuer: metadata["issuer"].as_str().unwrap_or(&issuer).to_string(),
         authorize: endpoint("authorization_endpoint")?,
         token: endpoint("token_endpoint")?,
@@ -537,6 +556,17 @@ impl Refused {
     }
 }
 
+/// `form` with the server the tokens are for, when they're for one.
+fn for_resource(
+    resource: &str,
+    mut form: Vec<(&'static str, String)>,
+) -> Vec<(&'static str, String)> {
+    if !resource.is_empty() {
+        form.push(("resource", resource.to_string()));
+    }
+    form
+}
+
 /// POST `form` to a token endpoint as the client `id` (with `secret`, the way `method` says).
 async fn token_request(
     client: &reqwest::Client,
@@ -633,9 +663,10 @@ pub async fn begin(url: &str, was: Option<&Saved>) -> Result<Begun, String> {
 
 /// Whether `issuer` is Google's sign-in.
 fn is_google(issuer: &str) -> bool {
-    url::Url::parse(issuer)
-        .ok()
-        .is_some_and(|u| u.host_str() == Some("accounts.google.com"))
+    const GOOGLE: &str = "https://accounts.google.com";
+    let standing_in = crate::stand_in::at(GOOGLE);
+    (url::Url::parse(issuer).ok()).is_some_and(|u| u.host_str() == Some("accounts.google.com"))
+        || (standing_in != GOOGLE && same_address(issuer, &standing_in))
 }
 
 /// [`begin`], as `own` (a client the user made) when given: nothing is registered then.
@@ -711,17 +742,25 @@ pub async fn begin_with(
             .append_pair("redirect_uri", &redirect)
             .append_pair("state", &state)
             .append_pair("code_challenge", &pkce_challenge(&verifier))
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("resource", &found.resource);
+            .append_pair("code_challenge_method", "S256");
+        if !found.resource.is_empty() {
+            q.append_pair("resource", &found.resource);
+        }
         if let Some(scope) = &found.scope {
             q.append_pair("scope", scope);
         }
         // Google gives a refresh token only when asked for offline access (and again only on
         // consent): without one the sign-in would end within the hour. It asks which account
-        // too, or a second Gmail would sign in as the browser's first.
+        // too, or a second Gmail would sign in as the browser's first; when it's known whose it
+        // should be, it starts with them.
         if is_google(&found.issuer) {
-            q.append_pair("access_type", "offline")
-                .append_pair("prompt", "consent select_account");
+            q.append_pair("access_type", "offline");
+            match own.and_then(|o| o.hint.as_deref()) {
+                Some(who) => q
+                    .append_pair("prompt", "consent")
+                    .append_pair("login_hint", who),
+                None => q.append_pair("prompt", "consent select_account"),
+            };
         }
     }
     Ok(Begun::Browser(Box::new(SignIn {
@@ -773,13 +812,15 @@ impl SignIn {
             &self.client_id,
             self.client_secret.as_deref(),
             &self.auth_method,
-            vec![
-                ("grant_type", "authorization_code".to_string()),
-                ("code", came.code),
-                ("redirect_uri", self.redirect.clone()),
-                ("code_verifier", self.verifier.clone()),
-                ("resource", self.found.resource.clone()),
-            ],
+            for_resource(
+                &self.found.resource,
+                vec![
+                    ("grant_type", "authorization_code".to_string()),
+                    ("code", came.code),
+                    ("redirect_uri", self.redirect.clone()),
+                    ("code_verifier", self.verifier.clone()),
+                ],
+            ),
         )
         .await
         .map_err(|e| format!("The sign-in didn't give a token: {}.", e.words()))?;
@@ -888,11 +929,13 @@ pub async fn refresh(saved: &Saved) -> Result<Saved, Refused> {
         &saved.client_id,
         saved.client_secret.as_deref(),
         &saved.auth_method,
-        vec![
-            ("grant_type", "refresh_token".to_string()),
-            ("refresh_token", refresh.clone()),
-            ("resource", saved.resource.clone()),
-        ],
+        for_resource(
+            &saved.resource,
+            vec![
+                ("grant_type", "refresh_token".to_string()),
+                ("refresh_token", refresh.clone()),
+            ],
+        ),
     )
     .await?;
     Ok(Saved {
@@ -903,6 +946,61 @@ pub async fn refresh(saved: &Saved) -> Result<Saved, Refused> {
         who: granted.who.or_else(|| saved.who.clone()),
         ..saved.clone()
     })
+}
+
+/// Whose Google account the sign-in kept under `key` is, asked of Google with the sign-in
+/// itself, for one that never said ([`Saved::who`]). `app` is the server it was made for
+/// (`mcp_catalog`'s id), which is what it may ask: Gmail's profile, whose Drive it is, or the
+/// first calendar, which goes by its owner's address. `None`: Google didn't say.
+pub async fn google_account(key: &str, app: &str) -> Option<String> {
+    let (url, at) = match app {
+        "gmail" => (
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            "/emailAddress",
+        ),
+        "googledrive" | "googledocs" | "googlesheets" | "googleslides" => (
+            "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
+            "/user/emailAddress",
+        ),
+        "googlecalendar" => (
+            "https://www.googleapis.com/calendar/v3/users/me/calendarList/primary",
+            "/id",
+        ),
+        _ => return None,
+    };
+    if !crate::stand_in::may_ask_google() {
+        return None;
+    }
+    let token = token(key, false).await.ok()?;
+    let body: Value = http()
+        .ok()?
+        .get(&*crate::stand_in::at(url))
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    (body.pointer(at)?.as_str())
+        .map(str::trim)
+        .filter(|a| a.contains('@'))
+        .map(str::to_string)
+}
+
+/// [`google_account`] for each of `all` (what its sign-in is kept under, and its app), a few at a
+/// time, in the same order.
+pub async fn google_accounts(all: Vec<(String, &'static str)>) -> Vec<Option<String>> {
+    use futures::StreamExt as _;
+    const AT_ONCE: usize = 4;
+    let ask = |(key, app): (String, &'static str)| async move { google_account(&key, app).await };
+    let asks: Vec<_> = all.into_iter().map(ask).collect();
+    futures::stream::iter(asks)
+        .buffered(AT_ONCE)
+        .collect()
+        .await
 }
 
 /// One renewal at a time for each server: a refresh token is often good for one use, so two
@@ -951,7 +1049,8 @@ fn keep_renewed(server: &str, was: &Saved, fresh: &Saved) -> Result<String, Refu
     }
 }
 
-/// The access token to call server `name` with, renewed first when it's at its end (or
+/// The access token of the sign-in kept under `name` (a server's, or the one its account's
+/// servers share), renewed first when it's at its end (or
 /// `renew`: the server just turned the saved one down). The Keychain is read and written here,
 /// off the caller's thread.
 pub async fn token(name: &str, renew: bool) -> Result<String, Refused> {
@@ -1494,6 +1593,8 @@ mod tests {
                         id: "probe.apps.googleusercontent.com".into(),
                         secret: Some("probe".into()),
                         scope: Some(scope.to_string()),
+                        shared: false,
+                        hint: None,
                     };
                     match begin_with(entry.url, None, Some(&own)).await {
                         Ok(Begun::Browser(sign_in))

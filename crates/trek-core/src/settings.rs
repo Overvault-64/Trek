@@ -523,6 +523,10 @@ impl Default for Tools {
 pub struct OAuthClient {
     pub vendor: String,
     pub id: String,
+    /// The user picked it over Trek's own client: sign-ins from then on are as this one. One
+    /// that isn't picked is kept, and is what's used where Trek has no client of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
 }
 
 impl Tools {
@@ -535,12 +539,30 @@ impl Tools {
     }
 
     /// Keep `id` as the client made with `vendor` (its secret goes to the Keychain apart).
+    /// Whether sign-ins use it stays as it was ([`Tools::pick_own_client`]).
     pub fn set_oauth_client(&mut self, vendor: &str, id: &str) {
+        let picked = self.own_client_picked(vendor);
         self.oauth_clients.retain(|c| c.vendor != vendor);
         self.oauth_clients.push(OAuthClient {
             vendor: vendor.to_string(),
             id: id.to_string(),
+            picked,
         });
+    }
+
+    /// Whether the user picked their own client with `vendor` over Trek's.
+    pub fn own_client_picked(&self, vendor: &str) -> bool {
+        self.oauth_clients
+            .iter()
+            .any(|c| c.vendor == vendor && c.picked)
+    }
+
+    /// Sign in to `vendor`'s servers as the user's own client from now on (`own`), or as Trek.
+    /// The client that isn't picked is kept.
+    pub fn pick_own_client(&mut self, vendor: &str, own: bool) {
+        for c in self.oauth_clients.iter_mut().filter(|c| c.vendor == vendor) {
+            c.picked = own;
+        }
     }
 
     /// Forget the client the user made with `vendor` (its secret is deleted apart).
@@ -548,15 +570,19 @@ impl Tools {
         self.oauth_clients.retain(|c| c.vendor != vendor);
     }
 
-    /// Who a sign-in to `setup`'s servers signs in as: the client the user made, when they
-    /// made one (the advanced way), else Trek's own, when this build has it.
+    /// Who a sign-in to `setup`'s servers signs in as: Trek's own client, when this build has
+    /// one, unless the user picked the client they made; without one of Trek's, theirs.
     pub fn sign_in_client(
         &self,
         setup: &'static crate::mcp_catalog::ClientSetup,
     ) -> Option<SignInClient> {
-        match self.oauth_client(setup.vendor) {
-            Some(id) => Some(SignInClient::Own(id.to_string())),
-            None => setup.trek_client().map(SignInClient::Trek),
+        let own = || {
+            self.oauth_client(setup.vendor)
+                .map(|id| SignInClient::Own(id.to_string()))
+        };
+        match setup.trek_client() {
+            Some(trek) if !self.own_client_picked(setup.vendor) => Some(SignInClient::Trek(trek)),
+            trek => own().or(trek.map(SignInClient::Trek)),
         }
     }
 }
@@ -610,6 +636,17 @@ pub struct McpServerConfig {
     /// Who signed in (an email or a name), where the sign-in said.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signed_in_as: String,
+    /// The sign-in it shares with the account's other services, by the name that's kept under in
+    /// the Keychain (`mcp_accounts`); empty: one of its own, kept under its name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sign_in: String,
+    /// The account's sign-in was asked for this service and came back without it: it's off, and
+    /// Settings offers to ask again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+    /// It was on when its whole account was switched off: it comes back with the account.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
 }
 
 impl McpServerConfig {
@@ -625,6 +662,9 @@ impl McpServerConfig {
             off_tools: vec![],
             signed_in: false,
             signed_in_as: String::new(),
+            sign_in: String::new(),
+            refused: false,
+            resumes: false,
         }
     }
 
@@ -640,6 +680,9 @@ impl McpServerConfig {
             off_tools: vec![],
             signed_in: false,
             signed_in_as: String::new(),
+            sign_in: String::new(),
+            refused: false,
+            resumes: false,
         }
     }
 
@@ -678,6 +721,40 @@ impl McpServerConfig {
 
     pub fn is_http(&self) -> bool {
         self.url.is_some()
+    }
+
+    /// What its sign-in is kept under in the Keychain (`secrets::mcp_sign_in`): the one its
+    /// account's services share, or its own name.
+    pub fn sign_in_key(&self) -> &str {
+        match self.sign_in.is_empty() {
+            true => &self.name,
+            false => &self.sign_in,
+        }
+    }
+
+    /// Take over the sign-in of `old`, the same server before it was edited.
+    pub fn keep_sign_in_of(&mut self, old: &McpServerConfig) {
+        self.signed_in = old.signed_in;
+        self.signed_in_as = old.signed_in_as.clone();
+        self.sign_in = old.sign_in.clone();
+        (self.refused, self.resumes) = (old.refused, old.resumes);
+    }
+
+    /// Whether `now` still reaches what this connection reached: the same server, signed in as
+    /// the same account. Its address being found out, or its account's sign-in being renewed,
+    /// doesn't make it another.
+    pub fn reaches_the_same(&self, now: &McpServerConfig) -> bool {
+        let (was, is) = (self.signed_in_as.trim(), now.signed_in_as.trim());
+        let same_sign_in = self.sign_in_key() == now.sign_in_key();
+        self.name == now.name
+            && self.url == now.url
+            && self.command == now.command
+            && self.args == now.args
+            && self.signed_in == now.signed_in
+            && match was.is_empty() {
+                true => same_sign_in,
+                false => was.eq_ignore_ascii_case(is),
+            }
     }
 
     /// Whether tool `name` is switched on (every tool is unless it was turned off).
@@ -768,6 +845,7 @@ impl McpServerConfig {
             }
         }
         if self.signed_in
+            && self.sign_in.is_empty()
             && let Some(kept) = renamed.and_then(secrets::mcp_sign_in)
         {
             secrets::set_mcp_sign_in(&name, &kept)?;
@@ -793,8 +871,12 @@ impl McpServerConfig {
                 let _ = secrets::delete_mcp_env(&self.name, &e.name);
             }
         }
-        // Its sign-in is for its address: gone with the server, or once that changed.
-        if self.signed_in && !same.is_some_and(|k| k.signed_in && k.url == self.url) {
+        // Its sign-in is for its address: gone with the server, or once that changed. One it
+        // shares goes with the last that uses it (`mcp_accounts`).
+        if self.signed_in
+            && self.sign_in.is_empty()
+            && !same.is_some_and(|k| k.signed_in && k.url == self.url)
+        {
             secrets::delete_mcp_sign_in(&self.name);
         }
     }
@@ -861,7 +943,7 @@ impl McpServerConfig {
             .filter(|(_, account)| crate::keychain::is_locked(account))
             .map(|(name, _)| name)
             .collect();
-        if self.signed_in && secrets::mcp_sign_in_locked(&self.name) {
+        if self.signed_in && secrets::mcp_sign_in_locked(self.sign_in_key()) {
             locked.push("sign-in".into());
         }
         locked
@@ -876,8 +958,8 @@ impl McpServerConfig {
             .filter(|(_, account)| crate::keychain::unlock(account).is_locked())
             .count();
         let sign_in = self.signed_in
-            && secrets::mcp_sign_in_locked(&self.name)
-            && !secrets::unlock_mcp_sign_in(&self.name);
+            && secrets::mcp_sign_in_locked(self.sign_in_key())
+            && !secrets::unlock_mcp_sign_in(self.sign_in_key());
         values + usize::from(sign_in)
     }
 }
