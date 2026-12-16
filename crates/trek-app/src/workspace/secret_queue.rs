@@ -56,8 +56,8 @@ impl SecretQueue {
 #[cfg(test)]
 mod tests {
     /// The check that fails a test whose window asks the Keychain itself (`keychain::watch`) does:
-    /// here too, in a build without debug info, as CI's are. (On Windows that build has no names
-    /// either, and the check is the other platforms'.)
+    /// here too, in a build without debug info, as CI's are. (On Windows that build's
+    /// names are no help, and the check is the other platforms'.)
     #[cfg(not(windows))]
     #[test]
     fn a_call_on_the_windows_thread_is_caught() {

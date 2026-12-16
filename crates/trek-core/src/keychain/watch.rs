@@ -64,6 +64,11 @@ pub(super) fn called(what: &str, account: &str) {
     // In full: the short form names files from the folder it runs in (`./src/…` in a test), which
     // says nothing about whose they are.
     let trace = format!("{:#}", Backtrace::force_capture());
+    // Without line info, Windows names the nearest public function before each frame: a test's own
+    // call would pass for the app's.
+    if cfg!(windows) && !has_lines(&trace) {
+        return;
+    }
     let path = app_lines(&trace);
     // A test that reads or plants a secret itself isn't the app.
     if path.is_empty() {
@@ -92,15 +97,21 @@ pub(super) fn called(what: &str, account: &str) {
 /// through none of it. By line where the build has them, else by function: CI builds its tests
 /// without debug info.
 fn app_lines(trace: &str) -> Vec<String> {
-    let trace = trace.replace('\\', "/");
-    let mut lines = if trace.contains("trek-core/src/keychain") {
-        by_line(&trace)
+    let mut lines = if has_lines(trace) {
+        by_line(&trace.replace('\\', "/"))
     } else {
-        by_name(&trace)
+        by_name(trace)
     };
     lines.dedup();
     lines.truncate(8);
     lines
+}
+
+/// Whether the build that made `trace` has line info: this module's own callers show theirs.
+fn has_lines(trace: &str) -> bool {
+    ["trek-core/src/keychain", "trek-core\\src\\keychain"]
+        .iter()
+        .any(|file| trace.contains(file))
 }
 
 /// "             at /w/crates/trek-app/src/workspace/mcp.rs:10:5", without the column.
