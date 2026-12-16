@@ -540,6 +540,7 @@ fn calls_in(path: &Path, tool: &str, word: &str) -> Vec<Value> {
             b["type"] == "tool_use" && b["name"].as_str().is_some_and(|n| n.ends_with(tool))
         })
         .map(|mut b| b["input"].take())
+        .filter(|input| input.to_string().contains(word))
         .collect()
 }
 

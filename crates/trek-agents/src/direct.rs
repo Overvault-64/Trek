@@ -12616,7 +12616,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         s.prompt("Carry on").await;
         assert_eq!(s.turn_complete().await, None);
         assert_eq!(requests(&s), 2);
-        let body = s.server.requests()[1].body.to_string();
+        let body = s.bodies.lock().unwrap()[1].to_string();
         let at = |t: &str| body.find(t).unwrap_or_else(|| panic!("{t} in {body}"));
         assert!(at("Also the docs") < at("Carry on"));
         s.finish().await;

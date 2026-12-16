@@ -3833,7 +3833,10 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
 
 #[test]
 fn the_phone_sends_a_queued_message_now_and_sees_which_an_agent_sent() {
+    use common::Trek;
+    use gpui_kit::TestAppContext;
     use trek_core::queue::{Queued, Sender};
+    use trek_core::store::Item;
     run(async |cx| {
         let trek = open(cx);
         let id = trek.send(cx, "mock:long 600s");

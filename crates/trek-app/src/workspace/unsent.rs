@@ -178,6 +178,8 @@ impl Workspace {
                     let live = self.live.entry(id.to_string()).or_default();
                     live.queued = kept.queued;
                     live.stopped = kept.stopped;
+                    // Whatever it waited behind went with the last run.
+                    live.left_behind = !live.queued.is_empty();
                 }
                 continue;
             }

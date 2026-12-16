@@ -685,6 +685,7 @@ export default {
     const places = queued.map((q, i) => i).filter((i) => !!queued[i].reset === !!msg.reset);
     const at = places[msg.index];
     if (at == null || queued[at].text !== msg.text) throw fail('conflict', 'That message isn’t queued any more');
+    if (msg.action?.kind === 'edit' && queued[at].from) throw fail('conflict', 'Another thread’s agent wrote that: send it or remove it');
     let taken = null;
     if (msg.action?.kind === 'edit') queued[at] = { ...queued[at], text: msg.action.text };
     else {

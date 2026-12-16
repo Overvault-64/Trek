@@ -452,6 +452,11 @@ pub struct LiveThread {
     /// The user stopped the last turn (or the running one): what agents sent waits for the user
     /// (`follow_ups`), until a message starts a turn.
     stopped: bool,
+    /// What agents sent was left in `queued` by a turn that ended without it (stopped, failed, or
+    /// cut off by a quit): it waits for the thread to go on (`follow_ups`), as after a Stop, and
+    /// goes with nothing that only makes the thread ready again (its history read, its worktree
+    /// back).
+    left_behind: bool,
     /// The running turn was told to stop for an agent's message, which goes as it has.
     stop_first: bool,
     /// The turn running is a wake-up Trek sent while `queued` was left over from a turn that
@@ -6427,6 +6432,7 @@ impl Workspace {
             // Going on again, unless it's only told that what it had sent out is done.
             if !trek_core::orchestrate::is_wake(&text) {
                 live.stopped = false;
+                live.left_behind = false;
             }
             live.quiet_turn = false;
             live.self_started = false;
@@ -6576,7 +6582,8 @@ impl Workspace {
             let Some(message) = self.next_queued(id, true) else {
                 break;
             };
-            self.deliver(id, message, None, false, cx);
+            // The user's takes along what agents sent that an earlier turn left behind.
+            self.deliver(id, message, None, true, cx);
         }
         // Ready to go but for an agent update that started meanwhile (its worktree or history
         // came in while it ran): held for it, so they go once it's done (`agent_released`).
@@ -7987,6 +7994,10 @@ impl Workspace {
             if (!continue_queue || hold) && viewing && recovery.is_none() && !stopped_for_it {
                 self.restore_queued(id, cx);
             }
+            // After a turn that ended well they go with the next, once nothing is asked.
+            if next.is_none() && !continue_queue {
+                self.leave_behind(id);
+            }
             // A sub-agent reports how its turn ended; a parent stopped by the user isn't woken.
             // One Trek is taking up again hasn't ended yet.
             if recovery.is_none() {
@@ -9090,6 +9101,8 @@ impl Workspace {
             live.stop_first = false;
         }
         self.stop_turn(id, cx);
+        // Kept at once: a crash mustn't undo the Stop.
+        self.leave_behind(id);
     }
 
     /// `interrupt`'s work, for an agent's message that asked for the stop too.

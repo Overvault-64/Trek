@@ -110,7 +110,9 @@ impl Workspace {
                         .unwrap_or_default(),
                 };
                 let queued = theirs.into_iter().map(|t| Queued::sent_by(from.clone(), t));
-                (self.live.entry(due.thread.clone()).or_default().queued).extend(queued);
+                let live = self.live.entry(due.thread.clone()).or_default();
+                live.queued.extend(queued);
+                live.left_behind = true;
                 self.queue_changed(&due.thread, cx);
             }
         }

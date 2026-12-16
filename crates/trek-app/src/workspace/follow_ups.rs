@@ -13,7 +13,8 @@
 //! - It never goes to the composer: it isn't the user's draft. Where the user's go back, it stays
 //!   queued with its sender, and it's kept so across a restart (`unsent`).
 //! - Left behind by a turn that stopped or failed, or by a quit, it goes when the thread goes on:
-//!   with the resumed turn, or with the user's next message.
+//!   with the resumed turn, with the user's next message, or with another an agent sends
+//!   (`LiveThread::left_behind`). Opening the thread, or a sub-agent's report there, isn't that.
 //! - It never goes while the thread waits for the user's answer (`NeedsApproval`, or a plan offered
 //!   after its turn): it would answer for them.
 //!
@@ -173,6 +174,25 @@ impl Workspace {
         cx.notify();
     }
 
+    /// `id`'s turn is over, or stopping: what agents sent and is still there waits for the thread to
+    /// go on. Kept so at once (`unsent`).
+    pub(super) fn leave_behind(&mut self, id: &str) {
+        let Some(live) = self.live.get_mut(id) else {
+            return;
+        };
+        if live.queued.iter().any(|q| q.from_agent()) {
+            live.left_behind = true;
+            self.keep_agents_queue();
+        }
+    }
+
+    /// An agent's new message is to go in `id`: what others had sent and was left there may go
+    /// with it.
+    pub(super) fn agents_may_go(&mut self, id: &str) {
+        let live = self.live.entry(id.to_string()).or_default();
+        (live.stopped, live.left_behind) = (false, false);
+    }
+
     /// `message` waits in `id`, last.
     pub(super) fn queue_push(&mut self, id: &str, message: Queued, cx: &mut Context<Self>) {
         let agents = message.from_agent();
@@ -232,10 +252,12 @@ impl Workspace {
             self.update_pause(id, cx, |p| p.queued.insert(ix.min(p.queued.len()), message));
             return;
         }
+        let waits = self.queue_waits(id);
         let live = self.live.entry(id.to_string()).or_default();
         let at = ix.min(live.queued.len());
         live.queued.insert(at, message);
         if agents {
+            live.left_behind |= !waits;
             self.keep_agents_queue();
         }
         self.queue_changed(id, cx);
@@ -327,6 +349,9 @@ impl Workspace {
     ) -> Delivery {
         self.ensure_loaded(id, cx);
         if self.holds_messages(id) {
+            if !self.turn_running(id) {
+                self.agents_may_go(id);
+            }
             self.deliver(id, message, None, false, cx);
             return Delivery::NotReady;
         }
@@ -342,6 +367,10 @@ impl Workspace {
             if stopping && !live.stop_first {
                 self.queue_push(id, message, cx);
                 return Delivery::UserStopped;
+            }
+            if !stopping {
+                // A turn since the one that was stopped or failed.
+                (live.stopped, live.left_behind) = (false, false);
             }
             if when == When::StopFirst && !unsent {
                 live.stop_first = true;
@@ -399,14 +428,17 @@ impl Workspace {
         }
     }
 
-    /// What goes next from `id`'s queue now that a turn has ended well: its first message, what
-    /// agents sent counting as one. `mine`: the user's may go. Agents' may unless the user stopped
-    /// the thread or is being asked something.
+    /// What goes next from `id`'s queue now that a turn has ended well, or the thread is ready: its
+    /// first message, what agents sent counting as one. `mine`: the user's may go. Agents' may
+    /// unless it was left behind, or the user stopped the thread or is being asked something.
     pub(super) fn next_queued(&mut self, id: &str, mine: bool) -> Option<Queued> {
         let live = self.live.get_mut(id)?;
-        let theirs = !live.stopped && live.permissions.is_empty();
-        live.queued = queue::together(std::mem::take(&mut live.queued));
+        let theirs = !live.stopped && !live.left_behind && live.permissions.is_empty();
         let at = (live.queued.iter()).position(|q| if q.from_agent() { theirs } else { mine })?;
+        // One only as it goes: until then each is a row of its own, to send or remove.
+        if live.queued[at].from_agent() {
+            live.queued = queue::together(std::mem::take(&mut live.queued));
+        }
         Some(live.queued.remove(at))
     }
 
@@ -446,6 +478,7 @@ impl Workspace {
         if !theirs.is_empty() {
             let live = self.live.entry(id.to_string()).or_default();
             live.queued.splice(0..0, theirs);
+            live.left_behind |= live.turn_started.is_none();
             self.keep_agents_queue();
             self.queue_changed(id, cx);
         }

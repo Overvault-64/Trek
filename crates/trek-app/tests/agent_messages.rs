@@ -19,8 +19,8 @@ use trek_core::settings::{FollowUp, Settings};
 use trek_core::store::{Item, Store, ToolStatus, Unsent, now_ms};
 use trek_core::{AgentId, Effort, HandHolding, RunState};
 
-/// The name of the thread that sends.
-const SENDER: &str = "Plan the release";
+/// The name of the thread that sends (no word in it the mock plays: it's in what it's given).
+const SENDER: &str = "Release notes";
 
 /// Name thread `id`.
 fn name(trek: &Trek, cx: &mut TestAppContext, id: &str, title: &str) {
@@ -646,6 +646,13 @@ fn a_turn_that_fails_leaves_it_in_line() {
         fail_turn(&trek, cx, &id);
         assert_eq!(trek.run_state(cx, &id), RunState::Failed);
         assert_eq!(trek.composer_text(cx), "then open a pull request");
+        assert_eq!(waiting(&trek, cx, &id), [theirs("Skip the docs.")]);
+        // A turn the agent takes by itself isn't the user going on.
+        trek.update(cx, |ws, cx| {
+            let news = AgentEvent::TextDelta("The watcher says the build broke.".into());
+            ws.apply_events(&id, vec![news], cx)
+        });
+        end_turn(&trek, cx, &id, vec![]);
         assert_eq!(waiting(&trek, cx, &id), [theirs("Skip the docs.")]);
         trek.press(cx, "enter");
         let given = heard(&trek, cx, &id, "Skip the docs.").await;
