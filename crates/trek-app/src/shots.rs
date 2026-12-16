@@ -1423,7 +1423,9 @@ async fn editor_snap(
 /// first live card's page (CSS px from its top left) as AppKit delivers a click, so it's the
 /// user's own to the page and to Trek alike. `artifacts.json` also has `opened` (the links that
 /// would have opened in the browser: a capture run opens none) and `asking` (the hosts cards ask
-/// about).
+/// about). `crash` ends the process the first live card's page runs in, as a crash would; `says
+/// <words>` waits up to 20 s for the line under that page to hold those words, and `says nothing`
+/// for the page to have loaded with no line.
 async fn artifacts(
     ws: &Entity<Workspace>,
     dir: &Path,
@@ -1466,9 +1468,43 @@ async fn artifacts(
                 .timer(Duration::from_millis(700))
                 .await;
         }
+        "crash" => {
+            main.update(cx, |_, window, cx| crate::artifact::crash_page(window, cx))??;
+            // The engine says so, and the page is run again.
+            cx.background_executor()
+                .timer(Duration::from_millis(2000))
+                .await;
+        }
+        says if says.starts_with("says") => {
+            let want = says["says".len()..].trim();
+            let mut got = (false, "");
+            for _ in 0..80 {
+                got = main.update(cx, |_, window, cx| crate::artifact::page_says(window, cx))??;
+                if if want == "nothing" {
+                    got == (true, "")
+                } else {
+                    !got.1.is_empty() && got.1.contains(want)
+                } {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+            }
+            anyhow::ensure!(
+                if want == "nothing" {
+                    got == (true, "")
+                } else {
+                    got.1.contains(want)
+                },
+                "artifacts says {want}: loaded {}, and the line under it is {:?}",
+                got.0,
+                got.1
+            );
+        }
         other => {
             anyhow::bail!(
-                "artifacts: {other:?}? (artifacts [take-keys|lose-keys|press-trek|type-native|click-page <x> <y>])"
+                "artifacts: {other:?}? (artifacts [take-keys|lose-keys|press-trek|type-native|click-page <x> <y>|crash|says <words>|says nothing])"
             )
         }
     }
@@ -3781,6 +3817,27 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     let preview = ide.read(cx).active_preview().ok_or_else(|| anyhow::anyhow!("editor note: no preview in front"))?;
                     let note = preview.read(cx).note_text().unwrap_or_default();
                     anyhow::ensure!(note.contains(text), "editor note: the preview says {note:?}, not {text:?}");
+                }
+                // On a Mac, `editor crash-preview`: the process the preview's page runs in ends, as
+                // in a crash; `editor preview-runs`: it has one (WebKit starts it again by itself).
+                #[cfg(target_os = "macos")]
+                (verb @ ("crash-preview" | "preview-runs"), _) => {
+                    let web = ide
+                        .read(cx)
+                        .active_preview()
+                        .and_then(|p| p.read(cx).web_view())
+                        .ok_or_else(|| anyhow::anyhow!("editor {verb}: no web view in front (open a PDF, a video or a song)"))?;
+                    let web = web.read(cx);
+                    if verb == "crash-preview" {
+                        crate::panels::browser::end_page_process(web.raw()).map_err(|e| anyhow::anyhow!("editor crash-preview: {e}"))?;
+                    } else {
+                        anyhow::ensure!(crate::panels::browser::page_process(web.raw()) > 0, "editor preview-runs: the preview's page has no process, so it's blank");
+                        // Every view but the Browser's and a card's has wry's delegate as it is:
+                        // with this method on its class, WebKit would leave their pages dead.
+                        let touched = objc2::runtime::AnyClass::get(c"WryNavigationDelegate")
+                            .is_some_and(|c| c.responds_to(objc2::sel!(webViewWebContentProcessDidTerminate:)));
+                        anyhow::ensure!(!touched, "editor preview-runs: wry's own delegate class was changed");
+                    }
                 }
                 ("chat", "new") => ws.update(cx, |ws, cx| ws.ide_new_chat(cx)),
                 ("chat", r) if r.starts_with("send ") => ws.update(cx, |ws, cx| ws.send_in(&crate::workspace::Scope::Ide, r["send ".len()..].to_string(), vec![], cx)),

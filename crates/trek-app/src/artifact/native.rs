@@ -114,6 +114,11 @@ pub struct NativeSurface {
     web: wry::WebView,
     clip: platform::Clip,
     shown: Option<Placement>,
+    /// Where the page's document is served from (`origin`): `run_again` goes there.
+    home: String,
+    /// What hears the page's process end: the view holds it weakly.
+    #[cfg(target_os = "macos")]
+    _ending: Option<objc2::rc::Retained<platform::Ending>>,
     /// Linux: when GTK last handed the view a button or a key.
     #[cfg(target_os = "linux")]
     clicked: Rc<std::cell::Cell<Option<std::time::Instant>>>,
@@ -141,6 +146,7 @@ impl NativeSurface {
         let ended = events.clone();
         let (t1, t2, t3, t4) = (events.clone(), events.clone(), events.clone(), events);
         let nav_origin = origin.clone();
+        let home = format!("{origin}/");
         // A profile of the artifacts' own, beside the Browser panel's and not in it: a page an
         // agent wrote shares no cookies, logins or storage with the user's own browsing.
         #[cfg(windows)]
@@ -164,7 +170,7 @@ impl NativeSurface {
             .with_focused(false)
             .with_background_color((background.0, background.1, background.2, 255));
         let web = builder
-            .with_url(format!("{origin}/"))
+            .with_url(&home)
             .with_visible(true)
             .with_devtools(cfg!(debug_assertions))
             .with_incognito(true)
@@ -216,7 +222,9 @@ impl NativeSurface {
         platform::harden(&web);
         #[cfg(windows)]
         platform::watch(&web, watched.0, watched.1);
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let _ending = platform::watch_end(&web, ended);
+        #[cfg(target_os = "linux")]
         platform::watch_end(&web, ended);
         #[cfg(target_os = "linux")]
         let clicked = platform::watch_clicks(&web);
@@ -224,6 +232,9 @@ impl NativeSurface {
             web,
             clip,
             shown: None,
+            home,
+            #[cfg(target_os = "macos")]
+            _ending,
             #[cfg(target_os = "linux")]
             clicked,
         })
@@ -286,6 +297,12 @@ impl Surface for NativeSurface {
         let _ = self.web.reload();
     }
 
+    fn run_again(&self) {
+        // To its address, not a reload: a page whose process ended before it had loaded leaves
+        // the engine with nothing to reload.
+        let _ = self.web.load_url(&self.home);
+    }
+
     fn snapshot(&self) -> Option<async_channel::Receiver<Result<Vec<u8>, String>>> {
         platform::snapshot(&self.web)
     }
@@ -323,6 +340,11 @@ impl Surface for NativeSurface {
     #[cfg(feature = "shots")]
     fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
         platform::click_at(&self.web, x, y)
+    }
+
+    #[cfg(feature = "shots")]
+    fn end_process(&self) -> Result<usize, String> {
+        crate::panels::browser::end_page_process(&self.web)
     }
 }
 
@@ -373,10 +395,12 @@ pub fn page_has_keys(window: &gpui_kit::Window) -> bool {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{Parent, Placement};
-    use objc2::msg_send;
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{MainThreadMarker, MainThreadOnly as _};
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
+    use objc2::{
+        AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly as _, define_class,
+        msg_send,
+    };
     use objc2_app_kit::NSView;
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use std::ptr::NonNull;
@@ -721,57 +745,74 @@ mod platform {
         "DNSPrefetchingEnabled",
     ];
 
-    thread_local! {
-        /// Where each view's card hears from, by its address (`watch_end`).
-        static ENDS: std::cell::RefCell<
-            std::collections::HashMap<usize, async_channel::Sender<super::Event>>,
-        > = Default::default();
+    /// What `Ending` answers with, and what it stands in front of.
+    pub struct EndingIvars {
+        events: async_channel::Sender<super::Event>,
+        /// The view's own delegate, which gets every call but the one answered here.
+        inner: Retained<AnyObject>,
     }
 
-    /// Report the page's process ending. wry's navigation delegate has no word for it, so it's
-    /// given WebKit's own method for it, and handed to the view again: WebKit notes which methods
-    /// a delegate has as it's set.
-    pub fn watch_end(web: &wry::WebView, events: async_channel::Sender<super::Event>) {
-        use objc2::runtime::{AnyClass, Imp, Sel};
-        use wry::WebViewExtMacOS as _;
-        extern "C-unwind" fn ended(_: &AnyObject, _: Sel, view: *mut AnyObject) {
-            let view = view as usize;
-            ENDS.with(|ends| {
-                // Cards that have gone take their senders with them.
-                let mut ends = ends.borrow_mut();
-                ends.retain(|_, tx| !tx.is_closed());
-                if let Some(tx) = ends.get(&view) {
-                    let _ = tx.try_send(super::Event::Ended);
-                }
-            });
-        }
-        let view = web.webview();
-        ENDS.with(|ends| {
-            let mut ends = ends.borrow_mut();
-            ends.retain(|_, tx| !tx.is_closed());
-            ends.insert(&*view as *const _ as usize, events);
-        });
-        let method = objc2::sel!(webViewWebContentProcessDidTerminate:);
-        // SAFETY: the view's own delegate, on the main thread. The method is added to its class
-        // once, with the types WKNavigationDelegate gives it (void, the delegate, the selector,
-        // the view).
-        unsafe {
-            let delegate: *mut AnyObject = msg_send![&*view, navigationDelegate];
-            let Some(delegate) = delegate.as_ref() else {
-                return;
-            };
-            let has: bool = msg_send![delegate, respondsToSelector: method];
-            if !has {
-                let imp: Imp = std::mem::transmute::<
-                    extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
-                    Imp,
-                >(ended);
-                let class: *const AnyClass = delegate.class();
-                objc2::ffi::class_addMethod(class.cast_mut(), method, imp, c"v@:@".as_ptr());
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements; the ivars are dropped with the object.
+        #[unsafe(super(NSObject))]
+        #[name = "TrekArtifactNavigationDelegate"]
+        #[ivars = EndingIvars]
+        /// One page's navigation delegate: wry's own, which it passes every call on to, with a
+        /// word to the card when the page's process ends. An object of its own for each page,
+        /// and wry's class left alone: WebKit loads a page again by itself after its process
+        /// ends unless its delegate has this method, so the method on wry's class would leave
+        /// every other view made with it (a file's preview, a plugin's page) blank.
+        pub struct Ending;
+
+        impl Ending {
+            #[unsafe(method(respondsToSelector:))]
+            fn responds_to(&self, sel: Sel) -> bool {
+                // SAFETY: NSObject's own method, with its own types.
+                let own: bool = unsafe { msg_send![super(self), respondsToSelector: sel] };
+                own || unsafe { msg_send![&*self.ivars().inner, respondsToSelector: sel] }
             }
-            let none: *mut AnyObject = std::ptr::null_mut();
-            let _: () = msg_send![&*view, setNavigationDelegate: none];
-            let _: () = msg_send![&*view, setNavigationDelegate: delegate];
+
+            #[unsafe(method(forwardingTargetForSelector:))]
+            fn forwarding_target(&self, _sel: Sel) -> *mut AnyObject {
+                Retained::as_ptr(&self.ivars().inner).cast_mut()
+            }
+
+            #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+            fn ended(&self, _view: *mut AnyObject) {
+                let _ = self.ivars().events.try_send(super::Event::Ended);
+            }
+        }
+
+        unsafe impl NSObjectProtocol for Ending {}
+    );
+
+    impl Ending {
+        /// In front of `inner`, telling `events` when the page's process ends.
+        pub fn new(
+            inner: Retained<AnyObject>,
+            events: async_channel::Sender<super::Event>,
+        ) -> Retained<Self> {
+            let this = Self::alloc().set_ivars(EndingIvars { events, inner });
+            // SAFETY: NSObject's `init`.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// Report the page's process ending: the view's delegate is put behind one of Trek's
+    /// (`Ending`). WebKit holds a delegate weakly, so what this returns is kept with the view.
+    pub fn watch_end(
+        web: &wry::WebView,
+        events: async_channel::Sender<super::Event>,
+    ) -> Option<Retained<Ending>> {
+        use wry::WebViewExtMacOS as _;
+        let view = web.webview();
+        // SAFETY: the live view's own delegate, on the main thread; WebKit notes which methods a
+        // delegate has as it's set, and `Ending` answers for wry's as well as its own.
+        unsafe {
+            let inner: Option<Retained<AnyObject>> = msg_send![&*view, navigationDelegate];
+            let ending = Ending::new(inner?, events);
+            let _: () = msg_send![&*view, setNavigationDelegate: &*ending];
+            Some(ending)
         }
     }
 
@@ -1112,8 +1153,9 @@ mod platform {
                     };
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                     args.ProcessFailedKind(&mut kind)?;
-                    // The page's own process: it exited (1) or stopped responding (2).
-                    if matches!(kind.0, 1 | 2) {
+                    // The page's own process exited. One that only stopped responding (2) may be
+                    // hard at work, and its page isn't taken from it.
+                    if kind.0 == 1 {
                         let _ = ended.try_send(super::Event::Ended);
                     }
                     Ok(())
@@ -1456,6 +1498,63 @@ mod platform {
 
     pub fn snapshot(_: &wry::WebView) -> Option<async_channel::Receiver<Result<Vec<u8>, String>>> {
         None
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod delegate_tests {
+    use super::{Event, platform::Ending};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+    use objc2::{AnyThread as _, ClassType as _, DefinedClass as _, define_class, msg_send, sel};
+    use std::cell::Cell;
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing requirements.
+        #[unsafe(super(NSObject))]
+        #[name = "TrekTestSharedNavigationDelegate"]
+        #[ivars = Cell<usize>]
+        /// A delegate as wry's is: one class for every view, with no word for a process ending.
+        struct Shared;
+
+        impl Shared {
+            #[unsafe(method(webView:didFinishNavigation:))]
+            fn finished(&self, _view: *mut AnyObject, _navigation: *mut AnyObject) {
+                self.ivars().set(self.ivars().get() + 1);
+            }
+        }
+
+        unsafe impl NSObjectProtocol for Shared {}
+    );
+
+    /// A page's delegate hears its process end and passes everything else on, and the class it
+    /// stands in front of is left as it was: WebKit loads a page again by itself only if its
+    /// delegate's class has no such method, and every other view shares wry's.
+    #[test]
+    fn a_pages_end_is_heard_without_touching_the_class_other_views_share() {
+        let ends = sel!(webViewWebContentProcessDidTerminate:);
+        let shared = Shared::alloc().set_ivars(Cell::new(0));
+        // SAFETY: NSObject's `init`.
+        let shared: Retained<Shared> = unsafe { msg_send![super(shared), init] };
+        let (tx, rx) = async_channel::unbounded();
+        // SAFETY: an instance of a class of this module's is an object.
+        let inner: Retained<AnyObject> = unsafe { Retained::cast_unchecked(shared.clone()) };
+        let ending = Ending::new(inner, tx);
+
+        assert!(ending.respondsToSelector(ends));
+        assert!(ending.respondsToSelector(sel!(webView:didFinishNavigation:)));
+        assert!(!ending.respondsToSelector(sel!(webView:didCommitNavigation:)));
+        let none: *mut AnyObject = std::ptr::null_mut();
+        // SAFETY: both take objects, which may be nil here, and return nothing.
+        unsafe {
+            let _: () = msg_send![&*ending, webView: none, didFinishNavigation: none];
+            let _: () = msg_send![&*ending, webViewWebContentProcessDidTerminate: none];
+        }
+        assert_eq!(shared.ivars().get(), 1);
+        assert!(matches!(rx.try_recv(), Ok(Event::Ended)));
+
+        assert!(!shared.respondsToSelector(ends));
+        assert!(!Shared::class().responds_to(ends));
     }
 }
 

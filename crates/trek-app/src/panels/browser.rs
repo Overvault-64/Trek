@@ -1990,6 +1990,36 @@ fn extract_title(html: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
+/// End the process web view `wv`'s page runs in, as a crash would (the capture build's `artifacts
+/// crash` and `editor crash-preview`). How many ended.
+#[cfg(all(feature = "shots", any(target_os = "macos", windows)))]
+pub fn end_page_process(wv: &wry::WebView) -> Result<usize, String> {
+    native::end_page_process(wv)
+}
+
+#[cfg(all(feature = "shots", target_os = "linux"))]
+pub fn end_page_process(wv: &wry::WebView) -> Result<usize, String> {
+    webkitgtk::end_page_process(wv)
+}
+
+/// The process web view `wv`'s page runs in, as WebKit has it (0: none, so nothing is drawn).
+#[cfg(all(feature = "shots", target_os = "macos"))]
+pub fn page_process(wv: &wry::WebView) -> i32 {
+    use objc2::{msg_send, sel};
+    use wry::WebViewExtMacOS as _;
+    let view = wv.webview();
+    // SAFETY: the live view, on the main thread; the selector (WebKit's own, which its tests
+    // use) is asked for first, takes nothing and returns a `pid_t`.
+    unsafe {
+        let can: bool = msg_send![&*view, respondsToSelector: sel!(_webProcessIdentifier)];
+        if can {
+            msg_send![&*view, _webProcessIdentifier]
+        } else {
+            0
+        }
+    }
+}
+
 /// A web view's page as a PNG, WebView2 drawing it (the editor's previews for `shots`, and the
 /// snapshots interactive artifacts stand in with).
 #[cfg(windows)]

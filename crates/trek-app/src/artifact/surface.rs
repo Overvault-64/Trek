@@ -31,6 +31,8 @@ pub trait Surface {
     fn eval(&self, js: &str);
     /// Load the document again.
     fn reload(&self);
+    /// Load the document anew after the process its page ran in ended.
+    fn run_again(&self);
     /// Its page as it looks now, to stand in for it while it's hidden or covered: an encoded image
     /// (TIFF or PNG, `native::decode`) at the device's pixels, delivered later. `None` when the
     /// platform can't.
@@ -52,6 +54,12 @@ pub trait Surface {
     #[cfg(feature = "shots")]
     fn click_at(&self, _x: f64, _y: f64) -> Result<(), String> {
         Err("this view takes no clicks from here".into())
+    }
+    /// The capture build's `artifacts crash`: end the process the page runs in, as a crash would.
+    /// How many were ended.
+    #[cfg(feature = "shots")]
+    fn end_process(&self) -> Result<usize, String> {
+        Err("this view has no process to end".into())
     }
     /// The page takes the keys, as a click in it does (tests, and the capture build's
     /// `artifacts take-keys`).
