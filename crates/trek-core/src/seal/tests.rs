@@ -896,12 +896,57 @@ fn what_starts_a_bot_is_a_change_and_what_it_started_on_isnt() {
     }
     let says = facts::bot_may(&mine);
     assert!(says.iter().any(|l| l.starts_with("When something is due")));
-    // A list that still has the two that Trek sets itself asks nothing.
+    // Since when it counts: Trek moves that on, or puts it at rest. Never back, which would have
+    // it start on what was there before.
+    let since = |from: i64| with(&|e| e.watches.get_mut(&On::Deadline).unwrap().from = from);
+    let from = |b: &Bot| {
+        let events = b.trek.as_ref().unwrap().events.as_ref().unwrap();
+        events.watch(On::Deadline).from
+    };
+    let list_since = |from: i64| list(&[since(from)]);
+    for (on_list, in_file, runs) in [(5, 9, 9), (5, 5, 5), (5, 0, 0), (0, 9, 0), (0, 0, 0)] {
+        let found = facts::bots(vec![since(in_file)], &list_since(on_list));
+        assert!(found.changed.is_empty(), "{on_list} {in_file}");
+        assert_eq!(from(&found.run[0]), runs, "{on_list} {in_file}");
+    }
+    let found = facts::bots(vec![since(4)], &list_since(5));
+    assert_eq!((found.changed.len(), from(&found.run[0])), (1, 5));
+    // Trek from before kept in the list what it read, too.
     let mut older = record.clone();
     let t = older.bots[0].trek.as_mut().unwrap();
     let watches = &mut t.events.as_mut().unwrap().watches;
-    watches.get_mut(&On::Deadline).unwrap().from = 3;
+    watches.get_mut(&On::Deadline).unwrap().sources = vec!["calendar".into()];
     assert!(facts::bots(vec![mine], &older).changed.is_empty());
+}
+
+/// Another organization's project of the same name is told apart, and the limit is the one that
+/// holds.
+#[test]
+fn the_owner_is_told_which_project_and_how_often() {
+    use crate::bots::events::{Events, On, Watch};
+    use crate::staff::digest::Pick;
+    let of = |project: &str, most: u8| {
+        let mut b = ada();
+        let pick = Pick {
+            id: project.into(),
+            label: "kite".into(),
+            ..Default::default()
+        };
+        let watch = Watch {
+            on: true,
+            pick: Some(pick),
+            ..Default::default()
+        };
+        b.trek.as_mut().unwrap().events = Some(Events {
+            watches: [(On::Error, watch)].into(),
+            most,
+            ..Default::default()
+        });
+        b
+    };
+    let says = facts::bot_changes(&of("fir/kite", 4), &of("oak/kite", 0));
+    assert!(says[0].contains("an error in kite (oak/kite) has happened more than 50 times"));
+    assert_eq!(says[1], "It starts by itself at most 1 time a day");
 }
 
 /// A list from before bots could start by themselves: nothing is asked of who updates, and a

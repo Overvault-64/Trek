@@ -238,8 +238,7 @@ pub fn threads_since(to: &mut Bot, had: &Bot, ran: &Bot) {
 /// as when the owner changes it in Trek.
 pub fn watch_afresh(b: &mut Bot, had: &Bot) {
     let had = (had.trek.as_ref().and_then(|t| t.events.clone())).unwrap_or_default();
-    let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
-    for (on, w) in events.into_iter().flat_map(|e| &mut e.watches) {
+    for (on, w) in watches_mut(b) {
         if !w.same(&had.watch(*on)) {
             w.rest();
         }
@@ -281,9 +280,7 @@ fn take_noise(b: &mut Bot, from: Option<&Bot>) {
                 w.failed = f.and_then(|f| f.failed.clone());
                 w.seen = f.map(|f| f.seen.clone()).unwrap_or_default();
                 w.full = f.is_some_and(|f| f.full);
-                // Since when it counts, and what it read then: Trek sets both as a source goes
-                // and comes back. What the bot was given is in its access.
-                w.from = f.map_or(0, |f| f.from);
+                // Which it read then. What the bot was given is in its access.
                 w.sources = f.map(|f| f.sources.clone()).unwrap_or_default();
             }
         }
@@ -309,6 +306,43 @@ pub struct Bots {
     pub back: Vec<String>,
 }
 
+/// `b` as the file has it, to be run, if it decides what the list's `kept` does.
+///
+/// Since when a watch counts is as good as the list's where it's later: Trek moves it on as a
+/// source goes and comes back, and may have been closed before that was on the list too. Earlier,
+/// what the owner never asked for would count.
+fn agreed(kept: &Bot, mut b: Bot) -> Result<Bot, Bot> {
+    let watches = |b: &Bot| {
+        let events = b.trek.as_ref().and_then(|t| t.events.as_ref());
+        events.map(|e| e.watches.clone()).unwrap_or_default()
+    };
+    // The list's may be from a Trek that kept more in it than decides anything.
+    let (list, mut file) = (deciding(kept), deciding(&b));
+    let since = watches(&list);
+    for (on, w) in watches_mut(&mut file) {
+        if let Some(l) = since.get(on)
+            && (w.from == 0 || l.from == 0 || w.from >= l.from)
+        {
+            w.from = l.from;
+        }
+    }
+    if list != file {
+        return Err(b);
+    }
+    // At rest on the list: whatever the file says, it counts from when it's next read.
+    for (on, w) in watches_mut(&mut b) {
+        if since.get(on).is_some_and(|l| l.from == 0) {
+            w.from = 0;
+        }
+    }
+    Ok(b)
+}
+
+fn watches_mut(b: &mut Bot) -> impl Iterator<Item = (&On, &mut Watch)> {
+    let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
+    events.into_iter().flat_map(|e| &mut e.watches)
+}
+
 pub fn bots(file: Vec<Bot>, record: &Record) -> Bots {
     let mut out = Bots::default();
     let mut seen = BTreeSet::new();
@@ -317,12 +351,13 @@ pub fn bots(file: Vec<Bot>, record: &Record) -> Bots {
             None => out.unknown.push(b),
             // A second one under a known bot's id is nobody's.
             Some(_) if !seen.insert(b.id.clone()) => {}
-            // The list's may be from a Trek that kept more in it than decides anything.
-            Some(kept) if deciding(kept) == deciding(&b) => out.run.push(b),
-            Some(kept) => {
-                out.run.push(with_the_rest_of(kept, &b));
-                out.changed.push(b);
-            }
+            Some(kept) => match agreed(kept, b) {
+                Ok(b) => out.run.push(b),
+                Err(b) => {
+                    out.run.push(with_the_rest_of(kept, &b));
+                    out.changed.push(b);
+                }
+            },
         }
     }
     for kept in &record.bots {
@@ -349,7 +384,12 @@ pub fn bots_to_save(run: &[Bot], unknown: &[Bot], changed: &[Bot]) -> Vec<Bot> {
 fn starts_on((on, w): (&On, &Watch)) -> String {
     let when = match (on, &w.pick, &w.mailbox) {
         (On::Error, Some(p), _) => {
-            let name = if p.label.is_empty() { &p.id } else { &p.label };
+            // Two organizations may each have one by the same name.
+            let name = match p.label.as_str() {
+                "" => p.id.clone(),
+                label if label == p.id => p.id.clone(),
+                label => format!("{label} ({})", p.id),
+            };
             let over = w.over();
             format!("an error in {name} has happened more than {over} times")
         }
@@ -406,11 +446,9 @@ pub fn bot_may(b: &Bot) -> Vec<String> {
         if let Some(e) = &t.events {
             out.extend(e.watches.iter().filter(|(_, w)| w.on).map(starts_on));
             if e.watches.values().any(|w| w.on) {
-                let times = if e.most == 1 { "time" } else { "times" };
-                out.push(format!(
-                    "It starts by itself at most {} {times} a day",
-                    e.most
-                ));
+                let most = e.most.max(1);
+                let times = if most == 1 { "time" } else { "times" };
+                out.push(format!("It starts by itself at most {most} {times} a day"));
             }
         }
     }
