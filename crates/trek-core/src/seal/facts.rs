@@ -9,7 +9,7 @@ use crate::bots::access::{self, Access, Grant};
 use crate::bots::events::On;
 use crate::bots::gateway::Person;
 use crate::bots::group::Group;
-use crate::bots::store::Bot;
+use crate::bots::store::{Bot, TrekBot};
 use crate::permission_rules::{PermissionRule, RuleAction};
 use crate::settings::Settings;
 use crate::types::HandHolding;
@@ -212,15 +212,37 @@ pub fn threads_since(to: &mut Bot, had: &Bot, ran: &Bot) {
             }
         }
     }
-    let (Some(to), Some(had), Some(ran)) = (&mut to.trek, &had.trek, &ran.trek) else {
+    let (Some(had), Some(ran)) = (&had.trek, &ran.trek) else {
         return;
     };
+    let of = |t: &TrekBot| t.events.clone().unwrap_or_default().threads;
+    let (had_by_events, by_events) = (of(had), of(ran));
+    let new = |had: &[String], ran: &[String]| ran.iter().any(|t| !had.contains(t));
+    if !new(&had.threads, &ran.threads)
+        && !new(&had.others, &ran.others)
+        && !new(&had_by_events, &by_events)
+    {
+        return;
+    }
+    // Also where the edit has nothing left of it.
+    let to = to.trek.get_or_insert_default();
     add(&mut to.threads, &had.threads, &ran.threads);
     add(&mut to.others, &had.others, &ran.others);
-    let of = |t: &crate::bots::store::TrekBot| t.events.clone().unwrap_or_default().threads;
-    let (had, ran) = (of(had), of(ran));
-    if ran.iter().any(|t| !had.contains(t)) {
-        add(&mut to.events.get_or_insert_default().threads, &had, &ran);
+    if new(&had_by_events, &by_events) {
+        let events = to.events.get_or_insert_default();
+        add(&mut events.threads, &had_by_events, &by_events);
+    }
+}
+
+/// What `b` watches for and `had` didn't, or not there, starts afresh: what's there already is old,
+/// as when the owner changes it in Trek.
+pub fn watch_afresh(b: &mut Bot, had: &Bot) {
+    let had = (had.trek.as_ref().and_then(|t| t.events.clone())).unwrap_or_default();
+    let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
+    for (on, w) in events.into_iter().flat_map(|e| &mut e.watches) {
+        if !w.same(&had.watch(*on)) {
+            w.rest();
+        }
     }
 }
 

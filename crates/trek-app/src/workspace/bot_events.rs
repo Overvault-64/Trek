@@ -130,11 +130,14 @@ impl Workspace {
             }
     }
 
-    /// Whether bot `id` still watches for `on` as it did when `was` was asked for, and has what
-    /// that reads. Other reading came first, which may have taken a while.
+    /// Whether bot `id` still watches for `on` as it did when `was` was asked for, has what that
+    /// reads, and isn't paused or at a limit. Other reading came first, which may have taken a while.
     fn event_still(&self, id: &str, on: On, was: &Watch) -> bool {
         let now = self.bot_events(id).watch(on);
-        now.same(was) && self.event_has(id, on, &now)
+        now.same(was)
+            && self.event_has(id, on, &now)
+            && self.bot(id).is_some_and(|b| !self.bot_halted(b))
+            && self.events_held(id).is_none()
     }
 
     /// Who connection `mailbox` is signed in as; empty where its sign-in doesn't say.
@@ -649,7 +652,7 @@ impl Workspace {
             return;
         }
         self.staff_count_spend();
-        if self.events_halted(&id).is_some() {
+        if self.events_held(&id).is_some() {
             return;
         }
         self.bots.events.looked.insert(id.clone(), now);
@@ -672,7 +675,7 @@ impl Workspace {
     fn events_read(&mut self, id: &str, got: Vec<Got>, now: i64, at: i64, cx: &mut Context<Self>) {
         // Paused, or at its limit, meanwhile: nothing counts as seen.
         self.staff_count_spend();
-        if self.bot(id).is_none_or(|b| self.bot_halted(b)) || self.events_halted(id).is_some() {
+        if self.bot(id).is_none_or(|b| self.bot_halted(b)) || self.events_held(id).is_some() {
             self.bots.events.looked.remove(id);
             return;
         }
@@ -688,6 +691,7 @@ impl Workspace {
             let learning = w.looked.is_none() && on != On::Recruiter;
             // Turned off, set anew or taken from the bot while it was read.
             if !w.same(&was)
+                || matches!(&read, Err(why) if why == CHANGED)
                 || !w.ready(on)
                 || !self.event_has(id, on, &w)
                 || w.sources != self.event_sources(id, on)
@@ -774,6 +778,9 @@ impl Workspace {
     }
 }
 
+/// Something wasn't read after all: it was changed, or the bot stopped, since it was asked for.
+const CHANGED: &str = "It was changed meanwhile.";
+
 /// Read each of `asks` for bot `id`, off the main thread.
 async fn read(
     this: &WeakEntity<Workspace>,
@@ -783,7 +790,6 @@ async fn read(
     cx: &mut AsyncApp,
 ) -> Vec<Got> {
     let gone = || "Trek is closing.".to_string();
-    const CHANGED: &str = "What it looks in was changed meanwhile.";
     // The calendar is read once for both.
     let due = asks.iter().any(|a| a.on == On::Deadline);
     let day = match due || asks.iter().any(|a| a.on == On::Clash) {

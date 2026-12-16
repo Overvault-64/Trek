@@ -123,10 +123,7 @@ impl Workspace {
         let due: Vec<String> = self
             .resumable(now, |o| o.turn.may_auto_resume())
             .into_iter()
-            .filter(|id| {
-                !self.event_thread(id)
-                    || (self.bot_of_thread(id)).is_some_and(|b| self.events_halted(&b).is_none())
-            })
+            .filter(|id| self.resumes_by_itself(id))
             .filter(|id| {
                 self.thread(id).is_none_or(|t| {
                     trek_core::google::check(
@@ -154,12 +151,22 @@ impl Workspace {
                     message,
                     undo: None,
                 });
+                ws.staff_count_spend();
                 for id in due {
-                    ws.resume_interrupted(&id, cx);
+                    if ws.resumes_by_itself(&id) {
+                        ws.resume_interrupted(&id, cx);
+                    }
                 }
             });
         });
         self.keep(task);
+    }
+
+    /// Whether what was cut off in `id` may go on unasked: not what an event started, while events
+    /// start nothing for its bot.
+    fn resumes_by_itself(&self, id: &str) -> bool {
+        !self.event_thread(id)
+            || (self.bot_of_thread(id)).is_some_and(|b| self.events_held(&b).is_none())
     }
 
     /// The threads Resume all covers that also pass `and`, oldest first.

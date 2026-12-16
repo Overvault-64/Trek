@@ -94,9 +94,9 @@ pub struct Staff {
     /// Limits the owner raised: the day, whose ([`ALL`]), and by how much.
     #[serde(default)]
     pub raises: Vec<(String, String, f64)>,
-    /// What bots that were removed had spent, on the day: it stays part of everyone's.
+    /// The day, and the threads of the bots removed on it: what they used stays part of everyone's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gone: Option<(String, f64)>,
+    pub gone: Option<(String, Vec<String>)>,
     /// What the owner was told about limits: the day and what (`bot id` or [`ALL`], `near` or
     /// `reached`), so it's said once.
     #[serde(default)]
@@ -941,15 +941,19 @@ impl Staff {
             .sum::<f64>()
     }
 
-    /// A bot that spent `usd` on `day` is removed.
-    pub fn went(&mut self, day: &str, usd: f64) {
-        let before = self.gone_spent(day);
-        self.gone = Some((day.to_string(), before + usd));
+    /// A bot that worked in `threads` is removed on `day`.
+    pub fn went(&mut self, day: &str, threads: Vec<String>) {
+        let mut all = self.gone_on(day).to_vec();
+        all.extend(threads);
+        self.gone = Some((day.to_string(), all));
     }
 
-    /// What bots removed on `day` had spent on it.
-    pub fn gone_spent(&self, day: &str) -> f64 {
-        (self.gone.as_ref()).map_or(0., |(d, usd)| if d == day { *usd } else { 0. })
+    /// The threads of the bots removed on `day`.
+    pub fn gone_on(&self, day: &str) -> &[String] {
+        match &self.gone {
+            Some((d, threads)) if d == day => threads,
+            _ => &[],
+        }
     }
 
     pub fn raise(&mut self, who: &str, day: &str) {
@@ -1401,14 +1405,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn what_removed_bots_spent_counts_for_its_day() {
+    fn a_removed_bots_threads_count_for_the_day() {
         let mut s = Staff::default();
-        s.went("2026-12-16", 5.);
-        s.went("2026-12-16", 2.5);
-        assert_eq!(s.gone_spent("2026-12-16"), 7.5);
-        assert_eq!(s.gone_spent("2026-12-17"), 0.);
-        s.went("2026-12-17", 1.);
-        assert_eq!(s.gone_spent("2026-12-17"), 1.);
+        s.went("2026-12-16", vec!["a".into()]);
+        s.went("2026-12-16", vec!["b".into()]);
+        assert_eq!(s.gone_on("2026-12-16"), ["a", "b"]);
+        assert!(s.gone_on("2026-12-17").is_empty());
+        s.went("2026-12-17", vec!["c".into()]);
+        assert_eq!(s.gone_on("2026-12-17"), ["c"]);
     }
 
     fn staff() -> (Staff, String) {

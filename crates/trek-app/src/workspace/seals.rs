@@ -355,11 +355,17 @@ impl Workspace {
     pub(super) fn bots_for_the_file(&self) -> Vec<Bot> {
         let mut file = facts::bots_to_save(&self.bots.bots, &self.seal.bots, &self.seal.changed);
         for b in &mut file {
-            if self.seal.changed.iter().any(|c| c.id == b.id) {
+            if self.seal_edit_waits(&b.id) {
                 self.seal_threads_since(b);
             }
         }
         file
+    }
+
+    /// Whether an edit of bot `id` waits for the owner. The file keeps the edit till then, with
+    /// nothing in it of what an event started.
+    pub(super) fn seal_edit_waits(&self, id: &str) -> bool {
+        self.seal.changed.iter().any(|c| c.id == id)
     }
 
     /// What Trek's bot `edit` is an edit of got to work in since the edit was found is `edit`'s
@@ -569,6 +575,7 @@ impl Workspace {
                 if let Some(had) = &had {
                     let mut kept = facts::with_the_rest_of(b, had);
                     self.seal_threads_since(&mut kept);
+                    facts::watch_afresh(&mut kept, had);
                     if let Some(now) = self.bot_mut(&b.id) {
                         *now = kept;
                     }

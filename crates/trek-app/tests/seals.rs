@@ -385,7 +385,11 @@ fn a_thread_started_while_an_edit_waits_stays_the_bots() {
         let ws = start(cx, &db);
         let asked = waits(&ws, cx);
         assert_eq!(asked.len(), 1, "the edit still waits");
+        // Nor is anything started: what it started on couldn't be kept in the file.
+        let held = |cx: &TestAppContext| ws.read_with(cx, |ws, _| ws.events_held(&id));
+        assert!(held(cx).expect("a reason").contains("outside Trek"));
         ws.update(cx, |ws, cx| ws.seal_keep(&asked[0], cx));
+        assert_eq!(held(cx), None);
         ws.read_with(cx, |ws, _| {
             assert_eq!(ws.bot_events(&id).threads, ["by-an-event"]);
             let held = ws.thread_bot("by-an-event").expect("the bot's");

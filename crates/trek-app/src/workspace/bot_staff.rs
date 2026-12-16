@@ -63,6 +63,8 @@ pub struct StaffState {
     /// The same for the Trek bots that aren't on the staff and may start by themselves
     /// (`super::bot_events`): what they spend counts where an event starts work.
     apart: HashMap<String, f64>,
+    /// And by the bots removed today.
+    gone: f64,
     /// The day (its midnight) that was counted for.
     counted: i64,
     /// What each thread's running turn has used so far, in dollars, and when it was told
@@ -599,6 +601,7 @@ impl Workspace {
         }
         self.bots.staff.spent = spent;
         self.bots.staff.apart = apart;
+        self.bots.staff.gone = self.spent_in(self.staff().gone_on(&today()), since);
         self.bots.staff.counted = since;
     }
 
@@ -608,11 +611,10 @@ impl Workspace {
         if !self.bot(id).is_some_and(counts) {
             return;
         }
-        let spent = self.bot_spent_since(id, midnight());
-        if spent > 0. {
-            self.bots.staff.staff.went(&today(), spent);
-            self.staff_save();
-        }
+        // Its threads and not a sum: what's under way says what it used only once it has stopped.
+        let threads = self.bot_every_thread(id);
+        self.bots.staff.staff.went(&today(), threads);
+        self.staff_save();
     }
 
     /// A new day clears what was spent: nobody stays at yesterday's limit.
@@ -624,7 +626,11 @@ impl Workspace {
 
     /// What bot `id` spent since `since`, over all its threads.
     fn bot_spent_since(&self, id: &str, since: i64) -> f64 {
-        let threads = self.bot_every_thread(id);
+        self.spent_in(&self.bot_every_thread(id), since)
+    }
+
+    /// What was spent in `threads` since `since`.
+    fn spent_in(&self, threads: &[String], since: i64) -> f64 {
         // Turns under way, as far as their agents have said.
         let running: f64 = threads
             .iter()
@@ -634,7 +640,7 @@ impl Workspace {
             .sum();
         let rows: Vec<UsageRow> = self
             .store
-            .usage_of(&threads)
+            .usage_of(threads)
             .unwrap_or_default()
             .into_iter()
             .filter(|r| r.at >= since)
@@ -670,7 +676,7 @@ impl Workspace {
         }
         let all = self.staff_money(ALL).0
             + self.bots.staff.apart.values().sum::<f64>()
-            + self.staff().gone_spent(&today());
+            + self.bots.staff.gone;
         let own = self.bots.staff.apart.get(id).copied().unwrap_or(0.);
         [(id, own), (ALL, all)]
             .into_iter()
@@ -688,6 +694,16 @@ impl Workspace {
                     )
                 })
             })
+    }
+
+    /// Why bot `id` starts nothing by itself now, in words: [`Self::events_halted`], or an edit of
+    /// it waits for the owner, who may have more to look at than that.
+    pub fn events_held(&self, id: &str) -> Option<String> {
+        if self.seal_edit_waits(id) {
+            let why = "It starts nothing by itself until you've looked at what was changed in it outside Trek.";
+            return Some(why.into());
+        }
+        self.events_halted(id)
     }
 
     /// As if bot `id` was last counted yesterday, at `usd`, for tests.
@@ -996,7 +1012,7 @@ impl Workspace {
         let bot = self.bot_of_thread(t);
         let halted = (bot.as_ref()).is_some_and(|b| {
             self.staff_halted(b).is_some()
-                || (self.event_thread(t) && self.events_halted(b).is_some())
+                || (self.event_thread(t) && self.events_held(b).is_some())
         });
         if !stopped && !halted {
             return false;

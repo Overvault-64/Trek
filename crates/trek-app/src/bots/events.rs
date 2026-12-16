@@ -81,7 +81,7 @@ impl BotsView {
         }
         let events = ws.bot_events(&bot.id);
         let at_work = ws.events_at_work(&bot.id);
-        let halted = ws.events_halted(&bot.id);
+        let halted = ws.events_held(&bot.id);
         let any = offered.iter().any(|on| events.watch(*on).on);
         let rows: Vec<AnyElement> = (offered.iter().enumerate())
             .map(|(i, on)| self.event_row(bot, i, *on, events.watch(*on), cx))

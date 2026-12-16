@@ -39,6 +39,8 @@ struct State {
     letters: Vec<Value>,
     /// No network.
     down: bool,
+    /// It takes till this is over.
+    slow: bool,
     /// Every call, of Sentry's and of the mailbox's.
     calls: Vec<String>,
     /// The connections whose mail was read.
@@ -60,6 +62,11 @@ impl World {
     fn answer(&self, tool: &str) -> Result<Value, String> {
         let mut s = self.0.lock().unwrap();
         s.calls.push(tool.into());
+        while s.slow {
+            drop(s);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            s = self.0.lock().unwrap();
+        }
         if s.down {
             return Err("No connection.".into());
         }
@@ -547,14 +554,26 @@ fn a_pause_and_a_limit_stop_it() {
         look(&trek, cx, 3 * HOUR).await;
         assert_eq!(world.calls(), calls);
 
-        // Paused while it's read: nothing starts, and nothing is lost.
+        // Paused right before it's asked for: it isn't.
         trek.update(cx, |ws, cx| {
             ws.staff_raise(&quill, cx);
             ws.events_tick(now_ms() + 4 * HOUR, cx);
             ws.staff_pause(true, cx);
         });
         settle(&trek, cx).await;
-        assert!(world.calls() > calls);
+        assert_eq!(world.calls(), calls);
+        // Paused while the answer is on its way: nothing starts, and nothing is lost.
+        world.set(|w| w.slow = true);
+        trek.update(cx, |ws, cx| {
+            ws.staff_pause(false, cx);
+            ws.events_tick(now_ms() + 4 * HOUR + HOUR / 2, cx);
+        });
+        let asked = world.clone();
+        trek.wait(cx, "it to ask", move |_| asked.calls() > calls)
+            .await;
+        trek.update(cx, |ws, cx| ws.staff_pause(true, cx));
+        world.set(|w| w.slow = false);
+        settle(&trek, cx).await;
         assert!(threads(&trek, cx, &quill).is_empty());
         trek.update(cx, |ws, cx| ws.staff_pause(false, cx));
         look(&trek, cx, 5 * HOUR).await;
@@ -811,8 +830,10 @@ fn what_a_removed_bot_spent_stays_part_of_everyones() {
         let thread = threads(&trek, cx, &quill).pop().expect("a thread");
         trek.wait_done(cx, &thread, RunState::Idle).await;
         trek.update(cx, |ws, cx| {
-            ws.staff_spent(&quill, 15.1, cx).unwrap();
+            ws.staff_spent(&quill, 14.1, cx).unwrap();
             ws.bot_remove(&quill, cx);
+            // Its agent says what it used only as it stops.
+            ws.staff_running(&thread, 1., 0, cx);
             ws.bot_control(&tern, Control::Resume, cx);
         });
         look(&trek, cx, 2 * HOUR).await;
@@ -828,7 +849,8 @@ fn what_a_removed_bot_spent_stays_part_of_everyones() {
 fn a_relaunch_doesnt_go_on_with_it_at_its_limit() {
     let _one = alone();
     run(async |cx| {
-        for (spent, goes_on) in [(5.1, false), (1., true)] {
+        // Before it was closed, and between the launch and going on.
+        for (spent, since, goes_on) in [(5.1, 0., false), (1., 5., false), (1., 0., true)] {
             let (trek, world, quill) = set_up(cx, &[SENTRY]);
             switch(&trek, cx, &quill, On::Error).await;
             world.set(|w| w.errors = vec![error(1, 80, "Boom")]);
@@ -840,11 +862,16 @@ fn a_relaunch_doesnt_go_on_with_it_at_its_limit() {
             db.note_interrupted(&thread, false, None, now_ms()).unwrap();
             settings.general.resume_interrupted = true;
             let (again, ..) = launch(cx, db, settings);
+            again.update(cx, |ws, cx| ws.staff_spent(&quill, since, cx).unwrap());
             cx.executor()
                 .advance_clock(std::time::Duration::from_secs(10));
             cx.run_until_parked();
             let waits = again.read_with(cx, |ws, _| ws.interrupted_notice().working);
-            assert_eq!(waits.contains(&thread), !goes_on, "at ${spent}");
+            assert_eq!(
+                waits.contains(&thread),
+                !goes_on,
+                "at ${spent} and ${since}"
+            );
             again.update(cx, |ws, cx| ws.bot_remove(&quill, cx));
         }
     });
