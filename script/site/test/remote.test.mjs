@@ -194,6 +194,8 @@ test('a computer that asks its owner first is quoted whole, through every retry,
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const had = globalThis.WebTransport;
   globalThis.WebTransport ??= class {};
+  // Node 20 has none, and the client asks it about the local network.
+  globalThis.navigator ??= {};
   t.after(() => (had ? null : delete globalThis.WebTransport));
   const held = 'Trek on your computer isn’t sure this device is yours. Open Trek there and choose Review to let it in.';
   const seen = [];

@@ -262,6 +262,39 @@ struct NeverHangsTests {
         #expect(!c.notLetIn && c.detail?.hasPrefix("Connected") == true)
     }
 
+    @Test func anOwnerWhoUnpairsThePhoneInsteadIsTheLastWord() {
+        let mac = AskingMac(.error(re: "auth", code: .hostError, message: Self.held))
+        let (c, timeline) = client(.hello(deviceId: "d", token: "t"), opens: true, dials: Counter())
+        c.makeLink = { address, _ in AskingLink(address, mac: mac, timeline: timeline) }
+        c.start()
+        timeline.run(to: 5)
+        #expect(c.notLetIn)
+        mac.says = .error(re: "auth", code: .unauthorized, message: "Unknown device or revoked token; pair again")
+        timeline.run(to: 20)
+        guard case .unauthorized = c.state else { Issue.record("not refused for good: \(c.state)"); return }
+        #expect(c.stopped && !c.notLetIn, "Settings says it needs pairing again, not that it waits")
+    }
+
+    @Test(arguments: [true, false])
+    func anotherNetworkAsksAfreshAndNeverLeavesTheOldWordsBehind(whileAsking: Bool) {
+        let mac = AskingMac(.error(re: "auth", code: .hostError, message: Self.held))
+        let (c, timeline) = client(.hello(deviceId: "d", token: "t"), opens: true, dials: Counter())
+        let wifi = WiFi()
+        c.paths = wifi
+        c.makeLink = { address, _ in AskingLink(address, mac: mac, timeline: timeline) }
+        c.start()
+        timeline.run(to: 5)
+        // Asked and not answered yet, or between two tries: the words and the state agree.
+        timeline.run(to: 20, every: 0.05) { _ in
+            guard c.path?.kind != .cellular, c.asking == whileAsking else { return }
+            wifi.onChange?(NetworkPath(kind: .cellular))
+            #expect(c.notLetIn == (c.detail == Self.held) && c.notLetIn == (c.state == .offline(Self.held)))
+        }
+        #expect(c.path?.kind == .cellular)
+        timeline.run(to: timeline.t + 12)
+        #expect(c.notLetIn && c.detail == Self.held, "it answers the same there")
+    }
+
     // MARK: A page's ask
 
     @Test func anAskNeverAnsweredOffersTryAgainAndAskingAgainClearsIt() {
