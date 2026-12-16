@@ -141,3 +141,19 @@ gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 # building it. See "Trek:" in vendor/whisper-rs-sys/build.rs. whisper.cpp's GPU backends are left
 # out of the copy: Trek builds its CPU backend only.
 whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
+# And to the four crates that bring an input method's text (Chinese, Korean, Japanese, accents typed
+# with a dead key) to a window on Linux under X11. Text they couldn't decode ended the app
+# (TREK-DESKTOP-D), and nothing an input method sends can now. To xim-ctext: a decoder of the whole of
+# COMPOUND_TEXT, as libX11 writes it, which gives what it can read and how much it couldn't (upstream
+# read ASCII, UTF-8 or Japanese, and only a text that was nothing else). See vendor/xim-ctext/src/
+# decode.rs. To xim-parser: a message's flags read the right way round (a server waiting for an answer
+# never had one), and lists whose length runs past the message are an error, not a panic. To zed-xim: an
+# answer wherever one is asked for, keys committed as their text, nothing sent before there's a server to
+# send to, and none of the text in the log. To gpui-pre-linux: a message that can't be read is left out
+# without giving up on the input method, and one that went away or started after Trek is connected to.
+# See "Trek:" in vendor/{xim-parser,zed-xim}/src and vendor/gpui-pre-linux/src/linux/x11/{client.rs,
+# xim_handler.rs}.
+xim-ctext = { path = "vendor/xim-ctext" }
+xim-parser = { path = "vendor/xim-parser" }
+zed-xim = { path = "vendor/zed-xim" }
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

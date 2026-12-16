@@ -132,6 +132,7 @@ that way:
 | Windows code is never linted: CI runs Clippy on macOS only. | Removed to speed CI up (d610eb41). |
 | Releases went out without their Windows downloads (v0.4.6, v0.4.9, v0.4.10), and after a red CI run (v0.4.49). | The release workflow doesn't look at CI, nor check what it published. |
 | Once dictation was on Windows, some takes came back all lowercase and without stops ("use the chain rule to find the derivative of sine of x squared"), where the Mac's recognizer punctuates every take. | The ledger said "yes" for both: it tracked being there, not how well. Whisper writes that way now and then when given nothing to go on. Promises now name the test that holds each platform to it. |
+| Trek on Linux closed when Chinese, Korean or an accented letter was typed through an input method (0.4.81, X11). | The crates that read an input method's text came with GPUI and panicked on most of it. Every Linux check typed plain letters, with no input method running. They are patched copies now, tested on what libX11 itself writes (`vendor/xim-ctext/fixtures`). |
 
 When the audit started, about 343 of the workspace's 3,525 tests ran on one OS only, and the code
 had 1,308 platform gates in 187 files, 595 of them in trek-app.
