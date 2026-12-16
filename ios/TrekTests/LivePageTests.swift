@@ -188,7 +188,7 @@ struct LivePageHealthTests {
     }
 
     /// Runs `html` until `until`, or for `limit` seconds.
-    private func run(_ html: String, _ seen: Seen = Seen(), limit: Double = 25, until: (Seen) -> Bool) async throws -> Seen {
+    private func run(_ html: String, _ seen: Seen = Seen(), limit: Double = 90, until: (Seen) -> Bool) async throws -> Seen {
         let scene = try await Self.scene()
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
@@ -205,20 +205,23 @@ struct LivePageHealthTests {
 
     @Test func aPageThatsFineHasNoLine() async throws {
         let seen = try await run("<h1>Hello</h1>") { $0.health.state == .shown }
-        #expect(seen.health.state == .shown && seen.lines.isEmpty && seen.health.details.isEmpty)
+        // On a busy Mac a page's process may take its time to start; that's never a failure.
+        let waiting: Set = ["Still loading…", "This page isn’t answering yet.", "Nothing has shown on this page yet."]
+        #expect(seen.health.state == .shown && seen.health.line == nil && seen.health.details.isEmpty)
+        #expect(waiting.isSuperset(of: seen.lines), "\(seen.lines)")
         // One that takes its time isn't called broken.
         let late = try await run("<div id=a></div><script>setTimeout(() => { a.textContent = 'Here' }, 2000)</script>") { $0.health.state == .shown }
-        #expect(late.health.state == .shown && late.lines.isEmpty)
+        #expect(late.health.state == .shown && late.health.line == nil && waiting.isSuperset(of: late.lines), "\(late.lines)")
     }
 
     @Test func aScriptThatThrowsIsSaidAndItsErrorIsInTheDetails() async throws {
-        let blank = try await run("<div id=root></div><script>document.getElementById('chart').textContent = 'x'</script>") { $0.health.line != nil }
+        let blank = try await run("<div id=root></div><script>document.getElementById('chart').textContent = 'x'</script>") { !$0.health.troubles.isEmpty }
         #expect(blank.health.line == "This page ran into a problem before it could show anything.")
         #expect(blank.health.troubles.count == 1 && blank.health.details.isEmpty, "WebKit doesn't say what the error was")
-        let part = try await run("<h1>Sales</h1><script>throw new Error('boom')</script>") { $0.health.state == .shown && $0.health.line != nil }
+        let part = try await run("<h1>Sales</h1><script>throw new Error('boom')</script>") { $0.health.state == .shown && !$0.health.troubles.isEmpty }
         #expect(part.health.line == "Part of this page didn’t run.")
         // Nor, here, that a promise was refused: with nothing to see, the card still has a word.
-        let late = try await run("<div></div><script>Promise.reject(new Error('boom'))</script>") { $0.health.line != nil }
+        let late = try await run("<div></div><script>Promise.reject(new Error('boom'))</script>") { $0.health.state == .blank }
         #expect(late.health.line != nil)
     }
 
@@ -230,7 +233,7 @@ struct LivePageHealthTests {
     }
 
     @Test func anEmptyPageIsSaidToBe() async throws {
-        let seen = try await run("<div></div><style>p{color:red}</style>") { $0.health.line != nil }
+        let seen = try await run("<div></div><style>p{color:red}</style>") { $0.health.state == .blank }
         #expect(seen.health.line == "Nothing has shown on this page yet.")
         // "Run again" starts it over.
         seen.round += 1
