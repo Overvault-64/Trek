@@ -38,7 +38,6 @@ mod tests {
     use crate::{parser::*, write_to_vec};
     use alloc::vec;
     use alloc::vec::Vec;
-    use pretty_assertions::assert_eq;
 
     #[cfg(target_endian = "little")]
     #[test]
@@ -103,12 +102,123 @@ mod tests {
             input_method_id: 1,
             input_context_id: 1,
             data: CommitData::Chars {
-                commited: xim_ctext::utf8_to_compound_text("맘"),
+                commited: b"\x1b$(C\x38\x3f".to_vec(),
                 syncronous: false,
             },
         };
 
         write_to_vec(req);
+    }
+
+    /// Trek: what ibus sends for a Korean word, asking for a SyncReply as it always does.
+    #[cfg(target_endian = "little")]
+    #[test]
+    fn read_synchronous_commit() {
+        let req = read::<Request>(
+            b"\x3f\x00\x05\x00\x01\x00\x02\x00\x03\x00\x08\x00\x1b$(C\x47\x51\x31\x5b\x00\x00\x00\x00",
+        )
+        .unwrap();
+        assert_eq!(
+            req,
+            Request::Commit {
+                input_method_id: 1,
+                input_context_id: 2,
+                data: CommitData::Chars {
+                    commited: b"\x1b$(C\x47\x51\x31\x5b".to_vec(),
+                    syncronous: true,
+                },
+            }
+        );
+    }
+
+    /// Trek: each kind of commit is read as it was written, with and without the reply asked for.
+    #[test]
+    fn commits_read_back() {
+        for syncronous in [false, true] {
+            for data in [
+                CommitData::Chars {
+                    commited: vec![0xe9, 0x20],
+                    syncronous,
+                },
+                CommitData::Keysym {
+                    keysym: 0xe9,
+                    syncronous,
+                },
+                CommitData::Both {
+                    keysym: 0xe9,
+                    commited: vec![0xe9],
+                    syncronous,
+                },
+            ] {
+                let req = Request::Commit {
+                    input_method_id: 1,
+                    input_context_id: 2,
+                    data,
+                };
+                assert_eq!(read::<Request>(&write_to_vec(&req)).unwrap(), req);
+            }
+        }
+    }
+
+    #[test]
+    fn hot_keys_read_back() {
+        let keys = HotKeyTriggers {
+            triggers: [(1, HotKeyState::On), (2, HotKeyState::Off)]
+                .map(|(keysym, state)| {
+                    let key = TriggerKey {
+                        keysym,
+                        modifier: 0,
+                        modifier_mask: 0,
+                    };
+                    (key, state)
+                })
+                .to_vec(),
+        };
+        let mut out = Vec::new();
+        out.extend_from_slice(&2u32.to_ne_bytes());
+        for (key, _) in &keys.triggers {
+            out.extend(write_to_vec(key));
+        }
+        for (_, state) in &keys.triggers {
+            out.extend(write_to_vec(state));
+        }
+        assert_eq!(read::<HotKeyTriggers>(&out).unwrap(), keys);
+        // A count no message could hold.
+        assert!(read::<HotKeyTriggers>(&[0xff; 64]).is_err());
+    }
+
+    /// Trek: a message of any bytes is read or refused, whatever lengths it says it has: every
+    /// opcode over random bytes, and each of a few good messages with bytes changed and cut short.
+    #[test]
+    fn any_bytes_at_all() {
+        let mut state = 0x2026_1216_u64;
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        for round in 0..200_000 {
+            let mut message: Vec<u8> = match round % 4 {
+                0 => OPEN_REPLY.to_vec(),
+                1 => b"\x4b\x00\x08\x00\x01\x00\x02\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00ab\x04\x00\x00\x00\x02\x00\x00\x00".to_vec(),
+                2 => b"\x3f\x00\x05\x00\x01\x00\x02\x00\x03\x00\x08\x00\x1b$(CGQ1[\x00\x00\x00\x00".to_vec(),
+                _ => (0..4 + next(60)).map(|_| next(256) as u8).collect(),
+            };
+            if round % 4 == 3 {
+                message[0] = (round / 4) as u8;
+            }
+            for _ in 0..next(6) {
+                let at = next(message.len());
+                // Lengths are what breaks: mostly small numbers, and the largest there is.
+                message[at] = [0, 1, 2, 4, 0x7f, 0xff, next(256) as u8][next(7)];
+            }
+            message.truncate(message.len() - next(message.len()) * (next(4) / 3));
+            let _ = read::<Request>(&message);
+            let _ = read::<HotKeyTriggers>(&message);
+            let _ = read::<StatusContent>(&message);
+            let _ = read::<InputStyleList>(&message);
+        }
     }
 
     #[test]

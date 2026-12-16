@@ -39,12 +39,6 @@ path = "src/lib.rs"
 version = "2.4.0"
 default-features = false
 
-[dev-dependencies.pretty_assertions]
-version = "1"
-
-[dev-dependencies.xim-ctext]
-version = "0.4.0"
-
 [build-dependencies.xim-gen]
 version = "0.1.0"
 optional = true

@@ -42,7 +42,7 @@ use xkbcommon::xkb::{self as xkbc, STATE_LAYOUT_EFFECTIVE};
 
 use super::{
     ButtonOrScroll, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms, XimCallbackEvent,
-    XimHandler, button_or_scroll_from_event_detail, check_reply,
+    XimHandler, XimSearch, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
     pressed_button_from_mask, xcb_flush,
@@ -208,6 +208,7 @@ pub struct X11ClientState {
     keyboard_layout: LinuxKeyboardLayout,
     pub(crate) ximc: Option<X11rbClient<Rc<XCBConnection>>>,
     pub(crate) xim_handler: Option<XimHandler>,
+    xim_search: XimSearch,
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     // TODO: Can the other updates to `modifiers` be removed so that this is unnecessary?
@@ -273,7 +274,9 @@ impl X11ClientStatePtr {
             return;
         };
         let mut state = client.0.borrow_mut();
-        if state.composing || state.ximc.is_none() {
+        // Trek: there's no input context to place until the server has made one.
+        let connected = state.xim_handler.as_ref().is_some_and(|xim| xim.connected);
+        if state.composing || !connected {
             return;
         }
 
@@ -558,6 +561,7 @@ impl X11Client {
             keyboard_layout,
             ximc,
             xim_handler,
+            xim_search: XimSearch::started(Instant::now()),
 
             compose_state,
             pre_edit_text: None,
@@ -676,6 +680,7 @@ impl X11Client {
             }
 
             for event in events.into_iter() {
+                self.find_xim_again(&event);
                 let mut state = self.0.borrow_mut();
                 if !state.has_xim() {
                     drop(state);
@@ -697,6 +702,8 @@ impl X11Client {
                 drop(state);
 
                 if let Some(event) = xim_callback_event {
+                    // Trek: it works, so should it go, it's looked for a second later.
+                    self.0.borrow_mut().xim_search = XimSearch::started(Instant::now());
                     self.handle_xim_callback_event(event);
                 }
 
@@ -711,15 +718,21 @@ impl X11Client {
                             self.handle_event(event);
                         }
                     }
+                    // Trek: one message that can't be read is left out, and the next ones count
+                    // (upstream gave up on the input method until the app was opened again).
+                    Err(
+                        err @ (xim::ClientError::ReadProtocol(_) | xim::ClientError::InvalidReply),
+                    ) => {
+                        log::warn!("left out an input method's message: {err}");
+                    }
                     Err(err) => {
                         // this might happen when xim server crashes on one of the events
                         // we do lose 1-2 keys when crash happens since there is no reliable way to get that info
                         // luckily, x11 sends us window not found error when xim server crashes upon further key press
                         // hence we fall back to handle_event
-                        log::error!("XIMClientError: {}", err);
-                        let mut state = self.0.borrow_mut();
-                        state.take_xim();
-                        drop(state);
+                        // Trek: and look for it again (`find_xim_again`), so this is no error.
+                        log::warn!("lost the input method: {err}");
+                        self.drop_xim();
                         self.handle_event(event);
                     }
                 }
@@ -743,8 +756,46 @@ impl X11Client {
         Ok(())
     }
 
+    /// Trek: lets go of the input method, keeping what was being composed as plain text.
+    fn drop_xim(&self) {
+        let mut state = self.0.borrow_mut();
+        let window = state.xim_handler.take().map(|xim| xim.window);
+        state.ximc = None;
+        let was_composing = std::mem::take(&mut state.composing);
+        drop(state);
+        if was_composing && let Some(window) = window.and_then(|window| self.get_window(window)) {
+            window.handle_ime_unmark();
+        }
+    }
+
+    /// Trek: looks for the input method when there's none, or one that never answered: it may have
+    /// been restarted, or started after the app. On a key or a focus, so an idle app stays idle;
+    /// that key and those before the server's answer are typed as they are.
+    fn find_xim_again(&self, event: &Event) {
+        let window = match event {
+            Event::KeyPress(event) => event.event,
+            Event::FocusIn(event) => event.event,
+            _ => return,
+        };
+        let mut state = self.0.borrow_mut();
+        let connected = state.xim_handler.as_ref().is_some_and(|xim| xim.connected);
+        if connected || !state.xim_search.is_due(Instant::now()) {
+            return;
+        }
+        state.ximc =
+            X11rbClient::init(Rc::clone(&state.xcb_connection), state.x_root_index, None).ok();
+        state.xim_handler = state.ximc.is_some().then(XimHandler::new);
+        if let Some(xim_handler) = state.xim_handler.as_mut() {
+            xim_handler.window = window;
+        }
+    }
+
     pub fn enable_ime(&self) {
         let mut state = self.0.borrow_mut();
+        // Trek: an input context needs an input method opened first (its ids start at 1).
+        if state.xim_handler.as_ref().is_none_or(|xim| xim.im_id == 0) {
+            return;
+        }
         if !state.has_xim() {
             return;
         }

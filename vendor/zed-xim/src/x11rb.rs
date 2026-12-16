@@ -33,9 +33,9 @@ use x11rb::{
     errors::{ConnectError, ConnectionError, ParseError, ReplyError, ReplyOrIdError},
     protocol::{
         xproto::{
-            Atom, AtomEnum, ClientMessageEvent, ConnectionExt, KeyPressEvent, PropMode, Screen,
-            SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass, CLIENT_MESSAGE_EVENT,
-            SELECTION_NOTIFY_EVENT,
+            Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt,
+            KeyPressEvent, PropMode, Screen, SelectionNotifyEvent, SelectionRequestEvent, Window,
+            WindowClass, CLIENT_MESSAGE_EVENT, SELECTION_NOTIFY_EVENT,
         },
         Event,
     },
@@ -404,21 +404,6 @@ impl<C: HasConnection> X11rbClient<C> {
     ) -> Result<Self, ClientError> {
         let conn = has_conn.conn();
         let screen = &conn.setup().roots[screen_num];
-        let client_window = conn.generate_id()?;
-
-        conn.create_window(
-            COPY_DEPTH_FROM_PARENT,
-            client_window,
-            screen.root,
-            0,
-            0,
-            1,
-            1,
-            0,
-            WindowClass::INPUT_ONLY,
-            screen.root_visual,
-            &Default::default(),
-        )?;
 
         let var = std::env::var("XMODIFIERS").ok();
         let var = var.as_ref().and_then(|n| n.strip_prefix("@im="));
@@ -445,6 +430,10 @@ impl<C: HasConnection> X11rbClient<C> {
         } else {
             for server_atom in server_reply.value32().ok_or(ClientError::InvalidReply)? {
                 let server_owner = conn.get_selection_owner(server_atom)?.reply()?.owner;
+                // Trek: a server that went away without taking its name off the list.
+                if server_owner == x11rb::NONE {
+                    continue;
+                }
                 let name = conn.get_atom_name(server_atom)?.reply()?.name;
 
                 let name = match String::from_utf8(name) {
@@ -454,6 +443,22 @@ impl<C: HasConnection> X11rbClient<C> {
 
                 if let Some(name) = name.strip_prefix("@server=") {
                     if name == im_name {
+                        // Trek: made once there's a server to use it with, as an app looks for one
+                        // again and again (upstream made it first, and left it behind).
+                        let client_window = conn.generate_id()?;
+                        conn.create_window(
+                            COPY_DEPTH_FROM_PARENT,
+                            client_window,
+                            screen.root,
+                            0,
+                            0,
+                            1,
+                            1,
+                            0,
+                            WindowClass::INPUT_ONLY,
+                            screen.root_visual,
+                            &Default::default(),
+                        )?;
                         conn.convert_selection(
                             client_window,
                             server_atom,
@@ -538,7 +543,8 @@ impl<C: HasConnection> X11rbClient<C> {
 
                     Ok(true)
                 } else {
-                    Ok(false)
+                    // Trek: the server refused, or had gone (no property: upstream waited on).
+                    Err(ClientError::NoXimServer)
                 }
             }
             Event::ClientMessage(msg) if msg.window == self.client_window => {
@@ -553,6 +559,11 @@ impl<C: HasConnection> X11rbClient<C> {
                     );
                     self.im_window = im_window;
                     self.transport_max = max as usize;
+                    // Trek: to hear when the server goes (below) before a key is sent to it and lost.
+                    self.conn().change_window_attributes(
+                        im_window,
+                        &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+                    )?;
                     self.send_req(Request::Connect {
                         client_major_protocol_version: 1,
                         client_minor_protocol_version: 0,
@@ -569,7 +580,13 @@ impl<C: HasConnection> X11rbClient<C> {
             }
             Event::Error(ref err)
                 if err.error_kind == x11rb::protocol::ErrorKind::Window
+                    && self.im_window != x11rb::NONE
                     && err.bad_value == self.im_window =>
+            {
+                Err(ClientError::NoXimServer)
+            }
+            Event::DestroyNotify(e)
+                if self.im_window != x11rb::NONE && e.window == self.im_window =>
             {
                 Err(ClientError::NoXimServer)
             }
@@ -625,6 +642,16 @@ impl<C: HasConnection> X11rbClient<C> {
     }
 }
 
+/// Trek: the server lets go of what it keeps for a client when the client's window goes.
+#[cfg(feature = "x11rb-client")]
+impl<C: HasConnection> Drop for X11rbClient<C> {
+    fn drop(&mut self) {
+        let conn = self.has_conn.conn();
+        let _ = conn.destroy_window(self.client_window);
+        let _ = conn.flush();
+    }
+}
+
 #[cfg(feature = "x11rb-client")]
 impl<C: HasConnection> ClientCore for X11rbClient<C> {
     type XEvent = KeyPressEvent;
@@ -674,6 +701,11 @@ impl<C: HasConnection> ClientCore for X11rbClient<C> {
 
     #[inline]
     fn send_req(&mut self, req: Request) -> Result<(), ClientError> {
+        // Trek: the server hasn't answered yet. Window 0 is an X error for a property, which ended
+        // the connection being made, and for a message the window the pointer is in.
+        if self.im_window == x11rb::NONE {
+            return Err(ClientError::NoXimServer);
+        }
         send_req_impl(
             &self.has_conn,
             &self.atoms,
@@ -695,18 +727,14 @@ fn send_req_impl<C: HasConnection, E: From<ConnectionError> + From<ReplyError>>(
     transport_max: usize,
     req: &Request,
 ) -> Result<(), E> {
-    if log::log_enabled!(log::Level::Trace) {
-        log::trace!("->: {:?}", req);
-    } else {
-        log::debug!("->: {}", req.name());
-    }
+    log::debug!("->: {}", req.name());
     buf.resize(req.size(), 0);
     xim_parser::write(req, buf);
 
-    if buf.len() < transport_max {
-        if buf.len() > 20 {
-            todo!("multi-CM");
-        }
+    // Trek: what fits in one message (20 octets) goes as one and the rest as a property, the way of
+    // the transport version this asks for (0.0), whatever larger size a server names: upstream
+    // panicked there, with several messages for one request still to do.
+    if buf.len() <= 20 && buf.len() < transport_max {
         buf.resize(20, 0);
         let buf: [u8; 20] = buf.as_slice().try_into().unwrap();
         c.conn().send_event(

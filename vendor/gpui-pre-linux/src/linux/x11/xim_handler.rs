@@ -1,4 +1,5 @@
 use std::default::Default;
+use std::time::{Duration, Instant};
 
 use x11rb::protocol::{Event, xproto};
 use xim::{AHashMap, AttributeName, Client, ClientError, ClientHandler, InputStyle};
@@ -15,6 +16,37 @@ pub struct XimHandler {
     pub connected: bool,
     pub window: xproto::Window,
     pub last_callback_event: Option<XimCallbackEvent>,
+}
+
+/// Trek: when the input method is looked for again, after it went away or wasn't there yet (upstream
+/// looked once, as the app started). Sooner at first, then less and less often, as each look is a
+/// few questions to the X server.
+pub struct XimSearch {
+    next: Instant,
+    wait: Duration,
+}
+
+impl XimSearch {
+    const FIRST_WAIT: Duration = Duration::from_secs(1);
+    const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+    /// Looked at `now`: the next look is `FIRST_WAIT` later.
+    pub fn started(now: Instant) -> Self {
+        Self {
+            next: now + Self::FIRST_WAIT,
+            wait: Self::FIRST_WAIT,
+        }
+    }
+
+    /// Whether to look at `now`, which counts as a look if so.
+    pub fn is_due(&mut self, now: Instant) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.wait = (self.wait * 2).min(Self::LONGEST_WAIT);
+        self.next = now + self.wait;
+        true
+    }
 }
 
 impl XimHandler {
@@ -129,5 +161,23 @@ impl<C: Client<XEvent = xproto::KeyPressEvent>> ClientHandler<C> for XimHandler 
             String::from(preedit_string),
         ));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_less_and_less_often() {
+        let start = Instant::now();
+        let mut search = XimSearch::started(start);
+        let mut looks = Vec::new();
+        for second in 0..400 {
+            if search.is_due(start + Duration::from_secs(second)) {
+                looks.push(second);
+            }
+        }
+        assert_eq!(looks, [1, 3, 7, 15, 31, 63, 123, 183, 243, 303, 363]);
     }
 }

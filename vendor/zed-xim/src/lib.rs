@@ -22,6 +22,8 @@
 
 #![no_std]
 #![allow(clippy::uninlined_format_args, clippy::too_many_arguments)]
+// Trek: newer than this crate, which as a vendored one would be warned about in every build.
+#![allow(mismatched_lifetime_syntaxes)]
 #![cfg_attr(not(feature = "xlib-client"), forbid(unsafe_code))]
 #![forbid(future_incompatible)]
 

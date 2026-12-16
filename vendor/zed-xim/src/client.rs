@@ -34,9 +34,8 @@ impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ClientError::ReadProtocol(e) => write!(f, "Can't read xim message: {}", e),
-            ClientError::XimError(code, detail) => {
-                write!(f, "Server send error code: {:?}, detail: {}", code, detail)
-            }
+            // Trek: not the server's own words for it, which could hold what was typed.
+            ClientError::XimError(code, _) => write!(f, "Server send error code: {:?}", code),
             ClientError::UnsupportedTransport => write!(f, "Server Transport is not supported"),
             ClientError::InvalidReply => write!(f, "Invalid reply from server"),
             ClientError::NoXimServer => write!(f, "Can't connect xim server"),
@@ -49,16 +48,40 @@ impl fmt::Display for ClientError {
 #[cfg(feature = "std")]
 impl std::error::Error for ClientError {}
 
+/// Trek: the text of an input method's COMPOUND_TEXT, as far as it can be read: whatever a server
+/// sends, it never ends the app (upstream panicked on all it couldn't decode).
+fn text_of(octets: &[u8]) -> String {
+    let decoded = xim_ctext::decode(octets);
+    if decoded.lost > 0 {
+        // How much, never what: it's what the user is typing, and warnings go into crash reports.
+        log::warn!(
+            "left out {} of an input method's {} octets of text, which can't be read",
+            decoded.lost,
+            octets.len()
+        );
+    }
+    decoded.text
+}
+
+/// Trek: the text a key stands for: none for Return, an arrow and the like.
+fn text_of_key(keysym: u32) -> String {
+    let character = xkeysym::Keysym::new(keysym).key_char();
+    character.filter(|c| !c.is_control()).map_or_else(
+        || {
+            log::warn!("an input method committed a key that isn't a character; left out");
+            String::new()
+        },
+        String::from,
+    )
+}
+
 pub fn handle_request<C: ClientCore>(
     client: &mut C,
     handler: &mut impl ClientHandler<C>,
     req: Request,
 ) -> Result<(), ClientError> {
-    if log::log_enabled!(log::Level::Trace) {
-        log::trace!("<-: {:?}", req);
-    } else {
-        log::debug!("<-: {}", req.name());
-    }
+    // Trek: the request's name only, here and in `send_req_impl`: the rest is what the user types.
+    log::debug!("<-: {}", req.name());
 
     match req {
         Request::ConnectReply {
@@ -140,10 +163,8 @@ pub fn handle_request<C: ClientCore>(
             input_context_id,
             preedit_string,
         } => {
-            let preedit_string =
-                xim_ctext::compound_text_to_utf8(&preedit_string).expect("Encoding error");
-            handler.handle_reset_ic(client, input_method_id, input_context_id, &preedit_string);
-            Ok(())
+            let preedit_string = text_of(&preedit_string);
+            handler.handle_reset_ic(client, input_method_id, input_context_id, &preedit_string)
         }
         Request::Error { code, detail, .. } => Err(ClientError::XimError(code, detail)),
         Request::ForwardEvent {
@@ -174,36 +195,40 @@ pub fn handle_request<C: ClientCore>(
             input_method_id,
             input_context_id,
             data,
-        } => match data {
-            CommitData::Keysym { keysym: _, .. } => {
-                log::warn!("Keysym commit is not supported");
+        } => {
+            // Trek: a key, or text and the key it came from, is committed as its text (upstream
+            // dropped both), and a server that asks for a reply has it in every case.
+            let (text, synchronous) = match data {
+                CommitData::Chars {
+                    commited,
+                    syncronous,
+                } => (text_of(&commited), syncronous),
+                CommitData::Keysym { keysym, syncronous } => (text_of_key(keysym), syncronous),
+                CommitData::Both {
+                    keysym,
+                    commited,
+                    syncronous,
+                } if commited.is_empty() => (text_of_key(keysym), syncronous),
+                CommitData::Both {
+                    commited,
+                    syncronous,
+                    ..
+                } => (text_of(&commited), syncronous),
+            };
+            // Nothing to type: an empty commit would type over a selection.
+            let committed = if text.is_empty() {
                 Ok(())
-            }
-            CommitData::Chars {
-                commited,
-                syncronous,
-            } => {
-                handler.handle_commit(
-                    client,
+            } else {
+                handler.handle_commit(client, input_method_id, input_context_id, &text)
+            };
+            if synchronous {
+                client.send_req(Request::SyncReply {
                     input_method_id,
                     input_context_id,
-                    &xim_ctext::compound_text_to_utf8(&commited).expect("Encoding Error"),
-                )?;
-
-                if syncronous {
-                    client.send_req(Request::SyncReply {
-                        input_method_id,
-                        input_context_id,
-                    })?;
-                }
-
-                Ok(())
+                })?;
             }
-            CommitData::Both { .. } => {
-                log::warn!("Both commit data is not supported");
-                Ok(())
-            }
-        },
+            committed
+        }
         Request::Sync {
             input_method_id,
             input_context_id,
@@ -233,8 +258,7 @@ pub fn handle_request<C: ClientCore>(
             status,
             feedbacks,
         } => {
-            let preedit_string =
-                xim_ctext::compound_text_to_utf8(&preedit_string).expect("Encoding Error");
+            let preedit_string = text_of(&preedit_string);
             handler.handle_preedit_draw(
                 client,
                 input_method_id,
@@ -272,7 +296,7 @@ pub fn handle_request<C: ClientCore>(
             })
         }
         _ => {
-            log::warn!("Unknown request {:?}", req);
+            log::warn!("Unknown request {}", req.name());
             Ok(())
         }
     }
@@ -605,3 +629,6 @@ pub trait ClientHandler<C: Client> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

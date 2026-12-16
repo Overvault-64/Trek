@@ -38,7 +38,7 @@ crates/trek-mcp      the MCP server agents use (computer use, iOS Simulator, sub
 crates/trek-remote   the phone and machine link (WebSocket over pinned TLS)
 crates/…             smaller crates, one job each: `./bin/agent-cli crates` lists them all
 ios/                 Trek for iPhone (SwiftUI)
-vendor/              patched copies of upstream crates (gpui-base, gpui-pre)
+vendor/              patched copies of upstream crates (gpui-base, gpui-pre, xim-ctext and more)
 script/              bundle, release, capture and test scripts
 media/               capture manifests for screenshots and clips
 docs/                design notes; start at docs/README.md
