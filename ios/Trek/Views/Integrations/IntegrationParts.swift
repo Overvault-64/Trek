@@ -144,7 +144,27 @@ extension HostLink {
     var secretsLine: String {
         takesSecrets
             ? "Sent to \(name) over the encrypted link and kept in its keychain. This \(ThisDevice.noun) keeps none of it."
-            : "The link to \(name) isn't encrypted, so keys are typed on \(name) itself (Bots or Settings › Connections there)."
+            : "The link to \(name) isn't encrypted, so a key can't go over it. Pair again to encrypt it."
+    }
+}
+
+/// Under a key's field on a link that isn't encrypted: the way to one that is. Its own sheet,
+/// since the page it's on may itself be in one.
+struct PairAgainRow: View {
+    var link: HostLink
+    @Environment(AppModel.self) private var model
+    @State private var scanning = false
+
+    var body: some View {
+        if !link.takesSecrets {
+            Button("Pair again…") { scanning = true }
+                .sheet(isPresented: $scanning) {
+                    ScannerSheet(again: link) { found in
+                        scanning = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.offer(found) }
+                    }
+                }
+        }
     }
 }
 

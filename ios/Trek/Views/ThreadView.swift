@@ -541,7 +541,8 @@ private struct TranscriptList: View, nonisolated Equatable {
 
     /// The list's rows: what's above the transcript, its blocks, and what's under it.
     private var rows: [TranscriptRow] {
-        let blocks = store.blocks
+        // A secret's request is its card; what a computer says of it is in this app's words.
+        let blocks = SecretWords.shown(store.blocks, waiting: store.summary?.secret)
         // The latest group, turn and message: open, and with their actions out.
         let lastGroup = blocks.last(where: \.isGroup)?.id
         let ends = Set(Block.turnEnds(blocks, open: working))
@@ -1132,6 +1133,8 @@ private struct ComposerArea: View {
     @State private var settling: Set<String> = []
     /// The Compact chip dismissed, by thread: the `lastActive` it was dismissed at.
     @State private var compactDismissed: [String: Int64] = [:]
+    /// What's typed into the card for a secret, while it's up.
+    @State private var secretEntry = SecretEntry()
     @MotionAllowed private var motion
 
     private struct Felt: Equatable {
@@ -1168,9 +1171,11 @@ private struct ComposerArea: View {
         let kidStore = needsKid.map { model.store($0) }
         let ask = SubAgentAsk.of(kid: needsKid, own: store.pending, kidPending: kidStore?.pending ?? [], answered: answered,
                                  kidLoaded: kidStore?.loaded ?? false, waited: kidWaited,
-                                 settling: needsKid.map(settling.contains) ?? false)
+                                 settling: needsKid.map(settling.contains) ?? false,
+                                 secret: needsKid.flatMap { model.thread($0)?.secret }, ownSecret: thread?.secret != nil)
+        let secret = secretCard(thread, ask)
         VStack(spacing: 10) {
-            if ask.pins || !pending.isEmpty {
+            if ask.pins || !pending.isEmpty || secret != nil {
                 // Requests can be taller than the screen (many questions, each with its options):
                 // they scroll on their own, under the strip and over the composer, and the field
                 // being typed in comes into view over the keyboard.
@@ -1189,6 +1194,9 @@ private struct ComposerArea: View {
                                         }
                                         .transition(requestTransition)
                                     }
+                                case .secret:
+                                    SubAgentAskLine(threadID: kid)
+                                        .transition(requestTransition)
                                 case .open:
                                     SubAgentNeedsCard(threadID: kid, needs: thread?.needs)
                                         .transition(requestTransition)
@@ -1201,6 +1209,17 @@ private struct ComposerArea: View {
                                     if let rid = Self.requestId(item) { answer(item.id, requestId: rid, response) }
                                 }
                                 .transition(requestTransition)
+                            }
+                            // After the requests answered with a tap, as it's typed.
+                            if let secret {
+                                let tid = secret.threadID
+                                SecretCard(ask: secret.ask, agentName: model.thread(tid)?.agent.name ?? "The agent",
+                                           link: model.link(for: tid), served: model.takesSecret(secret.ask, in: tid), entry: secretEntry,
+                                           send: { felt = Felt(feedback: .impact(weight: .medium)); model.answerSecret(secretEntry, secret.ask, in: tid, declined: false) },
+                                           decline: { felt = Felt(feedback: .impact(weight: .light)); model.answerSecret(secretEntry, secret.ask, in: tid, declined: true) },
+                                           pairAgain: { if let link = model.link(for: tid) { model.pairAgain(link) } })
+                                    .id(secret.key)
+                                    .transition(requestTransition)
                             }
                         }
                         // Room for the cards' shadows, inside what clips them.
@@ -1229,12 +1248,12 @@ private struct ComposerArea: View {
                 }
                 // The newest card's chip, as the Mac's composer has it; it waits while a request
                 // is pinned here.
-                if needsKid == nil, pending.isEmpty {
+                if needsKid == nil, pending.isEmpty, secret == nil {
                     CardChipRow(store: store)
                 }
                 // A large idle thread whose prompt cache has gone: the Mac's Compact chip.
                 if let offer = thread?.compactOffer, model.serves(.compactOffer, on: threadID),
-                   model.serves(.contextCard, on: threadID), pending.isEmpty, !working {
+                   model.serves(.contextCard, on: threadID), pending.isEmpty, secret == nil, !working {
                     TimelineView(.periodic(from: .now, by: 15)) { ctx in
                         if offer.shows(at: ctx.date, dismissed: compactDismissed[threadID]) {
                             HStack {
@@ -1335,6 +1354,15 @@ private struct ComposerArea: View {
         .animation(.smooth(duration: 0.3), value: pending.map(\.id))
         .animation(.smooth(duration: 0.3), value: thread?.needsThread)
         .animation(.smooth(duration: 0.3), value: ask)
+        .animation(.smooth(duration: 0.3), value: secret?.key)
+        .animation(.smooth(duration: 0.3), value: secretEntry.phase)
+        // Another request, or none: what was typed for the last one goes with its card.
+        .onChange(of: secret?.key, initial: true) { old, new in
+            guard secretEntry.moved(to: new), let name = old?.name else { return }
+            let left = model.thread(old?.threadID ?? threadID)
+            model.show(left?.runState == .working ? "\(name) was answered somewhere else. What you typed wasn’t sent."
+                                                  : "\(name) isn’t needed any more. What you typed wasn’t sent.")
+        }
         .animation(.smooth(duration: 0.3), value: thread?.queued)
         .animation(.smooth(duration: 0.3), value: thread?.runsInBackground)
         .animation(.smooth(duration: 0.3), value: thread?.cutShort)
@@ -1367,6 +1395,24 @@ private struct ComposerArea: View {
                 model.loadCommands(threadID)
             }
         }
+    }
+
+    /// The secret's card pinned here: the thread's own, or its sub-agent's.
+    private struct PinnedSecret {
+        struct Key: Hashable {
+            var threadID: String
+            var request: String
+            var name: String
+        }
+        var threadID: String
+        var ask: SecretAsk
+        var key: Key { Key(threadID: threadID, request: ask.requestId, name: ask.name) }
+    }
+
+    private func secretCard(_ thread: ThreadSummary?, _ ask: SubAgentAsk) -> PinnedSecret? {
+        if let own = thread?.secret { return PinnedSecret(threadID: threadID, ask: own) }
+        if case .secret(let kids) = ask, let kid = thread?.needsThread { return PinnedSecret(threadID: kid, ask: kids) }
+        return nil
     }
 
     private static func requestId(_ item: TItem) -> String? {
@@ -1415,12 +1461,19 @@ private struct ComposerArea: View {
         case .approval(let d, _): d != .deny
         case .plan(let approve, _): approve
         case .questions: true
+        case .secret(let value): value != nil
         }
     }
 
     private func send() {
         let text = composer.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !composer.uploading, !text.isEmpty || !composer.photos.isEmpty || !composer.files.isEmpty else { return }
+        // A secret's card is up: what's typed here may be the secret, in the wrong place. It stays
+        // in the composer, as on the Mac, whichever of this thread and its sub-agent asks.
+        if let ask = model.secretUp(over: threadID) {
+            let asker = store.summary?.secret != nil ? threadID : store.summary?.needsThread ?? threadID
+            return model.show(model.holdWords(ask, in: asker, agent: model.thread(asker)?.agent.name ?? "The agent"), error: true)
+        }
         // Nothing can go while the Mac is out of reach: what's typed stays in the composer.
         guard let link = model.link(for: threadID), link.connection == .connected else {
             model.show("\(AppModel.notConnected(model.link(for: threadID))) What you typed stays here.", error: true)

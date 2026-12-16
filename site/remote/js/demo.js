@@ -69,6 +69,12 @@ const threads = [
   thread('t-flaky', 'Fix the flaky auth test', 0, 0, { run_state: 'needs-you', needs: { kind: 'approval', text: 'Run `cargo test -p auth`' }, unseen: true, updated_at: now - 2 * min, branch: 'fix/auth-flake', worktree: true, additions: 42, deletions: 7 }),
   thread('t-scope', 'Rate limiting for /login', 0, 1, { run_state: 'needs-you', needs: { kind: 'question', text: 'Per IP, or per account too?' }, updated_at: now - 9 * min }),
   thread('t-plan', 'Dark mode for Settings', 1, 0, { run_state: 'needs-you', needs: { kind: 'plan', text: 'A plan to review' }, updated_at: now - 14 * min, plan: true }),
+  thread('t-weather', 'Daily weather in the standup note', 2, 0, {
+    run_state: 'needs-you',
+    needs: { kind: 'question', text: 'Needs SUMMIT_WEATHER_KEY. Enter it on this Mac.' },
+    secret: { request_id: 'r4', name: 'SUMMIT_WEATHER_KEY', why: 'To fetch tomorrow’s forecast for the standup note. It stays out of the code.' },
+    updated_at: now - 3 * min,
+  }),
   thread('t-work', 'Move the build to Vite 7', 1, 1, { run_state: 'working', section: 'working', activity: 'Running pnpm build', working_since: now - 4 * min, updated_at: now - 20000 }),
   thread('t-pin', 'Release checklist', 2, 0, { pinned: true, section: 'pinned', updated_at: now - 3 * 3600_000 }),
   thread('t-done', 'Why is the cache cold after deploys?', 0, 0, { updated_at: now - 26 * 3600_000, additions: 12, deletions: 3 }),
@@ -99,6 +105,11 @@ const transcripts = {
     item('i2', 'tool', { call_id: 'c0', tool: 'other', title: 'Watch video', detail: 'settings-flash.mp4', status: 'done', output: '', added: null, removed: null, watch: { source: 'settings-flash.mp4', video: '/Users/demo/web/settings-flash.mp4', duration: 2.4, frames: [0, 0.6, 1.2, 1.8].map((t, i) => ({ t, path: `/Users/demo/.trek/videos/settings-flash/f${i}.jpg` })) } }),
     item('i3', 'plan', { request_id: 'r3', markdown: '1. Replace the hard-coded colours in `settings.css` with the theme tokens.\n2. Add the two missing tokens (`--field`, `--field-border`) to both themes.\n3. Check every Settings page in both themes, and the contrast of the hint text.\n4. Screenshots for the pull request.', state: 'pending' }),
   ],
+  't-weather': [
+    item('i1', 'user', { at: now - 5 * min, text: 'Put tomorrow’s weather at the top of the standup note, every morning at 8.', images: 0 }),
+    item('i2', 'assistant', { text: 'The script is written and the note’s template has a place for it. The forecast service wants a key, so I’m asking you for one.', streaming: false }),
+    item('i3', 'notice', { text: 'Needs SUMMIT_WEATHER_KEY. Enter it on this Mac.' }),
+  ],
   't-work': [
     item('i1', 'user', { at: now - 5 * min, text: 'Move the build to Vite 7 and make sure the dev server still proxies /api.', images: 0 }),
     item('i2', 'tool', { call_id: 'c1', tool: 'edit', title: 'Edit', detail: 'package.json', status: 'done', output: '', added: 3, removed: 3 }),
@@ -125,7 +136,7 @@ export class DemoClient {
     this.hooks = hooks;
     this.status = 'idle';
     this.host = { id: 'demo', name: 'Demo computer', version: 'demo' };
-    this.features = new Set(['search', 'snooze', 'mark_unread', 'delete', 'regenerate_title', 'use_reset', 'basecamp_v2', 'rules', 'machines', 'note_images', 'note_files', 'diff_viewed', 'attachment', 'media', 'uploads', 'icon']);
+    this.features = new Set(['search', 'snooze', 'mark_unread', 'delete', 'regenerate_title', 'use_reset', 'basecamp_v2', 'rules', 'machines', 'note_images', 'note_files', 'diff_viewed', 'attachment', 'media', 'uploads', 'icon', 'secret_answer']);
     this.threads = new Map(threads.map((t) => [t.id, { ...t }]));
     this.transcripts = Object.fromEntries(Object.entries(transcripts).map(([k, v]) => [k, v.map((i) => ({ ...i }))]));
     this.subscribed = new Set();
@@ -250,8 +261,26 @@ export class DemoClient {
     return { text, images: msg.images?.length || 0, ...(videos.length ? { videos } : {}) };
   }
 
+  /** A secret given or declined: what Trek says about it, and never the value. */
+  answerSecret(t, msg) {
+    const { name } = t.secret;
+    const list = this.transcripts[t.id];
+    const asked = list.find((i) => i.kind === 'notice' && i.text.startsWith(`Needs ${name}. `));
+    if (asked) this.upsert(t.id, { ...asked, text: `Asked for ${name} on this Mac.` });
+    const given = typeof msg.response.value === 'string';
+    if (given) this.upsert(t.id, { id: `i${list.length + 1}`, kind: 'notice', text: `${name} saved for this session. The agent has its file’s path, not the value.` });
+    this.update(t.id, { secret: null, needs: null, run_state: 'working', section: 'working', activity: 'Carrying on', working_since: Date.now() });
+    this.reply(t.id, list.length + 1, !given);
+    return { type: 'ack' };
+  }
+
   answer(msg) {
     const list = this.transcripts[msg.thread_id] || [];
+    const t = this.threads.get(msg.thread_id);
+    if (msg.response.kind === 'secret') {
+      if (t?.secret?.request_id !== msg.request_id) throw error('conflict', 'That was answered already');
+      return this.answerSecret(t, msg);
+    }
     const req = list.find((i) => i.request_id === msg.request_id);
     if (!req || req.state !== 'pending') throw error('conflict', 'That was answered already');
     const r = msg.response;

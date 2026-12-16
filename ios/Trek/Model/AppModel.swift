@@ -659,7 +659,7 @@ final class AppModel {
     /// links to (sub-agents, parents, forks) and rows that open one. All become `link.qualified`
     /// the moment they enter shared state, and `bare` again on the way out (`stripped`).
     func qualify(_ t: ThreadSummary, on link: HostLink) -> ThreadSummary {
-        var t = t
+        var t = SecretWords.tidied(t)
         t.id = link.qualified(t.id)
         if let pid = t.project?.id { t.project?.id = link.qualified(pid) }
         t.parentId = t.parentId.map { link.qualified($0) }
@@ -951,6 +951,10 @@ final class AppModel {
         guard let link = explicit ?? route(message) else {
             // No machine to ask: whoever waits for the answer hears so, rather than never.
             then?(.error(re: nil, code: .notSent, message: Self.notConnected))
+            return ""
+        }
+        if let why = heldForSecret(message) {
+            then?(.error(re: nil, code: .notSent, message: why))
             return ""
         }
         // A model on this phone other than Apple's is Trek Plus (AppModel+Plus.swift): asked

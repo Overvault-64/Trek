@@ -6,6 +6,7 @@
 import { useEffect, useState } from '../vendor/hooks.mjs';
 import { Client } from './client.js';
 import * as store from './store.js';
+import { tidied } from './secret-words.js';
 
 const listeners = new Set();
 
@@ -245,8 +246,8 @@ export function receive(msg) {
   if (msg.type === 'snapshot' || msg.type === 'thread' || msg.type === 'thread_removed') queueMicrotask(badge);
   switch (msg.type) {
     case 'snapshot': {
-      state.threads = new Map((msg.threads || []).map((t) => [t.id, t]));
-      state.unlisted = new Map((msg.unlisted || []).map((t) => [t.id, t]));
+      state.threads = new Map((msg.threads || []).map((t) => [t.id, tidied(t)]));
+      state.unlisted = new Map((msg.unlisted || []).map((t) => [t.id, tidied(t)]));
       state.projects = msg.projects || [];
       state.agents = msg.agents || [];
       state.fullAccess = !!msg.full_access;
@@ -258,14 +259,14 @@ export function receive(msg) {
     case 'thread':
       if (msg.thread?.id) {
         state.unlisted.delete(msg.thread.id);
-        state.threads.set(msg.thread.id, msg.thread);
+        state.threads.set(msg.thread.id, tidied(msg.thread));
         state.threads = new Map(state.threads);
       }
       break;
     case 'unlisted':
       if (msg.thread?.id) {
         state.threads.delete(msg.thread.id);
-        state.unlisted.set(msg.thread.id, msg.thread);
+        state.unlisted.set(msg.thread.id, tidied(msg.thread));
         state.unlisted = new Map(state.unlisted);
       }
       break;

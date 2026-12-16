@@ -6,6 +6,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from '../vendor/hooks.mjs';
 import { html, Icon, IconButton, Menu, Sheet, Spinner, Segmented, ProjectBadge, took } from './ui.js';
 import { Item, Approval, Questions, Plan } from './items.js';
+import { SecretCard } from './secret.js';
+import { held, shown, waiting } from './secret-words.js';
 import * as app from './model.js';
 import { composerPreviews, composerTools, parts, threadParts } from './routes.js';
 
@@ -62,8 +64,11 @@ export function ThreadScreen({ threadId }) {
   const sub = needsThread ? state.transcripts.get(needsThread) : null;
   const subPending = (sub?.items || []).filter((i) => REQUESTS.has(i.kind) && i.state === 'pending');
   const subRow = needsThread ? app.row(needsThread) : null;
+  const secret = waiting(row);
+  const subSecret = waiting(subRow);
   const working = row?.run_state === 'working';
-  const lastIndex = items.length - 1;
+  const drawn = shown(items, secret);
+  const lastIndex = drawn.length - 1;
 
   return html`<div class="screen">
     <header class="bar">
@@ -85,29 +90,40 @@ export function ThreadScreen({ threadId }) {
         ${t?.loading && items.length === 0 && html`<div class="empty"><${Spinner} /></div>`}
         ${t?.error && items.length === 0 && html`<div class="empty">Couldn’t open it: ${t.error}</div>`}
         ${row?.started_by && !items.some((i) => i.kind === 'thread_link') && html`<button class="btn small ghost" type="button" onClick=${() => app.go({ screen: 'thread', threadId: row.started_by })}>Started by another thread</button>`}
-        ${items.map((item, i) => (REQUESTS.has(item.kind) && item.state === 'pending' ? null : html`<${Item} key=${item.id} item=${item} threadId=${threadId} last=${i === lastIndex} />`))}
+        ${drawn.map((item, i) => (REQUESTS.has(item.kind) && item.state === 'pending' ? null : html`<${Item} key=${item.id} item=${item} threadId=${threadId} last=${i === lastIndex} />`))}
         ${working && row?.activity && html`<div class="notice"><${Spinner} /> ${row.activity}</div>`}
       </div>
     </div>
     <footer class="composer">
-      ${(pending.length > 0 || subPending.length > 0) &&
+      ${(pending.length > 0 || subPending.length > 0 || secret || subSecret) &&
       html`<div class="pinned-ask">
         ${pending.map((item) => html`<${Request} key=${item.id} item=${item} threadId=${threadId} />`)}
+        ${secret && html`<${SecretCard} key=${`secret-${secret.request_id}`} row=${row} ask=${secret} />`}
+        ${subSecret &&
+        html`<div key=${`secret-${subSecret.request_id}`}>
+          <${SubAsking} row=${subRow} threadId=${needsThread} />
+          <${SecretCard} row=${subRow} ask=${subSecret} />
+        </div>`}
         ${subPending.map(
           (item) => html`<div key=${item.id}>
-            <div class="row-btns" style=${{ alignItems: 'center', margin: '0 0 6px' }}>
-              <span class="muted" style=${{ flex: 1, fontSize: '13px' }}>Sub-agent “${subRow?.title || 'sub-agent'}” is asking</span>
-              <button class="btn small ghost" type="button" onClick=${() => app.go({ screen: 'thread', threadId: needsThread })}>Open it</button>
-            </div>
+            <${SubAsking} row=${subRow} threadId=${needsThread} />
             <${Request} item=${item} threadId=${needsThread} />
           </div>`,
         )}
       </div>`}
       ${row && threadParts.strips.map((Strip, i) => html`<${Strip} key=${i} row=${row} threadId=${threadId} />`)}
-      <${Composer} row=${row} threadId=${threadId} onPicker=${() => setPicker(true)} />
+      <${Composer} row=${row} threadId=${threadId} secret=${secret || subSecret} onPicker=${() => setPicker(true)} />
     </footer>
     ${menu && html`<${ThreadMenu} row=${row} threadId=${threadId} onClose=${() => setMenu(false)} />`}
     ${picker && row && html`<${PrefsSheet} row=${row} onClose=${() => setPicker(false)} />`}
+  </div>`;
+}
+
+/** Over a sub-agent's request answered from its parent's thread: whose it is, and the way there. */
+function SubAsking({ row, threadId }) {
+  return html`<div class="row-btns" style=${{ alignItems: 'center', margin: '0 0 6px' }}>
+    <span class="muted" style=${{ flex: 1, fontSize: '13px' }}>Sub-agent “${row?.title || 'sub-agent'}” is asking</span>
+    <button class="btn small ghost" type="button" onClick=${() => app.go({ screen: 'thread', threadId })}>Open it</button>
   </div>`;
 }
 
@@ -144,7 +160,7 @@ function draftKey(threadId) {
   return `trek-remote-draft:${threadId}`;
 }
 
-export function Composer({ row, threadId, onPicker }) {
+export function Composer({ row, threadId, secret = null, onPicker }) {
   const [text, setText] = useState(() => {
     try {
       return sessionStorage.getItem(draftKey(threadId)) || '';
@@ -173,6 +189,8 @@ export function Composer({ row, threadId, onPicker }) {
 
   const keep = (value) => {
     setText(value);
+    // While a secret's card is up what's typed here may be the secret: it isn't kept.
+    if (secret && value) return;
     try {
       if (value) sessionStorage.setItem(draftKey(threadId), value);
       else sessionStorage.removeItem(draftKey(threadId));
@@ -182,10 +200,11 @@ export function Composer({ row, threadId, onPicker }) {
   };
 
   // Files still going up: the computer refuses a message that names one.
-  const waiting = attachments.some((a) => a.pending);
+  const uploading = attachments.some((a) => a.pending);
   const send = async () => {
     const said = text.trim() || (attachments.length ? parts.get('caption')?.(attachments) || '' : '');
-    if ((!said && attachments.length === 0) || busy || waiting) return;
+    if ((!said && attachments.length === 0) || busy || uploading) return;
+    if (secret) return app.toast(held(secret, row?.agent?.name), 'negative');
     setBusy(true);
     try {
       const ack = await app.ask({ type: 'send', thread_id: threadId, text: said, mode: working ? mode : undefined, ...attached(attachments) }, { timeout: 120_000 });
@@ -250,7 +269,7 @@ export function Composer({ row, threadId, onPicker }) {
       ></textarea>
       ${working && !text.trim() && attachments.length === 0
         ? html`<button class="send stop" type="button" aria-label="Stop" disabled=${busy || !online} onClick=${stop}><${Icon} name="stop" size="s" /></button>`
-        : html`<button class="send" type="button" aria-label="Send" disabled=${(!text.trim() && attachments.length === 0) || busy || waiting || !online} onClick=${send}>${busy || waiting ? html`<${Spinner} />` : html`<${Icon} name="send" size="s" />`}</button>`}
+        : html`<button class="send" type="button" aria-label="Send" disabled=${(!text.trim() && attachments.length === 0) || busy || uploading || !online} onClick=${send}>${busy || uploading ? html`<${Spinner} />` : html`<${Icon} name="send" size="s" />`}</button>`}
     </div>
   </div>`;
 }

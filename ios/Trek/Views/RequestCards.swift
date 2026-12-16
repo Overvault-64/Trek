@@ -22,7 +22,7 @@ struct PendingRequestCard: View {
 /// A request card as the Mac draws it: the icon in the card's colour (muted when it has none), the
 /// title in semibold, on the panel colour with a rim of the tint; an approval also gets a wash of it.
 /// Every request waits on you, so its tint is ember.
-private struct CardChrome<Content: View>: View {
+struct CardChrome<Content: View>: View {
     var tint: Color?
     var wash = false
     var symbol: String
@@ -37,6 +37,8 @@ private struct CardChrome<Content: View>: View {
                 Image(systemName: symbol)
                     .font(.ui(size: 14, weight: .medium, relativeTo: .subheadline))
                     .foregroundStyle(tint ?? Trek.muted)
+                    // Decoration: VoiceOver read the key as "Passwords".
+                    .accessibilityHidden(true)
                 Text(title).font(.ui(.subheadline).weight(.semibold))
                 Spacer()
             }
@@ -53,7 +55,7 @@ private struct CardChrome<Content: View>: View {
 }
 
 /// The Mac's primary button: ember, its label in the theme's ink for it.
-private struct PrimaryLabel: View {
+struct PrimaryLabel: View {
     var title: String
     /// What it says where the whole title doesn't fit (never cut off with an ellipsis).
     var short: String? = nil

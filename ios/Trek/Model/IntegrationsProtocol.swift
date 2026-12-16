@@ -441,6 +441,7 @@ nonisolated extension ClientMessage {
         case .botCheck(_, let secret, _, _): secret != nil
         case .botAction(.setKey): true
         case .connectionAction(.add), .connectionAction(.setClient), .connectionAction(.setValues): true
+        case .answer(_, _, .secret(let value)): value != nil
         default: false
         }
     }
