@@ -329,36 +329,34 @@ impl SettingsView {
             ),
             None => (Fix::Nothing, None),
         };
+        // Below the address, across the row: beside it, they'd run into the apps on a narrow page.
+        let state = status.map(|status| {
+            h_flex()
+                .w_full()
+                .gap(px(12.))
+                .child(div().flex_1().min_w_0().child(status))
+                .children(self.fix_buttons(fix, &key, &lead, &id("account"), cx))
+        });
         let logos = family.has_apps().then(|| {
-            h_flex().gap(px(6.)).children(
+            h_flex().flex_none().gap(px(6.)).children(
                 (account.apps.iter()).map(|app| self.app_mark(family, i, account, app, cx)),
             )
         });
-        let row = h_flex()
-            .id(id("account"))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(SharedString::from(who.clone()))
+        let line = h_flex()
             .w_full()
-            .min_h(px(44.))
-            .py(px(7.))
+            .min_h(px(30.))
             .gap(px(12.))
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(text::BODY))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .when(account.address.is_empty(), |el| el.text_color(muted))
-                            .child(who.clone()),
-                    )
-                    .children(status),
+                    .text_size(px(text::BODY))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .when(account.address.is_empty(), |el| el.text_color(muted))
+                    .child(who.clone()),
             )
-            .children(self.fix_buttons(fix, &key, &lead, &id("account"), cx))
             .children(logos)
             .child(
                 // As wide for "Hide" as for "Details", so nothing moves as it opens.
@@ -389,6 +387,15 @@ impl SettingsView {
                         }
                     })),
             );
+        let row = v_flex()
+            .id(id("account"))
+            .test_support()
+            .role(Role::Group)
+            .aria_label(SharedString::from(who.clone()))
+            .w_full()
+            .py(px(7.))
+            .child(line)
+            .children(state);
         if !open {
             return row.into_any_element();
         }

@@ -557,7 +557,11 @@ fn an_app_google_didnt_allow_never_takes_the_others_with_it() {
         // Asked for again, it starts with the same account and asks for all of it, as a sign-in
         // takes the place of the last.
         trek.update(cx, |ws, cx| {
-            ws.set_account_app("gmail", entry("googlesheets"), true, cx)
+            ws.set_account_app("gmail", entry("googlesheets"), true, cx);
+            // Under way at once: a phone that asked keeps looking for how it goes.
+            let (_, account) = ws.account_of("gmail").expect("the account");
+            let (_, at) = ws.account_sign_in(&account).expect("a sign-in");
+            assert!(at.busy());
         });
         let asked = page(&trek, cx, "gmail").await;
         assert_eq!(asked["login_hint"], MAYA);

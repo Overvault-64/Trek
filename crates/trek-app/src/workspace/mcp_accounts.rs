@@ -352,6 +352,16 @@ impl Workspace {
         let Some(key) = shared else {
             return self.sign_in_connected_account(&name, &[entry], cx);
         };
+        if (account.connections.iter())
+            .any(|c| self.mcp_sign_ins.get(c).is_some_and(McpSignIn::busy))
+        {
+            return;
+        }
+        // Under way from the click, so a phone that asked hears so and keeps looking.
+        let id = next_sign_in();
+        self.mcp_sign_ins
+            .insert(name.clone(), McpSignIn::Starting(id));
+        cx.notify();
         let asked = key.clone();
         let covers = trek_core::runtime().spawn_blocking(move || {
             (secrets::mcp_sign_in(&asked).and_then(|t| Saved::parse(&t)))
@@ -360,20 +370,27 @@ impl Workspace {
         });
         let task = cx.spawn(async move |this, cx| {
             let covers = covers.await.unwrap_or(false);
-            let _ = this.update(cx, |this, cx| match covers {
-                true => {
-                    let came = SignedIn {
-                        family,
-                        key,
-                        address: account.address.clone(),
-                        from: account.connections.clone(),
-                        asked: vec![entry],
-                        given: vec![entry],
-                        switched_on: vec![entry],
-                    };
-                    this.signed_in_account(&came, cx)
+            let _ = this.update(cx, |this, cx| {
+                if this.mcp_sign_ins.get(&name).and_then(McpSignIn::id) != Some(id) {
+                    return; // Cancelled meanwhile.
                 }
-                false => this.sign_in_connected_account(&name, &[entry], cx),
+                this.mcp_sign_ins.remove(&name);
+                match covers {
+                    true => {
+                        let came = SignedIn {
+                            family,
+                            key,
+                            address: account.address.clone(),
+                            from: account.connections.clone(),
+                            asked: vec![entry],
+                            given: vec![entry],
+                            switched_on: vec![entry],
+                        };
+                        this.signed_in_account(&came, cx);
+                        cx.notify();
+                    }
+                    false => this.sign_in_connected_account(&name, &[entry], cx),
+                }
             });
         });
         self.keep(task);

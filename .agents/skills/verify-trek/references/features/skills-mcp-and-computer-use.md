@@ -34,12 +34,12 @@ On the Mac, computer use works **in the background** by default (Settings → To
 - **Agents** are told: a server's instructions say whose account it is, and where several accounts of an app are on, each tool's description starts with the address (`TREK_MCP_WHOSE`; `trek-mcp remote`, `trek-mcp filter`). **The phone** gets the groups beside the old rows (`ConnectionsList.groups`), so either side may be older.
 - A second Microsoft account keeps its sign-in in files of its own (`MS365_MCP_TOKEN_CACHE_PATH` under the data folder's `mcp-accounts/<name>/`, Softeria's Keychain copy off for it), deleted with the account.
 
-Isolated, with nothing asked of Google: `control "connections google 4"` (or 1 to 3), `"connections separate"` (23 sign-ins of an earlier Trek), `"connections waiting"`, `"connections refused googledrive"`, `"connections declined"`, `"connections others"` (two Notions, two Microsoft accounts), `"connections clear"`. To go through a whole sign-in, with a Google that's on this computer (build with `TREK_GOOGLE_CLIENT_SECRET=stand-in` for Trek's client):
+Isolated, with nothing asked of Google: `control connections google 4` (or 1 to 3), `connections separate` (23 sign-ins of an earlier Trek), `connections waiting`, `connections refused googledrive`, `connections declined`, `connections others` (two Notions, two Microsoft accounts), `connections clear`. To go through a whole sign-in, with a Google that's on this computer (build with `TREK_GOOGLE_CLIENT_SECRET=stand-in` for Trek's client):
 
 ```sh
 ./.agents/skills/verify-trek/scripts/google-stand-in serve 8765 &
-./.agents/skills/verify-trek/scripts/trek-dev control "connections google-at http://127.0.0.1:8765"
-./.agents/skills/verify-trek/scripts/trek-dev control "click mcp-add-account-google"
+./.agents/skills/verify-trek/scripts/trek-dev control connections google-at http://127.0.0.1:8765
+./.agents/skills/verify-trek/scripts/trek-dev control click mcp-add-account-google
 ./.agents/skills/verify-trek/scripts/trek-dev logs     # "the browser would open <page>"
 ./.agents/skills/verify-trek/scripts/google-stand-in pick '<page>' maya@example.com --without googledrive
 ```
