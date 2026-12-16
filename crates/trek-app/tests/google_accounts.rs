@@ -1,7 +1,8 @@
 //! Google accounts in Settings › Connections, with a stand-in for Google on this computer
 //! (`trek_agents::stand_in`): one sign-in an account for its six apps, what happens when one is
 //! refused, the same account twice, 23 sign-ins of an earlier Trek, what a bot was given, the
-//! user's own client beside Trek's, removing, what agents are told, and what a phone is sent.
+//! user's own client beside Trek's and going over to the other one, one nobody signed in to,
+//! removing, what agents are told, and what a phone is sent.
 //!
 //! Nothing here is a real account, client or token.
 
@@ -291,7 +292,7 @@ fn answer(mut sock: std::net::TcpStream, me: &str, books: &Mutex<Books>) {
                 None => reply("403 Forbidden", "", json!({})),
             }
         }
-        ("POST", [host, "mcp", "v1"]) => {
+        ("POST", [host, "mcp", rest @ ..]) => {
             let app = host.trim_end_matches("mcp.googleapis.com");
             let app = match app {
                 "gmail" => "gmail".to_string(),
@@ -299,7 +300,8 @@ fn answer(mut sock: std::net::TcpStream, me: &str, books: &Mutex<Books>) {
             };
             let Some((email, scope)) = who else {
                 let at = format!(
-                    "WWW-Authenticate: Bearer resource_metadata=\"{me}/.well-known/oauth-protected-resource/{host}/mcp/v1\"\r\n"
+                    "WWW-Authenticate: Bearer resource_metadata=\"{me}/.well-known/oauth-protected-resource/{host}/mcp{}\"\r\n",
+                    rest.iter().map(|p| format!("/{p}")).collect::<String>()
                 );
                 let _ = sock.write_all(reply("401 Unauthorized", &at, json!({})).as_bytes());
                 return;
@@ -871,6 +873,302 @@ fn the_users_own_client_and_treks_stand_side_by_side() {
     });
 }
 
+/// The user's own client, and whether it's the one picked for new accounts.
+const MINE: &str = "123-mine.apps.example.com";
+fn with_my_client(cx: &mut TestAppContext, picked: bool) -> Trek {
+    common::open_with(cx, |s| {
+        s.tools.set_oauth_client("google", MINE);
+        s.tools.pick_own_client("google", picked);
+    })
+}
+
+/// The client whose page the sign-in `key` sent the browser to.
+async fn client_of_page(trek: &Trek, cx: &mut TestAppContext, key: &str) -> String {
+    page(trek, cx, key).await["client_id"].clone()
+}
+
+/// An account signed in to again goes as the client that made its sign-in, whichever is picked
+/// now: one made for one person is the only one that lets that person in.
+#[test]
+fn an_account_signs_in_again_as_the_client_that_made_it() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = with_my_client(cx, true);
+        add(&trek, cx, MAYA, &["googledocs"]).await;
+        trek.update(cx, |ws, cx| ws.pick_oauth_client("google", false, cx));
+        add(&trek, cx, STUDIO, &[]).await;
+        trek.update(cx, |ws, cx| ws.pick_oauth_client("google", true, cx));
+        // Maya's is the user's own, Studio's is Trek's: each again as it was.
+        for (name, mine) in [("gmail", true), ("gmail-2", false)] {
+            trek.update(cx, |ws, cx| ws.sign_in_connected_account(name, &[], cx));
+            assert_eq!(
+                client_of_page(&trek, cx, name).await == MINE,
+                mine,
+                "{name}"
+            );
+            trek.update(cx, |ws, cx| ws.cancel_account_sign_in(name, cx));
+        }
+        trek.update(cx, |ws, cx| ws.pick_oauth_client("google", false, cx));
+        trek.update(cx, |ws, cx| {
+            ws.sign_in_connected_account("gmail", &[entry("googledocs")], cx)
+        });
+        assert_eq!(client_of_page(&trek, cx, "gmail").await, MINE);
+        allow(&trek, cx, "gmail", MAYA, &[]).await;
+        assert_eq!(addresses(&trek, cx), [MAYA, STUDIO]);
+        // Its client gone, it's the one there is.
+        trek.update(cx, |ws, cx| ws.forget_oauth_client("google", cx));
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        assert_ne!(client_of_page(&trek, cx, "gmail").await, MINE);
+        assert_eq!(trek.read(cx, |ws, _| ws.other_client("gmail")), None);
+        // A client just given for the app is the one it's signed in with.
+        trek.update(cx, |ws, cx| {
+            ws.save_oauth_client("google", "456-new", "", entry("gmail"), cx)
+        });
+        trek.wait(cx, "the new client's page", |ws| {
+            matches!(ws.mcp_sign_ins.get("gmail"), Some(McpSignIn::Waiting { url, .. })
+                if url.contains("456-new"))
+        })
+        .await;
+    });
+}
+
+/// Google says no on its own page and never comes back, so a sign-in that waits offers the other
+/// client: one click closes that wait and opens the browser as the other. So does one that failed.
+#[test]
+fn a_sign_in_that_waits_or_failed_goes_as_the_other_client_in_a_click() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = with_my_client(cx, true);
+        add(&trek, cx, MAYA, &[]).await;
+        connections(&trek, cx);
+        trek.update(cx, |ws, cx| {
+            ws.add_connected_account(Family::Google, &[], cx)
+        });
+        let key = new_sign_in(&trek, cx);
+        let blocked = page(&trek, cx, &key).await;
+        assert_eq!(blocked["client_id"], MINE);
+        let said = shown(&trek, cx);
+        let lets_in =
+            "Blocked on Google's page? Your own client may let in only the account that made it.";
+        assert!(said.iter().any(|t| t == lets_in), "{said:?}");
+        let button = gpui_kit::SharedString::from(format!("mcp-new-{key}-other-client"));
+        trek.click(cx, button.clone());
+        // The same line goes on, as Trek, on a port of its own.
+        trek.wait(cx, "the browser to be sent off again", |ws| {
+            matches!(ws.mcp_sign_ins.get(&key), Some(McpSignIn::Waiting { url, .. })
+                if !url.contains(MINE))
+        })
+        .await;
+        let asked = page(&trek, cx, &key).await;
+        assert_ne!(asked["state"], blocked["state"]);
+        // And back: its organisation may let in only its own.
+        assert_eq!(trek.read(cx, |ws, _| ws.other_client(&key)), Some(true));
+        let said = shown(&trek, cx);
+        let only = "Blocked on Google's page? An organisation may let in only its own client.";
+        assert!(said.iter().any(|t| t == only), "{said:?}");
+        allow(&trek, cx, &key, STUDIO, &[]).await;
+        assert_eq!(addresses(&trek, cx), [MAYA, STUDIO]);
+        let clients = google.books().clients.clone();
+        assert_eq!(clients[0], MINE);
+        assert_ne!(clients[1], MINE);
+        // Only that sign-in: new accounts sign in as they did.
+        assert!(trek.read(cx, |ws, _| ws.settings.tools.own_client_picked("google")));
+
+        // One that failed, for the apps ticked since.
+        trek.update(cx, |ws, cx| {
+            ws.add_connected_account(Family::Google, &[], cx)
+        });
+        let key = new_sign_in(&trek, cx);
+        let asked = page(&trek, cx, &key).await;
+        back(cx, &asked, &[("error", "access_denied")]).await;
+        trek.wait(cx, "why it failed", |ws| {
+            matches!(ws.mcp_sign_ins.get(&key), Some(McpSignIn::Failed(_)))
+        })
+        .await;
+        trek.render(cx);
+        trek.click(
+            cx,
+            gpui_kit::SharedString::from(format!("mcp-new-{key}-tick-googledocs")),
+        );
+        trek.render(cx);
+        trek.click(
+            cx,
+            gpui_kit::SharedString::from(format!("mcp-new-{key}-other-client")),
+        );
+        let asked = page(&trek, cx, &key).await;
+        assert_ne!(asked["client_id"], MINE);
+        assert!(
+            !asked["scope"].contains("auth/documents"),
+            "{}",
+            asked["scope"]
+        );
+        assert!(asked["scope"].contains("auth/gmail."));
+        // It fails as Trek too: tried again, it's as Trek still, until another is picked.
+        for (picked, mine) in [(None, false), (Some(true), true)] {
+            let asked = page(&trek, cx, &key).await;
+            back(cx, &asked, &[("error", "access_denied")]).await;
+            trek.wait(cx, "why it failed", |ws| {
+                matches!(ws.mcp_sign_ins.get(&key), Some(McpSignIn::Failed(_)))
+            })
+            .await;
+            if let Some(own) = picked {
+                trek.update(cx, |ws, cx| ws.pick_oauth_client("google", own, cx));
+            }
+            trek.update(cx, |ws, cx| ws.retry_account_sign_in(&key, None, cx));
+            assert_eq!(client_of_page(&trek, cx, &key).await == MINE, mine);
+        }
+        trek.update(cx, |ws, cx| ws.cancel_account_sign_in(&key, cx));
+
+        // An account that's here offers it on its own line.
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        assert_eq!(client_of_page(&trek, cx, "gmail").await, MINE);
+        trek.render(cx);
+        trek.click(cx, "mcp-account-google-0-other-client");
+        assert_ne!(client_of_page(&trek, cx, "gmail").await, MINE);
+        allow(&trek, cx, "gmail", MAYA, &[]).await;
+        assert_eq!(addresses(&trek, cx), [MAYA, STUDIO]);
+    });
+}
+
+/// With one client there's nothing else to offer.
+#[test]
+fn a_sign_in_with_only_one_client_offers_no_other() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        connections(&trek, cx);
+        let waits = async |trek: &Trek, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| {
+                ws.add_connected_account(Family::Google, &[], cx)
+            });
+            let key = new_sign_in(trek, cx);
+            page(trek, cx, &key).await;
+            trek.render(cx);
+            let button = gpui_kit::SharedString::from(format!("mcp-new-{key}-other-client"));
+            let offered = trek.visible(cx, button);
+            assert_eq!(
+                offered,
+                trek.read(cx, |ws, _| ws.other_client(&key)).is_some()
+            );
+            trek.update(cx, |ws, cx| ws.cancel_account_sign_in(&key, cx));
+            offered
+        };
+        assert!(!waits(&trek, cx).await, "only Trek's");
+        trek.update(cx, |ws, _| {
+            ws.settings.tools.set_oauth_client("google", MINE)
+        });
+        assert!(waits(&trek, cx).await, "both");
+        mcp_catalog::with_trek_clients_for_tests(false);
+        assert!(!waits(&trek, cx).await, "only theirs");
+    });
+}
+
+/// Google's servers list their tools to anyone, so one nobody signed in to used to reach agents
+/// with tools that all fail. It's kept back, its line says so with Sign in and Remove, and signed
+/// in to it's an account like the others.
+#[test]
+fn one_never_signed_in_isnt_handed_to_agents() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = with_my_client(cx, false);
+        add(&trek, cx, MAYA, &[]).await;
+        let gmail = entry("gmail");
+        let again = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| {
+                let server = gmail.another_account(&ws.settings.tools.mcp_servers);
+                ws.settings.tools.mcp_servers.push(server);
+                ws.save_settings(cx);
+            })
+        };
+        let handed = |trek: &Trek, cx: &mut TestAppContext| -> Vec<String> {
+            let (servers, _) = trek.update(cx, |ws, _| ws.session_mcp(&common::mock(), None));
+            (servers.into_iter().map(|s| s.name))
+                .filter(|n| n.starts_with("gmail"))
+                .collect()
+        };
+        again(&trek, cx);
+        assert_eq!(handed(&trek, cx), ["gmail"]);
+        connections(&trek, cx);
+        trek.wait(cx, "the page to have checked it", |ws| {
+            matches!(ws.mcp_checks.get("gmail-2"), Some(McpCheck::NeedsSignIn(_)))
+        })
+        .await;
+        let said = shown(&trek, cx);
+        for words in ["Not signed in yet", "Agents get it once you sign in."] {
+            assert!(said.iter().any(|t| t == words), "{said:?}");
+        }
+        // The one that's signed in has nothing to put right.
+        assert!(!trek.visible(cx, "mcp-account-google-0-remove"));
+        trek.click(cx, "mcp-account-google-1-remove");
+        assert_eq!(addresses(&trek, cx), [MAYA]);
+
+        again(&trek, cx);
+        trek.render(cx);
+        trek.click(cx, "mcp-account-google-1-sign-in");
+        // Nothing made its sign-in, so it goes as new accounts do: as Trek.
+        assert_ne!(client_of_page(&trek, cx, "gmail-2").await, MINE);
+        assert_eq!(handed(&trek, cx), ["gmail"], "not while it waits");
+        allow(&trek, cx, "gmail-2", STUDIO, &[]).await;
+        assert_eq!(handed(&trek, cx), ["gmail", "gmail-2"]);
+
+        // Signed out while an agent has it, the agent hears why it's of no use.
+        let (_, key) = trek.update(cx, |ws, _| ws.session_mcp(&common::mock(), None));
+        let client = trek.read(cx, |ws, _| {
+            ws.ipc.as_ref().unwrap().client(&key.expect("a channel"))
+        });
+        trek.update(cx, |ws, _| {
+            for s in &mut ws.settings.tools.mcp_servers {
+                s.signed_in &= s.name != "gmail-2";
+            }
+        });
+        let told = off_thread(cx, move || {
+            client.call("remote_tools", &json!({ "server": "gmail-2" }))
+        })
+        .await;
+        let told = told.unwrap_err().to_string();
+        assert!(told.contains("gmail-2 isn't signed in"), "{told}");
+    });
+}
+
+/// Google Cloud's servers have no client of Trek's: they sign in as the user's, whichever is
+/// picked for Workspace's, and offer no other.
+#[test]
+fn google_clouds_servers_sign_in_as_the_users_client() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open_with(cx, |s| {
+            s.tools.mcp_servers.push(entry("bigquery").server());
+            s.tools.set_oauth_client("google", MINE);
+        });
+        for picked in [false, true] {
+            trek.update(cx, |ws, cx| ws.pick_oauth_client("google", picked, cx));
+            trek.update(cx, |ws, cx| ws.sign_in_mcp_server("bigquery", cx));
+            assert_eq!(client_of_page(&trek, cx, "bigquery").await, MINE);
+            assert_eq!(trek.read(cx, |ws, _| ws.other_client("bigquery")), None);
+            trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("bigquery", cx));
+        }
+        // Without one it waits for it, as before.
+        trek.update(cx, |ws, cx| ws.forget_oauth_client("google", cx));
+        trek.update(cx, |ws, cx| ws.sign_in_mcp_server("bigquery", cx));
+        let why = trek.read(cx, |ws, _| ws.mcp_sign_ins.get("bigquery").cloned());
+        assert!(
+            matches!(&why, Some(McpSignIn::Failed(w)) if w.contains("client first")),
+            "{why:?}"
+        );
+        // One given for it isn't one the user picked for their Gmail.
+        trek.update(cx, |ws, cx| {
+            ws.save_oauth_client("google", MINE, "", entry("bigquery"), cx)
+        });
+        assert_eq!(client_of_page(&trek, cx, "bigquery").await, MINE);
+        assert!(!trek.read(cx, |ws, _| ws.settings.tools.own_client_picked("google")));
+    });
+}
+
 /// Removing one app leaves the account signed in, and it comes back without another trip;
 /// removing the account takes its sign-in with it, and what bots had of it.
 #[test]
@@ -994,9 +1292,39 @@ fn a_phone_gets_the_accounts_and_an_older_one_its_rows() {
             },
         )
         .unwrap();
-        assert!(started.groups.is_empty() || started.groups[0].adding.len() == 1);
+        // There from the first account's sign-in on, as on the page.
+        assert!(started.groups[0].accounts.is_empty());
+        assert_eq!(started.groups[0].adding.len(), 1);
         let key = new_sign_in(&trek, cx);
+        // With a client of the user's own there's another to go as; it says what that's called.
+        page(&trek, cx, &key).await;
+        let there = |trek: &Trek, cx: &mut TestAppContext| {
+            let (reply, mut rx) = tokio::sync::oneshot::channel();
+            trek.update(cx, |ws, cx| {
+                ws.remote_request(tr::HostRequest::Connections { reply }, cx)
+            });
+            cx.run_until_parked();
+            rx.try_recv().expect("answered").unwrap().groups[0].adding[0].clone()
+        };
+        assert_eq!(there(&trek, cx).other_client, None);
+        let other = || A::OtherClient { key: key.clone() };
+        let err = act(&trek, cx, other()).unwrap_err();
+        assert_eq!(err.code, tr::ErrorCode::BadRequest);
+        trek.update(cx, |ws, _| {
+            ws.settings.tools.set_oauth_client("google", MINE)
+        });
+        for (label, mine) in [
+            ("Use your own client instead", true),
+            ("Sign in as Trek instead", false),
+        ] {
+            assert_eq!(there(&trek, cx).other_client.as_deref(), Some(label));
+            act(&trek, cx, other()).unwrap();
+            assert_eq!(client_of_page(&trek, cx, &key).await == MINE, mine);
+        }
+        trek.update(cx, |ws, cx| ws.forget_oauth_client("google", cx));
         allow(&trek, cx, &key, MAYA, &["googlesheets"]).await;
+        let err = act(&trek, cx, other()).unwrap_err();
+        assert_eq!(err.code, tr::ErrorCode::NotFound);
         add(&trek, cx, STUDIO, &[]).await;
 
         let list = act(

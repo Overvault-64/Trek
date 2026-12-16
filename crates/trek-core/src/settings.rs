@@ -579,13 +579,20 @@ impl Tools {
         &self,
         setup: &'static crate::mcp_catalog::ClientSetup,
     ) -> Option<SignInClient> {
-        let own = || {
-            self.oauth_client(setup.vendor)
-                .map(|id| SignInClient::Own(id.to_string()))
-        };
-        match setup.trek_client() {
-            Some(trek) if !self.own_client_picked(setup.vendor) => Some(SignInClient::Trek(trek)),
-            trek => own().or(trek.map(SignInClient::Trek)),
+        let own = self.own_client_picked(setup.vendor);
+        (self.client_of(setup, own)).or_else(|| self.client_of(setup, !own))
+    }
+
+    /// The client the user made with `setup`'s vendor (`own`), or Trek's: whichever was asked
+    /// for, where there is one, and whatever is picked for new accounts.
+    pub fn client_of(
+        &self,
+        setup: &'static crate::mcp_catalog::ClientSetup,
+        own: bool,
+    ) -> Option<SignInClient> {
+        match own {
+            true => (self.oauth_client(setup.vendor)).map(|id| SignInClient::Own(id.to_string())),
+            false => setup.trek_client().map(SignInClient::Trek),
         }
     }
 }
@@ -597,6 +604,20 @@ pub enum SignInClient {
     Own(String),
     /// Trek's own with the vendor.
     Trek(&'static crate::mcp_catalog::TrekClient),
+}
+
+impl SignInClient {
+    /// Its ID with the vendor, which a sign-in made as it says too (`mcp_oauth::Saved`).
+    pub fn id(&self) -> &str {
+        match self {
+            SignInClient::Own(id) => id,
+            SignInClient::Trek(trek) => trek.id,
+        }
+    }
+
+    pub fn is_own(&self) -> bool {
+        matches!(self, SignInClient::Own(_))
+    }
 }
 
 /// The Figma desktop app's MCP server (Dev Mode): local, no login.
@@ -650,6 +671,10 @@ pub struct McpServerConfig {
     /// It was on when its whole account was switched off: it comes back with the account.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumes: bool,
+    /// It answered without a sign-in, though the catalogue says its vendor asks for one: agents
+    /// have it as it is ([`McpServerConfig::needs_sign_in`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lets_anyone_in: bool,
 }
 
 impl McpServerConfig {
@@ -668,6 +693,7 @@ impl McpServerConfig {
             sign_in: String::new(),
             refused: false,
             resumes: false,
+            lets_anyone_in: false,
         }
     }
 
@@ -686,6 +712,7 @@ impl McpServerConfig {
             sign_in: String::new(),
             refused: false,
             resumes: false,
+            lets_anyone_in: false,
         }
     }
 
@@ -741,6 +768,27 @@ impl McpServerConfig {
         self.signed_in_as = old.signed_in_as.clone();
         self.sign_in = old.sign_in.clone();
         (self.refused, self.resumes) = (old.refused, old.resumes);
+        self.lets_anyone_in = old.lets_anyone_in;
+    }
+
+    /// What a check found: it answered with no sign-in (`open`), or wants one. Whether that's
+    /// news to keep.
+    pub fn found_open(&mut self, open: bool) -> bool {
+        let is = open && !self.signed_in && (self.lets_anyone_in || self.needs_sign_in());
+        std::mem::replace(&mut self.lets_anyone_in, is) != is
+    }
+
+    /// Whether it's signed in to from Trek and hasn't been. Agents don't get one: some servers
+    /// (Google's) list their tools to anyone and refuse every call. One with headers of the
+    /// user's own has its token there.
+    pub fn needs_sign_in(&self) -> bool {
+        use crate::mcp_catalog::{self, Access};
+        self.is_http()
+            && !self.signed_in
+            && !self.lets_anyone_in
+            && self.headers.is_empty()
+            && mcp_catalog::of(self)
+                .is_some_and(|e| matches!(e.access, Access::SignIn | Access::OwnClient { .. }))
     }
 
     /// Whether `now` still reaches what this connection reached: the same server, signed in as
@@ -2677,6 +2725,74 @@ keep_in_tray = false
             "an HTTP server has no command"
         );
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
+    }
+
+    /// One the catalogue says is signed in to, and that wasn't, isn't for agents yet. One with a
+    /// token of the user's own, one that takes none, and one of their own are theirs to judge.
+    #[test]
+    fn a_listed_server_needs_its_sign_in_before_agents_get_it() {
+        use crate::mcp_catalog::by_id;
+        let listed = |id: &str| by_id(id).unwrap().server();
+        for id in ["gmail", "bigquery", "linear"] {
+            let mut s = listed(id);
+            assert!(s.needs_sign_in(), "{id}");
+            s.signed_in = true;
+            assert!(!s.needs_sign_in(), "{id}, signed in");
+        }
+        for id in ["github", "context7", "outlook", "googlecolab"] {
+            assert!(!listed(id).needs_sign_in(), "{id}");
+        }
+        assert!(
+            !McpServerConfig::http("mine", "https://mcp.example.com/mcp", vec![]).needs_sign_in()
+        );
+        let mut with_token = listed("linear");
+        with_token.headers.push(McpHeader {
+            name: "Authorization".into(),
+            value: String::new(),
+            secret: true,
+        });
+        assert!(!with_token.needs_sign_in());
+
+        // One whose vendor lets anyone in after all: kept as found, until it asks again.
+        let mut open = listed("linear");
+        assert!(!toml::to_string(&open).unwrap().contains("lets_anyone_in"));
+        assert!(!open.found_open(false), "nothing new");
+        assert!(open.found_open(true));
+        assert!(!open.needs_sign_in());
+        assert!(!open.found_open(true), "nothing new");
+        let kept: McpServerConfig = toml::from_str(&toml::to_string(&open).unwrap()).unwrap();
+        assert!(kept.lets_anyone_in);
+        assert!(open.found_open(false));
+        assert!(open.needs_sign_in());
+        // Signed in, that it answers says nothing of the kind.
+        open.signed_in = true;
+        assert!(!open.found_open(true) && !open.lets_anyone_in);
+    }
+
+    /// New accounts go as Trek unless the user picked their own client, and either can be asked
+    /// for by name. Google Cloud's servers have the user's alone.
+    #[test]
+    fn a_sign_in_can_go_as_either_client() {
+        use crate::mcp_catalog::{GOOGLE, GOOGLE_CLOUD, with_trek_clients_for_tests};
+        let own = |c: Option<SignInClient>| c.map(|c| c.is_own());
+        let mut tools = Tools::default();
+        assert_eq!(tools.sign_in_client(&GOOGLE), None);
+        with_trek_clients_for_tests(true);
+        assert_eq!(own(tools.sign_in_client(&GOOGLE)), Some(false));
+        assert_eq!(tools.client_of(&GOOGLE, true), None, "none of theirs");
+        tools.set_oauth_client("google", "123-mine");
+        assert_eq!(own(tools.sign_in_client(&GOOGLE)), Some(false));
+        assert_eq!(tools.client_of(&GOOGLE, true).unwrap().id(), "123-mine");
+        tools.pick_own_client("google", true);
+        assert_eq!(own(tools.sign_in_client(&GOOGLE)), Some(true));
+        assert_eq!(own(tools.client_of(&GOOGLE, false)), Some(false));
+        for picked in [true, false] {
+            tools.pick_own_client("google", picked);
+            assert_eq!(own(tools.sign_in_client(&GOOGLE_CLOUD)), Some(true));
+            assert_eq!(tools.client_of(&GOOGLE_CLOUD, false), None);
+        }
+        with_trek_clients_for_tests(false);
+        assert_eq!(own(tools.sign_in_client(&GOOGLE)), Some(true));
     }
 
     #[test]

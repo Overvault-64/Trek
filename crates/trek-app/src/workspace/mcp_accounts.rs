@@ -11,7 +11,7 @@ use super::mcp::{McpSignIn, from_phone, is_for_muse, next_sign_in, open_sign_in_
 use gpui_kit::Context;
 use trek_agents::mcp_oauth::{self, Begun, Saved};
 use trek_agents::mcp_remote;
-use trek_core::mcp_accounts::{self, Account, Family, Left, SignedIn};
+use trek_core::mcp_accounts::{self, Account, Family, Group, Left, Row, SignedIn};
 use trek_core::mcp_catalog::{self, Access, Entry};
 use trek_core::settings::{McpServerConfig, SignInClient, secrets};
 
@@ -32,10 +32,15 @@ pub struct AccountAsk {
     pub asked: Vec<&'static Entry>,
     /// Of those, the ones the user just switched on.
     pub on: Vec<&'static Entry>,
+    /// Who it signs in as: the user's own client (`true`) or Trek's. `None` until that's settled:
+    /// the client the account's sign-in was made with, or for a new one the client picked.
+    pub as_own: Option<bool>,
 }
 
 /// What a sign-in under way tells the workspace.
 enum Step {
+    /// It signs in as the user's own client (`true`), or as Trek's.
+    As(bool),
     Browser(String),
     Done {
         key: String,
@@ -70,6 +75,20 @@ impl Workspace {
         all
     }
 
+    /// The connections as they're listed: as [`mcp_accounts::rows`] has them, and a family's block
+    /// from the sign-in to its first account on.
+    pub fn connection_rows(&self) -> Vec<Row> {
+        let mut rows = mcp_accounts::rows(&self.settings.tools.mcp_servers);
+        for family in [Family::Google, Family::Microsoft] {
+            let here = |r: &Row| matches!(r, Row::Group(g) if g.family == family);
+            if !rows.iter().any(here) && !self.new_account_sign_ins(family).is_empty() {
+                let accounts = vec![];
+                rows.push(Row::Group(Group { family, accounts }));
+            }
+        }
+        rows
+    }
+
     /// The sign-in of `account` that's under way or failed: its key, and how far it's got.
     pub fn account_sign_in(&self, account: &Account) -> Option<(String, McpSignIn)> {
         (account.connections.iter())
@@ -100,17 +119,30 @@ impl Workspace {
             address: String::new(),
             asked,
             on: vec![],
+            as_own: None,
         };
         self.start_account_sign_in(&key, ask, cx);
         Some(key)
     }
 
     /// Sign in to the account connection `name` belongs to again: one sign-in for every app it
-    /// has, and for `on`, which are switched on with it.
+    /// has, and for `on`, which are switched on with it. It's signed in to as the client it was
+    /// made with: one made for one person, or by an organisation, may be the only one let in.
     pub fn sign_in_connected_account(
         &mut self,
         name: &str,
         on: &[&'static Entry],
+        cx: &mut Context<Self>,
+    ) {
+        self.sign_in_connected_account_as(name, on, None, cx);
+    }
+
+    /// The same, as the user's own client (`Some(true)`) or Trek's when one is named.
+    pub(super) fn sign_in_connected_account_as(
+        &mut self,
+        name: &str,
+        on: &[&'static Entry],
+        as_own: Option<bool>,
         cx: &mut Context<Self>,
     ) {
         let Some((family, account)) = self.account_of(name) else {
@@ -139,6 +171,7 @@ impl Workspace {
             address: account.address.clone(),
             asked,
             on: on.to_vec(),
+            as_own,
         };
         self.start_account_sign_in(name, ask, cx);
     }
@@ -151,9 +184,50 @@ impl Workspace {
         apps: Option<Vec<&'static Entry>>,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut ask) = self.mcp_asks.get(key).cloned() else {
+        let Some(ask) = self.mcp_asks.get(key).cloned() else {
             return self.sign_in_mcp_server(key, cx);
         };
+        self.start_over(key, ask, apps, cx);
+    }
+
+    /// The client the sign-in `key`, which waits on the browser or failed, could go as instead:
+    /// the user's own (`true`) or Trek's. `None` where there's only the one.
+    pub fn other_client(&self, key: &str) -> Option<bool> {
+        let (McpSignIn::Waiting { .. } | McpSignIn::Failed(_)) = self.mcp_sign_ins.get(key)? else {
+            return None;
+        };
+        let ask = self.mcp_asks.get(key)?;
+        let other = !ask.as_own?;
+        let client = (self.settings.tools).client_of(ask.family.setup()?, other);
+        client.map(|_| other)
+    }
+
+    /// Start the sign-in `key` over as the other of the two clients, for `apps` when given: what
+    /// to do when Google says no to this one on its own page, which never comes back to say so.
+    /// What new accounts sign in as stays as it was picked.
+    pub fn sign_in_as_other_client(
+        &mut self,
+        key: &str,
+        apps: Option<Vec<&'static Entry>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(other) = self.other_client(key) else {
+            return;
+        };
+        let Some(mut ask) = self.mcp_asks.get(key).cloned() else {
+            return;
+        };
+        ask.as_own = Some(other);
+        self.start_over(key, ask, apps, cx);
+    }
+
+    fn start_over(
+        &mut self,
+        key: &str,
+        mut ask: AccountAsk,
+        apps: Option<Vec<&'static Entry>>,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_mcp_sign_in(key, cx);
         if let Some(apps) = apps.filter(|a| !a.is_empty()) {
             ask.asked = apps;
@@ -166,7 +240,18 @@ impl Workspace {
             return;
         };
         self.mcp_asks.insert(key.to_string(), ask.clone());
-        let Some(client) = self.settings.tools.sign_in_client(setup) else {
+        let tools = &self.settings.tools;
+        let named = ask.as_own.and_then(|own| tools.client_of(setup, own));
+        // Which client made the account's sign-in is kept with it, in the Keychain: read below.
+        let made = match ask.as_own {
+            Some(_) => vec![],
+            None => (tools.mcp_servers.iter())
+                .filter(|s| s.signed_in && ask.from.contains(&s.name))
+                .map(|s| s.sign_in_key().to_string())
+                .collect(),
+        };
+        let both = [true, false].map(|own| tools.client_of(setup, own));
+        let Some(client) = named.or_else(|| tools.sign_in_client(setup)) else {
             let why = format!("Add your {} client first.", setup.name);
             self.mcp_sign_ins
                 .insert(key.to_string(), McpSignIn::Failed(why));
@@ -180,6 +265,8 @@ impl Workspace {
         let (tx, rx) = async_channel::unbounded();
         let for_it = ask.clone();
         let work = trek_core::runtime().spawn(async move {
+            let client = made_with(made, both).await.unwrap_or(client);
+            let _ = tx.send(Step::As(client.is_own())).await;
             let step = match sign_in(setup.vendor, client, &for_it, &tx).await {
                 Ok(done) => done,
                 Err(why) => Step::Failed(why),
@@ -201,6 +288,12 @@ impl Workspace {
                     }
                     cx.notify();
                     match step {
+                        Step::As(own) => {
+                            if let Some(ask) = this.mcp_asks.get_mut(&key) {
+                                ask.as_own = Some(own);
+                            }
+                            return false;
+                        }
                         Step::Browser(url) => {
                             // Muse asks by the app's name, or a connection's.
                             let muse = is_for_muse(&key)
@@ -461,6 +554,13 @@ impl Workspace {
     /// The one that isn't picked is kept, and accounts that are here keep the sign-in they have.
     pub fn pick_oauth_client(&mut self, vendor: &str, own: bool, cx: &mut Context<Self>) {
         self.settings.tools.pick_own_client(vendor, own);
+        // A new account whose sign-in failed tries again as the one picked now.
+        for (key, ask) in self.mcp_asks.iter_mut().filter(|(_, a)| a.from.is_empty()) {
+            let failed = matches!(self.mcp_sign_ins.get(key), Some(McpSignIn::Failed(_)));
+            if failed && ask.family.setup().is_some_and(|s| s.vendor == vendor) {
+                ask.as_own = Some(own);
+            }
+        }
         self.save_settings(cx);
     }
 
@@ -571,6 +671,19 @@ pub(super) fn delete_sign_in(key: String) {
     trek_core::runtime().spawn(mcp_oauth::in_turn(&turn, move || {
         secrets::delete_mcp_sign_in(&key)
     }));
+}
+
+/// The client of `both` that made the first of the sign-ins kept under `keys` that says; `None`
+/// when that one was replaced or forgotten since.
+async fn made_with(keys: Vec<String>, both: [Option<SignInClient>; 2]) -> Option<SignInClient> {
+    if keys.is_empty() {
+        return None;
+    }
+    let made = tokio::task::spawn_blocking(move || {
+        (keys.iter()).find_map(|key| Saved::parse(&secrets::mcp_sign_in(key)?))
+    });
+    let made = made.await.ok()??;
+    (both.into_iter().flatten()).find(|c| c.id() == made.client_id)
 }
 
 /// Sign in for `ask` as `client`: the page, the wait for the browser, and what it gave kept under
@@ -687,6 +800,8 @@ mod demo {
         /// - `waiting`: a new Google account's page open in the browser. `refused <app>`: the
         ///   first account's sign-in came back without `app`. `declined`: a new account's sign-in
         ///   was cancelled on Google's page.
+        /// - `own-client`: the user has a client of their own with Google, and picked it.
+        ///   `unsigned`: another Gmail nobody has signed in to.
         /// - `others`: two Notions, and two Microsoft accounts. `clear`: no connection left.
         /// - `google-at <address>`: Google is the stand-in there
         ///   (`.agents/skills/verify-trek/scripts/google-stand-in`), so a whole sign-in can be
@@ -720,6 +835,7 @@ mod demo {
                         address: String::new(),
                         asked: Family::Google.apps(),
                         on: vec![],
+                        as_own: Some(self.settings.tools.own_client_picked("google")),
                     };
                     let step = match verb {
                         "waiting" => McpSignIn::Waiting {
@@ -730,6 +846,18 @@ mod demo {
                     };
                     self.mcp_asks.insert(key.clone(), ask);
                     self.mcp_sign_ins.insert(key, step);
+                }
+                "own-client" => {
+                    let id = "123-mine.apps.example.com";
+                    self.settings.tools.set_oauth_client("google", id);
+                    self.settings.tools.pick_own_client("google", true);
+                }
+                "unsigned" => {
+                    let gmail = Family::Google.apps()[0];
+                    let server = gmail.another_account(&self.settings.tools.mcp_servers);
+                    let name = server.name.clone();
+                    self.settings.tools.mcp_servers.push(server);
+                    self.check_mcp_server(&name, cx);
                 }
                 "refused" => {
                     let entry = mcp_catalog::by_id(rest.trim())

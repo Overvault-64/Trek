@@ -326,9 +326,15 @@ fn several_accounts_of_one_kind_are_given_one_by_one_or_all_at_once() {
         // Two Gmail accounts, each its own sign-in at Gmail's address.
         const GMAIL: &str = "https://gmailmcp.googleapis.com/mcp/v1";
         let trek = open_with(cx, |s| {
+            let signed_in = |name: &str| McpServerConfig {
+                signed_in: true,
+                ..McpServerConfig::http(name, GMAIL, vec![])
+            };
             s.tools.mcp_servers = vec![
-                McpServerConfig::http("gmail", GMAIL, vec![]),
-                McpServerConfig::http("gmail-work", GMAIL, vec![]),
+                signed_in("gmail"),
+                signed_in("gmail-work"),
+                // Nobody signed in to this one yet, so no bot gets it either.
+                McpServerConfig::http("gmail-new", GMAIL, vec![]),
             ];
         });
         let (bot, thread) = bot_thread(&trek, cx).await;

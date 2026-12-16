@@ -570,6 +570,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             | ConnectionActionRequest::SetValues { name: _, values: _ }
             | ConnectionActionRequest::AddAccount { group: _, apps: _ }
             | ConnectionActionRequest::RetryAccount { key: _ }
+            | ConnectionActionRequest::OtherClient { key: _ }
             | ConnectionActionRequest::CancelAccount { key: _ }
             | ConnectionActionRequest::AccountSignIn { name: _ }
             | ConnectionActionRequest::CheckAccount { name: _ }

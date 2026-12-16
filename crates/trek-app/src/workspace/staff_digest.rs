@@ -367,7 +367,7 @@ impl Workspace {
             .tools
             .mcp_servers
             .iter()
-            .filter(|s| s.enabled && !super::mcp::is_reserved_server(&s.name))
+            .filter(|s| self.for_agents(s))
             .filter(|s| trek_core::mcp_catalog::of(s).is_some_and(|e| e.id == id))
             .map(|s| s.name.clone())
             .collect()

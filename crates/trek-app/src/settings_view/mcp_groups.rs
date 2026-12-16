@@ -54,6 +54,26 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
+/// What's said of a connection that was never signed in to, after "Not signed in yet".
+pub(crate) const NOT_YET: &str = "Agents get it once you sign in.";
+
+/// What has a sign-in start over as the other client: the user's own (`own`) or Trek's.
+pub(crate) fn other_client_label(own: bool) -> &'static str {
+    match own {
+        true => "Use your own client instead",
+        false => "Sign in as Trek instead",
+    }
+}
+
+/// When that's what to do.
+fn other_client_words(family: Family, own: bool) -> String {
+    let blocked = format!("Blocked on {}'s page?", family.name());
+    match own {
+        true => format!("{blocked} An organisation may let in only its own client."),
+        false => format!("{blocked} Your own client may let in only the account that made it."),
+    }
+}
+
 /// What's said of a sign-in under way, or that failed.
 pub(crate) fn sign_in_words(s: &McpSignIn) -> (Tone, String, Option<String>, Fix) {
     match s {
@@ -99,7 +119,7 @@ pub(crate) fn account_status(
         return Some((
             Tone::NeedsYou,
             "Not signed in yet".into(),
-            None,
+            Some(NOT_YET.into()),
             Fix::SignIn("Sign in"),
         ));
     }
@@ -134,7 +154,7 @@ pub(crate) fn account_status(
                     true => "Your sign-in ended".into(),
                     false => "Not signed in yet".into(),
                 },
-                None,
+                (!signed_in).then(|| NOT_YET.into()),
                 Fix::SignInTo(name.clone()),
             ),
         });
@@ -331,12 +351,14 @@ impl SettingsView {
         };
         // Below the address, across the row: beside it, they'd run into the apps on a narrow page.
         let state = status.map(|status| {
+            let never = !account.signed_in;
             h_flex()
                 .w_full()
                 .gap(px(12.))
                 .child(div().flex_1().min_w_0().child(status))
-                .children(self.fix_buttons(fix, &key, &lead, &id("account"), cx))
+                .children(self.fix_buttons(fix, &key, &lead, never, &id("account"), cx))
         });
+        let instead = self.other_client_line(family, &key, None, &id("account"), cx);
         let logos = family.has_apps().then(|| {
             h_flex().flex_none().gap(px(6.)).children(
                 (account.apps.iter()).map(|app| self.app_mark(family, i, account, app, cx)),
@@ -395,7 +417,8 @@ impl SettingsView {
             .w_full()
             .py(px(7.))
             .child(line)
-            .children(state);
+            .children(state)
+            .children(instead);
         if !open {
             return row.into_any_element();
         }
@@ -475,12 +498,63 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// What an account's line offers to put right, as buttons.
+    /// Under a sign-in that waits on the browser or failed: start it over as the other client,
+    /// where there is one. The vendor says no on its own page, so Trek can't know that it did.
+    /// `apps`: those ticked to ask for, when they're being picked.
+    fn other_client_line(
+        &self,
+        family: Family,
+        key: &str,
+        apps: Option<Vec<&'static Entry>>,
+        id: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let own = self.workspace.read(cx).other_client(key)?;
+        let words = other_client_words(family, own);
+        #[cfg(any(test, feature = "test-support"))]
+        super::shown::text(&words);
+        let key = key.to_string();
+        Some(
+            h_flex()
+                .w_full()
+                .pt(px(6.))
+                .gap_x(px(12.))
+                .child(
+                    // Under the state's words, past their dot.
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pl(px(13.))
+                        .text_size(px(text::BODY))
+                        .line_height(relative(1.5))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(words),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("{id}-other-client")))
+                        .small()
+                        .outline()
+                        .flex_none()
+                        .label(other_client_label(own))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mcp_choosing = None;
+                            this.workspace.update(cx, |ws, cx| {
+                                ws.sign_in_as_other_client(&key, apps.clone(), cx)
+                            })
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// What an account's line offers to put right, as buttons. `never`: it was never signed in
+    /// to, so it can go as well.
     fn fix_buttons(
         &self,
         fix: Fix,
         key: &str,
         lead: &str,
+        never: bool,
         id: &SharedString,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -499,6 +573,16 @@ impl SettingsView {
                         .update(cx, |ws, cx| ws.cancel_account_sign_in(&key, cx))
                 }))
         };
+        let remove = never.then(|| {
+            let lead = lead.clone();
+            button("remove", "Remove")
+                .ghost()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.mcp_open = None;
+                    this.workspace
+                        .update(cx, |ws, cx| ws.remove_connected_account(&lead, cx))
+                }))
+        });
         let row = h_flex().flex_none().gap_1();
         Some(match fix {
             Fix::Nothing => return None,
@@ -509,6 +593,7 @@ impl SettingsView {
                             .update(cx, |ws, cx| ws.sign_in_connected_account(&lead, &[], cx))
                     },
                 )))
+                .children(remove)
                 .into_any_element(),
             Fix::SignInTo(name) => row
                 .child(button("sign-in", "Sign in").outline().on_click(cx.listener(
@@ -517,6 +602,7 @@ impl SettingsView {
                             .update(cx, |ws, cx| ws.sign_in_mcp_server(&name, cx))
                     },
                 )))
+                .children(remove)
                 .into_any_element(),
             Fix::AskAgain(apps) => row
                 .child(
@@ -603,20 +689,28 @@ impl SettingsView {
             )
             .children(choose)
             .when(!choosing, |el| {
-                el.children(self.fix_buttons(fix, key, "", &id, cx))
+                el.children(self.fix_buttons(fix, key, "", false, &id, cx))
             });
+        let family = Family::of_entry(asked[0]).unwrap_or(Family::Google);
         if !choosing {
-            return head.into_any_element();
+            let instead = self.other_client_line(family, key, None, &id, cx);
+            let end = instead.is_some().then_some(px(9.));
+            return v_flex()
+                .w_full()
+                .pb(end.unwrap_or_default())
+                .child(head)
+                .children(instead)
+                .into_any_element();
         }
         // Which apps to ask for, then again.
         let ticked: HashSet<&'static str> = match &self.mcp_choosing {
             Some((k, ticked)) if k == key => ticked.clone(),
             _ => asked.iter().map(|e| e.id).collect(),
         };
-        let family = Family::of_entry(asked[0]).unwrap_or(Family::Google);
         let apps: Vec<&'static Entry> = (family.apps().into_iter())
             .filter(|e| ticked.contains(e.id))
             .collect();
+        let instead = self.other_client_line(family, key, Some(apps.clone()), &id, cx);
         let none = apps.is_empty();
         let ticks = family.apps().into_iter().map(|entry| {
             let on = ticked.contains(entry.id);
@@ -646,6 +740,7 @@ impl SettingsView {
             .w_full()
             .pb(px(12.))
             .child(head)
+            .children(instead)
             .child(ticks)
             .child(
                 h_flex()

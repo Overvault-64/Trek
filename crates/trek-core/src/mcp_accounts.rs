@@ -365,14 +365,14 @@ pub fn whose(server: &McpServerConfig) -> Option<String> {
     })
 }
 
-/// Whether `servers` has more than one account that's on of what `server` is: an agent then
-/// needs telling which is which.
+/// Whether agents have more than one account of what `server` is among `servers`: one then needs
+/// telling which is which.
 pub fn one_of_several(servers: &[McpServerConfig], server: &McpServerConfig) -> bool {
     let Some(entry) = mcp_catalog::of(server) else {
         return false;
     };
     (servers.iter())
-        .filter(|s| s.enabled && entry.is(s))
+        .filter(|s| s.enabled && !s.needs_sign_in() && entry.is(s))
         .count()
         > 1
 }
@@ -1017,6 +1017,20 @@ mod tests {
         let g = group(&servers, Family::Microsoft);
         assert_eq!(g.accounts.len(), 2);
         assert_eq!(g.accounts[1].connections, ["outlook-2", "onedrive-2"]);
+    }
+
+    /// One nobody signed in to isn't an account an agent has to tell from the others.
+    #[test]
+    fn one_never_signed_in_isnt_one_of_several() {
+        let gmail = entry("gmail");
+        let mut servers = vec![gmail.server()];
+        servers[0].signed_in = true;
+        servers.push(gmail.another_account(&servers));
+        assert!(!one_of_several(&servers, &servers[0]));
+        servers[1].signed_in = true;
+        assert!(one_of_several(&servers, &servers[0]));
+        servers[1].enabled = false;
+        assert!(!one_of_several(&servers, &servers[0]));
     }
 
     /// A family is found again by the name it goes by.

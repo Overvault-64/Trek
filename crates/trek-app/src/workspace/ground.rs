@@ -479,7 +479,7 @@ impl Workspace {
             .tools
             .mcp_servers
             .iter()
-            .filter(|s| s.enabled && !super::mcp::is_reserved_server(&s.name))
+            .filter(|s| self.for_agents(s))
             .filter_map(|s| {
                 let kind = trek_core::mcp_catalog::of(s)?.id;
                 let calendar = kind == ground::GOOGLE || kind == ground::OUTLOOK;
