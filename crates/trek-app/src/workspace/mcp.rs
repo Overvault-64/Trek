@@ -38,6 +38,23 @@ pub(super) struct McpSaving {
     was: Option<String>,
     /// As it will be, without its values (`McpServerConfig::without_values`).
     server: McpServerConfig,
+    /// The servers added after it whose save was back first: its place is ahead of them.
+    ahead_of: Vec<String>,
+}
+
+/// Put `server`, whose `save` is back, among `servers`: in the order they were added, whichever
+/// save is back first. `saving`: those still under way.
+fn put_in_order(
+    servers: &mut Vec<McpServerConfig>,
+    saving: &mut [McpSaving],
+    save: McpSaving,
+    server: McpServerConfig,
+) {
+    for earlier in saving.iter_mut().filter(|s| s.id < save.id) {
+        earlier.ahead_of.push(server.name.clone());
+    }
+    let at = (servers.iter()).position(|s| save.ahead_of.contains(&s.name));
+    servers.insert(at.unwrap_or(servers.len()), server);
 }
 
 /// A sign-in to a remote server, while it's under way or after it failed.
@@ -661,6 +678,7 @@ impl Workspace {
             id,
             was: was.clone(),
             server: server.without_values(),
+            ahead_of: vec![],
         });
         cx.notify();
         let stashed = self.keychain.run(move || {
@@ -707,18 +725,19 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let stashed = stashed.await;
             this.update(cx, |this, cx| {
-                let saving = this.mcp_saved(id, cx);
+                let Some(save) = this.mcp_saved(id, cx) else {
+                    anyhow::bail!("it was removed meanwhile");
+                };
                 match stashed {
                     Ok(server) => {
-                        this.settings.tools.mcp_servers.push(server);
+                        let servers = &mut this.settings.tools.mcp_servers;
+                        put_in_order(servers, &mut this.mcp_saving, save, server);
                         this.save_settings(cx);
                         Ok(())
                     }
                     Err(e) => {
                         // Those that did get there go again.
-                        if let Some(half) = saving {
-                            this.keychain.push(move || half.server.forget_secrets(None));
-                        }
+                        this.keychain.push(move || save.server.forget_secrets(None));
                         Err(anyhow::anyhow!(
                             "its tokens couldn't be saved to {} ({e})",
                             crate::words::words().your_credential_store
@@ -1465,6 +1484,38 @@ impl Workspace {
 mod tests {
     use super::*;
     use trek_core::settings::McpEnvVar;
+
+    /// Several servers pasted at once stay in the order they were in, whichever one's tokens are
+    /// saved first.
+    #[test]
+    fn servers_added_together_keep_their_order() {
+        let server = |id: u64| McpServerConfig::http(&id.to_string(), "https://x.example", vec![]);
+        for back in [
+            [1, 2, 3],
+            [1, 3, 2],
+            [2, 1, 3],
+            [2, 3, 1],
+            [3, 1, 2],
+            [3, 2, 1],
+        ] {
+            let mut servers = vec![server(0)];
+            let mut saving: Vec<McpSaving> = (1..=3)
+                .map(|id| McpSaving {
+                    id,
+                    was: None,
+                    server: server(id),
+                    ahead_of: vec![],
+                })
+                .collect();
+            for id in back {
+                let at = saving.iter().position(|s| s.id == id).unwrap();
+                let save = saving.remove(at);
+                put_in_order(&mut servers, &mut saving, save, server(id));
+            }
+            let names: Vec<_> = servers.iter().map(|s| s.name.as_str()).collect();
+            assert_eq!(names, ["0", "1", "2", "3"], "back as {back:?}");
+        }
+    }
 
     /// Paper's server goes to a session while it's switched on (it is unless turned off) and
     /// Paper is open; closed (or not installed), the session isn't handed a server that would
