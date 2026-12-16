@@ -174,7 +174,8 @@ impl Bot {
             super::reply_account(&self.id),
             super::muse_control::account(&self.id),
         ];
-        let feeds = self.school.iter().flat_map(|s| &s.feeds);
+        let school = self.trek.iter().filter_map(|t| t.school.as_ref());
+        let feeds = school.flat_map(|s| &s.feeds);
         all.extend(feeds.map(|f| crate::ground::feeds::account(&f.id)));
         all
     }
@@ -643,12 +644,15 @@ mod tests {
         use crate::ground::feeds::{Feed, School};
         let mut b = Bot::new(Platform::Trek, "Wren");
         b.id = "w".into();
-        b.school = Some(School {
-            feeds: vec![Feed {
-                id: "f".into(),
-                name: "Assignments".into(),
-                deadlines: true,
-            }],
+        b.trek = Some(TrekBot {
+            school: Some(School {
+                feeds: vec![Feed {
+                    id: "f".into(),
+                    name: "Assignments".into(),
+                    deadlines: true,
+                }],
+                ..Default::default()
+            }),
             ..Default::default()
         });
         let all = ["bot:w", "bot-reply:w", "bot-muse:w", "bot-school:f"];
