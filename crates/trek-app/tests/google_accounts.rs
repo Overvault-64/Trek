@@ -106,6 +106,13 @@ impl Google {
                 std::thread::spawn(move || answer(sock, &me, &its));
             }
         });
+        // What another test left in the Keychain's stand-in isn't this one's.
+        for app in APPS {
+            secrets::delete_mcp_sign_in(app);
+            for n in 2..=4 {
+                secrets::delete_mcp_sign_in(&format!("{app}-{n}"));
+            }
+        }
         stand_in::google(Some(&base));
         mcp_catalog::with_trek_clients_for_tests(true);
         Self { base, books }
