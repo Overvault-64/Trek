@@ -457,8 +457,10 @@ fn rows_say_what_the_page_says_and_a_code_sign_in_shows_its_code() {
         let trek = open(cx);
         trek.update(cx, |ws, cx| {
             for id in ["linear", "notion", "outlook"] {
-                let entry = mcp_catalog::by_id(id).unwrap();
-                ws.settings.tools.mcp_servers.push(entry.server());
+                let mut server = mcp_catalog::by_id(id).unwrap().server();
+                // As its check below leaves it.
+                server.unsigned = id == "notion";
+                ws.settings.tools.mcp_servers.push(server);
             }
             ws.mcp_checks
                 .insert("linear".into(), McpCheck::Works(vec!["list_issues".into()]));
@@ -490,7 +492,7 @@ fn rows_say_what_the_page_says_and_a_code_sign_in_shows_its_code() {
         assert!(linear.remote);
         let notion = row("notion");
         assert_eq!(notion.state, tr::ConnectionState::NeedsSignIn);
-        assert_eq!(notion.words, "Needs sign-in");
+        assert_eq!(notion.words, "Not signed in yet");
         assert_eq!(notion.next, tr::ConnectionStep::SignIn);
         let outlook = row("outlook");
         assert_eq!(outlook.state, tr::ConnectionState::SigningIn);

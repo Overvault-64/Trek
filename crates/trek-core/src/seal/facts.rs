@@ -6,7 +6,7 @@
 
 use crate::bots::Config;
 use crate::bots::access::{self, Access, Grant};
-use crate::bots::events::On;
+use crate::bots::events::{On, Watch};
 use crate::bots::gateway::Person;
 use crate::bots::group::Group;
 use crate::bots::store::{Bot, TrekBot};
@@ -238,8 +238,7 @@ pub fn threads_since(to: &mut Bot, had: &Bot, ran: &Bot) {
 /// as when the owner changes it in Trek.
 pub fn watch_afresh(b: &mut Bot, had: &Bot) {
     let had = (had.trek.as_ref().and_then(|t| t.events.clone())).unwrap_or_default();
-    let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
-    for (on, w) in events.into_iter().flat_map(|e| &mut e.watches) {
+    for (on, w) in watches_mut(b) {
         if !w.same(&had.watch(*on)) {
             w.rest();
         }
@@ -281,6 +280,8 @@ fn take_noise(b: &mut Bot, from: Option<&Bot>) {
                 w.failed = f.and_then(|f| f.failed.clone());
                 w.seen = f.map(|f| f.seen.clone()).unwrap_or_default();
                 w.full = f.is_some_and(|f| f.full);
+                // Which it read then. What the bot was given is in its access.
+                w.sources = f.map(|f| f.sources.clone()).unwrap_or_default();
             }
         }
     }
@@ -305,6 +306,43 @@ pub struct Bots {
     pub back: Vec<String>,
 }
 
+/// `b` as the file has it, to be run, if it decides what the list's `kept` does.
+///
+/// Since when a watch counts is as good as the list's where it's later: Trek moves it on as a
+/// source goes and comes back, and may have been closed before that was on the list too. Earlier,
+/// what the owner never asked for would count.
+fn agreed(kept: &Bot, mut b: Bot) -> Result<Bot, Bot> {
+    let watches = |b: &Bot| {
+        let events = b.trek.as_ref().and_then(|t| t.events.as_ref());
+        events.map(|e| e.watches.clone()).unwrap_or_default()
+    };
+    // The list's may be from a Trek that kept more in it than decides anything.
+    let (list, mut file) = (deciding(kept), deciding(&b));
+    let since = watches(&list);
+    for (on, w) in watches_mut(&mut file) {
+        if let Some(l) = since.get(on)
+            && (w.from == 0 || l.from == 0 || w.from >= l.from)
+        {
+            w.from = l.from;
+        }
+    }
+    if list != file {
+        return Err(b);
+    }
+    // At rest on the list: whatever the file says, it counts from when it's next read.
+    for (on, w) in watches_mut(&mut b) {
+        if since.get(on).is_some_and(|l| l.from == 0) {
+            w.from = 0;
+        }
+    }
+    Ok(b)
+}
+
+fn watches_mut(b: &mut Bot) -> impl Iterator<Item = (&On, &mut Watch)> {
+    let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
+    events.into_iter().flat_map(|e| &mut e.watches)
+}
+
 pub fn bots(file: Vec<Bot>, record: &Record) -> Bots {
     let mut out = Bots::default();
     let mut seen = BTreeSet::new();
@@ -313,11 +351,13 @@ pub fn bots(file: Vec<Bot>, record: &Record) -> Bots {
             None => out.unknown.push(b),
             // A second one under a known bot's id is nobody's.
             Some(_) if !seen.insert(b.id.clone()) => {}
-            Some(kept) if *kept == deciding(&b) => out.run.push(b),
-            Some(kept) => {
-                out.run.push(with_the_rest_of(kept, &b));
-                out.changed.push(b);
-            }
+            Some(kept) => match agreed(kept, b) {
+                Ok(b) => out.run.push(b),
+                Err(b) => {
+                    out.run.push(with_the_rest_of(kept, &b));
+                    out.changed.push(b);
+                }
+            },
         }
     }
     for kept in &record.bots {
@@ -338,6 +378,31 @@ pub fn bots_to_save(run: &[Bot], unknown: &[Bot], changed: &[Bot]) -> Vec<Bot> {
         })
         .chain(unknown.iter().cloned())
         .collect()
+}
+
+/// What a bot is started by, where that's looked for, and what it's asked then.
+fn starts_on((on, w): (&On, &Watch)) -> String {
+    let when = match (on, &w.pick, &w.mailbox) {
+        (On::Error, Some(p), _) => {
+            // Two organizations may each have one by the same name.
+            let name = match p.label.as_str() {
+                "" => p.id.clone(),
+                label if label == p.id => p.id.clone(),
+                label => format!("{label} ({})", p.id),
+            };
+            let over = w.over();
+            format!("an error in {name} has happened more than {over} times")
+        }
+        (On::Error, None, _) => "an error happens too often".into(),
+        (On::Recruiter, _, Some(m)) if !w.account.is_empty() => {
+            format!("a recruiter writes to {m} ({})", w.account)
+        }
+        (On::Recruiter, _, Some(m)) => format!("a recruiter writes to {m}"),
+        (On::Recruiter, _, None) => "a recruiter writes".into(),
+        (On::Deadline, ..) => "something is due".into(),
+        (On::Clash, ..) => "two things are at the same time".into(),
+    };
+    format!("When {when}, it's asked: “{}”", w.asked(*on))
 }
 
 /// What a bot may do and who it listens to, a line each, for the owner to look over.
@@ -378,16 +443,14 @@ pub fn bot_may(b: &Bot) -> Vec<String> {
         if t.schedule.is_some() && !t.routine.is_empty() {
             out.push(format!("On its schedule it's asked: “{}”", t.routine));
         }
-        let events = t.events.iter().flat_map(|e| &e.watches);
-        out.extend(events.filter(|(_, w)| w.on).map(|(on, w)| {
-            let when = match on {
-                On::Error => "an error happens too often",
-                On::Recruiter => "a recruiter writes",
-                On::Deadline => "something is due",
-                On::Clash => "two things are at the same time",
-            };
-            format!("When {when}, it's asked: “{}”", w.asked(*on))
-        }));
+        if let Some(e) = &t.events {
+            out.extend(e.watches.iter().filter(|(_, w)| w.on).map(starts_on));
+            if e.watches.values().any(|w| w.on) {
+                let most = e.most.max(1);
+                let times = if most == 1 { "time" } else { "times" };
+                out.push(format!("It starts by itself at most {most} {times} a day"));
+            }
+        }
     }
     if let Some(l) = &b.link {
         out.extend(l.people.iter().map(|p| {

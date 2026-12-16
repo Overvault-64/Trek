@@ -359,7 +359,14 @@ pub(super) fn answers_dir() -> std::path::PathBuf {
 }
 
 impl Workspace {
-    /// The user's server `name`, if it's one a session gets.
+    /// Whether agents get the user's server `s`: it's on, its name isn't one of Trek's own
+    /// ([`is_reserved_server`]), and it isn't waiting for its first sign-in. One whose sign-in
+    /// ended still goes to them: its tools are known, and a call says to sign in again.
+    pub(crate) fn for_agents(&self, s: &McpServerConfig) -> bool {
+        s.enabled && !is_reserved_server(&s.name) && !s.needs_sign_in()
+    }
+
+    /// The user's server `name`, if it's on and not one of Trek's own by its name.
     fn user_server(&self, name: &str) -> Option<&McpServerConfig> {
         self.settings
             .tools
@@ -432,6 +439,12 @@ impl Workspace {
             return fail(format!(
                 "{} wasn't given {name}. The owner can give it in the bot's settings › Access.",
                 b.name
+            ));
+        }
+        // Signed out since this session began.
+        if config.needs_sign_in() {
+            return fail(format!(
+                "{name} isn't signed in: the user can sign in to it in Trek (Settings › Connections)."
             ));
         }
         let listing = call.method == trek_ipc::remote::TOOLS;
@@ -921,9 +934,9 @@ impl Workspace {
     ) {
         let at = vendor.to_string();
         self.keep_oauth_client(vendor, id, secret, cx, move |this, cx| {
-            // Given for one of Google's apps, it's the one they're signed in with from now on;
-            // Google Cloud's servers use it whatever is picked for those.
-            if Family::of_entry(entry).is_some_and(|f| f.setup().is_some()) {
+            // Given for one of Google's apps, it's the one they're signed in with from now on.
+            // Google Cloud's servers have no other, so one given for those picks nothing.
+            if Family::of_entry(entry) == Some(Family::Google) {
                 this.pick_oauth_client(&at, true, cx);
             }
             let there = (this.settings.tools.mcp_servers.iter())
@@ -932,7 +945,8 @@ impl Workspace {
             match there {
                 Some(name) => {
                     this.cancel_mcp_sign_in(&name, cx);
-                    this.sign_in_mcp_server(&name, cx);
+                    // As the client just given, whichever made the sign-in it has.
+                    this.sign_in_connected_account_as(&name, &[], Some(true), cx);
                 }
                 None => this.add_listed_mcp_server(entry, cx),
             }
@@ -959,7 +973,8 @@ impl Workspace {
     /// with it, open the page, wait for the browser to come back, and keep what it gives in
     /// the Keychain. `mcp_sign_ins` says how far it's got; signed in, the server is checked.
     ///
-    /// One of a Google account's apps signs the whole account in ([`Self::sign_in_account`]).
+    /// One of a Google account's apps signs the whole account in
+    /// ([`Self::sign_in_connected_account`]).
     pub fn sign_in_mcp_server(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(config) = self
             .settings
@@ -1124,6 +1139,7 @@ impl Workspace {
                             }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Waiting { id, url });
+                            this.found_open(&name, false, cx);
                             return false;
                         }
                         Step::Code { url, code } => {
@@ -1138,6 +1154,7 @@ impl Workspace {
                             }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Code { id, url, code });
+                            this.found_open(&name, false, cx);
                             return false;
                         }
                         Step::Failed(why) => {
@@ -1163,9 +1180,18 @@ impl Workspace {
                                 // for it, so it isn't marked as signed in from Trek.
                                 s.signed_in = s.is_http();
                                 s.signed_in_as = who.unwrap_or_default();
+                                s.unsigned = false;
                             }
                             this.save_settings(cx);
                             this.check_mcp_server(&name, cx);
+                            // Those that keep their own sign-in may share it: they're asked too.
+                            let waiting: Vec<String> = (this.settings.tools.mcp_servers.iter())
+                                .filter(|s| device && s.unsigned && !s.is_http())
+                                .map(|s| s.name.clone())
+                                .collect();
+                            for name in waiting {
+                                this.check_mcp_server(&name, cx);
+                            }
                         }
                     }
                     this.mcp_sign_in_work.remove(&name);
@@ -1352,6 +1378,14 @@ impl Workspace {
         }
     }
 
+    /// Keep that server `name` answered (`open`), or wants a sign-in, for whether agents get it.
+    fn found_open(&mut self, name: &str, open: bool, cx: &mut Context<Self>) {
+        let server = (self.settings.tools.mcp_servers.iter_mut()).find(|s| s.name == name);
+        if server.is_some_and(|s| s.found_open(open)) {
+            self.save_settings(cx);
+        }
+    }
+
     /// Start server `name` (or call it, for a remote one) the way an agent would and list its
     /// tools, off the main thread; `mcp_checks` has the outcome.
     pub fn check_mcp_server(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -1379,8 +1413,8 @@ impl Workspace {
             });
         trek_core::runtime().spawn(async move {
             // Google's servers list their tools to anyone and refuse only a call: one that isn't
-            // signed in isn't working, whatever a list says.
-            if matches!(listed, Some(Access::OwnClient { .. })) && !config.signed_in {
+            // signed in isn't working, whatever a list says. The others say so themselves.
+            if matches!(listed, Some(Access::OwnClient { .. })) && config.needs_sign_in() {
                 let _ = tx.send((Err(NOT_SIGNED_IN.to_string()), None)).await;
                 return;
             }
@@ -1483,6 +1517,14 @@ impl Workspace {
                         }
                         Err(why) => McpCheck::Failed(why),
                     };
+                    let open = match &found {
+                        McpCheck::Works(_) => Some(true),
+                        McpCheck::NeedsSignIn(_) => Some(false),
+                        McpCheck::Checking(_) | McpCheck::Failed(_) => None,
+                    };
+                    if let Some(open) = open {
+                        this.found_open(&name, open, cx);
+                    }
                     this.mcp_checks.insert(name, found);
                     cx.notify();
                 }

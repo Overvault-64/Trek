@@ -904,20 +904,26 @@ fn new_mail_is_read_only_where_the_bot_has_the_mailbox() {
     run(async |cx| {
         let trek = open_with(cx, |s| {
             let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
-            let mut quiet = McpServerConfig::http("gmail-3", gmail, vec![]);
+            let signed_in = |name: &str| McpServerConfig {
+                signed_in: true,
+                ..McpServerConfig::http(name, gmail, vec![])
+            };
+            let mut quiet = signed_in("gmail-3");
             quiet.set_tool("search_threads", false);
             s.tools.mcp_servers = vec![
-                McpServerConfig::http("gmail", gmail, vec![]),
-                McpServerConfig::http("gmail-2", gmail, vec![]),
+                signed_in("gmail"),
+                signed_in("gmail-2"),
                 quiet,
                 // A mailbox by its name alone isn't Gmail.
                 McpServerConfig::http("gmail-4", "https://mail.example/mcp", vec![]),
+                // Nobody signed in to this one yet.
+                McpServerConfig::http("gmail-5", gmail, vec![]),
             ];
         });
         let bot = make(&trek, cx, "Quill");
         let boxes = |cx: &TestAppContext| trek.read(cx, |ws, _| ws.bot_mailboxes(&bot));
         assert!(boxes(cx).is_empty());
-        give(&trek, cx, &bot, &["gmail", "gmail-3", "gmail-4"]);
+        give(&trek, cx, &bot, &["gmail", "gmail-3", "gmail-4", "gmail-5"]);
         assert_eq!(boxes(cx), ["gmail"]);
 
         let hour_ago = trek_core::store::now_ms() - 60 * 60 * 1000;

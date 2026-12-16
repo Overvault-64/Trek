@@ -795,6 +795,7 @@ fn bots_and_connections_are_turned_off_freely_and_on_by_the_person() {
             Class::Tap,
         ),
         (C::RetryAccount { key: name() }, Class::Tap),
+        (C::OtherClient { key: name() }, Class::Tap),
         (C::CancelAccount { key: name() }, Class::Tap),
         (C::AccountSignIn { name: name() }, Class::Tap),
         (C::CheckAccount { name: name() }, Class::Tap),

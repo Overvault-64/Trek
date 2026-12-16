@@ -2009,11 +2009,11 @@ tests = ["crates/trek-agents/src/mcp_oauth.rs", "crates/trek-agents/src/mcp_devi
 [[feature]]
 id = "mcp-accounts"
 area = "Agents"
-what = "Accounts in Settings › Connections: Google is one block with its accounts inside, each named by its address, on one sign-in for Gmail, Drive, Docs, Sheets, Slides and Calendar, with Add account always in the same place; signing in as Trek or as the user's own client; the same block for Microsoft 365 and any app with several accounts; agents and the phone are told whose each is"
+what = "Accounts in Settings › Connections: Google is one block with its accounts inside, each named by its address, on one sign-in for Gmail, Drive, Docs, Sheets, Slides and Calendar, with Add account always in the same place; signing in as Trek or as the user's own client, with the other offered while a sign-in waits or once it failed; an account nobody signed in to is kept from agents, with Sign in and Remove; the same block for Microsoft 365 and any app with several accounts; agents and the phone are told whose each is"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["connections google 4", "route settings:connections", "wait 300", "reveal mcp-group-google", "count mcp-add-account-google 1", "count mcp-account-google-* 4", "click mcp-account-details-google-0", "wait 300", "count mcp-app-google-0-gmail 1", "count mcp-account-remove-google-0 1", "connections clear", "wait 300", "count mcp-group-google 0"]
+live = ["connections google 4", "route settings:connections", "wait 300", "reveal mcp-group-google", "count mcp-add-account-google 1", "count mcp-account-google-* 4", "click mcp-account-details-google-0", "wait 300", "count mcp-app-google-0-gmail 1", "count mcp-account-remove-google-0 1", "connections unsigned", "wait 1000", "count mcp-account-google-4-sign-in 1", "click mcp-account-google-4-remove", "wait 300", "count mcp-account-google-4 0", "connections clear", "wait 300", "count mcp-group-google 0"]
 how = { macos = "An account's sign-in is one Keychain item its connections share.", windows = "The same, in Credential Manager. Not tried on a PC; the tests run there in CI.", linux = "The same, in the secret service." }
 code = ["crates/trek-core/src/mcp_accounts.rs", "crates/trek-app/src/workspace/mcp_accounts.rs", "crates/trek-app/src/settings_view/mcp_groups.rs", "crates/trek-app/src/settings_view/mcp_family.rs", "crates/trek-app/src/remote/integrations.rs", "crates/trek-agents/src/mcp_oauth.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-mcp/src/filter.rs"]
 tests = ["crates/trek-core/src/mcp_accounts.rs", "crates/trek-app/tests/google_accounts.rs", "crates/trek-app/tests/marketplace.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-mcp/src/filter.rs"]

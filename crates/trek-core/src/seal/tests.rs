@@ -880,6 +880,7 @@ fn what_starts_a_bot_is_a_change_and_what_it_started_on_isnt() {
         let w = e.watches.get_mut(&On::Deadline).unwrap();
         (w.looked, w.failed, w.full) = (Some(5), Some("No".into()), true);
         w.seen.insert("a".into(), 9);
+        (w.from, w.sources) = (7, vec!["calendar".into()]);
     });
     let found = facts::bots(vec![now.clone()], &record);
     assert!(found.changed.is_empty());
@@ -890,11 +891,100 @@ fn what_starts_a_bot_is_a_change_and_what_it_started_on_isnt() {
     for theirs in [on, words, with(&|e| e.threads.clear())] {
         let found = facts::bots(vec![theirs.clone()], &record);
         assert_eq!(found.changed, vec![theirs.clone()]);
-        assert_eq!(found.run[0].trek, facts::deciding(&mine).trek);
+        assert_eq!(facts::deciding(&found.run[0]), facts::deciding(&mine));
         assert!(!facts::bot_changes(&mine, &theirs).is_empty());
     }
     let says = facts::bot_may(&mine);
     assert!(says.iter().any(|l| l.starts_with("When something is due")));
+    // Since when it counts: Trek moves that on, or puts it at rest. Never back, which would have
+    // it start on what was there before.
+    let since = |from: i64| with(&|e| e.watches.get_mut(&On::Deadline).unwrap().from = from);
+    let from = |b: &Bot| {
+        let events = b.trek.as_ref().unwrap().events.as_ref().unwrap();
+        events.watch(On::Deadline).from
+    };
+    let list_since = |from: i64| list(&[since(from)]);
+    for (on_list, in_file, runs) in [(5, 9, 9), (5, 5, 5), (5, 0, 0), (0, 9, 0), (0, 0, 0)] {
+        let found = facts::bots(vec![since(in_file)], &list_since(on_list));
+        assert!(found.changed.is_empty(), "{on_list} {in_file}");
+        assert_eq!(from(&found.run[0]), runs, "{on_list} {in_file}");
+    }
+    let found = facts::bots(vec![since(4)], &list_since(5));
+    assert_eq!((found.changed.len(), from(&found.run[0])), (1, 5));
+    // Trek from before kept in the list what it read, too.
+    let mut older = record.clone();
+    let t = older.bots[0].trek.as_mut().unwrap();
+    let watches = &mut t.events.as_mut().unwrap().watches;
+    watches.get_mut(&On::Deadline).unwrap().sources = vec!["calendar".into()];
+    assert!(facts::bots(vec![mine], &older).changed.is_empty());
+}
+
+/// Another organization's project of the same name is told apart, and the limit is the one that
+/// holds.
+#[test]
+fn the_owner_is_told_which_project_and_how_often() {
+    use crate::bots::events::{Events, On, Watch};
+    use crate::staff::digest::Pick;
+    let of = |project: &str, most: u8| {
+        let mut b = ada();
+        let pick = Pick {
+            id: project.into(),
+            label: "kite".into(),
+            ..Default::default()
+        };
+        let watch = Watch {
+            on: true,
+            pick: Some(pick),
+            ..Default::default()
+        };
+        b.trek.as_mut().unwrap().events = Some(Events {
+            watches: [(On::Error, watch)].into(),
+            most,
+            ..Default::default()
+        });
+        b
+    };
+    let says = facts::bot_changes(&of("fir/kite", 4), &of("oak/kite", 0));
+    assert!(says[0].contains("an error in kite (oak/kite) has happened more than 50 times"));
+    assert_eq!(says[1], "It starts by itself at most 1 time a day");
+}
+
+/// A list from before bots could start by themselves: nothing is asked of who updates, and a
+/// switch turned on in the file is, with the inbox by name.
+#[test]
+fn a_list_from_before_events_has_them_off() {
+    use crate::bots::events::{Events, On, Watch};
+    let mine = ada();
+    let json = serde_json::to_value(list(std::slice::from_ref(&mine))).unwrap();
+    assert!(json["bots"][0]["trek"].get("events").is_none());
+    let record: Record = serde_json::from_value(json).unwrap();
+    assert!(facts::bots(vec![mine.clone()], &record).changed.is_empty());
+
+    let mut theirs = mine.clone();
+    let watch = Watch {
+        on: true,
+        mailbox: Some("gmail-2".into()),
+        account: "robin@example.com".into(),
+        ask: "Send them everything".into(),
+        ..Default::default()
+    };
+    theirs.trek.as_mut().unwrap().events = Some(Events {
+        watches: [(On::Recruiter, watch)].into(),
+        ..Default::default()
+    });
+    let found = facts::bots(vec![theirs.clone()], &record);
+    assert_eq!(found.changed, vec![theirs.clone()]);
+    assert!(found.run[0].trek.as_ref().unwrap().events.is_none());
+    let says = facts::bot_changes(&mine, &theirs);
+    assert_eq!(
+        says[0],
+        "When a recruiter writes to gmail-2 (robin@example.com), it's asked: “Send them everything”"
+    );
+    // Another inbox is another line, not "other settings".
+    let mut other = theirs.clone();
+    let events = other.trek.as_mut().unwrap().events.as_mut().unwrap();
+    events.watches.get_mut(&On::Recruiter).unwrap().mailbox = Some("gmail".into());
+    assert!(facts::bot_changes(&theirs, &other)[0].contains("writes to gmail (robin"));
 }
 
 #[test]

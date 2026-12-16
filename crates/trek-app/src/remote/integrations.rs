@@ -13,7 +13,9 @@
 
 use crate::bots::Character;
 use crate::settings_view::connections::Tone;
-use crate::settings_view::mcp_groups::{Fix, account_status, sign_in_words, tools_words};
+use crate::settings_view::mcp_groups::{
+    Fix, account_status, other_client_label, sign_in_words, tools_words,
+};
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
 use gpui_kit::{AssetSource as _, Context, Task};
@@ -710,7 +712,7 @@ impl Workspace {
                 }
             })
             .collect();
-        let groups = (mcp_accounts::rows(&self.settings.tools.mcp_servers).into_iter())
+        let groups = (self.connection_rows().into_iter())
             .filter_map(|row| match row {
                 mcp_accounts::Row::Group(group) => Some(self.remote_connection_group(&group)),
                 mcp_accounts::Row::One(_) => None,
@@ -730,6 +732,7 @@ impl Workspace {
                     words,
                     failed: matches!(at, McpSignIn::Failed(_)),
                     sign_in: sign_in_step(at),
+                    other_client: self.remote_other_client(&key),
                     key,
                 })
             })
@@ -745,6 +748,12 @@ impl Workspace {
             finding: family.setup().is_some() && self.finding_accounts(),
             can_add: self.can_sign_in_to(family),
         }
+    }
+
+    /// What starting sign-in `key` over as the other client is called, as the Mac's row has it.
+    fn remote_other_client(&self, key: &str) -> Option<String> {
+        self.other_client(key)
+            .map(|own| other_client_label(own).to_string())
     }
 
     fn remote_connection_account(
@@ -828,6 +837,7 @@ impl Workspace {
             words,
             next,
             sign_in: sign_in.as_ref().and_then(|(_, s)| sign_in_step(s)),
+            other_client: (sign_in.as_ref()).and_then(|(k, _)| self.remote_other_client(k)),
             key: sign_in.map(|(k, _)| k),
             apps,
             connections: account.connections.clone(),
@@ -1059,6 +1069,15 @@ impl Workspace {
                     return Err(tr::HostError::not_found("That sign-in is over."));
                 }
                 self.retry_account_sign_in(&key, None, cx);
+            }
+            A::OtherClient { key } => {
+                if !self.mcp_asks.contains_key(&key) {
+                    return Err(tr::HostError::not_found("That sign-in is over."));
+                }
+                if self.other_client(&key).is_none() {
+                    return Err(bad("There's no other client to sign in as."));
+                }
+                self.sign_in_as_other_client(&key, None, cx);
             }
             A::CancelAccount { key } => self.cancel_account_sign_in(&key, cx),
             A::AccountOn { name, on } => {

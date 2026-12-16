@@ -22,7 +22,7 @@ use trek_core::mcp_catalog::Entry;
 const WIDTH: f32 = 520.;
 
 /// What picking a client of one's own means, beside the choice.
-pub(super) const OWN_CLIENT_WORDS: &str = "A client made for one person only lets in the account that made it. Accounts already here keep the sign-in they have.";
+pub(super) const OWN_CLIENT_WORDS: &str = "A client made with Google's personal setup lets in only the Google account that made it. Accounts already here keep the sign-in they have.";
 
 /// An app to tick, with its logo.
 pub(super) fn app_tick(

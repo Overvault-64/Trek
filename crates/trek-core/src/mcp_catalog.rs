@@ -223,7 +223,7 @@ pub static GOOGLE: ClientSetup = ClientSetup {
     name: "Google",
     console: "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true",
     steps: &[
-        "Open Google Cloud's personal setup, and pick a project or create one.",
+        "Open Google Cloud's personal setup, and pick a project or create one. A client made there lets in only the Google account that made it.",
         "Name the client and keep \u{201c}Use this client for an AI-powered agent\u{201d} ticked. Agree to the policy and continue: Google turns on the Workspace APIs and their MCP servers, and makes a Desktop app client.",
         "Copy the client's ID and secret into the fields below.",
     ],
