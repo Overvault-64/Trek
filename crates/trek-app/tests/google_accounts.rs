@@ -1031,6 +1031,32 @@ fn an_account_signs_in_again_as_the_client_that_made_it() {
         assert_eq!(client_of_page(&trek, cx, "gmail").await, MINE);
         allow(&trek, cx, "gmail", MAYA, &[]).await;
         assert_eq!(addresses(&trek, cx), [MAYA, STUDIO]);
+
+        // While its sign-in can't be read it goes as new ones do; tried again once it can, as
+        // the client that made it.
+        let kept = trek.read(cx, |ws, _| {
+            let servers = &ws.settings.tools.mcp_servers;
+            (servers.iter().find(|s| s.name == "gmail").unwrap())
+                .sign_in_key()
+                .to_string()
+        });
+        let head = secrets::mcp_sign_in_account(&kept, 0);
+        let part = trek_core::keychain::read(&head).found().unwrap();
+        trek_core::keychain::delete(&head).unwrap();
+        trek_core::keychain::plant_locked(&head, &part);
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        let asked = page(&trek, cx, "gmail").await;
+        assert_ne!(asked["client_id"], MINE);
+        back(cx, &asked, &[("error", "access_denied")]).await;
+        trek.wait(cx, "why it failed", |ws| {
+            matches!(ws.mcp_sign_ins.get("gmail"), Some(McpSignIn::Failed(_)))
+        })
+        .await;
+        trek_core::keychain::allow_outside_trek(&head);
+        trek.update(cx, |ws, cx| ws.retry_account_sign_in("gmail", None, cx));
+        assert_eq!(client_of_page(&trek, cx, "gmail").await, MINE);
+        trek.update(cx, |ws, cx| ws.cancel_account_sign_in("gmail", cx));
+
         // Its client gone, it's the one there is.
         trek.update(cx, |ws, cx| ws.forget_oauth_client("google", cx));
         trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
@@ -1103,15 +1129,21 @@ fn a_sign_in_that_waits_or_failed_goes_as_the_other_client_in_a_click() {
         })
         .await;
         trek.render(cx);
-        trek.click(
-            cx,
-            gpui_kit::SharedString::from(format!("mcp-new-{key}-tick-googledocs")),
-        );
-        trek.render(cx);
-        trek.click(
-            cx,
-            gpui_kit::SharedString::from(format!("mcp-new-{key}-other-client")),
-        );
+        let part = |what: &str| gpui_kit::SharedString::from(format!("mcp-new-{key}-{what}"));
+        for app in APPS {
+            trek.click(cx, part(&format!("tick-{app}")));
+            trek.render(cx);
+        }
+        // With none ticked there's nothing to ask for, as either.
+        trek.click(cx, part("other-client"));
+        assert!(trek.read(cx, |ws, _| {
+            matches!(ws.mcp_sign_ins.get(&key), Some(McpSignIn::Failed(_)))
+        }));
+        for app in APPS.into_iter().filter(|a| *a != "googledocs") {
+            trek.click(cx, part(&format!("tick-{app}")));
+            trek.render(cx);
+        }
+        trek.click(cx, part("other-client"));
         let asked = page(&trek, cx, &key).await;
         assert_ne!(asked["client_id"], MINE);
         assert!(
@@ -1246,6 +1278,68 @@ fn one_never_signed_in_isnt_handed_to_agents() {
         .await;
         let told = told.unwrap_err().to_string();
         assert!(told.contains("gmail-2 isn't signed in"), "{told}");
+    });
+}
+
+/// One that runs here and keeps its own sign-in (Microsoft's) lists its tools to anyone too. Its
+/// check says nobody signed in to it, and it stays from agents while it's checked again.
+#[test]
+fn one_that_keeps_its_own_sign_in_waits_for_it_too() {
+    let _one = alone();
+    run(async |cx| {
+        let trek = with_my_client(cx, false);
+        let handed = |trek: &Trek, cx: &mut TestAppContext| {
+            let (servers, _) = trek.update(cx, |ws, _| ws.session_mcp(&common::mock(), None));
+            servers.iter().any(|s| s.name == "outlook")
+        };
+        trek.update(cx, |ws, _| {
+            let servers = &mut ws.settings.tools.mcp_servers;
+            servers.push(entry("outlook").server());
+            assert!(servers[0].found_open(false));
+            (ws.mcp_checks).insert("outlook".into(), McpCheck::Checking(0));
+        });
+        assert!(!handed(&trek, cx));
+        trek.update(cx, |ws, _| {
+            assert!(ws.settings.tools.mcp_servers[0].found_open(true));
+        });
+        assert!(handed(&trek, cx));
+    });
+}
+
+/// Removed from its row while it's being edited, the edit goes too: a server typed in after has
+/// its name's field.
+#[test]
+fn one_removed_while_its_edited_takes_the_edit_along() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = with_my_client(cx, false);
+        trek.update(cx, |ws, cx| {
+            let servers = &mut ws.settings.tools.mcp_servers;
+            servers.push(entry("bigquery").server());
+            ws.save_settings(cx);
+        });
+        connections(&trek, cx);
+        trek.wait(cx, "the page to have checked it", |ws| {
+            matches!(
+                ws.mcp_checks.get("bigquery"),
+                Some(McpCheck::NeedsSignIn(_))
+            )
+        })
+        .await;
+        trek.render(cx);
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
+        trek.click(cx, "mcp-edit-0");
+        trek.render(cx);
+        assert!(trek.visible(cx, "mcp-editing"));
+        trek.click(cx, "mcp-remove-0");
+        trek.render(cx);
+        assert!(trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.is_empty()));
+        trek.click(cx, "mcp-command");
+        trek.type_text(cx, "https://mcp.example.com/mcp");
+        trek.render(cx);
+        assert!(trek.visible(cx, "mcp-name") && trek.visible(cx, "mcp-header-row"));
     });
 }
 

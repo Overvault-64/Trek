@@ -32,9 +32,12 @@ pub struct AccountAsk {
     pub asked: Vec<&'static Entry>,
     /// Of those, the ones the user just switched on.
     pub on: Vec<&'static Entry>,
-    /// Who it signs in as: the user's own client (`true`) or Trek's. `None` until that's settled:
-    /// the client the account's sign-in was made with, or for a new one the client picked.
+    /// The client it was asked to sign in as: the user's own (`true`) or Trek's. `None`: the one
+    /// the account's sign-in was made with, or for a new account the one picked.
     pub as_own: Option<bool>,
+    /// The client that came to, once it's known. Not what it goes as again: a sign-in that
+    /// couldn't be read (it's locked) may be readable by then.
+    pub went_as: Option<bool>,
 }
 
 /// What a sign-in under way tells the workspace.
@@ -122,6 +125,7 @@ impl Workspace {
             asked,
             on: vec![],
             as_own: None,
+            went_as: None,
         };
         self.start_account_sign_in(&key, ask, cx);
         Some(key)
@@ -174,6 +178,7 @@ impl Workspace {
             asked,
             on: on.to_vec(),
             as_own,
+            went_as: None,
         };
         self.start_account_sign_in(name, ask, cx);
     }
@@ -199,7 +204,7 @@ impl Workspace {
             return None;
         };
         let ask = self.mcp_asks.get(key)?;
-        let other = !ask.as_own?;
+        let other = !ask.went_as?;
         let client = (self.settings.tools).client_of(ask.family.setup()?, other);
         client.map(|_| other)
     }
@@ -292,7 +297,7 @@ impl Workspace {
                     match step {
                         Step::As(own) => {
                             if let Some(ask) = this.mcp_asks.get_mut(&key) {
-                                ask.as_own = Some(own);
+                                ask.went_as = Some(own);
                             }
                             return false;
                         }
@@ -590,7 +595,7 @@ impl Workspace {
         for (key, ask) in self.mcp_asks.iter_mut().filter(|(_, a)| a.from.is_empty()) {
             let failed = matches!(self.mcp_sign_ins.get(key), Some(McpSignIn::Failed(_)));
             if failed && ask.family.setup().is_some_and(|s| s.vendor == vendor) {
-                ask.as_own = Some(own);
+                (ask.as_own, ask.went_as) = (None, Some(own));
             }
         }
         self.save_settings(cx);
@@ -867,7 +872,8 @@ mod demo {
                         address: String::new(),
                         asked: Family::Google.apps(),
                         on: vec![],
-                        as_own: Some(self.settings.tools.own_client_picked("google")),
+                        as_own: None,
+                        went_as: Some(self.settings.tools.own_client_picked("google")),
                     };
                     let step = match verb {
                         "waiting" => McpSignIn::Waiting {

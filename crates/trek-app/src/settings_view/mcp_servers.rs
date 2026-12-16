@@ -283,8 +283,8 @@ impl SettingsView {
                             .small()
                             .ghost()
                             .label("Remove")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.mcp_open = None;
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_connection(window, cx);
                                 this.workspace
                                     .update(cx, |ws, cx| ws.remove_mcp_server(&name, cx))
                             })),
@@ -713,10 +713,7 @@ impl SettingsView {
                     .on_click(cx.listener({
                         let name = named();
                         move |this, _, window, cx| {
-                            if this.mcp_editing.as_deref() == Some(name.as_str()) {
-                                this.cancel_mcp_edit(window, cx);
-                            }
-                            this.mcp_open = None;
+                            this.close_connection(window, cx);
                             // Its tokens go with it; another account of its kind stays.
                             this.workspace
                                 .update(cx, |ws, cx| ws.remove_mcp_server(&name, cx))

@@ -437,6 +437,15 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// Close the details that are open, as one is removed. An edit left half done in them goes
+    /// too.
+    pub(super) fn close_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp_editing.is_some() {
+            self.cancel_mcp_edit(window, cx);
+        }
+        self.mcp_open = None;
+    }
+
     /// Show or hide the details of the account whose first connection is `lead`.
     fn toggle_account(&mut self, lead: &str, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.workspace.read(cx).account_of(lead);
@@ -509,6 +518,7 @@ impl SettingsView {
         id: &SharedString,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        use gpui_kit::component::Disableable as _;
         let own = self.workspace.read(cx).other_client(key)?;
         let words = other_client_words(family, own);
         #[cfg(any(test, feature = "test-support"))]
@@ -536,6 +546,7 @@ impl SettingsView {
                         .outline()
                         .flex_none()
                         .label(other_client_label(own))
+                        .disabled(apps.as_ref().is_some_and(Vec::is_empty))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.mcp_choosing = None;
                             this.workspace.update(cx, |ws, cx| {
@@ -577,8 +588,8 @@ impl SettingsView {
             let lead = lead.clone();
             button("remove", "Remove")
                 .ghost()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.mcp_open = None;
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_connection(window, cx);
                     this.workspace
                         .update(cx, |ws, cx| ws.remove_connected_account(&lead, cx))
                 }))
@@ -953,8 +964,8 @@ impl SettingsView {
                     .label("Remove account")
                     .on_click(cx.listener({
                         let lead = lead.clone();
-                        move |this, _, _, cx| {
-                            this.mcp_open = None;
+                        move |this, _, window, cx| {
+                            this.close_connection(window, cx);
                             this.workspace
                                 .update(cx, |ws, cx| ws.remove_connected_account(&lead, cx))
                         }

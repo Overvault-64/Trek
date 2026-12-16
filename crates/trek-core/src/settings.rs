@@ -675,6 +675,10 @@ pub struct McpServerConfig {
     /// have it as it is ([`McpServerConfig::needs_sign_in`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lets_anyone_in: bool,
+    /// Its check found that nobody has signed in to it: one that runs here and keeps its own
+    /// sign-in (Microsoft's) says so only when it's asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsigned: bool,
 }
 
 impl McpServerConfig {
@@ -694,6 +698,7 @@ impl McpServerConfig {
             refused: false,
             resumes: false,
             lets_anyone_in: false,
+            unsigned: false,
         }
     }
 
@@ -713,6 +718,7 @@ impl McpServerConfig {
             refused: false,
             resumes: false,
             lets_anyone_in: false,
+            unsigned: false,
         }
     }
 
@@ -768,27 +774,43 @@ impl McpServerConfig {
         self.signed_in_as = old.signed_in_as.clone();
         self.sign_in = old.sign_in.clone();
         (self.refused, self.resumes) = (old.refused, old.resumes);
-        self.lets_anyone_in = old.lets_anyone_in;
+        (self.lets_anyone_in, self.unsigned) = (old.lets_anyone_in, old.unsigned);
     }
 
     /// What a check found: it answered with no sign-in (`open`), or wants one. Whether that's
     /// news to keep.
     pub fn found_open(&mut self, open: bool) -> bool {
-        let is = open && !self.signed_in && (self.lets_anyone_in || self.needs_sign_in());
-        std::mem::replace(&mut self.lets_anyone_in, is) != is
+        use crate::mcp_catalog::{self, Access};
+        let was = (self.lets_anyone_in, self.unsigned);
+        match self.is_http() {
+            true => {
+                self.lets_anyone_in =
+                    open && !self.signed_in && (self.lets_anyone_in || self.needs_sign_in());
+            }
+            // One that has been signed in to says who as, also once that ended.
+            false => {
+                self.unsigned = !open
+                    && self.signed_in_as.trim().is_empty()
+                    && mcp_catalog::of(self).is_some_and(|e| e.access == Access::DeviceCode);
+            }
+        }
+        (self.lets_anyone_in, self.unsigned) != was
     }
 
-    /// Whether it's signed in to from Trek and hasn't been. Agents don't get one: some servers
-    /// (Google's) list their tools to anyone and refuse every call. One with headers of the
-    /// user's own has its token there.
+    /// Whether it wants a sign-in and never had one. Agents don't get one: some servers
+    /// (Google's, Microsoft's) list their tools to anyone and refuse every call. One with a token
+    /// of the user's own in a header has that.
     pub fn needs_sign_in(&self) -> bool {
         use crate::mcp_catalog::{self, Access};
-        self.is_http()
-            && !self.signed_in
-            && !self.lets_anyone_in
-            && self.headers.is_empty()
-            && mcp_catalog::of(self)
-                .is_some_and(|e| matches!(e.access, Access::SignIn | Access::OwnClient { .. }))
+        let from_trek = || {
+            self.is_http()
+                && !self.signed_in
+                && !self.lets_anyone_in
+                && self.headers.iter().all(|h| is_plain_header(&h.name))
+                && mcp_catalog::of(self)
+                    .is_some_and(|e| matches!(e.access, Access::SignIn | Access::OwnClient { .. }))
+        };
+        self.unsigned || from_trek()
     }
 
     /// Whether `now` still reaches what this connection reached: the same server, signed in as
@@ -1090,6 +1112,23 @@ pub struct McpEnvVar {
     pub value: String,
     #[serde(default)]
     pub secret: bool,
+}
+
+/// Whether header `name` is one any request may have, so it lets nobody in: not a token's.
+fn is_plain_header(name: &str) -> bool {
+    const PLAIN: [&str; 9] = [
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "cache-control",
+        "content-type",
+        "mcp-protocol-version",
+        "origin",
+        "user-agent",
+        "x-goog-user-project",
+    ];
+    let name = name.trim();
+    PLAIN.iter().any(|p| name.eq_ignore_ascii_case(p))
 }
 
 /// A line the user gave as an MCP server that is a remote server's address.
@@ -2815,6 +2854,9 @@ keep_in_tray = false
             secret: true,
         });
         assert!(!with_token.needs_sign_in());
+        // A header that's no token lets nobody in.
+        with_token.headers[0].name = "Accept".into();
+        assert!(with_token.needs_sign_in());
 
         // One whose vendor lets anyone in after all: kept as found, until it asks again.
         let mut open = listed("linear");
@@ -2830,6 +2872,22 @@ keep_in_tray = false
         // Signed in, that it answers says nothing of the kind.
         open.signed_in = true;
         assert!(!open.found_open(true) && !open.lets_anyone_in);
+
+        // One that keeps its own sign-in says so when it's checked: kept, so it's known while the
+        // next check is under way and after a restart.
+        let mut outlook = listed("outlook");
+        assert!(outlook.found_open(false) && outlook.needs_sign_in());
+        let kept: McpServerConfig = toml::from_str(&toml::to_string(&outlook).unwrap()).unwrap();
+        assert!(kept.needs_sign_in());
+        assert!(!outlook.found_open(false), "nothing new");
+        assert!(outlook.found_open(true) && !outlook.needs_sign_in());
+        assert!(!outlook.lets_anyone_in);
+        // Its sign-in ended: it had one.
+        outlook.signed_in_as = "sam@example.com".into();
+        assert!(!outlook.found_open(false) && !outlook.needs_sign_in());
+        // A command of the user's own is theirs to judge.
+        let mut own = McpServerConfig::stdio("mine", "my-server", vec![]);
+        assert!(!own.found_open(false) && !own.needs_sign_in());
     }
 
     /// New accounts go as Trek unless the user picked their own client, and either can be asked

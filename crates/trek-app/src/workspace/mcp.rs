@@ -363,15 +363,7 @@ impl Workspace {
     /// ([`is_reserved_server`]), and it isn't waiting for its first sign-in. One whose sign-in
     /// ended still goes to them: its tools are known, and a call says to sign in again.
     pub(crate) fn for_agents(&self, s: &McpServerConfig) -> bool {
-        use trek_core::mcp_catalog::{self, Access};
-        // One that keeps its own sign-in (Microsoft's) lists its tools without it too, and only
-        // its check knows.
-        let without = || {
-            mcp_catalog::of(s).is_some_and(|e| e.access == Access::DeviceCode)
-                && s.signed_in_as.trim().is_empty()
-                && matches!(self.mcp_checks.get(&s.name), Some(McpCheck::NeedsSignIn(_)))
-        };
-        s.enabled && !is_reserved_server(&s.name) && !s.needs_sign_in() && !without()
+        s.enabled && !is_reserved_server(&s.name) && !s.needs_sign_in()
     }
 
     /// The user's server `name`, if it's on and not one of Trek's own by its name.
@@ -1186,9 +1178,18 @@ impl Workspace {
                                 // for it, so it isn't marked as signed in from Trek.
                                 s.signed_in = s.is_http();
                                 s.signed_in_as = who.unwrap_or_default();
+                                s.unsigned = false;
                             }
                             this.save_settings(cx);
                             this.check_mcp_server(&name, cx);
+                            // Those that keep their own sign-in may share it: they're asked too.
+                            let waiting: Vec<String> = (this.settings.tools.mcp_servers.iter())
+                                .filter(|s| device && s.unsigned)
+                                .map(|s| s.name.clone())
+                                .collect();
+                            for name in waiting {
+                                this.check_mcp_server(&name, cx);
+                            }
                         }
                     }
                     this.mcp_sign_in_work.remove(&name);

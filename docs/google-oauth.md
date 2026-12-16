@@ -56,6 +56,8 @@ organisations that let in only their own apps.
   signed in to is kept from agents (`McpServerConfig::needs_sign_in`), as is any other the
   catalogue says is signed in to. Its line says "Not signed in yet" with **Sign in** and
   **Remove**. One whose sign-in ended still goes to agents: its calls say to sign in again.
+- Microsoft's keep their own sign-in, so only their check knows: what it last found is kept
+  (`McpServerConfig::unsigned`), and holds while the next check is under way.
 
 ## The client
 
