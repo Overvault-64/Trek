@@ -84,18 +84,31 @@ struct MarkdownBlockView: View {
             // The page runs only once it's whole, and only if it's one the Mac would run.
             if !closed, live {
                 LivePageBuilding(title: Markdown.artifactTitle(code), bytes: code.utf8.count, size: size)
-            } else {
+            } else if let tooBig = LivePage.tooBig(code) {
+                LivePageFolded(text: tooBig, code: code, size: size)
+            } else if !code.allSatisfy(\.isWhitespace) {
                 LivePageCard(title: Markdown.artifactTitle(code), html: code, size: size)
+                if !closed {
+                    // It runs as far as it got, as on the Mac.
+                    Text("The answer ended before this page was finished.")
+                        .scaledFont(size * 0.8)
+                        .foregroundStyle(Trek.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         case .code(let lang, let code, false) where live && Markdown.isStudy(lang):
             // A tutor's question on its way: its JSON isn't something to read.
             LivePageBuilding(title: "Study", bytes: code.utf8.count, size: size, interactive: false)
+        case .code(let lang, let code, _) where Markdown.isStudy(lang):
+            // One nobody drew as a card: the question in its words, never its JSON, which holds
+            // the answer.
+            MarkdownBlocks(blocks: Markdown.parse(VizRead.questionWords(code)), size: size, live: false)
         case .code(let lang, let code, _):
             CodeBlockView(lang: lang, code: code, size: size)
         case .table(let header, let align, let rows):
             MarkdownTable(header: header, align: align, rows: rows, size: size)
         case .viz(let block):
-            VizBlockView(block: block, live: live, size: size)
+            VizBlockView(block: block, live: live)
         case .images(let pictures):
             AnswerImages(pictures: pictures, size: size)
         case .video(let link):

@@ -7,9 +7,15 @@ license.workspace = true
 [features]
 # What other crates' tests can reach: Trek's own OAuth clients, given or taken away by a test
 # (`mcp_catalog::with_trek_clients_for_tests`).
-test-support = []
+test-support = ["trek-apple/test-support", "stand-ins"]
+# A made-up GitHub for the app's tests and capture builds (`desk::github::stand_in`).
+stand-ins = []
 
 [dependencies]
+# What Trek asks of its helper for Apple's apps (`ground`): the requests alone, nothing of macOS's.
+trek-apple.workspace = true
+# School feeds name their zones (`ground::ics`). Already in the lockfile via trek-agents.
+chrono-tz = "0.10"
 # Session secrets: the user's alone on both platforms.
 trek-private.workspace = true
 anyhow.workspace = true
@@ -18,6 +24,7 @@ serde_json.workspace = true
 toml.workspace = true
 tokio.workspace = true
 futures.workspace = true
+async-channel.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 directories.workspace = true
@@ -45,6 +52,9 @@ base64 = "0.22"
 plist = "1"
 # A secret's value in memory is wiped when it goes (`secrets`). Already in the lockfile.
 zeroize = "1.8"
+# Trek's line to the person's own Worker, for Muse's calls (`bots::muse_link`). Already in the
+# lockfile via trek-remote.
+tokio-tungstenite = "0.30"
 
 [target.'cfg(unix)'.dependencies]
 # renamex_np(RENAME_SWAP): swap the app bundle for its update in one step (macOS); whether a
@@ -53,7 +63,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The login keychain read without prompting (`keychain`): keyring can't turn interaction off.
-security-framework = "3"
+security-framework = { version = "3", features = ["OSX_10_15"] }
 
 # Credential Manager on Windows, the secret service on Linux (`keychain`; macOS has its own). On
 # Linux, `linux-native-sync-persistent` keeps each secret in the Secret Service (GNOME Keyring,
@@ -75,6 +85,7 @@ winreg = "0.56"
 trek-job = { path = "../trek-job" }
 
 [dev-dependencies]
+trek-apple = { workspace = true, features = ["test-support"] }
 trek-test-fixtures.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]

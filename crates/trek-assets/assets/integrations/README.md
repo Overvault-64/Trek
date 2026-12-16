@@ -12,13 +12,15 @@ Where they come from:
   Google Cloud's own servers (Cloud Run, GKE, Cloud SQL, Cloud Logging, Firestore) share the
   Google Cloud mark; the MCP project's reference servers (Memory, Time, Sequential
   Thinking) share the Model Context Protocol mark.
-- **Password managers** (Settings › Connections › Password managers, and their cards under
-  Security & identity in the sheet): `1password.svg` is Simple Icons' 1Password mark on its
+- **Password managers** (Settings › Passwords & Keys, and the integrations sheet's search): `1password.svg` is Simple Icons' 1Password mark on its
   brand colour, as above; Bitwarden and Bitwarden Secrets Manager share `bitwarden.svg`.
 - **No tile**: a server whose maker publishes no mark under a licence Trek can use shows its
   initial (the sheet's fallback) rather than an invented logo.
 - **Other `.svg`** (Apify, Context7, Customer.io, Exa, Granola, Jam, Manicule, Mux,
   Semgrep, Tavily): the vendor's own icon from its website, framed on a tile where it has none.
+- **OpenRouter** (`openrouter.svg`): its app icon, the glyph from its
+  [brand page](https://openrouter.ai/brand) in lime on near-black. Settings › Models draws the same
+  glyph (`assets/logos/*/openrouter.png`).
 - **`.png`**: the vendor's own square icon, from its website or its official GitHub
   organisation's avatar, for vendors that publish no vector icon.
 

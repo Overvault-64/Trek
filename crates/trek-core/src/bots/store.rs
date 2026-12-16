@@ -1,6 +1,6 @@
 //! The bots Trek knows, in `bots/bots.json` in Trek's data folder, and each one's messages and
 //! activity in `bots/<id>.json`. No credential is ever written here: those are in the keychain
-//! (`super::save_secret`).
+//! (`super::set_secret`).
 
 use super::{Config, Message, Platform, Schedule};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,9 @@ pub struct Bot {
     /// Runs sent with the current reply route. IDs only; no topic or token is persisted here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_events: Vec<String>,
+    /// Muse: what it may do in Trek (`super::muse_control`). Its keys are in the keychain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<super::muse_control::Control>,
 }
 
 /// A bot's picture.
@@ -163,6 +166,20 @@ impl Avatar {
 }
 
 impl Bot {
+    /// Everything kept for it in the credential store, by name: not every store can list what
+    /// it holds, and "Delete all Trek data" leaves none of it.
+    pub fn secret_accounts(&self) -> Vec<String> {
+        let mut all = vec![
+            super::secret_account(&self.id),
+            super::reply_account(&self.id),
+            super::muse_control::account(&self.id),
+        ];
+        let school = self.trek.iter().filter_map(|t| t.school.as_ref());
+        let feeds = school.flat_map(|s| &s.feeds);
+        all.extend(feeds.map(|f| crate::ground::feeds::account(&f.id)));
+        all
+    }
+
     pub fn new(platform: Platform, name: &str) -> Bot {
         Bot {
             id: uuid::Uuid::new_v4().simple().to_string(),
@@ -181,6 +198,7 @@ impl Bot {
             link: None,
             replies: None,
             reply_events: vec![],
+            control: None,
         }
     }
 
@@ -234,6 +252,10 @@ pub struct TrekBot {
     /// Its conversations: Trek threads, newest last.
     #[serde(default)]
     pub threads: Vec<String>,
+    /// Those of them that someone other than the owner has written in, from a chat app or through
+    /// a plugin: no secret is the bot's to use there unasked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
     /// A lead: in a group chat, what the user says without `@` goes to it, and it splits bigger
     /// requests into parts for the others (`super::group`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -242,6 +264,38 @@ pub struct TrekBot {
     /// had access of their own; the app moves it to the safe set when it loads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<super::access::Access>,
+    /// The school calendars it was given (`crate::ground::feeds`): their names, never their
+    /// addresses, which are in the Keychain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub school: Option<crate::ground::feeds::School>,
+    /// The weekly check of the owner's profiles against their CV (docs/pr-desk.md), while it's on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<Weekly>,
+    /// What it starts work on by itself when it happens (`super::events`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<super::events::Events>,
+}
+
+/// When the weekly check runs. It's a routine beside the bot's own, started by the same tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Weekly {
+    pub schedule: Schedule,
+    /// When it last ran, or was turned on.
+    pub last: i64,
+}
+
+impl Weekly {
+    /// Mondays at nine, from `now` on.
+    pub fn from(now: i64) -> Weekly {
+        Weekly {
+            schedule: Schedule::Week {
+                day: 0,
+                hour: 9,
+                minute: 0,
+            },
+            last: now,
+        }
+    }
 }
 
 impl TrekBot {
@@ -297,6 +351,15 @@ pub struct LogEntry {
     /// An error rather than a step.
     #[serde(default)]
     pub failed: bool,
+    /// One of many like it (what Muse only looked at): it makes room before the rest do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minor: bool,
+    /// What puts back the change this is of, where one can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<super::muse_control::Undo>,
+    /// And it has been put back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 /// A bot's messages and activity, as kept on disk.
@@ -339,15 +402,58 @@ impl Log {
     }
 
     pub fn note(&mut self, text: impl Into<String>, failed: bool) {
+        self.add_note(text.into(), failed, false, None);
+    }
+
+    /// [`Self::note`] of a change that `undo` puts back.
+    pub fn note_change(
+        &mut self,
+        text: impl Into<String>,
+        undo: Option<super::muse_control::Undo>,
+    ) {
+        self.add_note(text.into(), false, false, undo);
+    }
+
+    /// [`Self::note`] of something minor ([`LogEntry::minor`]).
+    pub fn note_minor(&mut self, text: impl Into<String>, failed: bool) {
+        self.add_note(text.into(), failed, true, None);
+    }
+
+    fn add_note(
+        &mut self,
+        text: String,
+        failed: bool,
+        minor: bool,
+        undo: Option<super::muse_control::Undo>,
+    ) {
         self.activity.push(LogEntry {
             at: crate::store::now_ms(),
-            text: crate::scrub::redact_secrets(&text.into()),
+            text: crate::scrub::redact_secrets(&text),
             failed,
+            minor,
+            undo,
+            undone: false,
         });
-        if self.activity.len() > KEEP_LOG {
-            let extra = self.activity.len() - KEEP_LOG;
-            self.activity.drain(..extra);
+        while self.activity.len() > KEEP_LOG {
+            let oldest = self.activity.iter().position(|e| e.minor).unwrap_or(0);
+            self.activity.remove(oldest);
         }
+    }
+
+    /// The newest `most` of its activity, newest first: no more than half of them minor while
+    /// there's anything else to show.
+    pub fn recent_activity(&self, most: usize) -> Vec<LogEntry> {
+        let others = self.activity.iter().filter(|e| !e.minor).count();
+        let mut room = most - others.min(most / 2);
+        (self.activity.iter().rev())
+            .filter(|e| {
+                let shown = !e.minor || room > 0;
+                room -= (e.minor && shown) as usize;
+                shown
+            })
+            .take(most)
+            .cloned()
+            .collect()
     }
 
     /// The conversations, newest first: (id, title, time of its newest message).
@@ -448,13 +554,36 @@ struct File {
     bots: Vec<Bot>,
 }
 
-/// Every bot Trek knows, in the order they were added.
+/// Every bot Trek knows, in the order they were added. Where one can't be read (a newer Trek wrote
+/// it, or the file is damaged), the others are here all the same, and the file as it was is kept
+/// beside this one, as the next save writes over it.
 pub fn load() -> Vec<Bot> {
-    std::fs::read(list_path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<File>(&b).ok())
-        .map(|f| f.bots)
-        .unwrap_or_default()
+    let path = list_path();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return vec![];
+    };
+    let (bots, whole) = read(&bytes);
+    if !whole {
+        let kept = path.with_extension("unread.json");
+        let copied = std::fs::copy(&path, &kept);
+        tracing::warn!(
+            "bots: not all could be read, and the file is kept as {} ({})",
+            kept.display(),
+            copied.map_or_else(|e| e.to_string(), |n| format!("{n} bytes"))
+        );
+    }
+    bots
+}
+
+/// The bots in `bytes`, and whether that's all of them.
+fn read(bytes: &[u8]) -> (Vec<Bot>, bool) {
+    if let Ok(file) = serde_json::from_slice::<File>(bytes) {
+        return (file.bots, true);
+    }
+    let file: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let each = file["bots"].as_array().into_iter().flatten();
+    let bots = each.filter_map(|b| Bot::deserialize(b).ok()).collect();
+    (bots, false)
 }
 
 pub fn save(bots: &[Bot]) -> std::io::Result<()> {
@@ -489,13 +618,14 @@ pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
     write(&log_path(id), &serde_json::to_vec(log)?)
 }
 
-/// Forget a bot: its record, its log, and its credential in the keychain.
-pub fn remove(bots: &mut Vec<Bot>, id: &str) -> std::io::Result<()> {
+/// Forget a bot: its record, its log, and its credential, which is out of the keychain once
+/// `super::store_keys` has run. The caller saves the list ([`save`]).
+pub fn remove(bots: &mut Vec<Bot>, id: &str) {
     bots.retain(|b| b.id != id);
     let _ = std::fs::remove_file(log_path(id));
     super::memory::remove(id);
-    super::delete_secret(id);
-    save(bots)
+    super::forget_keys(id);
+    crate::desk::store::remove(id);
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -512,6 +642,26 @@ mod tests {
     use super::super::Author;
     use super::*;
 
+    #[test]
+    fn a_bots_secrets_are_all_named() {
+        use crate::ground::feeds::{Feed, School};
+        let mut b = Bot::new(Platform::Trek, "Wren");
+        b.id = "w".into();
+        b.trek = Some(TrekBot {
+            school: Some(School {
+                feeds: vec![Feed {
+                    id: "f".into(),
+                    name: "Assignments".into(),
+                    deadlines: true,
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let all = ["bot:w", "bot-reply:w", "bot-muse:w", "bot-school:f"];
+        assert_eq!(b.secret_accounts(), all);
+    }
+
     fn msg(id: &str, conv: &str, author: Author, at: i64) -> Message {
         Message {
             id: id.into(),
@@ -523,6 +673,27 @@ mod tests {
         }
     }
 
+    /// One that can't be read isn't the end of the others.
+    #[test]
+    fn a_bot_that_cant_be_read_leaves_the_others() {
+        let bot = |id: &str, platform: &str| serde_json::json!({ "id": id, "platform": platform, "name": id, "created": 1 });
+        let file = |bots: &[serde_json::Value]| {
+            serde_json::to_vec(&serde_json::json!({ "bots": bots })).unwrap()
+        };
+        let ids = |(bots, whole): (Vec<Bot>, bool)| {
+            let ids: Vec<String> = bots.into_iter().map(|b| b.id).collect();
+            (ids.join(" "), whole)
+        };
+        let (a, b) = (bot("a", "muse"), bot("b", "trek"));
+        assert_eq!(
+            ids(read(&file(&[a.clone(), b.clone()]))),
+            ("a b".into(), true)
+        );
+        let new = bot("c", "made-up-later");
+        assert_eq!(ids(read(&file(&[a, new, b]))), ("a b".into(), false));
+        assert_eq!(ids(read(b"{\"bots\": [")), (String::new(), false));
+    }
+
     #[test]
     fn a_message_already_kept_isnt_kept_twice() {
         let mut log = Log::default();
@@ -532,6 +703,41 @@ mod tests {
             1
         );
         assert_eq!(log.messages.len(), 2);
+    }
+
+    #[test]
+    fn a_flood_of_minor_notes_never_pushes_out_what_was_done() {
+        let mut log = Log::default();
+        for n in 0..30 {
+            log.note(format!("did {n}"), false);
+        }
+        for n in 0..2 * KEEP_LOG {
+            log.note_minor(format!("looked {n}"), false);
+        }
+        assert_eq!(log.activity.len(), KEEP_LOG);
+        let done = |entries: &[LogEntry]| entries.iter().filter(|e| !e.minor).count();
+        assert_eq!(done(&log.activity), 30);
+        let recent = log.recent_activity(40);
+        assert_eq!((recent.len(), done(&recent)), (40, 20));
+        assert_eq!(recent[0].text, format!("looked {}", 2 * KEEP_LOG - 1));
+        // With little else to show, they fill the rest; with none of them, the rest does.
+        let mut log = Log::default();
+        log.note("did", false);
+        for n in 0..60 {
+            log.note_minor(format!("looked {n}"), false);
+        }
+        let recent = log.recent_activity(40);
+        assert_eq!((recent.len(), done(&recent)), (40, 1));
+        let mut log = Log::default();
+        for n in 0..60 {
+            log.note(format!("did {n}"), false);
+        }
+        let recent = log.recent_activity(40);
+        assert_eq!(
+            (recent.len(), recent[0].text.as_str(), done(&recent)),
+            (40, "did 59", 40)
+        );
+        assert!(!serde_json::to_string(&recent[0]).unwrap().contains("minor"));
     }
 
     #[test]

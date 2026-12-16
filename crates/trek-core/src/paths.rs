@@ -10,6 +10,8 @@ static LEFT: OnceLock<PathBuf> = OnceLock::new();
 thread_local! {
     /// A data folder of the calling thread's own, inside an isolated process (`isolate_thread`).
     static THREAD_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    /// This thread works on the profile that was left ([`before_leaving`]).
+    static BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Keep this process away from the user's data: everything Trek stores goes under `dir`, and API
@@ -28,10 +30,32 @@ pub fn isolate_thread(dir: PathBuf) {
     }
 }
 
+/// The calling thread's data folder, for work it hands to another thread: a test's own comes along
+/// ([`Here::run`]).
+pub struct Here(Option<PathBuf>);
+
+pub fn here() -> Here {
+    Here(THREAD_DIR.with(|d| d.borrow().clone()))
+}
+
+impl Here {
+    /// Do `f` on this thread with that folder, then give the thread back its own.
+    pub fn run<T>(self, f: impl FnOnce() -> T) -> T {
+        struct Back(Option<PathBuf>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                THREAD_DIR.with(|d| *d.borrow_mut() = self.0.take());
+            }
+        }
+        let _back = Back(THREAD_DIR.with(|d| d.replace(self.0)));
+        f()
+    }
+}
+
 /// The folder `isolate` set up. trek-core's own tests are isolated from the start, whichever
 /// of them runs first: none of them may reach the user's folder.
 fn isolated_dir() -> Option<&'static PathBuf> {
-    if let Some(left) = LEFT.get() {
+    if let Some(left) = left_for() {
         return Some(left);
     }
     #[cfg(test)]
@@ -52,11 +76,82 @@ pub fn leave(dir: PathBuf) {
     let _ = LEFT.set(dir);
 }
 
+/// Do `f` as before this process left its profile ([`leave`]), on this thread: deleting what the
+/// profile had outside its folder, its saved secrets, which would else be looked for in memory.
+pub fn before_leaving<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            BEFORE.set(self.0);
+        }
+    }
+    let _back = Back(BEFORE.replace(true));
+    f()
+}
+
+fn left_for() -> Option<&'static PathBuf> {
+    LEFT.get().filter(|_| !BEFORE.get())
+}
+
 /// Whether the data folder is somewhere other than the user's own: a test, the verify app, or
 /// `TREK_DATA_DIR`. Such a profile shares the system's places (the Keychain, the platform's cache
 /// folder) with the user's own Trek, so they aren't its to empty.
 pub fn moved() -> bool {
     isolated_dir().is_some() || std::env::var_os("TREK_DATA_DIR").is_some_and(|d| !d.is_empty())
+}
+
+/// Whether this is the owner's own Trek: its data where the account's home folder has it, whatever
+/// the environment says. A program the owner runs, an agent's shell among them, can start Trek's
+/// own signed app on a folder it made up (`TREK_DATA_DIR`, `HOME`), with bots, settings and paired
+/// phones of its own making: that one isn't to reach what the owner allowed theirs.
+pub fn owners_own() -> bool {
+    let Some(said) = directories::BaseDirs::new() else {
+        return false;
+    };
+    !moved() && account_home().is_some_and(|h| usual(&data_dir(), said.home_dir(), &h))
+}
+
+/// Whether `dir`, Trek's folder when the home folder is said to be `said`, is the one it has in
+/// `home`, the real one, links followed. Being somewhere in `home` isn't enough: anyone can make
+/// a folder there and call it theirs.
+fn usual(dir: &std::path::Path, said: &std::path::Path, home: &std::path::Path) -> bool {
+    let Ok(within) = dir.strip_prefix(said) else {
+        return false;
+    };
+    match (dir.canonicalize(), home.join(within).canonicalize()) {
+        (Ok(d), Ok(u)) => d == u,
+        _ => false,
+    }
+}
+
+/// The account's home folder as the system has it, not as `HOME` says.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: a plain record of pointers and numbers, filled in by the call below.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found = std::ptr::null_mut();
+    // SAFETY: the buffer is the size it's said to be, and outlives what `entry` points at in it.
+    let home = unsafe {
+        let failed = libc::getpwuid_r(
+            libc::getuid(),
+            &mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        );
+        if failed != 0 || found.is_null() || entry.pw_dir.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(entry.pw_dir).to_bytes().to_vec()
+    };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&home))).filter(|h| h.is_absolute())
+}
+
+#[cfg(not(unix))]
+fn account_home() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
 }
 
 /// The platform's cache folder for Trek (`~/Library/Caches/dev.trek.Trek` on a Mac,
@@ -98,7 +193,7 @@ fn reaches_real_agents(isolated: bool, allowed: bool) -> bool {
 /// `~/Library/Application Support/Trek` on macOS (platform equivalent elsewhere).
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = isolated_dir() {
-        let dir = match LEFT.get() {
+        let dir = match left_for() {
             Some(left) => left.clone(),
             None => THREAD_DIR
                 .with(|d| d.borrow().clone())
@@ -418,6 +513,33 @@ mod tests {
         );
         // These tests run isolated, and nothing here allowed it.
         assert!(!super::real_agents());
+    }
+
+    /// A Trek started on a folder made up for it isn't the owner's, however it was pointed there.
+    #[test]
+    fn only_a_trek_on_the_accounts_own_folder_is_the_owners() {
+        assert!(!super::owners_own(), "a test's folder");
+        let home = super::account_home().expect("this account has a home folder");
+        assert!(home.is_dir());
+        let root = std::env::temp_dir().join(format!("trek-own-{}", std::process::id()));
+        let (me, other) = (root.join("me"), root.join("me-too"));
+        // A home folder made up inside the real one, which `HOME` can name too.
+        let inside = me.join("x");
+        for h in [&me, &other, &inside] {
+            std::fs::create_dir_all(h.join("data/trek")).unwrap();
+        }
+        let usual = |said: &std::path::Path| super::usual(&said.join("data/trek"), said, &me);
+        assert!(usual(&me));
+        assert!(!usual(&other) && !usual(&inside));
+        assert!(!super::usual(&me.join("never-was"), &me, &me));
+        assert!(!super::usual(&other.join("data/trek"), &me, &me));
+        // A link is where it leads.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&me, root.join("link")).unwrap();
+            assert!(usual(&root.join("link")));
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

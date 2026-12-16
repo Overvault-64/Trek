@@ -197,6 +197,23 @@ impl Workspace {
                 trek_core::bots::access::is_trek_tool(&s.name)
                     && a.has(trek_core::bots::access::Conn::named(&s.name))
             });
+            // Nor does its Computer use reach Messages, a terminal and the rest of `KEPT_OFF`. On a
+            // Mac it works in one window behind, whatever the owner's setting: in front, its
+            // picture of the whole screen and its keys would take them in.
+            for s in servers.iter_mut().filter(|s| s.name == COMPUTER_SERVER) {
+                if let McpTransport::Stdio { env, .. } = &mut s.transport {
+                    env.retain(|(k, _)| k != trek_ipc::ENV_COMPUTER_MODE);
+                    env.extend(super::trek_mcp_env(
+                        "computer",
+                        true,
+                        crate::words::is_windows(),
+                    ));
+                    env.push((
+                        trek_ipc::ENV_COMPUTER_KEEP_OFF.to_string(),
+                        super::bot_access::KEPT_OFF.clone(),
+                    ));
+                }
+            }
         }
         let own = servers.len();
         // The mock talks to Trek itself; a real agent needs the server binary.
@@ -237,8 +254,10 @@ impl Workspace {
         };
         servers.extend(theirs);
         // The server carries the transcript tools every session gets, and the sub-agent tools
-        // when they're on.
-        let transcript = mock || bin.is_some();
+        // when they're on. None for a thread of Muse's: they read other threads, and it asks for
+        // the user's secrets (`handle_call` refuses it them all the same).
+        let of_muse = thread.is_some_and(|t| self.held_for_muse(t));
+        let transcript = (mock || bin.is_some()) && !of_muse;
         // A Google agent on a personal plan gets no sub-agent tools: their reports would come back
         // to it by themselves, Trek driving it (`trek_core::google`).
         let cwd = thread
@@ -259,8 +278,21 @@ impl Workspace {
         let app_store = self.app_store_connect_tools()
             && (mock || bin.is_some())
             && given(trek_core::app_store_connect::SERVER);
+        // The owner's messages, contacts, calendar, reminders and school, each on its own: a
+        // bot's that was given it, and nobody else's.
+        let ground: Vec<&'static str> = match bot.is_some() && (mock || bin.is_some()) {
+            true => (trek_core::ground::SERVERS.into_iter())
+                .filter(|s| given(s))
+                .filter(|s| trek_core::ground::part(s).is_none() || crate::apple::available())
+                // Their CV, profile and looking for work (`super::desk`), the same.
+                .chain((trek_core::desk::SERVERS.into_iter()).filter(|s| given(s)))
+                .collect(),
+            false => vec![],
+        };
         // Paying is never a bot's: Link isn't among what a bot can be given.
         let link = self.link_tools() && (mock || bin.is_some()) && bot.is_none();
+        // Nor is shopping.
+        let shop = self.shop_tools() && (mock || bin.is_some()) && bot.is_none();
         // Among Trek's own only: the user's come after them.
         let behind = servers[..own].iter().position(|s| {
             s.name == COMPUTER_SERVER
@@ -274,6 +306,8 @@ impl Workspace {
                 || phone
                 || app_store
                 || link
+                || shop
+                || !ground.is_empty()
                 || behind.is_some()
                 || !through_trek.is_empty()
                 || !guarded.is_empty()
@@ -287,28 +321,28 @@ impl Workspace {
         let key = ipc.open_session(thread);
         // A sign-in near its end is renewed now, as the session starts, rather than on the
         // agent's first call (each call renews it too, when it must).
-        for name in &through_trek {
-            let signed_in = self
-                .settings
-                .tools
-                .mcp_servers
-                .iter()
-                .any(|s| &s.name == name && s.signed_in);
-            if signed_in {
-                let name = name.clone();
-                trek_core::runtime().spawn(async move {
-                    if let Err(e) = trek_agents::mcp_oauth::token(&name, false).await {
-                        tracing::info!("MCP server {name}'s sign-in wasn't renewed: {}", e.words());
-                    }
-                });
-            }
+        let sign_ins: std::collections::BTreeSet<String> = (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.signed_in && through_trek.contains(&s.name))
+            .map(|s| s.sign_in_key().to_string())
+            .collect();
+        for key in sign_ins {
+            trek_core::runtime().spawn(async move {
+                if let Err(e) = trek_agents::mcp_oauth::token(&key, false).await {
+                    tracing::info!("the sign-in {key} wasn't renewed: {}", e.words());
+                }
+            });
         }
         if let Some(trek_mcp) = &trek_mcp {
             for server in servers[own..]
                 .iter_mut()
                 .filter(|s| through_trek.contains(&s.name))
             {
-                *server = super::mcp::remote_server(&server.name, trek_mcp, ipc.env(&key));
+                let mut env = ipc.env(&key);
+                let whose = (self.settings.tools.mcp_servers.iter())
+                    .find(|c| c.name == server.name)
+                    .and_then(trek_core::mcp_accounts::whose);
+                env.extend(whose.map(|w| (trek_core::mcp_accounts::WHOSE_ENV.to_string(), w)));
+                *server = super::mcp::remote_server(&server.name, trek_mcp, env);
                 // Time for the owner's card on top of the call.
                 if bot.is_some() {
                     server.tool_timeout_secs = Some(super::bot_access::TOOL_TIMEOUT_SECS);
@@ -354,8 +388,26 @@ impl Workspace {
                 ipc.env(&key),
             ));
         }
+        for name in ground {
+            let bin = bin
+                .as_ref()
+                .map_or("trek-mcp".into(), |b| b.display().to_string());
+            servers.push(McpServer {
+                // Time for the owner's card on top of the call.
+                tool_timeout_secs: Some(super::bot_access::TOOL_TIMEOUT_SECS),
+                ..super::mcp::remote_server(name, &bin, ipc.env(&key))
+            });
+        }
         if link {
             servers.push(super::purchase::server(
+                &bin.as_ref()
+                    .map(|b| b.display().to_string())
+                    .unwrap_or_else(|| "trek-mcp".into()),
+                ipc.env(&key),
+            ));
+        }
+        if shop {
+            servers.push(super::shop::server(
                 &bin.as_ref()
                     .map(|b| b.display().to_string())
                     .unwrap_or_else(|| "trek-mcp".into()),
@@ -365,10 +417,12 @@ impl Workspace {
         if transcript {
             let mut env = ipc.env(&key);
             if !orchestrate {
-                env.push((
-                    trek_ipc::ENV_TOOLS.to_string(),
-                    trek_ipc::TRANSCRIPT_ONLY.to_string(),
-                ));
+                // The staff's lead, on one of the owner's requests, hands work to the others.
+                let tools = match thread.is_some_and(|t| self.staff_leads(t)) {
+                    true => trek_ipc::staff::TOOLS,
+                    false => trek_ipc::TRANSCRIPT_ONLY,
+                };
+                env.push((trek_ipc::ENV_TOOLS.to_string(), tools.to_string()));
             }
             servers.push(McpServer {
                 tool_timeout_secs: Some(TOOL_TIMEOUT_SECS),
@@ -444,6 +498,13 @@ impl Workspace {
                 .unwrap_or_default()
                 .to_string()
         };
+        // A thread of Muse's has none of Trek's tools, unless the person let it: what it finds
+        // out, Muse may be told.
+        if self.held_for_muse(&call.thread) {
+            let why = "This thread was started from Muse: it has none of Trek's tools.";
+            let _ = call.reply.try_send(Reply::Done(Err(why.into())));
+            return;
+        }
         // A bot's thread uses only the tools it was given (`super::bot_access`), whatever reaches
         // the channel.
         let tool_server = if trek_ipc::browser::is_method(&call.method) {
@@ -468,6 +529,20 @@ impl Workspace {
         // A remote server of the user's, asked by Trek for the agent.
         if trek_ipc::remote::is_method(&call.method) {
             return self.remote_call(call, cx);
+        }
+        // The staff's tools: the lead's alone (`super::bot_staff`).
+        if trek_ipc::staff::is_method(&call.method) {
+            return self.staff_call(call, cx);
+        }
+        // The lead reads what came from outside, so no secret goes through it.
+        if self.staff_leads(&call.thread)
+            && (call.method == trek_ipc::SECRET_TOOL
+                || trek_ipc::REFERENCE_TOOLS.contains(&call.method.as_str()))
+        {
+            let _ = call.reply.try_send(Reply::Done(Err(
+                "The staff's lead uses no secrets. Hand this to the bot whose work it is.".into(),
+            )));
+            return;
         }
         // A secret, through a card: every agent may ask, whatever the settings say.
         if call.method == trek_ipc::SECRET_TOOL {
@@ -710,7 +785,7 @@ impl Workspace {
         let hand_holding = if mode == Mode::Advise {
             HandHolding::Supervised
         } else {
-            parent.hand_holding
+            self.level_for(Some(caller), parent.hand_holding)
         };
         // Its parent's project (none for a thread in a folder of its own: that folder isn't one).
         let project = self.project_dir(&parent);
@@ -727,6 +802,7 @@ impl Workspace {
         child.parent_id = Some(caller.to_string());
         // An editor chat's sub-agents stay out of Agents' lists (and its search) with it.
         child.editor_chat = parent.editor_chat;
+        (child.from_muse, child.muse_allowed) = (parent.from_muse, parent.muse_allowed);
         self.store
             .save_thread(&child)
             .map_err(|e| format!("Couldn't start the sub-agent: {e}"))?;
@@ -1137,20 +1213,15 @@ impl Workspace {
     }
 
     /// The row of `child` in its parent's transcript (once that's loaded): status and output.
-    fn task_row_of(&self, child: &str) -> Option<(ToolStatus, String)> {
-        let parent = self.thread(child)?.parent_id.clone()?;
-        let row = orch::task_row(child);
-        self.live
-            .get(&parent)?
-            .items
-            .iter()
-            .rev()
-            .find_map(|i| match i {
-                Item::Tool {
-                    id, status, output, ..
-                } if *id == row => Some((*status, output.clone())),
-                _ => None,
-            })
+    fn task_row_of(&self, child: &str) -> Option<(ToolStatus, &str)> {
+        let parent = self.thread(child)?.parent_id.as_deref()?;
+        let rows = self.live.get(parent)?.items.own_rows();
+        rows.rev().find_map(|(_, i)| match i {
+            Item::Tool {
+                id, status, output, ..
+            } if orch::task_of_row(id) == Some(child) => Some((*status, output.as_str())),
+            _ => None,
+        })
     }
 
     /// Rows of sub-agents still "running" in `parent`'s transcript, just read from the store,
@@ -1223,7 +1294,7 @@ impl Workspace {
             // Cut off in an earlier run, its row says so.
             TaskState::Failed => orch::last_error(&items).or_else(|| {
                 self.task_row_of(child)
-                    .map(|(_, why)| why)
+                    .map(|(_, why)| why.to_string())
                     .filter(|w| !w.is_empty())
             }),
             _ => orch::final_answer(
@@ -1368,6 +1439,27 @@ impl Workspace {
             Some(d) if d.outcome.is_none() => d._stop = Some(stop),
             Some(_) => {}
             None => self.keep(stop),
+        }
+    }
+
+    /// Give up on sub-agent `child`, whatever its parent has gone on to: at work it stops, paused
+    /// at a usage limit it doesn't resume, and a report of its not heard yet isn't.
+    pub(super) fn drop_task(&mut self, child: &str, cx: &mut Context<Self>) {
+        match self.task_state(child).live() {
+            true => self.stop_task(child, cx),
+            false => self.forget_limited(child, cx),
+        }
+        let Some(parent) = self.delegations.get(child).map(|d| d.parent.clone()) else {
+            return;
+        };
+        if let Some(held) = self.wakes.get_mut(&parent)
+            && held.iter().any(|r| r.id == child)
+        {
+            held.retain(|r| r.id != child);
+            if held.is_empty() {
+                self.wakes.remove(&parent);
+            }
+            let _ = self.store.drop_report(child);
         }
     }
 

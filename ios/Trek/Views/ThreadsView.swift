@@ -182,6 +182,11 @@ struct ThreadsView: View {
             SettingsView(done: { showingSettings = false })
                 .presentationSizing(.form)
         }
+        // "Pair again", tapped in Settings: its scanner is the app's own sheet, which can't come up
+        // over this one (it waited behind it, unseen, till Settings was closed).
+        .onChange(of: model.pairingAgain?.id) { _, machine in
+            if machine != nil { showingSettings = false }
+        }
     }
 
     /// The list of threads, in a stack or a sidebar alike.
@@ -1518,10 +1523,11 @@ private struct ReportsListHead: ViewModifier {
 }
 
 /// The list with nothing in it and no computer paired: start a thread on this device (the "New
-/// thread" button), pair with Trek on a Mac, or look around the demo.
+/// thread" button) or choose what runs it, pair with Trek on a Mac, or look around the demo.
 private struct FirstLaunchEmpty: View {
     @Environment(AppModel.self) private var model
     @State private var scanning = false
+    @State private var choosing = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -1550,6 +1556,14 @@ private struct FirstLaunchEmpty: View {
             .controlSize(.extraLarge)
             .padding(.top, 10)
             Button {
+                choosing = true
+            } label: {
+                Text("Set up this \(ThisDevice.noun)").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.extraLarge)
+            .accessibilityIdentifier("set-up-this-device")
+            Button {
                 model.startDemo()
             } label: {
                 Text("Explore the demo").frame(maxWidth: .infinity)
@@ -1561,6 +1575,14 @@ private struct FirstLaunchEmpty: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 24)
         .padding(.vertical, 48)
+        .sheet(isPresented: $choosing) {
+            NavigationStack {
+                PhoneModelsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { choosing = false } }
+                    }
+            }
+        }
         .sheet(isPresented: $scanning) {
             ScannerSheet { link in
                 scanning = false

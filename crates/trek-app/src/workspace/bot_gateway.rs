@@ -16,7 +16,7 @@
 //! Only what a paired person writes reaches an agent. Everyone else's words are kept and shown,
 //! as before, and start nothing.
 
-use super::bots::ALERT_PREFIX;
+use super::bots::{ALERT_PREFIX, By};
 use super::{ThreadState, Workspace, WorkspaceEvent};
 use gpui_kit::{AppContext as _, Context, Task};
 use std::collections::{HashMap, HashSet};
@@ -266,6 +266,45 @@ impl Workspace {
         Some(format!("{} · {}", bot.platform.label(), bot.name))
     }
 
+    /// Whether someone other than the owner has written in `thread`, one of a Trek bot's own:
+    /// whoever reaches it from a chat app (the owner too: the app can't say who that is), a
+    /// plugin, or an event it was started by. Once so it stays so, as their words stay in what the bot goes on from.
+    pub(super) fn bot_hears_others(&self, thread: &str) -> bool {
+        if self.bot_thread_chat(thread).is_some() || self.event_thread(thread) {
+            return true;
+        }
+        let marked = (self.bots.bots.iter())
+            .filter_map(|b| b.trek.as_ref())
+            .any(|t| t.others.iter().any(|t| t == thread));
+        // One from before they were marked, whose chat app's bot is gone: its first message says.
+        let first = |items: &[Item]| {
+            (items.iter().find_map(|i| match i {
+                Item::User { text, .. } => Some(gateway::briefed(text)),
+                _ => None,
+            }))
+            .unwrap_or(false)
+        };
+        marked
+            || match self.live.get(thread).filter(|l| l.loaded) {
+                Some(l) => first(&l.items),
+                // One that can't be read isn't known to be the owner's alone.
+                None => (self.store.items(thread)).map_or(true, |i: Vec<Item>| first(&i)),
+            }
+    }
+
+    /// Someone other than the owner writes in `thread`: kept, when it's one of a Trek bot's own.
+    pub(crate) fn bot_others_write(&mut self, thread: &str) {
+        let its = (self.bots.bots.iter_mut())
+            .filter_map(|b| b.trek.as_mut())
+            .find(|t| t.threads.iter().any(|t| t == thread));
+        if let Some(trek) = its
+            && !trek.others.iter().any(|t| t == thread)
+        {
+            trek.others.push(thread.to_string());
+            self.bots_save();
+        }
+    }
+
     /// Try to reach `id`'s chat app now, rather than when the next try is due.
     pub fn bot_retry(&mut self, id: &str, cx: &mut Context<Self>) {
         self.gateway_reset(id);
@@ -308,7 +347,7 @@ impl Workspace {
     /// How reading `bot` is going, in words, and whether that's a problem.
     pub fn bot_reading(&self, bot: &Bot) -> (String, bool) {
         let app = bot.platform.label();
-        if bot.paused {
+        if self.bot_halted(bot) {
             return (
                 format!("Paused. Messages wait at {app} until you resume."),
                 false,
@@ -483,7 +522,7 @@ impl Workspace {
         let bot = self.bot(id)?.clone();
         // Paused while the read waited: what it brought stays at the chat app (nothing here says
         // it was read), and comes again on Resume.
-        if bot.paused {
+        if self.bot_halted(&bot) {
             return None;
         }
         match result {
@@ -942,12 +981,13 @@ impl Workspace {
                         cx,
                     );
                 }
+                self.bot_others_write(&thread);
                 self.send_to(&thread, text, images, cx);
                 Some(thread)
             }
             None => {
                 let brief = gateway::brief(bot.platform.label(), &said.name);
-                self.bot_start_thread_briefed(&answers.id, &text, images, false, &brief, cx)
+                self.bot_start_thread_briefed(&answers.id, &text, images, By::Owner, &brief, cx)
             }
         };
         let Some(thread) = thread else {
@@ -960,6 +1000,7 @@ impl Workspace {
                 .unwrap_or_else(|| format!("{} couldn't start a thread.", answers.name));
             return self.gateway_say(id, &said.chat, Say::plain(words::cant_start(&why)), cx);
         };
+        self.bot_others_write(&thread);
         if let Some(link) = self.link_mut(id)
             && link.threads.get(&said.chat) != Some(&thread)
         {
@@ -1314,7 +1355,7 @@ impl Workspace {
             .bots
             .bots
             .iter()
-            .filter(|b| !b.paused)
+            .filter(|b| !self.bot_halted(b))
             .filter_map(|b| Some((b, b.link.as_ref().filter(|l| l.answers.is_some())?)))
             .flat_map(|(b, l)| {
                 l.threads
@@ -1455,14 +1496,15 @@ impl Workspace {
                 self.gateway_say(&bot.id, chat, Say::plain(words::secret(&name, key)), cx);
                 continue;
             }
-            // Sending in the owner's name is answered on the Mac or the phone only (D4).
+            // Sending in the owner's name is answered on the Mac or the phone only (D4), and so
+            // is a secret's use: a chat account isn't proof of who pressed the button.
             if super::browser_use::mac_and_phone_only(&p.request_id) {
-                self.gateway_say(
-                    &bot.id,
-                    chat,
-                    Say::plain(words::send_waits_on_mac_or_phone(&name, &title)),
-                    cx,
-                );
+                let said = if super::secret_use::is_card(&p.request_id) {
+                    words::secret_waits_on_mac_or_phone(&name, &title)
+                } else {
+                    words::send_waits_on_mac_or_phone(&name, &title)
+                };
+                self.gateway_say(&bot.id, chat, Say::plain(said), cx);
                 continue;
             }
             if !approve {
@@ -1768,8 +1810,8 @@ impl Workspace {
             .clone();
         let fake = bots::fake::Telegram::new("trek_helper_bot", &helper.name);
         self.bots_stand_in(Platform::Telegram, fake.arc());
-        // The isolated app's keychain is its own memory: nothing of the user's is touched.
-        let _ = bots::save_secret(&helper.id, &bots::fake::telegram_token());
+        // In memory alone: nothing of the user's is touched.
+        bots::set_secret(&helper.id, &bots::fake::telegram_token());
         if let Some(b) = self.bot_mut(&helper.id) {
             b.remote_id = Some(bots::fake::BOT_ID.to_string());
             b.cursor = None;

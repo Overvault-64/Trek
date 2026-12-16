@@ -32,6 +32,9 @@ pub const TOOK_OVER: &str = "The user took over the browser: stop using it and w
 /// What a call for a tab in another browser profile gets.
 const OTHER_PROFILE: &str = "That tab is in another browser profile (the user's, or another bot's): browser_tabs lists this thread's.";
 
+/// What a script or a screenshot gets when the page came to hold what Trek fills in while it waited.
+const NOW_FILLED: &str = "The page in front changed while waiting and holds something Trek filled in for the user now, so nothing was done. Call this again, and Trek asks the user.";
+
 /// How long the strip stays after an agent's last call.
 const STRIP_LINGER: Duration = Duration::from_secs(12);
 /// How long a page gets to load after `browser_open` (and after an action that starts a load).
@@ -66,6 +69,9 @@ pub struct AgentCall {
     /// The browser profile it works in: the Trek bot whose thread it is (its own sign-ins),
     /// none for any other thread (the user's).
     pub profile: Option<String>,
+    /// It's a bot's that holds what's the owner's beside what others wrote
+    /// (`BotOfThread::asks_all`): what it tells a site is asked about each time.
+    pub held: bool,
     reply: Option<async_channel::Sender<Reply>>,
 }
 
@@ -94,6 +100,7 @@ impl AgentCall {
             turn,
             follow,
             profile: None,
+            held: false,
             reply: Some(reply),
         }
     }
@@ -205,6 +212,12 @@ impl BrowserPanel {
 
     /// An agent's tool call: run after those before it.
     pub fn agent_call(&mut self, call: AgentCall, window: &mut Window, cx: &mut Context<Self>) {
+        // A site's page is the person's alone (`site`). The tools look in the tool panel only, so
+        // none gets here; this holds if one ever does.
+        if self.site.is_some() {
+            call.answer(Err("That page is the user's own.".into()));
+            return;
+        }
         if let Some(why) = self.agent.refused(&call) {
             call.answer(Err(why));
             return;
@@ -239,6 +252,8 @@ impl BrowserPanel {
                     call: &call,
                     stops,
                     submit_ok: false,
+                    paid: None,
+                    asked: false,
                     refound: vec![],
                 }
                 .go()
@@ -420,7 +435,7 @@ impl BrowserPanel {
     pub(super) fn newest_in_profile(&self, want: &Option<String>) -> Option<u64> {
         self.tabs
             .iter()
-            .filter(|t| t.profile == *want)
+            .filter(|t| t.profile == *want && !self.checkouts.holds(t.id))
             .max_by_key(|t| t.seen)
             .map(|t| t.id)
             .or_else(|| {
@@ -431,19 +446,37 @@ impl BrowserPanel {
             })
     }
 
+    /// The tab in front and the document in it.
+    fn shown_now(&self) -> Shown {
+        #[cfg(target_os = "macos")]
+        let document = self.document_of(self.active).filter(|born| *born != 0);
+        #[cfg(not(target_os = "macos"))]
+        let document = None;
+        Shown {
+            tab: self.active,
+            document,
+        }
+    }
+
     /// Every tab in the strip's order, as `browser_tabs` lists them: a suspended or kept tab
     /// waiting for its page with its kept address and title (`browser_switch` loads it).
     fn agent_tab_list(&self) -> Vec<(u64, String, String, bool)> {
         self.strip_ids()
             .into_iter()
+            // A checkout the user opened isn't an agent's to see: its address has a key in it.
+            .filter(|id| !self.checkouts.holds(*id))
             .filter_map(|id| match self.tabs.iter().find(|t| t.id == id) {
-                Some(t) => Some((t.id, t.page.label(), t.page.address(), t.page.loading)),
+                Some(t) => {
+                    let (url, title) = self.for_agent(t.page.address(), t.page.label());
+                    Some((t.id, title, url, t.page.loading))
+                }
                 None => self.waiting.iter().find(|w| w.id == id).map(|w| {
                     let title = match w.kept.title.trim() {
                         "" => w.kept.url.clone(),
                         title => title.to_string(),
                     };
-                    (w.id, title, w.kept.url.clone(), false)
+                    let (url, title) = self.for_agent(w.kept.url.clone(), title);
+                    (w.id, title, url, false)
                 }),
             })
             .collect()
@@ -452,14 +485,16 @@ impl BrowserPanel {
     /// The tab in front's page, as an agent reads it.
     fn agent_page(&self) -> Option<PageNow> {
         let tab = self.active_tab()?;
+        let url = tab
+            .page
+            .failed
+            .clone()
+            .unwrap_or_else(|| tab.page.url.clone());
+        let (url, title) = self.for_agent(url, tab.page.label());
         Some(PageNow {
             tab: tab.id,
-            url: tab
-                .page
-                .failed
-                .clone()
-                .unwrap_or_else(|| tab.page.url.clone()),
-            title: tab.page.label(),
+            url,
+            title,
             loading: tab.page.loading,
             failed: tab.page.failed.is_some(),
             ready: tab.page.ready,
@@ -474,6 +509,7 @@ fn starting(method: &str) -> &'static str {
         "browser_snapshot" | "browser_text" => "Reading the page…",
         "browser_click" => "Clicking…",
         "browser_type" => "Typing…",
+        trek_ipc::browser::FILL_SECRET => "Filling a sign-in…",
         "browser_press" => "Pressing a key…",
         "browser_select" => "Choosing an option…",
         "browser_hover" => "Pointing…",
@@ -511,6 +547,11 @@ struct Run<'a> {
     /// The user allowed this action as a form submission to another site: the tab's
     /// form-submission guard (`super::form_guard`) stays down for it.
     submit_ok: bool,
+    /// This is the first thing the agent does in a page since Trek filled in a purchase the user
+    /// approved there (its tab and document): placing the order is part of that purchase.
+    paid: Option<(u64, u64)>,
+    /// The user said yes to a card for this action.
+    asked: bool,
     /// What the reply says of refs whose elements the page had replaced, found again by their
     /// role and name (`agent.js`, `refind`).
     refound: Vec<String>,
@@ -532,7 +573,24 @@ fn gone<E>(_: E) -> String {
     "Trek's Browser closed.".to_string()
 }
 
-const NO_TAB: &str = "The Browser has no tab open.";
+pub(super) const NO_TAB: &str = "The Browser has no tab open.";
+
+/// A tab, and which document it has, once its page has said so (where Trek fills sign-ins).
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    tab: u64,
+    document: Option<u64>,
+}
+
+impl Shown {
+    /// Whether this is still the page `then` was.
+    fn is(self, then: Shown) -> bool {
+        let another = |(now, then)| now != then;
+        self.tab == then.tab && !self.document.zip(then.document).is_some_and(another)
+    }
+}
+
+const MOVED_ON: &str = "Another page came to the front while the picture was being taken, so there isn't one. Call browser_screenshot again for the page in front now.";
 
 /// How long a screenshot waits for the Browser it brought forward to come on screen, and what's
 /// said when it doesn't (Trek's window is minimised, or on another Space).
@@ -555,6 +613,24 @@ impl Run<'_> {
         let p = self.call.params.clone();
         let s = |k: &str| p[k].as_str().unwrap_or_default().to_string();
         let r = s("ref");
+        // One approved purchase is one order: anything else done in the page first (another card
+        // picked, a quantity changed), and placing it asks again.
+        if matches!(
+            self.call.method.as_str(),
+            "browser_click"
+                | "browser_type"
+                | "browser_press"
+                | "browser_select"
+                | "browser_hover"
+                | "browser_eval"
+        ) {
+            let paid = self
+                .this
+                .update(self.cx, |p, _| p.take_purchase())
+                .unwrap_or_default();
+            self.paid = paid
+                .filter(|_| matches!(self.call.method.as_str(), "browser_click" | "browser_press"));
+        }
         match self.call.method.as_str() {
             "browser_open" => {
                 self.approve("browser_open", &p, None).await?;
@@ -569,12 +645,28 @@ impl Run<'_> {
                 self.history(&method).await
             }
             "browser_snapshot" => {
+                let filled = self.filled_in_front();
                 let snap = self
                     .page_js(
                         "snapshot",
-                        &[json!({ "interactive_only": p["interactive_only"].as_bool() == Some(true) })],
+                        &[json!({
+                            "interactive_only": p["interactive_only"].as_bool() == Some(true),
+                            "hide_values": filled,
+                        })],
                     )
                     .await?;
+                // What Trek filled in goes before the outline is made: it cuts long text short,
+                // and half of a secret isn't found afterwards.
+                let mut snap = Ok(snap);
+                let fields = self
+                    .this
+                    .update(self.cx, |p, _| {
+                        p.redact_filled(&mut snap);
+                        p.filled_fields()
+                    })
+                    .map_err(gone)?;
+                let mut snap = snap?;
+                core::name_filled(&mut snap, &fields);
                 Self::text(core::outline(&snap))
             }
             "browser_text" => {
@@ -595,6 +687,10 @@ impl Run<'_> {
                     p["clear"].as_bool() != Some(false),
                 )
                 .await
+            }
+            trek_ipc::browser::FILL_SECRET => {
+                self.fill_secret(&r, &s("reference"), &s("field"), &s("why"))
+                    .await
             }
             "browser_press" => self.press(&s("key"), p["ref"].as_str()).await,
             "browser_select" => self.select(&r, &s("option")).await,
@@ -635,12 +731,14 @@ impl Run<'_> {
 
     /// Stop if the user took over (or the Browser went).
     fn check(&mut self) -> Result<(), String> {
-        let stops = self
+        let (stops, at_checkout) = self
             .this
-            .update(self.cx, |p, _| p.agent.stops)
+            .update(self.cx, |p, _| (p.agent.stops, p.at_checkout()))
             .map_err(gone)?;
         if stops != self.stops {
             Err(TOOK_OVER.into())
+        } else if at_checkout {
+            Err(super::checkout::AT_CHECKOUT.into())
         } else {
             Ok(())
         }
@@ -728,7 +826,7 @@ impl Run<'_> {
         let fell_mark = fell.clone();
         self.this
             .update(self.cx, |p, cx| -> Result<(), String> {
-                let tab = p.active_tab().ok_or(NO_TAB)?;
+                let tab = p.agent_tab()?;
                 super::isolated::eval(
                     tab.view.read(cx).raw(),
                     &ours,
@@ -764,7 +862,7 @@ impl Run<'_> {
         let (tx, rx) = async_channel::bounded::<String>(1);
         self.this
             .update(self.cx, |p, cx| -> Result<(), String> {
-                let tab = p.active_tab().ok_or(NO_TAB)?;
+                let tab = p.agent_tab()?;
                 tab.view
                     .read(cx)
                     .raw()
@@ -968,6 +1066,19 @@ impl Run<'_> {
             .map_err(gone)
     }
 
+    /// Tab `id` isn't a checkout the user opened.
+    fn not_a_checkout(&mut self, id: u64) -> Result<(), String> {
+        let theirs = self
+            .this
+            .update(self.cx, |p, _| p.checkouts.holds(id))
+            .map_err(gone)?;
+        if theirs {
+            Err(super::checkout::THEIRS.into())
+        } else {
+            Ok(())
+        }
+    }
+
     fn tabs(&mut self) -> Result<Value, String> {
         let want = self.call.profile.clone();
         let (tabs, active) = self
@@ -989,6 +1100,7 @@ impl Run<'_> {
         if !self.ours(tab)? {
             return Err(OTHER_PROFILE.into());
         }
+        self.not_a_checkout(tab)?;
         // A tab kept from the last launch, or suspended for being idle, has its page made now.
         let ok = self
             .this
@@ -1023,6 +1135,9 @@ impl Run<'_> {
             && !self.ours(t)?
         {
             return Err(OTHER_PROFILE.into());
+        }
+        if let Some(t) = tab {
+            self.not_a_checkout(t)?;
         }
         let closed = self
             .this
@@ -1097,6 +1212,7 @@ impl Run<'_> {
         probe: Option<&Value>,
     ) -> Result<(), String> {
         self.submit_ok = false;
+        self.asked = false;
         // A bot (its own browser profile) never hands anything in on LinkedIn, a job board or a
         // school's system, whatever its level (`trek_core::staff`).
         if self.call.profile.is_some()
@@ -1116,12 +1232,47 @@ impl Run<'_> {
                 .unwrap_or(false);
         // A page holding a password Trek filled in for the user: a script could read it, so the
         // user is asked every time, whatever the thread's access, and no "for this session".
-        let filled = matches!(tool, "browser_eval" | "browser_screenshot")
-            && self
-                .this
-                .update(self.cx, |p, _| p.filled_password_in_front())
-                .unwrap_or(false);
+        let (in_front, beside, shopped) = self
+            .this
+            .update(self.cx, |p, _| {
+                (
+                    p.filled_password_in_front(),
+                    p.filled_password_beside(),
+                    p.active_tab()
+                        .is_some_and(|t| p.checkouts.been_at(&t.page.url)),
+                )
+            })
+            .unwrap_or_default();
+        // A script at a shop the user is buying from could fetch their checkout from any page.
+        if tool == "browser_eval" && shopped {
+            return Err(super::checkout::THEIRS.into());
+        }
+        let filled = matches!(tool, "browser_eval" | "browser_screenshot") && in_front
+            || tool == "browser_eval" && beside;
         let mut ask = core::ask_for(tool, args, probe);
+        // Buying is asked about on its own every time, whatever else the action is, unless it's
+        // the purchase the user approved already and Trek filled in.
+        // Another tab may have come to the front since, or that page gone.
+        self.paid = self.paid.filter(|paid| {
+            self.this
+                .read_with(self.cx, |p, _| p.holds_purchase(*paid))
+                .unwrap_or(false)
+        });
+        let buys = if self.paid.is_some() {
+            None
+        } else {
+            core::purchase_ask(tool, args, probe)
+        };
+        let buying = buys.is_some();
+        if let Some(b) = buys {
+            ask = Some(match ask {
+                Some(mut a) => {
+                    a.detail = format!("{}\n\n{}", b.detail, a.detail);
+                    a
+                }
+                None => b,
+            });
+        }
         if filled && ask.is_none() {
             // A screenshot: the page may show the password (a field it turned to text).
             let page = probe.and_then(|p| p["page"].as_str()).unwrap_or_default();
@@ -1138,7 +1289,12 @@ impl Run<'_> {
         }
         if filled && let Some(a) = ask.as_mut() {
             a.detail = format!(
-                "This page holds a password Trek filled in for you, and a script can read it. Allow this only if you know what the script does.\n\n{}",
+                "{} holds a password Trek filled in for you, and a script can read it. Allow this only if you know what the script does.\n\n{}",
+                if in_front {
+                    "This page"
+                } else {
+                    "Another tab of this site"
+                },
                 a.detail
             );
         }
@@ -1155,10 +1311,21 @@ impl Run<'_> {
                 None => core::page_world_ask(tool, probe),
             });
         }
+        let held = self.call.held;
+        if held && let Some(out) = core::outgoing_ask(tool, args, probe) {
+            ask = Some(match ask {
+                Some(mut a) => {
+                    a.detail = format!("{}\n\n{}", a.detail, out.detail);
+                    a.hidden = a.hidden.max(out.hidden);
+                    a
+                }
+                None => out,
+            });
+        }
         let Some(ask) = ask else {
             return Ok(());
         };
-        let always = untrusted || filled;
+        let always = untrusted || filled || buying || held;
         if !always && !core::needs_asking(&ask.kind, self.call.access) {
             return Ok(());
         }
@@ -1188,13 +1355,20 @@ impl Run<'_> {
         }
         if ask.hidden > 0 {
             return Err(format!(
-                "That script is longer than the approval card shows ({} characters; {} at most), and the user can't allow what they can't read. Run a shorter script, or several.",
+                "That's longer than the approval card shows ({} characters; {} at most), and the user can't allow what they can't read. Do it in shorter pieces.",
                 core::SCRIPT_SHOWN + ask.hidden,
                 core::SCRIPT_SHOWN
             ));
         }
         let (request, rx) = workspace.update(self.cx, |ws, cx| {
-            ws.browser_ask(&thread, ask.title.clone(), ask.detail.clone(), cx)
+            let (title, detail) = (ask.title.clone(), ask.detail.clone());
+            if held {
+                ws.browser_ask_for_bot(&thread, title, detail, cx)
+            } else if always {
+                ws.browser_ask_every_call(&thread, title, detail, cx)
+            } else {
+                ws.browser_ask(&thread, title, detail, cx)
+            }
         });
         let started = Instant::now();
         let decision = loop {
@@ -1216,6 +1390,7 @@ impl Run<'_> {
             }
             self.sleep(Duration::from_millis(200)).await;
         };
+        self.asked = decision != Decision::Deny;
         match decision {
             Decision::Allow => {
                 self.submit_ok = ask.kind == core::Sensitive::ForeignSubmit;
@@ -1234,6 +1409,15 @@ impl Run<'_> {
                 "The user didn't allow it ({}). Don't try another way round; ask them if it's needed.",
                 ask.title
             )),
+        }
+    }
+
+    /// What the action is held to: what `probe` found, and the name the user's card gave it.
+    fn guard(&self, probe: &Value) -> Value {
+        if self.asked || self.paid.is_some() {
+            core::guard_named(probe)
+        } else {
+            core::guard(probe)
         }
     }
 
@@ -1264,7 +1448,7 @@ impl Run<'_> {
         let (before, tabs) = (self.page()?, self.tab_ids()?);
         let _guard = self.guard_forms();
         let v = self
-            .page_js("click", &[json!(r), core::guard(&probe)])
+            .page_js("click", &[json!(r), self.guard(&probe)])
             .await?;
         let after = self.aftermath(&before, &tabs).await?;
         let note = v["note"]
@@ -1281,8 +1465,7 @@ impl Run<'_> {
         self.approve("browser_click", &json!({ "ref": r }), Some(&probe))
             .await?;
         let _guard = self.guard_forms();
-        self.page_js("click", &[json!(r), core::guard(&probe)])
-            .await
+        self.page_js("click", &[json!(r), self.guard(&probe)]).await
     }
 
     async fn type_text(
@@ -1307,27 +1490,182 @@ impl Run<'_> {
             .await?;
         // What was just checked (and asked about, if it needed asking) is what's done: the
         // typing and the Enter after it each read the field again as they act.
-        let guard = core::guard(&probe);
+        let guard = self.guard(&probe);
         let _guard = self.guard_forms();
+        let filled = self.filled_in_front();
         let v = self
             .page_js(
                 "type",
-                &[json!(r), json!(text), json!(clear), guard.clone()],
+                &[
+                    json!(r),
+                    json!(text),
+                    json!(clear),
+                    guard.clone(),
+                    json!(filled),
+                ],
             )
             .await?;
-        let mut out = format!(
-            "{}; it now reads {}.",
-            did(&v),
-            Value::from(v["value"].as_str().unwrap_or_default())
-        );
+        let mut out = if filled {
+            format!("{}.", did(&v))
+        } else {
+            format!(
+                "{}; it now reads {}.",
+                did(&v),
+                Value::from(v["value"].as_str().unwrap_or_default())
+            )
+        };
         if submit {
             let (before, tabs) = (self.page()?, self.tab_ids()?);
             let key = core::parse_key("Enter")?;
-            let pressed = self.page_js("press", &[key, json!(r), guard]).await?;
+            let pressed = self
+                .page_js("press", &[key, json!(r), core::after_typing(guard)])
+                .await
+                .map_err(|e| format!("The text was typed, but Enter wasn't pressed. {e}"))?;
             out.push_str(&format!(" {}.", did(&pressed)));
             out.push_str(&self.aftermath(&before, &tabs).await?);
         }
         Self::text(out)
+    }
+
+    /// Whether the page in front holds something Trek filled in.
+    fn filled_in_front(&mut self) -> bool {
+        self.this
+            .update(self.cx, |p, _| p.filled_password_in_front())
+            .unwrap_or(false)
+    }
+
+    /// Have Trek fill field `r` with what `reference` names, which the agent never sees
+    /// (`workspace::secret_use` asks and fetches; `passwords` fills).
+    #[cfg(not(target_os = "macos"))]
+    async fn fill_secret(
+        &mut self,
+        _r: &str,
+        _reference: &str,
+        _field: &str,
+        _why: &str,
+    ) -> Result<Value, String> {
+        Err("Filling a sign-in in Trek's Browser is on a Mac only for now.".into())
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn fill_secret(
+        &mut self,
+        r: &str,
+        reference: &str,
+        field: &str,
+        why: &str,
+    ) -> Result<Value, String> {
+        if !matches!(field, "password" | "username" | "otp") {
+            return Err("field is the kind of field the ref is: password, username or otp.".into());
+        }
+        self.settle(Duration::from_secs(10), false).await?;
+        let page = self
+            .this
+            .update(self.cx, |p, _| p.agent_fill_page())
+            .map_err(gone)??;
+        let origin = page.1.clone();
+        // Whether the page could take it, before the user is asked about it, and where its form
+        // goes if not to the page's own site: the card says so.
+        let sends = self.fill_field(&page, r, field, None).await?;
+        let thread = self.call.thread.clone();
+        let (workspace, scripted) = self
+            .this
+            .update(self.cx, |p, cx| {
+                if let Some(a) = p.agent.last.as_mut() {
+                    a.action = "Waiting for your approval…".into();
+                    a.at = Instant::now();
+                }
+                cx.notify();
+                (p.workspace.clone(), p.script_ran_at(&origin))
+            })
+            .map_err(gone)?;
+        let rx = workspace.update(self.cx, |ws, cx| {
+            let into = crate::workspace::FillPage {
+                origin: origin.clone(),
+                field: field.to_string(),
+                sends: sends.clone(),
+                scripted,
+            };
+            ws.secret_fill(&thread, reference, into, why, cx)
+        });
+        let ready = loop {
+            match rx.try_recv() {
+                Ok(ready) => break ready?,
+                Err(async_channel::TryRecvError::Closed) => {
+                    return Err("Trek stopped before it was done.".into());
+                }
+                Err(async_channel::TryRecvError::Empty) => {}
+            }
+            // Dropping `rx` takes the card down.
+            self.check()?;
+            self.sleep(Duration::from_millis(150)).await;
+        };
+        let filled = match self.check() {
+            Ok(()) => self
+                .fill_field(&page, r, field, Some((&ready.value, &sends)))
+                .await
+                .map(|_| ()),
+            stopped => stopped,
+        };
+        let named = ready.reference().to_string();
+        if filled.is_ok() {
+            let _ = self
+                .this
+                .update(self.cx, |p, _| p.agent_filled(page.0, r, &named));
+        }
+        let said = filled.clone();
+        workspace.update(self.cx, |ws, cx| ws.secret_filled(ready, said, cx));
+        filled?;
+        Self::text(format!(
+            "Trek filled the {field} field at {origin} from {named}. You can't read it back; carry on with the sign-in."
+        ))
+    }
+
+    /// Fill field `r` of `page` (`value`, and where else its form is sent, as the card said), or ask
+    /// whether Trek could (none): the answer is then where else its form is sent.
+    #[cfg(target_os = "macos")]
+    async fn fill_field(
+        &mut self,
+        page: &(u64, String, u64),
+        r: &str,
+        field: &str,
+        value: Option<(&zeroize::Zeroizing<String>, &str)>,
+    ) -> Result<String, String> {
+        let origin = &page.1;
+        let (before, rx) = self
+            .this
+            .update(self.cx, |p, cx| {
+                let before = p.filled_password_in_front();
+                (before, p.agent_fill(page, r, field, value, cx))
+            })
+            .map_err(gone)?;
+        let said = self.recv(rx?, EVAL_WAIT).await.unwrap_or_default();
+        // Any other answer, or none, and something may have gone in.
+        let refused = [
+            "sends", "moved", "scripted", "copied", "kind", "hidden", "none",
+        ];
+        if value.is_some() && refused.contains(&said.as_str()) {
+            let _ = self
+                .this
+                .update(self.cx, |p, _| p.agent_fill_refused(page, before));
+        }
+        if let Some(sends) = said.strip_prefix("ok") {
+            return Ok(sends.trim().to_string());
+        }
+        match (said.as_str(), field) {
+            ("filled", _) => Ok(String::new()),
+            ("sends", _) => Err(format!("The form {r} is in goes to another site than it did when the user was asked, so nothing was filled.")),
+            ("cleared", _) => Err(format!("Trek put it in {r}, and the page emptied the field. Take a browser_snapshot to see what the page wants, or ask the user to sign in themselves.")),
+            ("moved", _) => Err(format!("The page isn't at {origin} any more, so nothing was filled.")),
+            ("scripted", _) => Err("An agent ran a script in this page, so Trek won't fill a sign-in into it until it reloads. Reload it (browser_reload), then ask again.".into()),
+            ("copied", _) => Err(format!("More than one element on the page is {r} now. Take a browser_snapshot and use the field's new ref.")),
+            ("kind", "password") => Err(format!("{r} isn't a password field, and Trek fills a password into nothing else.")),
+            ("kind", "otp") => Err(format!("{r} doesn't say it takes a one-time code, so Trek won't fill one there.")),
+            ("kind", _) => Err(format!("{r} isn't a sign-in's user name field, so Trek won't fill one there.")),
+            ("hidden", _) => Err(format!("{r} can't be seen or typed in, so Trek won't fill it.")),
+            ("none", _) => Err(format!("Trek found no field {r} in the page itself. Take a browser_snapshot for the latest refs; a sign-in inside a frame can't be filled.")),
+            _ => Err("The page didn't answer, so Trek can't say whether the field was filled. Take a browser_snapshot.".into()),
+        }
     }
 
     async fn press(&mut self, key: &str, r: Option<&str>) -> Result<Value, String> {
@@ -1342,7 +1680,7 @@ impl Run<'_> {
                 .await?;
             self.approve("browser_press", &self.call.params.clone(), Some(&probe))
                 .await?;
-            guard = core::guard(&probe);
+            guard = self.guard(&probe);
         }
         let (before, tabs) = (self.page()?, self.tab_ids()?);
         let _guard = self.guard_forms();
@@ -1459,22 +1797,72 @@ impl Run<'_> {
         }
     }
 
+    /// What the page at `url` in front has that a script could press (`core::purchase_ask`).
+    async fn for_sale(&mut self, url: &str) -> Value {
+        if core::at_home(url) {
+            return json!({ "page": url });
+        }
+        match self.page_js("buttons", &[]).await {
+            Ok(v) => json!({ "page": url, "buttons": v["buttons"], "more": v["more"] }),
+            // It can't be read: not the same as nothing for sale.
+            Err(_) => json!({ "page": url, "more": true }),
+        }
+    }
+
+    /// Whether tab `tab`'s page holds something Trek filled in, by the page's own account too; with
+    /// `beside`, or another tab that a script in it could reach.
+    async fn holds_a_fill(&mut self, tab: u64, beside: bool) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let asked = self
+                .this
+                .update(self.cx, |p, cx| p.password_held(tab, cx))
+                .ok()
+                .flatten();
+            if let Some(rx) = asked
+                && self.recv(rx, EVAL_WAIT).await.as_deref() == Some("filled")
+            {
+                return true;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = tab;
+        self.this
+            .update(self.cx, |p, _| {
+                p.filled_password_in_front() || beside && p.filled_password_beside()
+            })
+            .unwrap_or(false)
+    }
+
+    /// Run an agent's script in tab `tab`'s page, marked as having one in the same breath: the page
+    /// there now may have come since the user was asked, and Trek fills nothing into it either.
+    async fn run_marked(&mut self, tab: u64, js: String) -> Result<Value, String> {
+        self.this
+            .update(self.cx, |p, cx| {
+                let _ = p.agent_script_mark(tab, cx);
+            })
+            .map_err(gone)?;
+        self.run_js(js).await
+    }
+
     async fn eval(&mut self, js: &str) -> Result<Value, String> {
         if js.trim().is_empty() {
             return Err("Run what? Give the script in js.".into());
         }
+        // A page on its way out isn't the one to ask about.
+        self.settle(Duration::from_secs(10), false).await?;
         let asked = self.page()?;
         // Before asking: a script that waits (or leaves a listener) could catch a password the
         // user fills in meanwhile, so that page is filled only after a reload from now on.
         self.this
-            .update(self.cx, |p, cx| p.agent_script_mark(asked.tab, cx))
+            .update(self.cx, |p, cx| {
+                let _ = p.agent_script_mark(asked.tab, cx);
+            })
             .map_err(gone)?;
-        self.approve(
-            "browser_eval",
-            &self.call.params.clone(),
-            Some(&json!({ "page": asked.url })),
-        )
-        .await?;
+        let filled = self.holds_a_fill(asked.tab, true).await;
+        let sold = self.for_sale(&asked.url).await;
+        self.approve("browser_eval", &self.call.params.clone(), Some(&sold))
+            .await?;
         let id = self
             .this
             .update(self.cx, |p, _| {
@@ -1492,10 +1880,33 @@ impl Run<'_> {
                 now.url, asked.url
             ));
         }
+        // What's there may be another page of that site by now, or have more on it: one that sells
+        // is the user's to allow.
+        let buys =
+            |probe: &Value| core::purchase_ask("browser_eval", &Value::Null, Some(probe)).is_some();
+        if !buys(&sold) && buys(&self.for_sale(&now.url).await) {
+            return Err("The page changed while Trek was checking it, and something on it buys or pays now, so the script didn't run. Call browser_eval again, and Trek asks the user.".into());
+        }
+        // Nor is it the shop of a checkout the user opened meanwhile.
+        let shopped = self
+            .this
+            .update(self.cx, |p, _| p.checkouts.been_at(&now.url))
+            .unwrap_or(true);
+        if shopped {
+            return Err(super::checkout::THEIRS.into());
+        }
+        // Nor did it come to hold what Trek fills in since the user was asked (going back to it).
+        if !filled && self.holds_a_fill(asked.tab, true).await {
+            return Err(NOW_FILLED.into());
+        }
         // An expression, or statements that return: whichever parses.
-        let started = match self.run_js(core::eval_script(&id, js, true)).await {
+        let started = match self
+            .run_marked(asked.tab, core::eval_script(&id, js, true))
+            .await
+        {
             Err(e) if e.contains("didn't run") => {
-                self.run_js(core::eval_script(&id, js, false)).await
+                self.run_marked(asked.tab, core::eval_script(&id, js, false))
+                    .await
             }
             other => other,
         };
@@ -1534,6 +1945,7 @@ impl Run<'_> {
     /// it shows within a few frames, unless the user's window is closed or minimised.
     async fn picture_once_shown(
         &mut self,
+        of: Shown,
     ) -> Result<async_channel::Receiver<Result<Vec<u8>, String>>, String> {
         let started = Instant::now();
         loop {
@@ -1542,7 +1954,10 @@ impl Run<'_> {
             let rx = self
                 .this
                 .update(self.cx, |p, cx| -> Result<_, String> {
-                    let tab = p.active_tab().ok_or(NO_TAB)?;
+                    let tab = p.agent_tab()?;
+                    if !p.shown_now().is(of) {
+                        return Err(MOVED_ON.into());
+                    }
                     let view = tab.view.read(cx);
                     Ok((p.visible && view.visible()).then(|| page_picture(view.raw())))
                 })
@@ -1556,13 +1971,23 @@ impl Run<'_> {
         }
     }
 
-    /// A picture of the page in front, as decoded pixels.
-    async fn picture(&mut self) -> Result<image::RgbaImage, String> {
+    /// The tab in front and the document in it.
+    fn shown(&mut self) -> Result<Shown, String> {
+        self.this
+            .update(self.cx, |p, _| p.shown_now())
+            .map_err(gone)
+    }
+
+    /// A picture of the page in front, as decoded pixels: of `of`, which was checked, or none.
+    async fn picture(&mut self, of: Shown) -> Result<image::RgbaImage, String> {
         self.check()?;
         let rx = self
             .this
             .update(self.cx, |p, cx| -> Result<_, String> {
-                let tab = p.active_tab().ok_or(NO_TAB)?;
+                let tab = p.agent_tab()?;
+                if !p.shown_now().is(of) {
+                    return Err(MOVED_ON.into());
+                }
                 let view = tab.view.read(cx);
                 Ok((p.visible && view.visible()).then(|| page_picture(view.raw())))
             })
@@ -1571,12 +1996,15 @@ impl Run<'_> {
         // the page draws once it's on screen.
         let rx = match rx {
             Some(rx) => rx,
-            None => self.picture_once_shown().await?,
+            None => self.picture_once_shown(of).await?,
         };
         let bytes = self
             .recv(rx, Duration::from_secs(10))
             .await
             .ok_or("The page didn't draw for the screenshot.")??;
+        if !self.shown()?.is(of) {
+            return Err(MOVED_ON.into());
+        }
         self.cx
             .background_executor()
             .spawn(async move {
@@ -1589,6 +2017,7 @@ impl Run<'_> {
 
     async fn screenshot(&mut self, full: bool) -> Result<Value, String> {
         let page = self.page()?;
+        let filled = self.holds_a_fill(page.tab, false).await;
         self.approve(
             "browser_screenshot",
             &self.call.params.clone(),
@@ -1596,13 +2025,20 @@ impl Run<'_> {
         )
         .await?;
         self.settle(LOAD_WAIT, false).await?;
+        // The page there by now may be one that holds what Trek filled in, which the user wasn't
+        // asked about.
+        let (now, of) = (self.page()?, self.shown()?);
+        let asked = filled && now.tab == page.tab;
+        if !asked && self.holds_a_fill(now.tab, false).await {
+            return Err(NOW_FILLED.into());
+        }
         let state = self.page_js("state", &[]).await?;
         let (view_w, view_h) = (
             state["width"].as_f64().unwrap_or(1.).max(1.),
             state["height"].as_f64().unwrap_or(1.).max(1.),
         );
         let page_h = state["page_height"].as_f64().unwrap_or(view_h);
-        let first = self.picture().await?;
+        let first = self.picture(of).await?;
         let scale = first.width() as f64 / view_w;
         let mut covered = view_h;
         let image = if full && page_h > view_h + 1. {
@@ -1613,7 +2049,7 @@ impl Run<'_> {
             while y < total {
                 let at = self.page_js("scrollTo", &[json!(y)]).await?;
                 self.sleep(Duration::from_millis(180)).await;
-                let shot = self.picture().await?;
+                let shot = self.picture(of).await?;
                 let actual = at["y"].as_f64().unwrap_or(y);
                 image::imageops::overlay(&mut canvas, &shot, 0, (actual * scale).round() as i64);
                 y += view_h;
@@ -1624,6 +2060,10 @@ impl Run<'_> {
         } else {
             first
         };
+        // Nor was anything filled in while it was taken.
+        if !asked && self.holds_a_fill(now.tab, false).await {
+            return Err(NOW_FILLED.into());
+        }
         let n = self
             .this
             .update(self.cx, |p, _| {
@@ -1777,11 +2217,24 @@ fn probes_field_values(selector: &str) -> bool {
 mod tests {
     // Named, not `super::*`: that would bring GPUI's `test` attribute over the standard one.
     use super::{
-        AgentCall, Driver, HandHolding, Reply, TOOK_OVER, fit, lower_first, probes_field_values,
-        starting,
+        AgentCall, Driver, HandHolding, Reply, Shown, TOOK_OVER, fit, lower_first,
+        probes_field_values, starting,
     };
     use serde_json::json;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_picture_is_of_the_page_that_was_checked() {
+        let page = |tab, document| Shown { tab, document };
+        let checked = page(1, Some(7));
+        assert!(page(1, Some(7)).is(checked));
+        // Another tab, and another document in this one.
+        assert!(!page(2, Some(7)).is(checked));
+        assert!(!page(1, Some(8)).is(checked));
+        // One that only now says which it is: what Trek filled is asked about again after.
+        assert!(page(1, Some(7)).is(page(1, None)));
+        assert!(!page(2, None).is(page(1, None)));
+    }
 
     fn call(thread: &str, turn: Option<Instant>) -> (AgentCall, async_channel::Receiver<Reply>) {
         let (tx, rx) = async_channel::unbounded();

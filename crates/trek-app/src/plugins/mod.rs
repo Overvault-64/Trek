@@ -261,14 +261,31 @@ pub fn running_manifests(cx: &App) -> Vec<Manifest> {
 
 /// This install's key for sealing grants (`trek_core::plugins::grant`), read from the system's
 /// secret store the first time a plugin that asks for permissions is there, and kept. `None`
-/// while the store can't be read.
+/// while the store can't be read. Off the window's thread, like everything that asks the store.
 fn grant_key() -> Option<core::grant::Key> {
-    static KEY: std::sync::OnceLock<core::grant::Key> = std::sync::OnceLock::new();
-    if let Some(key) = KEY.get() {
-        return Some(*key);
+    if let Some(key) = grant_key_at_hand() {
+        return Some(key);
     }
     let key = core::grant::key()?;
-    Some(*KEY.get_or_init(|| key))
+    Some(*GRANT_KEY.get_or_init(|| key))
+}
+
+static GRANT_KEY: std::sync::OnceLock<core::grant::Key> = std::sync::OnceLock::new();
+
+/// The key, if it was read: a read of the folder that found a plugin asking for permissions did.
+fn grant_key_at_hand() -> Option<core::grant::Key> {
+    GRANT_KEY.get().copied()
+}
+
+/// Read the key now, for the shot driver, whose steps each find what the one before them did.
+#[cfg(feature = "shots")]
+pub(crate) fn read_key() {
+    grant_key();
+}
+
+/// Whether any of `plugins` asks for permissions, so that the key is needed.
+fn asks(plugins: &[Plugin]) -> bool {
+    plugins.iter().any(|p| !p.manifest.permissions.is_empty())
 }
 
 /// The user's choices as read from `dir`, less every grant that isn't sealed for its plugin as
@@ -277,20 +294,41 @@ fn grant_key() -> Option<core::grant::Key> {
 /// only when some plugin asks for permissions.
 fn checked_state(dir: &std::path::Path, scan: &core::Scan) -> State {
     let mut state = State::read(dir);
-    check(&mut state, &scan.plugins);
+    let key = asks(&scan.plugins).then(grant_key).flatten();
+    check(&mut state, &scan.plugins, key.as_ref());
     state
 }
 
-/// Take away from `state` every grant that isn't sealed for its plugin as it is now (above).
-fn check(state: &mut State, plugins: &[Plugin]) {
-    if plugins.iter().any(|p| !p.manifest.permissions.is_empty()) {
-        for id in state.verify(plugins, grant_key().as_ref()) {
-            core::log(
-                &id,
-                "its permissions aren't sealed for it as it is now (its files changed, or the grant wasn't made in Settings): it waits to be allowed",
-            );
-        }
+/// Take away from `state` every grant that isn't sealed with `key` for its plugin as it is now
+/// (above).
+fn check(state: &mut State, plugins: &[Plugin], key: Option<&core::grant::Key>) {
+    for id in state.verify(plugins, key) {
+        core::log(
+            &id,
+            "its permissions aren't sealed for it as it is now (its files changed, or the grant wasn't made in Settings): it waits to be allowed",
+        );
     }
+}
+
+/// Change the choices in `dir`'s file with `f` (`State::update`), less every grant that isn't
+/// sealed. When the key couldn't be read, no grant counts here, and the file keeps them for when
+/// it can be.
+fn update_checked<R>(
+    dir: &std::path::Path,
+    plugins: &[Plugin],
+    f: impl FnOnce(&mut State) -> R,
+) -> std::io::Result<(State, R)> {
+    let key = grant_key_at_hand();
+    let (mut now, out) = State::update(dir, |file| {
+        if key.is_some() {
+            check(file, plugins, key.as_ref());
+        }
+        f(file)
+    })?;
+    if key.is_none() {
+        check(&mut now, plugins, None);
+    }
+    Ok((now, out))
 }
 
 /// Read the folder, index what's running, and watch it. Before any window opens.
@@ -298,7 +336,9 @@ pub fn init(ws: &Entity<Workspace>, cx: &mut App) {
     let dir = core::dir();
     let fingerprint = core::fingerprint(&dir);
     let scan = core::scan(&dir);
-    let state = checked_state(&dir, &scan);
+    let state = trek_core::keychain::stays(trek_core::keychain::Stays::PluginsAtLaunch, || {
+        checked_state(&dir, &scan)
+    });
     let _ = core::take_reload(&dir);
     if !scan.problems.is_empty() || dir.join(core::PROBLEMS_FILE).exists() {
         core::write_problems(&dir, &scan.problems);
@@ -342,7 +382,17 @@ pub fn looked(print: core::Fingerprint, asked: bool, ws: &Entity<Workspace>, cx:
     if p.fingerprint == print && !asked {
         return;
     }
-    let dir = p.dir.clone();
+    read_behind(p.dir.clone(), print, true, ws, cx);
+}
+
+/// Read `dir` (whose fingerprint was `print`) and the key off the UI thread, and take it.
+fn read_behind(
+    dir: PathBuf,
+    print: core::Fingerprint,
+    announce: bool,
+    ws: &Entity<Workspace>,
+    cx: &mut App,
+) {
     let ws = ws.downgrade();
     cx.spawn(async move |cx| {
         let (scan, state) = cx
@@ -354,7 +404,7 @@ pub fn looked(print: core::Fingerprint, asked: bool, ws: &Entity<Workspace>, cx:
             .await;
         cx.update(|cx| {
             if let Some(ws) = ws.upgrade() {
-                apply_scan(scan, state, print, true, &ws, cx);
+                apply_scan(scan, state, print, announce, &ws, cx);
             }
         });
     })
@@ -422,8 +472,7 @@ fn apply_scan(
         .any(|pl| state.choice(&pl.manifest.id).added.is_none())
     {
         let at = trek_core::store::now_ms();
-        let noted = State::update(&dir, |file| {
-            check(file, &scan.plugins);
+        let noted = update_checked(&dir, &scan.plugins, |file| {
             let mut noted = false;
             for pl in &fresh {
                 let added = core::Added {
@@ -851,8 +900,7 @@ pub fn update_state(ws: &Entity<Workspace>, cx: &mut App, f: impl FnOnce(&mut St
     // Over the file as it is now, under the lock `trek plugin` takes too: a choice an agent made
     // from its shell since Trek last read the folder stays made.
     let mut f = Some(f);
-    match State::update(&p.dir, |file| {
-        check(file, &p.plugins);
+    match update_checked(&p.dir, &p.plugins, |file| {
         if let Some(f) = f.take() {
             f(file);
         }
@@ -921,12 +969,37 @@ fn turn(id: &str, on: bool, ws: &Entity<Workspace>, cx: &mut App) {
     let Some(plugin) = cx.try_global::<Plugins>().and_then(|p| p.find(id)).cloned() else {
         return;
     };
-    // What it asks for is sealed with this install's key, for the plugin as it is now.
-    let key = if on && !plugin.manifest.permissions.is_empty() {
-        grant_key()
-    } else {
-        None
-    };
+    // What it asks for is sealed with this install's key, for the plugin as it is now. Reading
+    // the folder read the key, unless the store was locked then: ask it once more, off this
+    // thread.
+    let key = grant_key_at_hand();
+    if key.is_some() || !on || plugin.manifest.permissions.is_empty() {
+        return turn_with(plugin, on, key, ws, cx);
+    }
+    let ws = ws.downgrade();
+    cx.spawn(async move |cx| {
+        let key = cx.background_spawn(async move { grant_key() }).await;
+        cx.update(|cx| {
+            let Some(ws) = ws.upgrade() else { return };
+            let now = cx
+                .try_global::<Plugins>()
+                .and_then(|p| p.find(&plugin.manifest.id));
+            if now.is_some_and(|now| now.hash == plugin.hash) {
+                turn_with(plugin, on, key, &ws, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn turn_with(
+    plugin: Plugin,
+    on: bool,
+    key: Option<core::grant::Key>,
+    ws: &Entity<Workspace>,
+    cx: &mut App,
+) {
+    let id = plugin.manifest.id.as_str();
     let mut allowed = true;
     let mut kept_look = None;
     update_state(ws, cx, |s| {
@@ -1036,7 +1109,7 @@ pub fn permission_line(p: &core::Permission, cx: &App) -> AnyElement {
         .text_color(theme.muted_foreground)
         .child(
             Icon::new(if p.acts() {
-                IconName::CircleUser
+                IconName::Play
             } else {
                 IconName::Eye
             })
@@ -1143,27 +1216,29 @@ pub fn install_from_folder(ws: &Entity<Workspace>, cx: &mut App) {
     .detach();
 }
 
-/// Read the folder again now, on the UI thread (after Settings changed it).
+/// Read the folder again now (after Settings changed it): at once, unless a plugin asks for
+/// permissions and the key they're sealed with has yet to be read.
 pub fn reread(ws: &Entity<Workspace>, cx: &mut App) {
-    let Some(dir) = cx.try_global::<Plugins>().map(|p| p.dir.clone()) else {
-        return;
-    };
-    let print = core::fingerprint(&dir);
-    let scan = core::scan(&dir);
-    let state = checked_state(&dir, &scan);
-    apply_scan(scan, state, print, true, ws, cx);
+    read_again(true, ws, cx)
 }
 
 /// The same, with nothing announced: what Settings just did itself (an install the user asked
 /// for) needn't be told back to them.
 fn reread_quiet(ws: &Entity<Workspace>, cx: &mut App) {
+    read_again(false, ws, cx)
+}
+
+fn read_again(announce: bool, ws: &Entity<Workspace>, cx: &mut App) {
     let Some(dir) = cx.try_global::<Plugins>().map(|p| p.dir.clone()) else {
         return;
     };
     let print = core::fingerprint(&dir);
     let scan = core::scan(&dir);
+    if asks(&scan.plugins) && grant_key_at_hand().is_none() {
+        return read_behind(dir, print, announce, ws, cx);
+    }
     let state = checked_state(&dir, &scan);
-    apply_scan(scan, state, print, false, ws, cx);
+    apply_scan(scan, state, print, announce, ws, cx);
 }
 
 /// Merge `patch` (an object) into plugin `id`'s state, and draw what reads it.
@@ -1299,7 +1374,10 @@ pub fn send_to_thread(
         ),
     );
     let (id, text) = (thread.to_string(), text.to_string());
-    ws.update(cx, |ws, cx| ws.send_to(&id, text, Vec::new(), cx));
+    ws.update(cx, |ws, cx| {
+        ws.bot_others_write(&id);
+        ws.send_to(&id, text, Vec::new(), cx)
+    });
     Ok(())
 }
 
@@ -1368,7 +1446,7 @@ pub fn original(
         .unwrap_or_else(|| div().into_any_element())
 }
 
-/// The asset path of Lucide icon `name` (`flame`), or the puzzle piece when Trek doesn't carry it:
+/// The asset path of Lucide icon `name` (`flame`), or the plugin mark when Trek doesn't carry it:
 /// an icon that isn't there would draw nothing and log on every frame.
 pub fn icon_path(name: &str) -> SharedString {
     static HAVE: std::sync::OnceLock<std::collections::HashSet<String>> =
@@ -1386,7 +1464,7 @@ pub fn icon_path(name: &str) -> SharedString {
     if have.contains(&path) {
         path.into()
     } else {
-        "icons/puzzle.svg".into()
+        gpui_kit::component::IconNamed::path(crate::icons::Mark::Plugins)
     }
 }
 

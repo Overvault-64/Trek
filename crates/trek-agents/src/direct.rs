@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::catalog::{DirectProvider, ModelCaps, ModelInfo, Wire, direct_provider};
-use trek_core::permission_rules::{self, Call, PermissionRule, RuleKind};
+use trek_core::permission_rules::{Call, PermissionRule, RuleKind};
 use trek_core::settings::secrets;
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost};
 
@@ -63,6 +63,8 @@ pub struct DirectOptions {
     /// each request carries only what's new): `None` on Anthropic's own endpoint only,
     /// `Some(true)` on this endpoint too, `Some(false)` never.
     pub message_threads: Option<bool>,
+    /// Whose session it is: `SessionConfig::bot`, set from there as it starts.
+    pub bot: Option<crate::BotSession>,
 }
 
 impl Default for DirectOptions {
@@ -82,6 +84,7 @@ impl Default for DirectOptions {
             observer: None,
             context_window: None,
             message_threads: None,
+            bot: None,
         }
     }
 }
@@ -145,7 +148,7 @@ fn unreachable(host: Option<&str>, connect: bool, raw: &str) -> String {
 /// What a key the provider turned down (a 401, or a 400 or 403 that says the key isn't valid)
 /// adds to its words: where to put that right.
 const KEY_REFUSED: &str =
-    "Check the key in Settings → API Keys, or paste a new one there if it was revoked.";
+    "Check the key in Settings → Models, or paste a new one there if it was revoked.";
 
 fn key_refused(status: u16, message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
@@ -769,7 +772,7 @@ pub async fn run_with(
         None => match secrets::api_key_lookup(provider.id) {
             trek_core::keychain::Lookup::Found(k) => Some(k),
             trek_core::keychain::Lookup::Locked if !provider.local => bail!(
-                "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → API Keys to allow access or paste it again.",
+                "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → Models to allow access or paste it again.",
                 provider.name
             ),
             _ => None,
@@ -777,7 +780,7 @@ pub async fn run_with(
     };
     if !provider.local && key.is_none() {
         bail!(
-            "No API key for {}. Add one in Settings → API Keys.",
+            "No API key for {}. Add one in Settings → Models.",
             provider.name
         );
     }
@@ -911,10 +914,11 @@ async fn session(
     provider: &DirectProvider,
     url: &str,
     key: Option<String>,
-    options: DirectOptions,
+    mut options: DirectOptions,
     commands: async_channel::Receiver<Command>,
     events: async_channel::Sender<AgentEvent>,
 ) -> Result<()> {
+    options.bot = config.bot.clone();
     let observer = options.observer.clone();
     let observe = |f: &dyn Fn(&dyn Observer)| {
         if let Some(o) = &observer {
@@ -3220,6 +3224,10 @@ const PRIVATE_IN_HOME: [&str; 24] = [
 fn private_path(path: &Path) -> bool {
     let path = crate::acp::resolve(path);
     let home = crate::acp::resolve(&trek_core::paths::home());
+    // What Trek keeps of the owner's CV and drafts, for the bot it was given to.
+    if path.starts_with(crate::acp::resolve(&trek_core::desk::store::root())) {
+        return true;
+    }
     PRIVATE_IN_HOME.iter().any(|p| {
         let place = crate::acp::resolve(&home.join(p));
         path.starts_with(&place) || place.starts_with(&path)
@@ -3234,7 +3242,7 @@ fn is_read_only_command(cmd: &str) -> bool {
 }
 
 /// `is_read_only_command`, run in `cwd` (a leading glob is fine where no name starts with `-`).
-fn is_read_only_here(cmd: &str, cwd: &Path) -> bool {
+pub(crate) fn is_read_only_here(cmd: &str, cwd: &Path) -> bool {
     !cmd.trim_start().starts_with("cargo") && safe_line(cmd, &|| dashed_names(cwd))
 }
 
@@ -3542,47 +3550,19 @@ enum Permit {
 
 /// Whether a rule has something to say that a session's own leave to skip asking mustn't get
 /// round: a deny or an ask, in a read-only session whose reads don't ask.
-fn rule_speaks(tool: &str, target: &str, cwd: &Path) -> bool {
+fn rule_speaks(rules: &[PermissionRule], tool: &str, target: &str, cwd: &Path) -> bool {
     let call = crate::rules::direct_call(tool, target);
     matches!(
-        crate::rules::ruling(&permission_rules::current(), &[call], cwd, false),
+        crate::rules::ruling(rules, &[call], cwd, false),
         Ruling::Refuse { .. } | Ruling::Ask
     )
 }
 
 /// Whether `tool` (`bash`, `write_file` or `edit_file`) may go ahead on `target` (the command,
-/// or the path): the user's rules first, whatever the level; then asks the user when
-/// `hand_holding` says to, and remembers "allow for the session".
+/// or the path): the `rules` in force for the session first, whatever the level; then asks the
+/// user when `hand_holding` says to, and remembers "allow for the session".
 #[allow(clippy::too_many_arguments)]
 async fn permitted(
-    tool: &str,
-    target: &str,
-    cwd: &Path,
-    hand_holding: HandHolding,
-    allowed_for_session: &mut HashSet<String>,
-    events: &async_channel::Sender<AgentEvent>,
-    commands: &async_channel::Receiver<Command>,
-    kept: &mut VecDeque<Command>,
-    shutdown: &mut bool,
-) -> Result<Permit> {
-    permitted_under(
-        &permission_rules::current(),
-        tool,
-        target,
-        cwd,
-        hand_holding,
-        allowed_for_session,
-        events,
-        commands,
-        kept,
-        shutdown,
-    )
-    .await
-}
-
-/// `permitted`, by `rules`.
-#[allow(clippy::too_many_arguments)]
-async fn permitted_under(
     rules: &[PermissionRule],
     tool: &str,
     target: &str,
@@ -3624,9 +3604,15 @@ async fn permitted_under(
 
 /// A read of `path` (`read_file`, or a search from it) that would reach the user's keys or
 /// tokens (`private_path`) asks below Full access: with `web_fetch` unasked, a read is all it
-/// takes to send them off. `Some`: what to tell the model, not permitted.
+/// takes to send them off. One `outside` text started (`BotSession::outside`) asks for anything
+/// beyond its project: what it reads may be told to whoever wrote that. A bot never reads its
+/// owner's CV this way (`own_apps::keeps`; `searched`: looked through, not read). `Some`: what to tell the
+/// model, not permitted.
 #[allow(clippy::too_many_arguments)]
 async fn private_read(
+    rules: &[PermissionRule],
+    outside: bool,
+    searched: bool,
     path: &str,
     cwd: &Path,
     hand_holding: HandHolding,
@@ -3636,11 +3622,18 @@ async fn private_read(
     kept: &mut VecDeque<Command>,
     shutdown: &mut bool,
 ) -> Result<Option<String>> {
-    if hand_holding == HandHolding::FullAccess || !private_path(&tool_path(path, cwd)) {
+    let place = tool_path(path.trim(), cwd);
+    use trek_core::permission_rules::own_apps;
+    if own_apps::keeps(rules, &place, searched, crate::acp::within) {
+        return Ok(Some(own_apps::KEPT.to_string()));
+    }
+    let beyond = outside && !crate::acp::within(&place, cwd);
+    if !beyond && (hand_holding == HandHolding::FullAccess || !private_path(&place)) {
         return Ok(None);
     }
     Ok(
         match permitted(
+            rules,
             "read",
             path,
             cwd,
@@ -3676,6 +3669,8 @@ async fn execute_tool(
     shutdown: &mut bool,
 ) -> Result<(String, bool, Option<(u32, u32)>)> {
     let exec = options.executor.as_ref();
+    let rules = crate::rules_for(options.bot.as_ref());
+    let outside = options.bot.as_ref().is_some_and(|b| b.outside);
     // Valid JSON, and already fitted to the tool's schema (`prepare_calls`).
     let parsed: Value = serde_json::from_str(args_json).unwrap_or(Value::Null);
     let text_of = |key: &str| parsed.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -3698,9 +3693,10 @@ async fn execute_tool(
             let asks = !read_only
                 || hand_holding == HandHolding::Supervised
                 || !is_safe_here(command, cwd)
-                || rule_speaks("bash", command, cwd);
+                || rule_speaks(&rules, "bash", command, cwd);
             if asks
                 && let Permit::No(why) = permitted(
+                    &rules,
                     "bash",
                     command,
                     cwd,
@@ -3738,6 +3734,9 @@ async fn execute_tool(
         }
         "read_file" => {
             if let Some(why) = private_read(
+                &rules,
+                outside,
+                false,
                 text_of("path"),
                 cwd,
                 hand_holding,
@@ -3778,6 +3777,7 @@ async fn execute_tool(
             }
             let path_str = text_of("path");
             if let Permit::No(why) = permitted(
+                &rules,
                 "write_file",
                 path_str,
                 cwd,
@@ -3822,6 +3822,7 @@ async fn execute_tool(
                 ));
             }
             if let Permit::No(why) = permitted(
+                &rules,
                 "edit_file",
                 path_str,
                 cwd,
@@ -3853,6 +3854,9 @@ async fn execute_tool(
         }
         "grep" | "glob" | "list_dir" => {
             if let Some(why) = private_read(
+                &rules,
+                outside,
+                true,
                 parsed["path"].as_str().unwrap_or("."),
                 cwd,
                 hand_holding,
@@ -3877,6 +3881,7 @@ async fn execute_tool(
         "web_fetch" => {
             let url = text_of("url").trim();
             if let Permit::No(why) = permitted(
+                &rules,
                 "web_fetch",
                 url,
                 cwd,
@@ -3892,7 +3897,6 @@ async fn execute_tool(
                 return Ok((why, false, None));
             }
             // Every hop of a redirect answers to the user's rules, as the address asked for did.
-            let rules = permission_rules::current();
             let cwd_owned = cwd.to_path_buf();
             let hop_allowed: web::HopCheck = std::sync::Arc::new(move |hop: &str| {
                 let call = crate::rules::direct_call("web_fetch", hop);
@@ -3958,9 +3962,10 @@ async fn execute_tool(
             let target = format!("{server} {tool_name}");
             let asks = !info.read_only
                 || hand_holding == HandHolding::Supervised
-                || rule_speaks("mcp", &target, cwd);
+                || rule_speaks(&rules, "mcp", &target, cwd);
             if asks
                 && let Permit::No(why) = permitted(
+                    &rules,
                     "mcp",
                     &target,
                     cwd,
@@ -4009,7 +4014,7 @@ async fn execute_tool(
                 options.executor.clone(),
                 cwd.to_path_buf(),
                 options.command_timeout,
-                hand_holding != HandHolding::FullAccess || !permission_rules::current().is_empty(),
+                hand_holding != HandHolding::FullAccess || !rules.is_empty(),
                 options.deadline,
                 to_session,
             ));
@@ -4038,6 +4043,7 @@ async fn execute_tool(
                             }
                         };
                         let answer = permitted(
+                            &crate::rules_for(options.bot.as_ref()),
                             ask.tool,
                             &ask.target,
                             cwd,
@@ -6061,7 +6067,42 @@ async fn openai_turn(
     })
 }
 
+/// Why [`direct_provider_models`] listed nothing: the Anthropic key is an organization's, and its
+/// requests must name a workspace. The key itself is fine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedsWorkspace;
+
+impl std::fmt::Display for NeedsWorkspace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this Anthropic key needs a workspace ID")
+    }
+}
+
+impl std::error::Error for NeedsWorkspace {}
+
+/// Whether Anthropic's refusal (a 400) is about the workspace an organization's key must name.
+fn names_workspace(answer: &str) -> bool {
+    answer
+        .to_ascii_lowercase()
+        .contains("anthropic-workspace-id")
+}
+
+/// The models `req` (Anthropic's model list) answers with.
+async fn anthropic_models(req: reqwest::RequestBuilder) -> Result<Vec<ModelInfo>> {
+    let res = req.send().await?;
+    let status = res.status();
+    if !status.is_success() {
+        if status.as_u16() == 400 && names_workspace(&res.text().await.unwrap_or_default()) {
+            return Err(NeedsWorkspace.into());
+        }
+        bail!("Anthropic returned {status}");
+    }
+    let v: Value = res.json().await?;
+    Ok(parse_direct_models(&v))
+}
+
 /// Query live models from a direct provider (OpenRouter, DeepSeek, Ollama, etc.).
+/// [`NeedsWorkspace`] is the error for an organization's Anthropic key with no workspace saved.
 pub async fn direct_provider_models(
     provider_id: &str,
     api_key: Option<String>,
@@ -6116,12 +6157,7 @@ pub async fn direct_provider_models(
         } else {
             req = req.header("anthropic-version", "2023-06-01");
         }
-        let res = req.send().await?;
-        if !res.status().is_success() {
-            bail!("{} returned {}", provider.name, res.status());
-        }
-        let v: Value = res.json().await?;
-        return Ok(parse_direct_models(&v));
+        return anthropic_models(req).await;
     }
 
     let mut req = client.get(format!("{}/models", provider.url()));
@@ -6206,7 +6242,7 @@ async fn check_api_key_at(
     // key that has no workspace with 400 and names the header, which is not a bad key.
     if status.as_u16() == 400 && provider.wire == Wire::Anthropic {
         let text = res.text().await.unwrap_or_default();
-        if text.to_ascii_lowercase().contains("anthropic-workspace-id") {
+        if names_workspace(&text) {
             return KeyCheck::NeedsWorkspace;
         }
         return KeyCheck::Refused(400);
@@ -6370,7 +6406,7 @@ mod tests {
             &reqwest::header::HeaderMap::new(),
             "400 Bad Request: max_tokens: too large".into(),
         );
-        assert!(!e.to_string().contains("API Keys"));
+        assert!(!e.to_string().contains("Settings → Models"));
     }
 
     /// No connection says which host and what to check, not reqwest's "error sending request for
@@ -6602,6 +6638,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn listing_the_models_says_when_an_organizations_key_needs_a_workspace() {
+        let list = async |status, body| {
+            let (url, _) = status_server(status, body).await;
+            anthropic_models(reqwest::Client::new().get(url)).await
+        };
+        let needs = list(
+            "400 Bad Request",
+            r#"{"type":"error","error":{"message":"This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header"}}"#,
+        )
+        .await
+        .unwrap_err();
+        assert!(needs.is::<NeedsWorkspace>(), "{needs}");
+        // Any other refusal isn't about a workspace.
+        for status in ["400 Bad Request", "401 Unauthorized"] {
+            let other = list(status, "{}").await.unwrap_err();
+            assert!(!other.is::<NeedsWorkspace>(), "{other}");
+        }
+        let listed = list("200 OK", r#"{"data":[{"id":"claude"}]}"#).await;
+        assert_eq!(listed.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_key_is_checked_with_the_model_list_and_a_refusal_is_said() {
         // A good key: the list answers, and the key went as a bearer token to /models.
         let (url, head) =
@@ -6817,7 +6875,7 @@ mod tests {
         let (events_tx, _events) = async_channel::unbounded();
         let err = run(config, commands_rx, events_tx).await.unwrap_err();
         assert!(
-            err.to_string().contains("locked") && err.to_string().contains("Settings → API Keys"),
+            err.to_string().contains("locked") && err.to_string().contains("Settings → Models"),
             "{err}"
         );
     }
@@ -7238,7 +7296,7 @@ mod tests {
         let mut kept = VecDeque::new();
         let mut shutdown = false;
         let cwd = std::env::temp_dir().join("trek_rule_outcome");
-        let run = permitted_under(
+        let run = permitted(
             rules,
             tool,
             target,
@@ -9248,6 +9306,159 @@ mod tests {
                 Ok(())
             })
         }
+    }
+
+    #[tokio::test]
+    async fn a_bots_own_rules_hold_in_its_session() {
+        use trek_core::permission_rules::RuleAction::Deny;
+        let options = DirectOptions {
+            executor: Arc::new(MemoryExecutor::default()),
+            bot: Some(crate::BotSession {
+                rules: vec![PermissionRule::new(RuleKind::Command, "make", Deny)],
+                outside: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (events, _rx) = async_channel::unbounded();
+        let (_tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown, mut allowed) = (VecDeque::new(), false, HashSet::new());
+        let mut bash = async |command: &str| {
+            let args = json!({ "command": command }).to_string();
+            execute_tool(
+                "bash",
+                &args,
+                Path::new("/sandbox/app"),
+                false,
+                HandHolding::FullAccess,
+                &mut allowed,
+                &options,
+                false,
+                &events,
+                &commands,
+                &mut kept,
+                &mut shutdown,
+            )
+            .await
+            .unwrap()
+        };
+        let (out, ok, _) = bash("make").await;
+        assert!(!ok && !out.contains("ran make"), "{out}");
+        let (out, ok, _) = bash("ls").await;
+        assert!(ok, "{out}");
+    }
+
+    /// Whatever its level, and by going through a folder above it too.
+    #[tokio::test]
+    async fn a_bots_file_tools_never_read_the_cv() {
+        use trek_core::permission_rules::own_apps;
+        let options = DirectOptions {
+            bot: Some(crate::BotSession {
+                rules: vec![own_apps::rule()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (events, _rx) = async_channel::unbounded();
+        let (_tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown, mut allowed) = (VecDeque::new(), false, HashSet::new());
+        let above = trek_core::paths::data_dir();
+        for (tool, path) in [
+            ("read_file", trek_core::desk::store::cv_path("b1")),
+            ("grep", above.clone()),
+            ("list_dir", trek_core::desk::store::root()),
+        ] {
+            let args = json!({ "path": path, "pattern": "phone" }).to_string();
+            let (out, ok, _) = execute_tool(
+                tool,
+                &args,
+                Path::new("/work/app"),
+                false,
+                HandHolding::FullAccess,
+                &mut allowed,
+                &options,
+                false,
+                &events,
+                &commands,
+                &mut kept,
+                &mut shutdown,
+            )
+            .await
+            .unwrap();
+            assert!(!ok && out == own_apps::KEPT, "{tool}: {out}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_outside_text_started_asks_to_read_beyond_its_project() {
+        let top = std::env::temp_dir().join(format!("trek_outside_{}", next_id()));
+        let cwd = top.join("app");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("in.txt"), "in the project").unwrap();
+        std::fs::write(top.join("notes.txt"), "someone's notes").unwrap();
+        let read = |outside: bool, name: &'static str, path: String| {
+            let cwd = cwd.clone();
+            async move {
+                let options = DirectOptions {
+                    bot: Some(crate::BotSession {
+                        rules: vec![],
+                        outside,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                let (events, rx) = async_channel::unbounded();
+                let (tx, commands) = async_channel::unbounded();
+                // Whoever's asked says no.
+                let asked = tokio::spawn(async move {
+                    let mut asked = false;
+                    while let Ok(event) = rx.recv().await {
+                        if let AgentEvent::PermissionRequest { request_id, .. } = event {
+                            let decision = Decision::Deny;
+                            let answer = Command::Respond {
+                                request_id,
+                                decision,
+                            };
+                            tx.send(answer).await.unwrap();
+                            asked = true;
+                        }
+                    }
+                    asked
+                });
+                let (out, _, _) = execute_tool(
+                    name,
+                    &json!({ "path": path, "pattern": "notes" }).to_string(),
+                    &cwd,
+                    false,
+                    HandHolding::Supervised,
+                    &mut HashSet::new(),
+                    &options,
+                    false,
+                    &events,
+                    &commands,
+                    &mut VecDeque::new(),
+                    &mut false,
+                )
+                .await
+                .unwrap();
+                drop(events);
+                (asked.await.unwrap(), out)
+            }
+        };
+        let notes = top.join("notes.txt").display().to_string();
+        for path in [&notes, "../notes.txt"] {
+            let (asked, out) = read(true, "read_file", path.to_string()).await;
+            assert!(asked && !out.contains("someone's"), "{path}: {out}");
+        }
+        for (tool, path) in [("grep", " .. "), ("list_dir", ".."), ("glob", "..")] {
+            let (asked, out) = read(true, tool, path.into()).await;
+            assert!(asked && !out.contains("notes.txt"), "{tool}: {out}");
+        }
+        let (asked, out) = read(true, "read_file", "in.txt".into()).await;
+        assert!(!asked && out.contains("in the project"), "{out}");
+        let (asked, out) = read(false, "read_file", notes).await;
+        assert!(!asked && out.contains("someone's notes"), "{out}");
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[tokio::test]

@@ -102,7 +102,7 @@ nonisolated enum Access: String, LenientEnum, CaseIterable, Identifiable {
         switch self {
         case .supervised: "hand.raised"
         case .autoAcceptEdits: "pencil.line"
-        case .auto: "wand.and.sparkles"
+        case .auto: TrekSymbol.auto
         case .fullAccess: "exclamationmark.shield"
         }
     }
@@ -149,6 +149,8 @@ nonisolated enum ThreadAction: Hashable {
     case continueOnAccount(String?)
     /// "Stay on …": the switch waiting for the next message goes (`switch_preview`).
     case stayOnAgent
+    /// Muse asks again before each message there.
+    case endMuseHour
     var json: [String: Any] {
         switch self {
         case .pin: ["kind": "pin"]
@@ -179,6 +181,7 @@ nonisolated enum ThreadAction: Hashable {
         case .dismissFailedChecks: ["kind": "dismiss_failed_checks"]
         case .continueOnAccount(let account): account.map { ["kind": "continue_on_account", "account": $0] } ?? ["kind": "continue_on_account"]
         case .stayOnAgent: ["kind": "stay_on_agent"]
+        case .endMuseHour: ["kind": "end_muse_hour"]
         }
     }
 }
@@ -304,6 +307,11 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     var compactOffer: CompactOffer? = nil
     /// A move to another agent waits for its next message (`switch_preview`).
     var pendingSwitch: PendingSwitch? = nil
+    /// Till when (ms) Muse may message it without a card each time.
+    var museUntil: Int64? = nil
+    /// It waits for a secret (`secret_answer`): the request, to give it from here. From a Trek
+    /// that can't take one, what its `needs` says (`SecretWords.tidied`).
+    var secret: SecretAsk? = nil
 }
 
 /// The approval behind a row's `needs`.
@@ -507,8 +515,20 @@ nonisolated struct ApprovalRequest: Hashable {
     /// The user's rule that asks about this every time, as the Mac's Settings shows it: there's
     /// no "Allow for session" for it. Nil from a Mac before it, which is told no rule.
     var askedBy: String? = nil
+    /// It's Trek that always asks, and no rule of the user's: `askedBy` says about what. Nil from a
+    /// Mac before it.
+    var askedByTrek: Bool? = nil
+    /// What a yes to more than this alone is called, where that isn't "for this session": "Allow
+    /// messages to this thread for an hour". Nil from a Mac before it.
+    var sessionLabel: String? = nil
     /// The rule its "Always allow…" would add (a Mac that serves `rules`).
     var alwaysAllow: RuleDraft? = nil
+
+    /// What it's called once that was the answer: "Allowed messages to this thread for an hour".
+    var allowedFor: String {
+        guard let label = sessionLabel, label.hasPrefix("Allow ") else { return "Allowed for this session" }
+        return "Allowed " + label.dropFirst("Allow ".count)
+    }
 }
 
 nonisolated struct QuestionRequest: Hashable {
@@ -633,6 +653,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         var videos: [String]? = nil
         var watch: WatchedMedia? = nil
         var askedBy: String? = nil
+        var askedByTrek: Bool? = nil
+        var sessionLabel: String? = nil
         var subAgent: SubAgentLink? = nil
         var alwaysAllow: RuleDraft? = nil
     }
@@ -655,7 +677,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case "approval":
             body = .approval(ApprovalRequest(requestId: r.requestId ?? "", title: r.title ?? "", detail: r.detail ?? "",
                                              state: ApprovalState(rawValue: r.state ?? "") ?? .resolved,
-                                             askedBy: r.askedBy, alwaysAllow: r.alwaysAllow))
+                                             askedBy: r.askedBy, askedByTrek: r.askedByTrek, sessionLabel: r.sessionLabel,
+                                             alwaysAllow: r.alwaysAllow))
         case "question":
             body = .question(QuestionRequest(requestId: r.requestId ?? "", questions: r.questions ?? [],
                                              state: QuestionState(rawValue: r.state ?? "") ?? .resolved,
@@ -701,6 +724,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case .approval(let a):
             r.kind = "approval"; r.requestId = a.requestId; r.title = a.title; r.detail = a.detail; r.state = a.state.rawValue
             r.askedBy = a.askedBy
+            r.askedByTrek = a.askedByTrek
+            r.sessionLabel = a.sessionLabel
             r.alwaysAllow = a.alwaysAllow
         case .question(let q): r.kind = "question"; r.requestId = q.requestId; r.questions = q.questions; r.state = q.state.rawValue; r.answers = q.answers
         case .plan(let p): r.kind = "plan"; r.requestId = p.requestId; r.markdown = p.markdown; r.state = p.state.rawValue
@@ -1032,17 +1057,23 @@ nonisolated enum ProtocolError: Error {
 // MARK: Phone → server
 
 nonisolated enum AnswerResponse {
-    case approval(Decision)
+    /// `read`: the whole request was there to read (the Mac takes no Allow for Muse's without it).
+    case approval(Decision, read: Bool = false)
     case questions([QuestionAnswer])
     case plan(approve: Bool, feedback: String?)
+    /// A secret the agent asked for; nil declines. It goes only over an encrypted link
+    /// (`HostLink.request`), and is never held for later.
+    case secret(SecretValue?)
 
     var json: [String: Any] {
         switch self {
-        case .approval(let d): ["kind": "approval", "decision": d.rawValue]
+        case .approval(let d, let read): ["kind": "approval", "decision": d.rawValue, "read": read]
         case .questions(let qa):
             ["kind": "questions", "answers": qa.map { ["question": $0.question, "answer": $0.answer] }]
         case .plan(let approve, let feedback):
             ["kind": "plan", "approve": approve, "feedback": feedback ?? NSNull()]
+        case .secret(let value):
+            value.map { ["kind": "secret", "value": $0.reveal()] } ?? ["kind": "secret"]
         }
     }
 }
@@ -1164,6 +1195,9 @@ nonisolated enum ClientMessage {
     case integrationIcon(integration: String?, bot: String?, pal: Int?)
 
     static let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    /// What this app can do that an older one couldn't, where the Mac has to know: show one of
+    /// Muse's requests whole and allow it, so Muse can say it's answered here.
+    static let can = ["allow_muse"]
     /// The build (the number of commits it was built from, `install-device.sh`).
     static let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
 
@@ -1173,10 +1207,10 @@ nonisolated enum ClientMessage {
         switch self {
         case .pair(let code, let deviceId, let deviceName):
             o = ["type": "pair", "protocol": trekProtocolVersion, "code": code, "device_id": deviceId,
-                 "device_name": deviceName, "app_version": Self.appVersion, "platform": "ios"]
+                 "device_name": deviceName, "app_version": Self.appVersion, "platform": "ios", "can": Self.can]
         case .hello(let deviceId, let token):
             o = ["type": "hello", "protocol": trekProtocolVersion, "device_id": deviceId, "token": token,
-                 "app_version": Self.appVersion, "platform": "ios"]
+                 "app_version": Self.appVersion, "platform": "ios", "can": Self.can]
         case .subscribe(let threadId, let afterSeq, let limit):
             o = ["type": "subscribe", "thread_id": threadId, "after_seq": afterSeq.map { $0 as Any } ?? NSNull()]
             if let limit { o["limit"] = limit }

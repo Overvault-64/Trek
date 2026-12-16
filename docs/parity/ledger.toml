@@ -757,7 +757,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["click model-pill", "wait 300", "click mm-model", "wait 300", "count model-menu-body 1"]
-how = { macos = "The same on both: Ollama, LM Studio or llama.cpp answering with no models is on the rail; its panel says \"No models yet. In a terminal: ollama pull qwen3-coder\" and links to Settings › Local Models. The menu asks the server again each time it opens, so a model pulled since shows without restarting Trek.", windows = "The same on both." }
+how = { macos = "The same on both: Ollama, LM Studio or llama.cpp answering with no models is on the rail; its panel says \"No models yet. In a terminal: ollama pull qwen3-coder\" and links to Settings › Models. The menu asks the server again each time it opens, so a model pulled since shows without restarting Trek.", windows = "The same on both." }
 note = "The list dropped a running server with no models (`ready_agents` wants a model to pick), so the menu's own empty state could never show, and a user who had just installed Ollama saw no sign that Trek had seen it. The rail now lists it (`picker_agents`); the agents a session can use (`ready_agents`) are as they were until it has a model."
 code = ["crates/trek-app/src/composer/pickers.rs", "crates/trek-app/src/workspace.rs"]
 tests = ["crates/trek-app/tests/composer.rs", "crates/trek-app/src/composer/pickers.rs"]
@@ -928,7 +928,7 @@ windows = "partial"
 linux = "no"
 live_macos = ["route project:{project}", "tools browser", "wait 600", "browser go https://example.com", "wait 5000", "browser expect loaded", "browser eval setTimeout(() => navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).catch(() => 0), 10); 1", "wait 1500", "count browser-passkey-no 1", "click browser-passkey-no"]
 live_skip = "Windows: the passkey dialog is Windows' own (Windows Hello, in a window of the system's), which Trek's element checks can't see or answer, and a CI machine has no Windows Hello."
-how = { macos = "Trek's own authenticator (`trek-passkeys`): pages' `navigator.credentials` requests are answered natively, after Trek's bar (or an agent thread's approval card) and Touch ID, with keys the Mac's Secure Enclave holds (the login Keychain on a Mac without one, and for passkeys an earlier Trek imported). A list with Delete, and a switch, in Settings › Passwords & Passkeys.", windows = "WebView2's own (Chromium's WebAuthn through Windows' `webauthn.dll`: Windows Hello, security keys, a phone); Trek adds nothing, and Windows keeps and lists those passkeys." }
+how = { macos = "Trek's own authenticator (`trek-passkeys`): pages' `navigator.credentials` requests are answered natively, after Trek's bar (or an agent thread's approval card) and Touch ID, with keys the Mac's Secure Enclave holds (the login Keychain on a Mac without one, and for passkeys an earlier Trek imported). The list, with Delete, is in Settings › Passwords & Keys once there is one; the switch is in Settings › Tools › Browser.", windows = "WebView2's own (Chromium's WebAuthn through Windows' `webauthn.dll`: Windows Hello, security keys, a phone); Trek adds nothing, and Windows keeps and lists those passkeys." }
 note = "macOS: passkeys made in Trek's Browser work, and they stay on this Mac; ones an earlier Trek imported from a password manager's export still sign in, and no new ones are imported. Using iCloud Keychain's or a password manager's passkeys in place, security keys and \"use a phone\" would need Apple's managed entitlement `com.apple.developer.web-browser.public-key-credential`, which takes an Apple-issued provisioning profile that Trek's own signing certificate can't have (a Developer ID and Apple's approval of Trek as a browser would bring them); frames inside a page aren't answered. Windows: WebView2 hands pages Windows' WebAuthn as Edge does, but it has not been tried in Trek on a PC yet, so it stays partial until someone signs in with one there (`a_real_webview2_gives_pages_webauthn_of_its_own` reads what a page sees); an agent driving the Browser there gets Windows' own Hello prompt, with no approval card of Trek's first. Linux: WebKitGTK is built without WebAuthn (`ENABLE_WEB_AUTHN` off in every release so far), so pages have no `PublicKeyCredential`; Trek's authenticator could answer there too (keys in the Secret Service), which is not built."
 code = ["crates/trek-app/src/panels/browser/passkeys.rs", "crates/trek-passkeys/src/keys.rs", "crates/trek-passkeys/src/lib.rs", "crates/trek-passkeys/src/store.rs", "crates/trek-app/src/panels/browser.rs", "crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-app/src/panels/browser/agent.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-app/src/wipe.rs"]
 tests = ["crates/trek-passkeys/src/ceremony.rs", "crates/trek-passkeys/src/rp.rs", "crates/trek-passkeys/src/wire.rs", "crates/trek-passkeys/src/enclave.rs", "crates/trek-app/src/panels/browser/fixtures/passkeys_check.py"]
@@ -940,8 +940,8 @@ what = "Save and fill passwords in the Browser"
 macos = "yes"
 windows = "no"
 linux = "no"
-live_macos = ["route settings:passwords", "wait 800", "count passwords-export 1", "count browser-passwords 1"]
-how = { macos = "A vault sealed with AES-256-GCM under a key in the login Keychain; Trek's script in a content world of its own sees sign-in fields in the top frame, offers to save after the user's own sign-in, and fills only on the password's origin (or its https site), after the user picks it on Trek's bar and Touch ID. Settings › Passwords & Passkeys shows, edits, deletes and exports what is kept.", windows = "Not there: see the note." }
+live_macos = ["route settings:passwords", "wait 800", "reveal browser-passwords", "count browser-passwords 1"]
+how = { macos = "A vault sealed with AES-256-GCM under a key in the login Keychain; Trek's script in a content world of its own sees sign-in fields in the top frame, offers to save after the user's own sign-in, and fills only on the password's origin (or its https site), after the user picks it on Trek's bar and Touch ID. Settings › Passwords & Keys shows, edits, deletes and exports what is kept.", windows = "Not there: see the note." }
 note = "Windows and Linux: the vault is cross-platform (`trek-passkeys`, tested in CI on all three; the key goes in Credential Manager or the Secret Service), but nothing in the Browser saves or fills there yet: WebView2 and WebKitGTK each need their own isolated script world and message channel for Trek's sign-in script, and Settings' page is built on the macOS Touch ID prompt. Bringing them means that script channel per backend and Windows Hello or a password prompt in Touch ID's place."
 code = ["crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/settings_view/passwords.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-app/src/panels/browser.rs", "crates/trek-passkeys/src/vault.rs", "crates/trek-passkeys/src/text.rs"]
 tests = ["crates/trek-passkeys/src/vault.rs", "crates/trek-passkeys/src/text.rs", "crates/trek-app/src/panels/browser/fixtures/passwords_check.py"]
@@ -1083,9 +1083,10 @@ what = "Terminal, editor previews and interactive artifacts"
 macos = "yes"
 windows = "yes"
 linux = "partial"
-live = ["route project:{project}", "tools terminal", "wait 1500", "count terminal 1"]
+live = ["route project:{project}", "tools terminal", "wait 1500", "count terminal 1", "route draft", "send mock:interactive", "wait idle 60000", "artifacts says nothing", "artifacts crash", "artifacts says nothing", "artifacts crash", "artifacts crash", "artifacts says nothing", "artifacts crash", "artifacts says This page stopped."]
+live_macos = ["route project:{project}", "tools terminal", "wait 1500", "count terminal 1", "route draft", "send mock:interactive", "wait idle 60000", "artifacts says nothing", "artifacts crash", "artifacts says nothing", "artifacts crash", "artifacts crash", "artifacts says nothing", "artifacts crash", "artifacts says This page stopped.", "route project:{project}", "click mode-editor", "wait 900", "editor open {repo}/plugins/examples/soft-sounds/sounds/chime.wav", "wait 2500", "editor preview-runs", "editor crash-preview", "wait 4000", "editor preview-runs", "click mode-agents"]
 how = { macos = "A PTY and WebKit.", windows = "ConPTY and WebView2 (artifacts InPrivate).", linux = "A PTY and WebKitGTK, its views in X11 child windows of Trek's; a card's page stands on the card's colour." }
-note = "On Windows a live inline artifact's clipping window ignores round_bottom, so its square bottom corners cover the card's rounded ones, and every web-view failure there says the WebView2 runtime is needed, dropping the real reason the Mac shows (artifact/native.rs, artifact/mod.rs). Linux: a card's page can't show through (no see-through X11 child windows), and a card covered by a menu isn't swapped for a picture of its page (no snapshot is taken). A page's link opens in the browser only on the user's own click, which each platform sees its own way: on the Mac every mouse button and key AppKit hands the app is noted before it's dispatched, on Linux GTK's signals on the view, on Windows (where the page's input never reaches the app) WebView2's own word on each request, IsUserInitiated. What a page's policy has no directive for is closed per engine: WebRTC and link preconnect by WebKit's feature switches on the Mac, on Linux WebRTC by WebKitGTK's setting and preconnect by its feature switches, which need WebKitGTK 2.42 (an older one leaves preconnect to the page), and on Windows by the Connection-Allowlist header, which WebView2 152 and later enforce (an older runtime leaves preconnect, and WebRTC from a frame the page writes itself, to the page)."
+note = "On Windows a live inline artifact's clipping window ignores round_bottom, so its square bottom corners cover the card's rounded ones, and every web-view failure there says the WebView2 runtime is needed, dropping the real reason the Mac shows (artifact/native.rs, artifact/mod.rs). Linux: a card's page can't show through (no see-through X11 child windows), and a card covered by a menu isn't swapped for a picture of its page (no snapshot is taken). A page's link opens in the browser only on the user's own click, which each platform sees its own way: on the Mac every mouse button and key AppKit hands the app is noted before it's dispatched, on Linux GTK's signals on the view, on Windows (where the page's input never reaches the app) WebView2's own word on each request, IsUserInitiated. What a page's policy has no directive for is closed per engine: WebRTC and link preconnect by WebKit's feature switches on the Mac, on Linux WebRTC by WebKitGTK's setting and preconnect by its feature switches, which need WebKitGTK 2.42 (an older one leaves preconnect to the page), and on Windows by the Connection-Allowlist header, which WebView2 152 and later enforce (an older runtime leaves preconnect, and WebRTC from a frame the page writes itself, to the page). The line under a page that fails is the same everywhere; that a page's process ended is told by each engine in its own way: on the Mac by a navigation delegate of the page's own, in front of wry's (webViewWebContentProcessDidTerminate:; wry's class, which every other view shares, is left alone, or WebKit would no longer load those again after a crash), on Linux by WebKitGTK's web-process-terminated signal, on Windows by WebView2's ProcessFailed, for a page's process that exited. The page is run again by itself three times before its card says it stopped, as on the iPhone."
 code = ["crates/trek-app/src/panels/terminal.rs", "crates/trek-app/src/artifact/native.rs", "crates/trek-app/src/artifact/mod.rs", "crates/trek-app/src/linux_gtk.rs"]
 tests = ["crates/trek-app/tests/ide.rs", "crates/trek-app/tests/terminal.rs", "crates/trek-app/tests/artifacts.rs"]
 
@@ -1567,7 +1568,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["pair-phone Live check iPhone", "wait 1500", "pair-phone leave", "private mobile{/}identity.key"]
-how = { macos = "0600.", windows = "An access list with the owner alone, nothing inherited, set before the key is written (and an older key's fixed when it's loaded)." }
+how = { macos = "0600; a released build keeps it in the data protection keychain instead, where no other program can read it.", windows = "An access list with the owner alone, nothing inherited, set before the key is written (and an older key's fixed when it's loaded)." }
 code = ["crates/trek-remote/src/tls.rs"]
 tests = ["crates/trek-remote/src/tls.rs"]
 
@@ -1708,19 +1709,19 @@ macos = "yes"
 windows = "n/a"
 linux = "n/a"
 live_macos = ["onboarding permissions", "wait 600", "count ob-perm-* 2+", "click ob-next"]
-how = { macos = "Not a step of onboarding any more: Settings › Get Set Up opens it, and each permission is asked for when its feature first needs it (permissions-in-context).", windows = "Windows asks for none of the Mac's: there's no list, and Settings › Notifications says when banners are off.", linux = "Linux asks for no permissions Trek uses." }
+how = { macos = "Not a step of onboarding any more: the Get Set Up checklist opens it, and each permission is asked for when its feature first needs it (permissions-in-context).", windows = "Windows asks for none of the Mac's: there's no list, and Settings › Notifications says when banners are off.", linux = "Linux asks for no permissions Trek uses." }
 code = ["crates/trek-app/src/onboarding.rs", "crates/trek-integrations/src/lib.rs"]
 tests = ["crates/trek-app/tests/screens.rs"]
 
 [[feature]]
 id = "first-run-to-thread"
 area = "App"
-what = "First run: Get started is one click to a thread with the best agent signed in here; the rest of setup is a checklist (Settings › Get Set Up and a card under the new-thread composer), never a gate"
+what = "First run: Get started is one click to a thread with the best agent signed in here; the rest of setup is a checklist (Settings › Get Set Up and a card under the new-thread composer, both gone once it's done or put away), never a gate"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["onboarding welcome", "wait 2600", "click ob-start", "wait 600", "count model-pill 1", "count setup-card 1", "route settings:get-set-up", "wait 400", "count setup-item-* 6+"]
-how = { macos = "Shared code: the welcome finishes onboarding and opens a draft (`Workspace::finish_onboarding`), picking `setup::best_agent` of what's ready; `setup::checklist` ticks off what's set up or was looked at.", windows = "The same code. Its checklist has no Mac permissions item.", linux = "The same code, without the Mac permissions item." }
+live = ["onboarding welcome", "wait 2600", "click ob-start", "wait 600", "count model-pill 1", "count setup-card 1", "route settings:get-set-up", "wait 400", "count setup-item-* 6+", "click setup-finish", "wait 400", "count setup-item-* 0", "reveal show-setup", "click show-setup", "wait 400", "count setup-item-* 6+", "route no-project", "wait 400", "count setup-card 0"]
+how = { macos = "Shared code: the welcome finishes onboarding and opens a draft (`Workspace::finish_onboarding`), picking `setup::best_agent` of what's ready; `setup::checklist` ticks off what's set up or was looked at. Done, or put away with Finish setup, the page and the card go together (`onboarding.setup_over`); Settings › General › Setup opens the checklist again.", windows = "The same code. Its checklist has no Mac permissions item.", linux = "The same code, without the Mac permissions item." }
 code = ["crates/trek-app/src/setup.rs", "crates/trek-app/src/workspace/setup.rs", "crates/trek-app/src/onboarding.rs", "crates/trek-app/src/settings_view/setup.rs"]
 tests = ["crates/trek-app/tests/screens.rs"]
 
@@ -1823,13 +1824,24 @@ how = { macos = "iCloud Drive's files open as any others.", windows = "OneDrive'
 code = ["crates/trek-app/src/ide/preview.rs"]
 
 [[feature]]
+id = "cloud-projects"
+area = "App"
+what = "A project whose folder is only in the cloud never holds up the list of projects"
+macos = "yes"
+windows = "yes"
+linux = "n/a"
+live_skip = "What it does is not wait, for a download only iCloud Drive or OneDrive can owe, which no CI machine has: `repo_facts`'s tests say which files are in the cloud and check that none is read until it's asked for."
+how = { macos = "A file sent to iCloud Drive (or another file provider) is known by its dataless flag, which looking at it doesn't fetch. The project is in the list at once, and its GitHub name follows when its files are back, read on a background thread.", windows = "The same, for OneDrive's online-only files, known by their attributes (offline, recall on open or on data access)." }
+code = ["crates/trek-core/src/repo_facts.rs"]
+
+[[feature]]
 id = "alerts-and-push"
 area = "Notifications"
 what = "An alert sound, a push to the phone (the web remote's notifications, or ntfy), and knowing when you're away"
 macos = "yes"
 windows = "yes"
 linux = "partial"
-live = ["route settings:phone", "wait 300", "reveal push-on", "count push-on 1", "route settings:notifications", "wait 300", "reveal notify-mode*", "count notify-mode* 2+"]
+live = ["route settings:notifications", "wait 300", "reveal notify-mode*", "count notify-mode* 2+", "reveal push-on", "count push-on 1"]
 how = { macos = "macOS's idle time and screen lock.", windows = "Windows' idle time and session lock.", linux = "No idle time or screen lock read: always taken as away." }
 note = "Linux: Trek can't tell whether you're at the computer, so a push goes to the phone every time (a note you didn't need over one you never got, as Windows does when it can't tell)."
 code = ["crates/trek-app/src/push.rs"]
@@ -1841,7 +1853,7 @@ what = "Banners on a phone's web remote, sent by the computer itself through the
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route settings:phone", "wait 300", "reveal push-on", "count push-on 1"]
+live = ["route settings:notifications", "wait 300", "reveal push-on", "count push-on 1"]
 how = { macos = "Shared code: the computer's own key pair and RFC 8291 encryption (trek_remote::webpush), sent with reqwest.", windows = "The same." }
 code = ["crates/trek-remote/src/webpush.rs", "crates/trek-app/src/push.rs"]
 tests = ["crates/trek-remote/tests/web.rs"]
@@ -1880,8 +1892,8 @@ windows = "yes"
 linux = "partial"
 live = ["route settings:api-keys", "wait 300", "count save-anthropic 1", "count save-openai 1"]
 how = { macos = "The Keychain; Node from Homebrew or Trek's own. An MCP connection's credentials (its sign-in, tokens and OAuth client secret) are saved through /usr/bin/security under dev.trek.Trek.shared, because an item a self-signed build saves is locked to that build; API keys and everything else stay with the build (one Allow access after an update). Any program the user runs can read the shared items through that tool, so Trek's own permission rule refuses agents' commands that would (permission-rules). The hand-run tests that prove it use the real login keychain, so they are Mac only.", windows = "Credential Manager; Trek's own Node. Any build of Trek reads what an earlier one saved there, so there is no shared store to move to.", linux = "The desktop's keyring through the Secret Service (GNOME Keyring, KWallet); Node found on the PATH (nvm, fnm, Volta) or Trek's own." }
-note = "npm's warnings and notices are quiet for Trek's own Node on both platforms now (they were on Windows only). An installed Node is found first on Windows too (Program Files, nvm-windows, Volta, fnm, Scoop, Chocolatey), as on the Mac. Linux: a session with no Secret Service running (a bare window manager, a server) can't save keys: Settings says so rather than write them to a file."
-code = ["crates/trek-core/src/keychain.rs", "crates/trek-app/src/workspace/node_setup.rs", "crates/trek-core/src/node.rs"]
+note = "npm's warnings and notices are quiet for Trek's own Node on both platforms now (they were on Windows only). An installed Node is found first on Windows too (Program Files, nvm-windows, Volta, fnm, Scoop, Chocolatey), as on the Mac. Linux: a session with no Secret Service running (a bare window manager, a server) can't save keys: Settings says so rather than write them to a file. The check that a call to the store from the window's thread fails a test tries itself out on the Mac and Linux only: in CI's Windows builds, which have no line info, a trace names the wrong functions."
+code = ["crates/trek-core/src/keychain.rs", "crates/trek-core/src/keychain/watch.rs", "crates/trek-app/src/workspace/secret_queue.rs", "crates/trek-app/src/workspace/node_setup.rs", "crates/trek-core/src/node.rs"]
 tests = ["crates/trek-app/tests/settings_pages.rs"]
 
 [[feature.promise]]
@@ -1955,7 +1967,7 @@ tests = ["crates/trek-agents/src/lib.rs", "crates/trek-agents/src/tests_cmd_args
 [[feature]]
 id = "mcp-sign-in"
 area = "Agents"
-what = "Remote MCP servers: sign in from Settings › Connections (OAuth in the browser), add a well-known one in a click from the page or the integrations sheet (189 servers with their makers' logos, by category, searchable; a command names its runtime and asks for its keys first; Microsoft 365's servers sign in with a code; Google Colab's works through a page in the user's browser, and an agent that doesn't look again for the tools that brings reaches them through `trek-mcp filter`), switch a server's tools on or off; a signed-in server reaches every agent through Trek, which keeps its token"
+what = "Remote MCP servers: sign in from Settings › Connections (OAuth in the browser), add a well-known one in a click from the page or the integrations sheet (209 servers with their makers' logos, by category, searchable; a command names its runtime and asks for its keys first; Microsoft 365's servers sign in with a code; Google Colab's works through a page in the user's browser, and an agent that doesn't look again for the tools that brings reaches them through `trek-mcp filter`), switch a server's tools on or off; a signed-in server reaches every agent through Trek, which keeps its token"
 macos = "yes"
 windows = "yes"
 linux = "yes"
@@ -1965,13 +1977,25 @@ code = ["crates/trek-agents/src/mcp_oauth.rs", "crates/trek-agents/src/mcp_devic
 tests = ["crates/trek-agents/src/mcp_oauth.rs", "crates/trek-agents/src/mcp_device.rs", "crates/trek-agents/src/mcp_remote.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-app/tests/mcp.rs", "crates/trek-app/tests/marketplace.rs", "crates/trek-core/src/mcp_catalog.rs"]
 
 [[feature]]
+id = "mcp-accounts"
+area = "Agents"
+what = "Accounts in Settings › Connections: Google is one block with its accounts inside, each named by its address, on one sign-in for Gmail, Drive, Docs, Sheets, Slides and Calendar, with Add account always in the same place; signing in as Trek or as the user's own client; the same block for Microsoft 365 and any app with several accounts; agents and the phone are told whose each is"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["connections google 4", "route settings:connections", "wait 300", "reveal mcp-group-google", "count mcp-add-account-google 1", "count mcp-account-google-* 4", "click mcp-account-details-google-0", "wait 300", "count mcp-app-google-0-gmail 1", "count mcp-account-remove-google-0 1", "connections clear", "wait 300", "count mcp-group-google 0"]
+how = { macos = "An account's sign-in is one Keychain item its connections share.", windows = "The same, in Credential Manager. Not tried on a PC; the tests run there in CI.", linux = "The same, in the secret service." }
+code = ["crates/trek-core/src/mcp_accounts.rs", "crates/trek-app/src/workspace/mcp_accounts.rs", "crates/trek-app/src/settings_view/mcp_groups.rs", "crates/trek-app/src/settings_view/mcp_family.rs", "crates/trek-app/src/remote/integrations.rs", "crates/trek-agents/src/mcp_oauth.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-mcp/src/filter.rs"]
+tests = ["crates/trek-core/src/mcp_accounts.rs", "crates/trek-app/tests/google_accounts.rs", "crates/trek-app/tests/marketplace.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-mcp/src/filter.rs"]
+
+[[feature]]
 id = "paper"
 area = "Agents"
 what = "Paper: agents design on Paper Desktop's canvas through its own MCP server, with where it stands in Settings › Connections and a card of the frames a turn drew"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route settings:connections", "wait 300", "reveal paper-status", "count paper-status 1"]
+live = ["route settings:connections", "wait 300", "reveal paper-*", "count paper-* 1+"]
 how = { macos = "Found by its bundle id in /Applications or the user's own Applications folder, and opened by that id.", windows = "Found as Paper.exe in the per-user Programs folder, where its installer puts it, and started from there. Whether it's open is read from its server's port, as everywhere. The folder hasn't been checked on a PC with Paper installed: if it's elsewhere, a closed Paper reads as not installed, and an open one still connects.", linux = "Found at /opt/Paper/paper and started from there; open or not is read from the port. Not checked on a machine with Paper installed, as on Windows." }
 code = ["crates/trek-core/src/paper.rs"]
 tests = ["crates/trek-core/src/paper.rs", "crates/trek-app/tests/connections.rs", "crates/trek-app/tests/paper.rs"]
@@ -1984,7 +2008,7 @@ macos = "yes"
 windows = "no"
 linux = "no"
 note = "asc-mcp is a Swift program built with Xcode, and Trek builds it on the Mac alone, so the row isn't on Windows or Linux. Bringing it there would take a server that runs on them (Heimdall, erayendes/app-store-connect-mcp, is Node) behind the same approval classes."
-live = ["route settings:connections", "wait 300", "reveal asc-status", "count asc-status 1", "click asc-setup", "wait 400", "count asc-sheet 1", "key escape", "wait 400", "count asc-sheet 0"]
+live = ["route settings:connections", "wait 300", "reveal asc-tile", "count asc-tile 1", "click asc-tile-add", "wait 400", "count asc-sheet 1", "key escape", "wait 400", "count asc-sheet 0"]
 how = { macos = "asc-mcp 4.3.0 is downloaded as its tag's source archive, checked against its SHA-256, and built with xcrun swift into Trek's data folder; it runs with the key in its environment alone and an empty home (CFFIXED_USER_HOME), so a companies.json of the user's can't stand in.", windows = "No row: asc-mcp needs Xcode's Swift to build, and Trek doesn't offer it here (see the note).", linux = "No row, as on Windows." }
 code = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/src/workspace/app_store_connect.rs", "crates/trek-app/src/settings_view/app_store_connect.rs", "crates/trek-app/src/settings_view/connections.rs"]
 tests = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/tests/app_store_connect.rs"]
@@ -1992,27 +2016,38 @@ tests = ["crates/trek-core/src/app_store_connect.rs", "crates/trek-app/tests/app
 [[feature]]
 id = "password-managers"
 area = "Agents"
-what = "Password managers in Settings › Connections (Trek's own secrets, 1Password, Bitwarden, Bitwarden Secrets Manager, also under Security & identity in the integrations sheet): agents use a secret by reference (list_secrets, run_with_secrets, use_secret) after the user's OK on the thread's card, and never see its value"
+what = "Password managers in Settings › Passwords & Keys (1Password, Bitwarden, Bitwarden Secrets Manager, Doppler, Infisical, and keys saved in Trek itself): agents use a secret by reference (list_secrets, run_with_secrets, use_secret) after the user's OK on the thread's card, and Trek takes its value out of what comes back"
 macos = "yes"
 windows = "yes"
 linux = "yes"
 note = "Windows: what Trek runs goes through cmd.exe, and the hosts a command sends a secret to are read as cmd.exe reads the line (`hosts::of_cmd`: `'` quotes nothing, `^` escapes, `%NAME%` and `$env:NAME` in a PowerShell -Command are the secrets' own, any other variable asks); run_with_secrets tells agents to write %NAME% there. A command past its time limit ends with everything it started, through a job object (cmd.exe's program held the output open before, so the limit waited for it). The cmd.exe and PowerShell runs are tested on Windows as the sh ones are on the Mac and Linux. The user's rules read a run_with_secrets command as the shell that runs it does there too (`run::rules_call`: cmd.exe's grammar on Windows), and cmd.exe is started from System32 with the current folder off its search path (NoDefaultCurrentDirectoryInExePath). Both are tested on Windows: a program planted in the folder under a bare name, or as cmd.exe, doesn't run (with plain cmd.exe as the control that runs it). The end-to-end test (tests/password_managers.rs: the card, the fetch, the run, the scrubbing, grants and the private file) runs on Windows too, with a stand-in op.cmd. `bw unlock` takes the master password from a private file, removed once read, on every platform; its test fakes bw with a shell script, so it runs on the Mac and Linux."
-live = ["route settings:connections", "wait 400", "reveal secrets-1password-status", "count secrets-1password-status 1", "count secrets-keychain-status 1", "reveal secrets-bitwarden-status", "count secrets-bitwarden-status 1", "reveal secrets-bitwarden-secrets-status", "count secrets-bitwarden-secrets-status 1", "reveal secrets-keychain-setup", "click secrets-keychain-setup", "wait 400", "count secrets-sheet 1", "key escape", "wait 400", "count secrets-sheet 0"]
-how = { macos = "Trek's own secrets are Keychain items (`ref:NAME`) tied to the build that saved them; op, bw and bws are the vendors' CLIs, run by Trek with stdin closed and a time limit. A value is fetched only after the card's yes (or a grant), kept zeroed in memory, registered with every encoding a command might print (base64, percent, JSON, shell-quoted), and taken out of the command's output, Trek's logs and transcripts, and every tool result the Direct harness hands its model. Bitwarden's session key stays in Trek's memory until it quits.", windows = "Credential Manager in the Keychain's place; the CLIs and the card as on the Mac; commands run through cmd.exe and are read as cmd.exe reads them (see the note).", linux = "The Secret Service in the Keychain's place; otherwise as on the Mac." }
-code = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/reference.rs", "crates/trek-core/src/secrets/providers.rs", "crates/trek-core/src/secrets/run.rs", "crates/trek-core/src/secrets/hosts.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/settings_view/marketplace.rs", "crates/trek-app/src/thread_view.rs", "crates/trek-ipc/src/lib.rs", "crates/trek-mcp/src/orchestrate.rs", "crates/trek-agents/src/direct.rs"]
-tests = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/reference.rs", "crates/trek-core/src/secrets/providers.rs", "crates/trek-core/src/secrets/run.rs", "crates/trek-core/src/secrets/hosts.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-agents/src/direct.rs"]
+live = ["route settings:passwords", "wait 400", "count secrets-keychain-setup 1", "click secrets-keychain-setup", "wait 400", "count secrets-sheet 1", "key escape", "wait 400", "count secrets-sheet 0", "reveal secrets-more-managers", "click secrets-more-managers", "wait 400", "count secrets-managers-sheet 1", "count secrets-1password-status 1", "count secrets-bitwarden-status 1", "count secrets-bitwarden-secrets-status 1", "count secrets-doppler-status 1", "count secrets-infisical-status 1", "key escape", "wait 400", "count secrets-managers-sheet 0"]
+how = { macos = "Trek's own secrets are Keychain items (`ref:NAME`) tied to the build that saved them; op, bw, bws, doppler and infisical are the vendors' CLIs, run by Trek with stdin closed and a time limit. bws, doppler and infisical each run alone, in a folder made for that run, with no settings of the user's or an agent's read, and Trek downloads a pinned version of them (checked against its SHA-256) when the user asks. A value is fetched only after the card's yes (or a grant), kept zeroed in memory, registered with every encoding a command might print (base64, percent, JSON, shell-quoted), and taken out of the command's output, Trek's logs and transcripts, and every tool result the Direct harness hands its model. Bitwarden's session key stays in Trek's memory until it quits.", windows = "Credential Manager in the Keychain's place; the CLIs and the card as on the Mac; commands run through cmd.exe and are read as cmd.exe reads them (see the note).", linux = "The Secret Service in the Keychain's place; otherwise as on the Mac." }
+code = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/reference.rs", "crates/trek-core/src/secrets/providers.rs", "crates/trek-core/src/secrets/tools.rs", "crates/trek-core/src/secrets/bws.rs", "crates/trek-core/src/secrets/doppler.rs", "crates/trek-core/src/secrets/infisical.rs", "crates/trek-core/src/secrets/run.rs", "crates/trek-core/src/secrets/hosts.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/settings_view/marketplace.rs", "crates/trek-app/src/thread_view.rs", "crates/trek-ipc/src/lib.rs", "crates/trek-mcp/src/orchestrate.rs", "crates/trek-agents/src/direct.rs"]
+tests = ["crates/trek-core/src/secrets.rs", "crates/trek-core/src/secrets/reference.rs", "crates/trek-core/src/secrets/providers.rs", "crates/trek-core/src/secrets/tools.rs", "crates/trek-core/src/secrets/bws.rs", "crates/trek-core/src/secrets/doppler.rs", "crates/trek-core/src/secrets/infisical.rs", "crates/trek-core/src/secrets/run.rs", "crates/trek-core/src/secrets/hosts.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-agents/src/direct.rs"]
 
 [[feature]]
 id = "secret-grants-and-activity"
 area = "Agents"
-what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule; every request, answer, use and grant is in Settings › Connections › Activity, whose log is hash-chained and exports as CSV"
+what = "A secret's card can allow it in the project for an hour, until Trek quits, or always (one exact reference); a grant answers only at Auto or Full access, only to the hosts it was made for, never past a deny rule, and never for work Muse asked for, which asks each time. In a bot's thread the card allows it for that bot alone: in the owner's chats with it and on its schedule, below Auto only the exact command shown, never in a group, the staff's work or a chat app's conversation, and gone when the bot is removed; every request, answer, use and grant is in Settings › Passwords & Keys › Activity, whose log is hash-chained and exports as CSV"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route settings:connections", "wait 400", "reveal secrets-activity", "click secrets-activity", "wait 400", "count secrets-activity-sheet 1", "key escape", "wait 400", "count secrets-activity-sheet 0"]
+live = ["route settings:passwords", "wait 400", "reveal secrets-activity", "click secrets-activity", "wait 400", "count secrets-activity-sheet 1", "key escape", "wait 400", "count secrets-activity-sheet 0"]
 how = { macos = "Grants for an hour or until Trek quits live in memory; an \"always\" grant is saved in the settings, sealed with an HMAC under a key in the Keychain, so one written there by hand doesn't count. The log is `audit/connections.jsonl` in Trek's data folder, each line holding the hash of the one before and the last hash kept in the Keychain, so an edit or a cut is said on the Activity page; lines older than a year go.", windows = "As on the Mac, with Credential Manager holding the seal's key and the log's last hash.", linux = "As on the Mac, with the Secret Service." }
-code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-core/src/settings.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/thread_view.rs"]
-tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-app/tests/password_managers.rs"]
+code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-core/src/settings.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/settings_view/password_managers.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/thread_view.rs"]
+tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/secrets/audit.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-app/tests/bot_secrets.rs", "crates/trek-app/tests/bot_gateway.rs", "crates/trek-app/tests/bot_staff.rs"]
+
+[[feature]]
+id = "bot-secret-grants"
+area = "Notes"
+what = "A secret's card in a bot's thread can allow it for that bot alone, for an hour, until Trek quits or always: in the owner's chats with it and on its schedule, below Auto only the exact command shown. A group, the staff's work, a conversation a chat app or a plugin wrote in and work Muse asked for ask each time. It's revoked in the bot's settings or in Settings › Passwords & Keys › Activity, and goes with the bot"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "click bot-open-*", "wait 600", "click deny", "wait 400", "secret-use-demo", "wait 800", "count allow-bot 1", "count secret-for-bot 1", "count allow-project 0", "click allow-bot", "wait 400", "key down", "key down", "key enter", "wait 1500", "count deny 0", "secret-use-demo", "wait 1500", "count deny 0", "route bots", "wait 400", "bots group", "wait 400", "click group-open*", "wait 600", "secret-use-demo", "wait 800", "count deny 1", "count allow-bot 0", "count secret-for-bot 0", "click deny", "wait 400", "route bots", "wait 400", "bots pick 2", "wait 400", "click bot-header", "wait 600", "reveal-in bot-settings bot-secrets", "click bot-secret-revoke#0", "wait 400", "count bot-secrets 0", "click bot-settings-close", "wait 300"]
+code = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/thread_view.rs"]
+tests = ["crates/trek-core/src/secrets/grants.rs", "crates/trek-app/tests/bot_secrets.rs", "crates/trek-app/tests/bot_gateway.rs", "crates/trek-app/tests/bot_staff.rs"]
 
 [[feature]]
 id = "link-payments"
@@ -2026,6 +2061,31 @@ live = ["route settings:connections", "wait 400", "reveal link-status", "count l
 how = { macos = "Stripe's link-cli 1.7.1, downloaded only when the user presses Connect and checked against the SHA-256 Trek pins (Apple silicon: Stripe's binary; Intel: the npm package under Trek's own Node, checked against its integrity), and checked again before each run (remembered by the file's size, modification and change times, inode and device; a changed one is deleted, so Link must be connected again). Link's session is a Keychain item, written to a private file for one call at a time and read back, as Link rotates its refresh token; Trek never runs `auth status`, the CLI's MCP mode, approval policies or delegated approval. Agents get `trek-mcp remote trek-link`. A purchase is created with Link's approval held back, read back, checked against Trek's sealed limits (what was spent and is awaiting approval, and the newest limits' generation, are kept in the Keychain so neither an old limits file nor a trimmed log can be put back), shown on a card that can't be allowed for the session, confirmed with Touch ID, then sent for Link's approval. The card is written by link-cli to a private file, read into memory, overwritten and deleted; it is filled only into the approved merchant's page and Stripe's, Shopify's or Adyen's payment frames, after which it leaves Trek's memory. Every step is in the Activity log.", windows = "No row: the Browser fills no payment fields there (see the note). Built for it as on the Mac, except that link-cli is hashed before every run, not remembered (Windows' metadata through std has no change time a process can't set), and the downloaded binary needs no executable bit.", linux = "No row, as on Windows; link-cli's check is remembered as on the Mac." }
 code = ["crates/trek-core/src/payments.rs", "crates/trek-core/src/payments/link.rs", "crates/trek-core/src/payments/limits.rs", "crates/trek-core/src/payments/region.rs", "crates/trek-app/src/workspace/purchase.rs", "crates/trek-app/src/presence.rs", "crates/trek-app/src/panels/browser/payments.rs", "crates/trek-app/src/settings_view/link.rs"]
 tests = ["crates/trek-core/src/payments.rs", "crates/trek-core/src/payments/link.rs", "crates/trek-core/src/payments/limits.rs", "crates/trek-app/src/workspace/purchase.rs", "crates/trek-app/src/panels/browser/payments.rs", "crates/trek-app/src/settings_view/link.rs", "crates/trek-app/tests/link_payments.rs"]
+
+[[feature]]
+id = "browser-fill-secret"
+area = "Browser"
+what = "Agents have Trek fill a sign-in's user name, password or one-time code by reference (browser_fill_secret): a login saved in Trek's Browser (vault://site/account) or a password manager's, after the user's OK on a card that names the page; the agent never sees the value"
+macos = "yes"
+windows = "no"
+linux = "no"
+live_macos = ["route settings:passwords", "wait 800", "reveal browser-passwords", "count browser-passwords 1"]
+how = { macos = "The Browser gives WebKit's own origin of the page, never the agent's word for it. Trek's script, in a world the page can't reach, checks the field first (top frame, visible, the kind named), then the card asks; a saved login also asks for Touch ID each time. The page and field are checked again when the value is in hand, and it goes in as a fill of the user's does: taken out of every tool's answer after that, with scripts and screenshots of that page asked about. Only on https or this computer's own servers, and a saved login only where the Browser itself would offer it. A field that shows its text takes only a reference named for it. A grant covers one field kind on one https origin. tests/password_managers.rs covers the card, the grants and the vault; fixtures/passwords_check.py does it live.", windows = "Not there: see the note." }
+note = "Windows and Linux: the tool isn't offered, as Trek's Browser fills no sign-ins there (see browser-passwords: WebView2 and WebKitGTK each need a script world of their own)."
+code = ["crates/trek-app/src/panels/browser/agent.rs", "crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-ipc/src/browser.rs"]
+tests = ["crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-app/src/panels/browser/fixtures/passwords_check.py"]
+
+[[feature]]
+id = "shop"
+area = "Agents"
+what = "Shop in Settings › Connections › Payments (off until turned on, no sign-in): agents search products at shops on Shopify, ask shops questions and put together a cart or a checkout; after the user's OK on a card with Shop's own figures, the shop's checkout opens in Trek's Browser, where the user pays and no agent can read or act"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route settings:connections", "wait 400", "reveal shop-status", "count shop-status 1", "count shop-switch 1"]
+how = { macos = "Trek asks mcp.shop.com itself and gives agents thirteen tools of its own (`trek-mcp remote trek-shop`), none of which orders, pays, signs in or takes a name, address, email or card: an argument that isn't in a tool's schema is refused before anything is sent. A cart's or checkout's key stays in Trek's memory and the agent has a handle (checkout:3). The handoff reads the checkout from Shop again for its card, asked every time at every level and never for the session; the page then opens in a tab that is the user's alone. It's read once more after the yes and refused if it changed. An agent that buys through the Browser itself is asked about every time too (`purchase_ask`). Bots don't get it. Trek never learns whether the user paid.", windows = "As on the Mac.", linux = "As on the Mac." }
+code = ["crates/trek-core/src/payments/shop.rs", "crates/trek-app/src/workspace/shop.rs", "crates/trek-app/src/panels/browser/checkout.rs", "crates/trek-app/src/settings_view/shop.rs"]
+tests = ["crates/trek-core/src/payments/shop.rs", "crates/trek-app/src/workspace/shop.rs", "crates/trek-app/src/panels/browser/checkout.rs", "crates/trek-app/src/settings_view/shop.rs", "crates/trek-app/tests/shop.rs"]
 
 [[feature]]
 id = "lean-requests"
@@ -2482,10 +2542,396 @@ what = "Bots: a message page of bots with characters, a memory per bot kept on t
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route bots", "wait 300", "bots demo", "wait 600", "count open-bots 1", "count bot-row-* 10+", "count bots-needing-you 1", "count bot-composer 1", "count bot-state-needs-you 1", "count bot-result-* 1", "click bot-board", "wait 400", "count bot-column-head* 4", "click bot-board", "wait 400", "click bot-header", "wait 400", "count bot-settings 1", "count bot-avatar* 8+", "reveal-in bot-settings bot-memory", "count memory-note* 1+", "click bot-settings-close", "wait 300", "click bot-browser", "wait 1500", "count browser-tab-bot* 1", "bots pick 5", "wait 400", "count bot-chat-pair 1", "bots tg say mock:say It was the signing step.", "wait 2500", "count bot-chat-answered 1", "bots tg fresh", "wait 400", "count bot-pair-card 1+", "count bot-composer 0", "bots group", "wait 400", "count group-chat 1", "count group-row-* 1", "count group-handed* 1+", "scroll group-messages 3000", "wait 300", "count group-out* 1+", "bots pick 8", "wait 400", "click bot-message-input", "type Live reply check", "key enter", "wait 1000", "count bot-state-working 1", "bots grok forge Forged answer", "wait 500", "count bot-state-working 1", "bots grok answer Verified reply **plain text** <script>", "wait 600", "count bot-state-working 0", "click bot-header", "wait 300", "reveal-in bot-settings bot-replies-off", "count bot-replies-off 1", "reveal-in bot-settings bot-replies-copy", "count bot-replies-copy 1", "click bot-settings-close", "wait 300", "count bot-chat 1"]
+live = ["route bots", "wait 300", "bots demo", "wait 600", "count open-bots 1", "count bot-row-* 10+", "count bots-needing-you 1", "count bot-composer 1", "count bot-state-needs-you 1", "count bot-result-* 1", "click bot-board", "wait 400", "count bot-column-head* 4", "click bot-board", "wait 400", "click bot-header", "wait 400", "count bot-settings 1", "count bot-avatar* 8+", "reveal-in bot-settings bot-memory", "count memory-note* 1+", "click bot-settings-close", "wait 300", "click bot-browser", "wait 1500", "count browser-tab-bot* 1", "tools off", "wait 300", "bots pick 5", "wait 400", "count bot-chat-pair 1", "bots tg say mock:say It was the signing step.", "wait 2500", "count bot-chat-answered 1", "bots tg fresh", "wait 400", "count bot-pair-card 1+", "count bot-composer 0", "bots group", "wait 400", "count group-chat 1", "count group-row-* 1", "count group-handed* 1+", "scroll group-messages 3000", "wait 300", "count group-out* 1+", "bots pick 8", "wait 400", "click bot-message-input", "type Live reply check", "key enter", "wait 1000", "count bot-state-working 1", "bots grok forge Forged answer", "wait 500", "count bot-state-working 1", "bots grok answer Verified reply **plain text** <script>", "wait 600", "count bot-state-working 0", "click bot-header", "wait 300", "reveal-in bot-settings bot-replies-off", "count bot-replies-off 1", "reveal-in bot-settings bot-replies-copy", "count bot-replies-copy 1", "click bot-settings-close", "wait 300", "count bot-chat 1"]
 how = { macos = "Credentials in the login keychain. Each Trek bot browses in a WebKit data store of its own (`dataStoreForIdentifier:`, macOS 14; on macOS 13 one that lasts until Trek quits), removed with the bot.", windows = "Credentials in Credential Manager (`keychain`). Each Trek bot browses in a WebView2 data folder of its own beside the user's (`bots::browser_profile_dir`), removed with the bot.", linux = "Credentials in the Secret Service (`keychain`). Each Trek bot browses on a WebKitGTK context with a data folder of its own (`bots::browser_profile_dir`), removed with the bot." }
-code = ["crates/trek-core/src/bots/mod.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/bots/memory.rs", "crates/trek-app/src/workspace/bots.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-app/src/workspace/bot_memory.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/src/bots/chat_app.rs"]
-tests = ["crates/trek-core/src/bots/telegram.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/manus.rs", "crates/trek-core/src/bots/responses.rs", "crates/trek-core/src/bots/custom.rs", "crates/trek-core/src/bots/grok_bot.rs", "crates/trek-core/src/bots/store.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/tests/bot_gateway.rs"]
+code = ["crates/trek-core/src/bots/mod.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/fold.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/bots/memory.rs", "crates/trek-app/src/workspace/bots.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-app/src/workspace/bot_memory.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/src/bots/chat_app.rs"]
+tests = ["crates/trek-app/tests/bot_narrow.rs", "crates/trek-core/src/bots/telegram.rs", "crates/trek-core/src/bots/mausbot.rs", "crates/trek-core/src/bots/manus.rs", "crates/trek-core/src/bots/responses.rs", "crates/trek-core/src/bots/custom.rs", "crates/trek-core/src/bots/grok_bot.rs", "crates/trek-core/src/bots/store.rs", "crates/trek-core/src/bots/group.rs", "crates/trek-core/src/bots/memory.rs", "crates/trek-app/src/bots.rs", "crates/trek-app/src/bots/group.rs", "crates/trek-app/src/workspace/bot_groups.rs", "crates/trek-core/src/bots/gateway.rs", "crates/trek-core/src/bots/telegram/chat.rs", "crates/trek-app/src/workspace/bot_gateway.rs", "crates/trek-app/tests/bot_gateway.rs"]
+
+[[feature]]
+id = "own-record"
+area = "Notes"
+what = "Trek goes by what it wrote itself: a phone, a bot, more access for a bot or a permission rule that another program puts in Trek's files waits until the owner says it's theirs, with one line in the sidebar and one sheet to answer in"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "count seal-notice 0", "bots outside all", "wait 400", "count seal-notice 1", "click seal-notice-review", "wait 300", "count seal-row* 3", "click seal-drop#0", "wait 300", "count seal-row* 2", "click seal-drop#0", "wait 300", "click seal-drop#0", "wait 400", "count seal-notice 0", "count seal-review 0"]
+how = { macos = "The hash of Trek's record is in the data protection keychain on a released build, which no other program can read, change or delete.", windows = "In the Credential Manager, where any program of the same user can write: it catches a file that was edited, restored or lost, not a program written to change both (docs/ground-worker.md).", linux = "In the secret service, as on Windows; with none running, Trek goes by its files." }
+note = "Four of its tests make what only a Unix can: a pipe, a link and a folder nobody may write in, and the lock a Mac puts on a file. The rest run on all three."
+code = ["crates/trek-core/src/seal/mod.rs", "crates/trek-core/src/seal/facts.rs", "crates/trek-core/src/store/levels.rs", "crates/trek-core/src/keychain.rs", "crates/trek-remote/src/pairing.rs", "crates/trek-app/src/workspace/seals.rs", "crates/trek-app/src/seal_review.rs"]
+tests = ["crates/trek-core/src/seal/tests.rs", "crates/trek-core/src/store/levels.rs", "crates/trek-core/src/keychain.rs", "crates/trek-remote/tests/vouched.rs", "crates/trek-app/tests/seals.rs"]
+
+[[feature.promise]]
+what = "What another program writes in Trek's files for a bot doesn't count: it runs as the owner left it, and the change waits for them"
+macos = "crates/trek-app/tests/seals.rs::a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it"
+windows = "crates/trek-app/tests/seals.rs::a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it"
+linux = "crates/trek-app/tests/seals.rs::a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it"
+
+[[feature.promise]]
+what = "A phone or a bot added to Trek's files by something else does nothing until the owner says it's theirs"
+macos = "crates/trek-app/tests/seals.rs::a_planted_bot_and_phone_do_nothing_until_the_owner_says"
+windows = "crates/trek-app/tests/seals.rs::a_planted_bot_and_phone_do_nothing_until_the_owner_says"
+linux = "crates/trek-app/tests/seals.rs::a_planted_bot_and_phone_do_nothing_until_the_owner_says"
+
+[[feature.promise]]
+what = "A phone the owner unpaired doesn't come back with an old copy of the file"
+macos = "crates/trek-app/tests/seals.rs::an_unpaired_phone_doesnt_come_back_with_an_old_file"
+windows = "crates/trek-app/tests/seals.rs::an_unpaired_phone_doesnt_come_back_with_an_old_file"
+linux = "crates/trek-app/tests/seals.rs::an_unpaired_phone_doesnt_come_back_with_an_old_file"
+
+[[feature.promise]]
+what = "Deleting Trek's record isn't taken for a first start, and no bot or phone is lost"
+macos = "crates/trek-app/tests/seals.rs::a_deleted_seal_isnt_a_first_run_and_nothing_is_lost"
+windows = "crates/trek-app/tests/seals.rs::a_deleted_seal_isnt_a_first_run_and_nothing_is_lost"
+linux = "crates/trek-app/tests/seals.rs::a_deleted_seal_isnt_a_first_run_and_nothing_is_lost"
+
+[[feature.promise]]
+what = "An update keeps every phone and bot and asks nothing"
+macos = "crates/trek-app/tests/seals.rs::an_update_keeps_everything_and_asks_nothing"
+windows = "crates/trek-app/tests/seals.rs::an_update_keeps_everything_and_asks_nothing"
+linux = "crates/trek-app/tests/seals.rs::an_update_keeps_everything_and_asks_nothing"
+
+[[feature]]
+id = "bot-staff"
+area = "Notes"
+what = "Staff: the owner's bots working together. The owner asks the lead (a Trek bot that only reads); it hands parts to the others, each works in a thread of its own at its own access, their answers go back to the lead alone, quoted, and it reports. The Staff page shows who asked whom and who is waiting, with role names, Pause staff, the day's limits and a trail of every message and refusal"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "click staff-row", "wait 400", "count staff-start 1", "click staff-choose", "wait 300", "count staff-form 1", "count staff-pick* 5+", "click staff-cancel", "bots staff demo", "wait 400", "count staff-hello 1", "bots staff ask mock:staff Wren=mock:say Nine people asked | Quill=mock:staff Maple=You do it | Scout=Look for three posts", "wait 4000", "count task-allow 1", "click task-allow", "wait 1500", "count request-top* 1", "count task-gist* 3", "bots grok answer Three posts found", "wait 2500", "count request-report 1", "click staff-tab#1", "wait 400", "count trail-row* 8+", "click staff-tab#0", "wait 300", "bots staff ask mock:staff Wren=mock:long 600s", "wait 3000", "bots staff spent Wren=5.2", "wait 800", "count staff-limit 1", "click staff-limit-action", "wait 800", "count staff-limit 0", "click staff-pause", "wait 1000", "count staff-paused 1", "click staff-pause", "wait 800", "count staff-paused 0", "bots staff busy", "wait 500", "count task-allow 1", "count request-top* 2", "bots staff clear", "wait idle 5000"]
+code = ["crates/trek-core/src/staff/bus.rs", "crates/trek-core/src/staff/trail.rs", "crates/trek-ipc/src/staff.rs", "crates/trek-app/src/bots/staff.rs", "crates/trek-app/src/workspace/bot_staff.rs", "crates/trek-app/src/workspace/bot_access.rs"]
+tests = ["crates/trek-core/src/staff/bus.rs", "crates/trek-core/src/staff/trail.rs", "crates/trek-ipc/src/staff.rs", "crates/trek-app/src/workspace/bot_staff.rs", "crates/trek-app/tests/bot_staff.rs"]
+
+[[feature.promise]]
+what = "A request goes out to three bots and comes back, each answer to the lead alone, and a forged answer isn't one"
+macos = "crates/trek-app/tests/bot_staff.rs::a_request_goes_out_to_three_bots_and_comes_back"
+windows = "crates/trek-app/tests/bot_staff.rs::a_request_goes_out_to_three_bots_and_comes_back"
+linux = "crates/trek-app/tests/bot_staff.rs::a_request_goes_out_to_three_bots_and_comes_back"
+
+[[feature.promise]]
+what = "Only the lead hands out work: a bot that tries is refused, and the trail says so"
+macos = "crates/trek-app/tests/bot_staff.rs::a_bot_that_hands_work_on_is_refused"
+windows = "crates/trek-app/tests/bot_staff.rs::a_bot_that_hands_work_on_is_refused"
+linux = "crates/trek-app/tests/bot_staff.rs::a_bot_that_hands_work_on_is_refused"
+
+[[feature.promise]]
+what = "Pause staff stops every bot on it in the middle, and Resume picks up what they were doing"
+macos = "crates/trek-app/tests/bot_staff.rs::pause_staff_stops_everyone_and_resume_picks_it_up"
+windows = "crates/trek-app/tests/bot_staff.rs::pause_staff_stops_everyone_and_resume_picks_it_up"
+linux = "crates/trek-app/tests/bot_staff.rs::pause_staff_stops_everyone_and_resume_picks_it_up"
+
+[[feature.promise]]
+what = "A bot stops at its day's limit, and all of them at theirs, until the owner allows more"
+macos = "crates/trek-app/tests/bot_staff.rs::a_days_limit_stops_who_reached_it_until_the_owner_allows_more"
+windows = "crates/trek-app/tests/bot_staff.rs::a_days_limit_stops_who_reached_it_until_the_owner_allows_more"
+linux = "crates/trek-app/tests/bot_staff.rs::a_days_limit_stops_who_reached_it_until_the_owner_allows_more"
+
+[[feature.promise]]
+what = "Being asked by another bot gives a bot nothing it wasn't given, and the lead only reads"
+macos = "crates/trek-app/tests/bot_staff.rs::the_lead_only_reads_and_nobody_gains_by_being_asked"
+windows = "crates/trek-app/tests/bot_staff.rs::the_lead_only_reads_and_nobody_gains_by_being_asked"
+linux = "crates/trek-app/tests/bot_staff.rs::the_lead_only_reads_and_nobody_gains_by_being_asked"
+
+[[feature.promise]]
+what = "Another bot's words, and addresses in them, are never passed on to a bot"
+macos = "crates/trek-app/tests/bot_staff.rs::another_bots_words_never_go_on_to_a_bot"
+windows = "crates/trek-app/tests/bot_staff.rs::another_bots_words_never_go_on_to_a_bot"
+linux = "crates/trek-app/tests/bot_staff.rs::another_bots_words_never_go_on_to_a_bot"
+
+[[feature.promise]]
+what = "What comes from outside reaches the lead only quoted in an answer: no connections, no web, no other thread's transcript"
+macos = "crates/trek-app/tests/bot_staff.rs::the_lead_hears_the_outside_only_in_answers"
+windows = "crates/trek-app/tests/bot_staff.rs::the_lead_hears_the_outside_only_in_answers"
+linux = "crates/trek-app/tests/bot_staff.rs::the_lead_hears_the_outside_only_in_answers"
+
+[[feature.promise]]
+what = "A bot that runs over its limit is stopped in the middle of its turn"
+macos = "crates/trek-app/tests/bot_staff.rs::a_bot_is_stopped_in_the_middle_of_a_turn_that_runs_over"
+windows = "crates/trek-app/tests/bot_staff.rs::a_bot_is_stopped_in_the_middle_of_a_turn_that_runs_over"
+linux = "crates/trek-app/tests/bot_staff.rs::a_bot_is_stopped_in_the_middle_of_a_turn_that_runs_over"
+
+[[feature.promise]]
+what = "A removed bot stops, and its staff threads keep nothing of the owner's"
+macos = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
+windows = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
+linux = "crates/trek-app/tests/bot_staff.rs::a_removed_bots_thread_has_nothing_of_the_owners"
+
+[[feature.promise]]
+what = "No bot reads, starts or messages a thread Muse started, or one made from it"
+macos = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+windows = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+linux = "crates/trek-app/tests/muse_control.rs::no_bot_reads_starts_or_messages_a_thread_of_its"
+
+[[feature.promise]]
+what = "Muse hears nothing of the staff's threads"
+macos = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+windows = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+linux = "crates/trek-app/tests/muse_control.rs::it_never_reaches_the_staffs_threads"
+
+[[feature.promise]]
+what = "Muse hears nothing of a bot's threads once the bot or its group is removed"
+macos = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+windows = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+linux = "crates/trek-app/tests/muse_control.rs::a_bots_threads_stay_unknown_to_it_once_the_bot_is_gone"
+
+[[feature.promise]]
+what = "A trail or a staff file changed outside Trek says so, and loosens nothing"
+macos = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
+windows = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
+linux = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_changed"
+
+[[feature]]
+id = "staff-digest"
+area = "Notes"
+what = "The staff's product digest: on a schedule Trek reads the owner's Sentry, App Store Connect and GitHub through their connections, with reading calls only, takes out private details by rule and gives a short text to the bot with the role Marketing & R&D, after the owner's OK when that's a routine outside Trek. Posts that bot drafts wait over the requests with Copy and a button that opens the place; Trek posts none"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "click staff-row", "wait 400", "bots staff demo", "wait 400", "click staff-tab#2", "wait 400", "count staff-digest 1", "click staff-tab#0", "bots staff digest drafts", "wait 2000", "count draft-text* 2", "count draft-open* 2", "count task-allow 1", "count task-text 1", "click draft-done#0", "wait 400", "count draft-text* 1", "click task-decline", "wait 600", "count task-allow 0", "click staff-tab#2", "wait 400", "count digest-on* 2+", "count digest-unasked 1", "count digest-make 1", "click staff-tab#0", "bots staff clear", "wait idle 5000"]
+how = { macos = "App Store Connect is read through asc-mcp, as its connection is.", windows = "Sentry and GitHub: App Store Connect's connection is the Mac's alone, so it isn't among the places.", linux = "Sentry and GitHub: App Store Connect's connection is the Mac's alone, so it isn't among the places." }
+code = ["crates/trek-core/src/staff/digest.rs", "crates/trek-core/src/staff/redact.rs", "crates/trek-core/src/staff/drafts.rs", "crates/trek-core/src/staff/writer.rs", "crates/trek-app/src/workspace/staff_digest.rs", "crates/trek-app/src/bots/digest.rs"]
+tests = ["crates/trek-core/src/staff/digest.rs", "crates/trek-core/src/staff/redact.rs", "crates/trek-core/src/staff/drafts.rs", "crates/trek-core/src/staff/writer.rs", "crates/trek-app/src/workspace/staff_digest.rs", "crates/trek-app/tests/staff_digest.rs"]
+
+[[feature.promise]]
+what = "A digest waits for the owner's OK and goes out word for word as it was shown, less the names, addresses, paths and keys in the errors, reviews and issues it's from"
+macos = "crates/trek-app/tests/staff_digest.rs::a_digest_waits_for_the_owner_and_goes_as_it_was_shown"
+windows = "crates/trek-app/tests/staff_digest.rs::a_digest_waits_for_the_owner_and_goes_as_it_was_shown"
+linux = "crates/trek-app/tests/staff_digest.rs::a_digest_waits_for_the_owner_and_goes_as_it_was_shown"
+
+[[feature.promise]]
+what = "A time that's due makes one digest, over sleep and a restart"
+macos = "crates/trek-app/tests/staff_digest.rs::what_is_due_is_made_once"
+windows = "crates/trek-app/tests/staff_digest.rs::what_is_due_is_made_once"
+linux = "crates/trek-app/tests/staff_digest.rs::what_is_due_is_made_once"
+
+[[feature.promise]]
+what = "Five hundred new issues are one short digest"
+macos = "crates/trek-app/tests/staff_digest.rs::five_hundred_issues_are_one_short_digest"
+windows = "crates/trek-app/tests/staff_digest.rs::five_hundred_issues_are_one_short_digest"
+linux = "crates/trek-app/tests/staff_digest.rs::five_hundred_issues_are_one_short_digest"
+
+[[feature.promise]]
+what = "Drafts wait for the owner, open only places Trek knows, and nothing is posted"
+macos = "crates/trek-app/tests/staff_digest.rs::drafts_wait_for_the_owner_and_nothing_is_posted"
+windows = "crates/trek-app/tests/staff_digest.rs::drafts_wait_for_the_owner_and_nothing_is_posted"
+linux = "crates/trek-app/tests/staff_digest.rs::drafts_wait_for_the_owner_and_nothing_is_posted"
+
+[[feature]]
+id = "bots-muse"
+area = "Notes"
+what = "Muse (Meta's agent) in Bots: muse.ai itself, full size in the bot's page, in a browser profile of its own that the person signs in to once; sign-in windows and redirects stay in Trek, links out open in the default browser, files come down and go up, the microphone is asked for, and it follows Trek's theme"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 4000", "count bot-row-* 1+", "count muse-page 1", "count muse-reload 1", "count browser-new-tab 0", "muse expect loaded", "click bot-settings-open", "wait 400", "count bot-settings 1", "click bot-settings-close"]
+how = { macos = "The profile is a WebKit data store of its own (macOS 14; on macOS 13 one that lasts until Trek quits). The bar over a sign-in page has the Browser's passkey and Passwords buttons.", windows = "The profile is a WebView2 data folder of its own, with no extensions. Passkeys are Windows Hello's, asked by WebView2 itself.", linux = "The profile is a WebKitGTK context with a data folder of its own. A sign-in window can't post back to the page that opened it (`window.opener`), as in the Browser; muse.ai signs in on its own page, and passkeys aren't offered there, as WebKitGTK has none." }
+note = "Only the stand-in page and the signed-out muse.ai are ever driven: Meta has no API to message Muse, and its terms rule out automating it."
+code = ["crates/trek-core/src/bots/muse.rs", "crates/trek-core/src/bots/profiles.rs", "crates/trek-app/src/bots/muse.rs", "crates/trek-app/src/panels/browser/site.rs", "crates/trek-app/src/workspace/bot_muse.rs"]
+tests = ["crates/trek-core/src/bots/muse.rs", "crates/trek-app/src/bots/muse.rs", "crates/trek-app/src/panels/browser/site.rs", "crates/trek-app/tests/bot_muse.rs"]
+
+[[feature.promise]]
+what = "No agent's browser tool reads or drives Muse's page, and its sign-in opens in no other tab"
+macos = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+windows = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+linux = "crates/trek-app/tests/bot_muse.rs::no_agent_tool_reads_or_drives_muses_page"
+
+[[feature.promise]]
+what = "Removing Muse deletes its sign-in here"
+macos = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_leaves_the_phone"
+windows = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_leaves_the_phone"
+linux = "crates/trek-app/tests/bot_muse.rs::removing_muse_takes_its_sign_in_and_leaves_the_phone"
+
+[[feature.promise]]
+what = "A link out of Muse's page opens in the default browser, and a sign-in page's links stay"
+macos = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+windows = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+linux = "crates/trek-app/src/panels/browser/site.rs::a_sites_links_out_leave_only_from_its_own_pages"
+
+[[feature]]
+id = "bots-muse-control"
+area = "Notes"
+what = "Muse can use Trek (a custom connector, through a small Worker in the person's own Cloudflare account that Trek connects out to): off until turned on, and then it looks only, at the projects switched on (or all of them) and, by a switch of its own, the notes; set up by Deploy, which runs wrangler in a terminal in its settings and fills in the address; let further, it does nearly all the iPhone app can: what can be undone with a card or, running Trek, at once with an Undo in its Activity, and everything else (more access, deleting, git, connections, bots, rules, what leaves the computer) with a yes on a card every time; it's answered in plain sentences that say who waits for the person and where to answer, for a chat on a phone; the iPhone's Bots shows how it stands and turns it off (docs/muse.md)"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots muse https://example.com/", "wait 1000", "click bot-settings-open", "wait 400", "reveal-in bot-settings muse-on", "click muse-on", "wait 300", "count muse-error 1", "click muse-deploy", "wait 300", "count muse-terminal 1", "click muse-deploy-stop", "wait 300", "count muse-terminal 0", "click muse-worker", "type http://127.0.0.1:9", "click muse-on", "wait 1500", "count muse-state 1", "reveal-in bot-settings muse-mode", "count muse-mode 1", "reveal-in bot-settings muse-off", "click muse-off", "wait 300", "count muse-on 1", "click bot-settings-close"]
+how = { macos = "The keys are in the keychain, tied to the build: after an update macOS asks once (Allow access). A copied key is kept out of clipboard history and cleared after a minute.", windows = "The keys are in Credential Manager. A copied key is cleared after a minute.", linux = "The keys are in the Secret Service. A copied key is cleared after a minute." }
+note = "Checked against the Worker in `wrangler dev` and an MCP client in Muse's place (`fixtures/muse_control.py`), never muse.ai. Deploy was run with the real wrangler against a stand-in for Cloudflare, on a Mac; Windows runs the same command in PowerShell."
+code = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_tools.rs", "crates/trek-core/src/bots/muse_says.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-core/src/bots/muse_worker/worker.js", "crates/trek-remote/src/muse_policy.rs", "crates/trek-app/src/workspace/muse_control.rs", "crates/trek-app/src/workspace/muse_looks.rs", "crates/trek-app/src/workspace/muse_deeds.rs", "crates/trek-app/src/composer/muse_chip.rs", "crates/trek-app/src/bots/muse_settings.rs", "crates/trek-app/src/bots/muse_deploy.rs", "crates/trek-app/src/remote/muse.rs"]
+tests = ["crates/trek-core/src/bots/muse_control.rs", "crates/trek-core/src/bots/muse_says.rs", "crates/trek-core/src/bots/muse_link.rs", "crates/trek-remote/src/muse_policy/tests.rs", "crates/trek-app/tests/muse_control.rs", "crates/trek-app/tests/muse_control/deeds.rs", "crates/trek-app/tests/muse_control/hostile.rs", "crates/trek-agents/tests/rules_live.rs"]
+
+[[feature.promise]]
+what = "Muse can do nothing until it's turned on, and then only read, in no project until one is switched on"
+macos = "crates/trek-app/tests/muse_control.rs::its_off_until_turned_on_and_then_reads_only_and_nowhere"
+windows = "crates/trek-app/tests/muse_control.rs::its_off_until_turned_on_and_then_reads_only_and_nowhere"
+linux = "crates/trek-app/tests/muse_control.rs::its_off_until_turned_on_and_then_reads_only_and_nowhere"
+
+[[feature.promise]]
+what = "A thread Muse starts waits for a yes to its exact words, runs marked as Muse's, and at no more than asking first unless the card said so"
+macos = "crates/trek-app/tests/muse_control.rs::a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses"
+windows = "crates/trek-app/tests/muse_control.rs::a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses"
+linux = "crates/trek-app/tests/muse_control.rs::a_start_waits_on_a_card_with_its_exact_words_and_runs_as_muses"
+
+[[feature.promise]]
+what = "Running Trek, Muse starts threads unasked only at asking first, and they still ask before edits and commands, whatever the person's rules allow"
+macos = "crates/trek-app/tests/muse_control.rs::running_trek_it_starts_and_messages_its_own_unasked_and_they_still_ask"
+windows = "crates/trek-app/tests/muse_control.rs::running_trek_it_starts_and_messages_its_own_unasked_and_they_still_ask"
+linux = "crates/trek-app/tests/muse_control.rs::running_trek_it_starts_and_messages_its_own_unasked_and_they_still_ask"
+
+[[feature.promise]]
+what = "What an approval is for reaches Muse in a few plain words at most, with no value, path or password-shaped word"
+macos = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+windows = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+linux = "crates/trek-core/src/bots/muse_control.rs::an_approval_is_told_of_in_a_few_plain_words"
+
+[[feature.promise]]
+what = "On Ask me first, a message from Muse is asked about every time, with the access its thread has"
+macos = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
+windows = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
+linux = "crates/trek-app/tests/muse_control.rs::a_message_is_asked_about_every_time_and_says_what_it_could_do"
+
+[[feature.promise]]
+what = "A long request from Muse is read to its end before Allow takes it"
+macos = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
+windows = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
+linux = "crates/trek-app/tests/muse_control.rs::a_long_request_is_read_to_its_end_before_its_allowed"
+
+[[feature.promise]]
+what = "A phone or another computer that doesn't say it showed all of Muse's request can't allow it"
+macos = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+windows = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+linux = "crates/trek-app/tests/muse_control.rs::a_device_that_didnt_show_it_all_cant_allow_it"
+
+[[feature.promise]]
+what = "A question from Muse puts no card up, a message one, and a start one, then one for each thing its agent asks"
+macos = "crates/trek-app/tests/muse_control.rs::how_many_yeses_each_thing_takes"
+windows = "crates/trek-app/tests/muse_control.rs::how_many_yeses_each_thing_takes"
+linux = "crates/trek-app/tests/muse_control.rs::how_many_yeses_each_thing_takes"
+
+[[feature.promise]]
+what = "Muse is told to send the person only where the yes can be given: the Mac, and a phone whose Trek can give it"
+macos = "crates/trek-app/tests/muse_control.rs::where_to_say_yes_is_where_it_can_be_said"
+windows = "crates/trek-app/tests/muse_control.rs::where_to_say_yes_is_where_it_can_be_said"
+linux = "crates/trek-app/tests/muse_control.rs::where_to_say_yes_is_where_it_can_be_said"
+
+[[feature.promise]]
+what = "What became of a start is there to ask after, the ones turned down and unanswered too"
+macos = "crates/trek-app/tests/muse_control.rs::what_became_of_a_start_is_there_to_ask_after"
+windows = "crates/trek-app/tests/muse_control.rs::what_became_of_a_start_is_there_to_ask_after"
+linux = "crates/trek-app/tests/muse_control.rs::what_became_of_a_start_is_there_to_ask_after"
+
+[[feature.promise]]
+what = "Muse's threads have none of Trek's tools and stay at asking first, with Muse removed too, until the person picks more for one"
+macos = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_until_the_person_says_otherwise"
+windows = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_until_the_person_says_otherwise"
+linux = "crates/trek-app/tests/muse_control.rs::its_threads_stay_held_without_it_until_the_person_says_otherwise"
+
+[[feature.promise]]
+what = "A phone is never sent the Worker's address or either of Muse's keys"
+macos = "crates/trek-app/tests/muse_control.rs::the_phone_sees_how_it_stands_and_never_the_way_in"
+windows = "crates/trek-app/tests/muse_control.rs::the_phone_sees_how_it_stands_and_never_the_way_in"
+linux = "crates/trek-app/tests/muse_control.rs::the_phone_sees_how_it_stands_and_never_the_way_in"
+
+[[feature.promise]]
+what = "A phone turns Muse off at once, and can give it nothing more"
+macos = "crates/trek-app/tests/muse_control.rs::the_phone_turns_it_off_at_once_and_can_do_no_more"
+windows = "crates/trek-app/tests/muse_control.rs::the_phone_turns_it_off_at_once_and_can_do_no_more"
+linux = "crates/trek-app/tests/muse_control.rs::the_phone_turns_it_off_at_once_and_can_do_no_more"
+
+[[feature.promise]]
+what = "Turned off, what Muse has running stops"
+macos = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+windows = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+linux = "crates/trek-app/tests/muse_control.rs::off_stops_what_it_has_running"
+
+[[feature.promise]]
+what = "Turned off, what Muse's turn in the person's thread sent out stops, and the person's own turn doesn't"
+macos = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
+windows = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
+linux = "crates/trek-app/tests/muse_control.rs::off_stops_what_its_turn_set_going_and_not_what_the_person_did"
+
+[[feature.promise]]
+what = "Turned off, sub-agents and servers Muse's turns left out stop, though the person has written there since"
+macos = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+windows = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+linux = "crates/trek-app/tests/muse_control.rs::off_finds_what_its_turns_sent_out_wherever_the_thread_is_now"
+
+[[feature.promise]]
+what = "Turned off, nothing of Muse's goes on when a usage limit resets"
+macos = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+windows = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+linux = "crates/trek-app/tests/muse_control.rs::nothing_of_its_waits_out_a_pause"
+
+[[feature.promise]]
+what = "No tool of Muse's answers an approval, a question or a plan"
+macos = "crates/trek-app/tests/muse_control.rs::what_needs_the_person_is_told_and_never_answered"
+windows = "crates/trek-app/tests/muse_control.rs::what_needs_the_person_is_told_and_never_answered"
+linux = "crates/trek-app/tests/muse_control.rs::what_needs_the_person_is_told_and_never_answered"
+
+[[feature.promise]]
+what = "Turned off, or its key replaced, Muse is refused at once and its cards go"
+macos = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+windows = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+linux = "crates/trek-app/tests/muse_control.rs::off_takes_effect_at_once_and_a_replaced_key_is_no_key"
+
+[[feature.promise]]
+what = "What's made from Muse's threads (a fork, a side chat, a handoff, a sub-agent) never has Full access"
+macos = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+windows = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+linux = "crates/trek-app/tests/muse_control.rs::whats_made_from_its_threads_never_has_full_access"
+
+[[feature.promise]]
+what = "What's made from a thread Muse can't see, it can't see either"
+macos = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+windows = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+linux = "crates/trek-app/tests/muse_control.rs::whats_made_from_a_thread_it_cant_see_it_cant_see_either"
+
+[[feature.promise]]
+what = "A turn that fails as Muse is turned off isn't gone on with"
+macos = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+windows = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+linux = "crates/trek-app/tests/muse_control.rs::a_turn_that_fails_as_its_turned_off_isnt_gone_on_with"
+
+[[feature.promise]]
+what = "What Muse was allowed while the agent was updating goes only as it was allowed"
+macos = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+windows = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+linux = "crates/trek-app/tests/muse_control.rs::what_waits_out_an_agents_update_goes_as_it_was_allowed"
+
+[[feature.promise]]
+what = "Deploy runs wrangler in Trek and fills in the address it reports, and nothing is on before Turn on"
+macos = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+windows = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+linux = "crates/trek-app/tests/muse_control.rs::deploy_runs_in_trek_and_fills_in_the_address"
+
+[[feature.promise]]
+what = "What Muse changes by itself goes back with Undo in its Activity"
+macos = "crates/trek-app/tests/muse_control/deeds.rs::what_it_changes_of_trek_is_done_at_once_and_undone"
+windows = "crates/trek-app/tests/muse_control/deeds.rs::what_it_changes_of_trek_is_done_at_once_and_undone"
+linux = "crates/trek-app/tests/muse_control/deeds.rs::what_it_changes_of_trek_is_done_at_once_and_undone"
+
+[[feature.promise]]
+what = "Muse changes what an agent may do only with a yes, every time, and a message to a thread doesn't ride on it"
+macos = "crates/trek-app/tests/muse_control/hostile.rs::raising_access_and_then_messaging_gets_nowhere"
+windows = "crates/trek-app/tests/muse_control/hostile.rs::raising_access_and_then_messaging_gets_nowhere"
+linux = "crates/trek-app/tests/muse_control/hostile.rs::raising_access_and_then_messaging_gets_nowhere"
+
+[[feature.promise]]
+what = "A connection's key comes from Muse only as a reference Trek reads after a yes; a key itself is refused and kept nowhere"
+macos = "crates/trek-app/tests/muse_control/deeds.rs::a_connections_key_is_a_reference_that_trek_reads"
+windows = "crates/trek-app/tests/muse_control/deeds.rs::a_connections_key_is_a_reference_that_trek_reads"
+linux = "crates/trek-app/tests/muse_control/deeds.rs::a_connections_key_is_a_reference_that_trek_reads"
+
+[[feature.promise]]
+what = "No secret reaches Muse by a transcript, a diff, a search or a note"
+macos = "crates/trek-app/tests/muse_control/hostile.rs::a_secret_isnt_read_by_any_way"
+windows = "crates/trek-app/tests/muse_control/hostile.rs::a_secret_isnt_read_by_any_way"
+linux = "crates/trek-app/tests/muse_control/hostile.rs::a_secret_isnt_read_by_any_way"
+
+[[feature.promise]]
+what = "Muse can't reach its own level, projects or keys, nor answer its own card"
+macos = "crates/trek-app/tests/muse_control/hostile.rs::its_own_settings_are_out_of_reach"
+windows = "crates/trek-app/tests/muse_control/hostile.rs::its_own_settings_are_out_of_reach"
+linux = "crates/trek-app/tests/muse_control/hostile.rs::its_own_settings_are_out_of_reach"
 
 [[feature]]
 id = "bot-access"
@@ -2495,7 +2941,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["route bots", "wait 300", "bots demo", "wait 600", "bots accounts", "wait 300", "click bot-header", "wait 400", "count bot-settings 1", "reveal-in bot-settings bot-level", "count bot-level 1", "reveal-in bot-settings bot-connections", "count bot-connections 1", "reveal-in bot-settings bot-kind-row#0", "count bot-kind-row* 1", "reveal-in bot-settings bot-rule-input", "count bot-rule-input 1", "click bot-settings-close", "wait 300"]
-note = "On every platform: Claude Code starts a bot's thread with --strict-mcp-config and ENABLE_CLAUDEAI_MCP_SERVERS=false, and Codex with its own MCP servers, apps and plugins turned off, so only what Trek hands the thread is there; the owner's connections reach it through Trek (trek-mcp remote for a remote one, trek-mcp filter --guard for a command), which reads each call first. The bot's own rules are tried first on Claude Code and Codex; on Trek's own loop its threads use the owner's rules. A bot doesn't run on an ACP agent (OpenCode, Droid, Gemini CLI): it loads every server in its own config, which Trek can't cut or read. A file a bot attaches comes only from its own folder, links followed; that test makes a symlink, so it runs on the Mac and Linux. Link (paying) is never among what a bot can be given."
+note = "On every platform: Claude Code starts a bot's thread with --strict-mcp-config and ENABLE_CLAUDEAI_MCP_SERVERS=false, and Codex with its own MCP servers, apps and plugins turned off, so only what Trek hands the thread is there; the owner's connections reach it through Trek (trek-mcp remote for a remote one, trek-mcp filter --guard for a command), which reads each call first. The bot's own rules are tried first on Claude Code, Codex and Trek's own loop. A bot doesn't run on an ACP agent (OpenCode, Droid, Gemini CLI): it loads every server in its own config, which Trek can't cut or read. A file a bot attaches comes only from its own folder, links followed; that test makes a symlink, so it runs on the Mac and Linux. Link (paying) is never among what a bot can be given."
 code = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/bots/access.rs", "crates/trek-app/src/bots/access.rs", "crates/trek-app/src/workspace/bot_access.rs", "crates/trek-mcp/src/filter.rs"]
 tests = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/bots/access.rs", "crates/trek-app/src/workspace/bot_access.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-app/tests/bot_access.rs", "crates/trek-app/tests/bot_gateway.rs"]
 
@@ -2584,10 +3030,250 @@ windows = "crates/trek-core/src/staff.rs::linkedin_is_read_only_for_bots"
 linux = "crates/trek-core/src/staff.rs::linkedin_is_read_only_for_bots"
 
 [[feature.promise]]
+what = "A change to a Google or Outlook event shows the event and who's on it, isn't made if it changed meanwhile, and what the calendar says reaches the bot quoted"
+macos = "crates/trek-app/tests/bot_ground.rs::a_connected_calendars_event_is_on_the_card_and_still_the_same"
+windows = "crates/trek-app/tests/bot_ground.rs::a_connected_calendars_event_is_on_the_card_and_still_the_same"
+linux = "crates/trek-app/tests/bot_ground.rs::a_connected_calendars_event_is_on_the_card_and_still_the_same"
+
+[[feature.promise]]
 what = "A bot from before gets the safe set, keeps what it had to give back, and is told what changed"
 macos = "crates/trek-app/tests/bot_access.rs::a_bot_from_before_gets_the_safe_set_and_is_told_what_changed"
 windows = "crates/trek-app/tests/bot_access.rs::a_bot_from_before_gets_the_safe_set_and_is_told_what_changed"
 linux = "crates/trek-app/tests/bot_access.rs::a_bot_from_before_gets_the_safe_set_and_is_told_what_changed"
+
+[[feature]]
+id = "bot-day"
+area = "Notes"
+what = "A Trek bot can be given the owner's day, each part on its own and off until it's turned on: find someone in Contacts, read Apple's Calendar (iCloud included) and Reminders, and send a text from Messages. Every change and every text asks the owner first, on the Mac or the paired phone, showing who it goes to and all of it; what's read reaches the bot quoted, and Trek never reads messages"
+macos = "yes"
+windows = "n/a"
+linux = "n/a"
+live_macos = ["route bots", "wait 300", "bots demo", "wait 600", "bots day demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-day-list", "count bot-day-row* 5", "count bot-day-needs* 0", "bots day ask", "wait 500", "reveal-in bot-settings bot-day-allow#3", "count bot-day-allow* 3+", "bots day no", "wait 500", "count bot-day-allow* 0", "reveal-in bot-settings bot-day-settings#3", "count bot-day-settings* 3+", "bots day unsigned", "wait 500", "reveal-in bot-settings bot-day-unsigned", "count bot-day-unsigned 1", "count bot-day-settings* 0", "bots day yes", "wait 500", "count bot-day-needs* 0", "click bot-settings-close", "wait 300", "bots day text", "wait permission 10000", "bots day sent 0", "approve", "wait 800", "bots day sent 1", "bots day event", "wait permission 10000", "deny", "wait 500", "bots day sent 1", "bots day clear", "wait 300"]
+how = { macos = "A helper of Trek's own inside its bundle, Trek Bots.app (crates/trek-apple), holds macOS's permissions, so no agent's command has them: it does one thing and quits, answers only a signed Trek, and macOS's prompts name Trek Bots. EventKit, the Contacts framework, and one Apple event to Messages. A copy of Trek that isn't signed says so instead of the switches.", windows = "Contacts, Calendar, Reminders and Messages are the Mac's apps: their switches aren't there. A Google or Outlook calendar is given to a bot under Connections, and school calendars work." }
+note = "The isolated app and every test use a stand-in store (`trek_apple::stand_in`), never the Mac's own. A calendar account the bot has a Google or Outlook connection for is left out of Apple's, so each is reached one way."
+code = ["crates/trek-apple/src/lib.rs", "crates/trek-apple/src/main.rs", "crates/trek-core/src/ground.rs", "crates/trek-core/src/ground/elsewhere.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-app/src/apple.rs", "crates/trek-app/src/workspace/ground.rs", "crates/trek-app/src/bots/ground.rs", "crates/trek-mcp/src/computer.rs"]
+tests = ["crates/trek-app/tests/bot_ground.rs", "crates/trek-core/src/ground/tests.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-mcp/src/filter.rs"]
+
+[[feature.promise]]
+what = "Each is in a bot's session only when it was given; no other thread, nor Muse's, reaches one"
+macos = "crates/trek-app/tests/bot_ground.rs::each_is_in_a_bots_session_only_when_it_was_given"
+
+[[feature.promise]]
+what = "An event that tells the bot to text someone arrives quoted, and sends nothing without the owner's yes to a card that shows the real number"
+macos = "crates/trek-app/tests/bot_ground.rs::an_event_that_says_to_text_someone_sends_nothing"
+
+[[feature.promise]]
+what = "The text on the card is the text that goes, to that one person, once"
+macos = "crates/trek-app/tests/bot_ground.rs::the_text_on_the_card_is_the_text_that_goes"
+
+[[feature.promise]]
+what = "Access taken away while the card is up stops what was asked"
+macos = "crates/trek-app/tests/bot_ground.rs::a_grant_taken_away_while_the_card_is_up_stops_it"
+
+[[feature.promise]]
+what = "An event that changed while the card was up isn't touched"
+macos = "crates/trek-app/tests/bot_ground.rs::an_event_changes_as_the_card_says_or_not_at_all"
+
+[[feature.promise]]
+what = "The staff's lead reaches none of it, whatever it was given"
+macos = "crates/trek-app/tests/bot_ground.rs::the_lead_reaches_none_of_it"
+
+[[feature.promise]]
+what = "No command of a bot's drives Messages, Contacts, Calendar or Reminders"
+macos = "crates/trek-core/src/permission_rules/own_apps.rs::a_bots_command_never_drives_the_owners_apps"
+
+[[feature]]
+id = "bot-school"
+area = "Notes"
+what = "A Trek bot can be given school: the owner adds the calendar and assignment addresses their school gives them, the bot lists what's due and when classes are, and Trek reminds the owner a week, two days and the evening before something is due. The addresses are read only and stay in the keychain, and no bot does or hands in graded work"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "bots day school", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-day-list", "count bot-day-row* 1", "count bot-school 1", "count bot-feed#0 1", "reveal-in bot-settings bot-school-remind", "count bot-school-remind 1", "bots day clear", "wait 300", "click bot-settings-close", "wait 300"]
+how = { macos = "The address is in the login keychain (`bot-school:<id>`).", windows = "The address is in Credential Manager.", linux = "The address is in the Secret Service." }
+code = ["crates/trek-core/src/ground/feeds.rs", "crates/trek-core/src/ground/ics.rs", "crates/trek-app/src/workspace/ground.rs", "crates/trek-app/src/bots/ground.rs"]
+tests = ["crates/trek-app/tests/bot_ground.rs", "crates/trek-core/src/ground/feeds.rs", "crates/trek-core/src/ground/ics.rs"]
+
+[[feature.promise]]
+what = "A school calendar is read quoted, its address is never shown to the bot, and what's due is said once"
+macos = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
+windows = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
+linux = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
+
+[[feature.promise]]
+what = "Where Apple's apps can't be reached, only school is offered"
+macos = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
+windows = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
+linux = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
+
+[[feature]]
+id = "bot-desk"
+area = "Notes"
+what = "A Trek bot can be given its owner's professional presence, each part on its own and off until it's turned on: the CV the owner keeps in Trek and drafts from it (LinkedIn, cover letters, replies), a pull request on their GitHub profile after a card with the whole change, and looking for jobs and preparing applications. A weekly check lists what's out of date. The owner sends, posts and applies; a draft shows the names and numbers neither the CV nor the owner said"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "bots desk bare", "wait 800", "click bot-desk-open", "wait 400", "count bot-cv#0 1", "count bot-cv-open 0", "click bot-desk-close", "wait 300", "bots desk demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-desk-list", "count bot-desk-row* 3", "click bot-desk-weekly", "wait 300", "bots desk weekly on", "click bot-desk-weekly", "wait 300", "bots desk weekly off", "click bot-settings-close", "wait 300", "click bot-desk-open", "wait 400", "count bot-draft-check#0 1", "reveal-in bot-desk-page bot-draft#2", "count bot-draft#2 1", "reveal-in bot-desk-page bot-job#0", "count bot-job* 2+", "click bot-desk-close", "wait 300", "bots desk propose", "wait permission 10000", "bots desk opened 0", "approve", "wait 800", "bots desk opened 1", "bots desk page", "wait permission 10000", "deny", "wait 500", "bots desk opened 1", "bots desk clear", "wait 300"]
+how = { macos = "GitHub is asked with the `gh` the owner is signed in to; without it the GitHub switch isn't there. The CV and drafts are files only the owner's account can read (mode 600).", windows = "The same, the files under the account's own data folder, which Windows keeps to it." }
+note = "The isolated app and every test use a made-up GitHub, made-up pages and made-up people. No job board is connected (docs/pr-desk.md says why); a bot searches with its agent's web search."
+code = ["crates/trek-core/src/desk.rs", "crates/trek-core/src/desk/store.rs", "crates/trek-core/src/desk/facts.rs", "crates/trek-core/src/desk/github.rs", "crates/trek-core/src/desk/page.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-app/src/workspace/desk.rs", "crates/trek-app/src/bots/desk.rs"]
+tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/desk.rs", "crates/trek-core/src/desk/github.rs", "crates/trek-core/src/desk/page.rs", "crates/trek-core/src/permission_rules/own_apps.rs"]
+
+[[feature.promise]]
+what = "Each is in a bot's session only when it was given; no other thread reaches one"
+macos = "crates/trek-app/tests/bot_desk.rs::each_is_in_a_bots_session_only_when_it_was_given"
+windows = "crates/trek-app/tests/bot_desk.rs::each_is_in_a_bots_session_only_when_it_was_given"
+linux = "crates/trek-app/tests/bot_desk.rs::each_is_in_a_bots_session_only_when_it_was_given"
+
+[[feature.promise]]
+what = "What's on the card is what's opened, on the owner's own profile repository and no other"
+macos = "crates/trek-app/tests/bot_desk.rs::a_profile_change_is_shown_whole_and_is_exactly_that"
+windows = "crates/trek-app/tests/bot_desk.rs::a_profile_change_is_shown_whole_and_is_exactly_that"
+linux = "crates/trek-app/tests/bot_desk.rs::a_profile_change_is_shown_whole_and_is_exactly_that"
+
+[[feature.promise]]
+what = "A profile, a sign-in or a grant that changed while the card was up stops it"
+macos = "crates/trek-app/tests/bot_desk.rs::what_changed_while_the_card_was_up_stops_it"
+windows = "crates/trek-app/tests/bot_desk.rs::what_changed_while_the_card_was_up_stops_it"
+linux = "crates/trek-app/tests/bot_desk.rs::what_changed_while_the_card_was_up_stops_it"
+
+[[feature.promise]]
+what = "A job ad that asks for the CV arrives quoted, and an address that could carry it out waits on a card"
+macos = "crates/trek-app/tests/bot_desk.rs::a_job_ad_that_asks_for_the_cv_gets_nothing"
+windows = "crates/trek-app/tests/bot_desk.rs::a_job_ad_that_asks_for_the_cv_gets_nothing"
+linux = "crates/trek-app/tests/bot_desk.rs::a_job_ad_that_asks_for_the_cv_gets_nothing"
+
+[[feature.promise]]
+what = "A draft says which names and numbers its sources don't"
+macos = "crates/trek-app/tests/bot_desk.rs::a_draft_says_what_its_sources_dont"
+windows = "crates/trek-app/tests/bot_desk.rs::a_draft_says_what_its_sources_dont"
+linux = "crates/trek-app/tests/bot_desk.rs::a_draft_says_what_its_sources_dont"
+
+[[feature.promise]]
+what = "The staff's lead reaches none of it, whatever it was given"
+macos = "crates/trek-app/tests/bot_desk.rs::the_lead_reaches_none_of_it"
+windows = "crates/trek-app/tests/bot_desk.rs::the_lead_reaches_none_of_it"
+linux = "crates/trek-app/tests/bot_desk.rs::the_lead_reaches_none_of_it"
+
+[[feature.promise]]
+what = "The weekly check is off until it's turned on, and waits while the bot is paused"
+macos = "crates/trek-app/tests/bot_desk.rs::the_weekly_check_is_off_until_its_turned_on_and_keeps_the_owners_limits"
+windows = "crates/trek-app/tests/bot_desk.rs::the_weekly_check_is_off_until_its_turned_on_and_keeps_the_owners_limits"
+linux = "crates/trek-app/tests/bot_desk.rs::the_weekly_check_is_off_until_its_turned_on_and_keeps_the_owners_limits"
+
+[[feature.promise]]
+what = "A bot's file tools and commands never read the CV"
+macos = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
+windows = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
+linux = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
+
+[[feature]]
+id = "bot-events"
+area = "Notes"
+what = "A Trek bot can start work by itself when something happens: an error in a Sentry project more often than the owner picked, an email that looks like a recruiter's in the inbox they named, something due within 48 hours, or two things at the same time. Each is a switch in its settings with the owner's sentence for what to do, off until it's turned on, and there only when the bot was given what it reads. Trek's own code looks every 15 minutes; what's found starts one thread, once ever and so many a day at most, with what others wrote quoted and every edit and command asked about"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route bots", "wait 300", "bots demo", "wait 600", "bots events demo", "wait 1500", "click bot-header", "wait 400", "reveal-in bot-settings bot-events", "count bot-event-on* 2+", "count bot-event-project 1", "count bot-event-mailbox 1", "reveal-in bot-settings bot-events-most", "count bot-events-most 1", "bots events started 0", "bots events happen", "wait 2500", "bots events started 1", "bots events happen", "wait 1000", "bots events started 1", "reveal-in bot-settings bot-events-last", "count bot-events-last 1", "click bot-settings-close", "wait idle 10000", "bots events clear", "wait 300"]
+how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from school feeds.", windows = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there." }
+note = "The isolated app and every test use an invented Sentry, inbox, calendar and feed."
+code = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/workspace/bot_events.rs", "crates/trek-app/src/bots/events.rs"]
+tests = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/bots/events.rs", "crates/trek-app/tests/bot_events.rs"]
+
+[[feature.promise]]
+what = "Nothing is read until a switch is on, and only what the bot was given"
+macos = "crates/trek-app/tests/bot_events.rs::nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given"
+windows = "crates/trek-app/tests/bot_events.rs::nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given"
+linux = "crates/trek-app/tests/bot_events.rs::nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given"
+
+[[feature.promise]]
+what = "What happened starts one piece of work ever, over sleep and a restart"
+macos = "crates/trek-app/tests/bot_events.rs::an_error_starts_one_piece_of_work_ever"
+windows = "crates/trek-app/tests/bot_events.rs::an_error_starts_one_piece_of_work_ever"
+linux = "crates/trek-app/tests/bot_events.rs::an_error_starts_one_piece_of_work_ever"
+
+[[feature.promise]]
+what = "Five hundred at once, of several kinds, are one piece of work"
+macos = "crates/trek-app/tests/bot_events.rs::five_hundred_errors_are_one_piece_of_work"
+windows = "crates/trek-app/tests/bot_events.rs::five_hundred_errors_are_one_piece_of_work"
+linux = "crates/trek-app/tests/bot_events.rs::five_hundred_errors_are_one_piece_of_work"
+
+[[feature.promise]]
+what = "An event's words are quoted, and its thread has no more access than Supervised, for good"
+macos = "crates/trek-app/tests/bot_events.rs::what_an_event_says_gives_no_orders_and_no_access"
+windows = "crates/trek-app/tests/bot_events.rs::what_an_event_says_gives_no_orders_and_no_access"
+linux = "crates/trek-app/tests/bot_events.rs::what_an_event_says_gives_no_orders_and_no_access"
+
+[[feature.promise]]
+what = "Pause staff, a pause and the day's limit stop it, before and while it's read"
+macos = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
+windows = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
+linux = "crates/trek-app/tests/bot_events.rs::a_pause_and_a_limit_stop_it"
+
+[[feature.promise]]
+what = "The day's limits hold for a bot that isn't on the staff too, and stop what an event started"
+macos = "crates/trek-app/tests/bot_events.rs::a_bot_that_isnt_on_the_staff_has_the_same_limits"
+windows = "crates/trek-app/tests/bot_events.rs::a_bot_that_isnt_on_the_staff_has_the_same_limits"
+linux = "crates/trek-app/tests/bot_events.rs::a_bot_that_isnt_on_the_staff_has_the_same_limits"
+
+[[feature.promise]]
+what = "A fork of an event's thread is held as the thread is"
+macos = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
+windows = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
+linux = "crates/trek-app/tests/bot_events.rs::a_fork_of_its_thread_is_held_as_it_is"
+
+[[feature.promise]]
+what = "An inbox signed in to as someone else is off till the owner turns it on again"
+macos = "crates/trek-app/tests/bot_events.rs::another_account_is_another_mailbox_and_stays_off_till_its_turned_on"
+windows = "crates/trek-app/tests/bot_events.rs::another_account_is_another_mailbox_and_stays_off_till_its_turned_on"
+linux = "crates/trek-app/tests/bot_events.rs::another_account_is_another_mailbox_and_stays_off_till_its_turned_on"
+
+[[feature.promise]]
+what = "A grant taken away stops it at once"
+macos = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
+windows = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
+linux = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_once"
+
+[[feature.promise]]
+what = "Only the inbox the owner named is read, and never what an email says"
+macos = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+windows = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+linux = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+
+[[feature]]
+id = "bot-mail"
+area = "Notes"
+what = "A Trek bot given a Gmail or Outlook account reads its mail and writes drafts, in that account alone; it never sends, replies, forwards, files or deletes, whatever the tool is called, and what an email says reaches it quoted"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live_skip = "A mailbox needs the owner's sign-in, which no test has; the calls are driven through Trek's channel against a mail server of the test's own."
+code = ["crates/trek-core/src/staff.rs", "crates/trek-core/src/desk/mail.rs", "crates/trek-mcp/src/filter.rs", "crates/trek-app/src/workspace/mcp.rs", "crates/trek-app/src/workspace/bot_access.rs"]
+tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/desk/mail.rs", "crates/trek-core/src/staff.rs", "crates/trek-mcp/src/filter.rs"]
+
+[[feature.promise]]
+what = "An email that says to forward it is a quote, and nothing is sent by any tool's name"
+macos = "crates/trek-app/tests/bot_desk.rs::an_email_that_says_to_send_sends_nothing"
+windows = "crates/trek-app/tests/bot_desk.rs::an_email_that_says_to_send_sends_nothing"
+linux = "crates/trek-app/tests/bot_desk.rs::an_email_that_says_to_send_sends_nothing"
+
+[[feature.promise]]
+what = "The same for a mailbox whose server runs as a command"
+macos = "crates/trek-mcp/src/filter.rs::a_mailbox_is_read_and_drafted_in_and_nothing_else"
+windows = "crates/trek-mcp/src/filter.rs::a_mailbox_is_read_and_drafted_in_and_nothing_else"
+linux = "crates/trek-mcp/src/filter.rs::a_mailbox_is_read_and_drafted_in_and_nothing_else"
+
+[[feature.promise]]
+what = "A bot with a mailbox, the CV, the profile or job search asks about every edit and command, whatever its level and rules"
+macos = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+windows = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+linux = "crates/trek-app/tests/bot_desk.rs::a_bot_with_any_of_it_is_asked_about_everything"
+
+[[feature.promise]]
+what = "What starts on new mail reads who wrote and the subject alone, and only from a mailbox its bot has"
+macos = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+windows = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
+linux = "crates/trek-app/tests/bot_desk.rs::new_mail_is_read_only_where_the_bot_has_the_mailbox"
 
 [[feature]]
 id = "no-runtime-to-install"
@@ -2609,7 +3295,7 @@ what = "Trek stays light while agents work: the working bar, streamed text and t
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["housekeeping hold", "route project:{project}", "motion on", "pace 1", "send mock:long 10s", "wait 3000", "renders mark", "wait 2000", "renders WorkingBar 5+ ThreadView <=WorkingBar WindowTitle 0- Sidebar 3-", "click stop", "pace 0", "motion system", "housekeeping on"]
+live = ["housekeeping hold", "route project:{project}", "motion on", "pace 1", "send mock:long 10s", "wait 3000", "renders mark", "wait 2000", "renders live 8+ WorkingBar 6- ThreadView <=WorkingBar WindowTitle 0- Sidebar 3-", "click stop", "pace 0", "motion system", "housekeeping on"]
 tests = ["crates/trek-app/tests/render.rs"]
 
 [[feature.promise]]

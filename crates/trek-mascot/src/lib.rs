@@ -5,7 +5,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What Trek says an agent is doing while it works, instead of a plain "Working…". Each says
 /// the agent is making its way: none of them has it resting, finishing or lost. The iPhone app
@@ -392,8 +392,8 @@ pub fn force_active() -> bool {
 
 /// A dotted trail the width of its parent with the hiker on it, where `walk` has it. `still`
 /// (reduced motion), it stands where it is, facing along the trail. The caller re-renders at
-/// [`FPS`] while it wants motion, stepping `walk` by `travel` (see `WorkingBar`), which this
-/// keeps up to date with the trail as drawn.
+/// [`FPS`] while it wants motion, stepping `walk` by `travel`, which this keeps up to date with the
+/// trail as drawn. One that walks by itself is [`walking`].
 pub fn trail(walk: Walk, travel: &Travel, still: bool, cx: &App) -> AnyElement {
     let ink = Ink::of(cx);
     let travel = travel.0.clone();
@@ -402,20 +402,41 @@ pub fn trail(walk: Walk, travel: &Travel, still: bool, cx: &App) -> AnyElement {
     } else {
         (walk.pose(), walk.facing_right())
     };
+    on_trail(move |b, window, _| {
+        let cell = cell_size(window.scale_factor());
+        travel.set(travel_of(b, cell) / cell);
+        paint(b, walk.at, pose, right, ink, window)
+    })
+}
+
+/// A walk and when it last took a step: the one whoever shows it keeps.
+pub type Steps = Rc<Cell<(Walk, Option<Instant>)>>;
+
+/// [`trail`] with a hiker that walks it by itself (`Window::paint_live`), a step every `every`
+/// from where `steps` has it, with nothing rendered for it. `pacing`: it waits on others.
+pub fn walking(steps: &Steps, pacing: bool, every: Duration, cx: &App) -> AnyElement {
+    let ink = Ink::of(cx);
+    let steps = steps.clone();
+    on_trail(move |b, window, cx| {
+        dots(b, ink, window);
+        let steps = steps.clone();
+        window.paint_live(b, every, cx, move |b, window, _| {
+            let cell = cell_size(window.scale_factor());
+            let (mut walk, last) = steps.get();
+            // A step too short to move it a frame keeps its start, so the time isn't lost.
+            let last = walk.advance(last, Instant::now(), travel_of(b, cell) / cell, pacing);
+            steps.set((walk, last));
+            hiker(b, walk.at, walk.pose(), walk.facing_right(), ink, window);
+        });
+    })
+}
+
+/// A trail's place in the layout, painted by `paint`.
+fn on_trail(paint: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .h(px(HEIGHT))
         .w_full()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |b, _, window, _| {
-                    let cell = cell_size(window.scale_factor());
-                    travel.set(travel_of(b, cell) / cell);
-                    paint(b, walk.at, pose, right, ink, window)
-                },
-            )
-            .size_full(),
-        )
+        .child(canvas(|_, _, _| {}, move |b, _, window, cx| paint(b, window, cx)).size_full())
         .into_any_element()
 }
 
@@ -495,9 +516,20 @@ fn travel_of(b: Bounds<Pixels>, cell: f32) -> f32 {
 
 /// The trail in `b`, with the hiker `share` of the way along it (0 to 1).
 fn paint(b: Bounds<Pixels>, share: f32, pose: usize, right: bool, ink: Ink, window: &mut Window) {
+    dots(b, ink, window);
+    hiker(b, share, pose, right, ink, window);
+}
+
+/// Where the ground of a trail in `b` is.
+fn ground(b: Bounds<Pixels>, scale: f32) -> f32 {
+    snap(b.origin.y.as_f32() + HEIGHT - 2., scale)
+}
+
+/// The trail's dots.
+fn dots(b: Bounds<Pixels>, ink: Ink, window: &mut Window) {
     let scale = window.scale_factor();
     let w = b.size.width.as_f32();
-    let ground = snap(b.origin.y.as_f32() + HEIGHT - 2., scale);
+    let ground = ground(b, scale);
     // Dotted trail: dots a whole number of device pixels across, each on a device pixel.
     let dot = ((2. * scale).round() / scale).max(1. / scale);
     let mut x = b.origin.x.as_f32() + 2.;
@@ -514,6 +546,12 @@ fn paint(b: Bounds<Pixels>, share: f32, pose: usize, right: bool, ink: Ink, wind
         );
         x += 7.;
     }
+}
+
+/// The hiker on the trail in `b`, `share` of the way along it.
+fn hiker(b: Bounds<Pixels>, share: f32, pose: usize, right: bool, ink: Ink, window: &mut Window) {
+    let scale = window.scale_factor();
+    let ground = ground(b, scale);
     let cell = cell_size(scale);
     let x = b.origin.x.as_f32() + 4. + travel_of(b, cell) * share.clamp(0., 1.);
     // The sprite's pixels sit on whole device pixels, so none blurs between two; its boots

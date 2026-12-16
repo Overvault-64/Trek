@@ -79,6 +79,9 @@
 //! |                              | (`read_thread`)                                               |
 //! | `mock:handoff` [brief]       | hands its work to a fresh thread (Trek's `handoff`) with a    |
 //! |                              | brief ending in what follows the keyword, and ends its turn   |
+//! | `mock:staff` A=task \| B=task | hands each bot its task as the staff's lead does (Trek's       |
+//! |                              | `staff_send`), says what Trek refused and ends its turn; in a |
+//! |                              | bot's own task, a bot that tries to hand work on               |
 //! | `mock:transcript` words      | searches the thread's transcript (Trek's `transcript_search`) |
 //! |                              | for the words after the keyword and says what it found        |
 //! | `mock:server` [dur]          | leaves a dev server running in the background (for `dur`, or  |
@@ -130,7 +133,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use trek_core::HandHolding;
-use trek_core::permission_rules::{self, Call};
+use trek_core::permission_rules::Call;
 
 mod browser;
 
@@ -316,6 +319,8 @@ enum Script {
     /// `mock:say <text>`: answers with the text, `\n` as a line break (a bot's `Remember:` line,
     /// a lead's `@Name` parts).
     Say(String),
+    /// Hand each of these bots a task through Trek (`staff_send`).
+    Staff(Vec<(String, String)>),
     /// An answer in TeX math, inline and display (`mock:math`); `stream`: at reading pace.
     Math {
         slow: bool,
@@ -473,9 +478,24 @@ impl Script {
         if let Some(tutor) = Tutor::of(text) {
             return Script::Study(tutor);
         }
+        // Tasks for other bots, before the words in them.
+        if let Some((_, tasks)) = text.split_once("mock:staff ") {
+            return Script::Staff(
+                // Muse's have a mark on the line after them.
+                tasks
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .split(" | ")
+                    .filter_map(|t| t.split_once('='))
+                    .map(|(to, task)| (to.trim().to_string(), task.trim().to_string()))
+                    .collect(),
+            );
+        }
         // Words to answer with, wherever they are in the message (a bot's first message has who
-        // it is before them).
-        if let Some((_, said)) = text.split_once("mock:say ") {
+        // it is before them, and Muse's has marks around it).
+        let muses = trek_core::bots::muse_control::said_by_muse(text);
+        if let Some((_, said)) = muses.as_deref().unwrap_or(text).split_once("mock:say ") {
             return Script::Say(said.trim().replace("\\n", "\n"));
         }
         // The agent's own command (Trek sends it through as the user typed it).
@@ -499,8 +519,14 @@ impl Script {
             })
             .collect();
         let duration_after = |i: usize| words.get(i + 1).and_then(|w| parse_duration(w));
+        let by_itself = text.contains(trek_core::bots::events::STARTED);
         let found = words.iter().enumerate().find_map(|(i, w)| {
-            let key = w.strip_prefix("mock:").unwrap_or(w);
+            // What started a bot by itself may well be an "error", and it's only told of it.
+            let key = match w.strip_prefix("mock:") {
+                Some(key) => key,
+                None if by_itself => return None,
+                None => w,
+            };
             Some(match key {
                 // Bare "long" and "stream" are too common to start a 30-second turn.
                 "long" if w.starts_with("mock:") => {
@@ -709,6 +735,7 @@ pub fn title(request: &str) -> String {
         Script::Stream(_) => "Walk through the codebase",
         Script::Prose => "Tour the startup code",
         Script::Say(_) => "Say something",
+        Script::Staff(_) => "Share out the work",
         Script::Math { .. } => "Work out the posterior",
         Script::Visualization(_)
         | Script::VisualizationStream(_)
@@ -931,6 +958,8 @@ enum Reply {
 }
 
 struct Session {
+    /// Whose it is (`SessionConfig::bot`).
+    bot: Option<crate::BotSession>,
     /// The session's folder (`mock:write` writes there).
     cwd: std::path::PathBuf,
     commands: async_channel::Receiver<Command>,
@@ -1204,6 +1233,7 @@ pub async fn run(
     };
     let (note, notes) = async_channel::unbounded();
     let mut s = Session {
+        bot: config.bot.clone(),
         cwd: config.cwd.clone(),
         commands,
         events,
@@ -1226,9 +1256,10 @@ pub async fn run(
             .iter()
             .find(|m| m.name == ORCHESTRATE_SERVER)
             .filter(|m| {
-                !m.env()
-                    .iter()
-                    .any(|(k, v)| k == trek_ipc::ENV_TOOLS && v == trek_ipc::TRANSCRIPT_ONLY)
+                !m.env().iter().any(|(k, v)| {
+                    k == trek_ipc::ENV_TOOLS
+                        && (v == trek_ipc::TRANSCRIPT_ONLY || v == trek_ipc::staff::TOOLS)
+                })
             })
             .and_then(|m| trek_ipc::Client::from_pairs(m.env())),
         transcript: config
@@ -1530,6 +1561,22 @@ impl Session {
             Script::Say(said) => {
                 let said = said.clone();
                 self.say(&said).await?;
+            }
+            Script::Staff(tasks) => {
+                let mut said = vec![];
+                for (to, task) in tasks.clone() {
+                    let params = serde_json::json!({ "to": to, "task": task });
+                    said.push(
+                        match self
+                            .orchestrate_call(trek_ipc::staff::SEND, &to, params)
+                            .await?
+                        {
+                            Ok(_) => format!("{to} has its part."),
+                            Err(e) => format!("Trek didn't carry the part for {to}: {e}"),
+                        },
+                    );
+                }
+                self.say(&said.join("\n\n")).await?;
             }
             Script::Prose => {
                 self.think(PROSE_THOUGHT).await?;
@@ -2062,6 +2109,12 @@ impl Session {
                     self.say(&format!("{what} The parser accepts a body that ends early; I'll make it return `ParseError::Truncated`.")).await?;
                 }
                 Note::Stopped(what) => {
+                    if HELD_WAKES.lock().unwrap().contains(&self.native_id) {
+                        self.think("A sub-agent of mine was stopped.").await?;
+                    }
+                    while HELD_WAKES.lock().unwrap().contains(&self.native_id) {
+                        self.pause(Duration::from_millis(10)).await?;
+                    }
                     self.say(&format!(
                         "The sub-agent \"{what}\" was stopped. Ready when you are."
                     ))
@@ -2377,11 +2430,13 @@ impl Session {
         method: &str,
         params: serde_json::Value,
     ) -> Step<std::result::Result<serde_json::Value, String>> {
-        let client = if trek_ipc::TRANSCRIPT_TOOLS.contains(&method) {
-            self.transcript.clone()
-        } else {
-            self.orchestrate.clone()
-        };
+        // The staff's go on any session's channel, offered or not: Trek must refuse them itself.
+        let client =
+            if trek_ipc::TRANSCRIPT_TOOLS.contains(&method) || trek_ipc::staff::is_method(method) {
+                self.transcript.clone()
+            } else {
+                self.orchestrate.clone()
+            };
         let Some(client) = client else {
             return Ok(Err("Trek's sub-agent tools aren't in this session.".into()));
         };
@@ -3839,7 +3894,7 @@ impl Session {
         // The user's rules apply here too, so the rules can be tried out on the mock.
         let call = Call::command("mock", command);
         let ruling = crate::rules::ruling(
-            &permission_rules::current(),
+            &crate::rules_for(self.bot.as_ref()),
             std::slice::from_ref(&call),
             Path::new("."),
             true,

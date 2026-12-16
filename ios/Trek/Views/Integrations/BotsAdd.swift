@@ -15,7 +15,7 @@ struct AddBotView: View {
                     NavigationLink {
                         HireBotView(link: link, list: list) { finish($0) }
                     } label: {
-                        SettingsLabel(title: "New bot", subtitle: trek.blurb, symbol: "sparkles")
+                        SettingsLabel(title: "New bot", subtitle: trek.blurb, symbol: TrekSymbol.bots)
                     }
                 } header: {
                     Text("Trek's own")
@@ -233,6 +233,7 @@ struct ConnectBotView: View {
                     }
                 }
                 .disabled(!canCheck || checking)
+                PairAgainRow(link: link)
                 if let page = platform.credentialPage.flatMap(URL.init(string:)) {
                     Link(platform.signsIn == true ? "Get \(platform.name)" : "Get one", destination: page)
                 }

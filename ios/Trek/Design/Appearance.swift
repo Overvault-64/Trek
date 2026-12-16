@@ -20,6 +20,11 @@ nonisolated enum AppearanceKey {
     static let dim = "backgroundDim"
     /// The last look the Mac sent, as it came (`MacLook`).
     static let macLook = "macLook"
+    /// The computer `macLook` came from, by host id. None beside a look kept by a version that
+    /// followed whichever computer answered first.
+    static let macLookHost = "macLookHost"
+    /// The computer the theme follows, picked when several are paired (`AppModel.lookHostId`).
+    static let lookHost = "lookHost"
     /// The setting that follows the paired Mac.
     static let matchMac = "mac"
 }

@@ -20,8 +20,12 @@ struct VizTimeline: View {
     var unit: String?
     var ctx: VizContext
 
+    @State private var width: CGFloat = 330
+
     private let rowH: CGFloat = 30
     private let labelW: CGFloat = 100
+    /// The widest a name on the axis may be.
+    private let nameW: CGFloat = 84
 
     /// Where an event starts and ends on the axis, and whether it is a milestone (no end).
     private func span(_ e: VizEvent) -> (Double, Double, Bool) {
@@ -53,7 +57,7 @@ struct VizTimeline: View {
         let spans = events.map(span)
         // The axis: the ticks' slots, or a nice scale over the numbers.
         let lo: Double, hi: Double
-        let marks: [(at: Double, label: String, grid: Double)]
+        var marks: [(at: Double, label: String, grid: Double)]
         if let ticks {
             (lo, hi) = (0, Double(ticks.count))
             marks = ticks.enumerated().map { (Double($0.offset) + 0.5, $0.element, Double($0.offset)) }
@@ -63,13 +67,17 @@ struct VizTimeline: View {
             marks = scale.ticks.map { ($0, VizFormat.withUnit(VizFormat.tick($0, step: scale.step), unit), $0) }
         }
         let frac = { (v: Double) in (v - lo) / max(hi - lo, .ulpOfOne) }
+        // As many names along the axis as have room, the rest left out evenly.
+        let widest = min(CGFloat(marks.map(\.label.count).max() ?? 0) * 6.5, nameW)
+        let every = max(Int((CGFloat(marks.count) * (widest + 8) / max(width - labelW - 34, 80)).rounded(.up)), 1)
+        marks = marks.enumerated().filter { $0.offset % every == 0 }.map(\.element)
         var lanes: [String] = []
-        for e in events { if let l = e.lane, !lanes.contains(l) { lanes.append(l) } }
-        let laned = !lanes.isEmpty
+        for e in events { if let l = e.lane, !l.isEmpty, !lanes.contains(l) { lanes.append(l) } }
+        let laned = events.contains { $0.lane != nil }
         // Rows: one per event, or per lane with its events packed into as few rows as fit.
         var rows: [(label: String?, members: [Int])] = []
         if laned {
-            for lane in lanes + (events.contains { $0.lane == nil } ? [""] : []) {
+            for lane in lanes + (events.contains { ($0.lane ?? "").isEmpty } ? [""] : []) {
                 let members = events.indices.filter { (events[$0].lane ?? "") == lane }
                 // Touching spans share a row; a milestone keeps room for its label.
                 let packed = VizLayout.pack(members.map { (spans[$0].0, spans[$0].2 ? spans[$0].0 + (hi - lo) * 0.18 : spans[$0].1) }, gap: 0)
@@ -80,7 +88,7 @@ struct VizTimeline: View {
         } else {
             rows = events.indices.map { (events[$0].label, [$0]) }
         }
-        let grid: [Double] = ticks.map { t in (0...t.count).map { Double($0) / Double(t.count) } } ?? marks.map { frac($0.grid) }
+        let grid: [Double] = ticks.map { t in (0...t.count).filter { $0 % every == 0 || $0 == t.count }.map { Double($0) / Double(t.count) } } ?? marks.map { frac($0.grid) }
         let firsts = rows.map { $0.label != nil }
         let picked = ctx.selected.wrappedValue
         return VStack(alignment: .leading, spacing: 6) {
@@ -93,6 +101,7 @@ struct VizTimeline: View {
                             .font(.system(size: ticks == nil ? 10.5 : 11.5, design: ticks == nil ? .monospaced : .default))
                             .foregroundStyle(look.muted)
                             .lineLimit(1)
+                            .frame(maxWidth: nameW)
                             .fixedSize()
                             .position(x: frac(marks[m].at) * g.size.width, y: 8)
                     }
@@ -109,6 +118,7 @@ struct VizTimeline: View {
                             .lineLimit(1)
                             .padding(.trailing, 10)
                             .frame(width: labelW, height: rowH, alignment: .leading)
+                            .vizWhole(rows[r].label ?? "")
                             .overlay(alignment: .top) {
                                 if laned, rows[r].label != nil, r > 0 { Rectangle().fill(look.hairline).frame(height: 1) }
                             }
@@ -152,6 +162,7 @@ struct VizTimeline: View {
         }
         .padding(.trailing, 10)
         .vizInset(look)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     @ViewBuilder
@@ -165,8 +176,10 @@ struct VizTimeline: View {
             if s.2 {
                 HStack(spacing: 5) {
                     Rectangle().fill(color.opacity(presence)).frame(width: 9, height: 9).rotationEffect(.degrees(45)).frame(width: 14, height: 14)
-                    if laned { Text(e.label).font(.system(size: 12)).foregroundStyle(look.fg.opacity(0.86 * presence)).lineLimit(1).fixedSize() }
+                    if laned { Text(e.label).font(.system(size: 12)).foregroundStyle(look.fg.opacity(0.86 * presence)).lineLimit(1) }
                 }
+                // Its label ends where the axis does.
+                .frame(width: max((1 - frac(s.0)) * w + 17, 14), alignment: .leading)
                 .frame(height: rowH)
                 .offset(x: frac(s.0) * w - 7)
                 .opacity(grown)
@@ -181,7 +194,8 @@ struct VizTimeline: View {
                         }
                     }
                     .overlay(alignment: .leading) {
-                        if laned {
+                        // Too short for a word: its name is in the list and on its tap, not a sliver here.
+                        if laned, full >= 34 {
                             Text(e.label).font(.system(size: 11.5, weight: .medium)).foregroundStyle(look.fg.opacity(max(presence, 0.4)))
                                 .lineLimit(1).padding(.horizontal, 6)
                         }
@@ -218,10 +232,11 @@ struct VizFlowChart: View {
         let layout = VizLayout.flow(nodes: nodes.count, edges: pairs, groups: groups)
         let grouped = !names.isEmpty
         let backs = layout.back.contains(true)
-        let inner = width - 24 - (backs ? 26 : 0)
         let slots = CGFloat(layout.slots)
+        // Boxes side by side keep a width their names can be read at: past it the flow scrolls sideways.
+        let inner = max(width - 24 - (backs ? 26 : 0), slots * 88)
         let slotW = inner / slots
-        let nodeW = min(slotW - 12, 220)
+        let nodeW = max(min(slotW - 12, 220), 40)
         // Details when a node has room for them.
         let details = nodeW >= 118 && nodes.contains { $0.detail != nil }
         let nodeH: CGFloat = details ? 46 : 34
@@ -241,7 +256,7 @@ struct VizFlowChart: View {
         let picked = ctx.selected.wrappedValue.flatMap { $0 < nodes.count ? $0 : nil }
         let linked = { (e: Int) in picked.map { pairs[e].0 == $0 || pairs[e].1 == $0 } ?? false }
         let near = { (v: Int) in picked.map { h in h == v || pairs.contains { ($0.0 == h && $0.1 == v) || ($0.1 == h && $0.0 == v) } } ?? true }
-        return ZStack(alignment: .topLeading) {
+        return ScrollView(.horizontal, showsIndicators: false) { ZStack(alignment: .topLeading) {
             Canvas { c, _ in
                 let cx = { (v: Int) in slotW * (layout.x[v] + 0.5) }
                 let edgeColor = look.fg.opacity(look.dark ? 0.26 : 0.24)
@@ -328,7 +343,7 @@ struct VizFlowChart: View {
                 }
                 .padding(.leading, toned ? 13 : 10)
                 .padding(.trailing, 8)
-                .frame(width: max(nodeW, 40), height: nodeH)
+                .frame(width: nodeW, height: nodeH)
                 .background(look.popover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(alignment: .leading) {
                     if toned { Capsule().fill(colors[v]).frame(width: 3).padding(.vertical, 8).padding(.leading, 4) }
@@ -339,9 +354,10 @@ struct VizFlowChart: View {
                 .opacity(vizArrive(ctx.enter, layout.rank[v], layout.ranks) * (near(v) ? 1 : 0.4))
                 .contentShape(Rectangle())
                 .onTapGesture { ctx.pick(v) }
-                .offset(x: slotW * (layout.x[v] + 0.5) - max(nodeW, 40) / 2, y: rankTop(layout.rank[v]))
+                .offset(x: slotW * (layout.x[v] + 0.5) - nodeW / 2, y: rankTop(layout.rank[v]))
                 .animation(.easeOut(duration: 0.5).delay(Double(layout.rank[v]) * 0.08), value: ctx.enter)
                 .accessibilityElement(children: .combine)
+                .vizWhole(node.label)
             }
             ForEach(edges.indices, id: \.self) { e in
                 let (from, to) = pairs[e]
@@ -352,7 +368,6 @@ struct VizFlowChart: View {
                         .font(.system(size: 11))
                         .foregroundStyle(linked(e) ? look.fg : look.muted)
                         .lineLimit(1)
-                        .fixedSize()
                         .padding(.horizontal, 6)
                         .frame(height: 19)
                         .background(look.popover, in: Capsule())
@@ -366,8 +381,10 @@ struct VizFlowChart: View {
         }
         .frame(width: max(inner, 1), height: height, alignment: .topLeading)
         .padding(.trailing, backs ? 26 : 0)
-        .vizInset(look)
+        .padding(12) }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .vizInset(look, padding: 0)
     }
 }
 
@@ -390,15 +407,15 @@ struct VizLayers: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         Text(String(format: "%02d", i + 1)).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(look.muted)
-                        Text(layer.label).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(look.fg).lineLimit(1)
+                        Text(layer.label).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(look.fg).lineLimit(1).vizWhole(layer.label)
                     }
                     if let d = layer.detail {
                         Text(d).font(.system(size: 12)).foregroundStyle(look.muted).lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
                     }
                     if !layer.items.isEmpty {
                         VizWrap(spacing: 4, lineSpacing: 4) {
-                            ForEach(layer.items, id: \.self) { item in
-                                Text(item)
+                            ForEach(layer.items.indices, id: \.self) { at in
+                                Text(layer.items[at])
                                     .font(.system(size: 11))
                                     .foregroundStyle(look.fg.opacity(0.82))
                                     .padding(.horizontal, 6)

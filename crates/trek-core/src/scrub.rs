@@ -477,7 +477,7 @@ const GENERIC_LOGINS: &[&str] = &[
 ];
 
 /// A device's name when it's only its model's.
-const GENERIC_DEVICES: &[&str] = &[
+pub(crate) const GENERIC_DEVICES: &[&str] = &[
     "iPhone",
     "iPad",
     "iPod",

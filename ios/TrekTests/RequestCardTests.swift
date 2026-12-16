@@ -39,6 +39,35 @@ struct SessionApprovalTests {
         #expect(!ApprovalCard.offersSession(ruled, macAllows: nil))
     }
 
+    /// Trek's own asking isn't put down to a rule the person never made.
+    @Test func theCardSaysWhoAlwaysAsks() throws {
+        let ruled = try approval(["asked_by": "Ask before running ./deploy.sh"])
+        #expect(ApprovalCard.everyTime(ruled) == "Your rule asks about this every time: Ask before running ./deploy.sh.")
+        let muse = try approval(["asked_by": "what Muse does here", "asked_by_trek": true])
+        #expect(ApprovalCard.everyTime(muse) == "Trek always asks about what Muse does here.")
+        #expect(!ApprovalCard.offersSession(muse, macAllows: true))
+        #expect(ApprovalCard.everyTime(try approval()) == nil)
+    }
+
+    /// An hour of Muse's messages has its own button, whatever the Mac says of sessions.
+    @Test func anHourOfMessagesIsCalledThat() throws {
+        let label = "Allow messages to this thread for an hour"
+        let muse = try approval(["request_id": "trek-browser-ask-each-time-no-session-bot-send-muse-hour-1", "session_label": label])
+        #expect(muse.sessionLabel == label)
+        #expect(!ApprovalCard.offersSession(muse, macAllows: true))
+        #expect(ApprovalCard.mustOpen(muse, isLong: true, expanded: false))
+        #expect(muse.allowedFor == "Allowed messages to this thread for an hour")
+        #expect(try approval().allowedFor == "Allowed for this session")
+    }
+
+    @Test func theHourSaysWhatIsLeftOfIt() throws {
+        let row = try row(["muse_until": 1_000_000])
+        #expect(row.museUntil == 1_000_000)
+        #expect(MuseHourBar.sentence(1_000_000, now: 1_000_000 - 3_000_000) == "Muse can message for 50 min")
+        #expect(MuseHourBar.sentence(1_000_000, now: 999_000) == "Muse can message for 1 min")
+        #expect(MuseHourBar.sentence(1_000_000, now: 1_000_000) == nil)
+    }
+
     @Test func aMacFromBeforeTheRuleOffersItAsBefore() throws {
         let old = try approval()
         #expect(old.askedBy == nil)
@@ -49,11 +78,44 @@ struct SessionApprovalTests {
 
     @Test func theRuleSurvivesTheTranscriptCache() throws {
         let item = TItem(id: "rr1", seq: 4, body: .approval(ApprovalRequest(
-            requestId: "r1", title: "Run command", detail: "./deploy.sh", state: .pending, askedBy: "Ask before ./deploy.sh")))
+            requestId: "r1", title: "Run command", detail: "./deploy.sh", state: .pending, askedBy: "Ask before ./deploy.sh", askedByTrek: true)))
         let e = JSONEncoder()
         e.keyEncodingStrategy = .convertToSnakeCase
         let back = try decoder().decode(TItem.self, from: e.encode(item))
         #expect(back == item)
+    }
+}
+
+struct ApprovalHeadingTests {
+    @Test func anAgentsRequestNamesTheAgent() throws {
+        #expect(ApprovalCard.heading("Codex", try approval()) == "Codex wants to run a command")
+    }
+
+    @Test func aBotsOwnSaysWhoseItIs() throws {
+        let muse = try approval([
+            "request_id": "trek-browser-ask-each-time-no-session-bot-send-muse-1",
+            "title": "Muse wants to start this thread",
+        ])
+        #expect(ApprovalCard.heading("Codex", muse) == "Muse wants to start this thread")
+    }
+
+    @Test func musesLongWordsAreOpenedBeforeAllow() throws {
+        let muse = try approval(["request_id": "trek-browser-ask-each-time-no-session-bot-send-muse-1"])
+        #expect(ApprovalCard.mustOpen(muse, isLong: true, expanded: false))
+        #expect(!ApprovalCard.mustOpen(muse, isLong: true, expanded: true))
+        #expect(!ApprovalCard.mustOpen(muse, isLong: false, expanded: false))
+        #expect(!ApprovalCard.mustOpen(try approval(), isLong: true, expanded: false))
+        // The Mac takes no Allow for Muse's that doesn't say so.
+        #expect(AnswerResponse.approval(.allow, read: true).json["read"] as? Bool == true)
+        #expect(AnswerResponse.approval(.deny).json["read"] as? Bool == false)
+    }
+
+    @Test func theMacHearsThatItCanAllowMuses() {
+        // Without it, Muse sends the person to the Mac for a yes.
+        let pair = ClientMessage.pair(code: "c", deviceId: "d", deviceName: "n").json(id: "1")
+        let hello = ClientMessage.hello(deviceId: "d", token: "t").json(id: "1")
+        #expect(pair["can"] as? [String] == ["allow_muse"])
+        #expect(hello["can"] as? [String] == ["allow_muse"])
     }
 }
 

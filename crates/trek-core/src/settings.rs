@@ -66,6 +66,9 @@ pub struct SaveGuard {
     /// Values dropped on load: their path, the file's raw value, and what the default in their
     /// place serialized as when loaded.
     kept: Vec<(Vec<String>, toml::Value, Option<toml::Value>)>,
+    /// What the file says of permissions where Trek didn't write it: not in force, and what
+    /// `save` writes, until the owner decides (`crate::seal`).
+    pub aside: Option<crate::seal::facts::Permissions>,
 }
 
 impl PartialEq for SaveGuard {
@@ -523,6 +526,10 @@ impl Default for Tools {
 pub struct OAuthClient {
     pub vendor: String,
     pub id: String,
+    /// The user picked it over Trek's own client: sign-ins from then on are as this one. One
+    /// that isn't picked is kept, and is what's used where Trek has no client of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
 }
 
 impl Tools {
@@ -535,12 +542,30 @@ impl Tools {
     }
 
     /// Keep `id` as the client made with `vendor` (its secret goes to the Keychain apart).
+    /// Whether sign-ins use it stays as it was ([`Tools::pick_own_client`]).
     pub fn set_oauth_client(&mut self, vendor: &str, id: &str) {
+        let picked = self.own_client_picked(vendor);
         self.oauth_clients.retain(|c| c.vendor != vendor);
         self.oauth_clients.push(OAuthClient {
             vendor: vendor.to_string(),
             id: id.to_string(),
+            picked,
         });
+    }
+
+    /// Whether the user picked their own client with `vendor` over Trek's.
+    pub fn own_client_picked(&self, vendor: &str) -> bool {
+        self.oauth_clients
+            .iter()
+            .any(|c| c.vendor == vendor && c.picked)
+    }
+
+    /// Sign in to `vendor`'s servers as the user's own client from now on (`own`), or as Trek.
+    /// The client that isn't picked is kept.
+    pub fn pick_own_client(&mut self, vendor: &str, own: bool) {
+        for c in self.oauth_clients.iter_mut().filter(|c| c.vendor == vendor) {
+            c.picked = own;
+        }
     }
 
     /// Forget the client the user made with `vendor` (its secret is deleted apart).
@@ -548,15 +573,19 @@ impl Tools {
         self.oauth_clients.retain(|c| c.vendor != vendor);
     }
 
-    /// Who a sign-in to `setup`'s servers signs in as: the client the user made, when they
-    /// made one (the advanced way), else Trek's own, when this build has it.
+    /// Who a sign-in to `setup`'s servers signs in as: Trek's own client, when this build has
+    /// one, unless the user picked the client they made; without one of Trek's, theirs.
     pub fn sign_in_client(
         &self,
         setup: &'static crate::mcp_catalog::ClientSetup,
     ) -> Option<SignInClient> {
-        match self.oauth_client(setup.vendor) {
-            Some(id) => Some(SignInClient::Own(id.to_string())),
-            None => setup.trek_client().map(SignInClient::Trek),
+        let own = || {
+            self.oauth_client(setup.vendor)
+                .map(|id| SignInClient::Own(id.to_string()))
+        };
+        match setup.trek_client() {
+            Some(trek) if !self.own_client_picked(setup.vendor) => Some(SignInClient::Trek(trek)),
+            trek => own().or(trek.map(SignInClient::Trek)),
         }
     }
 }
@@ -610,6 +639,17 @@ pub struct McpServerConfig {
     /// Who signed in (an email or a name), where the sign-in said.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signed_in_as: String,
+    /// The sign-in it shares with the account's other services, by the name that's kept under in
+    /// the Keychain (`mcp_accounts`); empty: one of its own, kept under its name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sign_in: String,
+    /// The account's sign-in was asked for this service and came back without it: it's off, and
+    /// Settings offers to ask again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+    /// It was on when its whole account was switched off: it comes back with the account.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
 }
 
 impl McpServerConfig {
@@ -625,6 +665,9 @@ impl McpServerConfig {
             off_tools: vec![],
             signed_in: false,
             signed_in_as: String::new(),
+            sign_in: String::new(),
+            refused: false,
+            resumes: false,
         }
     }
 
@@ -640,6 +683,9 @@ impl McpServerConfig {
             off_tools: vec![],
             signed_in: false,
             signed_in_as: String::new(),
+            sign_in: String::new(),
+            refused: false,
+            resumes: false,
         }
     }
 
@@ -678,6 +724,40 @@ impl McpServerConfig {
 
     pub fn is_http(&self) -> bool {
         self.url.is_some()
+    }
+
+    /// What its sign-in is kept under in the Keychain (`secrets::mcp_sign_in`): the one its
+    /// account's services share, or its own name.
+    pub fn sign_in_key(&self) -> &str {
+        match self.sign_in.is_empty() {
+            true => &self.name,
+            false => &self.sign_in,
+        }
+    }
+
+    /// Take over the sign-in of `old`, the same server before it was edited.
+    pub fn keep_sign_in_of(&mut self, old: &McpServerConfig) {
+        self.signed_in = old.signed_in;
+        self.signed_in_as = old.signed_in_as.clone();
+        self.sign_in = old.sign_in.clone();
+        (self.refused, self.resumes) = (old.refused, old.resumes);
+    }
+
+    /// Whether `now` still reaches what this connection reached: the same server, signed in as
+    /// the same account. Its address being found out, or its account's sign-in being renewed,
+    /// doesn't make it another.
+    pub fn reaches_the_same(&self, now: &McpServerConfig) -> bool {
+        let (was, is) = (self.signed_in_as.trim(), now.signed_in_as.trim());
+        let same_sign_in = self.sign_in_key() == now.sign_in_key();
+        self.name == now.name
+            && self.url == now.url
+            && self.command == now.command
+            && self.args == now.args
+            && self.signed_in == now.signed_in
+            && match was.is_empty() {
+                true => same_sign_in,
+                false => was.eq_ignore_ascii_case(is),
+            }
     }
 
     /// Whether tool `name` is switched on (every tool is unless it was turned off).
@@ -768,11 +848,26 @@ impl McpServerConfig {
             }
         }
         if self.signed_in
+            && self.sign_in.is_empty()
             && let Some(kept) = renamed.and_then(secrets::mcp_sign_in)
         {
             secrets::set_mcp_sign_in(&name, &kept)?;
         }
         Ok(())
+    }
+
+    /// This server as `stash_secrets` leaves it, before it has run: every value given inline
+    /// marked as kept in the Keychain, and none of them here. What to `forget_secrets` of one
+    /// that isn't wanted after all.
+    pub fn without_values(&self) -> McpServerConfig {
+        let mut server = self.clone();
+        for e in server.env.iter_mut().filter(|e| !e.value.is_empty()) {
+            (e.value, e.secret) = (String::new(), true);
+        }
+        for h in server.headers.iter_mut().filter(|h| !h.value.is_empty()) {
+            (h.value, h.secret) = (String::new(), true);
+        }
+        server
     }
 
     /// Delete what this server keeps in the Keychain (it's been removed), but for what `kept`
@@ -793,8 +888,12 @@ impl McpServerConfig {
                 let _ = secrets::delete_mcp_env(&self.name, &e.name);
             }
         }
-        // Its sign-in is for its address: gone with the server, or once that changed.
-        if self.signed_in && !same.is_some_and(|k| k.signed_in && k.url == self.url) {
+        // Its sign-in is for its address: gone with the server, or once that changed. One it
+        // shares goes with the last that uses it (`mcp_accounts`).
+        if self.signed_in
+            && self.sign_in.is_empty()
+            && !same.is_some_and(|k| k.signed_in && k.url == self.url)
+        {
             secrets::delete_mcp_sign_in(&self.name);
         }
     }
@@ -805,17 +904,51 @@ impl McpServerConfig {
         self.env
             .iter()
             .filter_map(|e| {
-                let value = if e.secret {
-                    secrets::mcp_env(&self.name, &e.name)?
-                } else {
-                    e.value.clone()
+                let value = match e.secret {
+                    true => self.kept_env(e).read()?,
+                    false => e.value.clone(),
                 };
-                if e.secret {
-                    crate::session_secrets::remember(&format!("MCP env {}", e.name), &value);
-                }
                 Some((e.name.clone(), value))
             })
             .collect()
+    }
+
+    fn kept_env(&self, e: &McpEnvVar) -> KeptValue {
+        KeptValue {
+            name: e.name.clone(),
+            account: secrets::mcp_env_account(&self.name, &e.name),
+            what: "MCP env",
+        }
+    }
+
+    fn kept_header(&self, h: &McpHeader) -> KeptValue {
+        KeptValue {
+            name: h.name.clone(),
+            account: secrets::mcp_account(&self.name, &h.name),
+            what: "MCP header",
+        }
+    }
+
+    /// What `resolved_env` gives (for a command) or `resolved_headers` (for an address), without
+    /// calling the Keychain: the values that are in the settings, and those still to read.
+    pub fn values(&self) -> (Vec<(String, String)>, Vec<KeptValue>) {
+        let (mut plain, mut kept) = (vec![], vec![]);
+        if self.is_http() {
+            for h in &self.headers {
+                match h.secret {
+                    true => kept.push(self.kept_header(h)),
+                    false => plain.push((h.name.clone(), h.value.clone())),
+                }
+            }
+        } else {
+            for e in &self.env {
+                match e.secret {
+                    true => kept.push(self.kept_env(e)),
+                    false => plain.push((e.name.clone(), e.value.clone())),
+                }
+            }
+        }
+        (plain, kept)
     }
 
     /// Its headers, the same way.
@@ -823,14 +956,10 @@ impl McpServerConfig {
         self.headers
             .iter()
             .filter_map(|h| {
-                let value = if h.secret {
-                    secrets::mcp_header(&self.name, &h.name)?
-                } else {
-                    h.value.clone()
+                let value = match h.secret {
+                    true => self.kept_header(h).read()?,
+                    false => h.value.clone(),
                 };
-                if h.secret {
-                    crate::session_secrets::remember(&format!("MCP header {}", h.name), &value);
-                }
                 Some((h.name.clone(), value))
             })
             .collect()
@@ -861,7 +990,7 @@ impl McpServerConfig {
             .filter(|(_, account)| crate::keychain::is_locked(account))
             .map(|(name, _)| name)
             .collect();
-        if self.signed_in && secrets::mcp_sign_in_locked(&self.name) {
+        if self.signed_in && secrets::mcp_sign_in_locked(self.sign_in_key()) {
             locked.push("sign-in".into());
         }
         locked
@@ -876,9 +1005,28 @@ impl McpServerConfig {
             .filter(|(_, account)| crate::keychain::unlock(account).is_locked())
             .count();
         let sign_in = self.signed_in
-            && secrets::mcp_sign_in_locked(&self.name)
-            && !secrets::unlock_mcp_sign_in(&self.name);
+            && secrets::mcp_sign_in_locked(self.sign_in_key())
+            && !secrets::unlock_mcp_sign_in(self.sign_in_key());
         values + usize::from(sign_in)
+    }
+}
+
+/// One of a server's values that's kept in the Keychain: read as a session that has the server
+/// starts, off the window's thread (`trek_agents::start_on`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptValue {
+    /// The header's or the variable's name.
+    pub name: String,
+    account: String,
+    what: &'static str,
+}
+
+impl KeptValue {
+    /// Read quietly; `None` when it's gone, or locked. Off the window's thread.
+    pub fn read(&self) -> Option<String> {
+        let value = crate::keychain::read(&self.account).found()?;
+        crate::session_secrets::remember(&format!("{} {}", self.what, self.name), &value);
+        Some(value)
     }
 }
 
@@ -976,6 +1124,10 @@ pub struct Secrets {
     pub bitwarden: bool,
     /// Agents may use Bitwarden Secrets Manager references (`bws://`).
     pub bitwarden_secrets: bool,
+    /// Agents may use Doppler references (`doppler://`).
+    pub doppler: bool,
+    /// Agents may use Infisical references (`infisical://`).
+    pub infisical: bool,
     /// Grants that last always: each counts only with its seal (`secrets::grants`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grants: Vec<crate::secrets::grants::Grant>,
@@ -990,16 +1142,22 @@ impl Secrets {
             Provider::OnePassword => self.one_password,
             Provider::Bitwarden => self.bitwarden,
             Provider::BitwardenSecrets => self.bitwarden_secrets,
+            Provider::Doppler => self.doppler,
+            Provider::Infisical => self.infisical,
+            // The Browser's own passwords, under its own setting (Settings › Passwords).
+            Provider::Vault => true,
         }
     }
 
     pub fn set_on(&mut self, provider: crate::secrets::Provider, on: bool) {
         use crate::secrets::Provider;
         match provider {
-            Provider::Trek => {}
+            Provider::Trek | Provider::Vault => {}
             Provider::OnePassword => self.one_password = on,
             Provider::Bitwarden => self.bitwarden = on,
             Provider::BitwardenSecrets => self.bitwarden_secrets = on,
+            Provider::Doppler => self.doppler = on,
+            Provider::Infisical => self.infisical = on,
         }
     }
 }
@@ -1018,6 +1176,12 @@ pub struct Payments {
     /// takes away only its own when Link is disconnected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub link_rules: Vec<String>,
+    /// Agents get Trek's Shop tools (`trek-shop`): they build a checkout, the user pays on the
+    /// shop's page.
+    pub shop: bool,
+    /// The ask rules Trek added for Shop's CLI, as `link_rules`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shop_rules: Vec<String>,
 }
 
 /// The keyboard shortcuts the user changed, and only those: a shortcut not named here has Trek's
@@ -1614,10 +1778,13 @@ pub struct Onboarding {
     /// The step an unfinished onboarding was left on (its key), so the next launch picks up
     /// there. `None` once it's finished.
     pub step: Option<String>,
-    /// The setup steps opened at least once (their keys): Settings › Get Set Up ticks them off.
+    /// The setup steps opened at least once (their keys): Get Set Up ticks them off.
     pub seen: Vec<String>,
-    /// The "Finish setting up" card under the new-thread composer was put away.
-    pub card_dismissed: bool,
+    /// Setup is behind the user: everything on its list was done once, or they put it away. Its
+    /// page in Settings and its card under a new thread go together, and don't come back by
+    /// themselves. (Kept under the name it had when only the card could be put away.)
+    #[serde(rename = "card_dismissed")]
+    pub setup_over: bool,
     /// The features Trek has asked for macOS permissions for in context (`asked_for`): each asks
     /// by itself once; after that only the feature's own button or Settings asks again.
     pub asked: Vec<String>,
@@ -1838,7 +2005,8 @@ impl Settings {
     /// Bring older files up to date. Font sizes were saved (13 / 14) before Trek applied them; those
     /// untouched defaults become the sizes the app actually renders at, so nothing shrinks. The
     /// update feed pointed at a placeholder repository before releases were published. Windows
-    /// gave up see-through windows (`keep_windows_opaque`).
+    /// gave up see-through windows (`keep_windows_opaque`). Connections added from Trek's list
+    /// under a command that has stopped working get the one that works.
     pub fn migrate(&mut self) {
         let a = &mut self.appearance;
         if a.ui_font_size == 13.0 && a.transcript_font_size == 14.0 {
@@ -1850,6 +2018,7 @@ impl Settings {
             self.updates.feed_url = crate::update::OFFICIAL_FEED.into();
         }
         keep_windows_opaque(self, cfg!(windows));
+        crate::mcp_catalog::bring_up_to_date(&mut self.tools.mcp_servers);
     }
 
     /// The file's text for these settings: values `load` couldn't read go back in unless the
@@ -1878,7 +2047,14 @@ impl Settings {
         let path = crate::paths::settings_file();
         let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = path.with_extension(format!("toml.{}-{n}.tmp", std::process::id()));
-        let text = self.to_toml()?;
+        let text = match &self.guard.aside {
+            Some(theirs) => {
+                let mut file = self.clone();
+                theirs.apply(&mut file);
+                file.to_toml()?
+            }
+            None => self.to_toml()?,
+        };
         // On disk before the rename: after a power cut, an empty file would read as defaults.
         let saved = std::fs::File::create(&tmp)
             .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all()))
@@ -2579,7 +2755,9 @@ keep_in_tray = false
             value: "header-key".into(),
             secret: false,
         });
+        let before = gh.without_values();
         gh.stash_secrets(None).unwrap();
+        assert_eq!(before, gh, "known before it's saved");
         assert!(gh.env.iter().all(|e| e.secret && e.value.is_empty()) && gh.headers[0].secret);
         let saved = toml::to_string(&gh).unwrap();
         assert!(

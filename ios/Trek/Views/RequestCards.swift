@@ -22,7 +22,7 @@ struct PendingRequestCard: View {
 /// A request card as the Mac draws it: the icon in the card's colour (muted when it has none), the
 /// title in semibold, on the panel colour with a rim of the tint; an approval also gets a wash of it.
 /// Every request waits on you, so its tint is ember.
-private struct CardChrome<Content: View>: View {
+struct CardChrome<Content: View>: View {
     var tint: Color?
     var wash = false
     var symbol: String
@@ -37,6 +37,8 @@ private struct CardChrome<Content: View>: View {
                 Image(systemName: symbol)
                     .font(.ui(size: 14, weight: .medium, relativeTo: .subheadline))
                     .foregroundStyle(tint ?? Trek.muted)
+                    // Decoration: VoiceOver read the key as "Passwords".
+                    .accessibilityHidden(true)
                 Text(title).font(.ui(.subheadline).weight(.semibold))
                 Spacer()
             }
@@ -53,7 +55,7 @@ private struct CardChrome<Content: View>: View {
 }
 
 /// The Mac's primary button: ember, its label in the theme's ink for it.
-private struct PrimaryLabel: View {
+struct PrimaryLabel: View {
     var title: String
     /// What it says where the whole title doesn't fit (never cut off with an ellipsis).
     var short: String? = nil
@@ -92,13 +94,34 @@ struct ApprovalCard: View {
         return "use \(title)"
     }
 
+    /// Who wants to do what. A bot's request, and Muse's, already says whose it is: the agent in
+    /// the thread isn't the one asking (`card_heading` on the Mac, by the same ids).
+    static func heading(_ agent: String, _ request: ApprovalRequest) -> String {
+        request.requestId.hasPrefix("trek-browser-ask-each-time-no-session-bot-")
+            ? request.title : "\(agent) wants to \(phrase(request.title))"
+    }
+
+    /// Muse's words are opened in full before Allow takes them, as on the Mac: they may be someone
+    /// else's, and what matters may be at the end.
+    static func mustOpen(_ request: ApprovalRequest, isLong: Bool, expanded: Bool) -> Bool {
+        isLong && !expanded && request.requestId.hasPrefix("trek-browser-ask-each-time-no-session-bot-send-muse-")
+    }
+
     private var warning: String? { CommandRisk.warning(for: request.detail) }
 
+    /// The card's line when it's asked about every time: by a rule of the user's, or by Trek itself.
+    static func everyTime(_ request: ApprovalRequest) -> String? {
+        request.askedBy.map { what in
+            request.askedByTrek == true
+                ? "Trek always asks about \(what)."
+                : "Your rule asks about this every time: \(what)."
+        }
+    }
+
     /// "Allow for this session" is offered where the Mac takes it: its Settings › Phone allows it
-    /// (`macAllows`, nil from a Mac that doesn't say), and no rule of the user's asks about this
-    /// one every time.
+    /// (`macAllows`, nil from a Mac that doesn't say), and it isn't asked about every time.
     static func offersSession(_ request: ApprovalRequest, macAllows: Bool?) -> Bool {
-        macAllows != false && request.askedBy == nil
+        macAllows != false && request.askedBy == nil && request.sessionLabel == nil
     }
 
     /// "Always allow…" is offered where the Mac has a rule for it to write, serves `rules`, and
@@ -121,7 +144,7 @@ struct ApprovalCard: View {
     private var isLong: Bool { estimatedLines > 7 }
 
     var body: some View {
-        CardChrome(tint: Trek.ember, wash: true, symbol: "checkmark.shield", title: "\(agentName) wants to \(Self.phrase(request.title))") {
+        CardChrome(tint: Trek.ember, wash: true, symbol: "checkmark.shield", title: Self.heading(agentName, request)) {
             detail
 
             if let warning {
@@ -135,8 +158,8 @@ struct ApprovalCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let rule = request.askedBy {
-                Text("Your rule asks about this every time: \(rule).")
+            if let why = Self.everyTime(request) {
+                Text(why)
                     .font(.ui(.footnote))
                     .foregroundStyle(Trek.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -154,21 +177,23 @@ struct ApprovalCard: View {
                 // A destructive-looking command gets no visual push towards Allow.
                 if warning == nil {
                     Button {
-                        answer(.approval(.allow))
+                        answer(.approval(.allow, read: !isLong || expanded))
                     } label: {
-                        PrimaryLabel(title: "Allow")
+                        PrimaryLabel(title: request.sessionLabel == nil ? "Allow" : "Allow once")
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Trek.ember)
                     .controlSize(.large)
+                    .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 } else {
                     Button {
-                        answer(.approval(.allow))
+                        answer(.approval(.allow, read: !isLong || expanded))
                     } label: {
-                        Text("Allow").frame(maxWidth: .infinity)
+                        Text(request.sessionLabel == nil ? "Allow" : "Allow once").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glass)
                     .controlSize(.large)
+                    .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 }
 
                 // Only where the Mac takes it (its Settings › Phone, the user's rules): it refuses
@@ -191,6 +216,19 @@ struct ApprovalCard: View {
                     .disabled(confirming)
                     .accessibilityLabel("More options")
                 }
+            }
+
+            // An hour of Muse's messages here. No Face ID: whoever holds the phone can send them.
+            if let label = request.sessionLabel {
+                Button {
+                    answer(.approval(.allowForSession, read: !isLong || expanded))
+                } label: {
+                    Text(label).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
+                .accessibilityIdentifier("allow-for-longer")
             }
         }
         .onAppear { if Launch.sheet == "always-allow", offersRule { writingRule = true } }

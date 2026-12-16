@@ -241,16 +241,16 @@ fn someone_set_up_before_sees_the_new_onboarding_once_and_can_skip_it() {
             trek_core::settings::ONBOARDING_VERSION
         );
 
-        // Settings › General shows it again, from the start; nothing is reset.
+        // Settings › General leads back to it, from the start; nothing is reset.
         trek.update(cx, |ws, cx| {
             ws.navigate(Route::Settings(SettingsPage::General), cx)
         });
         trek.render(cx);
         assert!(
-            trek.window(cx, |window, _| window.try_find("show-onboarding").is_some()),
-            "General has Show onboarding again"
+            trek.window(cx, |window, _| window.try_find("show-setup").is_some()),
+            "General has Go through setup again"
         );
-        // What the button does (it sits below the fold of the page).
+        // What Get Set Up's "Go step by step" does.
         trek.update(cx, |ws, cx| ws.open_onboarding(None, cx));
         trek.render(cx);
         assert_eq!(trek.read(cx, |ws, _| ws.route.clone()), Route::Onboarding);
@@ -309,8 +309,9 @@ fn get_started_is_one_click_to_a_ready_composer_and_a_first_answer() {
     });
 }
 
-/// The rest of setup is a checklist: a card under the new-thread composer (put away for good with
-/// its ×) and Settings › Get Set Up, whose items each open their step alone, Done back to it.
+/// The rest of setup is a checklist: a card under the new-thread composer and Settings › Get Set
+/// Up, whose items each open their step alone, Done back to it. They go together, for good, with
+/// the card's × (or the page's Finish setup).
 #[test]
 fn the_rest_of_setup_is_a_checklist_not_a_gate() {
     run(async |cx| {
@@ -350,7 +351,94 @@ fn the_rest_of_setup_is_a_checklist_not_a_gate() {
         trek.click(cx, "setup-card-dismiss");
         trek.render(cx);
         assert!(!trek.visible(cx, "setup-card"));
-        assert!(Settings::load().onboarding.card_dismissed);
+        assert!(Settings::load().onboarding.setup_over);
+        assert!(
+            !trek.read(cx, |ws, _| trek_app::settings_view::pages(ws)
+                .any(|p| p == SettingsPage::GetSetUp)),
+            "and so does the page"
+        );
+    });
+}
+
+/// Get Set Up is in Settings' list and the palette only while something's left on it. It goes once
+/// the user presses Finish setup, or leaves it with everything ticked; a step that comes undone
+/// doesn't bring it back; and General opens it again.
+#[test]
+fn get_set_up_leaves_when_its_over_and_general_opens_it_again() {
+    run(async |cx| {
+        let listed = |trek: &Trek, cx: &mut TestAppContext| {
+            let page = SettingsPage::GetSetUp;
+            let nav = trek.read(cx, |ws, _| {
+                trek_app::settings_view::pages(ws).any(|p| p == page)
+            });
+            trek.update(cx, |ws, cx| ws.open_settings(SettingsPage::General, cx));
+            trek.render(cx);
+            assert_eq!(
+                trek.visible(cx, "Get Set Up"),
+                nav,
+                "the list draws what it says"
+            );
+            nav
+        };
+        let trek = launch_with(cx, first_run_settings());
+        click_after_settling(&trek, cx, "ob-start");
+        assert!(listed(&trek, cx), "things are left to do");
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsPage::GetSetUp, cx));
+        trek.render(cx);
+        trek.click(cx, "setup-finish");
+        trek.render(cx);
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.route.clone()),
+            Route::Settings(SettingsPage::General),
+            "put away, its page isn't left standing"
+        );
+        assert!(!listed(&trek, cx));
+        assert!(Settings::load().onboarding.setup_over);
+        trek.update(cx, |ws, cx| ws.new_thread(cx));
+        trek.render(cx);
+        assert!(!trek.visible(cx, "setup-card"), "the card goes with it");
+        // Still there for whoever wants it, from General.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(3600.)),
+        );
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsPage::General, cx));
+        trek.render(cx);
+        trek.click(cx, "show-setup");
+        trek.render(cx);
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.route.clone()),
+            Route::Settings(SettingsPage::GetSetUp)
+        );
+        assert!(trek.visible(cx, "setup-item-appearance"));
+        assert!(
+            !trek.visible(cx, "setup-finish"),
+            "nothing to finish a second time"
+        );
+
+        // Everything done: it stays while it's read, then goes by itself.
+        trek.update(cx, |ws, _| {
+            ws.settings.onboarding.setup_over = false;
+            let all = trek_app::setup::checklist_here(ws);
+            ws.settings.onboarding.seen = all.iter().map(|i| i.step.key().to_string()).collect();
+        });
+        let left = trek.read(cx, |ws, _| {
+            trek_app::setup::checklist_here(ws)
+                .iter()
+                .filter(|i| !i.done)
+                .map(|i| i.step.key())
+                .collect::<Vec<_>>()
+        });
+        assert!(left.is_empty(), "{left:?}");
+        assert!(!listed(&trek, cx), "all done, so it isn't offered");
+        assert!(trek.read(cx, |ws, _| ws.settings.onboarding.setup_over));
+        // No agent ready any more: the new-thread screen has a card for that, and this stays away.
+        trek.update(cx, |ws, _| {
+            ws.mock_agent = false;
+            ws.agents.clear();
+        });
+        assert!(!listed(&trek, cx));
+        assert!(trek.read(cx, |ws, _| ws.needs_an_agent()));
     });
 }
 
@@ -384,12 +472,12 @@ fn with_no_agent_the_new_thread_screen_sets_one_up_without_a_terminal() {
         trek.render(cx);
         assert!(trek.read(cx, |ws, _| ws.connect.is_none()));
         assert!(trek.visible(cx, "connect-go"));
-        // The API key way goes to its page.
+        // The API key way goes to its part of Models.
         trek.click(cx, "connect-keys");
         trek.render(cx);
         assert_eq!(
             trek.read(cx, |ws, _| ws.route.clone()),
-            Route::Settings(SettingsPage::ApiKeys)
+            Route::Settings(SettingsPage::Models)
         );
         // Through to the end: an agent ready, the panel gone, the agent picked.
         trek.update(cx, |ws, cx| {
@@ -561,17 +649,11 @@ fn every_screen_renders_in_both_themes() {
             ws.reload(cx);
             t.id
         });
-        let pages: Vec<SettingsPage> = trek_app::settings_view::pages().collect();
+        let pages: Vec<SettingsPage> = trek_app::settings_view::all_pages().collect();
         // No App Snapshots page where nothing can take one: Linux under a test, which stands in
-        // for no desktop here (`tests/snapshots.rs` does, and has the page). Passwords &
-        // Passkeys is the Mac's alone.
-        let all = if trek_app::words::is_linux() {
-            19
-        } else if cfg!(target_os = "macos") {
-            21
-        } else {
-            20
-        };
+        // for no desktop here (`tests/snapshots.rs` does, and has the page). Get Set Up is one
+        // of them, though the list only has it until setup is over.
+        let all = if trek_app::words::is_linux() { 19 } else { 20 };
         assert_eq!(pages.len(), all, "every page is listed");
         for choice in [ThemeChoice::Paper, ThemeChoice::Night] {
             theme(cx, choice);

@@ -52,9 +52,11 @@
   // Fill what this frame has. `refs`: the agent's field refs, for the top page only.
   globalThis.__trekPayFill = (top, refs, v) => {
     const filled = [];
+    // A `blob:` page has the site's origin, and is whatever the script that made it wrote.
+    if (!/^https?:$/.test(location.protocol)) return '[]';
     if (v.token) {
       const el = steering();
-      if (el) { set(el, v.token); filled.push('token'); }
+      if (el) { set(el, v.token); if (el.isConnected && el.value) filled.push('token'); }
       return JSON.stringify(filled);
     }
     const byRef = {};
@@ -66,6 +68,8 @@
     }
     const found = Object.assign(fields(!top), byRef);
     const put = (k, value) => { if (found[k] && value) { set(found[k], value); filled.push(k); } };
+    // What's still there once the page's own handlers have run.
+    const kept = (k) => found[k].isConnected && !!found[k].value;
     put('number', v.number);
     put('exp', v.exp);
     put('month', v.month);
@@ -73,7 +77,7 @@
     put('cvc', v.cvc);
     put('name', v.name);
     put('postal', v.postal);
-    return JSON.stringify(filled);
+    return JSON.stringify(filled.filter(kept));
   };
   if (window === window.top) post({ top: true });
   let said = false;

@@ -426,6 +426,7 @@ fn a_phone_reads_sends_and_answers() {
                 request_id: request_id.clone(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::Allow,
+                    read: false,
                 },
             },
             reply,
@@ -438,6 +439,7 @@ fn a_phone_reads_sends_and_answers() {
                 request_id: request_id.clone(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::Deny,
+                    read: false,
                 },
             },
             reply,
@@ -2232,6 +2234,7 @@ fn answers_are_matched_by_thread_and_request_id() {
                 request_id: "same-id".into(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::Allow,
+                    read: false,
                 },
             },
             reply,
@@ -2242,7 +2245,8 @@ fn answers_are_matched_by_thread_and_request_id() {
             assert_eq!(
                 answered.get(&(a.clone(), "same-id".into())),
                 Some(&tr::AnswerResponse::Approval {
-                    decision: tr::Decision::Allow
+                    decision: tr::Decision::Allow,
+                    read: false,
                 })
             );
             assert_eq!(answered.get(&(b.clone(), "same-id".into())), None);
@@ -2386,6 +2390,7 @@ fn a_request_for_a_secret_only_tells_the_phone_where_to_answer_it() {
         for response in [
             tr::AnswerResponse::Approval {
                 decision: tr::Decision::Allow,
+                read: false,
             },
             tr::AnswerResponse::Questions {
                 answers: vec![tr::QA {
@@ -2408,6 +2413,41 @@ fn a_request_for_a_secret_only_tells_the_phone_where_to_answer_it() {
         }
         let items = trek.read(cx, |ws, _| format!("{:?}", ws.live[&id].items.to_vec()));
         assert!(!items.contains("ghp_from-the-phone"), "{items}");
+    });
+}
+
+#[test]
+fn a_secret_that_could_not_be_saved_is_not_said_to_be_given() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let (tx, _rx) = async_channel::bounded(1);
+        trek.update(cx, |ws, cx| {
+            ws.ask_for_secret(&id, "HUT_KEY", "To read the forecast.", tx, cx);
+            ws.start_test_remote();
+        });
+        let request = trek.request(cx, &id);
+        // A file where the thread's private folder goes: nothing can be saved in it.
+        let root = trek_core::paths::data_dir().join("session-secrets");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(&id), "").unwrap();
+        let answer = ask(&trek, cx, |reply| tr::HostRequest::Answer {
+            req: tr::AnswerRequest {
+                thread_id: id.clone(),
+                request_id: request,
+                response: tr::AnswerResponse::Secret {
+                    value: Some(tr::SecretValue::new("made-up-value".to_string())),
+                },
+            },
+            reply,
+        });
+        let said = format!(
+            "{:?}",
+            answer.expect_err("the device hears it wasn't saved")
+        );
+        assert!(said.contains("couldn't save it"), "{said}");
+        assert!(!said.contains("made-up-value"), "{said}");
     });
 }
 
@@ -2931,6 +2971,7 @@ fn the_phone_allows_for_a_whole_session_only_where_the_mac_lets_it() {
                 request_id: request_id.clone(),
                 response: tr::AnswerResponse::Approval {
                     decision: tr::Decision::AllowForSession,
+                    read: false,
                 },
             },
             reply,
@@ -3173,6 +3214,7 @@ fn a_phone_opens_a_sub_agent_answers_it_and_stops_it() {
             request_id,
             response: tr::AnswerResponse::Approval {
                 decision: tr::Decision::Allow,
+                read: false,
             },
         };
         ask(&trek, cx, |reply| tr::HostRequest::Answer {

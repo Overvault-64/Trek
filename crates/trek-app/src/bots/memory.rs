@@ -167,12 +167,15 @@ impl BotsView {
         let bid = bot.id.clone();
         out.push(
             h_flex()
+                .flex_wrap()
                 .gap(px(8.))
                 .child(
                     div()
                         .id("memory-add")
                         .test_support()
                         .flex_1()
+                        // Less than its example needs, and Add goes below it.
+                        .flex_basis(px(322.))
                         .min_w_0()
                         .child(Input::new(&self.fields.memory_add).small()),
                 )

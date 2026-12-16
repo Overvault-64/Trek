@@ -3,10 +3,12 @@
 
 mod common;
 
-use common::{open, run};
+use common::{Trek, open, run};
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use trek_agents::McpTransport;
 use trek_app::workspace::{McpCheck, Route, SettingsPage};
-use trek_core::settings::secrets;
+use trek_core::settings::{McpServerConfig, secrets};
 
 // A test's servers have names of its own: in an isolated process the tokens are kept in memory
 // (`secrets`), one store for every test running beside each other, so two tests adding, editing
@@ -86,8 +88,10 @@ fn a_pasted_config_adds_its_servers_checks_them_and_edits_keep_their_tokens() {
                 .any(|v| v.contains("abc") || v.contains("Bearer")),
             "no token in the settings: {kept:?}"
         );
-        // A session gets them back from the Keychain.
-        let servers = trek.read(cx, |ws, _| ws.mcp_servers());
+        // A session gets them back from the Keychain as it starts.
+        let servers: Vec<_> = (trek.read(cx, |ws, _| ws.mcp_servers()).into_iter())
+            .map(|s| s.filled())
+            .collect();
         let pasted = servers
             .iter()
             .find(|s| s.name == "pasted")
@@ -146,18 +150,24 @@ fn a_pasted_config_adds_its_servers_checks_them_and_edits_keep_their_tokens() {
         trek.press(cx, "secondary-a");
         trek.press(cx, "backspace");
 
-        // Edited: renamed, its token left as it was (shown as …), it keeps it under the new name.
+        // Edited in its details: renamed, its token left as it was (shown as …), it keeps it
+        // under the new name.
+        trek.render(cx);
+        assert!(!trek.visible(cx, "mcp-edit-0"), "the row itself is short");
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-edit-0");
         trek.render(cx);
         assert!(trek.visible(cx, "mcp-editing"));
-        trek.click(cx, "mcp-name");
+        trek.click(cx, "mcp-edit-name");
         trek.press(cx, "secondary-a");
         trek.type_text(cx, "pasted2");
-        trek.click(cx, "mcp-add");
+        trek.click(cx, "mcp-save");
         trek.render(cx);
+        assert!(!trek.visible(cx, "mcp-editing"), "saved");
         assert!(
-            !trek.visible(cx, "mcp-editing"),
-            "saved, the row is for adding again"
+            trek.visible(cx, "mcp-details-panel-0"),
+            "its details are still open, under its new name"
         );
         let saved = trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.clone());
         assert_eq!(
@@ -179,7 +189,10 @@ fn a_pasted_config_adds_its_servers_checks_them_and_edits_keep_their_tokens() {
         .await;
 
         // Removed, its tokens go too.
-        trek.click(cx, "mcp-del-1");
+        trek.click(cx, "mcp-del-0");
+        trek.render(cx);
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-del-0");
         assert!(trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.is_empty()));
         assert_eq!(secrets::mcp_env("pasted2", "FAKE_TOKEN"), None);
@@ -202,7 +215,6 @@ fn a_command_line_with_its_token_in_front_is_one_server() {
         trek.render(cx);
         trek.click(cx, "mcp-command");
         trek.type_text(cx, &format!("FAKE_TOKEN=abc '{}' fake-mcp ok", fake()));
-        trek.click(cx, "mcp-add");
         // No name typed: it's told from the command's own name. Return adds it, as the button does.
         trek.press(cx, "enter");
         let saved = trek.read(cx, |ws, _| ws.settings.tools.mcp_servers.clone());
@@ -222,7 +234,227 @@ fn a_command_line_with_its_token_in_front_is_one_server() {
         );
         assert_eq!(saved[0].env[0].name, "FAKE_TOKEN");
         trek.wait(cx, "the check", |ws| matches!(ws.mcp_checks.get("fake"), Some(McpCheck::Works(t)) if t.contains(&"env_ok".to_string()))).await;
+        trek.render(cx);
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-del-0");
+    });
+}
+
+/// Server `name` running the fixture, with `token` typed in for it.
+fn with_token(name: &str, token: &str) -> McpServerConfig {
+    McpServerConfig::parse(
+        name,
+        &format!("FAKE_TOKEN={token} '{}' fake-mcp ok", fake()),
+    )
+    .unwrap()
+}
+
+fn token(name: &str) -> Option<String> {
+    secrets::mcp_env(name, "FAKE_TOKEN")
+}
+
+fn names(trek: &Trek, cx: &mut TestAppContext) -> Vec<String> {
+    trek.read(cx, |ws, _| {
+        let servers = &ws.settings.tools.mcp_servers;
+        servers.iter().map(|s| s.name.clone()).collect()
+    })
+}
+
+/// The Keychain can take seconds to answer, so adding a server or saving a change to one says so
+/// and the window goes on drawing, instead of both waiting for it.
+#[test]
+fn the_window_goes_on_while_a_servers_tokens_are_saved() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+        });
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(4400.)),
+        );
+        trek.render(cx);
+        // Not `trek.click` and `trek.render`, which let the background work finish first.
+        let press_and_draw = |cx: &mut TestAppContext, id: &'static str| {
+            trek.window(cx, |window, cx| {
+                window.click(id, cx);
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.render_frame(cx);
+                window.find(id).label().map(str::to_string)
+            })
+        };
+        let field = |cx: &mut TestAppContext| {
+            trek.window(cx, |window, _| {
+                window.find("mcp-command").value().map(str::to_string)
+            })
+        };
+
+        trek.click(cx, "mcp-command");
+        trek.type_text(cx, &format!("FAKE_TOKEN=one '{}' fake-mcp ok", fake()));
+        trek.render(cx);
+        trek.click(cx, "mcp-name");
+        trek.type_text(cx, "unhurried");
+        assert_eq!(press_and_draw(cx, "mcp-add").as_deref(), Some("Saving…"));
+        assert!(
+            names(&trek, cx).is_empty(),
+            "in the settings once it's saved"
+        );
+        trek.render(cx);
+        assert_eq!(
+            names(&trek, cx),
+            ["unhurried"],
+            "once, though pressed twice"
+        );
+        assert_eq!(token("unhurried").as_deref(), Some("one"));
+        assert_eq!(field(cx).unwrap_or_default(), "", "ready for another");
+
+        // A change is the same, and the server as it was stays until it's saved.
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
+        trek.click(cx, "mcp-edit-0");
+        trek.render(cx);
+        trek.click(cx, "mcp-edit-name");
+        trek.press(cx, "secondary-a");
+        trek.type_text(cx, "unhurried-2");
+        assert_eq!(press_and_draw(cx, "mcp-save").as_deref(), Some("Saving…"));
+        assert_eq!(names(&trek, cx), ["unhurried"]);
+        trek.render(cx);
+        assert!(!trek.visible(cx, "mcp-editing"), "saved");
+        assert_eq!(names(&trek, cx), ["unhurried-2"]);
+        assert_eq!(
+            (token("unhurried"), token("unhurried-2").as_deref()),
+            (None, Some("one"))
+        );
+
+        // One whose token can't be saved isn't added, what did get saved of it goes again, and
+        // what was typed stays to be put right.
+        let typed = format!("FAKE_TOKEN=two LOST=… '{}' fake-mcp ok", fake());
+        trek.click(cx, "mcp-command");
+        trek.type_text(cx, &typed);
+        trek.render(cx);
+        trek.click(cx, "mcp-name");
+        trek.type_text(cx, "half");
+        trek.click(cx, "mcp-add");
+        trek.render(cx);
+        assert_eq!(names(&trek, cx), ["unhurried-2"]);
+        assert_eq!(token("half"), None);
+        assert_eq!(field(cx).as_deref(), Some(typed.as_str()));
+        trek.update(cx, |ws, cx| ws.remove_mcp_server("unhurried-2", cx));
+        cx.run_until_parked();
+        assert_eq!(token("unhurried-2"), None);
+    });
+}
+
+#[test]
+fn a_server_removed_and_added_again_at_once_keeps_its_new_token() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.add_mcp_server(with_token("again", "one"), cx).detach()
+        });
+        cx.run_until_parked();
+        assert_eq!(token("again").as_deref(), Some("one"));
+        let (added, twice) = trek.update(cx, |ws, cx| {
+            ws.remove_mcp_server("again", cx);
+            let added = ws.add_mcp_server(with_token("again", "two"), cx);
+            assert!(ws.mcp_server_saving("again"));
+            // Its name is taken while it's saved.
+            (added, ws.add_mcp_server(with_token("again", "three"), cx))
+        });
+        added.await.unwrap();
+        assert_eq!(
+            twice.await.unwrap_err().to_string(),
+            "there's already a server named again"
+        );
+        assert_eq!(names(&trek, cx), ["again"]);
+        assert_eq!(token("again").as_deref(), Some("two"));
+        trek.update(cx, |ws, cx| ws.remove_mcp_server("again", cx));
+        cx.run_until_parked();
+        assert_eq!(token("again"), None);
+    });
+}
+
+#[test]
+fn a_server_removed_while_a_change_to_it_is_saved_stays_removed() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.add_mcp_server(with_token("leaving", "one"), cx).detach()
+        });
+        cx.run_until_parked();
+        let (changed, again) = trek.update(cx, |ws, cx| {
+            let changed = ws.change_mcp_server("leaving", with_token("leaving-2", "two"), cx);
+            let again = ws.change_mcp_server("leaving", with_token("leaving", "three"), cx);
+            ws.remove_mcp_server("leaving", cx);
+            (changed, again)
+        });
+        assert_eq!(
+            again.await.unwrap_err().to_string(),
+            "leaving is still being saved, so try again"
+        );
+        // The name it was to have is free again, at once too.
+        trek.update(cx, |ws, cx| {
+            ws.add_mcp_server(with_token("leaving-2", "four"), cx)
+                .detach()
+        });
+        assert_eq!(
+            changed.await.unwrap_err().to_string(),
+            "leaving was removed meanwhile"
+        );
+        cx.run_until_parked();
+        assert_eq!(names(&trek, cx), ["leaving-2"]);
+        assert_eq!(
+            (token("leaving"), token("leaving-2").as_deref()),
+            (None, Some("four"))
+        );
+        trek.update(cx, |ws, cx| ws.remove_mcp_server("leaving-2", cx));
+    });
+}
+
+#[test]
+fn a_rename_takes_the_sign_in_along_unless_its_signed_out_meanwhile() {
+    run(async |cx| {
+        let server = |name: &str| {
+            // Nothing listens there.
+            let mut s = McpServerConfig::http(name, "http://127.0.0.1:9/mcp", vec![]);
+            (s.signed_in, s.signed_in_as) = (true, "sam@example.com".into());
+            s
+        };
+        let trek = common::open_with(cx, |s| s.tools.mcp_servers = vec![server("moves")]);
+        secrets::set_mcp_sign_in("moves", "kept").unwrap();
+        trek.update(cx, |ws, cx| {
+            ws.change_mcp_server("moves", server("moves-2"), cx)
+        })
+        .await
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            (
+                secrets::mcp_sign_in("moves"),
+                secrets::mcp_sign_in("moves-2").as_deref()
+            ),
+            (None, Some("kept"))
+        );
+        let one = |cx: &mut TestAppContext| {
+            trek.read(cx, |ws, _| {
+                let s = &ws.settings.tools.mcp_servers[0];
+                (s.name.clone(), s.signed_in, s.signed_in_as.clone())
+            })
+        };
+        assert_eq!(one(cx), ("moves-2".into(), true, "sam@example.com".into()));
+
+        trek.update(cx, |ws, cx| {
+            let changed = ws.change_mcp_server("moves-2", server("moves-3"), cx);
+            ws.sign_out_mcp_server("moves-2", cx);
+            changed
+        })
+        .await
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(one(cx), ("moves-3".into(), false, String::new()));
+        assert_eq!(secrets::mcp_sign_in("moves-3"), None);
     });
 }
 
@@ -257,12 +489,15 @@ fn a_token_an_earlier_copy_saved_is_named_as_locked_and_sent_once_allowed() {
         // The page's quiet read found it locked, and says so (no prompt, nothing sent).
         assert!(trek.visible(cx, "mcp-locked"), "the locked token is named");
         let servers = trek.read(cx, |ws, _| ws.mcp_servers());
-        let mine = servers.iter().find(|s| s.name == name).expect("passed on");
+        let mine = servers.into_iter().find(|s| s.name == name);
+        let mine = mine.expect("passed on").filled();
         assert!(
             matches!(&mine.transport, McpTransport::Stdio { env, .. } if env.is_empty()),
             "a session starts it without the locked token"
         );
         // Checking it explains instead of failing on a missing token.
+        trek.click(cx, "mcp-details-0");
+        trek.render(cx);
         trek.click(cx, "mcp-check-0");
         trek.wait(cx, "the check", |ws| {
             matches!(ws.mcp_checks.get(name), Some(McpCheck::Failed(why)) if why.contains("locked"))
@@ -614,12 +849,10 @@ fn a_remote_server_is_signed_in_to_and_reaches_agents_through_trek() {
         let said = shown::take();
         assert!(
             said.iter().any(|t| t == "Connected")
-                && said
-                    .iter()
-                    .any(|t| t == "as pat@example.com · 2 tools · search, delete_all"),
+                && said.iter().any(|t| t == "as pat@example.com · 2 tools"),
             "{said:?}"
         );
-        assert!(trek.visible(cx, "mcp-sign-out-0") && !trek.visible(cx, "mcp-sign-in-0"));
+        assert!(!trek.visible(cx, "mcp-sign-in-0"));
         assert_eq!(
             trek.read(cx, |ws, _| ws.mcp_checks.get(name).cloned()),
             Some(McpCheck::Works(vec!["search".into(), "delete_all".into()]))
@@ -677,9 +910,10 @@ fn a_remote_server_is_signed_in_to_and_reaches_agents_through_trek() {
         assert_eq!(called["content"][0]["text"], "called search");
 
         // Its tools, each with a switch: one turned off is no longer offered, nor called.
-        trek.click(cx, "mcp-tools-0");
+        trek.click(cx, "mcp-details-0");
         trek.render(cx);
         assert!(trek.visible(cx, "mcp-tools-panel-0"));
+        assert!(trek.visible(cx, "mcp-sign-out-0"));
         trek.click(cx, "mcp-tool-0-1");
         assert_eq!(
             trek.read(cx, |ws, _| ws.settings.tools.mcp_servers[0]
@@ -721,7 +955,7 @@ fn a_remote_server_is_signed_in_to_and_reaches_agents_through_trek() {
         let said = shown::take();
         assert!(
             said.iter()
-                .any(|t| t == "as pat@example.com · 2 tools, 1 off · search"),
+                .any(|t| t == "as pat@example.com · 2 tools, 1 off"),
             "{said:?}"
         );
         trek.click(cx, "mcp-tools-all-on-0");
@@ -784,8 +1018,8 @@ fn a_commands_tools_can_be_switched_off_and_listed_servers_are_offered() {
             gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(6400.)),
         );
         trek.render(cx);
-        // Opening its tools checks it: they're what the check finds.
-        trek.click(cx, "mcp-tools-0");
+        // Opening its details checks it: its tools are what the check finds.
+        trek.click(cx, "mcp-details-0");
         trek.wait(cx, "its tools", |ws| {
             matches!(ws.mcp_checks.get(name), Some(McpCheck::Works(_)))
         })

@@ -13,10 +13,14 @@ use trek_core::settings::FollowUp;
 use trek_core::store::Item;
 
 impl Workspace {
-    fn groups_save(&self) {
-        if let Err(e) = group::save(&self.bots.groups) {
+    pub(super) fn groups_save(&self) {
+        if self.seal_pending() || self.second_here() {
+            return;
+        }
+        if let Err(e) = group::save(&self.groups_for_the_file()) {
             tracing::warn!("couldn't save bot groups: {e}");
         }
+        self.seal_the_groups();
     }
 
     pub fn group(&self, id: &str) -> Option<&Group> {
@@ -44,6 +48,7 @@ impl Workspace {
     /// Show group `id` on the Bots page.
     pub fn select_group(&mut self, id: &str, cx: &mut Context<Self>) {
         self.bots.group = Some(id.to_string());
+        self.bots.staff.open = false;
         self.bots.picks += 1;
         if let Some(g) = self.group_mut(id) {
             g.seen = trek_core::store::now_ms();
@@ -202,6 +207,11 @@ impl Workspace {
             let Some(bot) = self.bot(&out.bot).cloned() else {
                 continue;
             };
+            // Held with the staff (paused, or at its day's limit): the group goes on without it.
+            if let Some(why) = self.staff_halted(&out.bot) {
+                self.group_failed(id, &out.bot, &why, cx);
+                continue;
+            }
             let trek = bot.trek.clone().unwrap_or_default();
             let thread = self
                 .group(id)
@@ -246,7 +256,10 @@ impl Workspace {
                         prefs,
                         &first,
                         false,
-                        move |t| t.title = title,
+                        move |t| {
+                            t.title = title;
+                            t.kept_from_muse = true;
+                        },
                         cx,
                     );
                     match made {

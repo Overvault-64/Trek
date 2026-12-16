@@ -20,6 +20,8 @@ extension MockHost {
                     return deliver(.error(re: id, code: .badRequest, message: "Type its key first"))
                 }
                 D.setBot(b) { $0.state = .connected; $0.words = "Connected"; $0.detail = nil }
+            case .turnOff:
+                D.muse = MuseRow(id: D.muse.id, name: D.muse.name, state: .off, words: "Off", activity: D.muse.activity)
             }
             deliver(.bots(re: id, D.botsList), after: 0.3)
         case .botCheck(let platform, let secret, _, let checkId):
@@ -61,7 +63,7 @@ extension MockHost {
             deliver(.bots(re: id, D.botsList), after: 0.5)
         case .connections:
             D.settle()
-            deliver(.connections(re: id, ConnectionsList(servers: D.servers)), after: 0.25)
+            deliver(.connections(re: id, D.connections), after: 0.25)
         case .connectionCatalog:
             deliver(.connectionCatalog(re: id, D.catalog), after: 0.3)
         case .connectionAction(let action):
@@ -116,8 +118,42 @@ extension MockHost {
                     return deliver(.error(re: id, code: .badRequest, message: "Type its key first"))
                 }
                 D.setServer(name) { r in r.state = .checking; r.words = "Checking…"; r.detail = nil; D.checkingSince[name] = .now }
+            case .addAccount(_, let apps):
+                let key = "google+\(D.nextId())"
+                D.google.adding.append(ConnectionAdding(key: key, words: "Waiting for you in the browser",
+                                                        signIn: SignInStep(url: "https://accounts.google.com/", code: nil)))
+                D.adding[key] = (.now, apps)
+            case .retryAccount(let key):
+                D.adding[key]?.since = .now
+            case .cancelAccount(let key):
+                D.adding[key] = nil
+                D.google.adding.removeAll { $0.key == key }
+                D.setAccount(key) { a in a.state = .connected; a.words = nil; a.signIn = nil; a.key = nil }
+            case .accountOn(let name, let on):
+                D.setAccount(name) { a in
+                    a.on = on
+                    a.state = on ? .connected : .off
+                    a.apps = a.apps?.map { var app = $0; app.on = on; return app }
+                }
+            case .appOn(let name, let entry, let on):
+                D.setAccount(name) { a in
+                    a.apps = a.apps?.map { var app = $0; if app.entry == entry { app.on = on }; return app }
+                    a.on = a.apps?.contains(where: \.on) ?? false
+                }
+            case .accountSignIn(let name):
+                D.setAccount(name) { a in
+                    a.state = .signingIn
+                    a.words = "Waiting for you in the browser"
+                    a.key = a.name
+                    a.signIn = SignInStep(url: "https://accounts.google.com/", code: nil)
+                    D.signingSince[a.name] = .now
+                }
+            case .checkAccount:
+                break
+            case .removeAccount(let name):
+                D.google.accounts.removeAll { $0.name == name }
             }
-            deliver(.connections(re: id, ConnectionsList(servers: D.servers)), after: 0.35)
+            deliver(.connections(re: id, D.connections), after: 0.35)
         case .integrationIcon:
             deliver(.error(re: id, code: .notFound, message: "No icon for that"))
         default:
@@ -150,8 +186,17 @@ enum DemoIntegrations {
 
     static var botsList: BotsList {
         BotsList(bots: bots, platforms: platforms, roles: roles,
-                 agents: [BotAgent(key: "claude", name: "Claude Code"), BotAgent(key: "codex", name: "Codex")])
+                 agents: [BotAgent(key: "claude", name: "Claude Code"), BotAgent(key: "codex", name: "Codex")], muse: muse)
     }
+
+    static var muse = MuseRow(
+        id: "bot-muse", name: "Muse", state: .connected, words: "Connected", may: "Ask me first",
+        projects: [MuseProject(name: "trek"), MuseProject(name: "website")],
+        activity: [
+            MuseNote(at: RemoteCard.nowMs() - 4 * 60_000, text: "List what needs you: allowed"),
+            MuseNote(at: RemoteCard.nowMs() - 3 * 3_600_000, text: "Start a thread “Fix the footer links”: you allowed it"),
+            MuseNote(at: RemoteCard.nowMs() - 26 * 3_600_000, text: "Start a thread “Rename the repo”: you said no"),
+        ])
 
     static let platforms: [BotPlatform] = [
         BotPlatform(key: "grok-bot", name: "Grok Bot", blurb: "A routine with replies on."),
@@ -190,6 +235,30 @@ enum DemoIntegrations {
                       remote: true, on: false, state: .off, words: "Off", next: ConnectionStep(kind: "none")),
     ]
 
+    /// The Google accounts, each with one sign-in for its apps.
+    static var google = ConnectionGroup(id: "google", name: "Google", accounts: [
+        account("gmail", "maya@example.com"),
+        account("gmail-2", "maya@studio.example.com", without: ["googleslides"]),
+    ])
+    /// Sign-ins to another account, when each began and for which apps (none: all).
+    static var adding: [String: (since: Date, apps: [String])] = [:]
+
+    static var connections: ConnectionsList {
+        ConnectionsList(servers: servers, groups: google.accounts.isEmpty && google.adding.isEmpty ? [] : [google])
+    }
+
+    static func account(_ name: String, _ address: String, without: Set<String> = []) -> ConnectionAccount {
+        let apps = [("gmail", "Gmail"), ("googledrive", "Drive"), ("googledocs", "Docs"), ("googlesheets", "Sheets"),
+                    ("googleslides", "Slides"), ("googlecalendar", "Calendar")]
+        return ConnectionAccount(name: name, title: address, on: true, state: .connected, next: ConnectionStep(kind: "none"),
+                                 apps: apps.map { ConnectionApp(entry: $0.0, title: $0.1, on: !without.contains($0.0)) },
+                                 connections: [name])
+    }
+
+    static func setAccount(_ name: String, _ f: (inout ConnectionAccount) -> Void) {
+        if let i = google.accounts.firstIndex(where: { $0.name == name }) { f(&google.accounts[i]) }
+    }
+
     static func setServer(_ name: String, _ f: (inout ConnectionRow) -> Void) {
         if let i = servers.firstIndex(where: { $0.name == name }) { f(&servers[i]) }
     }
@@ -203,6 +272,14 @@ enum DemoIntegrations {
         for (name, since) in signingSince where Date.now.timeIntervalSince(since) > 12 {
             signingSince[name] = nil
             setServer(name) { r in r.state = .connected; r.words = "Connected"; r.signIn = nil; r.next = ConnectionStep(kind: "sign_out") }
+            setAccount(name) { a in a.state = .connected; a.words = nil; a.signIn = nil; a.key = nil }
+        }
+        for (key, it) in adding where Date.now.timeIntervalSince(it.since) > 12 {
+            adding[key] = nil
+            google.adding.removeAll { $0.key == key }
+            let all: Set = ["gmail", "googledrive", "googledocs", "googlesheets", "googleslides", "googlecalendar"]
+            let n = nextId()
+            google.accounts.append(account("gmail-\(n + 2)", "maya.\(n)@example.com", without: it.apps.isEmpty ? [] : all.subtracting(it.apps)))
         }
     }
 

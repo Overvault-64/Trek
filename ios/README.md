@@ -100,8 +100,8 @@ sh ios/scripts/embed-activity.sh /tmp/trek-ios-dd/Build/Products/Debug-iphonesim
 ## Demo mode
 
 Tap **Explore the demo** on the pairing screen (or launch with `-TrekDemo YES`). `MockHost` plays a
-Mac with 13 realistic threads across four projects and five agents: pending approval, question and
-plan, a failed build, threads that keep working, and replies to whatever you send. It answers the
+Mac with 14 realistic threads across five projects and five agents: pending approval, question,
+plan and secret, a failed build, threads that keep working, and replies to whatever you send. It answers the
 same protocol messages a Mac does, so everything in the app works without one. Like a Mac, it
 leaves a thread unread when its turn ends, and the app says it's seen while you're reading it.
 What you type and don't send is kept per thread, across launches too (`Application
@@ -113,21 +113,28 @@ with `-TrekSheet background-output` its output open from the strip; `t-markdown`
 written as agents write on the Mac: the recap under its rule, a loose numbered list starting at 3
 with nested bullets and a code block in an item, a task list, a quote over three lines, a
 four-backtick fence holding a three-backtick one, a picture on the line after text, a
-`trek://thread/…` link to `t-parity` and a notice with bold marks), `-TrekTab basecamp|usage|notes|settings|appearance|search`, `-TrekSheet new` (or `model`, with
+`trek://thread/…` link to `t-parity` and a notice with bold marks), `-TrekTab basecamp|usage|notes|settings|appearance|search`
+(and the pages under Settings › This iPhone: `models|chatgpt|local-models|providers|server`, with
+`-TrekHub "<words>"` a search of Hugging Face, `-TrekDeviceMemory <GB>` another device's memory), `-TrekSheet new` (or `model`, with
 `-TrekOpen`: the model picker; `side`: the thread's side chat, e.g. `-TrekOpen t-tailscale` which
 has one from earlier, or `-TrekOpen t-worktree -TrekSideAsk "What does the job prune?"` to ask
 one as `/side …` does; `image`: a message's first picture full screen, e.g. `-TrekOpen t-offline`),
-`-TrekDemoSubAsk risky|question|plan` (what the sub-agent of `t-profile` asks, pinned in its
+`t-weather` (its agent asks for a secret, under an invented name; with `-TrekDemoWithout secret_answer` its
+Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on T-Book is over an unencrypted link),
+`-TrekDemoSubAsk risky|question|plan|secret` (what the sub-agent of `t-profile` asks, pinned in its
 parent's thread: an approval unless said), `-TrekAppearance light|dark`, `-TrekTextSize small|large|xxLarge`,
 `-TrekDemoOldMac YES` (the demo Mac is one from before rows carried `busy_in_background` and left
 out a chat folder's branch: `t-chat`, `t-waiting`; `t-quiz` asks five questions at once),
 `-TrekDemoPC YES` (a second demo machine, a Windows PC),
+`-TrekDemoComputer YES` (debug builds: the demo Mac beside this device outside the demo, so what needs
+Trek Plus still does; with `-TrekPlus free|annual`),
 the bars over the composer (`-TrekOpen t-tailscale`: a failing pull request, and with `-TrekSheet diff`
 its files, one ticked viewed; `t-limit`: Continue on Work; `t-worktree`: the Compact chip;
 `-TrekOpen t-release -TrekDemoSwitch YES`: a switch held for the next message, with
 `-TrekSheet switch-preview` what goes with it; `-TrekOpen t-flaky -TrekSheet always-allow`: an
 approval's Always allow; `-TrekTab settings -TrekSheet rules`: the permission rules), `-TrekDemoRelease newer` (the update card),
-`-TrekDemoOffline demo-pc` (debug builds: that machine can't be reached, its banner over the threads),
+`-TrekDemoPC YES -TrekDemoOffline demo-pc` (debug builds: that machine can't be reached, its banner over the threads;
+with `-TrekDemoSilent YES` it hasn't answered since the app started),
 `-TrekDemoConnection identity|refused|connecting|local-network|offline` (debug builds: the demo Mac's own banner),
 `-TrekCanvas 1376x1032` (debug builds: an iPad laid out on its side, scaled to fit; the simulator can't be turned from a script), `-TrekNarrow YES` (debug builds: the window in compact width, as a narrow Split View), `-TrekSidebar hidden` (debug builds: an iPad's sidebar starts hidden),
 `-TrekDemoNoAnswer <thread id>` (debug builds, with `-TrekOpen` of the same thread: the demo Mac doesn't send that
@@ -138,6 +145,11 @@ this thread"; Try again gets it),
 one page), `-TrekSheet sharing` (the question asked before the first message goes to an agent, for
 `-TrekOpen`'s thread's agent; the demo never asks by itself), `-TrekExpand YES` (open all tool groups), `-TrekReset YES` (forget
 the paired Mac), `-TrekLink '<trek://pair… link>'` (open the pairing confirmation for it).
+`ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and Responses API, and for a model
+server of the user's own, so ChatGPT and "Add your own server" can be driven with no account and
+nobody's usage (its header has the three commands; debug builds take `-TrekChatGPTServer`). Build
+signed (the default), or the Simulator's Keychain refuses the sign-in.
+
 `ios/scripts/screenshots.sh` rebuilds and captures the demo set in `ios/screenshots/`;
 `ios/scripts/live-screenshots.sh '<pairing URL>'` pairs with a running demo host (debug-only
 `-TrekPair`) and captures the live threads list and the "Encrypted · pinned" settings.
@@ -242,6 +254,8 @@ Trek/Design     Trek palette (the Mac's trek.json and palette.rs), Inter, JetBra
                 (Backgrounds.swift; Backgrounds.xcassets, cut to phone shape by scripts/backgrounds.py)
 Trek/Assets     App icons: Night (with iOS 18 dark and tinted variants), Paper and Glass, rendered from
                 assets/brand/trek-icon-*-ios.svg by scripts/app-icons.sh
+                Assets.xcassets/Lucide: the Mac's icons as symbols (Bots, Skills, Models, …), made by
+                scripts/lucide-symbols.swift; `TrekSymbol` says what each stands for
                 Sharing (the yes asked for before a message goes to an agent), Distribution (store or
                 development build, in AppSigning.swift)
 Trek/Views      Threads, Thread (transcript grouping, tool rows, request cards, composer, the side

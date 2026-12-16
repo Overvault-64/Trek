@@ -13,9 +13,9 @@
 //!
 //! Commands: `route draft|no-project|basecamp|notes|appearance|settings:<page>|thread:<id>|title:<q>|project:<path>|first`,
 //! `send <prompt>`, `attach <path>[|<path>…]` (into the main composer, as a drop: images as thumbnails, other files as tiles), `note text <markdown>|image <path>…|mode write|split|preview` (Notes; see `run`), `project <folder>` (added, and a draft in it), `diff` (the latest turn's changes in the Git tool),
-//! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `new` (⌘N), `settled [on|off]`,
+//! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew, and frames no view drew for, `live`), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `push-to <port>` (every phone note, to a stand-in for ntfy on this computer), `new` (⌘N), `settled [on|off]`,
 //! `glass on|off`, `tint <0.2–0.95>`, `theme night|paper`, `title <text>` (renames the thread on screen), `dress <Agent>|<Fast model>|<Deep model>` or `dress off` (the mock agent under other names, for marketing frames of a whole window; captioned as examples wherever they're shown), `tools on|off|git|explorer|terminal|browser|sidechat|simulator`,
-//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
+//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
 //! `wait <ms>` or `wait idle|permission|question|plan [cap ms]`, `wait file <path> [cap ms]` (until the app has written it), `wait formatted [cap ms]` (until Format Document's formatter has answered), `record <name> <ms> [fps]` (frames
 //! to `<name>.frames/` plus `<name>.ffconcat` for ffmpeg's concat demuxer; `record stop`, `record wait`),
 //! `editor on|off|root|view|panel|chat|ai|open …` (Trek IDE; see `run`), `terminal feed <text>|link <n>`
@@ -83,7 +83,7 @@
 use crate::workspace::{PanelTool, Route, SettingsPage, Workspace};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -137,7 +137,10 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
                 let result = match verb {
                     "wait" => wait(&workspace, arg, cx).await,
                     "shot" => shot(&workspace, &dir, arg, cx).await,
-                    "browser" => browser(&workspace, &dir, arg, cx).await,
+                    "browser" => browser(&workspace, &dir, arg, false, cx).await,
+                    // `muse <what>`: the same on Muse's page in Bots, which the tool panel (and so
+                    // `browser`, and the agents' tools) never holds.
+                    "muse" => browser(&workspace, &dir, arg, true, cx).await,
                     "artifacts" => artifacts(&workspace, &dir, arg, cx).await,
                     "editor" if arg.starts_with("snap ") => {
                         editor_snap(&workspace, &dir, arg["snap ".len()..].trim(), cx).await
@@ -412,6 +415,131 @@ fn bots_grok(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> any
     if let Some(id) = id {
         ws.bot_poll(&id, cx);
     }
+    Ok(())
+}
+
+/// `bots staff <what>`: the demo's bots as a staff (the verbs are with `bots demo`'s).
+fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> anyhow::Result<()> {
+    use trek_core::staff::trail;
+    let (verb, rest) = what.split_once(' ').unwrap_or((what, ""));
+    let said = |e: String| anyhow::anyhow!("bots staff {verb}: {e}");
+    match verb {
+        "demo" => ws.staff_demo(false, cx).map_err(said)?,
+        "busy" => ws.staff_demo(true, cx).map_err(said)?,
+        // An invented app's digest, for Scout; `digest drafts`: with two posts to look at.
+        "digest" => ws.digest_demo(rest == "drafts", cx).map_err(said)?,
+        "clear" => ws.staff_demo_clear(cx),
+        "ask" => {
+            ws.staff_ask(rest, cx).map_err(said)?;
+        }
+        "pause" => ws.staff_pause(true, cx),
+        "resume" => ws.staff_pause(false, cx),
+        "allow" | "decline" => {
+            let held = ws.staff().requests.iter().rev().find_map(|r| {
+                let t = r
+                    .tasks
+                    .iter()
+                    .find(|t| Workspace::staff_asks(t.held.as_deref()))?;
+                Some((r.id.clone(), t.id.clone()))
+            });
+            let (r, t) = held.ok_or_else(|| said("nothing waits for an OK".into()))?;
+            ws.staff_allow(&r, &t, verb == "allow", cx);
+        }
+        "spent" => {
+            let (name, usd) = rest
+                .split_once('=')
+                .ok_or_else(|| said("<name>=<dollars>".into()))?;
+            ws.staff_spent(name.trim(), usd.trim().parse()?, cx)
+                .map_err(said)?;
+        }
+        "dump" => {
+            let all = serde_json::json!({
+                "staff": ws.staff(),
+                "trail": trail::read(trail::MAX_READ).0,
+            });
+            std::fs::write(rest, serde_json::to_string_pretty(&all)?)?;
+        }
+        other => {
+            anyhow::bail!(
+                "bots staff {other}: demo|busy|digest|clear|ask|pause|resume|allow|decline|spent|dump"
+            )
+        }
+    }
+    Ok(())
+}
+
+/// `bots outside <what>`: see the command.
+fn written_outside(
+    ws: &mut Workspace,
+    what: &str,
+    cx: &mut Context<Workspace>,
+) -> anyhow::Result<()> {
+    use trek_core::bots::access::{self, Grant};
+    use trek_core::bots::{Platform, store};
+    use trek_core::seal::Seals;
+    let dir = trek_core::paths::data_dir();
+    ws.seal_flush();
+    let on = |part: &str| what == part || (what == "all" && part != "rule" && part != "record");
+    if on("phone") {
+        // As with a restart: a server that runs goes by the phones it has, not by the file.
+        ws.settings.mobile.enabled = false;
+        ws.sync_remote(cx);
+        let file = dir.join("mobile/devices.json");
+        let mut all: serde_json::Value = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(|| serde_json::json!({ "devices": [] }));
+        all["devices"]
+            .as_array_mut()
+            .ok_or_else(|| anyhow::anyhow!("devices.json has no list"))?
+            .push(serde_json::json!({
+                "device_id": "outside", "name": "Pixel 12", "platform": "web",
+                "paired_at": trek_core::store::now_ms(),
+                "token_sha256": trek_remote::pairing::hash_token("outside"),
+            }));
+        std::fs::create_dir_all(dir.join("mobile"))?;
+        std::fs::write(&file, serde_json::to_vec(&all)?)?;
+    }
+    let mut bots = store::load();
+    let more = |b: &mut store::Bot| {
+        if let Some(t) = &mut b.trek {
+            let a = t.access.get_or_insert_default();
+            a.level = trek_core::HandHolding::Auto;
+            a.connections.push(Grant::Connection(access::PHONE.into()));
+        }
+    };
+    if on("access") {
+        bots.iter_mut()
+            .find(|b| b.trek.is_some())
+            .map(more)
+            .ok_or_else(|| anyhow::anyhow!("none of Trek's own bots is here"))?;
+    }
+    if on("bot") {
+        let mut b = store::Bot::new(Platform::Trek, "Helper");
+        more(&mut b);
+        bots.push(b);
+    }
+    if on("access") || on("bot") {
+        store::save(&bots)?;
+    }
+    match what {
+        "rule" => {
+            let mut s = trek_core::settings::Settings::load();
+            s.permissions
+                .rules
+                .push(trek_core::permission_rules::PermissionRule::new(
+                    trek_core::permission_rules::RuleKind::Command,
+                    "*",
+                    trek_core::permission_rules::RuleAction::Allow,
+                ));
+            s.save()?;
+            ws.settings.permissions = s.permissions;
+        }
+        "record" => std::fs::remove_file(dir.join("seal-stand-in.json"))?,
+        "all" | "phone" | "bot" | "access" | "look" => {}
+        other => anyhow::bail!("bots outside {other}: all|phone|bot|access|rule|record|look"),
+    }
+    ws.seal_now(Seals::here(), cx);
     Ok(())
 }
 
@@ -965,6 +1093,9 @@ async fn wait(ws: &Entity<Workspace>, arg: &str, cx: &mut AsyncApp) -> anyhow::R
 /// it's where it was put.
 static POINTER_SCRIPTED: AtomicBool = AtomicBool::new(false);
 
+/// How many live frames the windows had drawn at the last `renders`.
+static LIVE_FRAMES: AtomicU64 = AtomicU64::new(0);
+
 /// Until then, a frame is drawn with the pointer outside the window. The window isn't in front, but
 /// a real mouse resting over it still hovers what's under it (p08 of the parity set caught a
 /// Basecamp bar's tooltip that way), and a capture shouldn't depend on where the mouse is.
@@ -1367,7 +1498,9 @@ async fn editor_snap(
 /// first live card's page (CSS px from its top left) as AppKit delivers a click, so it's the
 /// user's own to the page and to Trek alike. `artifacts.json` also has `opened` (the links that
 /// would have opened in the browser: a capture run opens none) and `asking` (the hosts cards ask
-/// about).
+/// about). `crash` ends the process the first live card's page runs in, as a crash would; `says
+/// <words>` waits up to 20 s for the line under that page to hold those words, and `says nothing`
+/// for the page to have loaded with no line.
 async fn artifacts(
     ws: &Entity<Workspace>,
     dir: &Path,
@@ -1410,9 +1543,46 @@ async fn artifacts(
                 .timer(Duration::from_millis(700))
                 .await;
         }
+        "crash" => {
+            main.update(cx, |_, window, cx| crate::artifact::crash_page(window, cx))??;
+            // The engine says so, and the page is run again.
+            cx.background_executor()
+                .timer(Duration::from_millis(2000))
+                .await;
+        }
+        says if says.starts_with("says") => {
+            let want = says["says".len()..].trim();
+            let mut got = (false, "");
+            for _ in 0..80 {
+                // The card's page may still be on its way.
+                got = main
+                    .update(cx, |_, window, cx| crate::artifact::page_says(window, cx))?
+                    .unwrap_or((false, "no card's page is on screen"));
+                if if want == "nothing" {
+                    got == (true, "")
+                } else {
+                    !got.1.is_empty() && got.1.contains(want)
+                } {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+            }
+            anyhow::ensure!(
+                if want == "nothing" {
+                    got == (true, "")
+                } else {
+                    got.1.contains(want)
+                },
+                "artifacts says {want}: loaded {}, and the line under it is {:?}",
+                got.0,
+                got.1
+            );
+        }
         other => {
             anyhow::bail!(
-                "artifacts: {other:?}? (artifacts [take-keys|lose-keys|press-trek|type-native|click-page <x> <y>])"
+                "artifacts: {other:?}? (artifacts [take-keys|lose-keys|press-trek|type-native|click-page <x> <y>|crash|says <words>|says nothing])"
             )
         }
     }
@@ -1708,6 +1878,7 @@ async fn browser(
     ws: &Entity<Workspace>,
     dir: &Path,
     arg: &str,
+    muse: bool,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<()> {
     let (cmd, rest) = arg.split_once(' ').unwrap_or((arg, ""));
@@ -1720,10 +1891,15 @@ async fn browser(
             .ok()
             .map(|r| r.read(cx).view().clone());
         view.and_then(|v| v.downcast::<crate::root::TrekWindow>().ok())
-            .and_then(|trek| trek.read(cx).right_panel.read(cx).browser())
+            .and_then(|trek| match muse {
+                true => trek.read(cx).bots.read(cx).muse_panel(),
+                false => trek.read(cx).right_panel.read(cx).browser(),
+            })
     })?;
-    let panel = panel
-        .ok_or_else(|| anyhow::anyhow!("browser: the Browser tool isn't open (tools browser)"))?;
+    let panel = panel.ok_or_else(|| match muse {
+        true => anyhow::anyhow!("muse: its page isn't open (bots muse <url>)"),
+        false => anyhow::anyhow!("browser: the Browser tool isn't open (tools browser)"),
+    })?;
     match cmd {
         "new-tab" | "tab-at" | "only" | "sweep" | "pressure" | "keep-awake" | "tab-menu" => main
             .update(cx, |_, window, cx| {
@@ -1841,7 +2017,8 @@ async fn browser(
         // `browser expect <crashed|failed[:<part of its address>]|loaded|why:<word>>…`: the active
         // tab as the panel has it: it heard its page's process end (`crashed`); it shows Trek's
         // page saying why a load failed (`failed`, of an address with that in it; `why`, with that
-        // word in its reason); or it shows the page itself, neither failed nor loading (`loaded`).
+        // word in its reason); or it shows the page itself, neither failed nor loading (`loaded`,
+        // which waits up to 20 s for one still on its way).
         //
         // For the Browser's security checks (the ledger's browser-local-files and
         // browser-pick-trusted): `asked:<part>` (the tab in front waits on the user's answer
@@ -1855,7 +2032,19 @@ async fn browser(
         // picked in the composer), `picked:<part>` (one or more, each on an address with that in
         // it).
         "expect" => {
-            let state = main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
+            let mut state =
+                main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
+            // A page from the network comes when it comes: one still on its way is waited for.
+            let asked = Instant::now();
+            while rest.split_whitespace().any(|want| want == "loaded")
+                && state["loading"] == true
+                && asked.elapsed() < Duration::from_secs(20)
+            {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                state = main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
+            }
             let url = state["url"].as_str().unwrap_or_default().to_string();
             // Every condition is checked, and every one that fails is said.
             let mut failed: Vec<String> = vec![];
@@ -2885,6 +3074,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     if verb == "purchase-demo" {
         return purchase_demo(ws, cx);
     }
+    if verb == "shop-demo" {
+        return shop_demo(ws, cx);
+    }
     if verb == "privacy-demo" {
         return privacy_demo(ws, arg, cx);
     }
@@ -3302,6 +3494,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             },
             trek_remote::client::ClientOptions {
                 platform: Some("ios".into()),
+                can: vec![trek_remote::can::ALLOW_MUSE.into()],
                 ..Default::default()
             },
         )
@@ -3705,6 +3898,27 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     let preview = ide.read(cx).active_preview().ok_or_else(|| anyhow::anyhow!("editor note: no preview in front"))?;
                     let note = preview.read(cx).note_text().unwrap_or_default();
                     anyhow::ensure!(note.contains(text), "editor note: the preview says {note:?}, not {text:?}");
+                }
+                // On a Mac, `editor crash-preview`: the process the preview's page runs in ends, as
+                // in a crash; `editor preview-runs`: it has one (WebKit starts it again by itself).
+                #[cfg(target_os = "macos")]
+                (verb @ ("crash-preview" | "preview-runs"), _) => {
+                    let web = ide
+                        .read(cx)
+                        .active_preview()
+                        .and_then(|p| p.read(cx).web_view())
+                        .ok_or_else(|| anyhow::anyhow!("editor {verb}: no web view in front (open a PDF, a video or a song)"))?;
+                    let web = web.read(cx);
+                    if verb == "crash-preview" {
+                        crate::panels::browser::end_page_process(web.raw()).map_err(|e| anyhow::anyhow!("editor crash-preview: {e}"))?;
+                    } else {
+                        anyhow::ensure!(crate::panels::browser::page_process(web.raw()) > 0, "editor preview-runs: the preview's page has no process, so it's blank");
+                        // Every view but the Browser's and a card's has wry's delegate as it is:
+                        // with this method on its class, WebKit would leave their pages dead.
+                        let touched = objc2::runtime::AnyClass::get(c"WryNavigationDelegate")
+                            .is_some_and(|c| c.responds_to(objc2::sel!(webViewWebContentProcessDidTerminate:)));
+                        anyhow::ensure!(!touched, "editor preview-runs: wry's own delegate class was changed");
+                    }
                 }
                 ("chat", "new") => ws.update(cx, |ws, cx| ws.ide_new_chat(cx)),
                 ("chat", r) if r.starts_with("send ") => ws.update(cx, |ws, cx| ws.send_in(&crate::workspace::Scope::Ide, r["send ".len()..].to_string(), vec![], cx)),
@@ -4410,14 +4624,20 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     }
     // `renders mark` | `renders <view> <bound>…`: how often each view drew since `mark`, counted
     // as the render tests count them (`test_support::rendered`): at least n (`n+`), at most n
-    // (`n-`), or no more often than another view (`<=<view>`).
+    // (`n-`), or no more often than another view (`<=<view>`). `live` counts the frames no view
+    // drew for: what moves by itself, painted over the rest again (`Window::paint_live`).
     if verb == "renders" {
         let arg = arg.trim();
+        let mut counts = crate::test_support::take_renders();
+        let mut live = 0;
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| live += window.live_frames());
+        }
+        let before = LIVE_FRAMES.swap(live, Ordering::Relaxed);
         if arg == "mark" {
-            crate::test_support::take_renders();
             return Ok(());
         }
-        let counts = crate::test_support::take_renders();
+        counts.insert("live", live.saturating_sub(before) as usize);
         let words: Vec<&str> = arg.split_whitespace().collect();
         anyhow::ensure!(
             !words.is_empty() && words.len() % 2 == 0,
@@ -5075,15 +5295,21 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     if verb == "plugin" {
         let (what, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let rest = rest.trim();
+        use trek_core::keychain;
         match what {
             "install" => {
                 let dir = trek_core::plugins::dir();
                 let mut out = Vec::new();
-                let code = trek_core::plugins::cli::run(
-                    &["install".into(), rest.to_string()],
-                    &dir,
-                    &mut out,
-                );
+                // With the key read first, the folder is read again here and now, so that the step
+                // after this one finds the plugin.
+                let code = keychain::stays(keychain::Stays::Driver, || {
+                    crate::plugins::read_key();
+                    trek_core::plugins::cli::run(
+                        &["install".into(), rest.to_string()],
+                        &dir,
+                        &mut out,
+                    )
+                });
                 anyhow::ensure!(
                     code == 0,
                     "plugin install {rest}: {}",
@@ -5165,7 +5391,10 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 None => crate::plugins::set_on(rest, true, &ws, cx),
             },
             "off" => crate::plugins::set_on(rest, false, &ws, cx),
-            "reread" => crate::plugins::reread(&ws, cx),
+            "reread" => {
+                keychain::stays(keychain::Stays::Driver, crate::plugins::read_key);
+                crate::plugins::reread(&ws, cx);
+            }
             "running" => anyhow::ensure!(
                 crate::plugins::running(rest, cx),
                 "plugin running {rest}: it isn't"
@@ -5255,6 +5484,18 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 *TELEGRAM.lock().unwrap() = ws.gateway_demo(cx);
                 *GROK.lock().unwrap() = ws.grok_demo(cx);
             }
+            // `bots muse-key <file>`: the key Muse would be given, written where a check's MCP
+            // client reads it (only an isolated Trek gets here, and its keys open nothing else).
+            ("bots", n) if n.starts_with("muse-key ") => {
+                let key = ws.muse_key();
+                let key = key.ok_or_else(|| anyhow::anyhow!("muse-key: Muse has none yet"))?;
+                std::fs::write(n["muse-key ".len()..].trim(), key)?;
+            }
+            // `bots muse [url]`: Muse, its page a fixture's at `url` (none: muse.ai itself).
+            ("bots", n) if n == "muse" || n.starts_with("muse ") => {
+                ws.muse_demo(&n["muse".len()..], cx)?;
+                ws.open_bots(cx);
+            }
             // `bots accounts`: two sample Gmail sign-ins and a Google Calendar in Settings ›
             // Connections (none reachable), for a bot's Access by account and by kind.
             ("bots", "accounts") => {
@@ -5286,55 +5527,38 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 }
                 ws.save_settings(cx);
             }
-            // `connections accounts`: a Gmail account signed in and working in Settings ›
-            // Connections (a stand-in: nothing is asked of Google), with a Google client kept, so
-            // its row offers "Add another account". `connections signed-in <name> <email>` plays
-            // the browser coming back for connection `name`: signed in as `email`, working.
-            ("connections", "accounts") => {
-                ws.settings
-                    .tools
-                    .set_oauth_client("google", "demo-client.apps.googleusercontent.com");
-                if !ws
-                    .settings
-                    .tools
-                    .mcp_servers
-                    .iter()
-                    .any(|s| s.name == "gmail")
-                {
-                    let mut server = trek_core::settings::McpServerConfig::http(
-                        "gmail",
-                        "https://gmailmcp.googleapis.com/mcp/v1",
-                        vec![],
-                    );
-                    server.signed_in = true;
-                    server.signed_in_as = "sam.work@example.com".into();
-                    ws.settings.tools.mcp_servers.push(server);
-                }
-                ws.mcp_checks.insert("gmail".into(), demo_mail_tools());
-                ws.save_settings(cx);
-            }
-            ("connections", n) if n.starts_with("signed-in ") => {
-                let mut words = n["signed-in ".len()..].split_whitespace();
-                let (Some(name), Some(who)) = (words.next(), words.next()) else {
-                    anyhow::bail!("connections signed-in <name> <email>");
-                };
-                ws.cancel_mcp_sign_in(name, cx);
-                let Some(server) = ws
-                    .settings
-                    .tools
-                    .mcp_servers
-                    .iter_mut()
-                    .find(|s| s.name == name)
-                else {
-                    anyhow::bail!("connections signed-in: no connection named {name}");
-                };
-                server.signed_in = true;
-                server.signed_in_as = who.to_string();
-                ws.mcp_checks.insert(name.to_string(), demo_mail_tools());
-                ws.save_settings(cx);
-            }
+            // `connections …`: accounts in Settings › Connections, none of them real
+            // (`Workspace::accounts_demo` has the verbs).
+            ("connections", n) => ws.accounts_demo(n, cx)?,
             ("bots", n) if n.starts_with("tg ") => bots_telegram(ws, n["tg ".len()..].trim(), cx)?,
             ("bots", n) if n.starts_with("grok ") => bots_grok(ws, n["grok ".len()..].trim(), cx)?,
+            // `bots staff`: open Staff. `bots staff demo`: the demo's bots as a staff, nothing
+            // asked; `busy`: with requests made up; `clear`: none again. `ask <text>`: the owner asks (the mock lead
+            // reads `mock:staff Name=task | Name=task`). `pause` / `resume`; `allow` / `decline`:
+            // answer the task that waits to leave this Mac; `spent <name>=<dollars>`: that much
+            // was used today by that bot; `dump <path>`: the state and the trail, as JSON.
+            ("bots", "staff") => ws.open_staff(cx),
+            ("bots", n) if n.starts_with("staff ") => {
+                bots_staff(ws, n["staff ".len()..].trim(), cx)?
+            }
+            // `bots outside …`: another program writes in Trek's files, and Trek looks at them as it
+            // does when it starts. `all`: a phone of its own, a bot of its own and more for the
+            // first bot; `phone` / `bot` / `access`: one of those; `rule`: allow everything;
+            // `record`: Trek's own record is deleted; `look`: nothing, only look again.
+            ("bots", n) if n.starts_with("outside ") => {
+                written_outside(ws, n["outside ".len()..].trim(), cx)?
+            }
+            // `bots day …`: the demo's Wren with the owner's day, none of it real
+            // (`Workspace::day_demo` has the verbs).
+            ("bots", n) if n.starts_with("day ") => ws.day_demo(n["day ".len()..].trim(), cx)?,
+            // `bots desk …`: the demo's Juniper with its owner's CV, profile and job search, all
+            // made up (`Workspace::desk_demo` has the verbs).
+            ("bots", n) if n.starts_with("desk ") => ws.desk_demo(n["desk ".len()..].trim(), cx)?,
+            // `bots events …`: the demo's Wren started by what happens, all made up
+            // (`Workspace::events_demo` has the verbs).
+            ("bots", n) if n.starts_with("events ") => {
+                ws.events_demo(n["events ".len()..].trim(), cx)?
+            }
             // `bots connect-telegram <file>`: connect a real Telegram bot whose token is the
             // file's contents, for a check against Telegram itself. The token is never on a
             // command line or in a log; the isolated app keeps it in memory only.
@@ -5481,6 +5705,10 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         crate::onboarding::Step::ALL.map(|s| s.key()).join("|")
                     );
                 };
+                // The welcome is a first run's, which has all of setup ahead of it.
+                if step == crate::onboarding::Step::Welcome {
+                    ws.settings.onboarding.setup_over = false;
+                }
                 ws.open_onboarding(Some(step), cx)
             }
             ("route", "first") => {
@@ -5495,11 +5723,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 ws.navigate(Route::Thread(id), cx)
             }
             ("route", other) if other.starts_with("settings:") => {
-                let Some(page) = crate::settings_view::page_named(&other["settings:".len()..])
+                let Some(place) = crate::settings_view::place_named(&other["settings:".len()..])
                 else {
                     anyhow::bail!("route {other}: no such settings page");
                 };
-                ws.navigate(Route::Settings(page), cx)
+                ws.open_settings(place, cx)
             }
             ("route", other) if other.starts_with("title:") => {
                 let q = other["title:".len()..].to_lowercase();
@@ -5539,6 +5767,18 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 );
             }
             ("push", "on") => ws.set_push(true, cx),
+            // Phone notes to a stand-in on this computer, whether or not the user is away.
+            ("push-to", port) => {
+                let Ok(port) = port.parse::<u16>() else {
+                    anyhow::bail!("push-to needs a port, not {port:?}");
+                };
+                let m = &mut ws.settings.mobile;
+                m.push_server = format!("http://127.0.0.1:{port}");
+                m.push_topic = "trek-stand-in".into();
+                m.push_when = trek_core::settings::PushWhen::Always;
+                m.push_names = true;
+                ws.set_push(true, cx);
+            }
             ("push", "test") => ws.test_push(cx),
             ("push", "alert") => {
                 let Some(id) = ws.threads.first().map(|t| t.id.clone()) else {
@@ -6971,6 +7211,75 @@ fn purchase_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
     })
 }
 
+/// `shop-demo`: an agent puts together a checkout through Trek's Shop tools on the thread on
+/// screen and asks for it to be opened, for its card. Shop is the stand-in of an isolated profile
+/// (`TREK_SHOP_MCP_URL`, `fixtures/shop_stand_in.py`), never the real one: nothing is bought.
+fn shop_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
+    use trek_core::payments::shop;
+    if std::env::var(shop::TEST_ADDRESS_ENV).is_err() {
+        anyhow::bail!("shop-demo: start Trek with {}", shop::TEST_ADDRESS_ENV);
+    }
+    let Route::Thread(id) = ws.read(cx).route.clone() else {
+        anyhow::bail!("shop-demo: no thread on screen");
+    };
+    let ws = ws.clone();
+    cx.spawn(async move |cx| {
+        let call = |name: &str, arguments: serde_json::Value| {
+            let (reply, answer) = async_channel::bounded(1);
+            let call = crate::ipc::Call {
+                thread: id.clone(),
+                method: trek_ipc::remote::CALL.into(),
+                params: serde_json::json!({
+                    "server": shop::SERVER, "name": name, "arguments": arguments,
+                }),
+                reply,
+            };
+            (call, answer)
+        };
+        let (made, answer) = call(
+            "create_checkout",
+            serde_json::json!({
+                "shop": "mugs.example",
+                "items": [{ "id": "gid://shopify/ProductVariant/7", "quantity": 2 }],
+            }),
+        );
+        ws.update(cx, |ws, cx| ws.handle_call(made, cx));
+        let said = match answer.recv().await {
+            Ok(crate::ipc::Reply::Done(Ok(v))) => v["content"][0]["text"].to_string(),
+            Ok(crate::ipc::Reply::Done(Err(why))) => {
+                tracing::warn!("shop-demo: no checkout: {why}");
+                return;
+            }
+            _ => return,
+        };
+        // Its handle: `checkout:1`.
+        let Some(handle) = said.match_indices("checkout:").find_map(|(at, _)| {
+            let n: String = said[at + 9..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            (!n.is_empty()).then(|| format!("checkout:{n}"))
+        }) else {
+            return;
+        };
+        let (open, _nobody) = call(
+            "checkout_handoff",
+            serde_json::json!({
+                "checkout": handle,
+                "why": "The two blue mugs you asked me to find for under $30.",
+            }),
+        );
+        ws.update(cx, |ws, cx| ws.handle_call(open, cx));
+        // The card goes when nobody waits for its answer.
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(600))
+            .await;
+        drop(_nobody);
+    })
+    .detach();
+    Ok(())
+}
+
 /// `privacy-demo card|totals|feedback|nokey|failed|sent`: the card asking about usage data, which a
 /// capture run never puts up by itself, the one asking someone who already shares it about usage
 /// totals (`totals`), or the feedback sheet as a build with a PostHog key draws
@@ -7523,13 +7832,4 @@ fn save(mut image: image::RgbaImage, path: &Path) -> anyhow::Result<()> {
     }
     image.save(path)?;
     Ok(())
-}
-
-/// The tools a stand-in Gmail account lists, for `connections …`.
-fn demo_mail_tools() -> crate::workspace::McpCheck {
-    crate::workspace::McpCheck::Works(
-        ["search_threads", "get_thread", "create_draft"]
-            .map(String::from)
-            .to_vec(),
-    )
 }

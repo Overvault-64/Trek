@@ -77,11 +77,14 @@ nonisolated struct BotsList: Decodable, Hashable {
     var agents: [BotAgent] = []
     /// A character's hash, by number from 1.
     var pals: [String] = []
+    /// Muse, once it's been added on a Mac that says so.
+    var muse: MuseRow?
 
-    private enum CodingKeys: String, CodingKey { case bots, platforms, roles, agents, pals }
+    private enum CodingKeys: String, CodingKey { case bots, platforms, roles, agents, pals, muse }
 
-    init(bots: [BotRow] = [], platforms: [BotPlatform] = [], roles: [BotRole] = [], agents: [BotAgent] = [], pals: [String] = []) {
-        (self.bots, self.platforms, self.roles, self.agents, self.pals) = (bots, platforms, roles, agents, pals)
+    init(bots: [BotRow] = [], platforms: [BotPlatform] = [], roles: [BotRole] = [], agents: [BotAgent] = [], pals: [String] = [],
+         muse: MuseRow? = nil) {
+        (self.bots, self.platforms, self.roles, self.agents, self.pals, self.muse) = (bots, platforms, roles, agents, pals, muse)
     }
 
     init(from decoder: Decoder) throws {
@@ -91,10 +94,81 @@ nonisolated struct BotsList: Decodable, Hashable {
         roles = (try c.decodeIfPresent(Lossy<BotRole>.self, forKey: .roles))?.elements ?? []
         agents = (try c.decodeIfPresent(Lossy<BotAgent>.self, forKey: .agents))?.elements ?? []
         pals = try c.decodeIfPresent([String].self, forKey: .pals) ?? []
+        // Muse in a shape this app doesn't know doesn't lose the bots.
+        muse = (try? c.decodeIfPresent(MuseRow.self, forKey: .muse)) ?? nil
     }
 
     func platform(_ key: String) -> BotPlatform? { platforms.first { $0.key == key } }
     func pal(_ n: Int) -> String? { pals.indices.contains(n - 1) ? pals[n - 1] : nil }
+}
+
+/// Whether Muse can use Trek on the Mac now.
+nonisolated enum MuseState: String, LenientEnum {
+    case off, connecting, connected
+    /// On, and the Mac can't reach its Worker or isn't let in.
+    case cantReach = "cant_reach"
+    case unknown
+    static var fallback: MuseState { .unknown }
+}
+
+/// Muse (Meta's assistant), and what it may do in Trek on the Mac. The Mac sends no address or key
+/// of its.
+nonisolated struct MuseRow: Decodable, Hashable {
+    var id: String
+    var name: String
+    var avatar: String?
+    var state: MuseState
+    var words: String
+    /// What it may do, in the Mac's words. None while it's off.
+    var may: String?
+    var projects: [MuseProject]
+    /// Newest first.
+    var activity: [MuseNote]
+
+    private enum CodingKeys: String, CodingKey { case id, name, avatar, state, words, may, projects, activity }
+
+    init(id: String, name: String, avatar: String? = nil, state: MuseState, words: String, may: String? = nil,
+         projects: [MuseProject] = [], activity: [MuseNote] = []) {
+        (self.id, self.name, self.avatar, self.state, self.words) = (id, name, avatar, state, words)
+        (self.may, self.projects, self.activity) = (may, projects, activity)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
+        state = try c.decode(MuseState.self, forKey: .state)
+        words = try c.decode(String.self, forKey: .words)
+        may = try c.decodeIfPresent(String.self, forKey: .may)
+        projects = (try c.decodeIfPresent(Lossy<MuseProject>.self, forKey: .projects))?.elements ?? []
+        activity = (try c.decodeIfPresent(Lossy<MuseNote>.self, forKey: .activity))?.elements ?? []
+    }
+
+    /// Muse's chat. The Muse app claims this address and not the bare muse.ai (Meta's
+    /// apple-app-site-association: `/chat`), so iOS opens the app where it's installed; in a
+    /// browser it leads to muse.ai.
+    static let page = URL(string: "https://muse.ai/chat")!
+
+    /// What it may do here.
+    var mayHere: String { state == .off ? "Nothing in Trek" : may ?? words }
+
+    /// Where the rest is done: a phone only turns it off.
+    func changedOn(_ machine: String) -> String {
+        state == .off ? "Turn it on in Trek on \(machine)." : "To let it do more, use Trek on \(machine)."
+    }
+}
+
+nonisolated struct MuseProject: Decodable, Hashable {
+    var name: String
+}
+
+nonisolated struct MuseNote: Decodable, Hashable {
+    /// Milliseconds since 1970.
+    var at: Int64
+    var text: String
+    /// Refused, or it went wrong.
+    var failed: Bool?
 }
 
 nonisolated struct BotRemote: Decodable, Hashable, Identifiable {
@@ -123,6 +197,8 @@ nonisolated enum BotAction: Hashable {
     case pause(String), resume(String), remove(String), takeOver(String)
     /// Its credential again, kept in the Mac's keychain.
     case setKey(String, secret: String)
+    /// Muse can't use Trek any more, from now.
+    case turnOff(String)
 
     var json: [String: Any] {
         switch self {
@@ -131,6 +207,7 @@ nonisolated enum BotAction: Hashable {
         case .remove(let id): ["action": "remove", "bot_id": id]
         case .takeOver(let id): ["action": "take_over", "bot_id": id]
         case .setKey(let id, let secret): ["action": "set_key", "bot_id": id, "secret": secret]
+        case .turnOff(let id): ["action": "turn_off", "bot_id": id]
         }
     }
 }
@@ -192,17 +269,117 @@ nonisolated struct ConnectionRow: Decodable, Hashable, Identifiable {
     var next: ConnectionStep
     var signIn: SignInStep?
     var logo: String?
+    /// The group another account of it is added to, for one that takes several.
+    var another: String?
     var id: String { name }
 }
 
-nonisolated struct ConnectionsList: Decodable, Hashable {
-    var servers: [ConnectionRow] = []
+/// One app of an account (Gmail, Drive) and whether it's on.
+nonisolated struct ConnectionApp: Decodable, Hashable, Identifiable {
+    var entry: String
+    var title: String
+    var logo: String?
+    var on: Bool
+    var words: String?
+    /// The sign-in came back without it: switched on, it's asked for again.
+    var refused: Bool?
+    var id: String { entry }
+}
 
-    private enum CodingKeys: String, CodingKey { case servers }
-    init(servers: [ConnectionRow] = []) { self.servers = servers }
+/// One account of a group, with its apps.
+nonisolated struct ConnectionAccount: Decodable, Hashable, Identifiable {
+    /// What its actions name it by.
+    var name: String
+    /// Its address, or what it has while the Mac doesn't know that.
+    var title: String
+    var on: Bool
+    var state: ServerState
+    /// What it needs or what went wrong; none while all's well.
+    var words: String?
+    var next: ConnectionStep
+    /// What its sign-in is cancelled by, while one is under way.
+    var key: String?
+    var signIn: SignInStep?
+    var apps: [ConnectionApp]?
+    /// The servers shown here instead of by themselves.
+    var connections: [String]?
+    var id: String { name }
+}
+
+/// A sign-in to another account, on its way.
+nonisolated struct ConnectionAdding: Decodable, Hashable, Identifiable {
+    var key: String
+    var words: String
+    var failed: Bool?
+    var signIn: SignInStep?
+    var id: String { key }
+}
+
+/// Connections that belong together, by account: Google's apps, or an app with two accounts.
+nonisolated struct ConnectionGroup: Decodable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var logo: String?
+    var accounts: [ConnectionAccount] = []
+    var adding: [ConnectionAdding] = []
+    /// The Mac is finding out whose some of them are.
+    var finding = false
+    /// Another account can be signed in to now.
+    var canAdd = false
+
+    private enum CodingKeys: String, CodingKey { case id, name, logo, accounts, adding, finding, canAdd }
+    init(id: String, name: String, logo: String? = nil, accounts: [ConnectionAccount] = [],
+         adding: [ConnectionAdding] = [], finding: Bool = false, canAdd: Bool = true) {
+        (self.id, self.name, self.logo, self.accounts) = (id, name, logo, accounts)
+        (self.adding, self.finding, self.canAdd) = (adding, finding, canAdd)
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        logo = try c.decodeIfPresent(String.self, forKey: .logo)
+        accounts = (try c.decodeIfPresent(Lossy<ConnectionAccount>.self, forKey: .accounts))?.elements ?? []
+        adding = (try c.decodeIfPresent(Lossy<ConnectionAdding>.self, forKey: .adding))?.elements ?? []
+        finding = try c.decodeIfPresent(Bool.self, forKey: .finding) ?? false
+        canAdd = try c.decodeIfPresent(Bool.self, forKey: .canAdd) ?? false
+    }
+}
+
+nonisolated struct ConnectionsList: Decodable, Hashable {
+    /// Every server, those of `groups` among them.
+    var servers: [ConnectionRow] = []
+    /// Those that belong together; none from a Mac that doesn't know of groups.
+    var groups: [ConnectionGroup] = []
+
+    private enum CodingKeys: String, CodingKey { case servers, groups }
+    init(servers: [ConnectionRow] = [], groups: [ConnectionGroup] = []) {
+        (self.servers, self.groups) = (servers, groups)
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         servers = (try c.decodeIfPresent(Lossy<ConnectionRow>.self, forKey: .servers))?.elements ?? []
+        groups = (try c.decodeIfPresent(Lossy<ConnectionGroup>.self, forKey: .groups))?.elements ?? []
+    }
+
+    /// The servers shown by themselves: those in no group.
+    var single: [ConnectionRow] {
+        let grouped = Set(groups.flatMap(\.accounts).flatMap { $0.connections ?? [] })
+        return servers.filter { !grouped.contains($0.name) }
+    }
+
+    func group(_ id: String?) -> ConnectionGroup? { groups.first { $0.id == id } }
+
+    /// The account with connection `name`. An account goes by its first connection, which a new
+    /// sign-in can change, so it's found by any it has.
+    func account(_ name: String) -> ConnectionAccount? {
+        groups.flatMap(\.accounts).first { $0.name == name || $0.connections?.contains(name) == true }
+    }
+
+    /// Something is under way on the Mac: the page asks again shortly.
+    var moving: Bool {
+        servers.contains { $0.state.moving } || groups.contains { g in
+            g.finding || g.accounts.contains { $0.state.moving } || g.adding.contains { $0.failed != true }
+        }
     }
 }
 
@@ -242,6 +419,8 @@ nonisolated struct CatalogEntry: Decodable, Hashable, Identifiable {
     var added: Bool?
     var runtime: String?
     var logo: String?
+    /// The group whose accounts have it, with one sign-in for all of the group's apps.
+    var group: String?
 }
 
 nonisolated struct CatalogCategory: Decodable, Hashable, Identifiable {
@@ -301,9 +480,26 @@ nonisolated enum ConnectionAction: Hashable {
     case check(String)
     case setClient(vendor: String, entryId: String, clientId: String, clientSecret: String)
     case setValues(String, values: [String])
+    /// Sign in to another account of a group, for some of its apps (none named: all).
+    case addAccount(group: String, apps: [String])
+    case retryAccount(key: String)
+    case cancelAccount(key: String)
+    case accountOn(String, Bool)
+    case appOn(String, entryId: String, Bool)
+    case accountSignIn(String)
+    case checkAccount(String)
+    case removeAccount(String)
 
     var json: [String: Any] {
         switch self {
+        case .addAccount(let group, let apps): ["action": "add_account", "group": group, "apps": apps]
+        case .retryAccount(let key): ["action": "retry_account", "key": key]
+        case .cancelAccount(let key): ["action": "cancel_account", "key": key]
+        case .accountOn(let name, let on): ["action": "account_on", "name": name, "on": on]
+        case .appOn(let name, let entry, let on): ["action": "app_on", "name": name, "entry_id": entry, "on": on]
+        case .accountSignIn(let name): ["action": "account_sign_in", "name": name]
+        case .checkAccount(let name): ["action": "check_account", "name": name]
+        case .removeAccount(let name): ["action": "remove_account", "name": name]
         case .add(let entry, let values): ["action": "add", "entry_id": entry, "values": values]
         case .remove(let name): ["action": "remove", "name": name]
         case .setOn(let name, let on): ["action": "set_on", "name": name, "on": on]
@@ -364,6 +560,7 @@ nonisolated extension ClientMessage {
         case .botCheck(_, let secret, _, _): secret != nil
         case .botAction(.setKey): true
         case .connectionAction(.add), .connectionAction(.setClient), .connectionAction(.setValues): true
+        case .answer(_, _, .secret(let value)): value != nil
         default: false
         }
     }

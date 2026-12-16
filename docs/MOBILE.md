@@ -47,7 +47,7 @@ questions; glance across all agents; steer; then review diffs. Phase 1 follows t
     explicit "Unencrypted connection" warning (see below).
   - **1b (now, default):** `wss://` with a self-signed certificate generated once per Mac
     (`trek-remote/src/tls.rs`; kept as `identity.der`/`identity.key` beside the devices file, the
-    key mode 0600). Its SHA-256 fingerprint is in the QR code and the phone pins it; no CA is
+    key mode 0600, or on a released macOS build in the Keychain, where only Trek reads it). Its SHA-256 fingerprint is in the QR code and the phone pins it; no CA is
     involved. Same protocol, same tokens. Details in [TLS and pinning](#tls-and-pinning-phone-side).
   - **2:** Noise (XX, X25519 + ChaCha20-Poly1305) or iroh QUIC end to end, so the same bytes can go
     through a blind relay. The protocol below is the payload either way.
@@ -216,6 +216,11 @@ Phone → Mac, first message, either:
 `windows`) are optional. The Mac keeps the last of each with the device in `devices.json`, with
 `connected` while the device is connected; the phone updater (`ios/scripts/phone-update.sh`) reads
 them to tell the iPhone's install apart and to wait while Trek is open on it.
+
+`can` (optional, a list) says what this app does that an older one couldn't, where the Mac has to
+know. `allow_muse`: it shows one of Muse's requests whole and can allow it, so Muse tells the person
+to say yes there as well as on the Mac ([muse.md](muse.md), "What Muse hears"). It's kept with the
+device, and replaced each time one connects.
 
 Mac → phone:
 
@@ -417,6 +422,12 @@ your Mac": the Trek theme in use, whole (a built-in, or the user's or an agent's
 `<data>/themes`), and the background art and where it shows. A new snapshot goes whenever it
 changes. An older Mac has no `look` (the phone draws Trek's own look), and older phones ignore it.
 
+With several computers paired the phone follows one of them, always the same: the one picked in
+Settings › Appearance ("Match your Mac follows"), else the first paired (`AppModel.lookComputer`,
+`LookStore.follow`). Which of them is connected, or shown on another screen, doesn't change it. Its
+last look is kept with its host id, and the app opens in it. Another computer's look is never kept;
+it's shown only on a phone that has kept none, until the followed one first answers.
+
 ```json
 "look":{"theme":{"id":"journal","name":"Journal","description":"Warm paper, the conversation set in a serif, olive-ink accents.",
                  "mode":"light","ui_font":"sans","conversation_font":"serif","ui_size":15.0,"conversation_size":16.0,
@@ -612,7 +623,10 @@ All are acknowledged with `{"type":"ack","re":"<id>"}` or answered with an `erro
 - `new_thread` acks with `{"type":"ack","re":"10","thread_id":"01J…"}`; the thread then arrives as a
   `thread` message. `model` null = the project's or agent's default. `worktree` is a request; a
   project that isn't a git repo runs locally.
-- `decision`: `allow` · `allow_for_session` · `deny`.
+- `decision`: `allow` · `allow_for_session` · `deny`. `"read": true` beside it says the whole request
+  was there to read when it was answered (opened in full, or short enough to be). Allowing what
+  Muse asks for needs it (docs/muse.md); from an app that doesn't send it, the Mac refuses with
+  `bad_request`.
 - `mark_seen` has no `id` and no answer worth waiting for. The Mac counts a thread unread when it
   changed after it was last seen, and a turn that ends is a change unless the thread is on the
   Mac's own screen, so once when the thread opens isn't enough: a thread being read on the phone
@@ -1067,8 +1081,42 @@ what kind of client answers. That is meant. A device that holds a token can alre
 thread's commands, which is more than handing it a value, and the value only ever travels
 towards the computer that asked: nothing a device is sent holds it. (The two things a phone
 can't do by default, allowing for a whole session and writing permission rules, widen what an
-agent may do without asking; a secret doesn't.) The iPhone app doesn't offer the card yet. A computer whose machine doesn't list `secret_answer` says so by name:
-"T-Book needs Trek 0.4.68 or later to take it from here."
+agent may do without asking; a secret doesn't.) A client of a machine that doesn't list
+`secret_answer` says so by name: "T-Book needs Trek 0.4.68 or later to take it from here."
+
+On the iPhone and iPad (`Views/SecretCard.swift`, `Model/SecretEntry.swift`, `SecretAsk.swift`,
+`AppModel+Secrets.swift`) the card is pinned over the composer, where the thread's other requests
+are, and over its parent's when a sub-agent asks:
+
+- **The field.** It hides what's typed (an eye shows it, off by default) and takes a paste or a
+  password manager's AutoFill. A value of several lines, a private key say, is kept whole and shown
+  as "12 lines".
+- **The link.** The value goes only over an encrypted, pinned connection (`HostLink.takesSecrets`).
+  Over one shown as Unencrypted the card says so and offers Pair again, and `HostLink.request`
+  refuses the message whatever asked for it.
+- **Sending.** It goes once. A send that doesn't get there leaves what was typed in the field:
+  nothing is queued for later (`HostLink.waits`).
+- **What's kept.** Nothing. It is in no draft, queue, default, log, widget, notification or Siri
+  answer, and the accessibility tree says "hidden". It's cleared when it's sent, when the card goes
+  (answered elsewhere, or the turn ended), and 25 seconds after the app is left, inside the half
+  minute iOS lets an app run on (`SecretEntry.keptAway`). While the app isn't in front the field is
+  covered, so the app switcher's picture has nothing. After a secret brought in with
+  the Paste button is sent the clipboard is emptied, if nothing else was copied since. One pasted
+  from the field's own menu stays there: looking at the clipboard then would bring up iOS's (or the
+  browser's) question about it.
+- **The composer.** A message waits in the box while the card is up, as on the Mac, and isn't
+  written to the drafts, then or later, till the box is emptied: it may be the secret, typed in the
+  wrong place. If it is, it goes from the box as the card's is sent. The thread a sub-agent works for
+  is held the same way.
+- **Not saved.** A computer that can't write the private file answers with an error, said as the card
+  goes. Until 0.4.82 it said yes; the transcript's "not given" was all there was to tell.
+- **The words.** "Enter it on this Mac" is wrong from another device, so rows, the Live Activity,
+  Siri and the transcript say "Needs GITHUB_TOKEN", then "GITHUB_TOKEN given" or "not given"
+  (`SecretWords`).
+
+The web remote has the same card (`js/secret.js`, `js/secret-words.js`). Its connection is as well
+protected: WebTransport over TLS, pinned to the computer's certificate, never unencrypted. A page
+isn't stopped half a minute after it's left, so there what was typed is cleared after two minutes.
 
 **`turn_preview`**: what the Mac's confirmation before an `undo`, `retry` or `rewind` says, for the
 same `item_id` `turn_action` would take (a turn's end, or for `rewind` one of the user's
@@ -1227,7 +1275,9 @@ decides a call and why, in the Mac's words, and what happens at each level, trie
 Mac's page tries it in. `rule_action` adds a rule (`bad_request` for a pattern the Mac wouldn't
 take, with why) or removes one, naming it as shown (`conflict` if the list changed meanwhile); both
 answer with the list. A pending `approval` carries `always_allow`, the rule its "Always allow…"
-would add (none where a rule of the user's asks about it every time, or no allow could cover it);
+would add (none where a rule of the user's asks about it every time, or no allow could cover it).
+`asked_by` names what asks every time, and `asked_by_trek` says that's Trek itself rather than a
+rule ("Trek always asks about what Muse does here.");
 `always_allow` takes the draft's pattern, maybe shortened, adds it as an allow rule and allows the
 card, and is refused (`bad_request`, with why) when the rule wouldn't let the card's call through
 with the rest of the list. Reading and trying the rules is always open. Writing one is not: a rule
@@ -1319,6 +1369,21 @@ keeps in memory for ten minutes under a `check_id` (never in a file), answering 
 bots to import; MausBot answers with a `code` while its Allow waits, and `bot_check` with the
 `check_id` alone asks how it stands. `bot_add` adds the picked `remote_ids` (or one named by hand)
 from that check; `bot_hire` makes one of Trek's own. All but `bot_check` answer with `bots`.
+
+Muse (docs/muse.md) isn't among `bots` or `platforms`: once it's been added on the Mac, it's the
+reply's `muse`, so an app that doesn't know it lists and offers none. It has its `id`, `name` and
+`avatar`; its `state` (`off` · `connecting` · `connected` · `cant_reach`) and the Mac's `words`;
+while it's on, what it `may` do in the Mac's words and the `projects` it's let into (`always`: it
+starts threads there without asking); and its last 20 lines of `activity` (`at` in milliseconds,
+`text`, `failed`). The Worker's address and the keys are never sent, nor why the Worker can't be
+reached, which may say the address. `bot_action` `turn_off` is the one thing a phone changes: every
+other action on Muse is refused with `bad_request`. Its page opens Muse itself at
+`https://muse.ai/chat`, which the Muse app takes where it's installed; Trek's app shows none of it.
+
+```json
+{"type":"bot_action","id":"14","action":"turn_off","bot_id":"m1"}
+  → {"type":"bots","re":"14","bots":[],"platforms":[…],"muse":{"id":"m1","name":"Muse","state":"off","words":"Off","activity":[{"at":1765600000000,"text":"List threads: allowed"}]}}
+```
 
 **`connections`**: Settings › Connections, the MCP servers Trek's agents can use. `connections`
 lists each with its `state` (`connected` · `off` · `checking` · `signing_in` · `needs_sign_in` ·
@@ -1439,7 +1504,8 @@ at most. So (`trek_remote::web`):
     a day. The newer one is served from the middle of that day, because a phone's clock may be
     hours out either way.
   - The series reaches six months ahead and grows as days pass. It's kept in
-    `<data>/mobile/web-certs.json`, readable by the user alone.
+    `<data>/mobile/web-certs.json`, readable by the user alone, and on a released macOS build in
+    the Keychain, where only Trek reads it.
   - The pairing link carries the hashes of the first two certificates. `paired` and `welcome`
     over WebTransport carry them all (`web_certs`, with when each is valid).
   - So a page that has connected once in six months knows the certificate it will meet. One that
@@ -1528,7 +1594,7 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   | The connection | `client.js` (dial every address at once, hello or pair, requests and replies, reconnecting) |
   | Storage | `store.js` (IndexedDB: the paired machines and their tokens) |
   | State | `model.js` (the app's state and what the computer says) |
-  | Screens | `screens.js`, `thread.js` and `items.js` (the screens) |
+  | Screens | `screens.js`, `thread.js` and `items.js` (the screens), `secret.js` (a secret's card) |
   | Feature areas | `features/*.js`, each registered through `routes.js` |
 
 - **The demo.** `?demo` (or "Explore the demo") plays a pretend computer in the page
@@ -1544,7 +1610,8 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   - `cargo test -p trek-remote --test web` drives the server with a WebTransport client that does
     what the page does.
   - `node script/site/remote-e2e.mjs` runs it end to end on one machine. A capture build makes
-    threads and a link, and headless Chrome or Edge pairs, allows a command and sends a follow-up.
+    threads and a link, and headless Chrome or Edge pairs, allows a command, sends a follow-up
+    and gives a secret the agent asks for.
 - **Browsers.**
   - **Supported:** Chrome, Edge and Samsung Internet on Android (and on a computer).
   - **Not supported:** a browser without WebTransport, or without `serverCertificateHashes`.
@@ -1599,7 +1666,7 @@ service. There is no account, no key from anyone and no server of Trek's (`trek_
 - **One computer per browser.** A browser keeps one subscription, made with one key. Turning
   notifications on for one computer replaces another's, and the page says so when more than one
   is paired.
-- **ntfy** stays as an optional second route (Settings › Phone & Machines › Also through the ntfy
+- **ntfy** stays as an optional second route (Settings › Notifications › Also through the ntfy
   app). The iPhone app still uses it: Apple's push service would need the paid developer program
   and a relay holding its key.
 
@@ -1653,8 +1720,8 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Code blocks (`md.rs`) | same | `CodeBlockView.swift` | Language over the code, Copy. A fence closes only on its own character and at least its own length, so Markdown shown inside Markdown survives. |
 | Tables (`md.rs`) | same | MarkdownText | Scroll sideways. |
 | Math, inline and display (`math`) | same | `Views/Math` | |
-| `trek-viz` visualizations, all 11 kinds (`visualization/`) | reduced | `Views/Viz` | Every kind draws, but the phone reads the block strictly where the Mac forgives (type aliases such as `pie`, trailing commas, a missing `version`): such a block says "Couldn't draw this visualization" with its JSON behind a button. |
-| `trek-html` interactive artifacts (`artifact/`) | reduced | `LivePage.swift` | Run on a tap (the Mac runs it by itself). While its fence is open: a quiet "Building…" card (a `trek-study` block too), nothing to run. No refusal of a page past the Mac's 512 KB, and of the page API only `send` and `copy`. |
+| `trek-viz` visualizations, all 11 kinds (`visualization/`) | same | `Views/Viz`, `Model/VizRead.swift` | Every kind draws, and so does every finished block: one the strict reader refuses goes through the web remote's forgiving reader (`Resources/viz-read.js`, run in JavaScriptCore), held to the Mac's by the cases in `crates/trek-core/fixtures/viz-broken.json`. |
+| `trek-html` interactive artifacts (`artifact/`) | reduced | `LivePage.swift` | Run on a tap (the Mac runs it by itself). While its fence is open: a quiet "Building…" card (a `trek-study` block too), nothing to run. The Mac's rules for everything else: a line when a page fails or has nothing to see (`LivePageHealth.swift`, the same script), the question about a blocked site (`LivePageNet.swift`; its "Always allow" list is the phone's own, in Settings › Interactive pages), the 2 MB limit, a tutor's question that can't be asked as its words, and a page whose process ends run again three times before it says so. WebRTC and preconnects, which WebKit has no public switch for, are closed by `LivePageWall.swift`; a study card's maths is drawn by the app (`LivePageMath.swift`), as in an answer. WebKit doesn't give the phone an error's own words, so "Details" there has the addresses that didn't load. Of the page API only `send`, `copy` and a study card's own calls. |
 | Local images in answers, `![](path)` (`md.rs` LocalImage) | reduced | `Thread/MediaViews.swift` AnswerImages | A line of pictures, on its own or straight after text, in a list item or a quote: drawn under the text; from the Mac (`media`, scaled) or the web; tap for full screen. A picture in the middle of a sentence still shows as its alt text. |
 | Videos linked in answers (`video::AnswerVideos`) | same | `Thread/MediaViews.swift` AnswerVideo | A link to a video on a line of its own: a file on the Mac comes in pieces (`media`), an https one plays from the web. |
 | File and path chips in answers (`md::link_path`) | reduced | `InlineMarkdown.swift` | Drawn, but a tap doesn't open the file. |
@@ -1674,7 +1741,8 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Changes card (`changes_card.rs`) | same | `Thread/ChangesCard.swift`, DiffSheet | |
 | Rewind/undo/retry confirmation with its files (`confirm_card`) | same | `Thread/ConfirmSheet.swift` | `turn_preview`: "Also restore files" with each file and what happens to it, and the recap note. An older Mac: the two-button dialog. |
 | Approval card (`live_footer`) | same | `RequestCards.swift` | |
-| A sub-agent's approval, question or plan on its parent (`live_footer`, `sub_agent_asking`) | same | `Thread/SubAgents.swift` SubAgentAskLine, `Model/SubAgentAsk.swift` | The sub-agent's own card over the parent's composer, under "Sub-agent “…” is asking" and Open it; the answer goes to the sub-agent's thread. The same card as the thread's own: the destructive-command warning, Face ID before Allow for this session. A secret (typed on the Mac) keeps the card that opens its thread. |
+| A sub-agent's approval, question or plan on its parent (`live_footer`, `sub_agent_asking`) | same | `Thread/SubAgents.swift` SubAgentAskLine, `Model/SubAgentAsk.swift` | The sub-agent's own card over the parent's composer, under "Sub-agent “…” is asking" and Open it; the answer goes to the sub-agent's thread. The same card as the thread's own: the destructive-command warning, Face ID before Allow for this session. A secret's card too. |
+| A secret's card (`secret_card`) | same | `SecretCard.swift`, `Model/SecretEntry.swift` | In the notice's place, the thread's own or its sub-agent's. See "A secret from another computer". |
 | Question card (`question_card`) | same | RequestCards QuestionCard, `AnswerField.swift` | A secret answer is masked as it's typed (an eye to check it) and in the transcript after. |
 | Plan card (`plan_card`) | same | RequestCards PlanCard | |
 | Working bar and live group (`working_bar.rs`, `activity.rs`) | reduced | WorkingLine, WorkingFooter | One "doing now" line. |
@@ -1845,6 +1913,9 @@ Where the phone was paired doesn't matter: it looks for the Mac afresh wherever 
   those with a higher seq). A connection that falls behind on events gets a fresh `snapshot` and a
   `transcript_reset` for each subscribed thread. A phone silent for three ping intervals is dropped.
 - `devices.json` is written with mode 0600; an unreadable one is moved aside and phones pair again.
+- A device in it that this Trek didn't pair is held: it gets an error that says so when it connects,
+  and nothing else, until the owner says it's theirs (docs/ground-worker.md, "What Trek checks its
+  own files by").
 - The Mac sets `advertise` (its LAN and tailnet addresses) for the QR code and the `routes` in
   `welcome`, and listens on every interface (`[::]:7420`, or `0.0.0.0:7420` without IPv6), judging
   each connection by the addresses it arrived on; an address change updates what is advertised
@@ -1907,7 +1978,7 @@ instead and queue).
   Tailscale is up (the user's own network) and names both in `alt` and `routes`, while
   "Tailscale" is the tailnet alone. It asks `tailscale status --json` whether an iPhone is in the
   tailnet, and says so when none is (or none is online). TLS comes from `mobile/identity.{der,key}` in Trek's
-  data folder (the key 0600), and keeps paired devices in `mobile/devices.json`. The Tailscale
+  data folder (the key 0600; in the Keychain on a released macOS build), and keeps paired devices in `mobile/devices.json`. The Tailscale
   address is the one `tailscale ip -4` names, else a 100.64/10 address on a `utun` tunnel (that
   range alone is also carrier-grade NAT). The page
   shows the QR code, the code and the 16-character fingerprint, and the paired phones with Unpair.

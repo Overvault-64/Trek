@@ -5,6 +5,7 @@
 //! ⌘P in the editor opens the same palette on the IDE folder's files only (Quick Open); `>`
 //! there lists the commands.
 
+use crate::icons::Mark;
 use crate::keys::{self, Id};
 use crate::panels::RightPanel;
 use crate::scale::{radius, text};
@@ -72,8 +73,8 @@ enum Action {
     CheckForUpdates,
     /// Help › Send Feedback….
     SendFeedback,
-    /// Onboarding again, from the start.
-    Onboarding,
+    /// Settings › Get Set Up, whether or not Settings still lists it.
+    Setup,
     /// Go to file — the IDE's ⌘P.
     OpenFile(PathBuf),
     /// Agents ⇄ Editor.
@@ -982,7 +983,7 @@ impl CommandPalette {
             add(
                 Entry::new(
                     c,
-                    icon(Icon::new(crate::assets::Lucide::SquarePen)),
+                    icon(Icon::new(crate::icons::Mark::NewThread)),
                     "New thread",
                     Action::NewThread,
                 )
@@ -1005,7 +1006,7 @@ impl CommandPalette {
             add(
                 Entry::new(
                     c,
-                    icon(Icon::new(crate::assets::Lucide::MessageSquarePlus)),
+                    icon(Icon::new(crate::icons::Mark::NewThread)),
                     "New chat",
                     Action::Dispatch(IdeCommand::NewChat),
                 )
@@ -1091,7 +1092,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::Tent)),
+                icon(Icon::new(crate::icons::Mark::Basecamp)),
                 "Basecamp",
                 Action::Basecamp,
             )
@@ -1121,11 +1122,11 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::Compass)),
-                "Show onboarding",
-                Action::Onboarding,
+                icon(Icon::new(Mark::Setup)),
+                "Go through setup again",
+                Action::Setup,
             ),
-            "welcome setup tour intro permissions agents api keys local models phone first run",
+            "show onboarding welcome get set up tour intro permissions agents api keys local models phone first run",
         );
         // On Basecamp, the span its recap covers.
         if ws.route == Route::Basecamp {
@@ -1133,7 +1134,7 @@ impl CommandPalette {
             for range in trek_core::basecamp::Range::PRESETS {
                 let e = Entry::new(
                     c,
-                    icon(Icon::new(crate::assets::Lucide::Tent)),
+                    icon(Icon::new(crate::icons::Mark::Basecamp)),
                     format!("Basecamp: {}", range.label()),
                     Action::BasecampRange(range),
                 )
@@ -1165,7 +1166,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::NotebookPen)),
+                icon(Icon::new(crate::icons::Mark::Notes)),
                 "Notes",
                 Action::Notes,
             )
@@ -1175,7 +1176,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::GraduationCap)),
+                icon(Icon::new(crate::icons::Mark::Study)),
                 "Study",
                 Action::Study,
             )
@@ -1185,7 +1186,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::Bot)),
+                icon(Icon::new(crate::icons::Mark::Bots)),
                 "Bots",
                 Action::Bots,
             ),
@@ -1194,7 +1195,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::MessageSquarePlus)),
+                icon(Icon::new(crate::icons::Mark::NewThread)),
                 "New thread without a project",
                 Action::NewChat,
             ),
@@ -1205,7 +1206,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::Sparkles)),
+                icon(Icon::new(crate::icons::Mark::Appearance)),
                 if glass {
                     "Turn off liquid glass"
                 } else {
@@ -1384,7 +1385,7 @@ impl CommandPalette {
                 } => add(
                     Entry::new(
                         c,
-                        icon(Icon::new(crate::assets::Lucide::Puzzle)),
+                        icon(Icon::new(crate::icons::Mark::Plugins)),
                         title,
                         Action::PluginCommand(plugin.clone(), command),
                     )
@@ -1423,7 +1424,7 @@ impl CommandPalette {
                 PaletteEntry::Switch { plugin, name, on } => add(
                     Entry::new(
                         c,
-                        icon(Icon::new(crate::assets::Lucide::Puzzle)),
+                        icon(Icon::new(crate::icons::Mark::Plugins)),
                         format!("Turn {} {name}", if on { "off" } else { "on" }),
                         Action::PluginSwitch(plugin.clone(), !on),
                     ),
@@ -1431,7 +1432,7 @@ impl CommandPalette {
                 ),
             }
         }
-        for page in crate::settings_view::pages() {
+        for page in crate::settings_view::pages(ws) {
             let mut e = Entry::new(
                 c,
                 icon(crate::settings_view::page_icon(page)),
@@ -1455,7 +1456,7 @@ impl CommandPalette {
         add(
             Entry::new(
                 c,
-                icon(Icon::new(crate::assets::Lucide::MessageSquarePlus)),
+                icon(Icon::new(crate::icons::Mark::Feedback)),
                 "Send feedback…",
                 Action::SendFeedback,
             ),
@@ -1682,7 +1683,7 @@ impl CommandPalette {
             Action::Notes => ws.update(cx, |ws, cx| ws.navigate(Route::Notes, cx)),
             Action::Study => ws.update(cx, |ws, cx| ws.navigate(Route::Study, cx)),
             Action::Bots => ws.update(cx, |ws, cx| ws.open_bots(cx)),
-            Action::Onboarding => ws.update(cx, |ws, cx| ws.open_onboarding(None, cx)),
+            Action::Setup => ws.update(cx, |ws, cx| ws.open_settings(SettingsPage::GetSetUp, cx)),
             Action::BackgroundUse => {
                 let b = ws.read(cx).background_use.clone();
                 b.update(cx, |b, cx| b.toggle(cx));
@@ -2219,7 +2220,7 @@ mod tests {
 
     #[test]
     fn settings_lists_every_page_in_page_order() {
-        let labels: Vec<String> = crate::settings_view::pages()
+        let labels: Vec<String> = crate::settings_view::all_pages()
             .map(|p| format!("Settings: {}", p.label()))
             .collect();
         let offered: Vec<(&str, &str)> = labels

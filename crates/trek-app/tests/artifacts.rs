@@ -717,3 +717,285 @@ fn a_host_the_policy_stopped_is_the_users_to_allow() {
         assert_eq!(hosts(&trek, cx), ["api.github.com"]);
     });
 }
+
+/// What the first element whose id starts with `prefix` says, if it's on screen.
+fn said(trek: &Trek, cx: &mut TestAppContext, prefix: &str) -> Option<String> {
+    trek.window(cx, |window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|s| s.visible())
+            .find(
+                |s| matches!(s.path().last(), Some(gpui_kit::ElementId::Name(n)) if n.starts_with(prefix)),
+            )
+            .and_then(|s| s.label().map(str::to_string))
+    })
+}
+
+fn post(trek: &Trek, cx: &mut TestAppContext, body: &str) {
+    trek.window(cx, |window, cx| trek_app::artifact::post(window, body, cx));
+    settle(trek, cx);
+}
+
+/// A page never stays blank without a word: what went wrong is one quiet line under what there
+/// is, in Trek's words; the page's own are behind "Details", and "Run again" starts it over.
+#[test]
+fn a_page_that_fails_says_so_in_one_line_and_runs_again() {
+    use trek_core::artifact::watch;
+    run(async |cx| {
+        let log = fake_web(true).unwrap();
+        let trek = open(cx);
+        answered(&trek, cx, &answer(PAGE), true);
+        post(&trek, cx, r#"{"n":"{nonce}","t":"state","v":"shown"}"#);
+        assert_eq!(
+            said(&trek, cx, "artifact-health-"),
+            None,
+            "a page that's fine has no line"
+        );
+        // Only its bootstrap can say how a page is.
+        post(&trek, cx, r#"{"t":"trouble","k":"script","m":"forged"}"#);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+
+        post(
+            &trek,
+            cx,
+            r#"{"n":"{nonce}","t":"trouble","k":"script","m":"TypeError: null is not an object (line 12)"}"#,
+        );
+        assert_eq!(
+            said(&trek, cx, "artifact-health-").as_deref(),
+            Some(watch::PART_NOT_RUN)
+        );
+        assert_eq!(
+            said(&trek, cx, "artifact-said-"),
+            None,
+            "its own words aren't in the reader's face"
+        );
+        let details = on_screen(&trek, cx, "artifact-details-").expect("a Details button");
+        trek.click(cx, details.clone());
+        settle(&trek, cx);
+        assert_eq!(
+            said(&trek, cx, "artifact-said-").as_deref(),
+            Some("TypeError: null is not an object (line 12)")
+        );
+        trek.click(cx, details);
+        settle(&trek, cx);
+        assert_eq!(said(&trek, cx, "artifact-said-"), None);
+
+        // Run again: the document loads again and the line goes until the page speaks.
+        let again = on_screen(&trek, cx, "artifact-again-").expect("a Run again button");
+        trek.click(cx, again);
+        settle(&trek, cx);
+        assert_eq!(log.borrow().reloads, 1);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+
+        // Nothing to see yet, and its library didn't come.
+        post(
+            &trek,
+            cx,
+            r#"{"n":"{nonce}","t":"trouble","k":"load","m":"https://cdnjs.cloudflare.com/ajax/libs/three.js/0.0.0/three.min.js"}"#,
+        );
+        assert_eq!(
+            said(&trek, cx, "artifact-health-").as_deref(),
+            Some(watch::NOT_LOADED)
+        );
+    });
+}
+
+/// A slow page is loading, never broken; an empty one says it's empty; both take it back.
+#[test]
+fn a_slow_page_isnt_called_broken_and_an_empty_one_has_a_word() {
+    use trek_core::artifact::watch;
+    run(async |cx| {
+        let _log = fake_web(true).unwrap();
+        let trek = open(cx);
+        answered(&trek, cx, &answer(PAGE), true);
+        for (state, line) in [
+            ("slow", Some(watch::STILL_LOADING)),
+            ("blank", Some(watch::NOTHING_YET)),
+            ("shown", None),
+        ] {
+            post(
+                &trek,
+                cx,
+                &format!(r#"{{"n":"{{nonce}}","t":"state","v":"{state}"}}"#),
+            );
+            assert_eq!(
+                said(&trek, cx, "artifact-health-").as_deref(),
+                line,
+                "{state}"
+            );
+            assert!(
+                on_screen(&trek, cx, "artifact-details-").is_none(),
+                "{state}: nothing went wrong"
+            );
+        }
+    });
+}
+
+/// A page that never lets its script go can't even say it's loading; one whose process ended
+/// says nothing again.
+#[test]
+fn a_page_that_stops_answering_or_ends_gets_a_word() {
+    use trek_core::artifact::watch;
+    run(async |cx| {
+        let log = fake_web(true).unwrap();
+        let trek = open(cx);
+        answered(&trek, cx, &answer(PAGE), true);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+        cx.executor()
+            .advance_clock(watch::SILENT_AFTER + std::time::Duration::from_secs(1));
+        settle(&trek, cx);
+        assert_eq!(
+            said(&trek, cx, "artifact-health-").as_deref(),
+            Some(watch::NOT_ANSWERING)
+        );
+        // Its first word takes that back.
+        post(&trek, cx, r#"{"n":"{nonce}","t":"h","v":300}"#);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+
+        // Its process ends: it's run again by itself, and no word is said.
+        let crash = |cx: &mut TestAppContext| {
+            trek.window(cx, |window, cx| trek_app::artifact::end_all(window, cx));
+            settle(&trek, cx);
+        };
+        let runs = usize::from(watch::RUNS_AGAIN);
+        for n in 1..=runs {
+            crash(cx);
+            assert_eq!(said(&trek, cx, "artifact-health-"), None);
+            assert_eq!(log.borrow().runs_again, n);
+            trek.window(cx, |window, cx| trek_app::artifact::load_all(window, cx));
+            post(&trek, cx, r#"{"n":"{nonce}","t":"state","v":"shown"}"#);
+        }
+        // Not for ever.
+        crash(cx);
+        assert_eq!(
+            said(&trek, cx, "artifact-health-").as_deref(),
+            Some(watch::STOPPED)
+        );
+        assert_eq!(log.borrow().runs_again, runs);
+        let again = on_screen(&trek, cx, "artifact-again-").expect("a Run again button");
+        trek.click(cx, again);
+        settle(&trek, cx);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+        assert_eq!((log.borrow().reloads, log.borrow().runs_again), (1, runs));
+        // The user's own run counts afresh.
+        crash(cx);
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+        assert_eq!(log.borrow().runs_again, runs + 1);
+    });
+}
+
+/// While the card asks about a site, that's its word; refused, what it left is said.
+#[test]
+fn the_question_about_a_site_comes_before_the_line() {
+    use trek_core::artifact::watch;
+    run(async |cx| {
+        let _log = fake_web(true).unwrap();
+        let trek = open(cx);
+        answered(&trek, cx, &answer(PAGE), true);
+        let url = "https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js";
+        post(
+            &trek,
+            cx,
+            &format!(r#"{{"n":"{{nonce}}","t":"blocked","u":"{url}"}}"#),
+        );
+        post(
+            &trek,
+            cx,
+            &format!(r#"{{"n":"{{nonce}}","t":"trouble","k":"load","m":"{url}"}}"#),
+        );
+        assert_eq!(said(&trek, cx, "artifact-health-"), None);
+        let deny = on_screen(&trek, cx, "artifact-deny-").expect("the card asks");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(350));
+        trek.click(cx, deny);
+        settle(&trek, cx);
+        assert_eq!(
+            said(&trek, cx, "artifact-health-").as_deref(),
+            Some(watch::NOT_LOADED)
+        );
+    });
+}
+
+/// Past the limit a page doesn't run: one line says so, and its code waits behind a click.
+#[test]
+fn a_page_past_the_limit_says_so_with_its_code_folded() {
+    run(async |cx| {
+        let log = fake_web(true).unwrap();
+        let trek = open(cx);
+        // What used to be too big runs.
+        let page = |bytes: usize| {
+            format!(
+                "<title>Big</title><p>Hello</p>\n<!--\n{}-->",
+                "a line of words\n".repeat(bytes / 16)
+            )
+        };
+        answered(&trek, cx, &answer(&page(600 * 1024)), true);
+        assert_eq!(cards(&trek, cx).len(), 1);
+        assert_eq!(log.borrow().made, 1);
+        answered(
+            &trek,
+            cx,
+            &answer(&page(trek_core::artifact::MAX_BYTES)),
+            true,
+        );
+        assert!(cards(&trek, cx).is_empty());
+        assert_eq!(
+            said(&trek, cx, "artifact-note-").as_deref(),
+            Some("This page is too big to run here (2.1 MB; Trek runs pages up to 2 MB).")
+        );
+        let label = |trek: &Trek, cx: &mut TestAppContext| said(trek, cx, "artifact-show-code-");
+        assert_eq!(label(&trek, cx).as_deref(), Some("Show code"), "folded");
+        let show = on_screen(&trek, cx, "artifact-show-code-").unwrap();
+        trek.click(cx, show);
+        settle(&trek, cx);
+        assert_eq!(label(&trek, cx).as_deref(), Some("Hide code"));
+        let code = said(&trek, cx, "artifact-shown-code-").expect("its code, as text");
+        assert!(
+            code.starts_with("<title>Big") && code.len() < 70_000,
+            "{}",
+            code.len()
+        );
+        let copy = on_screen(&trek, cx, "artifact-copy-code-").unwrap();
+        trek.click(cx, copy);
+        let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
+        assert!(
+            copied.len() > trek_core::artifact::MAX_BYTES && copied.starts_with("<title>"),
+            "the whole page is copied"
+        );
+    });
+}
+
+/// A tutor's question that isn't valid JSON is asked all the same; one that can't be asked is
+/// its words, with nothing of the JSON and nothing of the answer.
+#[test]
+fn a_broken_question_is_asked_or_says_its_words() {
+    run(async |cx| {
+        let _log = fake_web(true).unwrap();
+        let trek = open(cx);
+        let ask =
+            |block: &str| format!("Try this.\n\n```trek-study\n{block}\n```\n\nTake your time.");
+        // A comma left out.
+        answered(
+            &trek,
+            cx,
+            &ask(r#"{"prompt":"Which is prime?" "options":["4" "5"],"answer":"B"}"#),
+            true,
+        );
+        assert_eq!(cards(&trek, cx).len(), 1, "a question to answer");
+        // No question in it, but words.
+        answered(
+            &trek,
+            cx,
+            &ask(r#"{"kind":"problem","task":{"ask":"Find the median.","solution":"SECRET"}}"#),
+            true,
+        );
+        assert!(cards(&trek, cx).is_empty());
+        let drawn = format!("{:?}", trek.drawn_markdown(cx));
+        assert!(
+            drawn.contains("Find the median.")
+                && !drawn.contains("SECRET")
+                && !drawn.contains("solution"),
+            "{drawn}"
+        );
+    });
+}

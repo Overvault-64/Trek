@@ -55,9 +55,17 @@ pub(super) const BOT_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-"
 /// never from a chat app's buttons (docs/bot-staff-plan.md, decision D4).
 pub(super) const BOT_SEND_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-send-";
 
+/// What Muse asks to have done in Trek (`super::muse_control`): as a bot's sending, with words
+/// of its own on the card.
+pub(super) const MUSE_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-send-muse-";
+
+/// Its message to one thread, the only thing it asks that a yes can be for an hour of.
+pub(super) const MUSE_HOUR_PREFIX: &str =
+    "trek-browser-ask-each-time-no-session-bot-send-muse-hour-";
+
 /// Whether approval `request_id` may be answered only on the Mac or the phone.
 pub(crate) fn mac_and_phone_only(request_id: &str) -> bool {
-    request_id.starts_with(BOT_SEND_PREFIX)
+    request_id.starts_with(BOT_SEND_PREFIX) || super::secret_use::is_card(request_id)
 }
 
 /// Whether approval `request_id` is a bot's call to send, submit, delete, spend or share.
@@ -67,7 +75,7 @@ pub(super) fn is_bot_ask(request_id: &str) -> bool {
 
 /// Whether approval `request_id` may not be allowed for the rest of the session.
 pub(super) fn never_for_session(request_id: &str) -> bool {
-    request_id.starts_with(NO_SESSION_PREFIX)
+    request_id.starts_with(NO_SESSION_PREFIX) && !request_id.starts_with(MUSE_HOUR_PREFIX)
 }
 
 /// Whether approval `request_id` is the Browser's own (typing a password, sending a form
@@ -120,6 +128,7 @@ impl Workspace {
         let follow = self.settings.tools.browser_follow
             && self.mode == Mode::Agents
             && self.in_main(&call.thread);
+        let bot = self.thread_bot(&call.thread);
         let mut agent = AgentCall::new(
             call.thread.clone(),
             if thread.title.trim().is_empty() {
@@ -129,13 +138,16 @@ impl Workspace {
             },
             call.method,
             call.params,
-            thread.hand_holding,
+            // A bot's is its own, whatever level its thread was made at.
+            bot.as_ref()
+                .map_or(thread.hand_holding, |b| b.access.level()),
             self.live.get(&call.thread).and_then(|l| l.turn_started),
             follow,
             call.reply,
         );
         // A Trek bot's thread browses in its own profile: its sign-ins are its own.
         agent.profile = self.bot_of_thread(&call.thread);
+        agent.held = bot.is_some_and(|b| b.asks_all);
         cx.emit(WorkspaceEvent::BrowserUse(std::rc::Rc::new(
             std::cell::RefCell::new(Some(agent)),
         )));
@@ -177,6 +189,18 @@ impl Workspace {
         self.browser_ask_as(NO_SESSION_PREFIX, thread, title, detail, cx)
     }
 
+    /// `browser_ask_every_call` for what a held bot would tell a site: answered where its sending
+    /// is, on the Mac or the phone, never in a chat the bot is in.
+    pub fn browser_ask_for_bot(
+        &mut self,
+        thread: &str,
+        title: String,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) -> (String, async_channel::Receiver<Decision>) {
+        self.browser_ask_as(BOT_SEND_PREFIX, thread, title, detail, cx)
+    }
+
     /// Whether `thread`'s agent is in a turn now.
     pub fn browser_turn_running(&self, thread: &str) -> bool {
         self.live
@@ -190,6 +214,20 @@ impl Workspace {
         thread: &str,
         title: String,
         detail: String,
+        cx: &mut Context<Self>,
+    ) -> (String, async_channel::Receiver<Decision>) {
+        self.browser_ask_card(prefix, thread, title, detail, false, cx)
+    }
+
+    /// `browser_ask_as`, for a card that may be up with no turn under it (`after_turn`): one
+    /// that ends leaves it.
+    pub(super) fn browser_ask_card(
+        &mut self,
+        prefix: &str,
+        thread: &str,
+        title: String,
+        detail: String,
+        after_turn: bool,
         cx: &mut Context<Self>,
     ) -> (String, async_channel::Receiver<Decision>) {
         static N: AtomicU64 = AtomicU64::new(0);
@@ -206,7 +244,7 @@ impl Workspace {
             title,
             detail,
             prompt: None,
-            after_turn: false,
+            after_turn,
             call: None,
         });
         live.revision += 1;

@@ -1,5 +1,6 @@
 //! A Trek bot's Access in its settings (`bot-access`): its own level, the connections it's
-//! given, and rules for its threads alone (`trek_core::bots::access`). A bot moved to the safe
+//! given, rules for its threads alone (`trek_core::bots::access`), and the secrets a card let it
+//! use without asking, each to take back (`crate::workspace::secret_use`). A bot moved to the safe
 //! set shows what changed until the owner says they've seen it.
 
 use super::{BotsView, caption, section};
@@ -46,11 +47,21 @@ impl BotsView {
             return vec![];
         };
         let a = t.access.clone().unwrap_or_default();
-        let offered = self.workspace.read(cx).bot_connections_offered();
+        // Those of the owner's day have rows of their own, below (`day_section`).
+        // And so do their CV, profile and looking for work (`desk_section`).
+        let day =
+            |name: &str| trek_core::ground::is_server(name) || trek_core::desk::is_server(name);
+        // With any of those, or a mailbox, it asks about every edit and command.
+        let (held, level_now) = {
+            let ws = self.workspace.read(cx);
+            (ws.bot_held(&a), ws.bot_level(&a))
+        };
+        let mut offered = self.workspace.read(cx).bot_connections_offered();
+        offered.retain(|o| !day(&o.name));
         let mut out: Vec<AnyElement> = vec![section("Access", cx)];
         out.push(caption(
             format!(
-                "What {0} may do, whatever the composer is set to. Sending, submitting, deleting, spending and sharing ask you every time, at any level. A tool Trek can't tell the purpose of is blocked.",
+                "What {0} may do, whatever the composer is set to. Sending, submitting, deleting, spending, sharing and changing a calendar ask you every time, at any level. A tool Trek can't tell the purpose of is blocked.",
                 bot.name
             ),
             cx,
@@ -89,13 +100,14 @@ impl BotsView {
                 Button::new(("bot-level", i))
                     .small()
                     .map(|b| {
-                        if a.level() == level {
+                        if level_now == level {
                             b.primary()
                         } else {
                             b.outline()
                         }
                     })
                     .label(level.label())
+                    .disabled(held && level != level_now)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_access(&bid, cx, |a| a.level = level);
                     })),
@@ -106,19 +118,22 @@ impl BotsView {
                 .gap(px(5.))
                 .child(levels)
                 .child(caption(
-                    format!(
-                        "{} Full access isn't offered to bots.",
-                        a.level().description()
-                    ),
+                    match held {
+                        true => "A bot that can read your mail, CV or profile asks before every edit and command.".to_string(),
+                        false => format!(
+                            "{} Full access isn't offered to bots.",
+                            level_now.description()
+                        ),
+                    },
                     cx,
                 ))
                 .into_any_element(),
         );
         // Its connections: Trek's tools, then the owner's, accounts of one kind together.
-        let mut offered = offered;
         // One it was given that's off or gone now still shows, to take away.
         for g in &a.connections {
             if let Grant::Connection(c) = g
+                && !day(c)
                 && !offered.iter().any(|o| &o.name == c)
             {
                 offered.push(Offered {
@@ -127,6 +142,7 @@ impl BotsView {
                     trek: access::is_trek_tool(c),
                     kind: None,
                     account: None,
+                    mail: false,
                 });
             }
         }
@@ -138,10 +154,20 @@ impl BotsView {
         };
         let account_row = |o: &Offered, grouped: bool, every: bool| {
             let on = every || a.has(Conn::named(&o.name));
-            let note = if was(&o.name) && !on {
+            // What the iPhone means is said whatever else there is to say of it.
+            let note = if o.name == access::PHONE {
+                access::PHONE_MEANS.to_string()
+            } else if was(&o.name) && !on {
                 "It had this before. Give it back here.".to_string()
             } else if o.trek {
                 "Trek's tool, with its own approvals".to_string()
+            } else if o.mail {
+                match &o.account {
+                    Some(acct) if !grouped => {
+                        format!("{acct} · reads mail and writes drafts, never sends")
+                    }
+                    _ => "Reads mail and writes drafts, never sends".to_string(),
+                }
             } else if grouped {
                 format!("{}: every call is read first", o.name)
             } else {
@@ -323,6 +349,8 @@ impl BotsView {
                 ))
                 .into_any_element(),
         );
+        out.extend(self.day_section(bot, &a, cx));
+        out.extend(self.desk_section(bot, &a, cx));
         // Rules for its threads alone, before yours.
         let mut rule_rows: Vec<AnyElement> = vec![];
         for (i, r) in a.rules.iter().enumerate() {
@@ -360,21 +388,24 @@ impl BotsView {
                     .into_any_element(),
             );
         }
-        let mut add = h_flex().gap(px(6.)).child(
+        let add = h_flex().flex_wrap().gap(px(6.)).child(
             div()
                 .id("bot-rule-input")
                 .test_support()
                 .flex_1()
+                // Less than its example needs, and the buttons go below it.
+                .flex_basis(px(262.))
                 .min_w_0()
                 .child(Input::new(&self.fields.bot_rule).small()),
         );
+        let mut answers = h_flex().flex_none().gap(px(6.));
         for (key, action) in [
             ("bot-rule-deny", RuleAction::Deny),
             ("bot-rule-ask", RuleAction::Ask),
             ("bot-rule-allow", RuleAction::Allow),
         ] {
             let bid = bot.id.clone();
-            add = add.child(
+            answers = answers.child(
                 Button::new(key)
                     .xsmall()
                     .outline()
@@ -420,18 +451,94 @@ impl BotsView {
                             .children(rule_rows),
                     )
                 })
-                .child(add)
+                .child(add.child(answers))
                 .child(caption(
                     "Tried before your rules in Settings › Permissions, for its threads only. A deny holds at every level; an allow never gets past the always-ask list.",
                     cx,
                 ))
                 .into_any_element(),
         );
+        out.extend(self.secrets_allowed(bot, cx));
         out
     }
 
+    /// The secrets a card's "Allow for this bot…" lets `bot` use unasked, each with its Revoke;
+    /// nothing where it has none.
+    fn secrets_allowed(&mut self, bot: &Bot, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = cx.theme().clone();
+        let ws = self.workspace.read(cx);
+        let its: Vec<_> = (ws.secret_grants(Some(&bot.id)).into_iter())
+            .map(|g| (ws.secret_grant_line(&g, false), g))
+            .collect();
+        if its.is_empty() {
+            return None;
+        }
+        let mut rows: Vec<AnyElement> = vec![];
+        for (i, (line, grant)) in its.into_iter().enumerate() {
+            rows.push(
+                h_flex()
+                    .id(("bot-secret", i))
+                    .test_support()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .when(i > 0, |el| {
+                        el.border_t_1().border_color(theme.foreground.opacity(0.06))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(text::LABEL))
+                            .child(line),
+                    )
+                    .child(
+                        Button::new(("bot-secret-revoke", i))
+                            .xsmall()
+                            .ghost()
+                            .label("Revoke")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.workspace
+                                    .update(cx, |ws, cx| ws.secret_revoke(&grant, cx));
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        Some(
+            v_flex()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .child("Secrets it may use without asking"),
+                )
+                .child(
+                    v_flex()
+                        .id("bot-secrets")
+                        .test_support()
+                        .rounded(px(radius::CARD))
+                        .border_1()
+                        .border_color(theme.foreground.opacity(0.08))
+                        .children(rows),
+                )
+                .child(caption(
+                    "In your chats with it and on its schedule. In groups, the staff's work, work Muse asked for, and chats where a chat app or a plugin wrote, Trek asks each time.",
+                    cx,
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// Change bot `id`'s access with `f`.
-    fn change_access(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Access)) {
+    pub(super) fn change_access(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Access),
+    ) {
         let Some(mut a) = self
             .workspace
             .read(cx)

@@ -3,8 +3,8 @@ import os
 
 /// A model from Hugging Face that runs in the app with MLX (`LocalModelProvider`). Weights are
 /// downloaded on request, never bundled: they're data the runtime reads, not code.
-nonisolated struct LocalModel: Identifiable, Hashable, Sendable {
-    enum Use: String, CaseIterable, Sendable {
+nonisolated struct LocalModel: Identifiable, Hashable, Codable, Sendable {
+    enum Use: String, CaseIterable, Codable, Sendable {
         case chat, coding, reasoning, vision, tiny
 
         var title: String {
@@ -37,6 +37,8 @@ nonisolated struct LocalModel: Identifiable, Hashable, Sendable {
     var thinking = false
     /// The architecture's name in MLX's registries, for the record.
     var family: String
+    /// Its owner asks who downloads it: that takes a Hugging Face account they've let in.
+    var gated = false
 
     var page: URL { URL(string: "https://huggingface.co/\(id)")! }
 
@@ -46,7 +48,7 @@ nonisolated struct LocalModel: Identifiable, Hashable, Sendable {
 }
 
 nonisolated enum LocalModels {
-    /// Every model on offer: quantised MLX builds from mlx-community, Hugging Face's own SmolVLM
+    /// The recommended models: quantised MLX builds from mlx-community, Hugging Face's own SmolVLM
     /// and LM Studio's community builds, of models whose licences allow use in an app (none gated).
     /// Sizes and revisions are the repositories' own at the commit named.
     static let catalogue: [LocalModel] = [
@@ -112,7 +114,34 @@ nonisolated enum LocalModels {
                    vision: true, family: "gemma4"),
     ]
 
-    static func entry(_ id: String) -> LocalModel? { catalogue.first { $0.id == id } }
+    static func entry(_ id: String) -> LocalModel? { all.first { $0.id == id } }
+
+    // MARK: Found on Hugging Face
+
+    private static let addedKey = "localModels.added"
+
+    /// The models the user found by searching (`HubSearch`) and downloaded, or began to, each at
+    /// the commit it had then.
+    static var added: [LocalModel] {
+        UserDefaults.standard.data(forKey: addedKey).flatMap { try? JSONDecoder().decode([LocalModel].self, from: $0) } ?? []
+    }
+
+    static var all: [LocalModel] {
+        catalogue + added.filter { a in !catalogue.contains { $0.id == a.id } }
+    }
+
+    static func isRecommended(_ m: LocalModel) -> Bool { catalogue.contains { $0.id == m.id } }
+
+    static func add(_ m: LocalModel) {
+        guard !isRecommended(m) else { return }
+        keep(added.filter { $0.id != m.id } + [m])
+    }
+
+    static func forget(_ id: String) { keep(added.filter { $0.id != id }) }
+
+    private static func keep(_ list: [LocalModel]) {
+        if let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: addedKey) }
+    }
 
     // MARK: Fit
 
@@ -121,12 +150,18 @@ nonisolated enum LocalModels {
     /// uses now; elsewhere (the Simulator, tests), half the device's memory, about iOS's limit
     /// for an app.
     static var memoryBudget: Int64 {
-        let physical = physicalMemory
         #if os(iOS) && !targetEnvironment(simulator)
         let left = Int64(os_proc_available_memory())
-        if left > 0 { return min(left + footprint, physical) }
+        #else
+        let left: Int64 = 0
         #endif
-        return physical / 2
+        return budget(physical: physicalMemory, left: left, used: footprint)
+    }
+
+    /// `left`: what iOS says the app may still take, 0 where it doesn't say. Never more than the
+    /// device has.
+    static func budget(physical: Int64, left: Int64, used: Int64) -> Int64 {
+        left > 0 ? min(left + used, physical) : physical / 2
     }
 
     /// The device's memory. Debug builds take another device's from `-TrekDeviceMemory 8` (GB),

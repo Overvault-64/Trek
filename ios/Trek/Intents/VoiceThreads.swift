@@ -54,7 +54,7 @@ extension Voice {
 
     /// Threads asking a question, newest first.
     static func questions(_ threads: [ThreadSummary]) -> [ThreadSummary] {
-        waiting(threads).filter { $0.needs?.kind == .question }
+        waiting(threads).filter { $0.needs?.kind == .question && $0.secret == nil }
     }
 
     /// The threads asking, or why there's none.
@@ -67,6 +67,9 @@ extension Voice {
 
     /// The question a thread asks, as its machine has it now.
     func question(in t: ThreadSummary) async throws -> QuestionRequest {
+        if let secret = t.secret ?? t.needsThread.flatMap({ model.thread($0)?.secret }) {
+            throw VoiceError("“\(t.title)” needs \(secret.name). Open Trek to enter it rather than say it.")
+        }
         let items = try await transcript(of: Self.asker(t))
         guard let q = Self.pendingQuestion(items), !q.questions.isEmpty else {
             throw VoiceError("“\(t.title)” isn't asking anything now.")

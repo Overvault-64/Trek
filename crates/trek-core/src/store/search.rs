@@ -584,6 +584,31 @@ impl Store {
         })
     }
 
+    /// The messages of thread `thread` that [`Self::search`] finds for `query`, whole as they're
+    /// indexed, best first: for whoever can't show an excerpt without knowing what it's cut from.
+    pub fn messages_found(&self, thread: &str, query: &str, most: usize) -> Result<Vec<String>> {
+        let Some(q) = message_query(query) else {
+            return Ok(vec![]);
+        };
+        self.reading(|c| {
+            let mut out: Vec<String> = vec![];
+            for sql in [
+                "SELECT s.body FROM item_search s JOIN items i ON i.pk = s.rowid
+                 WHERE item_search MATCH ?1 AND i.thread_id = ?2 ORDER BY s.rank LIMIT ?3",
+                "SELECT s.body FROM import_search s JOIN import_docs d ON d.pk = s.rowid
+                 WHERE import_search MATCH ?1 AND d.thread_id = ?2 ORDER BY s.rank LIMIT ?3",
+            ] {
+                let mut st = c.prepare_cached(sql)?;
+                let rows = st.query_map(params![q, thread, most as i64], |r| r.get(0))?;
+                for row in rows {
+                    out.push(row?);
+                }
+            }
+            out.truncate(most);
+            Ok(out)
+        })
+    }
+
     /// Imported threads whose messages need (re)indexing, most recent first. Threads continued in
     /// Trek are left out: their stored rows are indexed already.
     pub fn imported_to_index(&self, limit: usize) -> Result<Vec<ImportedToIndex>> {

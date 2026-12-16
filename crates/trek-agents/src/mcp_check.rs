@@ -264,8 +264,15 @@ fn useful_line(lines: &[String]) -> Option<String> {
     Some(crate::clip(line, 200))
 }
 
+/// The HTTP client Trek talks to connections' servers with, which says it's Trek: a server may
+/// refuse one that says nothing (Mermaid's answers 403). A `User-Agent` the user gave the
+/// server as a header is sent instead.
+pub(crate) fn client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(format!("Trek/{}", trek_core::VERSION))
+}
+
 async fn http(url: &str, headers: &[(String, String)]) -> Result<Vec<String>, String> {
-    let client = reqwest::Client::builder()
+    let client = client()
         .timeout(HTTP_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())?;
@@ -347,7 +354,7 @@ pub struct HttpSession {
 impl HttpSession {
     /// `initialize`, then `notifications/initialized`.
     pub async fn open(url: &str, headers: &[(String, String)]) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
+        let client = client()
             .timeout(HTTP_TIMEOUT)
             .build()
             .map_err(|e| e.to_string())?;
@@ -476,7 +483,7 @@ pub(crate) async fn post_within(
     limit: Duration,
 ) -> Result<(Option<Value>, Option<String>), String> {
     let mut req = client
-        .post(url)
+        .post(&*crate::stand_in::at(url))
         .header("Accept", "application/json, text/event-stream")
         .header("Content-Type", "application/json");
     if initialized {

@@ -16,6 +16,10 @@ pub mod mcp_remote;
 pub mod mock;
 mod opencode;
 mod rules;
+#[cfg(not(any(test, feature = "stand-ins")))]
+mod stand_in;
+#[cfg(any(test, feature = "stand-ins"))]
+pub mod stand_in;
 mod status;
 #[cfg(all(test, windows))]
 mod tests_cmd_args;
@@ -28,9 +32,10 @@ pub use claude::Replay as ClaudeReplay;
 /// view offers to run codex in Trek's terminal beside it.
 pub use codex::SANDBOX_SETUP_NOTICE as CODEX_SANDBOX_SETUP_NOTICE;
 pub use codex::list_models as codex_models;
+pub use direct::web::html_to_text;
 pub use direct::{
-    KeyCheck, cache_direct_models, cached_direct_models, check_api_key, direct_provider_models,
-    level_would_ask, load_all_cached_direct_models,
+    KeyCheck, NeedsWorkspace, cache_direct_models, cached_direct_models, check_api_key,
+    direct_provider_models, level_would_ask, load_all_cached_direct_models,
 };
 /// The Direct harness's agent loop with its options exposed: a key given rather than read from
 /// the keychain, another endpoint, the tools run elsewhere (`ToolExecutor`), and an `Observer`
@@ -117,6 +122,48 @@ pub struct SessionConfig {
 pub struct BotSession {
     /// Permission rules for this bot alone, tried before the user's.
     pub rules: Vec<trek_core::permission_rules::PermissionRule>,
+    /// Every edit, command and fetch is the user's call: no rule of theirs, in Trek or in the
+    /// agent's own settings, waves one through (a staff bot whose task may carry words from
+    /// outside).
+    pub asks_all: bool,
+    /// Nothing reaches it from the web: no fetch, no search, and no shell to do it with where
+    /// the agent can read without one (the staff's lead).
+    pub offline: bool,
+    /// Its own web search needs no yes, though `asks_all` (a bot given looking for work: a search
+    /// reaches its agent's own search alone, not a page).
+    pub searches: bool,
+    /// Outside text started it (Muse's): what the user's rules allow without asking is asked
+    /// about here. Those that ask or refuse still hold.
+    pub outside: bool,
+}
+
+impl BotSession {
+    /// The rules in force for it, with the user's and Trek's as `current` has them.
+    pub fn rules_before(
+        &self,
+        current: &[trek_core::permission_rules::PermissionRule],
+    ) -> Vec<trek_core::permission_rules::PermissionRule> {
+        use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
+        let mut rules: Vec<PermissionRule> = match self.offline {
+            true => [
+                (RuleKind::Fetch, "*"),
+                (RuleKind::Tool, "WebFetch"),
+                (RuleKind::Tool, "WebSearch"),
+            ]
+            .map(|(kind, pattern)| PermissionRule::new(kind, pattern, RuleAction::Deny))
+            .to_vec(),
+            false => vec![],
+        };
+        let waves = |r: &&PermissionRule| r.action == RuleAction::Allow;
+        let own = self.rules.iter().filter(|r| !self.asks_all || !waves(r));
+        let theirs = (current.iter()).filter(|r| !(self.asks_all || self.outside) || !waves(r));
+        rules.extend(own.chain(theirs).cloned());
+        // Last, so that a rule of the user's that asks or refuses still holds.
+        if self.searches && self.asks_all && !self.offline {
+            rules.push(trek_core::permission_rules::own_apps::search());
+        }
+        rules
+    }
 }
 
 impl SessionConfig {
@@ -129,13 +176,18 @@ impl SessionConfig {
     /// The permission rules in force for this session: a bot's own first, then the user's and
     /// Trek's (`permission_rules::current`), read afresh each time.
     pub fn rules(&self) -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
-        let current = trek_core::permission_rules::current();
-        match &self.bot {
-            Some(b) if !b.rules.is_empty() => {
-                std::sync::Arc::new(b.rules.iter().chain(current.iter()).cloned().collect())
-            }
-            _ => current,
-        }
+        rules_for(self.bot.as_ref())
+    }
+}
+
+/// The permission rules in force for `bot`'s session, or for any other.
+pub(crate) fn rules_for(
+    bot: Option<&BotSession>,
+) -> std::sync::Arc<Vec<trek_core::permission_rules::PermissionRule>> {
+    let current = trek_core::permission_rules::current();
+    match bot {
+        Some(b) if *b != BotSession::default() => std::sync::Arc::new(b.rules_before(&current)),
+        _ => current,
     }
 }
 
@@ -147,6 +199,9 @@ pub struct McpServer {
     /// How long one of its tool calls may take, where the agent caps that itself (Codex: a
     /// minute unless told). Trek's sub-agent tools can wait on a sub-agent for many minutes.
     pub tool_timeout_secs: Option<u64>,
+    /// Its values (variables of a command's, headers of an address's) that are in the Keychain:
+    /// put in as the session starts ([`McpServer::filled`]), not by whoever asks for one.
+    pub kept: Vec<trek_core::settings::KeptValue>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,6 +234,7 @@ impl McpServer {
                 env,
             },
             tool_timeout_secs: None,
+            kept: vec![],
         }
     }
 
@@ -194,7 +250,25 @@ impl McpServer {
                 headers,
             },
             tool_timeout_secs: None,
+            kept: vec![],
         }
+    }
+
+    /// With its [`McpServer::kept`] values put in, read from the Keychain: off the window's
+    /// thread. One that's gone, or locked, isn't sent.
+    pub fn filled(mut self) -> Self {
+        let values = match &mut self.transport {
+            McpTransport::Stdio { env, .. } => env,
+            McpTransport::Http { headers, .. } => headers,
+        };
+        for kept in std::mem::take(&mut self.kept) {
+            if let Some(value) = kept.read() {
+                // The user's own stands over one Trek put there by the same name.
+                values.retain(|(name, _)| *name != kept.name);
+                values.push((kept.name, value));
+            }
+        }
+        self
     }
 
     /// The environment a stdio server is started with (none for a remote one).
@@ -799,6 +873,13 @@ pub enum AgentEvent {
         tokens: TokenUsage,
         cost: Option<UsageCost>,
     },
+    /// What the running turn has used so far, all of it, in dollars at API prices, and the tokens
+    /// with no price known here. Only a bot's session says, where its agent does: a bot is held
+    /// to a day's limit while it works, not once it's done. [`AgentEvent::Usage`] takes its place.
+    Spending {
+        usd: f64,
+        unpriced: u64,
+    },
     /// How the session is billed, once the agent has said which login it uses.
     Billing(Billing),
     /// A sub-agent (keyed by the tool call that launched it) started, moved on, or finished.
@@ -1093,23 +1174,37 @@ pub fn instructions_prompt(instructions: &str, text: &str) -> String {
 
 /// Whether `name` is a server of Trek's that asks the user itself before it does what the
 /// thread's level wants asked: sub-agents and threads (which run at the asker's own level) and
-/// the browser (its own cards for passwords, submitting and downloads). Computer use, the
+/// the browser (its own cards for passwords, submitting and downloads), and a bot's way to the
+/// owner's messages, contacts, calendar, reminders and school (`trek_core::ground`: reading was
+/// the owner's to give, and each change is on a card) and to their CV, profile and looking for
+/// work (`trek_core::desk`, the same). Computer use, the
 /// Simulator and the iPhone have no cards of their own, so their tools are asked about like any
 /// other server's; Claude Code is answered the same way (`claude::trek_tool_allowed`).
 pub(crate) fn asks_for_itself(name: &str) -> bool {
-    name == trek_core::orchestrate::SERVER || name == trek_ipc::browser::SERVER
+    name == trek_core::orchestrate::SERVER
+        || name == trek_ipc::browser::SERVER
+        || trek_core::ground::is_server(name)
+        || trek_core::desk::is_server(name)
 }
 
 /// Trek's own MCP servers, by the name Trek gives each, and what each is for in
 /// `tool_search_note`'s words.
 const TREK_TOOLS: &[(&str, &str)] = &[
     ("trek-browser", "the browser"),
+    (trek_core::ground::CALENDAR, "the user's calendar"),
     (COMPUTER_SERVER, "computer use"),
+    (trek_core::ground::CONTACTS, "the user's contacts"),
+    (trek_core::desk::CV, "the user's CV and drafts"),
     (trek_core::paper::SERVER, "Paper designs"),
     ("trek-phone", "the user's iPhone"),
+    (trek_core::ground::REMINDERS, "the user's reminders"),
+    (trek_core::ground::SCHOOL, "school deadlines"),
+    (trek_core::desk::PROFILE, "the user's GitHub profile"),
+    (trek_core::desk::JOBS, "looking for work"),
     ("trek-simulator", "the iOS Simulator"),
     (trek_core::media::VIDEO_SERVER, "watching video"),
     (trek_core::orchestrate::SERVER, "sub-agents and threads"),
+    (trek_core::ground::MESSAGES, "texting someone for the user"),
 ];
 
 /// No listed integration (`trek_core::mcp_catalog`) takes the name of one of Trek's own servers:
@@ -1233,7 +1328,7 @@ pub fn start(config: SessionConfig) -> SessionHandle {
 
 /// `start`, on `account` when one is given (`None`: the user's normal login).
 pub fn start_on(
-    config: SessionConfig,
+    mut config: SessionConfig,
     account: Option<trek_core::accounts::Account>,
 ) -> SessionHandle {
     let (cmd_tx, cmd_rx) = async_channel::unbounded();
@@ -1261,6 +1356,15 @@ pub fn start_on(
             log.clone(),
             SESSION_REOPENS.scope(reopens.clone(), async move {
                 on_account(account.as_ref(), async move {
+                    // The servers' tokens, here rather than by whoever pressed Send: the Keychain
+                    // can take seconds, and the window would wait for it.
+                    if config.mcp_servers.iter().any(|s| !s.kept.is_empty()) {
+                        let servers = std::mem::take(&mut config.mcp_servers);
+                        config.mcp_servers = tokio::task::spawn_blocking(move || {
+                            servers.into_iter().map(McpServer::filled).collect()
+                        })
+                        .await?;
+                    }
                     match &config.agent {
                         AgentId::ClaudeCode => claude::run(config, cmd_rx, events).await,
                         AgentId::Codex => codex::run(config, cmd_rx, events).await,
@@ -2029,6 +2133,46 @@ mod tests {
             .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
         assert_eq!(set, ["KEEP"]);
+    }
+
+    /// A server's tokens are named where the session is asked for, on the window's thread, and
+    /// read as it starts, off it: one that isn't there isn't sent, and the user's own stands over
+    /// one Trek put there by the same name.
+    #[test]
+    fn a_servers_tokens_are_put_in_as_the_session_starts() {
+        use trek_core::settings::{McpEnvVar, McpServerConfig, secrets};
+        trek_core::paths::isolate(std::env::temp_dir().join("trek-agents-kept"));
+        secrets::set_mcp_env("kept-tokens", "TOKEN", "from-the-store").unwrap();
+        let var = |name: &str, value: &str, secret| McpEnvVar {
+            name: name.into(),
+            value: value.into(),
+            secret,
+        };
+        let config = McpServerConfig {
+            env: vec![
+                var("PLAIN", "said", false),
+                var("TOKEN", "", true),
+                var("GONE", "", true),
+            ],
+            ..McpServerConfig::stdio("kept-tokens", "server", vec![])
+        };
+        let (mut env, kept) = config.values();
+        assert_eq!(env, [("PLAIN".to_string(), "said".to_string())]);
+        env.push(("TOKEN".into(), "trek's".into()));
+        let server = McpServer {
+            kept,
+            ..McpServer::stdio("kept-tokens", "server", vec![], env)
+        };
+        assert!(!format!("{server:?}").contains("from-the-store"));
+        let filled = server.filled();
+        assert!(filled.kept.is_empty());
+        assert_eq!(
+            filled.env(),
+            [
+                ("PLAIN".to_string(), "said".to_string()),
+                ("TOKEN".to_string(), "from-the-store".to_string())
+            ]
+        );
     }
 
     #[test]

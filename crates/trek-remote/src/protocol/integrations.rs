@@ -170,6 +170,61 @@ pub struct BotsList {
     /// A character's hash for `icon {pal}`, by number (1 to 8).
     #[serde(default)]
     pub pals: Vec<String>,
+    /// Muse, once it's been added on the Mac. It's beside `bots` and not among them: an iPhone app
+    /// that knows no Muse shows none, as it can neither open it nor turn it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muse: Option<MuseRow>,
+}
+
+/// Muse (Meta's assistant), and what it may do in Trek. Never in here: the Worker's address, its
+/// key, and Muse's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuseRow {
+    pub id: String,
+    pub name: String,
+    /// `icon {bot}` gets the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    pub state: MuseState,
+    /// The state in the Mac's words.
+    pub words: String,
+    /// What it may do, in the Mac's words ("Look only"). Empty while it's off: nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub may: String,
+    /// Where. None while it's off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<MuseProject>,
+    /// What it did lately, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity: Vec<MuseNote>,
+}
+
+/// Whether Muse can use Trek now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MuseState {
+    Off,
+    Connecting,
+    Connected,
+    /// On, and Trek can't reach the Worker or isn't let in.
+    CantReach,
+}
+
+/// A project Muse was let into.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuseProject {
+    pub name: String,
+}
+
+/// A line of Muse's activity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MuseNote {
+    /// Milliseconds since 1970.
+    pub at: i64,
+    pub text: String,
+    /// Refused, or it went wrong.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// `bot_action`.
@@ -193,6 +248,11 @@ pub enum BotActionRequest {
     },
     /// Make Trek the one that reads it, after something else did.
     TakeOver {
+        bot_id: String,
+    },
+    /// Muse can't use Trek any more, from now. The only thing a phone can change about Muse:
+    /// turning it on, and letting it do more, are the Mac's.
+    TurnOff {
         bot_id: String,
     },
 }
@@ -362,13 +422,100 @@ pub struct ConnectionRow {
     /// Its logo's hash, for a listed one Trek has a logo of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// What `add_account` takes for another account of it, for one that takes several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub another: Option<String>,
+}
+
+/// Connections that belong together, with their accounts: Google's six apps, Microsoft 365's, or
+/// one app signed in to twice.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ConnectionGroup {
+    /// What `add_account` names it by.
+    pub id: String,
+    pub name: String,
+    /// Its mark's hash, for `icon {integration: id}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<ConnectionAccount>,
+    /// The sign-ins to another account that are under way, or failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adding: Vec<ConnectionAdding>,
+    /// The Mac is finding out whose some of them are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finding: bool,
+    /// Another account can be signed in to now (else its app is set up first: `set_client`).
+    #[serde(default)]
+    pub can_add: bool,
+}
+
+/// One account, and what Trek has of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionAccount {
+    /// What the account's actions name it by: its first connection's name.
+    pub name: String,
+    /// Its address; while that isn't known, what it has.
+    pub title: String,
+    /// One of its apps is on.
+    pub on: bool,
+    pub state: ConnectionState,
+    /// What it needs or what went wrong, in the Mac's words; empty while all's well.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+    /// `sign_in`, `cancel` or `none`.
+    pub next: ConnectionStep,
+    /// What `cancel_account` names its sign-in by, while one is under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInStep>,
+    /// Every app an account of these can have, in order.
+    #[serde(default)]
+    pub apps: Vec<ConnectionApp>,
+    /// The connections it has: those of [`ConnectionsList::servers`] shown here instead.
+    #[serde(default)]
+    pub connections: Vec<String>,
+}
+
+/// One app of an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionApp {
+    /// Its catalog entry.
+    pub entry: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
+    pub on: bool,
+    /// "11 tools", or that it wasn't allowed; empty when there's nothing to say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+    /// The sign-in came back without it: switched on, it's asked for again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+}
+
+/// A sign-in to another account, on its way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionAdding {
+    /// What `retry_account` and `cancel_account` name it by.
+    pub key: String,
+    pub words: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInStep>,
 }
 
 /// The reply to `connections` and `connection_action`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ConnectionsList {
+    /// Every connection, those of `groups` among them: an app from before groups shows them all.
     #[serde(default)]
     pub servers: Vec<ConnectionRow>,
+    /// Those that belong together, by account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<ConnectionGroup>,
 }
 
 /// How a listed server lets a client in.
@@ -437,6 +584,10 @@ pub struct CatalogEntry {
     pub runtime: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// The group whose accounts have it with one sign-in for all of the group's apps
+    /// ([`ConnectionGroup::id`]): added by `add_account`, or by `app_on` to an account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,6 +652,44 @@ pub enum ConnectionActionRequest {
         #[serde(default)]
         values: Vec<Secret>,
     },
+    /// Sign in to another account of `group` ([`ConnectionGroup::id`]), for the apps `apps` names
+    /// by their catalog entries; none named: all it has.
+    AddAccount {
+        group: String,
+        #[serde(default)]
+        apps: Vec<String>,
+    },
+    /// Start a sign-in that failed, or whose page was closed, again ([`ConnectionAdding::key`]).
+    RetryAccount {
+        key: String,
+    },
+    /// Give a sign-in to an account up, or put away why it failed.
+    CancelAccount {
+        key: String,
+    },
+    /// Switch a whole account on or off ([`ConnectionAccount::name`]).
+    AccountOn {
+        name: String,
+        on: bool,
+    },
+    /// Switch one app of an account on or off; on, the Mac's browser opens only when the
+    /// account's sign-in doesn't cover it.
+    AppOn {
+        name: String,
+        entry_id: String,
+        on: bool,
+    },
+    /// Sign in to an account again, for every app it has.
+    AccountSignIn {
+        name: String,
+    },
+    CheckAccount {
+        name: String,
+    },
+    /// Remove an account with everything Trek has of it.
+    RemoveAccount {
+        name: String,
+    },
 }
 
 #[cfg(test)]
@@ -537,6 +726,7 @@ mod tests {
             r#"{"type":"bots","id":"1"}"#,
             r#"{"type":"bot_action","action":"pause","bot_id":"b1"}"#,
             r#"{"type":"bot_action","action":"set_key","bot_id":"b1","secret":"k"}"#,
+            r#"{"type":"bot_action","action":"turn_off","bot_id":"b1"}"#,
             r#"{"type":"bot_check","platform":"telegram","secret":"k"}"#,
             r#"{"type":"bot_check","check_id":"c1"}"#,
             r#"{"type":"bot_add","check_id":"c1","remote_ids":["7"]}"#,
@@ -547,11 +737,53 @@ mod tests {
             r#"{"type":"connection_action","action":"add","entry_id":"x","values":["a",""]}"#,
             r#"{"type":"connection_action","action":"set_on","name":"linear","on":false}"#,
             r#"{"type":"connection_action","action":"sign_in","name":"outlook"}"#,
+            r#"{"type":"connection_action","action":"add_account","group":"google"}"#,
+            r#"{"type":"connection_action","action":"add_account","group":"google","apps":["gmail"]}"#,
+            r#"{"type":"connection_action","action":"retry_account","key":"google+1"}"#,
+            r#"{"type":"connection_action","action":"cancel_account","key":"google+1"}"#,
+            r#"{"type":"connection_action","action":"account_on","name":"gmail","on":false}"#,
+            r#"{"type":"connection_action","action":"app_on","name":"gmail","entry_id":"googledrive","on":true}"#,
+            r#"{"type":"connection_action","action":"account_sign_in","name":"gmail"}"#,
+            r#"{"type":"connection_action","action":"check_account","name":"gmail"}"#,
+            r#"{"type":"connection_action","action":"remove_account","name":"gmail"}"#,
             r#"{"type":"connection_action","action":"set_client","vendor":"google","entry_id":"gmail","client_id":"i","client_secret":"s"}"#,
         ] {
             let env: Result<ClientEnvelope, _> = serde_json::from_str(text);
             assert!(env.is_ok(), "{text}: {:?}", env.err());
         }
+    }
+
+    /// Without accounts to show together the reply is what it always was, and one from a Mac
+    /// that knows no groups has none.
+    #[test]
+    fn connections_without_groups_read_as_before() {
+        let json = serde_json::to_value(ConnectionsList::default()).unwrap();
+        assert_eq!(json, serde_json::json!({ "servers": [] }));
+        let older: ConnectionsList = serde_json::from_str(r#"{"servers":[]}"#).unwrap();
+        assert!(older.groups.is_empty());
+    }
+
+    /// With no Muse there's no word of it, so the reply is what it always was.
+    #[test]
+    fn bots_without_muse_read_as_before() {
+        let json = serde_json::to_value(BotsList::default()).unwrap();
+        assert!(json.get("muse").is_none(), "{json}");
+        let older: BotsList = serde_json::from_str(r#"{"bots":[]}"#).unwrap();
+        assert_eq!(older.muse, None);
+        let off = serde_json::to_value(MuseRow {
+            id: "m1".into(),
+            name: "Muse".into(),
+            avatar: None,
+            state: MuseState::Off,
+            words: "Off".into(),
+            may: String::new(),
+            projects: vec![],
+            activity: vec![],
+        });
+        assert_eq!(
+            off.unwrap(),
+            serde_json::json!({ "id": "m1", "name": "Muse", "state": "off", "words": "Off" })
+        );
     }
 
     #[test]
@@ -573,7 +805,9 @@ mod tests {
                     code: Some("ABC".into()),
                 }),
                 logo: None,
+                another: None,
             }],
+            groups: vec![],
         });
         let text = ServerEnvelope::reply(Some("9".into()), list.clone()).to_json();
         assert!(text.contains(r#""type":"connections""#), "{text}");
@@ -670,6 +904,34 @@ mod tests {
                 name: "Claude Code".into(),
             }],
             pals: vec!["p1".into(), "p2".into(), "p3".into()],
+            muse: Some(MuseRow {
+                id: "m1".into(),
+                name: "Muse".into(),
+                avatar: Some("c3d4".into()),
+                state: MuseState::Connected,
+                words: "Connected".into(),
+                may: "Ask me first".into(),
+                projects: vec![
+                    MuseProject {
+                        name: "trek".into(),
+                    },
+                    MuseProject {
+                        name: "site".into(),
+                    },
+                ],
+                activity: vec![
+                    MuseNote {
+                        at: 1_765_600_000_000,
+                        text: "Start a thread “Fix the footer”: you allowed it".into(),
+                        failed: false,
+                    },
+                    MuseNote {
+                        at: 1_765_599_000_000,
+                        text: "Read a thread: refused. No such thread.".into(),
+                        failed: true,
+                    },
+                ],
+            }),
         });
         let check = ServerMessage::BotCheck(BotCheck {
             check_id: "c1".into(),
@@ -705,6 +967,7 @@ mod tests {
                         code: Some("K7QF2XMB".into()),
                     }),
                     logo: Some("l1".into()),
+                    another: Some("microsoft365".into()),
                 },
                 ConnectionRow {
                     name: "brave".into(),
@@ -721,8 +984,54 @@ mod tests {
                     },
                     sign_in: None,
                     logo: None,
+                    another: None,
                 },
             ],
+            groups: vec![ConnectionGroup {
+                id: "google".into(),
+                name: "Google".into(),
+                logo: Some("l3".into()),
+                accounts: vec![ConnectionAccount {
+                    name: "gmail".into(),
+                    title: "maya@example.com".into(),
+                    on: true,
+                    state: ConnectionState::NeedsSignIn,
+                    words: "Google didn't allow Drive".into(),
+                    next: ConnectionStep::SignIn,
+                    key: None,
+                    sign_in: None,
+                    apps: vec![
+                        ConnectionApp {
+                            entry: "gmail".into(),
+                            title: "Gmail".into(),
+                            logo: Some("l4".into()),
+                            on: true,
+                            words: "30 tools".into(),
+                            refused: false,
+                        },
+                        ConnectionApp {
+                            entry: "googledrive".into(),
+                            title: "Drive".into(),
+                            logo: None,
+                            on: false,
+                            words: "Google didn't allow it".into(),
+                            refused: true,
+                        },
+                    ],
+                    connections: vec!["gmail".into(), "googledrive".into()],
+                }],
+                adding: vec![ConnectionAdding {
+                    key: "google+7".into(),
+                    words: "Waiting for you in the browser".into(),
+                    failed: false,
+                    sign_in: Some(SignInStep {
+                        url: "https://accounts.example.com/".into(),
+                        code: None,
+                    }),
+                }],
+                finding: true,
+                can_add: true,
+            }],
         });
         let entry = |id: &str, access: CatalogAccess| CatalogEntry {
             id: id.into(),
@@ -737,6 +1046,7 @@ mod tests {
             added: false,
             runtime: None,
             logo: None,
+            group: (id == "gmail").then(|| "google".into()),
         };
         let mut token = entry(
             "brave",

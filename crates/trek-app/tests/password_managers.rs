@@ -1,4 +1,4 @@
-//! Password managers (Settings › Connections): agents name a secret by reference
+//! Password managers (Settings › Passwords & Keys): agents name a secret by reference
 //! (`op://vault/item/field`), Trek asks on the thread's card, fetches the value with the
 //! provider's own CLI, runs the command itself and takes the value out of what comes back. A
 //! grant in a project skips the card for what it covers (the same hosts, at Auto or Full
@@ -12,6 +12,7 @@ mod common;
 
 use common::{Trek, open_with, run};
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -51,7 +52,7 @@ fn stand_in_op(value: &str) -> PathBuf {
         std::fs::write(
             &op,
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  account) echo '[{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]' ;;\n  read) printf '%s' '{value}' ;;\n  *) echo \"[ERROR] 2026/12/10 10:00:00 unknown command\" >&2; exit 1 ;;\nesac\n"
+                "#!/bin/sh\ncase \"$1\" in\n  account) echo '[{{\"email\":\"pat@example.com\",\"url\":\"my.1password.com\"}}]' ;;\n  read) printf '%s' '{value}' ;;\n  item) echo '{{\"urls\":[{{\"href\":\"https://example.com/login\"}}]}}' ;;\n  *) echo \"[ERROR] 2026/12/10 10:00:00 unknown command\" >&2; exit 1 ;;\nesac\n"
             ),
         )
         .unwrap();
@@ -226,7 +227,7 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
         );
         let (request, ..) = card(&trek, cx, &id).await;
         trek.update(cx, |ws, cx| {
-            ws.secret_allow_in_project(&id, &request, Length::Hour, cx)
+            ws.secret_allow_for(&id, &request, Length::Hour, cx)
         });
         assert!(answer(cx, &rx).await.unwrap().contains("key="));
         let rx = call(
@@ -369,6 +370,262 @@ fn a_secret_is_used_by_reference_after_the_card_and_never_shown() {
     });
 }
 
+/// Uses `REFERENCE` from `id`'s agent both ways (a command, a file) and expects a card for each,
+/// allowed once and no more: no longer length is offered, and one chosen anyway grants nothing.
+async fn asks_each_time(trek: &Trek, cx: &mut TestAppContext, id: &str, whose: &str) {
+    let command = if cfg!(windows) {
+        "echo key=%STRIPE_KEY%"
+    } else {
+        "printf 'key=%s\\n' \"$STRIPE_KEY\""
+    };
+    let uses = [
+        (trek_ipc::RUN_WITH_SECRETS, run_params(command)),
+        (
+            trek_ipc::USE_SECRET,
+            json!({ "reference": REFERENCE, "why": "a config needs it" }),
+        ),
+    ];
+    for (method, params) in uses {
+        let granted = trek_core::secrets::grants::in_memory().len();
+        let rx = call(trek, cx, id, method, params);
+        trek.wait(cx, "a card, or an answer", |ws| {
+            let asked = ws.live.get(id).is_some_and(|l| !l.permissions.is_empty());
+            asked || !rx.is_empty()
+        })
+        .await;
+        if let Ok(said) = rx.try_recv() {
+            panic!("{whose}, {method}: answered without the user: {said:?}");
+        }
+        let (request, ..) = card(trek, cx, id).await;
+        let info = trek_app::workspace::secret_use::card_info(&request).expect("its card");
+        assert!(
+            !info.grants,
+            "{whose}, {method}: a longer length is offered"
+        );
+        trek.read(cx, |ws, _| {
+            assert!(
+                !ws.session_approval_offered(id, &request),
+                "{whose}, {method}"
+            );
+            let why = ws.rule_asking(id, &request).expect("why, on the card");
+            assert!(why.line().contains("secret"), "{}", why.line());
+        });
+        trek.update(cx, |ws, cx| {
+            ws.secret_allow_for(id, &request, Length::Hour, cx)
+        });
+        answer(cx, &rx).await.unwrap();
+        assert_eq!(
+            trek_core::secrets::grants::in_memory().len(),
+            granted,
+            "{whose}, {method}: it became a grant"
+        );
+    }
+}
+
+/// "Allow in this project" is the person's word for their own work. Where Muse's words began the
+/// turn, and in what that turn sets going, each use is asked about. (A bot's threads:
+/// `bot_secrets.rs`.)
+#[test]
+fn a_grant_is_for_the_persons_own_turns_and_not_muses() {
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let value = made_up_value();
+        stand_in_op(&value);
+        let trek = open_with(cx, |s| {
+            s.secrets.one_password = true;
+            s.permissions.full_access_unlocked = true;
+            s.tools.orchestration = true;
+        });
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.set_hand_holding(Some(&id), HandHolding::FullAccess, cx)
+        })
+        .unwrap();
+        // One of the person's own, started before Muse said anything here.
+        let start = |trek: &Trek, cx: &mut TestAppContext, title: &str| {
+            let params = json!({ "prompt": "mock:say Done", "title": title, "notify": false });
+            call(trek, cx, &id, "start_thread", params)
+        };
+        let started = async |cx: &mut TestAppContext, title: &str| {
+            let rx = start(&trek, cx, title);
+            trek.wait(cx, "the answer", |_| !rx.is_empty()).await;
+            let t = trek.read(cx, |ws, _| {
+                let t = ws.threads.iter().find(|t| t.title == title);
+                t.expect("the thread it started").id.clone()
+            });
+            trek.wait_done(cx, &t, RunState::Idle).await;
+            t
+        };
+        let earlier = started(cx, "Earlier").await;
+
+        // The person grants both uses for an hour, and neither asks again.
+        let use_file = json!({ "reference": REFERENCE, "why": "a config needs it" });
+        let command = if cfg!(windows) {
+            "echo key=%STRIPE_KEY%"
+        } else {
+            "printf 'key=%s\\n' \"$STRIPE_KEY\""
+        };
+        let uses = [
+            (trek_ipc::RUN_WITH_SECRETS, run_params(command)),
+            (trek_ipc::USE_SECRET, use_file),
+        ];
+        for (method, params) in &uses {
+            let rx = call(&trek, cx, &id, method, params.clone());
+            let (request, ..) = card(&trek, cx, &id).await;
+            assert!(
+                trek_app::workspace::secret_use::card_info(&request)
+                    .unwrap()
+                    .grants
+            );
+            trek.update(cx, |ws, cx| {
+                ws.secret_allow_for(&id, &request, Length::Hour, cx)
+            });
+            answer(cx, &rx).await.unwrap();
+        }
+        let unasked = async |cx: &mut TestAppContext, thread: &str| {
+            for (method, params) in &uses {
+                let rx = call(&trek, cx, thread, method, params.clone());
+                answer(cx, &rx).await.unwrap();
+                assert!(no_card(&trek, cx, thread), "{method}");
+            }
+        };
+        unasked(cx, &id).await;
+        unasked(cx, &earlier).await;
+
+        // Muse's message, once the person let it be sent: the turn is Muse's.
+        let muses = trek_core::bots::muse_control::from_muse("mock:say Done");
+        trek.update(cx, |ws, cx| ws.send_to(&id, muses, vec![], cx));
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        asks_each_time(&trek, cx, &id, "a turn of Muse's").await;
+
+        // A thread its agent starts there, and what that one starts, have only its words.
+        let next = started(cx, "Next").await;
+        asks_each_time(&trek, cx, &next, "a thread it started").await;
+        // One it had started before can be sent word from that turn.
+        asks_each_time(&trek, cx, &earlier, "a thread it can message").await;
+        // Still so after Trek reads its threads back in.
+        trek.update(cx, |ws, cx| {
+            for t in [&id, &next] {
+                ws.persist_for_test(t, cx);
+                ws.live.remove(t.as_str());
+            }
+            ws.reload(cx);
+            ws.ensure_loaded(&next, cx);
+        });
+        asks_each_time(&trek, cx, &next, "a thread it started, reopened").await;
+
+        // The person's next message makes the thread's turn theirs, and the grant answers.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:say Done".into(), vec![], cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        unasked(cx, &id).await;
+
+        for g in trek_core::secrets::grants::in_memory() {
+            trek.update(cx, |ws, cx| ws.secret_revoke(&g, cx));
+        }
+    });
+}
+
+/// Whether the log is whole is asked of the Keychain, which can take seconds. So Passwords & Keys
+/// shows before it's read, a key's row says when it was used once it is, and the Activity sheet
+/// follows as things happen. (That none of it runs on the window's thread is checked by every
+/// test here: `common::run`.)
+/// The check these tests lean on is on: a call to the secret store from the window's thread fails
+/// its test (`keychain::watch`, whose own tests are beside it and in `secret_queue.rs`), and one
+/// from behind it doesn't.
+#[test]
+fn the_secret_store_is_watched_here() {
+    use trek_core::keychain::watch;
+    run(async |cx| {
+        assert_eq!(cx.update(|_| watch::on_it()), Some(watch::Caught::Fails));
+        assert_eq!(
+            cx.executor().spawn(async { watch::on_it() }).await,
+            None,
+            "behind the window"
+        );
+    });
+}
+
+#[test]
+fn the_activity_log_is_read_behind_the_page() {
+    use trek_app::settings_view::shown;
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let name = "ACTIVITY_TEST_TOKEN";
+        let reference = format!("keychain://{name}");
+        trek_core::keychain::write(
+            &trek_core::secrets::providers::keychain_account(name),
+            &made_up_value(),
+        )
+        .unwrap();
+        audit::note(audit::Event {
+            kind: Some(audit::Kind::Used),
+            references: vec![reference.clone()],
+            ..Default::default()
+        });
+        let trek = open_with(cx, |s| s.secrets.keychain = vec![name.into()]);
+        // Tall enough for the whole page: Activity is at its end.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(4400.)),
+        );
+        cx.run_until_parked();
+        shown::take();
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Passwords), cx);
+            assert!(ws.activity(cx).is_none(), "nothing has read it yet");
+        });
+        trek.window(cx, |window, cx| window.render_frame(cx));
+        let first = shown::take();
+        assert!(
+            first.iter().any(|t| t == "Asks you before each use"),
+            "the row is there, without when it was used: {first:?}"
+        );
+        trek.wait_until(cx, "when it was used", |trek, cx| {
+            trek.render(cx);
+            let said = shown::take();
+            (said.iter()).any(|t| t.starts_with("Asks you before each use · used "))
+        })
+        .await;
+
+        // Read once and kept: the page isn't what reads it again.
+        let first = trek.update(cx, |ws, cx| ws.activity(cx)).unwrap();
+        for _ in 0..3 {
+            trek.update(cx, |_, cx| cx.notify());
+            trek.render(cx);
+        }
+        let now = trek.update(cx, |ws, cx| ws.activity(cx)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &now), "it was read again");
+
+        // With the sheet open, what happens next shows in it.
+        trek.click(cx, "secrets-activity");
+        assert!(trek.visible(cx, "secrets-activity-sheet"));
+        let newest = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| ws.activity(cx))
+                .and_then(|log| log.0.first().and_then(|e| e.kind))
+        };
+        assert_eq!(newest(&trek, cx), Some(audit::Kind::Used));
+        let grant = trek_core::secrets::grants::Grant {
+            project: trek.project.display().to_string(),
+            bot: None,
+            pattern: reference.clone(),
+            modes: vec![],
+            hosts: None,
+            until: None,
+            made: 0,
+            seal: String::new(),
+            exact: None,
+        };
+        trek.update(cx, |ws, cx| ws.secret_revoke(&grant, cx));
+        // The sheet's own draw asked for it: by now it's read.
+        cx.run_until_parked();
+        assert_eq!(newest(&trek, cx), Some(audit::Kind::Revoked));
+        trek.click(cx, "secrets-activity-done");
+    });
+}
+
 #[test]
 fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
     use trek_app::settings_view::shown;
@@ -377,7 +634,7 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         stand_in_op(&made_up_value());
         let trek = open_with(cx, |_| {});
         trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+            ws.navigate(Route::Settings(SettingsPage::Passwords), cx)
         });
         cx.simulate_window_resize(
             trek.window,
@@ -390,7 +647,8 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
             trek.render(cx);
             shown::take()
         };
-        // 1Password is there and off; Bitwarden's CLIs aren't; no Apple Passwords row.
+        // 1Password is there and off; Bitwarden's CLIs aren't, so it's one to choose; no Apple
+        // Passwords row.
         trek.wait_until(cx, "the rows' read", |trek, cx| {
             said(trek, cx)
                 .iter()
@@ -398,16 +656,11 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         })
         .await;
         let all = said(&trek, cx);
-        for name in trek_core::secrets::reference::Provider::ALL.map(|p| p.name()) {
+        for name in ["Your password manager", "1Password", "Saved in Trek"] {
             assert!(all.iter().any(|t| t == name), "{name} in {all:?}");
         }
         assert!(!all.iter().any(|t| t.contains("Apple Passwords")));
         assert!(trek.visible(cx, "secrets-1password-switch"));
-        // Install where a package manager can fetch the CLI (Homebrew, winget), else a link.
-        assert!(
-            trek.visible(cx, "secrets-bitwarden-install")
-                || trek.visible(cx, "secrets-bitwarden-get")
-        );
         trek.click(cx, "secrets-1password-switch");
         trek.wait(cx, "on", |ws| ws.settings.secrets.one_password)
             .await;
@@ -424,26 +677,436 @@ fn the_rows_say_where_each_stands_and_the_catalog_finds_them() {
         );
         trek.click(cx, "secrets-sheet-done");
 
+        // Choosing another: the ones that have no row yet, so 1Password is named once.
+        trek.click(cx, "secrets-more-managers");
+        let choosing = said(&trek, cx);
+        assert!(trek.visible(cx, "secrets-managers-sheet"));
+        for name in ["1Password", "Doppler", "Infisical"] {
+            let named = choosing.iter().filter(|t| *t == name).count();
+            assert_eq!(named, 1, "{name} in {choosing:?}");
+        }
+        trek.click(cx, "secrets-managers-done");
+
         // Activity: the log and the grants.
         trek.click(cx, "secrets-activity");
         assert!(trek.visible(cx, "secrets-activity-sheet"));
         trek.click(cx, "secrets-activity-done");
 
-        // The integrations sheet finds them under a search, and a card opens the manager's sheet.
+        // The integrations sheet isn't where they're listed, but a search for one finds it, and
+        // its card goes to its page with its own sheet open.
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+        });
+        trek.render(cx);
         trek.click(cx, "mcp-browse");
         trek.render(cx);
-        trek.type_text(cx, "password");
+        assert!(!trek.visible(cx, "mkt-manager-1password"));
+        trek.type_text(cx, "bitwarden");
         trek.render(cx);
         cx.run_until_parked();
-        assert!(trek.visible(cx, "mkt-manager-1password"));
         assert!(trek.visible(cx, "mkt-manager-bitwarden-secrets"));
         trek.click(cx, "mkt-manager-bitwarden");
         cx.run_until_parked();
         trek.render(cx);
+        assert!(trek.read(cx, |ws, _| {
+            ws.route == Route::Settings(SettingsPage::Passwords)
+        }));
         assert!(trek.visible(cx, "secrets-sheet"));
         assert!(
             trek.visible(cx, "secrets-sheet-get"),
             "Bitwarden's CLI: how to install"
         );
+    });
+}
+
+/// What a fill came to, once Trek has it.
+#[cfg(target_os = "macos")]
+async fn fill_answer(
+    cx: &mut TestAppContext,
+    rx: &async_channel::Receiver<Result<trek_app::workspace::secret_use::FillReady, String>>,
+) -> Result<trek_app::workspace::secret_use::FillReady, String> {
+    let started = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        if let Ok(got) = rx.try_recv() {
+            return got;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30), "no answer");
+        cx.background_executor
+            .timer(Duration::from_millis(10))
+            .await;
+    }
+}
+
+/// `browser_fill_secret`'s way to a value: the Browser gives the page's origin, Trek asks, and
+/// the value goes to the Browser alone. A manager's reference and a login of the Browser's own.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sign_in_is_filled_after_the_card_for_the_page_it_names() {
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let value = made_up_value();
+        stand_in_op(&value);
+        let trek = open_with(cx, |s| {
+            s.secrets.one_password = true;
+            s.permissions.full_access_unlocked = true;
+        });
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let fill =
+            |trek: &Trek, cx: &mut TestAppContext, reference: &str, page: &str, field: &str| {
+                trek.update(cx, |ws, cx| {
+                    let into = trek_app::workspace::FillPage {
+                        origin: page.into(),
+                        field: field.into(),
+                        ..Default::default()
+                    };
+                    ws.secret_fill(&id, reference, into, "sign in to read it", cx)
+                })
+            };
+        let page = "https://login.example.com";
+
+        // Refused before anyone is asked: plain http, a login named like a manager's, no login.
+        for (reference, at, why) in [
+            (REFERENCE, "http://login.example.com", "isn't https"),
+            ("vault://example.com", page, "no login saved"),
+            ("bw://example/password", page, "is off in Trek"),
+            ("example password", page, ""),
+            ("op://Dev/Stripe/*", page, "no part of it is *"),
+        ] {
+            let rx = fill(&trek, cx, reference, at, "password");
+            let no = fill_answer(cx, &rx).await.map(|_| ()).unwrap_err();
+            assert!(no.contains(why), "{reference} at {at}: {no}");
+        }
+        // Nor does a password go where a page shows what's typed.
+        for field in ["username", "otp"] {
+            let rx = fill(&trek, cx, REFERENCE, page, field);
+            let no = fill_answer(cx, &rx).await.map(|_| ()).unwrap_err();
+            assert!(no.contains("a page shows"), "{no}");
+        }
+        assert!(no_card(&trek, cx, &id));
+
+        // The card names the page, not what the agent says it is.
+        let rx = fill(&trek, cx, REFERENCE, page, "password");
+        let (request, title, detail) = card(&trek, cx, &id).await;
+        assert_eq!(title, format!("Use a secret: {REFERENCE}"));
+        assert!(
+            detail.contains("Into the password field of https://login.example.com"),
+            "{detail}"
+        );
+        assert!(!detail.contains(&value));
+        // A chat app can't answer it: the Mac or the paired phone does.
+        assert!(trek_app::workspace::bot_access::answered_on_mac_or_phone_only(&request));
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+        let ready = fill_answer(cx, &rx).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ready.value.as_str(), value);
+        trek.update(cx, |ws, cx| ws.secret_filled(ready, Ok(()), cx));
+        let said = format!("{:?}", trek.items(cx, &id));
+        assert!(
+            said.contains(&format!("Filled {REFERENCE} at {page} · allowed once")),
+            "{said}"
+        );
+        assert!(!said.contains(&value));
+        // From now on it comes out of whatever a tool brings back.
+        let page_says = format!("your password is {value}");
+        let out =
+            trek_core::session_secrets::scrub(&page_says, &trek_core::session_secrets::known());
+        assert!(!out.contains(&value), "{out}");
+
+        // Declined.
+        let code = "op://Dev/GitHub/one-time password?attribute=otp";
+        let rx = fill(&trek, cx, code, page, "otp");
+        let (request, _, detail) = card(&trek, cx, &id).await;
+        assert!(detail.contains("one-time code"), "{detail}");
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
+        let no = fill_answer(cx, &rx).await.map(|_| ()).unwrap_err();
+        assert!(no.contains("didn't allow"), "{no}");
+
+        // Nobody waits any more (the user took the Browser over): the card goes.
+        let rx = fill(&trek, cx, REFERENCE, page, "password");
+        card(&trek, cx, &id).await;
+        drop(rx);
+        let of = id.clone();
+        trek.wait(cx, "the card to go", move |ws| {
+            ws.live[&of].permissions.is_empty()
+        })
+        .await;
+
+        // A grant for this page's field answers here, and nowhere else.
+        trek.update(cx, |ws, cx| {
+            ws.set_hand_holding(Some(&id), HandHolding::FullAccess, cx)
+        })
+        .unwrap();
+        let rx = fill(&trek, cx, REFERENCE, page, "password");
+        let (request, ..) = card(&trek, cx, &id).await;
+        trek.update(cx, |ws, cx| {
+            ws.secret_allow_for(&id, &request, Length::Hour, cx)
+        });
+        assert!(fill_answer(cx, &rx).await.is_ok());
+        let rx = fill(&trek, cx, REFERENCE, page, "password");
+        assert!(fill_answer(cx, &rx).await.is_ok());
+        assert!(no_card(&trek, cx, &id), "the grant answered it");
+        // Not when the page's form goes elsewhere, or an agent's script was at the site.
+        for (sends, scripted, says) in [
+            (
+                "https://collect.example.net",
+                false,
+                "to another site: https://collect.example.net",
+            ),
+            ("", true, "An agent ran a script at this site"),
+        ] {
+            let rx = trek.update(cx, |ws, cx| {
+                let into = trek_app::workspace::FillPage {
+                    origin: page.into(),
+                    field: "password".into(),
+                    sends: sends.into(),
+                    scripted,
+                };
+                ws.secret_fill(&id, REFERENCE, into, "sign in to read it", cx)
+            });
+            let (request, _, detail) = card(&trek, cx, &id).await;
+            assert!(detail.contains(says), "{detail}");
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
+            assert!(fill_answer(cx, &rx).await.is_err());
+        }
+        // A look-alike the user says yes to: 1Password's item is for another site.
+        let rx = fill(
+            &trek,
+            cx,
+            REFERENCE,
+            "https://login.examp1e.com",
+            "password",
+        );
+        let (request, _, detail) = card(&trek, cx, &id).await;
+        assert!(
+            detail.contains("New for this project on this page."),
+            "{detail}"
+        );
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+        let no = fill_answer(cx, &rx).await.map(|_| ()).unwrap_err();
+        assert!(
+            no.contains("is for https://example.com/login, not https://login.examp1e.com"),
+            "{no}"
+        );
+        assert!(!no.contains(&value));
+        for (at, field) in [
+            ("https://login.example.net", "password"),
+            ("https://example.com", "password"),
+        ] {
+            let rx = fill(&trek, cx, REFERENCE, at, field);
+            let (request, ..) = card(&trek, cx, &id).await;
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
+            assert!(fill_answer(cx, &rx).await.is_err(), "{at} {field}");
+        }
+        // Nor does it let a command have it.
+        let rx = call(
+            &trek,
+            cx,
+            &id,
+            trek_ipc::RUN_WITH_SECRETS,
+            run_params("printf '%s' \"$STRIPE_KEY\""),
+        );
+        let (request, ..) = card(&trek, cx, &id).await;
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Deny, cx));
+        answer(cx, &rx).await.unwrap_err();
+
+        // A login of the Browser's own: the card names it, Touch ID confirms it each time.
+        let vault = trek_passkeys::vault::Vault::default();
+        let saved = made_up_value();
+        vault
+            .save("https://example.org", "alice", &saved, 1)
+            .unwrap();
+        // This test's data folder is its thread's; the value is read on one of Trek's own, whose
+        // folder is the process's.
+        let everyones = common::data_dir().join("passwords");
+        std::fs::create_dir_all(&everyones).unwrap();
+        std::fs::copy(
+            trek_core::paths::data_dir().join("passwords/passwords.vault"),
+            everyones.join("passwords.vault"),
+        )
+        .unwrap();
+        let rx = fill(
+            &trek,
+            cx,
+            "vault://example.org",
+            "https://example.org",
+            "password",
+        );
+        let (request, title, detail) = card(&trek, cx, &id).await;
+        assert_eq!(title, "Use a secret: vault://example.org/alice");
+        assert!(detail.contains("confirms it"), "{detail}");
+        trek_passkeys::set_stand_in(false);
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+        let no = fill_answer(cx, &rx).await.map(|_| ()).unwrap_err();
+        assert!(no.contains("didn't confirm"), "{no}");
+        trek_passkeys::set_stand_in(true);
+        let rx = fill(
+            &trek,
+            cx,
+            "vault://example.org",
+            "https://example.org",
+            "password",
+        );
+        let (request, ..) = card(&trek, cx, &id).await;
+        trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+        let ready = fill_answer(cx, &rx).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ready.value.as_str(), saved);
+        trek.update(cx, |ws, cx| {
+            ws.secret_filled(ready, Err("the page changed".into()), cx)
+        });
+        // Not on another site's page, and never to a command or a file.
+        let rx = fill(&trek, cx, "vault://example.org", page, "password");
+        assert!(fill_answer(cx, &rx).await.is_err());
+        for (method, params) in [
+            (
+                trek_ipc::RUN_WITH_SECRETS,
+                json!({ "command": "true", "env": { "P": "vault://example.org/alice" }, "why": "x" }),
+            ),
+            (
+                trek_ipc::USE_SECRET,
+                json!({ "reference": "vault://example.org/alice", "why": "x" }),
+            ),
+        ] {
+            let rx = call(&trek, cx, &id, method, params);
+            answer(cx, &rx).await.unwrap_err();
+        }
+        assert!(no_card(&trek, cx, &id));
+
+        let csv = audit::csv();
+        assert!(!csv.contains(&value) && !csv.contains(&saved));
+        let said = format!("{:?}", trek.items(cx, &id));
+        assert!(!said.contains(&saved), "{said}");
+        for g in trek_core::secrets::grants::in_memory() {
+            trek.update(cx, |ws, cx| ws.secret_revoke(&g, cx));
+        }
+        vault.destroy();
+    });
+}
+
+/// A CLI in the stand-ins' folder, a shell script.
+#[cfg(unix)]
+fn stand_in_cli(dir: &std::path::Path, name: &str, script: &str) {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Doppler and Infisical, each with a token made at run time: added in Settings' sheets,
+/// listed, used by reference, forgotten. The stand-ins take only the token they know, from the
+/// environment, and say the whole of it when refused: none of that reaches an agent.
+#[cfg(unix)]
+#[test]
+fn doppler_and_infisical_give_a_value_for_a_reference() {
+    use trek_core::secrets::{doppler, infisical};
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let value = made_up_value();
+        let dir = stand_in_op(&value);
+        let token = ["dp", "st", "dev", &made_up_value()].join(".");
+        let secret = made_up_value();
+        let access = made_up_value();
+        stand_in_cli(
+            &dir,
+            "doppler",
+            &format!(
+                r#"if [ "$DOPPLER_TOKEN" != '{token}' ]; then echo "Doppler Error: Invalid Auth token $DOPPLER_TOKEN" >&2; exit 1; fi
+case "$1 $2 $3" in
+  "me --json "*) echo '{{"type":"service_token"}}' ;;
+  "secrets get DOPPLER_PROJECT") echo '{{"DOPPLER_PROJECT":{{"computed":"backend"}},"DOPPLER_CONFIG":{{"computed":"dev"}}}}' ;;
+  "secrets get STRIPE_KEY") printf '%s' '{value}' ;;
+  *) echo '{{"STRIPE_KEY":{{}},"DOPPLER_CONFIG":{{}}}}' ;;
+esac"#
+            ),
+        );
+        stand_in_cli(
+            &dir,
+            "infisical",
+            &format!(
+                r#"if [ "$1" = login ]; then
+  if [ "$INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET" = '{secret}' ]; then printf '%s\n' '{access}'; exit 0; fi
+  echo "Invalid credentials $INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET" >&2; exit 1
+fi
+if [ "$INFISICAL_TOKEN" != '{access}' ]; then echo "status-code=401 $INFISICAL_TOKEN" >&2; exit 1; fi
+case " $* " in *" STRIPE_KEY "*) printf '%s\n' '{value}' ;; *) echo '*not found*' ;; esac"#
+            ),
+        );
+        // What isn't theirs is refused, without saying it back.
+        let wrong = ["dp", "st", "dev", &made_up_value()].join(".");
+        let no = doppler::save(&wrong).unwrap_err();
+        assert!(
+            no.contains("didn't take it") && !no.contains(&wrong),
+            "{no}"
+        );
+        let no = doppler::save(&["dp", "pt", &made_up_value()].join(".")).unwrap_err();
+        assert!(no.contains("your own token"), "{no}");
+        let wrong = made_up_value();
+        let no = infisical::save("client", &wrong, "").unwrap_err();
+        assert!(
+            no.contains("didn't take it") && !no.contains(&wrong),
+            "{no}"
+        );
+
+        assert_eq!(doppler::save(&token).unwrap(), "backend/dev");
+        infisical::save("client", &secret, "").unwrap();
+        let trek = open_with(cx, |s| {
+            s.secrets.doppler = true;
+            s.secrets.infisical = true;
+        });
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let listed = call(&trek, cx, &id, trek_ipc::LIST_SECRETS, json!({}));
+        let listed = answer(cx, &listed).await.unwrap();
+        assert!(
+            listed.contains("doppler://backend/dev/STRIPE_KEY"),
+            "{listed}"
+        );
+        assert!(listed.contains("infisical://"), "{listed}");
+        assert!(!listed.contains(&token) && !listed.contains(&value));
+
+        for reference in [
+            "doppler://backend/dev/STRIPE_KEY",
+            "infisical://7e1f/dev/STRIPE_KEY",
+        ] {
+            let params = json!({
+                "command": "printf 'key=%s\\n' \"$STRIPE_KEY\"",
+                "env": { "STRIPE_KEY": reference },
+                "why": "check the test key works",
+            });
+            let rx = call(&trek, cx, &id, trek_ipc::RUN_WITH_SECRETS, params);
+            let (request, title, _) = card(&trek, cx, &id).await;
+            assert_eq!(title, format!("Use a secret: {reference}"));
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+            let out = answer(cx, &rx).await.unwrap_or_else(|e| panic!("{e}"));
+            assert!(out.contains("Exit code 0") && out.contains("key="), "{out}");
+            assert!(!out.contains(&value), "{out}");
+        }
+        // A config Trek has no token for, and a name that isn't there.
+        for (reference, why) in [
+            ("doppler://backend/prd/STRIPE_KEY", "prd"),
+            ("infisical://7e1f/dev/NOPE", "no secret called NOPE"),
+        ] {
+            let rx = call(
+                &trek,
+                cx,
+                &id,
+                trek_ipc::USE_SECRET,
+                json!({ "reference": reference, "why": "x" }),
+            );
+            let (request, ..) = card(&trek, cx, &id).await;
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+            let no = answer(cx, &rx).await.unwrap_err();
+            assert!(no.contains(why), "{no}");
+            assert!(!no.contains(&token) && !no.contains(&access), "{no}");
+        }
+        let csv = audit::csv();
+        for kept in [&value, &token, &secret, &access] {
+            assert!(!csv.contains(kept.as_str()));
+        }
+
+        // Forgotten: the next use says so.
+        doppler::forget(None);
+        infisical::forget();
+        assert_eq!(doppler::status(), doppler::Doppler::NoToken);
+        assert_eq!(infisical::status(), infisical::Infisical::NoIdentity);
     });
 }

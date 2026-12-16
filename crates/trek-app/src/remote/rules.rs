@@ -109,7 +109,7 @@ impl Workspace {
         )))
     }
 
-    pub(super) fn remote_rules(&self) -> tr::RulesList {
+    pub(crate) fn remote_rules(&self) -> tr::RulesList {
         tr::RulesList {
             rules: self
                 .settings
@@ -257,6 +257,7 @@ impl Workspace {
                 (id.clone(), req.request_id.clone()),
                 tr::AnswerResponse::Approval {
                     decision: tr::Decision::Allow,
+                    read: false,
                 },
             );
         }

@@ -6,24 +6,35 @@ mod agent_updates;
 pub mod app_store_connect;
 pub mod attention;
 pub mod bot_access;
+pub mod bot_events;
 pub mod bot_gateway;
 pub mod bot_groups;
 mod bot_memory;
+mod bot_muse;
+pub mod bot_staff;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
+pub mod desk;
 mod diff_notes;
 mod follow_ups;
+pub mod ground;
+mod kept_log;
 mod limits;
 mod lineage;
 mod mcp;
+mod mcp_accounts;
 mod media_setup;
+pub mod muse_control;
+mod muse_deeds;
+mod muse_looks;
 mod node_setup;
 mod orchestrate;
 mod paper;
 pub mod permission_requests;
 pub mod phone_use;
 pub mod pr_checks;
+mod secret_queue;
 mod setup;
 mod sign_in;
 mod tabs;
@@ -38,8 +49,12 @@ mod recover;
 pub mod relocate;
 pub mod resume;
 mod review;
+pub mod seals;
 pub mod secret_use;
+pub use secret_use::FillPage;
+pub mod shop;
 pub mod split;
+pub mod staff_digest;
 pub(crate) mod study;
 pub mod sub_agents;
 pub mod switching;
@@ -59,7 +74,9 @@ pub use added_agents::{AddedAgents, Install as AgentInstall, is_added};
 pub use agent_updates::Hold;
 pub use limits::Clock;
 pub use lineage::{LineageRow, ThreadState};
+pub(crate) use mcp::open_sign_in_page;
 pub use mcp::{McpCheck, McpSignIn, mcp_server_of};
+pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
@@ -165,29 +182,30 @@ impl Scope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsPage {
     Project,
-    /// The setup checklist (`setup::checklist`).
+    /// The setup checklist (`setup::checklist`), listed while there's something left on it.
     GetSetUp,
     General,
     Appearance,
-    Plugins,
     Notifications,
-    Snapshots,
     Shortcuts,
+    Snapshots,
+    Plugins,
     Agents,
+    /// Models beyond the agents' own: by API key, and from servers on this computer.
+    Models,
+    Permissions,
     Skills,
-    /// Other apps and MCP servers agents are handed (Paper, Figma, the user's own servers).
+    /// Other apps and MCP servers agents are handed (Figma, Paper, Linear, the user's own).
     Connections,
-    /// Trek's own tools: computer use, the Simulator, the Browser, sub-agents.
+    /// Trek's own tools: computer use, the Browser, the Simulator, video, sub-agents.
     Tools,
-    /// The Browser's saved passwords and passkeys (macOS): import, see, edit, export.
+    /// Where passwords, keys and tokens are kept, and who used them: password managers, what's
+    /// saved in Trek, and (macOS) what the Browser signs in with.
     Passwords,
     Mobile,
-    ApiKeys,
-    LocalModels,
-    Permissions,
     Import,
     Updates,
     Privacy,
@@ -201,23 +219,73 @@ impl SettingsPage {
             SettingsPage::GetSetUp => "Get Set Up",
             SettingsPage::General => "General",
             SettingsPage::Appearance => "Appearance",
-            SettingsPage::Plugins => "Plugins",
             SettingsPage::Notifications => "Notifications",
-            SettingsPage::Snapshots => "App Snapshots",
-            SettingsPage::Skills => "Skills",
             SettingsPage::Shortcuts => "Keyboard Shortcuts",
+            SettingsPage::Snapshots => "App Snapshots",
+            SettingsPage::Plugins => "Plugins",
             SettingsPage::Agents => "Agents & Subscriptions",
+            SettingsPage::Models => "Models",
+            SettingsPage::Permissions => "Permissions",
+            SettingsPage::Skills => "Skills",
             SettingsPage::Connections => "Connections",
             SettingsPage::Tools => "Tools",
-            SettingsPage::Passwords => "Passwords & Passkeys",
+            SettingsPage::Passwords => "Passwords & Keys",
             SettingsPage::Mobile => "Phone & Machines",
-            SettingsPage::ApiKeys => "API Keys",
-            SettingsPage::LocalModels => "Local Models",
-            SettingsPage::Permissions => "Permissions",
             SettingsPage::Import => "Import Threads",
             SettingsPage::Updates => "Updates",
             SettingsPage::Privacy => "Privacy",
             SettingsPage::About => "About",
+        }
+    }
+}
+
+/// A part of a Settings page that a link opens the page at, scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingsSection {
+    ApiKeys,
+    LocalModels,
+    PasswordManagers,
+    /// What the Browser signs in with (macOS).
+    WebsitePasswords,
+    /// The Browser's settings, its passkeys among them.
+    Browser,
+    PhoneAlerts,
+}
+
+impl SettingsSection {
+    pub fn page(self) -> SettingsPage {
+        match self {
+            SettingsSection::ApiKeys | SettingsSection::LocalModels => SettingsPage::Models,
+            SettingsSection::PasswordManagers | SettingsSection::WebsitePasswords => {
+                SettingsPage::Passwords
+            }
+            SettingsSection::Browser => SettingsPage::Tools,
+            SettingsSection::PhoneAlerts => SettingsPage::Notifications,
+        }
+    }
+}
+
+/// Where in Settings a link goes: a page, at its top or at one of its parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsPlace {
+    pub page: SettingsPage,
+    pub section: Option<SettingsSection>,
+}
+
+impl From<SettingsPage> for SettingsPlace {
+    fn from(page: SettingsPage) -> Self {
+        Self {
+            page,
+            section: None,
+        }
+    }
+}
+
+impl From<SettingsSection> for SettingsPlace {
+    fn from(section: SettingsSection) -> Self {
+        Self {
+            page: section.page(),
+            section: Some(section),
         }
     }
 }
@@ -268,6 +336,16 @@ pub struct PendingPermission {
     pub after_turn: bool,
     /// What it would do, as a permission rule reads it, where the agent says.
     pub call: Option<trek_core::permission_rules::Call>,
+}
+
+/// The cloud providers with a key in the environment or the platform's secret store. One call to
+/// the store for each: never on the main thread.
+fn providers_with_a_key() -> Vec<&'static str> {
+    catalog::DIRECT_PROVIDERS
+        .iter()
+        .filter(|p| !p.local && trek_core::settings::secrets::api_key(p.id).is_some())
+        .map(|p| p.id)
+        .collect()
 }
 
 /// How long a new title takes to animate in.
@@ -406,6 +484,15 @@ pub struct LiveThread {
     seen_at_turn_end: bool,
     /// The turn running is one the agent took by itself, woken by work in the background.
     self_started: bool,
+    /// The turn running, or the last there was, began with Muse's words, or goes on from one that
+    /// did. `None` until one starts here: the transcript says then (`muse_control::began`).
+    muse_turn: Option<bool>,
+    /// The request Muse is giving an answer to: that goes in the transcript as its words, not the
+    /// person's.
+    muse_answers: Option<String>,
+    /// When Muse was turned off with a turn of its here, or what that set going, still at work:
+    /// until the next message, nothing goes on from it.
+    muse_stopped: Option<Instant>,
     /// When a turn its agent took by itself last raised an alert as it ended.
     woke_alert: Option<Instant>,
     /// Last prompt or agent event (idle sessions are shut down; they resume on the next message).
@@ -773,6 +860,8 @@ pub struct Background {
     pub output_rev: u64,
     /// Asked to stop: it goes once the agent says it has.
     pub stopping: bool,
+    /// It began in a turn of Muse's (`LiveThread::muse_turn`).
+    pub muse: bool,
 }
 
 impl Background {
@@ -1299,6 +1388,7 @@ impl LiveThread {
                     output: None,
                     output_rev: 0,
                     stopping: false,
+                    muse: self.muse_turn == Some(true),
                 },
             })
             .collect();
@@ -1810,6 +1900,9 @@ pub enum WorkspaceEvent {
     PhoneUse(phone_use::PhoneCallSlot),
     /// A Link purchase's card or Pay Token, for the main window's Browser to fill.
     PaymentFill(purchase::PaymentFillSlot),
+    /// The user said to open a checkout an agent put together: the main window's Browser, in a
+    /// tab no agent acts in.
+    OpenCheckout(shop::Page),
     /// Open the context card over the composer of `scope` (the title bar's hub asks for it).
     OpenContextCard(Scope),
     /// Open a page in the tools panel's Browser (a link clicked in a terminal).
@@ -2083,7 +2176,7 @@ pub fn read_git_info(cwd: &std::path::Path) -> GitInfo {
                     "refs/heads",
                 ])
             });
-            let remote = s.spawn(|| trek_core::store::git_remote(cwd));
+            let remote = s.spawn(|| trek_core::repo_facts::fetch(cwd).remote);
             let remotes = s.spawn(|| run(&["remote"]));
             (
                 branch.join().unwrap_or_default(),
@@ -2180,6 +2273,8 @@ pub struct Workspace {
     pub settings: Settings,
     pub threads: Vec<Thread>,
     pub projects: Vec<Project>,
+    /// Projects being read back from the cloud (`fetch_projects_in_the_cloud`).
+    fetching_projects: HashSet<PathBuf>,
     pub agents: Vec<DetectedAgent>,
     /// Live models from the user's Codex setup (custom providers included).
     pub codex_models: Vec<ModelInfo>,
@@ -2203,8 +2298,11 @@ pub struct Workspace {
     /// A scan was asked for while one ran: another follows, so what it finds is current.
     detect_again: bool,
     /// What asking each provider about the key just saved found: `None` while it is asked
-    /// (`check_api_key`; Settings › API Keys and onboarding say it).
+    /// (`check_api_key`; Settings › Models and onboarding say it).
     pub key_checks: HashMap<String, Option<trek_agents::KeyCheck>>,
+    /// Anthropic said its key is an organization's, so requests must name a workspace: Settings ›
+    /// Models asks for the ID under the key, and only then (`anthropic_needs_workspace`).
+    pub anthropic_wants_workspace: bool,
     /// What checking each of the user's MCP servers found, by name (`check_mcp_server`).
     pub mcp_checks: HashMap<String, McpCheck>,
     /// The sign-in to a remote MCP server that's under way, or why the last one failed, by the
@@ -2212,11 +2310,26 @@ pub struct Workspace {
     pub mcp_sign_ins: HashMap<String, McpSignIn>,
     /// The work of each sign-in under way, to give it up.
     mcp_sign_in_work: HashMap<String, tokio::task::AbortHandle>,
+    /// The servers being added or changed, whose tokens are on their way to the Keychain.
+    mcp_saving: Vec<mcp::McpSaving>,
+    /// What's written to the Keychain for servers and added agents, in order.
+    keychain: secret_queue::SecretQueue,
+    /// What agents did with the user's secrets and money ([`Self::activity`]).
+    activity: kept_log::KeptLog<trek_core::secrets::audit::Event>,
+    /// What each sign-in to a Google account is for, by the same key (`sign_in_account`).
+    pub mcp_asks: HashMap<String, AccountAsk>,
+    /// Whether Trek is finding out whose the old sign-ins are (`find_out_accounts`).
+    mcp_naming: bool,
+    /// When Trek last asked whose the sign-ins are that don't say.
+    mcp_named_at: Option<Instant>,
+    /// Where the verify app's stand-in for Google is (`mcp_accounts::demo`).
+    #[cfg(feature = "shots")]
+    demo_google_at: Option<String>,
     pub detecting: bool,
-    /// The cloud providers the user has a key for, found once (each is a Keychain read, and
-    /// `ready_agents` runs while drawing). Forgotten when a key is saved or removed and when the
-    /// agents are found again.
-    pub keyed_providers: std::cell::RefCell<Option<Vec<&'static str>>>,
+    /// The cloud providers the user has a key for, as last read (each is a Keychain read, and
+    /// `ready_agents` runs while drawing). Kept up as keys are saved and removed, and read again
+    /// when the agents are looked for.
+    pub keyed_providers: Vec<&'static str>,
     pub importing: bool,
     pub import_summary: Option<ImportSummary>,
     /// Worktrees other apps keep, on offer and brought over (`worktree_apps`).
@@ -2232,6 +2345,12 @@ pub struct Workspace {
     pub study: study::StudyDraft,
     /// Bots from other platforms and Trek's own (`bots`).
     pub bots: bots::BotsState,
+    /// What Trek checks its files by, and what waits for the owner (`seals`).
+    pub seal: seals::SealState,
+    /// What a bot can be given of the owner's day (`ground`).
+    pub ground: ground::GroundState,
+    /// And of their professional presence (`desk`).
+    pub desk: desk::DeskState,
     pub updater: crate::updater::Updater,
     /// The agent CLIs' versions and updates asked for.
     pub agent_updates: crate::agent_updates::AgentUpdates,
@@ -2247,7 +2366,8 @@ pub struct Workspace {
     pub remote_starting: bool,
     /// The paired devices as the devices file has them, read while the phone server is off (so
     /// Settings can list them and unpair one); `None` until read again (`remote::paired_devices`).
-    pub saved_devices: std::cell::RefCell<Option<Vec<trek_remote::DeviceInfo>>>,
+    pub saved_devices:
+        std::cell::RefCell<Option<(Vec<trek_remote::DeviceInfo>, Vec<trek_remote::DeviceInfo>)>>,
     /// Devices unpaired while the server was starting: the server it started takes them off too.
     pub unpaired_while_starting: Vec<String>,
     /// What "Delete all Trek data" planned and what it couldn't delete, once it has run (`wipe`).
@@ -2354,6 +2474,9 @@ pub struct Workspace {
     connect_task: Option<Task<()>>,
     /// Where a setup step opened from Settings › Get Set Up goes back to when it's done.
     pub onboarding_return: Option<Route>,
+    /// The part of the Settings page in front that a link asked for: the page scrolls to it once
+    /// and forgets it.
+    pub settings_section: Option<SettingsSection>,
     /// A first run left onboarding while agents were still being looked for: the best one found
     /// becomes the default agent when the scan ends.
     pick_default_agent: bool,
@@ -2576,7 +2699,7 @@ impl Workspace {
             settings
                 .guard
                 .block("another Trek is using this data folder");
-            launch_toasts.push("Another Trek is using this data folder, so settings changed in this one aren't saved.".into());
+            launch_toasts.push("Another Trek is using this data folder. Settings and bots changed in this one aren't saved, and your bots run in the other.".into());
         }
         // Side chats an earlier run started from a draft can't be reopened: they go before any
         // opens. Their file checkpoints go in the background, with those of threads put away
@@ -2610,8 +2733,10 @@ impl Workspace {
         }
         // TREK_ONBOARDING=1 replays onboarding without resetting anything (design review, support).
         let replay = std::env::var("TREK_ONBOARDING").is_ok_and(|v| v == "1");
-        let mut this = Self::build(store, settings, alone, cx);
+        let mut this = Self::build(store, settings, alone, true, cx);
         this.store_error = store_error;
+        // What the files say of bots, phones and permissions, against what Trek wrote itself.
+        this.seal_begin(cx);
         if replay {
             this.route = Route::Onboarding;
         }
@@ -2753,12 +2878,19 @@ impl Workspace {
     /// housekeeping is started (`new` adds those). Tests build on this.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with(store: Store, settings: Settings, cx: &mut Context<Self>) -> Self {
-        Self::build(store, settings, true, cx)
+        Self::build(store, settings, true, false, cx)
     }
 
-    /// `with`, where `alone`: no other Trek is using the data folder (`hold_data_folder`).
-    fn build(store: Store, settings: Settings, alone: bool, cx: &mut Context<Self>) -> Self {
-        trek_core::permission_rules::set_current(&settings.permissions.rules);
+    /// `with`, where `alone`: no other Trek is using the data folder (`hold_data_folder`), and
+    /// `sealed`: what decides in it is checked before it counts (`seals`, begun by `new`).
+    fn build(
+        store: Store,
+        mut settings: Settings,
+        alone: bool,
+        sealed: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let seal = seals::SealState::begun(sealed, &mut settings);
         // Whatever a crash left of the secrets agents asked for.
         trek_core::session_secrets::forget_all();
         // No session runs yet: turns an earlier run left open (it quit or crashed mid-turn, or
@@ -2812,6 +2944,7 @@ impl Workspace {
             settings,
             threads: vec![],
             projects: vec![],
+            fetching_projects: HashSet::new(),
             agents: vec![],
             codex_models: vec![],
             direct_models: trek_agents::load_all_cached_direct_models(),
@@ -2823,11 +2956,20 @@ impl Workspace {
             signed_in: HashMap::new(),
             detect_again: false,
             key_checks: HashMap::new(),
+            anthropic_wants_workspace: false,
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
+            mcp_saving: vec![],
+            keychain: secret_queue::SecretQueue::new(cx),
+            activity: Default::default(),
+            mcp_asks: HashMap::new(),
+            mcp_naming: false,
+            mcp_named_at: None,
+            #[cfg(feature = "shots")]
+            demo_google_at: None,
             detecting: false,
-            keyed_providers: std::cell::RefCell::new(None),
+            keyed_providers: vec![],
             importing: false,
             import_summary: None,
             worktree_apps: worktree_apps::WorktreeApps::load(&store_for_loads),
@@ -2844,6 +2986,9 @@ impl Workspace {
             draft_prefs,
             study: Default::default(),
             bots: Default::default(),
+            seal,
+            ground: Default::default(),
+            desk: Default::default(),
             updater: Default::default(),
             agent_updates: Default::default(),
             sidebar_collapsed: false,
@@ -2910,6 +3055,7 @@ impl Workspace {
             connect: None,
             connect_task: None,
             onboarding_return: None,
+            settings_section: None,
             pick_default_agent: false,
             #[cfg(feature = "shots")]
             no_agent_demo: false,
@@ -2990,6 +3136,11 @@ impl Workspace {
             end_children_on_quit: (!cfg!(any(test, feature = "test-support")))
                 .then_some(trek_core::procs::end_all as fn(std::time::Duration)),
         };
+        this.rules_in_force();
+        if sealed {
+            // Every thread asks until the list is known (`seal_landed`).
+            let _ = this.store.keep_levels(Default::default(), |_| {});
+        }
         this.reload(cx);
         // The machines paired before connect again.
         this.start_machines(cx);
@@ -3010,7 +3161,7 @@ impl Workspace {
         this.refresh_all_verification(cx);
         // Trek opens on a new thread in no project: which folder it works in is picked, not
         // guessed from whichever project happens to be first.
-        cx.on_app_quit(|this, _| {
+        cx.on_app_quit(|this, cx| {
             // What's typed is saved below, and by each composer as it goes: without the secrets'
             // values, which go with their files now.
             this.keep_secrets_for_quit();
@@ -3022,6 +3173,7 @@ impl Workspace {
             this.persist_all();
             // What's typed and what's queued behind a turn comes back with the thread.
             this.save_unsent();
+            trek_core::staff::writer::flush_within(std::time::Duration::from_secs(3));
             // Every way out ends what Trek started (the menu's Quit, the Dock, a logout): agents
             // and language servers sit in process groups of their own, which no hang-up reaches.
             this.shutdown_sessions();
@@ -3029,9 +3181,12 @@ impl Workspace {
                 end(std::time::Duration::from_millis(150));
             }
             this.install_on_quit();
+            this.seal_flush();
             // The socket goes with the process.
             this.ipc = None;
-            async {}
+            // A server just removed takes its tokens with it, and the logs have their last lines
+            // (GPUI waits a moment for this).
+            this.secrets_saved(cx)
         })
         .detach();
         this.resume_overdue(cx);
@@ -3039,10 +3194,48 @@ impl Workspace {
         // The agents read last time are read again now, without waiting for them to be found
         // (a few seconds): the card shows what they said then until they answer.
         this.refresh_usage(cx);
+        this.read_ahead(cx);
         if this.route == (Route::Draft { project: None }) {
             this.restore_split(cx);
         }
         this
+    }
+
+    /// Every secret and every line of a log asked for so far is in its place.
+    pub(crate) fn secrets_saved(&self, cx: &Context<Self>) -> Task<()> {
+        let saved = self.keychain.settled();
+        cx.background_spawn(async move {
+            saved.await;
+            trek_core::keychain::later::settle();
+        })
+    }
+
+    /// Bring what the window needs at hand of the Keychain into memory, off its thread: the key
+    /// the user's grants and Link's limits are sealed with, and whether Trek is signed in to Link.
+    /// Only what's in use is asked for.
+    fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        let granted = !self.settings.secrets.grants.is_empty();
+        let (link, limits) = (
+            self.settings.payments.link,
+            self.settings.payments.link_limits.clone(),
+        );
+        if !granted && !link && limits.is_none() {
+            return;
+        }
+        let read = cx.background_spawn(async move {
+            if granted {
+                trek_core::secrets::grants::key();
+            }
+            if link {
+                trek_core::payments::link::session();
+            }
+            trek_core::payments::limits::verified(limits.as_ref());
+        });
+        cx.spawn(async move |this, cx| {
+            read.await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     // ---------- data ----------
@@ -3052,7 +3245,39 @@ impl Workspace {
         self.threads_gen += 1;
         self.refresh_archived();
         self.projects = self.store.projects().unwrap_or_default();
+        self.fetch_projects_in_the_cloud(cx);
         cx.notify();
+    }
+
+    /// Read what the list couldn't say of projects whose files are only in the cloud, each on a
+    /// background thread for as long as its download takes, and put it in the list.
+    fn fetch_projects_in_the_cloud(&mut self, cx: &mut Context<Self>) {
+        let away: Vec<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|p| p.in_the_cloud && !self.fetching_projects.contains(&p.path))
+            .map(|p| p.path.clone())
+            .collect();
+        for path in away {
+            self.fetching_projects.insert(path.clone());
+            let read = cx.background_executor().spawn({
+                let path = path.clone();
+                async move { trek_core::repo_facts::fetch(&path) }
+            });
+            let task = cx.spawn(async move |this, cx| {
+                let facts = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching_projects.remove(&path);
+                    for p in this.projects.iter_mut().filter(|p| p.path == path) {
+                        p.remote = facts.remote.clone();
+                        p.is_repo = facts.is_repo;
+                        p.in_the_cloud = false;
+                    }
+                    cx.notify();
+                });
+            });
+            self.keep(task);
+        }
     }
 
     /// Read the Archived list again.
@@ -3362,9 +3587,17 @@ impl Workspace {
         cx.emit(WorkspaceEvent::ActivateMain);
     }
 
+    /// Open Settings at `place`: a page, or a part of one.
+    pub fn open_settings(&mut self, place: impl Into<SettingsPlace>, cx: &mut Context<Self>) {
+        let place = place.into();
+        self.navigate(Route::Settings(place.page), cx);
+        self.settings_section = place.section;
+        cx.notify();
+    }
+
     /// Keep `task` running for as long as the workspace lives; finished ones are let go here, so
     /// the list doesn't grow with every navigation and turn.
-    fn keep(&mut self, task: Task<()>) {
+    pub(crate) fn keep(&mut self, task: Task<()>) {
         self.tasks.retain(|t| !t.is_ready());
         self.tasks.push(task);
     }
@@ -3429,13 +3662,14 @@ impl Workspace {
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        self.seal_the_settings();
         if let Err(e) = self.settings.save() {
             tracing::warn!("save settings: {e}");
             self.save_failed(&e, cx);
         }
         #[cfg(windows)]
         self.sync_update_task(cx);
-        trek_core::permission_rules::set_current(&self.settings.permissions.rules);
+        self.rules_in_force();
         if default_prefs_key(&self.settings) != self.applied_defaults {
             self.apply_default_prefs(cx);
         }
@@ -3449,6 +3683,7 @@ impl Workspace {
             self.check_for_updates(true, cx);
         }
         self.sync_remote(cx);
+        self.events_settings_changed();
         cx.notify();
     }
 
@@ -4009,6 +4244,12 @@ impl Workspace {
             self.save_split(cx);
         }
         self.route = route;
+        self.settings_section = None;
+        // Everything on the setup list is done: it's over, for good.
+        let setup = &self.settings.onboarding;
+        if setup.completed && !setup.setup_over && !self.setup_left() {
+            self.finish_setup(cx);
+        }
         self.refresh_git(cx);
         cx.emit(WorkspaceEvent::FocusComposer);
         if let Route::Thread(id) = self.route.clone() {
@@ -4720,9 +4961,27 @@ impl Workspace {
     }
 
     pub fn set_prefs_in(&mut self, scope: &Scope, prefs: Prefs, cx: &mut Context<Self>) {
+        let mut prefs = prefs;
+        let held = self.thread_id_in(scope).map(str::to_string);
+        // One Muse started asks first until the person says otherwise, as here.
+        if let Some(id) = &held
+            && prefs.hand_holding != HandHolding::Supervised
+        {
+            self.muse_let_go(id, cx);
+        }
+        // A bot's thread stays on an agent that keeps to what the bot was given.
+        if let Some(id) = held
+            && let Some(message) = self.held_from(&id, &prefs.agent)
+            && let Some(t) = self.thread(&id)
+        {
+            (prefs.agent, prefs.model) = (t.agent.clone(), t.model.clone());
+            (prefs.account, prefs.effort) = (t.account.clone(), t.effort);
+            cx.emit(WorkspaceEvent::Failure { message });
+        }
         // An account belongs to one agent: another agent starts on its normal login.
         let prefs = Prefs {
             account: self.account_on(&prefs.agent, prefs.account.clone()),
+            hand_holding: self.level_for(self.thread_id_in(scope), prefs.hand_holding),
             ..prefs
         };
         // A new draft on Grok has no turn to end, so nothing else would read its plan until
@@ -4741,6 +5000,8 @@ impl Workspace {
                 let was = before
                     .as_ref()
                     .map(|b| (b.agent.clone(), b.model.clone(), b.account.clone()));
+                let leveled =
+                    (before.as_ref()).is_some_and(|b| b.hand_holding != prefs.hand_holding);
                 self.mutate_thread(&id, cx, |t| {
                     t.model = prefs.model.clone();
                     t.effort = prefs.effort;
@@ -4851,7 +5112,12 @@ impl Workspace {
                 if switched {
                     self.hand_back_queued(&id, cx);
                 }
-                self.approve_covered_prompts(&id, prefs.hand_holding, cx);
+                // Only a level that's new covers what waits: a change of model or effort says
+                // nothing about a request asked for under the one it has.
+                if leveled {
+                    self.approve_covered_prompts(&id, prefs.hand_holding, cx);
+                }
+                self.muse_look_at_hour(&id, cx);
                 if let Some((agent, model, account)) = was {
                     // Another agent (or another account of it) picks the conversation up from a
                     // recap: the transcript says so, and a usage limit on the old one holds nothing
@@ -4997,6 +5263,21 @@ impl Workspace {
         (crate::backgrounds::placement(a) == trek_core::settings::BackgroundPlacement::Everywhere)
             .then(|| a.background.clone().map(|b| (b, a.background_dim)))
             .flatten()
+    }
+
+    /// The new thread `scope` shows has the user's art straight behind it, so what lies on the
+    /// chat pane itself (the composer's chips, the line under it) needs a ground of its own
+    /// (`composer::look::ground`). Only the main window's chat pane draws any (the Editor's and
+    /// the side chat's stay plain), and a thread's grey text is held by its art's scrim
+    /// (`backgrounds::chat_pane_art`).
+    pub fn draft_on_art(&self, scope: &Scope) -> bool {
+        let a = &self.settings.appearance;
+        a.background.is_some()
+            && crate::backgrounds::placement(a)
+                != trek_core::settings::BackgroundPlacement::Everywhere
+            && *scope == Scope::Main
+            && self.is_draft_in(scope)
+            && !self.is_study_in(scope)
     }
 
     /// Liquid glass's tint, when it's on and no window-wide image covers the desktop (and the
@@ -5236,20 +5517,24 @@ impl Workspace {
         p: Prefs,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        // Beside a bot's thread or one of Muse's, on an agent that keeps to what it's given.
+        let mut p = p;
+        if self.held_from(&parent, &p.agent).is_some()
+            && let Some(t) = self.thread(&parent)
+        {
+            (p.agent, p.model, p.account) = (t.agent.clone(), t.model.clone(), t.account.clone());
+        }
         let account = self.account_on(&p.agent, p.account.clone());
+        // Beside one of Muse's, it's Muse's too, and held as far.
+        let level = self.level_for(Some(&parent), p.hand_holding);
         let mut t = self
             .store
-            .create_thread(
-                project.as_deref(),
-                p.agent,
-                p.model,
-                p.effort,
-                p.hand_holding,
-            )
+            .create_thread(project.as_deref(), p.agent, p.model, p.effort, level)
             .ok()?;
         t.cwd = cwd;
         t.account = account;
         t.title = "Side chat".into();
+        (t.from_muse, t.muse_allowed) = self.muse_passes_on(&parent);
         t.side_of = Some(parent);
         let _ = self.store.save_thread(&t);
         let id = t.id.clone();
@@ -5260,43 +5545,55 @@ impl Workspace {
         Some(id)
     }
 
-    /// The cloud providers with a key in the environment or the Keychain, read once until
-    /// `forget_keyed_providers`.
+    /// The cloud providers with a key in the environment or the Keychain, as last read
+    /// when the agents were looked for, off the main thread: this runs while drawing, and each key
+    /// is a call to the system's secret store, which can take seconds to answer.
     pub fn keyed_providers(&self) -> Vec<&'static str> {
-        self.keyed_providers
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                catalog::DIRECT_PROVIDERS
-                    .iter()
-                    .filter(|p| !p.local && trek_core::settings::secrets::api_key(p.id).is_some())
-                    .map(|p| p.id)
-                    .collect()
-            })
-            .clone()
+        self.keyed_providers.clone()
     }
 
-    /// A key was saved or removed: read the providers' keys again next time.
-    pub fn forget_keyed_providers(&self) {
-        *self.keyed_providers.borrow_mut() = None;
-    }
-
-    /// Save `key` for API provider `id` in the platform's secret store, turn the provider on and
-    /// list its models (Settings › API Keys and onboarding).
-    pub fn save_api_key(
-        &mut self,
-        id: &str,
-        key: &str,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        trek_core::settings::secrets::set_api_key(id, key)?;
-        self.forget_keyed_providers();
+    /// Provider `id` has a key now: turn it on and list its models.
+    pub fn api_key_added(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(p) = catalog::direct_provider(id)
+            && !self.keyed_providers.contains(&p.id)
+        {
+            self.keyed_providers.push(p.id);
+        }
+        // A look for agents under way may have read the keys before this one was there.
+        self.detect_again |= self.detecting;
+        if id == "anthropic" {
+            // Another key: Anthropic says again whether it needs a workspace.
+            self.anthropic_wants_workspace = false;
+        }
         if !self.settings.api_providers.iter().any(|p| p == id) {
             self.settings.api_providers.push(id.to_string());
         }
         self.save_settings(cx);
         self.fetch_direct_models(id, cx);
-        self.check_api_key(id, key, cx);
-        Ok(())
+        cx.notify();
+    }
+
+    /// Save `key` for API provider `id` in the platform's secret store, turn the provider on and
+    /// list its models (Settings › Models and onboarding). The store is written off the main
+    /// thread: macOS's can take seconds, and the whole window waited for it.
+    pub fn save_api_key(
+        &mut self,
+        id: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let (id, key) = (id.to_string(), key.to_string());
+        let write = cx.background_spawn({
+            let (id, key) = (id.clone(), key.clone());
+            async move { trek_core::settings::secrets::set_api_key(&id, &key) }
+        });
+        cx.spawn(async move |this, cx| {
+            write.await?;
+            this.update(cx, |this, cx| {
+                this.api_key_added(&id, cx);
+                this.check_api_key(&id, &key, cx);
+            })
+        })
     }
 
     /// Ask the provider whether the key just saved is valid, with its model list (nothing is
@@ -5310,10 +5607,11 @@ impl Workspace {
         let (id, key) = (id.to_string(), key.to_string());
         let (tx, rx) = async_channel::bounded(1);
         let asked = id.clone();
-        let workspace = (id == "anthropic")
-            .then(trek_core::settings::secrets::anthropic_workspace)
-            .flatten();
         trek_core::runtime().spawn(async move {
+            // Read here, not on the main thread: the Keychain can take its time.
+            let workspace = (asked == "anthropic")
+                .then(trek_core::settings::secrets::anthropic_workspace)
+                .flatten();
             let _ = tx
                 .send(trek_agents::check_api_key(&asked, &key, workspace.as_deref()).await)
                 .await;
@@ -5341,11 +5639,22 @@ impl Workspace {
             });
         }
         if let trek_agents::KeyCheck::NeedsWorkspace = found {
+            self.anthropic_wants_workspace = true;
             cx.emit(WorkspaceEvent::Failure {
-                message: "This Anthropic key is for the organization. Paste its workspace ID (wrkspc_…) beside the key. The key itself is fine.".into(),
+                message: "This Anthropic key is for an organization. Paste its workspace ID (wrkspc_…) under the key in Settings › Models. The key itself is fine.".into(),
             });
         }
         self.key_checks.insert(id.to_string(), Some(found));
+        cx.notify();
+    }
+
+    /// Listing Anthropic's models said its key needs a workspace. The models are listed at launch,
+    /// so a key saved before, or one from the shell, asks for the ID too, not only one just pasted.
+    pub fn anthropic_needs_workspace(&mut self, cx: &mut Context<Self>) {
+        self.anthropic_wants_workspace = true;
+        self.key_checks
+            .entry("anthropic".into())
+            .or_insert(Some(trek_agents::KeyCheck::NeedsWorkspace));
         cx.notify();
     }
 
@@ -5372,24 +5681,50 @@ impl Workspace {
         ))
     }
 
-    /// Remove provider `id`'s key and turn it off. A key that is already gone (removed in
-    /// Keychain Access) counts as removed.
-    pub fn remove_api_key(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+    /// Remove provider `id`'s key, off the main thread, and turn it off. A key that is already
+    /// gone (removed in Keychain Access) counts as removed. What the store holds under its name
+    /// afterwards comes back: a key an earlier copy of Trek saved stays, locked.
+    pub fn remove_api_key(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<trek_core::keychain::Lookup>> {
         use trek_core::settings::secrets;
-        if let Err(e) = secrets::delete_api_key(id) {
-            if secrets::stored_api_key(id).is_some() {
-                return Err(e);
+        let id = id.to_string();
+        let delete = cx.background_spawn({
+            let id = id.clone();
+            async move {
+                let deleted = secrets::delete_api_key(&id);
+                let left = secrets::stored_api_key_lookup(&id);
+                if let Err(e) = deleted
+                    && matches!(left, trek_core::keychain::Lookup::Found(_))
+                {
+                    return Err(e);
+                }
+                if id == "anthropic" {
+                    let _ = secrets::delete_anthropic_workspace();
+                }
+                // Still there from the shell's environment: the provider stays offered.
+                Ok((left, secrets::api_key(&id).is_some()))
             }
-        }
-        if id == "anthropic" {
-            let _ = secrets::delete_anthropic_workspace();
-        }
-        self.forget_keyed_providers();
-        self.settings.api_providers.retain(|p| p != id);
-        self.direct_models.remove(id);
-        self.key_checks.remove(id);
-        self.save_settings(cx);
-        Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            let (left, from_env) = delete.await?;
+            this.update(cx, |this, cx| {
+                if !from_env {
+                    this.keyed_providers.retain(|p| *p != id);
+                }
+                this.detect_again |= this.detecting;
+                this.settings.api_providers.retain(|p| *p != id);
+                this.direct_models.remove(&id);
+                this.key_checks.remove(&id);
+                if id == "anthropic" && !from_env {
+                    this.anthropic_wants_workspace = false;
+                }
+                this.save_settings(cx);
+            })?;
+            Ok(left)
+        })
     }
 
     /// Save Anthropic's workspace id and ask again, so an organization key can be checked.
@@ -5397,13 +5732,41 @@ impl Workspace {
         &mut self,
         id: &str,
         cx: &mut Context<Self>,
-    ) -> anyhow::Result<()> {
-        trek_core::settings::secrets::set_anthropic_workspace(id)?;
-        if let Some(key) = trek_core::settings::secrets::api_key("anthropic") {
-            self.check_api_key("anthropic", &key, cx);
-        }
-        cx.notify();
-        Ok(())
+    ) -> Task<anyhow::Result<()>> {
+        use trek_core::settings::secrets;
+        let id = id.to_string();
+        self.change_anthropic_workspace(move || secrets::set_anthropic_workspace(&id), cx)
+    }
+
+    /// Remove Anthropic's workspace id and ask again: an organization key needs one still.
+    pub fn remove_anthropic_workspace(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        use trek_core::settings::secrets;
+        self.change_anthropic_workspace(secrets::delete_anthropic_workspace, cx)
+    }
+
+    /// Make `change` to the saved workspace id, off the main thread, then ask Anthropic about the
+    /// key again.
+    fn change_anthropic_workspace(
+        &mut self,
+        change: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<()>> {
+        let write = cx.background_spawn(async move {
+            change()?;
+            anyhow::Ok(trek_core::settings::secrets::api_key("anthropic"))
+        });
+        cx.spawn(async move |this, cx| {
+            let key = write.await?;
+            this.update(cx, |this, cx| {
+                if let Some(key) = key {
+                    this.check_api_key("anthropic", &key, cx);
+                }
+                cx.notify();
+            })
+        })
     }
 
     /// The agents that can answer now: installed and signed in, a provider with a key, a local
@@ -5985,6 +6348,7 @@ impl Workspace {
             }
             _ => None,
         };
+        let muse_turn = (!running).then(|| self.muse_begins(&id, &text));
         let cwd = self.thread(&id).and_then(|t| t.cwd.clone());
         // Its folder was moved or deleted: no agent can start there (each said "No such file or
         // directory", as if it weren't installed). The message stays, and the turn fails saying so.
@@ -6022,6 +6386,8 @@ impl Workspace {
             live.stopped_out = None;
             live.quiet_turn = false;
             live.self_started = false;
+            live.muse_turn = muse_turn;
+            live.muse_stopped = None;
             // The agent's own sub-agents still out in the background carry on into this turn.
             live.tasks.retain(|t| t.done.is_none());
             // A new turn starts from a checkpoint of the files, so a rewind can put them back,
@@ -6143,6 +6509,7 @@ impl Workspace {
         while !self.holds_messages(id)
             && self.live.get(id).is_some_and(|l| l.turn_started.is_none())
         {
+            self.muse_look_again(id, cx);
             let Some((text, images)) = self
                 .live
                 .get_mut(id)
@@ -6293,7 +6660,8 @@ impl Workspace {
             },
             plan,
             // A sub-agent that only advises can't change anything, nor can a chat in Ask mode.
-            read_only: self.advising(id) || asking,
+            // Nor can the staff's lead: it reads what came from outside (`bot_staff`).
+            read_only: self.advising(id) || asking || self.staff_leads(id),
             resume,
             resume_at,
             fork,
@@ -6307,7 +6675,11 @@ impl Workspace {
             script: false,
             transcript: log.map(|(path, _)| path),
             bot: bot.map(|b| trek_agents::BotSession {
-                rules: b.access.rules.clone(),
+                rules: b.rules(),
+                asks_all: b.asks_all,
+                offline: b.offline,
+                searches: b.searches,
+                outside: self.held_for_muse(id),
             }),
         });
         self.attach(id, handle, cx);
@@ -6626,6 +6998,7 @@ impl Workspace {
         // The turn ended cleanly: queued follow-ups may go out. After a stop or failure they go back
         // to the composer instead, so the user can rethink them.
         let mut continue_queue = false;
+        let mut muse_again = false;
         let mut notify_text: Option<String> = None;
         // What the agent did to a simulator, for the Simulator tool.
         let mut sim: Vec<crate::panels::simulator::SimActivity> = vec![];
@@ -6648,6 +7021,8 @@ impl Workspace {
         let mut efforts: Option<(String, Vec<Effort>, Option<Effort>)> = None;
         // Tokens the agent reported (by the model it named) and their cost, kept once the batch
         // is through.
+        // What its running turn has used so far, where it says.
+        let mut spending: Option<(f64, u64)> = None;
         let mut used: Vec<(
             Option<String>,
             trek_core::TokenUsage,
@@ -6714,6 +7089,9 @@ impl Workspace {
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     live.self_started = true;
                     live.turn_started = Some(Instant::now());
+                    muse_again = live
+                        .muse_stopped
+                        .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     run_state = Some(RunState::Working);
                     transcript_only = false;
                 }
@@ -7135,6 +7513,7 @@ impl Workspace {
                         tokens,
                         cost,
                     } => used.push((model, tokens, cost)),
+                    AgentEvent::Spending { usd, unpriced } => spending = Some((usd, unpriced)),
                     AgentEvent::Billing(b) => live.billing = Some(b),
                     AgentEvent::TurnComplete { error } => {
                         live.revived = false;
@@ -7300,9 +7679,9 @@ impl Workspace {
         // sub-agent working for one, never stops for it. Questions, plans and secrets still need
         // the user, and so does what a rule of theirs says to ask about every time.
         if asked
-            && self
-                .thread(id)
-                .is_some_and(|t| t.hand_holding == HandHolding::FullAccess)
+            && self.thread(id).is_some_and(|t| {
+                self.level_for(Some(id), t.hand_holding) == HandHolding::FullAccess
+            })
         {
             let covered: Vec<String> = self
                 .live
@@ -7363,6 +7742,9 @@ impl Workspace {
         }
         if !used.is_empty() {
             self.record_usage(id, used);
+            self.staff_usage_kept(id, cx);
+        } else if let Some((usd, unpriced)) = spending {
+            self.staff_running(id, usd, unpriced, cx);
         }
         if exited {
             self.retire_ipc_session(id);
@@ -7548,6 +7930,11 @@ impl Workspace {
             }
             // A bot's turn in a group chat: its answer goes to the group.
             self.group_turn_ended(id, interrupted, paused, cx);
+            // A bot's turn on the staff's work: its answer goes to the lead, the lead's to the
+            // owner. One Trek is taking up again hasn't ended yet.
+            if recovery.is_none() {
+                self.staff_turn_ended(id, interrupted, paused, cx);
+            }
             // A chat app's thread: its answer goes to the chat.
             self.gateway_turn_ended(id, interrupted, paused, cx);
             self.verification_turn_ended(id, !interrupted && !paused, cx);
@@ -7622,6 +8009,11 @@ impl Workspace {
         // Whoever waits on a thread an agent started hears it's finished, or needs the user.
         if (finished && recovery.is_none()) || asked {
             self.lineage_turn_ended(id, interrupted, cx);
+        }
+        // Told that what Muse had it start was stopped, the agent took a turn over it: that stops
+        // too, or it might go on with what Muse asked.
+        if muse_again && self.turn_running(id) {
+            self.interrupt(id, cx);
         }
         if computer_used {
             self.ask_for(crate::setup::Feature::ComputerUse, true, cx);
@@ -7736,7 +8128,7 @@ impl Workspace {
         }
         let text = queued
             .iter()
-            .map(|(t, _)| t.as_str())
+            .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -7763,7 +8155,7 @@ impl Workspace {
         {
             let text = left
                 .iter()
-                .map(|(t, _)| t.as_str())
+                .map(|(t, _)| trek_core::bots::muse_control::to_compose(t))
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
@@ -8039,8 +8431,14 @@ impl Workspace {
     /// The card's Merge button: `gh pr merge --merge --delete-branch` off the main thread, the
     /// card showing Merging meanwhile (the next fetch sees it merged, or the call fails it).
     /// It asks the `gh` the card's own looks ask: a made-up one in tests and the isolated app
-    /// (`shots`' `checks-demo`), which has no other.
-    pub fn pr_merge(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+    /// (`shots`' `checks-demo`), which has no other. `commit`: only if that's still its latest.
+    pub fn pr_merge(
+        &mut self,
+        id: &str,
+        row: &str,
+        commit: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
@@ -8088,6 +8486,7 @@ impl Workspace {
                 .spawn(async move {
                     crate::pr_card::gh_with(gh_path.as_deref(), &dir)?
                         .args(["pr", "merge", &pr, "--merge", "--delete-branch"])
+                        .args(commit.iter().flat_map(|c| ["--match-head-commit", c]))
                         .output()
                         .ok()
                 })
@@ -8413,11 +8812,11 @@ impl Workspace {
             settled = live.settle_prompt(request_id);
             still_waiting = !live.permissions.is_empty();
             running = live.turn_started.is_some() && live.commands.is_some();
-            // The Browser's own approvals are answered in Trek; the rest go to the agent.
-            if let Some(tx) = live.commands.as_ref().filter(|_| {
-                !browser_use::answered(request_id, decision)
-                    && !permission_requests::answered(request_id, decision)
-            }) {
+            // Trek's own approvals are answered here, with or without an agent running (Muse's
+            // cards go up on threads that aren't at work); the rest go to the agent.
+            let ours = browser_use::answered(request_id, decision)
+                || permission_requests::answered(request_id, decision);
+            if let Some(tx) = live.commands.as_ref().filter(|_| !ours) {
                 let _ = tx.try_send(Command::Respond {
                     request_id: request_id.to_string(),
                     decision,
@@ -8502,7 +8901,8 @@ impl Workspace {
             .is_some_and(|p| matches!(p.prompt, Some(trek_agents::Prompt::Secret { .. })));
         if is_secret {
             let value = answers.first().map(|(_, value)| value.as_str());
-            return self.secret_answer(id, request_id, value.unwrap_or_default(), cx);
+            self.secret_answer(id, request_id, value.unwrap_or_default(), cx);
+            return;
         }
         let questions = self
             .live
@@ -8515,8 +8915,12 @@ impl Workspace {
         if let (Some(questions), Some(live)) = (questions, self.live.get_mut(id)) {
             let (text, secret) = answers_text(&questions, &answers);
             if !text.is_empty() {
+                let muses = (live.muse_answers.take_if(|r| r == request_id)).is_some();
                 live.items.push(Item::User {
-                    text,
+                    text: match muses {
+                        true => trek_core::bots::muse_control::from_muse(&text),
+                        false => text,
+                    },
                     images: vec![],
                     at: Some(now_ms()),
                     resume: None,
@@ -8730,13 +9134,21 @@ impl Workspace {
     /// next message starts a new one, from where this one stood.
     fn force_stop(&mut self, id: &str, cx: &mut Context<Self>) {
         tracing::warn!("{id}: the agent took no notice of a stop; ending its session");
-        self.apply_events(
-            id,
-            vec![AgentEvent::TurnComplete {
-                error: Some("Interrupted".into()),
-            }],
-            cx,
-        );
+        self.stop_session(id, cx);
+    }
+
+    /// End `id`'s session, and every process of its, whether or not it's in a turn: one that's
+    /// running ends as the user's stop.
+    fn stop_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.live.get(id).is_some_and(|l| l.turn_started.is_some()) {
+            self.apply_events(
+                id,
+                vec![AgentEvent::TurnComplete {
+                    error: Some("Interrupted".into()),
+                }],
+                cx,
+            );
+        }
         if let Some(live) = self.live.get_mut(id) {
             if let Some(tx) = live.commands.take() {
                 let _ = tx.try_send(Command::Shutdown);
@@ -8747,6 +9159,13 @@ impl Workspace {
             live.revision += 1;
         }
         self.retire_ipc_session(id);
+        // What it asked between turns (a plan's approval) went with it.
+        if self
+            .thread(id)
+            .is_some_and(|t| matches!(t.run_state, RunState::Working | RunState::NeedsYou))
+        {
+            self.mutate_thread(id, cx, |t| t.run_state = RunState::Idle);
+        }
         self.persist_items(id, cx);
         cx.notify();
     }
@@ -9500,7 +9919,7 @@ impl Workspace {
                     pos,
                     Some(resume.clone()),
                     Some((
-                        text.clone(),
+                        trek_core::bots::muse_control::to_compose(text),
                         images.iter().map(PathBuf::from).collect::<Vec<_>>(),
                     )),
                 )
@@ -9541,7 +9960,7 @@ impl Workspace {
             thread.agent.clone(),
             thread.model.clone(),
             thread.effort,
-            thread.hand_holding,
+            self.level_for(Some(id), thread.hand_holding),
         ) {
             Ok(t) => t,
             Err(e) => {
@@ -9556,6 +9975,10 @@ impl Workspace {
         fork.account = thread.account.clone();
         // An editor chat's fork is one too.
         fork.editor_chat = thread.editor_chat;
+        // With Muse's words in it, it's held as the thread is; with what Muse isn't to see in
+        // it, it's kept from Muse as the thread is.
+        (fork.from_muse, fork.muse_allowed) = (thread.from_muse, thread.muse_allowed);
+        fork.kept_from_muse = self.kept_from_muse(&thread);
         // A thread in a worktree forks into the same one: its files are there, and so is the
         // agent's session (agents keep them per folder). The two share it from then on.
         fork.cwd = thread.cwd.clone();
@@ -9566,6 +9989,14 @@ impl Workspace {
         };
         fork.reopen = reopen.clone();
         let _ = self.store.save_thread(&fork);
+        // After a restart nothing would hold it.
+        if let Err(e) = self.events_forked(id, &fork.id) {
+            let _ = self.store.delete_thread(&fork.id);
+            cx.emit(WorkspaceEvent::Failure {
+                message: format!("Couldn't fork: {e}"),
+            });
+            return None;
+        }
         let mut transcript = Transcript::unsaved(kept);
         let new_ids: HashMap<&str, &str> = kept_ids
             .iter()
@@ -9706,6 +10137,15 @@ impl Workspace {
         if crate::machines::is_remote(id) {
             return self.machine_thread_action(id, trek_remote::ThreadAction::Archive, cx);
         }
+        self.archive_quietly(id, cx);
+        cx.emit(WorkspaceEvent::Toast {
+            message: "Archived".into(),
+            undo: Some(UndoAction::Unarchive(id.into())),
+        });
+    }
+
+    /// [`Self::archive`] for a thread of this machine's, with no word of it on screen.
+    pub(crate) fn archive_quietly(&mut self, id: &str, cx: &mut Context<Self>) {
         self.split_lost(id, cx);
         let sub_agents = self.archive_children(id, cx);
         // Closed on purpose: it isn't offered back.
@@ -9766,10 +10206,6 @@ impl Workspace {
         if matches!(&self.route, Route::Thread(open) if sub_agents.contains(open)) {
             self.new_thread(cx);
         }
-        cx.emit(WorkspaceEvent::Toast {
-            message: "Archived".into(),
-            undo: Some(UndoAction::Unarchive(id.into())),
-        });
     }
 
     /// Bring an archived thread back into the lists (with its sub-agents), and its project when
@@ -10064,9 +10500,10 @@ impl Workspace {
             None => self.store.items(id).unwrap_or_default(),
         };
         let request = items.iter().find_map(|i| match i {
-            Item::User { text, .. } if !text.trim().is_empty() => {
-                Some(trek_core::restate::as_written(text).to_string())
-            }
+            Item::User { text, .. } if !text.trim().is_empty() => Some(
+                trek_core::bots::muse_control::said_by_muse(text)
+                    .unwrap_or_else(|| trek_core::restate::as_written(text).to_string()),
+            ),
             _ => None,
         })?;
         let reply = items.iter().find_map(|i| match i {
@@ -10173,6 +10610,8 @@ impl Workspace {
             .iter()
             .filter(|i| matches!(i, Item::User { aside: false, .. }))
             .count();
+        let muses = trek_core::bots::muse_control::said_by_muse(first);
+        let first = muses.as_deref().unwrap_or(first);
         if turns > 1
             || prompts > 1
             || t.title != trek_core::import_title(first)
@@ -10305,6 +10744,12 @@ impl Workspace {
                     break;
                 }
             }
+        });
+        self.keep(task);
+        // Whose the Google sign-ins of an earlier Trek are, once the window is up.
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| this.find_out_accounts(cx));
         });
         self.keep(task);
         // Idle threads' agent processes go within `REAP_EVERY` of being quiet `IDLE_SESSION`.
@@ -10656,16 +11101,17 @@ impl Workspace {
         self.detecting = true;
         let (tx, rx) = async_channel::bounded(1);
         trek_core::runtime().spawn(async move {
-            let _ = tx.send(trek_core::detect::detect_all().await).await;
+            let agents = trek_core::detect::detect_all().await;
+            let _ = tx.send((agents, providers_with_a_key())).await;
             // OpenCode 1.x opens the history OpenCode 2 started, in a terminal too.
             trek_agents::share_opencode_history().await;
         });
         let task = cx.spawn(async move |this, cx| {
-            if let Ok(agents) = rx.recv().await {
+            if let Ok((agents, keyed)) = rx.recv().await {
                 let _ =
                     this.update(cx, |this, cx| {
                         this.agents = agents;
-                        this.forget_keyed_providers();
+                        this.keyed_providers = keyed;
                         this.detecting = false;
                         if this.agents.iter().any(|a| {
                             a.agent == AgentId::Codex && a.availability == Availability::Ready
@@ -10675,10 +11121,8 @@ impl Workspace {
                         for p in this.settings.api_providers.clone() {
                             this.fetch_direct_models(&p, cx);
                         }
-                        for p in catalog::DIRECT_PROVIDERS {
-                            if !p.local && trek_core::settings::secrets::api_key(p.id).is_some() {
-                                this.fetch_direct_models(p.id, cx);
-                            }
+                        for p in this.keyed_providers() {
+                            this.fetch_direct_models(p, cx);
                         }
                         // Not again for the agents read since launch (`refresh_usage` at launch).
                         this.refresh_usage(cx);
@@ -11170,6 +11614,10 @@ impl Workspace {
                     .into(),
             );
         }
+        // One Muse started, as in `set_prefs_in`.
+        if let Some(id) = id.filter(|_| level != HandHolding::Supervised) {
+            self.muse_let_go(id, cx);
+        }
         // A bot's thread runs at the bot's level, which only its settings change.
         if let Some(bot) = id.and_then(|id| self.thread_bot(id))
             && level != bot.access.level()
@@ -11192,6 +11640,7 @@ impl Workspace {
                     let _ = tx.try_send(Command::SetHandHolding(level));
                 }
                 self.approve_covered_prompts(id, level, cx);
+                self.muse_look_at_hour(id, cx);
             }
             None => self.draft_prefs.hand_holding = level,
         }
@@ -11351,6 +11800,18 @@ impl Workspace {
     /// The user's own servers that are on, as a session is given them. One named as one of
     /// Trek's own is left out (`mcp::is_reserved_server`).
     pub(crate) fn user_mcp_servers(&self) -> Vec<McpServer> {
+        self.user_servers_on().map(mcp_server_of).collect()
+    }
+
+    /// The names of the servers a session is handed, for drawing: `mcp_servers` reads the user's
+    /// tokens from the Keychain, which can take seconds.
+    pub fn mcp_server_names(&self) -> Vec<String> {
+        let own = self.own_mcp_servers().into_iter().map(|s| s.name);
+        own.chain(self.user_servers_on().map(|s| s.name.clone()))
+            .collect()
+    }
+
+    fn user_servers_on(&self) -> impl Iterator<Item = &trek_core::settings::McpServerConfig> {
         self.settings
             .tools
             .mcp_servers
@@ -11366,8 +11827,6 @@ impl Workspace {
                 }
                 !reserved
             })
-            .map(mcp_server_of)
-            .collect()
     }
 
     /// The same for a session that starts now: a command with tools switched off goes through
@@ -11378,7 +11837,10 @@ impl Workspace {
             .mcp_servers
             .iter()
             .filter(|s| s.enabled && !mcp::is_reserved_server(&s.name))
-            .map(|s| mcp::session_server_of(s, trek_mcp))
+            .map(|s| {
+                let whose = mcp::whose_of_several(&self.settings.tools.mcp_servers, s);
+                mcp::session_server_of(s, trek_mcp, whose)
+            })
             .collect()
     }
 
@@ -11453,21 +11915,26 @@ impl Workspace {
         let (tx, rx) = async_channel::bounded(1);
         let pid_clone = pid.clone();
         trek_core::runtime().spawn(async move {
-            let models = trek_agents::direct_provider_models(&pid_clone, None)
-                .await
-                .unwrap_or_default();
+            let listed = trek_agents::direct_provider_models(&pid_clone, None).await;
+            let needs_workspace = listed
+                .as_ref()
+                .is_err_and(|e| e.is::<trek_agents::NeedsWorkspace>());
+            let models = listed.unwrap_or_default();
             if !models.is_empty() {
                 trek_agents::cache_direct_models(&pid_clone, &models);
             }
-            let _ = tx.send((pid_clone, models)).await;
+            let _ = tx.send((pid_clone, models, needs_workspace)).await;
         });
         let task = cx.spawn(async move |this, cx| {
             let res = rx.recv().await;
             let _ = this.update(cx, |this, cx| {
                 this.direct_inflight.remove(&pid);
-                if let Ok((pid, models)) = res {
+                if let Ok((pid, models, needs_workspace)) = res {
                     if !models.is_empty() {
                         this.direct_models.insert(pid, models);
+                    }
+                    if needs_workspace {
+                        this.anthropic_needs_workspace(cx);
                     }
                 }
                 // Also when nothing came back: the menu's "Loading models…" is over.
@@ -11499,6 +11966,10 @@ impl Workspace {
     }
 
     pub fn import_threads(&mut self, cx: &mut Context<Self>) {
+        if self.seal_pending() {
+            self.seal.import = true;
+            return;
+        }
         if self.importing {
             return;
         }
@@ -11570,8 +12041,8 @@ impl Workspace {
         self.navigate(Route::Draft { project }, cx);
     }
 
-    /// Show onboarding again from `step` (the start when `None`): Settings › General and the
-    /// command palette. Nothing is reset; finishing it again changes only what it's told to.
+    /// Open the first-run steps from `step` (the start when `None`): Get Set Up's Go step by step,
+    /// and each item on its list. Nothing is reset; finishing it again changes only what it's told to.
     pub fn open_onboarding(
         &mut self,
         step: Option<crate::onboarding::Step>,

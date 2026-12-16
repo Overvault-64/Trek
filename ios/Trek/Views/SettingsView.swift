@@ -5,12 +5,18 @@ enum SettingsRoute: Hashable {
     case appearance
     case feedback
     case storage
+    /// The sites interactive pages may load from (`-TrekTab page-sites`).
+    case pageSites
     /// The selected Mac's permission rules (`-TrekTab settings -TrekSheet rules`).
     case rules
-    /// This device's models, its local models, a provider's key page (`-TrekTab models`,
-    /// `local-models`, `provider:openrouter`), for screenshots.
+    /// This device's models, ChatGPT's page, the models from Hugging Face, the providers, a
+    /// provider's key page, a new server (`-TrekTab models`, `chatgpt`, `local-models`, `providers`,
+    /// `provider:openrouter`, `server`), for screenshots.
     case phoneModels
+    case chatGPT
     case localModels
+    case providers
+    case server
     case provider(String)
 
     /// Where `-TrekTab` opens Settings.
@@ -19,9 +25,13 @@ enum SettingsRoute: Hashable {
         case "appearance": [.appearance]
         case "feedback": [.feedback]
         case "storage": [.storage]
+        case "page-sites": [.pageSites]
         case "settings" where Launch.sheet == "rules": [.rules]
         case "models": [.phoneModels]
         case "local-models": [.phoneModels, .localModels]
+        case "chatgpt": [.phoneModels, .chatGPT]
+        case "providers": [.phoneModels, .providers]
+        case "server": [.phoneModels, .server]
         case let tab? where tab.hasPrefix("provider:"): [.phoneModels, .provider(String(tab.dropFirst(9)))]
         default: []
         }
@@ -91,9 +101,13 @@ struct SettingsView: View {
                 case .appearance: AppearanceView()
                 case .feedback: FeedbackView()
                 case .storage: StorageView()
+                case .pageSites: PageSitesView()
                 case .rules: RulesView(link: model.selected)
                 case .phoneModels: PhoneModelsView()
+                case .chatGPT: ChatGPTView()
                 case .localModels: LocalModelsView()
+                case .providers: ProvidersView()
+                case .server: CustomServerView(server: nil)
                 case .provider(let id):
                     if let p = PhoneCatalog.provider(id) { ProviderKeyView(provider: p, saved: PhoneKeys.has(id)) }
                 }
@@ -131,7 +145,7 @@ struct SettingsView: View {
             // Paired, but waiting for Trek Plus: free Trek connects one computer.
             ForEach(model.pausedComputers, id: \.hostId) { paused in
                 Menu {
-                    Button("Get Trek Plus", systemImage: "sparkle") { model.askForPlus(.moreComputers) }
+                    Button("Get Trek Plus", systemImage: "plus.circle") { model.askForPlus(.moreComputers) }
                     Button("Connect This One Instead", systemImage: "arrow.left.arrow.right") { model.preferComputer(paused.hostId) }
                     Button("Forget \(paused.hostName)", systemImage: "trash", role: .destructive) { model.forgetPaused(paused.hostId) }
                 } label: {
@@ -149,7 +163,7 @@ struct SettingsView: View {
                 Button {
                     model.startDemo()
                 } label: {
-                    SettingsLabel(title: "Explore the demo", subtitle: "A sample Mac with threads at work", symbol: "sparkles")
+                    SettingsLabel(title: "Explore the demo", subtitle: "A sample Mac with threads at work", symbol: "play.circle")
                 }
             }
         } header: {
@@ -175,7 +189,7 @@ struct SettingsView: View {
                 } label: {
                     SettingsLabel(title: "Trek Plus",
                                   subtitle: e.plus ? e.summary() : "More computers, new threads, voice and themes",
-                                  symbol: e.plus ? "checkmark.seal.fill" : "sparkle")
+                                  symbol: e.plus ? "checkmark.seal.fill" : "plus.circle")
                 }
             }
             .accessibilityIdentifier("settings-plus")
@@ -236,7 +250,7 @@ struct SettingsView: View {
                     SettingsValueRow {
                         Text(defaultModel(on: link) ?? "")
                     } label: {
-                        SettingsLabel(title: "New threads", subtitle: newThreadsLine(on: link), symbol: "sparkles")
+                        SettingsLabel(title: "New threads", subtitle: newThreadsLine(on: link), symbol: "square.and.pencil")
                     }
                 }
             }
@@ -427,6 +441,9 @@ struct SettingsView: View {
                     Image(systemName: "arrow.up.right").font(.ui(.footnote).weight(.semibold)).foregroundStyle(Trek.muted)
                 }
             }
+            NavigationLink(value: SettingsRoute.pageSites) {
+                SettingsLabel(title: "Interactive pages", subtitle: PageSitesView.summary(LivePageSites.shared.always), symbol: TrekSymbol.artifact)
+            }
             // The yes asked for before the first message (SharingSheet), and taking it back.
             SettingsLabel(title: "Messages to AI agents", subtitle: model.sharingLine, symbol: "paperplane")
             if model.sharingConsent?.stands == true {
@@ -440,7 +457,7 @@ struct SettingsView: View {
         } header: {
             Text("Privacy and feedback")
         } footer: {
-            Text("What you send in a computer's thread goes to that computer and on to the agent you chose there, which may be a cloud AI service. In a thread on this \(ThisDevice.noun) it goes straight to the provider you chose, with your own key, or nowhere with Apple Intelligence. Trek has no servers in between. Dictation becomes text on this \(ThisDevice.noun) when your language allows it, and at Apple when it doesn't. The iPhone app sends no usage data or crash reports. Feedback goes only when you send it.")
+            Text("What you send in a computer's thread goes to that computer and on to the agent you chose there, which may be a cloud AI service. In a thread on this \(ThisDevice.noun) it goes straight to the service you chose, under your own account with it, or nowhere with a model that runs on the \(ThisDevice.noun). Trek has no servers in between. Dictation becomes text on this \(ThisDevice.noun) when your language allows it, and at Apple when it doesn't. The iPhone app sends no usage data or crash reports. Feedback goes only when you send it.")
                 .font(.ui(.footnote))
         }
     }
@@ -501,7 +518,7 @@ private struct MachineLabel: View {
                 Text(link.name).font(.ui(.headline))
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Circle().fill(MachineStatus.color(link, demo: model.mode == .demo)).frame(width: 7, height: 7)
-                    Text(model.mode == .demo ? "Demo · sample data" : link.isPhone ? "Runs on this \(ThisDevice.noun)" : link.connectionText)
+                    Text(model.mode == .demo ? "Demo · sample data" : link.isPhone ? "Models that run without a computer" : link.connectionText)
                         .font(.ui(.subheadline)).foregroundStyle(Trek.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -898,5 +915,48 @@ struct CloudPushDetails: View {
             .task { rows = await model.cloudPush.details() }
             .refreshable { rows = await model.cloudPush.details() }
         }
+    }
+}
+
+/// The sites interactive pages may load from, as "Always allow" put them there, each with a way to
+/// take it back (the Mac has the same list in its settings).
+struct PageSitesView: View {
+    private let sites = LivePageSites.shared
+
+    static func summary(_ sites: [String]) -> String {
+        switch sites.count {
+        case 0: "They ask before loading from a site"
+        case 1: "They may load from \(sites[0]); others ask"
+        default: "They may load from \(sites.count) sites; others ask"
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if sites.always.isEmpty {
+                    Text("No sites yet").foregroundStyle(Trek.muted)
+                }
+                ForEach(sites.always, id: \.self) { site in
+                    HStack {
+                        Text(verbatim: site).foregroundStyle(Trek.foreground).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        Button("Remove") { withAnimation { sites.forget(site) } }
+                            .foregroundStyle(Trek.failed)
+                            .accessibilityLabel("Remove \(site)")
+                    }
+                }
+            } header: {
+                Text("Sites pages may load from")
+            } footer: {
+                Text("An interactive page in an answer runs in a sandbox. When one wants to load something from another site it asks, and the sites you always allow are listed here. Once removed, a page asks again.")
+                    .font(.ui(.footnote))
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .readableMargins()
+        .background(Trek.grouped)
+        .navigationTitle("Interactive pages")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

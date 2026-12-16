@@ -1,14 +1,21 @@
 //! Where each provider stands, and fetching a value from it. Trek runs each provider's own CLI
-//! (`op`, `bw`, `bws`) as a child of its own, with no terminal: what a provider asks of the user
+//! (`op`, `bw`, `bws`, `doppler`, `infisical`) as a child of its own, with no terminal: what a provider asks of the user
 //! (1Password's Touch ID, say) it asks itself. Tokens Trek holds for a provider (a 1Password
-//! service account, a Bitwarden Secrets Manager access token) live in the build-tied Keychain
-//! store under `provider-token:` and nowhere else; Bitwarden's session key, which unlocks the
+//! service account, a Bitwarden Secrets Manager access token, Doppler's service tokens, an
+//! Infisical machine identity) live in the build-tied Keychain store under `provider-token:` and
+//! nowhere else, each with the server it's for: a token kept in the Keychain beside a server
+//! named in the settings file could be sent to any server an agent wrote there. Bitwarden's
+//! session key, which unlocks the
 //! whole vault, lives in Trek's memory alone and goes when Trek quits or the user locks it.
 //!
 //! The CLIs take those as environment variables, which another program of the user's can read
 //! for as long as the CLI runs (`ps -E`; on Linux `/proc/<pid>/environ`). Trek's own rule
 //! refuses an agent's command that does (`permission_rules::own_secrets`); a script the agent
 //! writes and runs is out of its reach. The master password goes to `bw` in a file instead.
+//!
+//! `bws`, `doppler` and `infisical` each run in a folder made for that one run ([`Alone`]), as
+//! their home and their configuration folder: the user's own sign-ins there are neither read nor
+//! changed, and no file left on disk can point one of Trek's tokens at another server.
 //!
 //! Spike (2026-12-10, `op` 2.43.0 with no controlling terminal): `op` doesn't need a tty. With
 //! no 1Password app it fails at once (`[ERROR] <date> <time> connecting to desktop app: …`,
@@ -31,13 +38,15 @@ pub fn keychain_account(name: &str) -> String {
 
 /// The Keychain's name for 1Password's service-account token.
 pub const OP_TOKEN: &str = "provider-token:1password-service-account";
-/// The Keychain's name for Bitwarden Secrets Manager's access token.
-pub const BWS_TOKEN: &str = "provider-token:bws-access-token";
+pub use super::bws::{
+    ACCOUNT as BWS_TOKEN, BitwardenSecrets, forget as bitwarden_secrets_forget_token,
+    save as bitwarden_secrets_save_token, status as bitwarden_secrets,
+};
 
 /// How long a provider gets to hand over a value: 1Password's prompt waits on the user.
-const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
+pub(super) const FETCH_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a status check gets.
-const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Where a test or the isolated app keeps stand-in CLIs (`op`, `bw`, `bws`): looked in first,
 /// and only in an isolated profile, never a user's.
@@ -61,6 +70,12 @@ pub fn program(provider: Provider) -> Option<PathBuf> {
             .map(|ext| dir.join(format!("{name}{ext}")))
             .find(|p| p.is_file());
     }
+    // These run with a token in their environment, some with no card first (their names, their
+    // rows in Settings), and an agent can put a program of its own on PATH: only the copy Trek
+    // downloaded and checked is ever run.
+    if super::tools::ours(provider) {
+        return super::tools::program(provider);
+    }
     // Asked again as the system has it now: a CLI winget just installed is on the user's Path
     // before Trek's own PATH has it.
     crate::detect::which_now(name)
@@ -71,15 +86,41 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// A package manager that installs a provider's CLI with no questions: Homebrew on a Mac
 /// (1Password's is a cask of the bare `op`, Bitwarden's a formula; neither asks for a password),
-/// winget on Windows. Bitwarden Secrets Manager's `bws` is in neither, and Linux's managers
-/// want a password in a terminal: those are installed by hand, from the provider's page.
+/// winget on Windows. `bws`, `doppler` and `infisical` Trek downloads itself, a pinned version of
+/// the maker's own release (`tools`). Linux's managers want a password in a terminal: 1Password's
+/// and Bitwarden's CLIs are installed by hand there, from the provider's page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Installer {
-    /// The program, looked for on PATH.
+    /// The program, looked for on PATH; empty for Trek's own download.
     pub program: &'static str,
-    /// As a button names it ("Install with Homebrew").
+    /// As a button names it ("Install with Homebrew"); for Trek's own download, where from.
     pub name: &'static str,
     pub args: &'static [&'static str],
+    /// Trek downloads it itself: the version and the download's size in bytes.
+    pub download: Option<(&'static str, u64)>,
+}
+
+impl Installer {
+    /// The install button's words.
+    pub fn button(&self) -> String {
+        match self.download {
+            Some((_, size)) => format!("Install · {} MB", (size + 500_000) / 1_000_000),
+            None => format!("Install with {}", self.name),
+        }
+    }
+
+    /// What installing does, in a sentence's end ("Install … ").
+    pub fn how(&self) -> String {
+        match self.download {
+            Some((version, _)) => format!("downloads version {version} from {}", self.name),
+            None => format!(
+                "installs it with {} ({} {})",
+                self.name,
+                self.program,
+                self.args.join(" ")
+            ),
+        }
+    }
 }
 
 /// How `provider`'s CLI is installed on `os` (`std::env::consts::OS`), if Trek can do it.
@@ -90,17 +131,32 @@ pub fn installer_on(os: &str, provider: Provider) -> Option<Installer> {
         program: WINGET,
         name: "winget",
         args: id,
+        download: None,
     };
+    if let Some((tool, pin)) = super::tools::pin_on(os, std::env::consts::ARCH, provider) {
+        return Some(Installer {
+            program: "",
+            name: match provider {
+                Provider::Doppler => "Doppler's releases on GitHub",
+                Provider::Infisical => "Infisical's releases on GitHub",
+                _ => "Bitwarden's releases on GitHub",
+            },
+            args: &[],
+            download: Some((tool.version, pin.size)),
+        });
+    }
     match (os, provider) {
         ("macos", Provider::OnePassword) => Some(Installer {
             program: BREW,
             name: "Homebrew",
             args: &["install", "--cask", "1password-cli"],
+            download: None,
         }),
         ("macos", Provider::Bitwarden) => Some(Installer {
             program: BREW,
             name: "Homebrew",
             args: &["install", "bitwarden-cli"],
+            download: None,
         }),
         ("windows", Provider::OnePassword) => Some(winget(&[
             "install",
@@ -127,7 +183,7 @@ pub fn installer_on(os: &str, provider: Provider) -> Option<Installer> {
 /// How `provider`'s CLI is installed here, when its package manager is on this computer.
 pub fn installer(provider: Provider) -> Option<Installer> {
     installer_on(std::env::consts::OS, provider)
-        .filter(|i| crate::detect::which_now(i.program).is_some())
+        .filter(|i| i.download.is_some() || crate::detect::which_now(i.program).is_some())
 }
 
 /// Install `provider`'s CLI with its package manager ([`installer`]), and say why not when it
@@ -140,6 +196,9 @@ pub fn install(provider: Provider) -> Result<(), String> {
             provider.name()
         ));
     };
+    if how.download.is_some() {
+        return super::tools::install(provider);
+    }
     let Some(program) = crate::detect::which_now(how.program) else {
         return Err(format!("{} isn't on this computer.", how.name));
     };
@@ -170,6 +229,62 @@ fn program_of(provider: Provider) -> Option<PathBuf> {
     provider.program().and_then(crate::detect::which_now)
 }
 
+/// A folder one run of a CLI has to itself, as its home, its configuration and where it runs:
+/// private, under the session secrets (which a launch sweeps), gone with the run.
+pub(super) struct Alone {
+    home: PathBuf,
+}
+
+impl Alone {
+    pub(super) fn new(what: &str) -> Result<Alone, String> {
+        let root = crate::paths::data_dir().join("session-secrets");
+        let home = root.join(format!("{what}-{}", uuid::Uuid::new_v4().simple()));
+        trek_private::create_dir(&root)
+            .and_then(|()| trek_private::create_dir(&home))
+            .map_err(|e| format!("Trek couldn't make a private folder ({}).", e.kind()))?;
+        Ok(Alone { home })
+    }
+
+    pub(super) fn home(&self) -> &std::path::Path {
+        &self.home
+    }
+
+    /// Run `program` here with only `env` of the variables it reads (`prefix`, as `DOPPLER_`).
+    pub(super) fn run(
+        &self,
+        program: &std::path::Path,
+        prefix: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<Zeroizing<String>, String> {
+        if !super::tools::still_whole(program) {
+            return Err("Trek's copy of it was changed, so Trek removed it: the user installs it again in Settings › Passwords & Keys.".into());
+        }
+        let mut command = crate::procs::command(program);
+        for (name, _) in std::env::vars_os() {
+            if name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with(prefix)
+            {
+                command.env_remove(&name);
+            }
+        }
+        for name in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
+            command.env(name, &self.home);
+        }
+        command.current_dir(&self.home);
+        started(command, program, args, env, timeout)
+    }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
 /// What a CLI said: its standard output, or why it failed (its own words, cleaned).
 fn cli(
     program: &std::path::Path,
@@ -177,7 +292,16 @@ fn cli(
     env: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<Zeroizing<String>, String> {
-    let mut command = crate::procs::command(program);
+    started(crate::procs::command(program), program, args, env, timeout)
+}
+
+fn started(
+    mut command: std::process::Command,
+    program: &std::path::Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Zeroizing<String>, String> {
     command
         .args(args)
         .env("PATH", crate::detect::login_path())
@@ -266,13 +390,21 @@ fn said(stderr: &str, stdout: &str) -> Option<String> {
     } else {
         stderr
     };
-    let line = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("Using configuration at"))
-        .rfind(|l| l.contains("[ERROR]") || l.to_ascii_lowercase().contains("error"))
-        .or_else(|| text.lines().map(str::trim).rfind(|l| !l.is_empty()))?;
-    let mut line = strip_ansi(line);
+    let text = strip_ansi(text);
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
+    // `bws` puts what went wrong on its line `0:`, Infisical on one that starts `Message:`.
+    let line = lines()
+        .find_map(|l| {
+            l.strip_prefix("0: ")
+                .or_else(|| l.strip_prefix("Message: "))
+        })
+        .or_else(|| {
+            lines()
+                .filter(|l| !l.starts_with("Using configuration at"))
+                .rfind(|l| l.contains("[ERROR]") || l.to_ascii_lowercase().contains("error"))
+        })
+        .or_else(|| lines().next_back())?;
+    let mut line = line.to_string();
     if let Some(rest) = line.strip_prefix("[ERROR]") {
         // `[ERROR] 2026/12/10 17:35:05 message`
         let rest = rest.trim_start();
@@ -284,8 +416,9 @@ fn said(stderr: &str, stdout: &str) -> Option<String> {
             rest.to_string()
         };
     }
-    let line: String = line.chars().take(300).collect();
+    // Scrubbed whole, then cut: half a token at the cut would be no known value any more.
     let line = crate::session_secrets::scrub(&line, &crate::session_secrets::known()).into_owned();
+    let line: String = line.chars().take(300).collect();
     (!line.is_empty()).then_some(line)
 }
 
@@ -307,7 +440,7 @@ fn strip_ansi(text: &str) -> String {
 }
 
 /// A value as a CLI printed it, less the one line break it ends with.
-fn value_of(mut text: Zeroizing<String>) -> Zeroizing<String> {
+pub(super) fn value_of(mut text: Zeroizing<String>) -> Zeroizing<String> {
     if text.ends_with('\n') {
         text.pop();
         if text.ends_with('\r') {
@@ -317,7 +450,7 @@ fn value_of(mut text: Zeroizing<String>) -> Zeroizing<String> {
     text
 }
 
-// ---- Trek's Keychain ----
+// ---- Trek's own ("Saved in Trek") ----
 
 /// Save `value` as `keychain://name`.
 pub fn keychain_save(name: &str, value: &str) -> anyhow::Result<()> {
@@ -368,6 +501,8 @@ pub fn one_password() -> OnePassword {
         crate::keychain::Lookup::Locked => return OnePassword::TokenLocked,
         crate::keychain::Lookup::Found(token) => {
             let token = Zeroizing::new(token);
+            // A CLI that repeats what it was given doesn't get it onto a card or into a log.
+            super::remember_value("OP_SERVICE_ACCOUNT_TOKEN", &token);
             let who = cli(
                 &op,
                 &["whoami", "--format", "json"],
@@ -417,6 +552,7 @@ pub fn one_password_save_token(token: &str) -> Result<(), String> {
         return Err("A service account's token starts with ops_.".into());
     }
     let op = program(Provider::OnePassword).ok_or("1Password's CLI (op) isn't installed.")?;
+    super::remember_value("OP_SERVICE_ACCOUNT_TOKEN", token);
     cli(
         &op,
         &["whoami", "--format", "json"],
@@ -541,58 +677,153 @@ pub fn bitwarden_lock() {
     *BW_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-// ---- Bitwarden Secrets Manager ----
+// ---- What the services' modules share ----
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BitwardenSecrets {
-    NotInstalled,
-    NoToken,
-    TokenLocked,
-    /// Its token, and whether Bitwarden took it: how many projects it reaches.
-    Token(Result<usize, String>),
-}
-
-pub fn bitwarden_secrets() -> BitwardenSecrets {
-    let Some(bws) = program(Provider::BitwardenSecrets) else {
-        return BitwardenSecrets::NotInstalled;
-    };
-    let token = match crate::keychain::read(BWS_TOKEN) {
-        crate::keychain::Lookup::Found(t) => Zeroizing::new(t),
-        crate::keychain::Lookup::Locked => return BitwardenSecrets::TokenLocked,
-        crate::keychain::Lookup::Missing => return BitwardenSecrets::NoToken,
-    };
-    BitwardenSecrets::Token(bws_projects(&bws, &token))
-}
-
-fn bws_projects(bws: &std::path::Path, token: &str) -> Result<usize, String> {
-    let out = cli(
-        bws,
-        &["project", "list", "--output", "json", "--color", "no"],
-        &[("BWS_ACCESS_TOKEN", token)],
-        STATUS_TIMEOUT,
-    )?;
-    serde_json::from_str::<Vec<serde_json::Value>>(&out)
-        .map(|p| p.len())
-        .map_err(|_| "Bitwarden's answer wasn't JSON.".into())
-}
-
-/// Keep a Bitwarden Secrets Manager access token, after Bitwarden takes it.
-pub fn bitwarden_secrets_save_token(token: &str) -> Result<(), String> {
-    let token = token.trim();
-    if token.is_empty() || token.chars().any(char::is_whitespace) {
-        return Err("Paste the machine account's access token.".into());
+/// A server's address as the user typed it: `https://host[:port][/path]`, without a slash at its
+/// end. Nothing but https: a token goes there.
+pub(super) fn server(text: &str) -> Result<String, String> {
+    let text = text.trim().trim_end_matches('/');
+    let bad = || "A server's address looks like https://secrets.example.com.".to_string();
+    let url = reqwest::Url::parse(text).map_err(|_| bad())?;
+    let here = cfg!(test) && url.host_str() == Some("127.0.0.1");
+    if (url.scheme() != "https" && !here)
+        || url.host_str().is_none_or(str::is_empty)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(bad());
     }
-    let bws = program(Provider::BitwardenSecrets)
-        .ok_or("Bitwarden's Secrets Manager CLI (bws) isn't installed.")?;
-    bws_projects(&bws, token).map_err(|e| format!("Bitwarden didn't take it: {e}"))?;
-    crate::keychain::write(BWS_TOKEN, token).map_err(|e| e.to_string())
+    Ok(url.as_str().trim_end_matches('/').to_string())
 }
 
-pub fn bitwarden_secrets_forget_token() {
-    let _ = crate::keychain::delete(BWS_TOKEN);
+/// What the Keychain holds for a provider, for a fetch: its value, or who can put that right.
+pub(super) fn held(account: &str, provider: Provider) -> Result<Zeroizing<String>, String> {
+    match crate::keychain::read(account) {
+        crate::keychain::Lookup::Found(v) => Ok(Zeroizing::new(v)),
+        crate::keychain::Lookup::Locked => Err(format!(
+            "Another build of Trek saved {}'s sign-in: the user allows this one in Settings › Passwords & Keys.",
+            provider.name()
+        )),
+        crate::keychain::Lookup::Missing => Err(format!(
+            "{} isn't connected in Trek. The user connects it in Settings › Passwords & Keys.",
+            provider.name()
+        )),
+    }
 }
 
 // ---- Fetching ----
+
+/// `op item get` for `item` in `vault`. The item comes last, after a `--`: one whose name begins
+/// with `-` is an item all the same, never an option.
+fn item_args<'a>(vault: &'a str, item: &'a str, account: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = vec!["item", "get", "--vault", vault, "--format", "json"];
+    if let Some(account) = account {
+        args.extend(["--account", account]);
+    }
+    args.extend(["--", item]);
+    args
+}
+
+/// Run `op` with the arguments `args` makes for the account to name, if any: signed in as Trek is.
+fn one_password_cli<'a>(
+    args: impl FnOnce(Option<&'a str>) -> Vec<&'a str>,
+    account: Option<&'a str>,
+) -> Result<Zeroizing<String>, String> {
+    let op = program(Provider::OnePassword)
+        .ok_or("1Password's CLI (op) isn't installed on this computer.")?;
+    let token = crate::keychain::read(OP_TOKEN).found().map(Zeroizing::new);
+    let mut env: Vec<(&str, &str)> = vec![];
+    if let Some(t) = &token {
+        super::remember_value("OP_SERVICE_ACCOUNT_TOKEN", t);
+        env.push(("OP_SERVICE_ACCOUNT_TOKEN", t.as_str()));
+    }
+    let args = args(account.filter(|_| token.is_none()));
+    cli(&op, &args, &env, FETCH_TIMEOUT).map_err(|e| format!("1Password: {e}"))
+}
+
+/// `bw get <what> <item>`, in Trek's unlocked session.
+fn bitwarden_get(what: &str, item: &str) -> Result<Zeroizing<String>, String> {
+    let bw = program(Provider::Bitwarden)
+        .ok_or("Bitwarden's CLI (bw) isn't installed on this computer.")?;
+    let session = BW_SESSION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .ok_or(
+            "Bitwarden is locked in Trek. The user unlocks it in Settings › Passwords & Keys.",
+        )?;
+    cli(
+        &bw,
+        &["get", what, item, "--nointeraction"],
+        &[("BW_SESSION", session.as_str())],
+        FETCH_TIMEOUT,
+    )
+    .map_err(|e| format!("Bitwarden: {e}"))
+}
+
+/// Whether `provider`'s items say which websites they're for ([`websites`]).
+pub fn keeps_websites(provider: Provider) -> bool {
+    matches!(provider, Provider::OnePassword | Provider::Bitwarden)
+}
+
+/// The websites `reference`'s item is saved for, as the manager has them (an address or a bare
+/// host; none when it lists none, or keeps none for anything: [`keeps_websites`]). Blocking.
+pub fn websites(reference: &Reference, account: Option<&str>) -> Result<Vec<String>, String> {
+    let out = match reference.provider {
+        Provider::OnePassword => {
+            let mut parts = reference.rest().split('/');
+            let (vault, item) = (
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+            );
+            one_password_cli(|account| item_args(vault, item, account), account)?
+        }
+        Provider::Bitwarden => {
+            bitwarden_get("item", reference.bitwarden_parts().unwrap_or_default().0)?
+        }
+        _ => return Ok(vec![]),
+    };
+    websites_in(reference.provider, &out)
+}
+
+/// The websites an item's JSON lists. Nothing else of it is read.
+fn websites_in(provider: Provider, json: &str) -> Result<Vec<String>, String> {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Item {
+        urls: Vec<OpUrl>,
+        login: Option<Login>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct OpUrl {
+        href: String,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Login {
+        uris: Option<Vec<BwUri>>,
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct BwUri {
+        uri: Option<String>,
+    }
+    let item: Item = serde_json::from_str(json)
+        .map_err(|_| format!("{}'s answer wasn't an item.", provider.name()))?;
+    let mut out: Vec<String> = item.urls.into_iter().map(|u| u.href).collect();
+    out.extend(
+        item.login
+            .and_then(|l| l.uris)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|u| u.uri),
+    );
+    out.retain(|u| !u.trim().is_empty());
+    Ok(out)
+}
 
 /// The value `reference` names, fetched from its provider. Blocking: 1Password may wait on the
 /// user's Touch ID. `account`: the 1Password account to use, if the user chose one.
@@ -603,60 +834,31 @@ pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<S
             match crate::keychain::read(&keychain_account(name)) {
                 crate::keychain::Lookup::Found(v) => Ok(Zeroizing::new(v)),
                 crate::keychain::Lookup::Locked => Err(format!(
-                    "Another build of Trek saved {}: the user allows this one in Settings › Connections › {}.",
-                    reference.text,
-                    Provider::Trek.name()
+                    "Another build of Trek saved {}: the user allows this one in Settings › Passwords & Keys.",
+                    reference.text
                 )),
                 crate::keychain::Lookup::Missing => Err(format!(
-                    "Trek has no secret called {name}. The user adds it in Settings › Connections › {}.",
-                    Provider::Trek.name()
+                    "Trek has no key called {name}. The user adds it in Settings › Passwords & Keys."
                 )),
             }
         }
-        Provider::OnePassword => {
-            let op = program(Provider::OnePassword)
-                .ok_or("1Password's CLI (op) isn't installed on this computer.")?;
-            let token = crate::keychain::read(OP_TOKEN).found().map(Zeroizing::new);
-            let mut env: Vec<(&str, &str)> = vec![];
-            if let Some(t) = &token {
-                env.push(("OP_SERVICE_ACCOUNT_TOKEN", t.as_str()));
-            }
-            let mut args = vec!["read", "--no-newline"];
-            if let Some(account) = account.filter(|_| token.is_none()) {
-                args.extend(["--account", account]);
-            }
-            args.push(&reference.text);
-            cli(&op, &args, &env, FETCH_TIMEOUT)
-                .map(value_of)
-                .map_err(|e| format!("1Password: {e}"))
-        }
+        Provider::OnePassword => one_password_cli(
+            |account| {
+                let mut args = vec!["read", "--no-newline", reference.text.as_str()];
+                if let Some(account) = account {
+                    args.extend(["--account", account]);
+                }
+                args
+            },
+            account,
+        )
+        .map(value_of),
         Provider::Bitwarden => {
-            let bw = program(Provider::Bitwarden)
-                .ok_or("Bitwarden's CLI (bw) isn't installed on this computer.")?;
-            let session = BW_SESSION
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-                .ok_or("Bitwarden is locked in Trek. The user unlocks it in Settings › Connections › Bitwarden.")?;
             let (item, field) = reference.bitwarden_parts().unwrap_or_default();
-            let env = [("BW_SESSION", session.as_str())];
             if super::reference::BW_FIELDS.contains(&field) {
-                return cli(
-                    &bw,
-                    &["get", field, item, "--nointeraction"],
-                    &env,
-                    FETCH_TIMEOUT,
-                )
-                .map(value_of)
-                .map_err(|e| format!("Bitwarden: {e}"));
+                return bitwarden_get(field, item).map(value_of);
             }
-            let out = cli(
-                &bw,
-                &["get", "item", item, "--nointeraction"],
-                &env,
-                FETCH_TIMEOUT,
-            )
-            .map_err(|e| format!("Bitwarden: {e}"))?;
+            let out = bitwarden_get("item", item)?;
             let item_json: serde_json::Value = serde_json::from_str(&out)
                 .map_err(|_| "Bitwarden's answer wasn't JSON.".to_string())?;
             let value = item_json["fields"]
@@ -670,41 +872,60 @@ pub fn fetch(reference: &Reference, account: Option<&str>) -> Result<Zeroizing<S
                 .map(|v| Zeroizing::new(v.to_string()));
             value.ok_or_else(|| format!("Bitwarden's item has no field called {field}."))
         }
-        Provider::BitwardenSecrets => {
-            let bws = program(Provider::BitwardenSecrets)
-                .ok_or("Bitwarden's Secrets Manager CLI (bws) isn't installed on this computer.")?;
-            let token = crate::keychain::read(BWS_TOKEN)
-                .found()
-                .map(Zeroizing::new)
-                .ok_or("Trek has no Bitwarden Secrets Manager access token. The user adds one in Settings › Connections.")?;
-            let out = cli(
-                &bws,
-                &[
-                    "secret",
-                    "get",
-                    reference.rest(),
-                    "--output",
-                    "json",
-                    "--color",
-                    "no",
-                ],
-                &[("BWS_ACCESS_TOKEN", token.as_str())],
-                FETCH_TIMEOUT,
-            )
-            .map_err(|e| format!("Bitwarden Secrets Manager: {e}"))?;
-            let v: serde_json::Value = serde_json::from_str(&out)
-                .map_err(|_| "Bitwarden's answer wasn't JSON.".to_string())?;
-            v["value"]
-                .as_str()
-                .map(|v| Zeroizing::new(v.to_string()))
-                .ok_or_else(|| "Bitwarden's answer had no value.".into())
-        }
+        Provider::BitwardenSecrets => super::bws::fetch(reference.rest()),
+        Provider::Doppler => super::doppler::fetch(reference),
+        Provider::Infisical => super::infisical::fetch(reference),
+        // `Reference::parse` refuses these, so only a fill has one; and a fill takes it from the
+        // Browser's vault itself.
+        Provider::Vault => Err(
+            "A password saved in Trek's Browser is only ever filled into the page it was saved for."
+                .into(),
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_items_websites_are_read_and_nothing_else() {
+        let op = r#"{"id":"x","title":"GitHub","urls":[{"label":"website","primary":true,"href":"https://github.com/login"},{"href":""}],"fields":[{"id":"password","value":"made-up"}]}"#;
+        assert_eq!(
+            websites_in(Provider::OnePassword, op).unwrap(),
+            ["https://github.com/login"]
+        );
+        let bw = r#"{"name":"GitHub","login":{"username":"a","password":"made-up","uris":[{"match":null,"uri":"github.com"},{"uri":null}]}}"#;
+        assert_eq!(
+            websites_in(Provider::Bitwarden, bw).unwrap(),
+            ["github.com"]
+        );
+        for none in [
+            r#"{"title":"x"}"#,
+            r#"{"login":null}"#,
+            r#"{"login":{"uris":null}}"#,
+        ] {
+            assert!(websites_in(Provider::Bitwarden, none).unwrap().is_empty());
+        }
+        // What it couldn't read is said without it.
+        let why = websites_in(Provider::OnePassword, "made-up").unwrap_err();
+        assert!(!why.contains("made-up"), "{why}");
+    }
+
+    #[test]
+    fn an_item_named_like_an_option_is_still_an_item() {
+        let r = Reference::parse("op://Vault/--account=x/password").unwrap();
+        let mut parts = r.rest().split('/');
+        let (vault, item) = (parts.next().unwrap(), parts.next().unwrap());
+        for account in [None, Some("my.1password.com")] {
+            let args = item_args(vault, item, account);
+            let end = args.iter().position(|a| *a == "--").expect("a --");
+            assert_eq!(args[end + 1..], ["--account=x"], "{args:?}");
+            // The account the user chose is an option still, ahead of it.
+            let chosen = args[..end].windows(2).find(|w| w[0] == "--account");
+            assert_eq!(chosen.map(|w| w[1]), account, "{args:?}");
+        }
+    }
 
     #[test]
     fn the_clis_a_package_manager_installs_without_a_question() {
@@ -721,9 +942,17 @@ mod tests {
         assert_eq!(win.program, "winget");
         assert!(win.args.contains(&"AgileBits.1Password.CLI"));
         assert!(win.args.contains(&"--accept-package-agreements"));
-        // Nothing for bws, Trek's own store, or Linux (its managers ask for a password).
+        // Trek fetches these itself, the same way everywhere.
         for os in ["macos", "windows", "linux"] {
-            assert_eq!(installer_on(os, Provider::BitwardenSecrets), None);
+            for p in [
+                Provider::BitwardenSecrets,
+                Provider::Doppler,
+                Provider::Infisical,
+            ] {
+                let i = installer_on(os, p).unwrap();
+                assert!(i.download.is_some() && i.button().ends_with(" MB"), "{i:?}");
+                assert!(i.how().starts_with("downloads version "), "{i:?}");
+            }
             assert_eq!(installer_on(os, Provider::Trek), None);
         }
         assert_eq!(installer_on("linux", Provider::OnePassword), None);
@@ -743,6 +972,40 @@ mod tests {
             Some("Invalid master password.")
         );
         assert_eq!(said("", "").as_deref(), None);
+        let bws = "Error: \n   0: \u{1b}[91mMissing access token\u{1b}[0m\n\nLocation:\n   crates/bws/src/main.rs:71\n";
+        assert_eq!(said(bws, "").as_deref(), Some("Missing access token"));
+        let infisical = "Request: GET https://app.infisical.com/api/v4/secrets\nResponse Code: 403 Forbidden\nMessage: The provided access token is malformed.\nContext: \n\nIf this issue continues, get support at https://infisical.com/slack\n";
+        assert_eq!(
+            said(infisical, "").as_deref(),
+            Some("The provided access token is malformed.")
+        );
+        let doppler = "Using DOPPLER_CONFIG_DIR from the environment. To disable this, use --no-read-env.\nUnable to fetch secrets\nDoppler Error: Invalid Auth token\n";
+        assert_eq!(
+            said(doppler, "").as_deref(),
+            Some("Doppler Error: Invalid Auth token")
+        );
+    }
+
+    #[test]
+    fn a_server_is_an_https_address_and_nothing_else() {
+        assert_eq!(
+            server(" https://eu.infisical.com/ ").unwrap(),
+            "https://eu.infisical.com"
+        );
+        assert_eq!(
+            server("https://secrets.example.com:8443/x").unwrap(),
+            "https://secrets.example.com:8443/x"
+        );
+        for bad in [
+            "",
+            "example.com",
+            "http://secrets.example.com",
+            "https://user:pw@example.com",
+            "https://example.com/?to=evil",
+            "file:///etc/passwd",
+        ] {
+            assert!(server(bad).is_err(), "{bad}");
+        }
     }
 
     /// `bw unlock` reads the master password from a private file, gone once it's read: never from

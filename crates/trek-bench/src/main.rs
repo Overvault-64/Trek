@@ -456,6 +456,7 @@ async fn bench(
         observer: Some(observer),
         context_window: args.context_window,
         message_threads: None,
+        bot: None,
     };
 
     let (commands, commands_rx) = async_channel::unbounded();

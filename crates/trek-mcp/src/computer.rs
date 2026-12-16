@@ -619,9 +619,49 @@ fn rescaled(m: Mapping, w: &WindowInfo) -> Option<(Mapping, String)> {
 const OWN_KEYS: &str = "Trek's own window is in front, so the keys would go to Trek. Agents don't operate Trek itself. Bring the app you mean forward first (open_app, or a click in its window).";
 
 /// Whether an app is Trek: the app's name on macOS, `trek.exe` on Windows, or a build run from
-/// the repository.
+/// the repository. Or one this session may not use either (`trek_ipc::ENV_COMPUTER_KEEP_OFF`):
+/// it's kept off both the same way.
 fn is_trek_app(owner: &str) -> bool {
-    owner.eq_ignore_ascii_case("trek")
+    owner.eq_ignore_ascii_case("trek") || kept_off(owner)
+}
+
+/// Whether app `owner` is one Trek keeps this session off, a bot's off Messages.
+fn kept_off(owner: &str) -> bool {
+    static APPS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| match cfg!(test) {
+        true => off_limits("Kept Off/ com.example.KeptOff/"),
+        false => off_limits(&std::env::var(trek_ipc::ENV_COMPUTER_KEEP_OFF).unwrap_or_default()),
+    });
+    APPS.iter().any(|a| *a == owner.to_lowercase())
+}
+
+/// The apps in [`trek_ipc::ENV_COMPUTER_KEEP_OFF`]'s value.
+fn off_limits(value: &str) -> Vec<String> {
+    (value.split('/').map(|a| a.trim().to_lowercase()))
+        .filter(|a| !a.is_empty())
+        .collect()
+}
+
+/// What's said for a window of `owner`'s that's off limits: `own` when it's Trek's.
+fn off_words(owner: &str, own: &str) -> String {
+    match kept_off(owner) {
+        true => kept_off_words(owner),
+        false => own.to_string(),
+    }
+}
+
+/// Whether `open_app`'s `name`, a path or a bundle id of it too, is an app this session is kept
+/// off.
+fn names_kept_off(name: &str) -> bool {
+    let base = name.trim().trim_end_matches('/');
+    let base = base.rsplit('/').next().unwrap_or(base).to_lowercase();
+    kept_off(base.strip_suffix(".app").unwrap_or(&base))
+}
+
+/// Said when a session asks for an app Trek keeps it off.
+fn kept_off_words(app: &str) -> String {
+    format!(
+        "{app} is off limits to this session: what's in it is only for the tools the owner gave you, which ask them first. Nothing was done."
+    )
 }
 
 /// Whether `open_app`'s `name` asks for Trek itself: `Trek` in any case, `trek.exe`, or a path
@@ -945,6 +985,9 @@ impl Computer {
         if names_trek(name) {
             return Err(OWN_OPEN.into());
         }
+        if names_kept_off(name) {
+            return Err(kept_off_words(name));
+        }
         self.desktop
             .open_app(name)
             .map_err(|e| format!("Could not open {name:?}: {e}"))?;
@@ -954,7 +997,9 @@ impl Computer {
     }
 
     fn list_windows(&mut self) -> ToolResult {
-        let windows = self.desktop.windows()?;
+        let mut windows = self.desktop.windows()?;
+        // Their titles say who the owner is writing to.
+        windows.retain(|w| !kept_off(&w.owner));
         for w in &windows {
             self.known.insert(w.id, (w.owner.clone(), w.title.clone()));
         }
@@ -1088,7 +1133,7 @@ impl Computer {
             }
         };
         if is_trek(&w) {
-            return Err(OWN_WINDOW_BEHIND.into());
+            return Err(off_words(&w.owner, OWN_WINDOW_BEHIND));
         }
         if let Some(t) = &mut self.target {
             t.window = w.clone();
@@ -1169,13 +1214,13 @@ impl Computer {
             },
             Whereabouts::Minimised(w) | Whereabouts::Hidden(w) | Whereabouts::NotShowing(w) => {
                 if is_trek(w) {
-                    return Err(OWN_WINDOW_BEHIND.into());
+                    return Err(off_words(&w.owner, OWN_WINDOW_BEHIND));
                 }
                 return Err(gone(&w.owner, &w.title, &found));
             }
         };
         if is_trek(&w) {
-            return Err(OWN_WINDOW_BEHIND.into());
+            return Err(off_words(&w.owner, OWN_WINDOW_BEHIND));
         }
         self.known.insert(w.id, (w.owner.clone(), w.title.clone()));
         if self.target.as_ref().is_none_or(|t| t.window.id != w.id) {
@@ -2018,6 +2063,9 @@ move_mouse, drag and scroll: they go to this window alone, behind the user's, wi
         if names_trek(name) {
             return Err(OWN_WINDOW_BEHIND.into());
         }
+        if names_kept_off(name) {
+            return Err(kept_off_words(name));
+        }
         let new_window = args
             .get("new_window")
             .and_then(Value::as_bool)
@@ -2581,7 +2629,7 @@ impl Computer {
                     })?
                     .ok_or("No window is in front to read.")?;
                 if is_trek(&w) {
-                    return Err(OWN_WINDOW.into());
+                    return Err(off_words(&w.owner, OWN_WINDOW));
                 }
                 let m = self.mapping();
                 Ok(Scope {
@@ -3383,6 +3431,7 @@ fn pick(
         return Pick::Running((*app).clone());
     }
     let mut copies = installed();
+    copies.retain(|c| !names_kept_off(&c.path) && !c.bundle_id.as_deref().is_some_and(kept_off));
     copies.sort_by(|a, b| (rank(&a.path), &a.path).cmp(&(rank(&b.path), &b.path)));
     copies
         .into_iter()
@@ -3978,6 +4027,32 @@ mod tests {
         assert!(
             is_trek(&window("trek", 0.0, 0.0, 1.0, 1.0))
                 && !is_trek(&window("Trekking Maps", 0.0, 0.0, 1.0, 1.0))
+        );
+        // An app the session is kept off is as far out of reach, whatever it's asked for by.
+        assert!(is_trek(&window("kept off", 0.0, 0.0, 1.0, 1.0)));
+        for name in [
+            "Kept Off",
+            "com.example.KeptOff",
+            "/System/Applications/Kept Off.app/",
+        ] {
+            assert!(names_kept_off(name), "{name}");
+        }
+        assert!(!names_kept_off("Kept Offline") && !names_kept_off(""));
+        assert!(off_words("Kept Off", OWN_WINDOW).contains("Kept Off is off limits"));
+        assert_eq!(off_words("Trek", OWN_WINDOW), OWN_WINDOW);
+        // Nor is it told of that app's windows, whose titles say who the owner writes to.
+        let messages = Recording {
+            windows: Ok(vec![
+                window("Kept Off", 0.0, 0.0, 700.0, 900.0),
+                window("Safari", 0.0, 0.0, 700.0, 900.0),
+            ]),
+            ..Recording::new()
+        };
+        let listed = on(&messages).call("list_windows", &json!({})).unwrap();
+        let listed = serde_json::to_string(&listed).unwrap();
+        assert!(
+            listed.contains("Safari") && !listed.contains("Kept Off"),
+            "{listed}"
         );
         // The windows can't be listed: nothing is done unchecked.
         let blind = Recording {

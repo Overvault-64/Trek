@@ -51,6 +51,81 @@ fn changed(f: &FileChange) -> tr::ChangedFile {
     }
 }
 
+/// What a commit and a push in a folder would take, counted afresh: a worktree's [`read_status`]
+/// has everything since it left its base.
+#[derive(Default)]
+pub(crate) struct Ready {
+    /// Changed and not committed.
+    pub files: Vec<tr::ChangedFile>,
+    /// Where a push goes. `None`: the repository has no remote.
+    pub to: Option<PushTo>,
+    /// Commits that aren't there yet.
+    pub commits: usize,
+}
+
+pub(crate) struct PushTo {
+    /// "origin (github.com/o/r)".
+    pub place: String,
+    /// The branch isn't there yet.
+    pub new: bool,
+}
+
+/// `cwd` read for [`Ready`] (off the main thread). `worktree`: its push goes to `origin`, as
+/// `worktree::push` does it.
+pub(crate) fn ready(cwd: &std::path::Path, worktree: bool) -> Ready {
+    let snap = panel::snapshot(cwd);
+    let one = |args: &[&str]| {
+        let said = panel::git(cwd, args).ok()?;
+        Some(said.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let branch = one(&["branch", "--show-current"]).unwrap_or_default();
+    let tracked = snap.upstream.is_some();
+    let set = |key: &str| one(&["config", "--get", key]);
+    let remote = match worktree || !tracked {
+        true => "origin".to_string(),
+        false => set(&format!("branch.{branch}.pushRemote"))
+            .or_else(|| set("remote.pushDefault"))
+            .or_else(|| set(&format!("branch.{branch}.remote")))
+            .unwrap_or_else(|| "origin".into()),
+    };
+    let there = |r: &str| one(&["rev-parse", "--verify", "--quiet", r]).is_some();
+    let on_remote = format!("refs/remotes/{remote}/{branch}");
+    let new = !tracked && !there(&on_remote);
+    let commits = match new {
+        true => one(&["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+        false if there(&on_remote) => one(&["rev-list", "--count", &format!("{on_remote}..HEAD")]),
+        false => one(&["rev-list", "--count", "@{u}..HEAD"]),
+    };
+    let to = one(&["remote", "get-url", "--push", &remote]).map(|url| PushTo {
+        place: format!("{remote} ({})", remote_place(&url)),
+        new,
+    });
+    Ready {
+        files: snap.files.iter().map(changed).collect(),
+        to,
+        commits: commits.and_then(|n| n.parse().ok()).unwrap_or_default(),
+    }
+}
+
+/// A remote's address without its scheme, its sign-in and git's ending: "github.com/o/r".
+fn remote_place(url: &str) -> String {
+    // A folder on a Windows drive ("C:\r") names no host before its colon.
+    if matches!(url.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic()) {
+        return url.strip_suffix(".git").unwrap_or(url).to_string();
+    }
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let end = rest.find('/').unwrap_or(rest.len());
+    let rest = match rest[..end].rfind('@') {
+        Some(at) => &rest[at + 1..],
+        None => rest,
+    };
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    match (url.contains("://"), rest.split_once(':')) {
+        (false, Some((host, path))) => format!("{host}/{}", path.trim_start_matches('/')),
+        _ => rest.to_string(),
+    }
+}
+
 /// `text` cut to what a phone gets, at a line's end.
 fn capped(text: String) -> (String, bool) {
     if text.len() <= MAX_DIFF {
@@ -620,4 +695,33 @@ fn git_lines(cwd: &Path, args: &[&str]) -> Vec<String> {
     trek_core::git::read(cwd, args)
         .map(|s| s.lines().map(str::to_string).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remote_place;
+
+    /// Whose a remote is, is the part before its first slash, whatever its sign-in says.
+    #[test]
+    fn a_remote_is_shown_by_where_it_is() {
+        for (url, place) in [
+            ("https://github.com/o/r.git", "github.com/o/r"),
+            ("https://me:pass@github.com/o/r", "github.com/o/r"),
+            (
+                "https://github.com@evil.example/o/r.git",
+                "evil.example/o/r",
+            ),
+            (
+                "https://evil.example/@github.com/o/r",
+                "evil.example/@github.com/o/r",
+            ),
+            ("git@github.com:o/r.git", "github.com/o/r"),
+            ("ssh://git@github.com:22/o/r.git", "github.com:22/o/r"),
+            ("/Volumes/disk/r.git", "/Volumes/disk/r"),
+            (r"C:\Users\me@work\r.git", r"C:\Users\me@work\r"),
+            ("D:/r", "D:/r"),
+        ] {
+            assert_eq!(remote_place(url), place, "{url}");
+        }
+    }
 }

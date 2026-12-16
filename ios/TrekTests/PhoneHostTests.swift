@@ -10,6 +10,7 @@ private final class ScriptedProvider: PhoneProvider, @unchecked Sendable {
     var rounds: [[PhoneEvent]] = []
     private(set) var asked: [[PhoneMessage]] = []
     private(set) var toolsAsked: [[PhoneToolSpec]] = []
+    private(set) var told: [String] = []
 
     init(_ events: [PhoneEvent], failure: Error? = nil) {
         self.events = events
@@ -18,6 +19,7 @@ private final class ScriptedProvider: PhoneProvider, @unchecked Sendable {
 
     func answer(model: String, effort: String?, system: String, messages: [PhoneMessage], tools: [PhoneToolSpec]) -> AsyncThrowingStream<PhoneEvent, Error> {
         toolsAsked.append(tools)
+        told.append(system)
         return answer(model: model, effort: effort, system: system, messages: messages)
     }
 
@@ -559,6 +561,42 @@ struct PhoneSharingTests {
         gate.release()
     }
 
+    /// A server of the user's own keeps its agent when its address is changed: the yes was for the
+    /// old address.
+    @Test func aQueuedMessageDoesntFollowAServerToANewAddress() async throws {
+        let gate = GateProvider()
+        let h = Harness()
+        h.host.provider = { _ in gate }
+        var address = "a.local"
+        h.host.recipient = { _ in address }
+        h.host.mayShare = { _ in address == "a.local" }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("writing") { h.rows.contains { $0.activity == "Writing" } }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.send(threadId: tid, text: "two", mode: .queue, images: []), id: "q")
+        address = "b.local"
+        gate.release()
+        try await h.until("idle") { h.rows.last { $0.id == tid }?.runState == .idle }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(gate.calls == 1)
+    }
+
+    /// An effort the next model doesn't take would be refused on every turn, with no way to see why.
+    @Test func anotherModelGetsAnEffortItTakes() async throws {
+        let h = Harness()
+        let few = AgentOption(key: "direct:few", name: "Few", defaultModel: "few", models: [
+            ModelOption(id: "few", label: "Few", efforts: ["low", "high"]), ModelOption(id: "none", label: "None"),
+        ])
+        h.host.agents = { [agent, few] }
+        let tid = try await h.start("hi")
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: nil, effort: "max", access: nil, plan: nil), id: "p0")
+        h.host.send(.setPrefs(threadId: tid, agent: few.key, model: "few", effort: nil, access: nil, plan: nil), id: "p1")
+        try await h.until("high") { h.rows.last { $0.id == tid }?.effort == "high" }
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "none", effort: nil, access: nil, plan: nil), id: "p2")
+        try await h.until("none") { let r = h.rows.last { $0.id == tid }; return r?.model == "none" && r?.effort == nil }
+    }
+
     @Test func aQueuedPictureAModelCantSeeDoesntHoldUpWhatFollows() async throws {
         let gate = GateProvider()
         let h = Harness()
@@ -577,6 +615,56 @@ struct PhoneSharingTests {
         let items = try await h.transcript(tid)
         #expect(items.contains { if case .error(let e) = $0.body { e.contains("can't see pictures") } else { false } })
         #expect(items.contains { if case .user("three", _, _) = $0.body { true } else { false } })
+    }
+
+    /// Without Plus the app gives a turn no tools (`AppModel.phoneTools`): the model is told it
+    /// can't open links, in plain words that sell nothing, and Plus counts from the next message.
+    @Test func aTurnWithoutToolsIsToldItCantOpenLinksAndTheNextOneHasThem() async throws {
+        let h = Harness()
+        var given: [PhoneToolSpec] = []
+        h.host.tools = { given }
+        let tid = try await h.start("what does https://swift.org say")
+        #expect(h.provider.toolsAsked == [[]])
+        let told = try #require(h.provider.told.first)
+        #expect(told.contains("You can't open links") && told.contains("never describe or guess"))
+        #expect(!told.contains("web_fetch") && !told.contains("Plus"))
+        #expect(h.provider.asked[0].last?.text == "what does https://swift.org say", "the message goes as it was written")
+
+        given = PhoneTools.all
+        h.host.send(.send(threadId: tid, text: "and now", mode: nil, images: []), id: "s2")
+        try await h.until("second turn") { h.provider.asked.count == 2 && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(h.provider.toolsAsked.last?.map(\.name) == ["web_fetch"])
+        #expect(h.provider.told.last?.contains("use it to read links") == true && h.provider.told.last?.contains("can't open links") == false)
+    }
+
+    /// A conversation that read a page before can have the model ask for one again: not run where
+    /// the turn was given no tools.
+    @Test func aToolTheTurnWasntGivenIsntRun() async throws {
+        let provider = ScriptedProvider([])
+        provider.rounds = [
+            [.toolCall(PhoneToolCall(id: "t1", name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)), .done(raw: nil, input: 1, output: 1, refused: false)],
+            [.text("I can't open that here."), .done(raw: nil, input: 1, output: 1, refused: false)],
+        ]
+        let h = Harness(provider: provider)
+        h.host.tools = { [] }
+        var ran = 0
+        h.host.toolRunner = { _, _ in ran += 1; return ("", false) }
+        let tid = try await h.start("read it")
+        #expect(ran == 0)
+        let items = try await h.transcript(tid)
+        #expect(items.contains { if case .tool(let t) = $0.body { t.status == .failed && t.output.contains("no tool called web_fetch") } else { false } })
+        #expect(items.contains { if case .assistant("I can't open that here.", _) = $0.body { true } else { false } })
+    }
+
+    @Test func aLinkIsSomethingWebFetchCouldRead() {
+        for yes in ["what does https://swift.org/about say?", "see (http://example.com).", "[docs](https://developer.apple.com/swift)",
+                    "look at www.example.co.uk please", "read trekdesktop.com/privacy", "is example.com up?"] {
+            #expect(PhoneTools.hasLink(yes), "\(yes)")
+        }
+        for no in ["hello", "fix README.md and main.rs", "mail me@example.com", "http://localhost:3000 is broken", "https://192.168.1.4/admin",
+                   "http://nas.local", "version 1.2.3", "the end.Then more", "ftp://example.com/x", "e.g. this"] {
+            #expect(!PhoneTools.hasLink(no), "\(no)")
+        }
     }
 
     @Test func appleIntelligenceIsToldOfNoTools() async throws {

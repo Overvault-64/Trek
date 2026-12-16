@@ -37,6 +37,7 @@ mod compact_chip;
 pub(crate) mod look;
 mod machine_chip;
 mod model_names;
+mod muse_chip;
 pub use machine_chip::reach_dot;
 mod machine_upload;
 pub mod pickers;
@@ -87,6 +88,8 @@ pub struct Composer {
     _cache_lapse: Option<(i64, Task<()>)>,
     /// Redraws the usage-limit bar's countdown while it's up.
     limit_tick: Option<Task<()>>,
+    /// Redraws Muse's hour as its minutes go by (`muse_chip`).
+    muse_tick: Option<Task<()>>,
     /// What the context card's Compact now is doing.
     compact: crate::context_popover::Compact,
     /// The context card is open (from its ring, or from the title bar's hub).
@@ -309,8 +312,8 @@ pub fn hand_icon(level: HandHolding) -> Icon {
     match level {
         HandHolding::Supervised => Icon::new(crate::assets::Lucide::Lock),
         HandHolding::AutoAcceptEdits => Icon::new(crate::assets::Lucide::FilePen),
-        HandHolding::Auto => Icon::new(crate::assets::Lucide::Sparkle),
-        HandHolding::FullAccess => Icon::new(crate::assets::Lucide::ShieldCheck),
+        HandHolding::Auto => Icon::new(crate::assets::Lucide::Route),
+        HandHolding::FullAccess => Icon::new(crate::assets::Lucide::LockOpen),
     }
 }
 
@@ -457,6 +460,7 @@ impl Composer {
             compact_dismissed: Default::default(),
             _cache_lapse: None,
             limit_tick: None,
+            muse_tick: None,
             compact: crate::context_popover::Compact::Idle,
             context_open: false,
             compact_gen: 0,
@@ -786,13 +790,17 @@ impl Composer {
     ) {
         self.follow_route(window, cx);
         // A message sent with consultants comes back as it was written, its consultants picked
-        // (and asking for a restatement again, if it did).
-        let (text, consult) = trek_core::orchestrate::split_consult(text);
-        if let Some(c) = consult {
-            self.consult = c;
+        // (and asking for a restatement again, if it did). Muse's words pick nothing.
+        let mut text = text;
+        if !trek_core::bots::muse_control::is_sent_again(text) {
+            let (own, consult) = trek_core::orchestrate::split_consult(text);
+            if let Some(c) = consult {
+                self.consult = c;
+            }
+            let (own, restate) = trek_core::restate::split_restate(own);
+            self.restate |= restate;
+            text = own;
         }
-        let (text, restate) = trek_core::restate::split_restate(text);
-        self.restate |= restate;
         let Some(item) = edit else {
             self.restore(text, images, window, cx);
             return;
@@ -1504,9 +1512,10 @@ impl Composer {
             let id = ws.thread_id_in(&self.scope)?.to_string();
             self.compact_chip_offer(&id, cx).map(|o| (id, o))
         };
+        let thread = (self.workspace.read(cx).thread_id_in(&self.scope))?.to_string();
         let (id, keyed, turn_end, files, can_open_pr) = {
             let ws = self.workspace.read(cx);
-            let id = ws.thread_id_in(&self.scope)?.to_string();
+            let id = thread.clone();
             // An approval, question or plan card sits right above the composer (the thread's
             // live footer); the row would lie over its buttons, so it waits for the answer.
             if ws.live.get(&id).is_some_and(|l| !l.permissions.is_empty()) {
@@ -1646,7 +1655,8 @@ impl Composer {
             None
         };
         let compact_chip = compact_offer.map(|(id, o)| self.compact_chip(&id, &o, cx));
-        if changes.is_none() && action.is_none() && compact_chip.is_none() {
+        let muse_chip = self.muse_chip(&thread, cx);
+        if changes.is_none() && action.is_none() && compact_chip.is_none() && muse_chip.is_none() {
             return None;
         }
         Some(
@@ -1660,6 +1670,7 @@ impl Composer {
                 .when(checks_bar_up, |el| el.mb(px(37.)))
                 .gap(px(6.))
                 .items_center()
+                .children(muse_chip)
                 .children(compact_chip)
                 .children(changes)
                 .children(action)
@@ -3413,7 +3424,7 @@ impl Composer {
                     )
                     .item(
                         hinted("Use a skill", "$", "plus-skill")
-                            .icon(crate::assets::Lucide::Sparkle)
+                            .icon(crate::icons::Mark::Skills)
                             .on_click(move |_, window, cx| {
                                 f.update(cx, |c, cx| c.insert_trigger("$", window, cx))
                             }),
@@ -3459,7 +3470,7 @@ impl Composer {
                             let place = plugin_place.clone();
                             menu = menu.item(
                                 PopupMenuItem::new(label)
-                                    .icon(crate::assets::Lucide::Puzzle)
+                                    .icon(crate::icons::Mark::Plugins)
                                     .on_click(move |_, window, cx| {
                                         crate::plugins::render::run(
                                             &plugin, &action, &place, window, cx,
@@ -4399,6 +4410,7 @@ impl Composer {
                 .into_any_element()
         } else if is_draft {
             chip("env-local")
+                .test_support()
                 .child(
                     Icon::new(crate::assets::Lucide::Laptop)
                         .small()
@@ -4594,13 +4606,29 @@ impl Composer {
         let on_machine = self.on_machine_chip(cx);
         // A thread in no project on another machine runs in its home folder there, not "Local".
         let place = (!(elsewhere && draft_project.is_none())).then_some(place);
+        let project = with_project.then(|| self.project_chip(cx).into_any_element());
+        // Over the user's art each chip sits on the card's own ground, as it does in the card.
+        let on_art = self.workspace.read(cx).draft_on_art(&self.scope);
+        let grounded = |id: &'static str, chip: Option<AnyElement>| {
+            chip.map(|chip| {
+                if !on_art {
+                    return chip;
+                }
+                look::ground(div(), cx)
+                    .id(id)
+                    .test_support()
+                    .flex_none()
+                    .child(chip)
+                    .into_any_element()
+            })
+        };
         h_flex()
             .gap(px(look::GAP))
-            .when(with_project, |el| el.child(self.project_chip(cx)))
-            .children(machine)
-            .children(on_machine)
-            .children(place)
-            .children(branch.filter(|_| !elsewhere))
+            .children(grounded("ground-project", project))
+            .children(grounded("ground-machine", machine))
+            .children(grounded("ground-on-machine", on_machine))
+            .children(grounded("ground-place", place))
+            .children(grounded("ground-branch", branch.filter(|_| !elsewhere)))
             .into_any_element()
     }
 
@@ -5604,7 +5632,9 @@ impl Render for Composer {
                 this.add_paths(paths.paths(), window, cx)
             }));
 
-        // Status strip under the card (threads and drafts).
+        // Status strip under the card (threads and drafts). Over the user's art, each end of it on
+        // the card's own ground.
+        let on_art = self.workspace.read(cx).draft_on_art(&self.scope);
         let status = Some({
             h_flex()
                 .id("composer-status")
@@ -5614,7 +5644,8 @@ impl Render for Composer {
                 .w_full()
                 .min_w_0()
                 .overflow_hidden()
-                .px(px(FOOTER_PAD))
+                // On grounds of their own its ends line up with the setup card under them.
+                .px(px(if on_art { 4. } else { FOOTER_PAD }))
                 .pt(px(8.))
                 .gap(px(FOOTER_GAP))
                 .text_size(to_rems(text::META))
@@ -5625,6 +5656,7 @@ impl Render for Composer {
                         .test_support()
                         .min_w_0()
                         .gap(px(6.))
+                        .map(|el| look::ground_line(el, on_art, cx))
                         .child(div().flex_none().child(ui::agent_glyph(&prefs.agent, cx)))
                         .child(div().min_w_0().truncate().child(prefs.agent.display_name()))
                         // How the session is billed (what it would cost is the estimate beside it).
@@ -5698,6 +5730,7 @@ impl Render for Composer {
                             .test_support()
                             .flex_none()
                             .gap(px(6.))
+                            .map(|el| look::ground_line(el, on_art, cx))
                             .cursor_pointer()
                             .when(open, |el| el.text_color(theme.foreground))
                             .hover(|s| s.text_color(theme.foreground))
@@ -6355,7 +6388,7 @@ fn awaiting_glyph(
             "Waiting for your answer",
         ),
         Some(trek_agents::Prompt::Secret { .. }) => {
-            (Lucide::Key, "Secret asked for", "Waiting for a secret")
+            (Lucide::KeyRound, "Secret asked for", "Waiting for a secret")
         }
         None => (Lucide::Hand, "Needs your yes", "Waiting for your approval"),
     }

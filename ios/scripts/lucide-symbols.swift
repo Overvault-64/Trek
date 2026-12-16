@@ -9,11 +9,15 @@
 //   swift ios/scripts/lucide-symbols.swift [icons folder]
 //
 // The folder defaults to the `gpui-kit-assets` crate the Mac app is built with (Cargo.toml), in
-// Cargo's registry. Writes ios/Trek/Assets.xcassets/Lucide/lucide-<name>.symbolset.
+// Cargo's registry; Trek's own drawings come from crates/trek-assets. Writes
+// ios/Trek/Assets.xcassets/Lucide/lucide-<name>.symbolset (trek-<name> for Trek's own).
 import CoreGraphics
 import Foundation
 
-let icons = ["graduation-cap", "bot"]
+/// What each is for is in `TrekSymbol` (Theme.swift), as the Mac's `Mark` (trek-app's icons.rs) has it.
+let icons = ["graduation-cap", "circle-user-round", "scroll-text", "box", "shapes", "route"]
+/// Drawn for Trek in Lucide's manner, from the Mac app's own assets.
+let own = ["bots"]
 
 let weights = ["Ultralight", "Thin", "Light", "Regular", "Medium", "Semibold", "Bold", "Heavy", "Black"]
 /// SF Symbols' stroke at 100 pt for each weight, per scale (the thickness of `minus`).
@@ -177,7 +181,7 @@ func svgData(_ p: CGPath) -> String {
     return d
 }
 
-func template(_ name: String, _ lucide: [CGPath]) -> String {
+func template(_ name: String, _ credit: String, _ lucide: [CGPath]) -> String {
     var guides = "", symbols = ""
     for scale in ["S", "M", "L"] {
         let k = unit[scale]!, base = baseline[scale]!
@@ -213,7 +217,7 @@ func template(_ name: String, _ lucide: [CGPath]) -> String {
     return """
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-    <!-- Lucide "\(name)" (ISC License, lucide.dev), as the Mac app draws it; made by ios/scripts/lucide-symbols.swift. -->
+    <!-- \(credit), as the Mac app draws it; made by ios/scripts/lucide-symbols.swift. -->
     <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3300" height="2200">
      <style>.monochrome-0 {fill:#000000}
     .multicolor-0:tintColor {fill:#000000}
@@ -223,7 +227,7 @@ func template(_ name: String, _ lucide: [CGPath]) -> String {
      <g id="Notes">
       <rect height="2200" id="artboard" style="fill:white;opacity:1" width="3300" x="0" y="0"/>
       <text id="template-version" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1933)">Template v.4.0</text>
-      <text id="descriptive-name" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1969)">Lucide \(name)</text>
+      <text id="descriptive-name" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1969)">\(name)</text>
      </g>
      <g id="Guides">
     \(guides) </g>
@@ -256,18 +260,21 @@ let out = root.appendingPathComponent("ios/Trek/Assets.xcassets/Lucide")
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 try #"{"info":{"author":"xcode","version":1},"properties":{"provides-namespace":false}}"#
     .write(to: out.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
-for name in icons {
-    let svg = try String(contentsOf: from.appendingPathComponent("\(name).svg"), encoding: .utf8)
-    let set = out.appendingPathComponent("lucide-\(name).symbolset")
+let drawn = root.appendingPathComponent("crates/trek-assets/assets/icons")
+let all = icons.map { (from, $0, "lucide-\($0)", "Lucide \"\($0)\" (ISC License, lucide.dev)") }
+    + own.map { (drawn, $0, "trek-\($0)", "Trek's own \"\($0)\"") }
+for (folder, file, name, credit) in all {
+    let svg = try String(contentsOf: folder.appendingPathComponent("\(file).svg"), encoding: .utf8)
+    let set = out.appendingPathComponent("\(name).symbolset")
     try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
-    try template(name, shapes(svg)).write(to: set.appendingPathComponent("lucide-\(name).svg"), atomically: true, encoding: .utf8)
+    try template(name, credit, shapes(svg)).write(to: set.appendingPathComponent("\(name).svg"), atomically: true, encoding: .utf8)
     try """
     {
       "info" : { "author" : "xcode", "version" : 1 },
       "properties" : { "symbol-rendering-intent" : "template" },
-      "symbols" : [ { "filename" : "lucide-\(name).svg", "idiom" : "universal" } ]
+      "symbols" : [ { "filename" : "\(name).svg", "idiom" : "universal" } ]
     }
 
     """.write(to: set.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
-    print("lucide-\(name).symbolset")
+    print("\(name).symbolset")
 }

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use crate::{ActiveTheme, Sizable, Size};
 use gpui::{
@@ -87,6 +87,8 @@ pub struct Icon {
     text_color: Option<Hsla>,
     size: Option<Size>,
     transformation: Option<Transformation>,
+    /// Trek: see [`Icon::turning`].
+    turning: Option<(Duration, Rc<dyn Fn() -> Transformation>)>,
 }
 
 impl Default for Icon {
@@ -97,6 +99,7 @@ impl Default for Icon {
             text_color: None,
             size: None,
             transformation: None,
+            turning: None,
         }
     }
 }
@@ -160,6 +163,17 @@ impl Icon {
         self
     }
 
+    /// Trek: transform it as `transformation` says whenever it's painted, which it is every `every`
+    /// by itself, with nothing rendered for it (`Window::paint_live`).
+    pub fn turning(
+        mut self,
+        every: Duration,
+        transformation: impl Fn() -> Transformation + 'static,
+    ) -> Self {
+        self.turning = Some((every, Rc::new(transformation)));
+        self
+    }
+
     pub fn empty() -> Self {
         Self::default()
     }
@@ -197,6 +211,9 @@ impl Icon {
             })
             .when_some(self.transformation, |this, transformation| {
                 this.with_transformation(transformation)
+            })
+            .when_some(self.turning, |this, (every, transformation)| {
+                this.with_live_transformation(every, move || transformation())
             })
     }
 }

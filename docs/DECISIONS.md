@@ -37,6 +37,11 @@ apps (2026-09-29) and documents `codex app-server` for product integration.
 
 So Trek never touches subscription tokens. It drives the vendor's own CLI the user is logged into.
 
+One exception, on the iPhone and iPad only, where there is no CLI to drive (2026-12-14): the user's
+ChatGPT plan, through the sign-in OpenAI documents for open-source apps. The tokens are issued to
+Trek itself, stay in that device's Keychain, and the feature is free in Trek, which those terms need
+(docs/PHONE_STANDALONE.md, "ChatGPT plans").
+
 | Kind | Used for | Transport |
 |---|---|---|
 | **Native CLI** | Claude Code, Codex, OpenCode, Factory Droid | `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`; `codex app-server` (JSON-RPC over stdio, types generated from `codex app-server generate-json-schema`); `opencode serve` (HTTP+SSE); `droid exec --input-format stream-jsonrpc --output-format stream-jsonrpc` |

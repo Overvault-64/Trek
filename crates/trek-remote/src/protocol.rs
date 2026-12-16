@@ -98,6 +98,9 @@ pub enum ClientMessage {
         /// The Mac keeps it with the device (the phone updater looks for the iPhone by it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// What this app can do that an older one couldn't ([`can`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        can: Vec<String>,
     },
     /// First message of a paired device.
     Hello {
@@ -109,6 +112,9 @@ pub enum ClientMessage {
         /// As in `Pair`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// As in `Pair`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        can: Vec<String>,
     },
     /// Start receiving a thread's transcript.
     Subscribe {
@@ -642,6 +648,8 @@ pub enum ThreadAction {
     },
     /// "Stay on …": the move waiting for the next message is dropped (feature `switch_preview`).
     StayOnAgent,
+    /// Muse asks again before each message there ([`ThreadSummary::muse_until`]).
+    EndMuseHour,
 }
 
 /// The Mac's snooze menu.
@@ -679,6 +687,13 @@ pub struct WebCertHash {
     /// When it starts and stops being valid (unix ms).
     pub from: i64,
     pub to: i64,
+}
+
+/// What an app says it can do, in `pair` and `hello`, where the computer has to know.
+pub mod can {
+    /// Show one of Muse's requests whole and allow it ([`super::AnswerResponse::Approval`]'s
+    /// `read`). An app that doesn't say so can only turn one down.
+    pub const ALLOW_MUSE: &str = "allow_muse";
 }
 
 /// Optional requests and actions a Mac serves, as `welcome` and `paired` list them in `features`.
@@ -1046,6 +1061,10 @@ pub struct AnswerRequest {
 pub enum AnswerResponse {
     Approval {
         decision: Decision,
+        /// The whole request was there to read when it was answered. Allowing one of Muse's
+        /// needs it: an app that doesn't say so may have shown only its start.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read: bool,
     },
     Questions {
         answers: Vec<QA>,
@@ -1478,6 +1497,10 @@ pub struct ThreadSummary {
     /// A move to another agent waits for its next message (feature `switch_preview`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_switch: Option<PendingSwitch>,
+    /// Till when (ms) Muse may message it without a card each time, as a yes to "for an hour" on
+    /// one let it ([`ThreadAction::EndMuseHour`] ends it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muse_until: Option<i64>,
     /// It waits for a secret its agent asked for (feature `secret_answer`): what a `secret`
     /// answer takes. `needs` says so in words too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1862,6 +1885,15 @@ pub enum ItemBody {
         /// no "Allow for session" for it (the Mac refuses one). Absent from a Mac before it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asked_by: Option<String>,
+        /// It's Trek that always asks, and no rule of the user's: `asked_by` says about what
+        /// ("what Muse does here"). Absent from a Mac before it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        asked_by_trek: bool,
+        /// What a yes to more than this alone is called here, where that isn't "for this
+        /// session": "Allow messages to this thread for an hour". It's offered whatever the Mac
+        /// says of sessions. Absent from a Mac before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_label: Option<String>,
         /// The rule "Always allow…" would add for it (none: a rule asks about it, or no allow
         /// could cover it). Feature `rules`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

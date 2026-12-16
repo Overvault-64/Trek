@@ -97,6 +97,13 @@ nonisolated enum PhoneAgents {
         return AgentOption(key: p.agentKey, name: p.name, defaultModel: models.first?.id, models: models, logo: p.id)
     }
 
+    /// A server the user added, once it has a model to offer.
+    static func agent(for s: CustomServer) -> AgentOption? {
+        let models = s.models
+        guard !models.isEmpty else { return nil }
+        return AgentOption(key: s.agentKey, name: s.name, defaultModel: models.first?.id, models: models, logo: s.logo)
+    }
+
     /// The models downloaded to this phone that fit it, smallest first.
     static func localAgent(_ downloaded: [LocalModel] = LocalModelStore.downloadedModels()) -> AgentOption? {
         let ready = downloaded.filter { LocalModels.fits($0) }
@@ -105,16 +112,18 @@ nonisolated enum PhoneAgents {
                            models: ready.map { ModelOption(id: $0.id, label: $0.name) })
     }
 
-    /// Those set up now: Apple's on-device model where this phone has it, then models downloaded
-    /// to it, then each provider with a key, in the desktop's order. Apple's stays the default
-    /// (first) when it's there.
+    /// Those set up now: the user's ChatGPT plan once they've signed in (they chose it, so it's
+    /// the default), Apple's on-device model where this phone has it, models downloaded to it,
+    /// then each provider with a key, in the desktop's order.
     static func available() -> [AgentOption] {
         var list: [AgentOption] = []
+        if let chatGPT = chatGPTAgent() { list.append(chatGPT) }
         if OnDeviceProvider.isAvailable { list.append(onDeviceAgent()) }
         if let local = localAgent() { list.append(local) }
         for p in PhoneCatalog.providers where PhoneKeys.has(p.id) {
             if let a = agent(for: p) { list.append(a) }
         }
+        list += CustomServers.all().compactMap(agent(for:))
         return list
     }
 
@@ -122,8 +131,16 @@ nonisolated enum PhoneAgents {
         switch agent {
         case onDevice: return OnDeviceProvider.isAvailable ? OnDeviceProvider() : nil
         case local: return LocalModelProvider()
+        case chatGPT: return chatGPTProvider()
         default:
+            if let s = CustomServers.server(agent: agent) {
+                // Many of these have no key.
+                return OpenAIChatProvider(provider: s.info, key: PhoneKeys.key(s.keyName) ?? "")
+            }
             guard let p = PhoneCatalog.provider(agent: agent), let key = PhoneKeys.key(p.id) else { return nil }
+            if p.id == HuggingFace.id {
+                return OpenAIChatProvider(provider: p, key: key, renewed: { try await HuggingFace.token() })
+            }
             switch p.wire {
             case .anthropic: return AnthropicProvider(key: key)
             case .openAIChat: return OpenAIChatProvider(provider: p, key: key)
@@ -273,7 +290,7 @@ nonisolated struct AnthropicProvider: PhoneProvider {
         let obj = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
         let detail = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? ""
         switch status {
-        case 401: return "Anthropic refused the API key. Check it in Settings › \(ThisDevice.name) › Models."
+        case 401: return "Anthropic refused the API key. Check it in Settings › \(ThisDevice.name)."
         case 403: return "This API key isn't allowed to do that. \(detail)"
         case 404: return "Anthropic doesn't know that model on this key. \(detail)"
         case 413: return "The message is too large for Anthropic (pictures count). \(detail)"

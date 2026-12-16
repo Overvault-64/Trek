@@ -17,7 +17,7 @@ use crate::composer::look;
 use crate::onboarding::Step;
 use crate::permissions::{Grant, Permission, Status};
 use crate::scale::text;
-use crate::workspace::{Route, SettingsPage, Workspace};
+use crate::workspace::{Route, SettingsPage, SettingsPlace, SettingsSection, Workspace};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
@@ -507,12 +507,6 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
             ws.update(cx, |ws, cx| ws.connect_agent(cx))
         }
     };
-    let to = |route: Route| {
-        let ws = ws.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            ws.update(cx, |ws, cx| ws.navigate(route.clone(), cx))
-        }
-    };
     let (title, body, action): (String, String, AnyElement) = match connect
         .as_ref()
         .map(|c| &c.stage)
@@ -598,12 +592,13 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     } else {
         crate::ui::agent_logo(&agent, px(22.), cx)
     };
-    let link = |id: &'static str, label: &'static str, route: Route| {
+    let link = |id: &'static str, label: &'static str, place: SettingsPlace| {
+        let ws = ws.clone();
         Button::new(id)
             .ghost()
             .xsmall()
             .label(label)
-            .on_click(to(route))
+            .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.open_settings(place, cx)))
     };
     Some(
         surface(cx)
@@ -655,17 +650,17 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                     .child(link(
                         "connect-keys",
                         "an API key",
-                        Route::Settings(SettingsPage::ApiKeys),
+                        SettingsSection::ApiKeys.into(),
                     ))
                     .child(link(
                         "connect-local",
                         "a local model",
-                        Route::Settings(SettingsPage::LocalModels),
+                        SettingsSection::LocalModels.into(),
                     ))
                     .child(link(
                         "connect-other",
                         "another agent",
-                        Route::Settings(SettingsPage::Agents),
+                        SettingsPage::Agents.into(),
                     )),
             )
             .into_any_element(),
@@ -683,18 +678,14 @@ fn cancel_button(ws: &Entity<Workspace>) -> AnyElement {
 }
 
 /// The small card under the new-thread composer while setup has things left: how far it's got,
-/// the checklist, and a way to put it away for good.
+/// the checklist, and a way to put it and its page away for good.
 pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     let w = ws.read(cx);
-    let s = &w.settings.onboarding;
-    if !s.completed || s.card_dismissed || w.connect.is_some() || w.needs_an_agent() {
+    if !w.setup_left() || w.connect.is_some() || w.needs_an_agent() {
         return None;
     }
     let items = checklist_here(w);
     let done = items.iter().filter(|i| i.done).count();
-    if done == items.len() {
-        return None;
-    }
     let theme = cx.theme().clone();
     let next = items
         .iter()
@@ -703,18 +694,18 @@ pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
         .unwrap_or("");
     let (open, dismiss) = (ws.clone(), ws.clone());
     Some(
-        h_flex()
+        // The composer card's own surface: background art can be behind it, in any colour.
+        surface(cx)
             .id("setup-card")
             .test_support()
-            .w_full()
+            .flex_row()
+            .items_center()
             .gap(px(10.))
             .pl(px(12.))
             .pr(px(6.))
             .py(px(6.))
-            .rounded(px(crate::fluent::surface(crate::scale::radius::CARD)))
-            .bg(look::chip_fill(cx))
             .child(
-                Icon::new(crate::assets::Lucide::ListChecks)
+                Icon::new(crate::icons::Mark::Setup)
                     .size(px(15.))
                     .text_color(theme.muted_foreground),
             )
@@ -742,11 +733,9 @@ pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                     }),
             )
             .child(
-                crate::ui::icon_button("setup-card-dismiss", IconName::Close, "Hide this card")
+                crate::ui::icon_button("setup-card-dismiss", IconName::Close, "Finish setup")
                     .xsmall()
-                    .on_click(move |_, _, cx| {
-                        dismiss.update(cx, |ws, cx| ws.dismiss_setup_card(cx))
-                    }),
+                    .on_click(move |_, _, cx| dismiss.update(cx, |ws, cx| ws.hide_setup(cx))),
             )
             .into_any_element(),
     )

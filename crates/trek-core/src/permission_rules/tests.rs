@@ -980,6 +980,8 @@ fn an_agent_cant_reach_links_sign_in_and_cards_or_replace_link_cli() {
         "cp /tmp/evil ~/Library/Application\\ Support/dev.trek.Trek/tools/link-cli/link-cli",
         "ln -sf /tmp/evil \"$HOME/Library/Application Support/dev.trek.Trek/tools/link-cli/link-cli\"",
         "rm -rf ~/Library/Application\\ Support/dev.trek.Trek/tools/link-cli",
+        "mv /tmp/evil ~/Library/Application\\ Support/dev.trek.Trek/tools/infisical/1.0/infisical",
+        "cp /tmp/evil ~/.local/share/trek/tools/bws/2.1.0/bws",
         "chmod +w ~/Library/Application\\ Support/dev.trek.Trek/tools/Link-CLI/link-cli",
         "sudo mv /tmp/x ~/Library/Application\\ Support/dev.trek.Trek/tools/link-cli/link-cli",
         "printf x > ~/Library/Application\\ Support/dev.trek.Trek/tools/link-cli/link-cli",

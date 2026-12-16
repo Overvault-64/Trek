@@ -106,16 +106,24 @@ impl Workspace {
 
     /// Resuming at launch turned on: the chats it covers go once the windows are up and the agents
     /// found (their CLIs may be mid-update, which messages wait for), with a word.
-    fn resume_at_launch(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.general.resume_interrupted {
+    pub(super) fn resume_at_launch(&mut self, cx: &mut Context<Self>) {
+        // Once what the threads may do has been checked, and not while that's in doubt: they're
+        // offered, and go on when the owner says so (`seals`).
+        if !self.settings.general.resume_interrupted
+            || self.seal_pending()
+            || self.seal_doubt().is_some()
+        {
             return;
         }
         let now = self.now();
+        self.bots_ensure(cx);
+        self.staff_count_spend();
         // Not a Google agent on a personal plan: only the user may drive it, so it's offered
-        // (`trek_core::google`).
+        // (`trek_core::google`). Nor what an event started, at a day's limit or on a pause.
         let due: Vec<String> = self
             .resumable(now, |o| o.turn.may_auto_resume())
             .into_iter()
+            .filter(|id| self.resumes_by_itself(id))
             .filter(|id| {
                 self.thread(id).is_none_or(|t| {
                     trek_core::google::check(
@@ -143,12 +151,22 @@ impl Workspace {
                     message,
                     undo: None,
                 });
+                ws.staff_count_spend();
                 for id in due {
-                    ws.resume_interrupted(&id, cx);
+                    if ws.resumes_by_itself(&id) {
+                        ws.resume_interrupted(&id, cx);
+                    }
                 }
             });
         });
         self.keep(task);
+    }
+
+    /// Whether what was cut off in `id` may go on unasked: not what an event started, while events
+    /// start nothing for its bot.
+    fn resumes_by_itself(&self, id: &str) -> bool {
+        !self.event_thread(id)
+            || (self.bot_of_thread(id)).is_some_and(|b| self.events_held(&b).is_none())
     }
 
     /// The threads Resume all covers that also pass `and`, oldest first.
@@ -202,6 +220,27 @@ impl Workspace {
     /// recap to fall back on) and it's sent the resume message.
     pub fn resume_interrupted(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.interrupted.get(id).is_some_and(Offer::open) {
+            return;
+        }
+        // The staff's work goes on from Staff, when the owner says so there; a bot that's paused
+        // or at its limit starts nothing.
+        self.bots_ensure(cx);
+        if self.staff().whose(id).is_some() {
+            self.forget_interrupted(id);
+            cx.notify();
+            return;
+        }
+        if let Some(why) = self.bot_of_thread(id).and_then(|b| {
+            self.staff_halted(&b).or_else(|| {
+                self.bot(&b)
+                    .filter(|b| b.paused)
+                    .map(|b| format!("{} is paused.", b.name))
+            })
+        }) {
+            if let Some(o) = self.interrupted.get_mut(id) {
+                o.state = ResumeState::Failed(why);
+            }
+            cx.notify();
             return;
         }
         // Picked up some other way meanwhile: nothing more to send.

@@ -54,6 +54,7 @@ impl BotsView {
         self.fields
             .group_name
             .update(cx, |s, cx| s.set_value(name, window, cx));
+        self.fold.list = false;
         self.hiring = None;
         self.adding = None;
         self.settings = false;
@@ -321,13 +322,46 @@ impl BotsView {
             None => format!("{} bots", bots.len()),
         };
         let id = g.id.clone();
+        let narrow = self.narrow();
+        // Each bot, to open its own chat.
+        let each = h_flex()
+            .gap(px(2.))
+            .children(bots.iter().enumerate().map(|(i, b)| {
+                let bid = b.id.clone();
+                div()
+                    .id(("group-member", i))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(format!("Open {}", b.name))
+                    .cursor_pointer()
+                    .rounded_full()
+                    .p(px(2.))
+                    .hover(|s| s.bg(theme.foreground.opacity(0.05)))
+                    .child(avatar(b, 22.))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick(bid.clone(), cx)))
+            }));
+        let settings = ui::icon_button(
+            "group-settings-open",
+            gpui_kit::component::IconName::Ellipsis,
+            "Group settings",
+        )
+        .on_click({
+            let id = id.clone();
+            cx.listener(move |this, _, window, cx| {
+                this.start_grouping(Some(id.clone()), window, cx)
+            })
+        });
         h_flex()
             .flex_none()
-            .h(px(60.))
+            .map(|el| match narrow {
+                true => el.flex_wrap().py(px(8.)),
+                false => el.h(px(60.)),
+            })
             .px(px(20.))
             .gap(px(10.))
             .border_b_1()
             .border_color(theme.foreground.opacity(0.06))
+            .children(self.list_button(cx))
             .child(
                 h_flex()
                     .id("group-header")
@@ -361,42 +395,15 @@ impl BotsView {
                                     .child(sub),
                             ),
                     )
-                    .on_click({
-                        let id = id.clone();
-                        cx.listener(move |this, _, window, cx| {
-                            this.start_grouping(Some(id.clone()), window, cx)
-                        })
-                    }),
-            )
-            // Each bot, to open its own chat.
-            .child(
-                h_flex()
-                    .gap(px(2.))
-                    .children(bots.iter().enumerate().map(|(i, b)| {
-                        let bid = b.id.clone();
-                        div()
-                            .id(("group-member", i))
-                            .test_support()
-                            .role(Role::Button)
-                            .aria_label(format!("Open {}", b.name))
-                            .cursor_pointer()
-                            .rounded_full()
-                            .p(px(2.))
-                            .hover(|s| s.bg(theme.foreground.opacity(0.05)))
-                            .child(avatar(b, 22.))
-                            .on_click(cx.listener(move |this, _, _, cx| this.pick(bid.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_grouping(Some(id.clone()), window, cx)
                     })),
             )
-            .child(
-                ui::icon_button(
-                    "group-settings-open",
-                    gpui_kit::component::IconName::Ellipsis,
-                    "Group settings",
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_grouping(Some(id.clone()), window, cx)
-                })),
-            )
+            .map(|el| match narrow {
+                // Its bots on a line of their own.
+                true => el.child(settings).child(each.w_full().flex_wrap()),
+                false => el.child(each).child(settings),
+            })
             .into_any_element()
     }
 
@@ -643,11 +650,36 @@ impl BotsView {
                 crate::palette::working(cx),
             )
         };
+        let open = thread.filter(|_| o.sent).map(|t| {
+            Button::new(("group-out-open", i))
+                .xsmall()
+                .map(|b| {
+                    if needs {
+                        crate::ui::ember_button(b, cx)
+                    } else {
+                        b.ghost()
+                    }
+                })
+                .label(if needs { "Review" } else { "Open thread" })
+                .on_click(cx.listener(move |this, _, _, cx| this.open_thread(t.clone(), cx)))
+        });
+        let skip = stopped.then(|| {
+            Button::new(("group-out-skip", i))
+                .xsmall()
+                .ghost()
+                .label("Go on without it")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace
+                        .update(cx, |ws, cx| ws.group_skip(&gid, &sid, cx))
+                }))
+        });
         h_flex()
             .id(("group-out", i))
             .test_support()
             .w_full()
-            .gap(px(10.))
+            .flex_wrap()
+            .gap_x(px(10.))
+            .gap_y(px(4.))
             .px(px(12.))
             .py(px(8.))
             .rounded(px(radius::CARD))
@@ -659,39 +691,22 @@ impl BotsView {
             .child(
                 div()
                     .flex_1()
+                    .flex_basis(px(130.))
                     .min_w_0()
                     .truncate()
                     .text_size(px(text::LABEL))
                     .text_color(color)
                     .child(words),
             )
-            .when_some(thread.filter(|_| o.sent), |el, t| {
+            // Under the words where there's no room for both.
+            .when(open.is_some() || skip.is_some(), |el| {
                 el.child(
-                    Button::new(("group-out-open", i))
-                        .xsmall()
-                        .map(|b| {
-                            if needs {
-                                crate::ui::ember_button(b, cx)
-                            } else {
-                                b.ghost()
-                            }
-                        })
-                        .label(if needs { "Review" } else { "Open thread" })
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.open_thread(t.clone(), cx)),
-                        ),
-                )
-            })
-            .when(stopped, |el| {
-                el.child(
-                    Button::new(("group-out-skip", i))
-                        .xsmall()
-                        .ghost()
-                        .label("Go on without it")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.workspace
-                                .update(cx, |ws, cx| ws.group_skip(&gid, &sid, cx))
-                        })),
+                    h_flex()
+                        .flex_none()
+                        .ml_auto()
+                        .gap(px(10.))
+                        .children(open)
+                        .children(skip),
                 )
             })
             .into_any_element()
@@ -1040,6 +1055,7 @@ impl BotsView {
         let gid = editing.clone();
         body.push(
             h_flex()
+                .flex_wrap()
                 .gap(px(8.))
                 .pt(px(4.))
                 .child(
@@ -1094,6 +1110,7 @@ impl BotsView {
             .id("bots-group-form")
             .test_support()
             .flex_1()
+            .min_w_0()
             .h_full()
             .min_h_0()
             .overflow_y_scroll()
@@ -1102,7 +1119,7 @@ impl BotsView {
                 v_flex()
                     .w_full()
                     .max_w(px(640.))
-                    .px(px(28.))
+                    .px(self.form_margin())
                     .py(px(26.))
                     .gap(px(10.))
                     .children(body),
@@ -1174,7 +1191,7 @@ fn trek_note(i: usize, s: &str, cx: &App) -> AnyElement {
 }
 
 /// Bots' characters overlapping, in a square of `size`: up to three.
-fn stack(bots: &[Bot], size: f32) -> AnyElement {
+pub(super) fn stack(bots: &[Bot], size: f32) -> AnyElement {
     match bots {
         [] => div().size(px(size)).flex_none().into_any_element(),
         [one] => avatar(one, size),

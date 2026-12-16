@@ -47,7 +47,7 @@ struct CommandPicker: View {
 
     private func row(_ c: CommandInfo) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol(c))
+            Image(symbol: symbol(c))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(c.trek == true ? Trek.accent : Trek.muted)
                 .frame(width: 26, height: 26)
@@ -77,8 +77,8 @@ struct CommandPicker: View {
 
     private func symbol(_ c: CommandInfo) -> String {
         switch c.kind {
-        case .skill: "sparkles"
-        case .agent: "person.2"
+        case .skill: TrekSymbol.skills
+        case .agent: TrekSymbol.agents
         case .command: c.trek == true ? "mountain.2" : "slash.circle"
         }
     }

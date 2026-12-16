@@ -3,8 +3,7 @@
    and the computer's own look all draw them; marks wear the status and series colours, text the
    text colours. */
 
-.viz,
-.viz-refused {
+.viz {
   --viz-hair: color-mix(in srgb, var(--fg) 10%, transparent);
   --viz-grid: color-mix(in srgb, var(--fg) 6%, transparent);
   --viz-card: color-mix(in srgb, var(--fg) 2.2%, var(--bg));
@@ -18,8 +17,7 @@
   --viz-sheen: rgb(255 255 255 / 0.07);
 }
 
-:root[data-scheme='light'] .viz,
-:root[data-scheme='light'] .viz-refused {
+:root[data-scheme='light'] .viz {
   --viz-hair: color-mix(in srgb, var(--fg) 11%, transparent);
   --viz-grid: color-mix(in srgb, var(--fg) 7%, transparent);
   --viz-card: var(--bg);
@@ -97,6 +95,7 @@
 }
 
 .viz-title {
+  overflow-wrap: anywhere;
   flex: 1;
   min-width: 0;
   font-size: 15px;
@@ -111,6 +110,7 @@
 
 /* `.viz` first: the answer's own `.md p`, `.md table` and `.md hr` would win otherwise. */
 .viz .viz-summary {
+  overflow-wrap: anywhere;
   margin: 3px 14px 0 48px;
   font-size: 13px;
   line-height: 1.4;
@@ -119,6 +119,57 @@
 
 .viz .sr {
   margin: 0;
+}
+
+/* Its block gave no title: the picture's kind, quietly. */
+.viz-title.unnamed {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* What was left out of the picture, or drawn another way. */
+.viz .viz-note {
+  margin: -4px 14px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.viz-whole {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.viz-scroll {
+  overflow: auto;
+  scrollbar-width: none;
+  outline-offset: -2px;
+}
+
+/* More rows than an answer has room for: they scroll rather than run on down it. */
+.viz-scroll.long {
+  max-height: 480px;
+}
+
+.viz-plain {
+  max-height: 340px;
+}
+
+.viz .viz-plain pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .viz-actions {
@@ -205,6 +256,7 @@
 }
 
 .viz-caption {
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--muted);
 }
@@ -237,7 +289,8 @@
   border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
   box-shadow: 0 5px 18px rgb(0 0 0 / 0.45);
   font-size: 12px;
-  white-space: nowrap;
+  max-width: 70%;
+  overflow-wrap: anywhere;
   pointer-events: none;
   animation: viz-pop 0.16s ease-out;
 }
@@ -295,6 +348,84 @@
   background: none;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* ---------------------------------------------------------------- A page (page-card.js) */
+
+.viz-page .viz-head {
+  padding: 12px 14px 12px;
+}
+
+.viz-page .viz-kind {
+  align-self: flex-start;
+}
+
+.viz-page-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: -8px 14px 0 48px;
+  padding-bottom: 10px;
+}
+
+.viz .viz-page-foot p {
+  flex: 1 1 220px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.viz-page-foot .viz-csv {
+  margin: 0;
+  padding: 4px 0;
+}
+
+.viz-code {
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 10px;
+}
+
+.viz-code[hidden] {
+  display: none;
+}
+
+.viz .viz-code pre {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--viz-edge);
+  border-radius: 8px;
+  background: var(--viz-inset);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.viz-words {
+  padding: 12px 14px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.viz .viz-words p {
+  margin: 0 0 6px;
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.viz .viz-words p:last-child {
+  margin: 0;
 }
 
 /* ---------------------------------------------------------------- Bar */
@@ -407,6 +538,7 @@
 }
 
 .viz-chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -417,6 +549,12 @@
   background: transparent;
   color: color-mix(in srgb, var(--fg) 85%, transparent);
   font-size: 12px;
+}
+
+.viz-chip span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .viz-chip.off {
@@ -496,6 +634,13 @@
 
 .viz-line-x span {
   font-size: 11px;
+}
+
+.viz-line-x span,
+.viz-tl-axis span {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .viz-line-x span.first {
@@ -582,6 +727,9 @@
 }
 
 .viz-donut-value {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 21px;
   font-weight: 650;
   color: var(--fg-strong);
@@ -633,6 +781,10 @@
 .viz-donut-num {
   font-size: 12.5px;
   color: color-mix(in srgb, var(--fg) 85%, transparent);
+  max-width: 45%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .viz-donut-pct {
@@ -688,7 +840,15 @@
   max-width: 100%;
 }
 
+.viz-tile-value.long {
+  font-size: 17px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .viz-delta {
+  max-width: 100%;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -735,12 +895,26 @@
 
 .viz-table-wrap {
   padding: 0 4px 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
+}
+
+/* Faded at the right while there's more table that way, and only then: a table that fits has no
+   scroll to run this by. */
+@supports (animation-timeline: scroll()) {
+  .viz-table-wrap {
+    animation: viz-more linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+
+@keyframes viz-more {
+  0%,
+  95% {
+    mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+  }
+
+  100% {
+    mask-image: linear-gradient(90deg, #000 100%, transparent);
+  }
 }
 
 .viz table.viz-table {
@@ -773,6 +947,7 @@
   overflow-wrap: normal;
 }
 
+.viz .viz-table th.wrap,
 .viz .viz-table td.wrap {
   min-width: 200px;
   max-width: 250px;
@@ -788,7 +963,7 @@
   border-top: 1px solid var(--viz-grid);
 }
 
-.viz-table .num {
+.viz .viz-table .num {
   text-align: right;
   white-space: nowrap;
 }
@@ -821,6 +996,10 @@
   overflow: hidden;
 }
 
+.viz-heat-x.apart {
+  text-align: left;
+}
+
 .viz-heat-y {
   padding-right: 8px;
   font-size: 12px;
@@ -844,6 +1023,10 @@
   font-size: 11px;
   color: rgb(0 0 0 / 0.8);
   cursor: pointer;
+}
+
+.viz-cell.none {
+  box-shadow: inset 0 0 0 1px var(--viz-grid);
 }
 
 .viz-cell.light {
@@ -1037,17 +1220,18 @@
   background: var(--c);
 }
 
+.viz-milestone i {
+  flex: none;
+}
+
 .viz-milestone span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--t);
 }
 
 /* ---------------------------------------------------------------- Flow */
-
-.viz-flow {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
 
 .viz-flow-canvas {
   position: relative;
@@ -1239,6 +1423,7 @@
 }
 
 .viz-layer-detail {
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.4;
   color: var(--muted);
@@ -1260,11 +1445,17 @@
   line-height: 18px;
   color: color-mix(in srgb, var(--fg) 82%, transparent);
   white-space: nowrap;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------------------------------------------------------------- Mockup */
 
 .viz-mock {
+  max-height: 3600px;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1576,6 +1767,10 @@
   left: 17px;
 }
 
+.mk-switch.on.accent i {
+  background: var(--on-accent);
+}
+
 .mk-progress {
   display: flex;
   flex-direction: column;
@@ -1840,7 +2035,7 @@
   padding: 14px;
 }
 
-/* ---------------------------------------------------------------- Still arriving, and refused */
+/* ---------------------------------------------------------------- Still arriving */
 
 .viz-stub {
   display: inline-block;
@@ -1937,34 +2132,6 @@
 
 .viz-sk-tiles .c {
   width: 44px;
-}
-
-.viz-refused {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 4px 0 6px;
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--fg) 4%, transparent);
-  border: 1px solid var(--viz-hair);
-  font-family: var(--font);
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-
-:root[data-scheme='light'] .viz-refused {
-  background: color-mix(in srgb, var(--fg) 4%, transparent);
-}
-
-.viz-refused .viz-ico {
-  margin-top: 2px;
-  color: var(--caution);
-}
-
-.viz-refused + pre {
-  margin-top: 0;
 }
 
 /* ---------------------------------------------------------------- Picked and dimmed */

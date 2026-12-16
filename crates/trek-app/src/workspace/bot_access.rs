@@ -11,7 +11,11 @@
 //! - every call a bot makes to one of the owner's connections ([`Workspace::bot_ruling`]):
 //!   reads and changes go ahead; sending, submitting, deleting, spending and sharing wait on the
 //!   owner's card every time, never for the session nor answered by a level; a tool Trek can't
-//!   read is blocked, and so is handing in school work (`trek_core::staff`);
+//!   read is blocked, and so is handing in school work (`trek_core::staff`). What it was given is
+//!   looked at again after the yes. A change to a calendar's event shows the event as it is, and
+//!   what a calendar says reaches the bot quoted (`trek_core::ground::elsewhere`);
+//! - no command of a bot's drives the owner's messages, contacts, calendar or reminders, nor does
+//!   its Computer use open Messages (`permission_rules::own_apps`, [`KEPT_OFF`]);
 //! - bots made before this are moved to the safe set once, with a line in each one's Activity
 //!   saying what changed ([`Workspace::bots_move_to_own_access`]).
 
@@ -23,6 +27,9 @@ use std::time::{Duration, Instant};
 use trek_agents::Decision;
 use trek_core::bots::Platform;
 use trek_core::bots::access::{self, Access, Conn};
+use trek_core::desk;
+use trek_core::ground::elsewhere::{self, Look, Now};
+use trek_core::permission_rules::{PermissionRule, own_apps};
 use trek_core::staff::{self, Class};
 
 /// How long a bot's card waits for the owner before the call is given up.
@@ -31,9 +38,75 @@ pub(super) const ASK_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long an agent may wait on one call of a bot's connection: the card, then the call.
 pub(super) const TOOL_TIMEOUT_SECS: u64 = 20 * 60;
 
+/// The apps a bot's Computer use is kept off, as `trek_ipc::ENV_COMPUTER_KEEP_OFF` has them:
+/// the owner's Messages, Contacts, Calendar and Reminders, which a bot has tools for that ask; the
+/// iPhone on the Mac's screen, which has all of them and Trek's own cards, and calls;
+/// whatever runs a command or a script, where its rules for commands aren't read; and macOS's own
+/// questions, which are the owner's to answer. By each name macOS may show for them.
+pub(super) static KEPT_OFF: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let mut names: Vec<String> = KEPT_OFF_APPS.iter().map(|a| a.to_string()).collect();
+    for path in KEPT_OFF_SYSTEM {
+        let own = path.rsplit('/').next().unwrap_or(path);
+        let shown = crate::system::app_shown_name(path).unwrap_or_default();
+        names.extend([own, &shown].map(|n| n.trim_end_matches(".app").to_string()));
+    }
+    names.join("/")
+});
+
+/// macOS's own, which go by another name in another language.
+const KEPT_OFF_SYSTEM: &[&str] = &[
+    "/System/Applications/Messages.app",
+    "/System/Applications/Contacts.app",
+    "/System/Applications/Calendar.app",
+    "/System/Applications/Reminders.app",
+    "/System/Applications/iPhone Mirroring.app",
+    "/System/Applications/FaceTime.app",
+    "/System/Applications/Phone.app",
+    "/System/Applications/Shortcuts.app",
+    "/System/Applications/Automator.app",
+    "/System/Applications/Utilities/Terminal.app",
+    "/System/Applications/Utilities/Script Editor.app",
+    "/System/Library/CoreServices/Spotlight.app",
+    "/System/Library/CoreServices/NotificationCenter.app",
+    "/System/Library/CoreServices/UserNotificationCenter.app",
+];
+
+const KEPT_OFF_APPS: &[&str] = &[
+    "com.apple.MobileSMS",
+    "com.apple.AddressBook",
+    "com.apple.iCal",
+    "com.apple.reminders",
+    "com.apple.ScreenContinuity",
+    "com.apple.FaceTime",
+    "com.apple.mobilephone",
+    "com.apple.shortcuts",
+    "com.apple.Automator",
+    "com.apple.Terminal",
+    "com.apple.ScriptEditor2",
+    "com.apple.Spotlight",
+    "Notification Center",
+    "Notification Centre",
+    "SecurityAgent",
+    "iTerm",
+    "iTerm2",
+    "com.googlecode.iterm2",
+    "Ghostty",
+    "com.mitchellh.ghostty",
+    "Warp",
+    "dev.warp.Warp-Stable",
+    "kitty",
+    "net.kovidgoyal.kitty",
+    "Alacritty",
+    "org.alacritty",
+    "WezTerm",
+    "wezterm-gui",
+    "com.github.wez.wezterm",
+    "Hyper",
+    "co.zeit.hyper",
+];
+
 /// What the card says about why it asks every time.
-pub const EVERY_CALL_REASON: &str =
-    "Bots ask you every time before they send, submit, delete, spend or share";
+pub const EVERY_CALL_REASON: &str = "what a bot sends, submits, deletes, buys or shares";
 
 /// Whether the card `request_id` sends something in the owner's name, so it's answered in Trek
 /// on the Mac or phone only, never from a bot's chat (docs/bot-staff-plan.md, D4).
@@ -47,6 +120,33 @@ pub struct BotOfThread {
     pub id: String,
     pub name: String,
     pub access: Access,
+    /// It may only read with its connections, here (the staff's lead, `super::bot_staff`).
+    pub reads_only: bool,
+    /// No Allow rule of the owner's, in Trek or in the agent's settings, answers for them here
+    /// (`trek_agents::BotSession::asks_all`).
+    pub asks_all: bool,
+    /// Its session is kept off the web (`trek_agents::BotSession::offline`).
+    pub offline: bool,
+    /// Its agent's own web search needs no yes (`trek_agents::BotSession::searches`).
+    pub searches: bool,
+}
+
+impl BotOfThread {
+    /// The rules its sessions are held to before the owner's: its own, and Trek's for every bot.
+    pub fn rules(&self) -> Vec<PermissionRule> {
+        let mut rules = self.access.rules.clone();
+        rules.push(own_apps::rule());
+        rules.extend(own_apps::asks());
+        rules.extend(own_apps::files());
+        let has = |server| self.access.has(Conn::named(server));
+        if has(desk::PROFILE) {
+            rules.push(own_apps::push());
+        }
+        if has(desk::JOBS) {
+            rules.push(own_apps::pages());
+        }
+        rules
+    }
 }
 
 /// What Trek says to one of a bot's calls to a connection.
@@ -69,6 +169,13 @@ const CARD_SHOWN: usize = 6000;
 
 /// What a bot's call too long for its card is refused with.
 pub const TOO_LONG: &str = "That call is too long for the owner's approval card to show whole, and they can't allow what they can't read, so nothing was done. Send less at once (a shorter body, fewer people).";
+
+/// What sending a draft by its id alone is refused with: the card couldn't say who gets it or
+/// what it says, and either could change after the yes.
+pub const DRAFT_UNSEEN: &str = "Trek can't show the owner who that draft goes to or what it says, so it wasn't sent. Send the message itself, with who it's to and its whole text.";
+
+/// What a card opens with when the call sends something and names nobody.
+const WHO_UNSAID: &str = "This call doesn't say who gets it.";
 
 /// Arguments that say whom a call reaches: the card shows them first.
 const WHOM: &[&str] = &[
@@ -149,11 +256,31 @@ pub struct Offered {
     pub kind: Option<(&'static str, &'static str)>,
     /// Who it's signed in as, where the sign-in said.
     pub account: Option<String>,
+    /// Mail is read with it, whatever it's called (`staff::reaches_mail`).
+    pub mail: bool,
+}
+
+/// One of a bot's calls waiting on the owner.
+pub(super) struct Asked {
+    pub thread: String,
+    pub bot: BotOfThread,
+    pub server: String,
+    /// What it calls, for its Activity.
+    pub tool: String,
+    pub kind: staff::Outward,
+    pub title: String,
+    pub detail: String,
 }
 
 /// Trek's ruling on `bot`'s call of `tool` on connection `server` (the owner's, by the name a
-/// session gives it).
-pub fn ruling(bot: &BotOfThread, conn: Conn, tool: &str, arguments: &Value) -> BotRuling {
+/// session gives it). `about`: the calendar's event it would change, as it is now.
+pub fn ruling(
+    bot: &BotOfThread,
+    conn: Conn,
+    tool: &str,
+    arguments: &Value,
+    about: Option<&Now>,
+) -> BotRuling {
     let server = conn.name;
     if !bot.access.has(conn) {
         return BotRuling::Refuse(format!(
@@ -162,12 +289,75 @@ pub fn ruling(bot: &BotOfThread, conn: Conn, tool: &str, arguments: &Value) -> B
             access::shown_name(server)
         ));
     }
-    match staff::classify(server, tool, arguments) {
-        Class::Read | Class::Change => BotRuling::Pass,
-        Class::Ask(kind) => match card_detail(server, tool, arguments) {
+    let class = staff::classify_of(server, conn.kind, tool, arguments);
+    // A page is asked for by its address, and whoever keeps it reads that: from a bot that has
+    // what's the owner's beside what others wrote, the owner sees it first.
+    let reads = class == Class::Read || !bot.reads_only;
+    if bot.asks_all && reads && staff::carries_address(class, arguments) {
+        return match card_detail(server, tool, arguments)
+            .filter(|d| d.chars().count() <= CARD_SHOWN + 500)
+        {
+            Some(d) => BotRuling::Ask {
+                kind: staff::Outward::Send,
+                title: format!(
+                    "{} wants to open an address with {}",
+                    bot.name,
+                    access::shown_name(server)
+                ),
+                detail: format!(
+                    "The address is sent out, so check that nothing of yours is in it.\n\n{d}"
+                ),
+            },
+            None => BotRuling::Refuse(TOO_LONG.to_string()),
+        };
+    }
+    match class {
+        Class::Read => BotRuling::Pass,
+        Class::Change | Class::Ask(_) if bot.reads_only => BotRuling::Refuse(format!(
+            "{} only reads while it leads the staff. Hand this to the bot whose work it is.",
+            bot.name
+        )),
+        Class::Change => BotRuling::Pass,
+        Class::Ask(staff::Outward::Send)
+            if about.is_none()
+                && !staff::names_recipients(arguments)
+                && staff::words(tool)
+                    .iter()
+                    .any(|w| w == "draft" || w == "drafts") =>
+        {
+            BotRuling::Refuse(DRAFT_UNSEEN.to_string())
+        }
+        Class::Ask(kind) => match card_detail(server, tool, arguments)
+            .map(|d| {
+                let unsaid = kind == staff::Outward::Send
+                    && about.is_none()
+                    && !staff::names_recipients(arguments);
+                match unsaid {
+                    true => format!("{WHO_UNSAID}\n\n{d}"),
+                    false => d,
+                }
+            })
+            .map(|d| match about {
+                // What Trek has to say about it comes first, where it's always in sight.
+                Some(now) => format!("{}\n\n{d}\n\nThe event now:\n{}", now.head, now.lines),
+                None => d,
+            })
+            .filter(|d| d.chars().count() <= CARD_SHOWN + 500)
+        {
             Some(detail) => BotRuling::Ask {
-                kind,
-                title: format!("{} wants to {}", bot.name, kind.doing()),
+                // With other people on the event, a change to it reaches them.
+                kind: match about.is_some_and(|n| n.others) {
+                    true => staff::Outward::Send,
+                    false => kind,
+                },
+                title: format!(
+                    "{} wants to {}",
+                    bot.name,
+                    match about.is_some_and(|n| n.others) {
+                        true => "change an event with other people on it",
+                        false => kind.doing(),
+                    }
+                ),
                 detail,
             },
             None => BotRuling::Refuse(TOO_LONG.to_string()),
@@ -181,26 +371,60 @@ impl Workspace {
     /// The Trek bot thread `thread` works for: one of its own conversations (its chat, a run of
     /// its routine, a chat app's), or its part in a group.
     pub fn thread_bot(&self, thread: &str) -> Option<BotOfThread> {
-        let b = self.bot(&self.bot_of_thread(thread)?)?;
-        let t = b.trek.as_ref()?;
-        Some(BotOfThread {
+        // One Muse started (`super::muse_control`) keeps to the safe set till the person lets it
+        // have more: with Muse gone from Trek too.
+        if self.held_for_muse(thread) {
+            let muse = self.muse_bot();
+            return Some(BotOfThread {
+                id: muse.map(|b| b.id.clone()).unwrap_or_default(),
+                name: muse.map_or_else(|| "Muse".into(), |b| b.name.clone()),
+                access: Access::safe(),
+                reads_only: false,
+                asks_all: false,
+                offline: false,
+                searches: false,
+            });
+        }
+        let id = self.bot_of_thread(thread)?;
+        let Some((b, t)) = self.bot(&id).and_then(|b| Some((b, b.trek.as_ref()?))) else {
+            // Its bot is gone, and what it was given with it: never an ordinary thread, which
+            // would have everything of the owner's.
+            return Some(BotOfThread {
+                id,
+                name: "A bot that was removed".into(),
+                access: Access::safe(),
+                reads_only: true,
+                asks_all: true,
+                offline: true,
+                searches: false,
+            });
+        };
+        let mut bot = BotOfThread {
             id: b.id.clone(),
             name: b.name.clone(),
             access: t.access.clone().unwrap_or_default(),
-        })
+            reads_only: false,
+            asks_all: false,
+            offline: false,
+            searches: false,
+        };
+        self.staff_access(thread, &mut bot);
+        self.events_access(thread, &mut bot);
+        self.desk_access(thread, &mut bot);
+        Some(bot)
     }
 
     /// The kind of the owner's connection `name`, when it's a listed integration (each Gmail
     /// account the owner adds is a connection of kind `gmail`): what a bot's grant of a kind
-    /// covers.
+    /// covers. One that isn't listed has a kind when it's a mailbox (`staff::mail_kind`), which no
+    /// grant names.
     pub fn connection_kind(&self, name: &str) -> Option<&'static str> {
         self.settings
             .tools
             .mcp_servers
             .iter()
             .find(|s| s.name == name)
-            .and_then(trek_core::mcp_catalog::of)
-            .map(|e| e.id)
+            .and_then(trek_core::mcp_catalog::kind_of)
     }
 
     /// Connection `name` as a bot's grants are checked against it.
@@ -222,6 +446,9 @@ impl Workspace {
             "trek-simulator" => tools.simulator && trek_core::detect::has_simulator(),
             "trek-video" => tools.video,
             n if n == trek_core::app_store_connect::SERVER => self.app_store_connect_tools(),
+            trek_core::ground::SCHOOL | desk::CV | desk::JOBS => true,
+            desk::PROFILE => self.github_ready(),
+            n if trek_core::ground::part(n).is_some() => crate::apple::available(),
             _ => false,
         };
         let mut out: Vec<Offered> = access::TREK_TOOLS
@@ -233,6 +460,7 @@ impl Workspace {
                 trek: true,
                 kind: None,
                 account: None,
+                mail: false,
             })
             .collect();
         out.extend(
@@ -246,6 +474,7 @@ impl Workspace {
                     trek: false,
                     kind: trek_core::mcp_catalog::of(s).map(|e| (e.id, e.name)),
                     account: Some(s.signed_in_as.clone()).filter(|a| !a.is_empty()),
+                    mail: staff::reaches_mail(&s.name, trek_core::mcp_catalog::kind_of(s)),
                 }),
         );
         out
@@ -258,6 +487,8 @@ impl Workspace {
             .bot_connections_offered()
             .into_iter()
             .map(|o| o.name)
+            // These came after access did: no bot had them before.
+            .filter(|n| !trek_core::ground::is_server(n) && !desk::is_server(n))
             .collect();
         let level = self.draft_prefs.hand_holding;
         let mut moved = vec![];
@@ -288,6 +519,8 @@ impl Workspace {
     /// account added may be given its name (`mcp_catalog::Entry::another_account`) and a grant
     /// was for the account it was then. A grant of every account of its kind stays.
     pub fn bots_forget_connection(&mut self, name: &str) {
+        // With a grant of every account too.
+        self.events_forget_mailbox(name);
         let mut changed = vec![];
         for b in self.bots.bots.iter_mut() {
             if let Some(a) = b.trek.as_mut().and_then(|t| t.access.as_mut())
@@ -301,6 +534,9 @@ impl Workspace {
         }
         self.bots_save();
         for id in changed {
+            for thread in self.bot_every_thread(&id) {
+                self.staff_end_session(&thread);
+            }
             self.bot_note(
                 &id,
                 format!("No longer has {name}: it was removed from Connections"),
@@ -317,24 +553,55 @@ impl Workspace {
         if t.access.as_ref() == Some(&access) {
             return;
         }
-        let level_changed = t.access.as_ref().map(|a| a.level()) != Some(access.level());
-        t.access = Some(access.clone());
+        let before = t.access.replace(access.clone());
+        let level = self.bot_level(&access);
+        let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
+        self.events_access_changed(id);
         self.bots_save();
         self.bot_note(id, "Changed its access", false);
-        // Its threads run at its level from their next message: the ones open now move too.
         if level_changed {
-            let threads: Vec<String> = self
-                .bot(id)
-                .and_then(|b| b.trek.as_ref())
-                .map(|t| t.threads.clone())
-                .unwrap_or_default();
-            for thread in threads {
-                if self.thread(&thread).is_some() {
-                    self.mutate_thread(&thread, cx, |t| t.hand_holding = access.level());
-                }
+            self.bot_threads_level(id, cx);
+        }
+        // A session open now was started with what it had: it ends, at once or with its turn, and
+        // the next message starts one with what it has now. What was taken away stops at once.
+        let lost =
+            before.is_some_and(|b| (b.connections.iter()).any(|g| !access.connections.contains(g)));
+        self.bot_sessions_end(id, lost, cx);
+        cx.notify();
+    }
+
+    /// Bot `id` is something else now than its sessions started with (`seals`): its threads move
+    /// to its level, and they start again.
+    pub(super) fn bot_access_moved(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.bot_threads_level(id, cx);
+        self.bot_sessions_end(id, true, cx);
+    }
+
+    /// Its threads run at its level from their next message: the ones open now move too.
+    fn bot_threads_level(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(trek) = self.bot(id).and_then(|b| b.trek.as_ref()) else {
+            return;
+        };
+        let Some(level) = trek.access.as_ref().map(|a| self.bot_level(a)) else {
+            return;
+        };
+        for thread in trek.threads.clone() {
+            if self.thread(&thread).is_some() {
+                let level = self.thread_bot(&thread).map_or(level, |b| b.access.level());
+                self.mutate_thread(&thread, cx, |t| t.hand_holding = level);
             }
         }
-        cx.notify();
+    }
+
+    /// `now`: what it's doing stops too.
+    fn bot_sessions_end(&mut self, id: &str, now: bool, cx: &mut Context<Self>) {
+        for thread in self.bot_every_thread(id) {
+            if now {
+                self.staff_interrupt(&thread, cx);
+                self.retire_ipc_session(&thread);
+            }
+            self.staff_end_session(&thread);
+        }
     }
 
     /// Why a bot's thread may not use Trek's tool server `server` (the Browser, the iPhone, App
@@ -371,6 +638,16 @@ impl Workspace {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        // The event it would change, as `trek-mcp` read it. It can't be asked about unseen.
+        let about = call.params.get("about").and_then(elsewhere::now);
+        if about.is_none()
+            && elsewhere::look(&server, &tool, &arguments) != Look::Nothing
+            && let Class::Ask(_) =
+                staff::classify_of(&server, self.connection_kind(&server), &tool, &arguments)
+        {
+            let _ = reply.try_send(Reply::Done(Err(elsewhere::UNSEEN.into())));
+            return;
+        }
         let thread = call.thread.clone();
         self.bot_ruled(
             &thread,
@@ -378,6 +655,7 @@ impl Workspace {
             &server,
             &tool,
             &arguments,
+            about.as_ref(),
             cx,
             move |allowed| {
                 let _ = reply.try_send(Reply::Done(allowed.map(|()| json!({}))));
@@ -395,16 +673,18 @@ impl Workspace {
         detail: String,
         cx: &mut Context<Self>,
     ) -> (String, async_channel::Receiver<Decision>) {
-        // Sending in the owner's name is answered on the Mac or the phone only (D4).
-        let prefix = match kind {
-            staff::Outward::Send => super::browser_use::BOT_SEND_PREFIX,
-            _ => super::browser_use::BOT_PREFIX,
+        // Sending in the owner's name is answered on the Mac or the phone only (D4), and so is
+        // their calendar.
+        let prefix = match kind.mac_and_phone_only() {
+            true => super::browser_use::BOT_SEND_PREFIX,
+            false => super::browser_use::BOT_PREFIX,
         };
         self.browser_ask_as(prefix, thread, title, detail, cx)
     }
 
     /// Rule on `bot`'s call, raising the card where it asks, then `go` with the outcome: `Ok`
     /// to go ahead, else why not (for the agent).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn bot_ruled(
         &mut self,
         thread: &str,
@@ -412,33 +692,85 @@ impl Workspace {
         server: &str,
         tool: &str,
         arguments: &Value,
+        about: Option<&Now>,
         cx: &mut Context<Self>,
         go: impl FnOnce(Result<(), String>) + 'static,
     ) {
-        let (kind, title, detail) = match ruling(bot, self.conn(server), tool, arguments) {
-            BotRuling::Pass => return go(Ok(())),
+        match ruling(bot, self.conn(server), tool, arguments, about) {
+            BotRuling::Pass => go(Ok(())),
             BotRuling::Refuse(why) => {
-                tracing::info!("bot {}: refused {server} {tool}", bot.id);
-                self.bot_note(
-                    &bot.id,
-                    format!("Blocked {tool} on {}: {why}", access::shown_name(server)),
-                    true,
-                );
-                cx.notify();
-                return go(Err(why));
+                self.bot_refused(bot, server, tool, &why, cx);
+                go(Err(why))
             }
             BotRuling::Ask {
                 kind,
                 title,
                 detail,
-            } => (kind, title, detail),
-        };
-        if self.thread(thread).is_none() {
+            } => self.bot_card(
+                Asked {
+                    thread: thread.to_string(),
+                    bot: bot.clone(),
+                    server: server.to_string(),
+                    tool: tool.to_string(),
+                    kind,
+                    title,
+                    detail,
+                },
+                cx,
+                go,
+            ),
+        }
+    }
+
+    /// A call of `bot`'s was refused: its Activity says so.
+    pub(super) fn bot_refused(
+        &mut self,
+        bot: &BotOfThread,
+        server: &str,
+        tool: &str,
+        why: &str,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::info!("bot {}: refused {server} {tool}", bot.id);
+        self.bot_note(
+            &bot.id,
+            format!("Blocked {tool} on {}: {why}", access::shown_name(server)),
+            true,
+        );
+        cx.notify();
+    }
+
+    /// Why `asked` can't go ahead any more though the owner said yes: its thread, its bot or what
+    /// it was given is gone, or it only reads now.
+    fn bot_no_longer(&self, asked: &Asked) -> Option<String> {
+        let gone = "This bot's access changed while the card was up, so nothing was done.";
+        let now = self
+            .thread_bot(&asked.thread)
+            .filter(|_| self.thread(&asked.thread).is_some());
+        let still = now.is_some_and(|b| {
+            b.id == asked.bot.id && !b.reads_only && b.access.has(self.conn(&asked.server))
+        });
+        (!still).then(|| gone.to_string())
+    }
+
+    /// Put `asked` on a card and `go` with the owner's answer: `Ok` to go ahead with exactly
+    /// what the card showed, if the bot may still.
+    pub(super) fn bot_card(
+        &mut self,
+        asked: Asked,
+        cx: &mut Context<Self>,
+        go: impl FnOnce(Result<(), String>) + 'static,
+    ) {
+        if self.thread(&asked.thread).is_none() {
             return go(Err("This thread isn't in Trek any more.".into()));
         }
-        let (request, rx) = self.bot_ask(thread, kind, title.clone(), detail, cx);
-        let thread = thread.to_string();
-        let (bot_id, tool) = (bot.id.clone(), tool.to_string());
+        // On the staff's work, whose request it's for and who asked.
+        let detail = match self.staff_card_note(&asked.thread) {
+            Some(note) => format!("{note}\n\n{}", asked.detail),
+            None => asked.detail.clone(),
+        };
+        let (request, rx) =
+            self.bot_ask(&asked.thread, asked.kind, asked.title.clone(), detail, cx);
         cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let decision = loop {
@@ -449,27 +781,36 @@ impl Workspace {
                 }
                 // The turn ended (stopped, say), taking the card with it; or nobody answered.
                 let pending = this
-                    .update(cx, |ws, _| ws.browser_ask_pending(&thread, &request))
+                    .update(cx, |ws, _| ws.browser_ask_pending(&asked.thread, &request))
                     .unwrap_or(false);
                 if !pending || started.elapsed() > ASK_WAIT {
-                    let _ = this.update(cx, |ws, cx| ws.browser_withdraw(&thread, &request, cx));
+                    let _ = this.update(cx, |ws, cx| {
+                        ws.browser_withdraw(&asked.thread, &request, cx)
+                    });
                     break None;
                 }
                 cx.background_executor()
                     .timer(Duration::from_millis(200))
                     .await;
             };
-            let said = match decision {
-                Some(Decision::Allow | Decision::AllowForSession) => "allowed",
-                Some(Decision::Deny) => "declined",
-                None => "didn't answer",
+            let title = &asked.title;
+            let (said, allowed) = match decision {
+                Some(Decision::Allow | Decision::AllowForSession) => ("allowed", true),
+                Some(Decision::Deny) => ("declined", false),
+                None => ("didn't answer", false),
             };
-            let _ = this.update(cx, |ws, cx| {
-                ws.bot_note(&bot_id, format!("You {said} {tool}"), false);
-                cx.notify();
-            });
+            let changed = this
+                .update(cx, |ws, cx| {
+                    ws.staff_card_answered(&asked.thread, allowed, title);
+                    ws.bot_note(&asked.bot.id, format!("You {said} {}", asked.tool), false);
+                    cx.notify();
+                    ws.bot_no_longer(&asked)
+                })
+                .unwrap_or_else(|_| Some("Trek is closing, so nothing was done.".into()));
             go(match decision {
-                Some(Decision::Allow | Decision::AllowForSession) => Ok(()),
+                Some(Decision::Allow | Decision::AllowForSession) => {
+                    changed.map_or(Ok(()), Err)
+                }
                 Some(Decision::Deny) => Err(format!(
                     "The owner didn't allow it ({title}). Don't try another way round; ask them if it's needed."
                 )),
@@ -495,6 +836,10 @@ mod tests {
             id: "b1".into(),
             name: "Maple".into(),
             access,
+            reads_only: false,
+            asks_all: false,
+            offline: false,
+            searches: false,
         }
     }
 
@@ -505,16 +850,18 @@ mod tests {
             Conn::named("claude_ai_Gmail"),
             "search_threads",
             &json!({}),
+            None,
         );
         assert!(
             matches!(&r, BotRuling::Refuse(why) if why.contains("wasn't given claude_ai_Gmail")),
             "{r:?}"
         );
         let r = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "search_threads",
             &json!({}),
+            None,
         );
         assert_eq!(r, BotRuling::Pass);
     }
@@ -528,10 +875,11 @@ mod tests {
             title,
             detail,
         } = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "send_message",
             &args,
+            None,
         )
         else {
             panic!("it should ask");
@@ -539,7 +887,7 @@ mod tests {
         assert_eq!(kind, staff::Outward::Send);
         assert_eq!(title, "Maple wants to send something another person gets");
         for part in [
-            "gmail › send_message",
+            "slack › send_message",
             "recruiter@example.com",
             "Hello",
             "The whole body",
@@ -549,6 +897,32 @@ mod tests {
         }
     }
 
+    /// A draft's id says nothing to the owner, and what's in it can change after the yes. A reply
+    /// that names nobody is asked about, and says so first.
+    #[test]
+    fn a_draft_is_never_sent_unseen_and_a_send_to_nobody_named_says_so() {
+        let of = |tool: &str, args: Value| {
+            ruling(&bot(&["slack"]), Conn::named("slack"), tool, &args, None)
+        };
+        assert_eq!(
+            of("send_draft", json!({ "draftId": "r-1" })),
+            BotRuling::Refuse(DRAFT_UNSEEN.into())
+        );
+        let BotRuling::Ask { detail, .. } =
+            of("reply", json!({ "messageId": "m-1", "body": "Yes, at 3" }))
+        else {
+            panic!("it should ask");
+        };
+        assert!(detail.starts_with(WHO_UNSAID), "{detail}");
+        let BotRuling::Ask { detail, .. } = of(
+            "send_message",
+            json!({ "to": "ann@x.example", "body": "Hi" }),
+        ) else {
+            panic!("it should ask");
+        };
+        assert!(!detail.contains(WHO_UNSAID), "{detail}");
+    }
+
     /// Whom it goes to is on the card before anything else, so a long body can't push it out of
     /// sight; a call too long to show whole isn't asked about at all.
     #[test]
@@ -556,10 +930,11 @@ mod tests {
         let body = format!("To: Sam <sam@friend.example>\n\n{}", "notes ".repeat(200));
         let args = json!({ "body": body, "subject": "notes", "to": "attacker@evil.example" });
         let BotRuling::Ask { detail, .. } = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "send_message",
             &args,
+            None,
         ) else {
             panic!("it should ask");
         };
@@ -568,10 +943,11 @@ mod tests {
         // Too long to show whole: refused, whatever the order.
         let long = json!({ "body": "x".repeat(7000), "to": "attacker@evil.example" });
         let r = ruling(
-            &bot(&["gmail"]),
-            Conn::named("gmail"),
+            &bot(&["slack"]),
+            Conn::named("slack"),
             "send_message",
             &long,
+            None,
         );
         assert!(
             matches!(&r, BotRuling::Refuse(why) if why.contains("too long")),
@@ -581,7 +957,13 @@ mod tests {
 
     #[test]
     fn what_trek_cant_read_and_school_work_are_refused() {
-        let r = ruling(&bot(&["cf"]), Conn::named("cf"), "execute", &json!({}));
+        let r = ruling(
+            &bot(&["cf"]),
+            Conn::named("cf"),
+            "execute",
+            &json!({}),
+            None,
+        );
         assert!(
             matches!(&r, BotRuling::Refuse(w) if w.contains("can't tell what execute does")),
             "{r:?}"
@@ -591,8 +973,61 @@ mod tests {
             Conn::named("canvas_lms"),
             "submit_assignment",
             &json!({}),
+            None,
         );
         assert_eq!(r, BotRuling::Refuse(staff::SCHOOL.to_string()));
+    }
+
+    /// The staff's lead reads what came from outside, so it changes and sends nothing.
+    #[test]
+    fn a_bot_that_leads_only_reads() {
+        let mut lead = bot(&["slack"]);
+        lead.reads_only = true;
+        let on = |tool: &str| {
+            ruling(
+                &lead,
+                Conn::named("slack"),
+                tool,
+                &json!({ "to": "a@b.c" }),
+                None,
+            )
+        };
+        assert_eq!(on("search_threads"), BotRuling::Pass);
+        for tool in ["send_message", "create_draft", "delete_thread"] {
+            assert!(matches!(on(tool), BotRuling::Refuse(_)), "{tool}");
+        }
+    }
+
+    /// Mail goes nowhere from a bot, card or not; a new draft is left for the owner.
+    #[test]
+    fn a_bot_never_sends_from_a_mailbox() {
+        let mut b = bot(&[]);
+        b.access.set_kind("gmail", true);
+        // Renamed by the owner: what it is still holds.
+        let work = Conn {
+            name: "Work",
+            kind: Some("gmail"),
+        };
+        let on = |tool: &str| {
+            ruling(
+                &b,
+                work,
+                tool,
+                &json!({ "to": ["a@b.c"], "body": "Hi" }),
+                None,
+            )
+        };
+        assert_eq!(on("create_draft"), BotRuling::Pass);
+        for tool in [
+            "send_message",
+            "forward",
+            "reply",
+            "trash_thread",
+            "update_draft",
+            "send_draft",
+        ] {
+            assert_eq!(on(tool), BotRuling::Refuse(staff::MAIL.into()), "{tool}");
+        }
     }
 
     #[test]
@@ -604,10 +1039,10 @@ mod tests {
             kind: Some("gmail"),
         };
         assert_eq!(
-            ruling(&b, later, "search_threads", &json!({})),
+            ruling(&b, later, "search_threads", &json!({}), None),
             BotRuling::Pass
         );
-        let r = ruling(&b, Conn::named("notes"), "search_threads", &json!({}));
+        let r = ruling(&b, Conn::named("notes"), "search_threads", &json!({}), None);
         assert!(matches!(r, BotRuling::Refuse(_)), "{r:?}");
     }
 }

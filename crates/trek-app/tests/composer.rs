@@ -1771,7 +1771,7 @@ fn a_provider_with_no_models_does_not_say_no_models_match() {
         open_model_list(&trek, cx);
         trek.click(cx, "rail-direct:ollama");
         trek.render(cx);
-        assert!(trek.visible(cx, "model-fix"), "a way to Local Models");
+        assert!(trek.visible(cx, "model-fix"), "a way to Models");
         trek.type_text(cx, "zzz");
         trek.render(cx);
         // A name typed is offered as it is ("Use \"zzz\""): nothing is wrong, nothing to fix.
@@ -1780,7 +1780,7 @@ fn a_provider_with_no_models_does_not_say_no_models_match() {
 }
 
 /// Ollama running with no model yet is on the model menu's rail all the same: its panel says how
-/// to get one and links to Local Models, and a model pulled afterwards shows (and is pickable)
+/// to get one and links to Models, and a model pulled afterwards shows (and is pickable)
 /// without restarting Trek.
 #[test]
 fn a_running_ollama_with_no_models_is_on_the_rail_and_a_pulled_model_shows() {
@@ -1819,7 +1819,7 @@ fn a_running_ollama_with_no_models_is_on_the_rail_and_a_pulled_model_shows() {
             trek.visible(cx, "model-empty"),
             "the empty state says what to do"
         );
-        assert!(trek.visible(cx, "model-fix"), "and links to Local Models");
+        assert!(trek.visible(cx, "model-fix"), "and links to Models");
         // A model pulled meanwhile (the menu asked Ollama again when it opened): listed, and Ollama
         // is an agent a session can use.
         trek.update(cx, |ws, cx| {
@@ -2106,6 +2106,72 @@ fn a_click_on_the_picker_stays_off_the_transcript_under_it() {
         assert!(
             text.starts_with('/') && text.trim().len() > 1,
             "the row was picked: {text:?}"
+        );
+    });
+}
+
+/// Over a background picture, a new thread's chips and the line under its card lie on the card's
+/// own ground, so they read whatever the picture is there. A thread, whose text its art's scrim
+/// holds, and a pane with no picture in it keep them bare.
+#[test]
+fn a_new_threads_chips_have_a_ground_of_their_own_over_art() {
+    use trek_core::settings::BackgroundPlacement as Place;
+    const GROUNDS: [&str; 2] = ["ground-project", "ground-place"];
+    run(async |cx| {
+        let trek = open(cx);
+        let grounds = |trek: &Trek, cx: &mut gpui_kit::TestAppContext| {
+            trek.render(cx);
+            GROUNDS.map(|id| trek.visible(cx, id))
+        };
+        let show =
+            |trek: &Trek, cx: &mut gpui_kit::TestAppContext, art: Option<&str>, place: Place| {
+                let art = art.map(str::to_string);
+                trek.update(cx, |ws, cx| {
+                    ws.settings.appearance.background = art;
+                    ws.settings.appearance.background_placement = place;
+                    cx.notify();
+                });
+            };
+        assert_eq!(grounds(&trek, cx), [false; 2], "no picture");
+        let bare = trek.bounds(cx, "agent-label").expect("the agent");
+
+        for place in [Place::NewThread, Place::Chat] {
+            show(&trek, cx, Some("builtin:night"), place);
+            assert_eq!(grounds(&trek, cx), [true; 2], "{place:?}");
+            for (ground, chip) in [
+                ("ground-project", "project-picker"),
+                ("ground-place", "env-local"),
+            ] {
+                let ground = trek.bounds(cx, ground).expect("the ground");
+                let chip = trek.bounds(cx, chip).expect("the chip");
+                assert_eq!(ground, chip, "{place:?}: the ground has the chip's shape");
+            }
+            // The line's two ends have room round their words, and stay in the strip.
+            let strip = trek.bounds(cx, "composer-status").expect("the strip");
+            let agent = trek.bounds(cx, "agent-label").expect("the agent");
+            let terminal = trek.bounds(cx, "open-terminal").expect("Terminal");
+            assert!(agent.size.width > bare.size.width, "{agent:?} {bare:?}");
+            assert!(
+                strip.left() <= agent.left()
+                    && agent.right() < terminal.left()
+                    && terminal.right() <= strip.right(),
+                "{agent:?} {terminal:?} in {strip:?}"
+            );
+        }
+
+        // In the sidebar the art is nowhere near them.
+        show(&trek, cx, Some("builtin:night"), Place::Everywhere);
+        assert_eq!(grounds(&trek, cx), [false; 2], "sidebar");
+        // Nor has a thread any ground under its line.
+        show(&trek, cx, Some("builtin:night"), Place::Chat);
+        trek.quiet_thread(cx);
+        trek.render(cx);
+        assert_eq!(
+            trek.bounds(cx, "agent-label")
+                .expect("the agent")
+                .size
+                .height,
+            bare.size.height
         );
     });
 }

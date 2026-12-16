@@ -357,7 +357,7 @@ struct ResolvedRequestRow: View {
         case .approval(let a):
             let verb = switch a.state {
             case .allowed: "Allowed"
-            case .allowedForSession: "Allowed for this session"
+            case .allowedForSession: a.allowedFor
             case .denied: "Denied"
             default: "Settled by the agent"
             }

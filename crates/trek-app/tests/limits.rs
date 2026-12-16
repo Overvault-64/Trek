@@ -1606,8 +1606,12 @@ fn usage_read_while_a_turn_runs_asks_it_to_wrap_up_once() {
             (p.wrapped, p.scope.clone(), p.resets_at),
             (true, LimitScope::Weekly, Some(now + 86_400_000))
         );
-        // The next turn starts afresh: near the limit still, it's asked again.
-        trek.update(cx, |ws, cx| ws.end_pause(&id, true, cx));
+        // The next turn starts afresh: near the limit still, it's asked again. A long one: on a
+        // loaded runner a short one is over before `wait` first looks.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:long 8s".into(), vec![], cx);
+            ws.end_pause(&id, true, cx)
+        });
         trek.wait(cx, "the next turn to start", |ws| {
             ws.turn_running(&thread) && ws.live.get(&thread).is_some_and(|l| l.commands.is_some())
         })

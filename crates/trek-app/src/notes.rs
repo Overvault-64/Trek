@@ -1267,7 +1267,7 @@ impl NotesView {
                     .child(
                         crate::ui::icon_button(
                             "note-new",
-                            crate::assets::Lucide::SquarePen,
+                            IconName::Plus,
                             crate::keys::shared("New note (⌘N)"),
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))),

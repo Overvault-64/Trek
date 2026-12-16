@@ -145,6 +145,7 @@ impl BotsView {
                     ))
                     .child(
                         h_flex()
+                            .flex_wrap()
                             .pt(px(2.))
                             .gap(px(8.))
                             .child(

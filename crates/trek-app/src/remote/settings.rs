@@ -68,7 +68,7 @@ impl Workspace {
     }
 
     /// Apply what the phone changed, all or nothing: one value the Mac won't take refuses the lot.
-    pub(super) fn remote_set_settings(
+    pub(crate) fn remote_set_settings(
         &mut self,
         change: tr::SettingsChange,
         cx: &mut Context<Self>,

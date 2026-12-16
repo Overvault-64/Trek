@@ -90,6 +90,11 @@ final class AppModel {
     var selectedHostId: String? {
         didSet { UserDefaults.standard.set(selectedHostId, forKey: "selectedHost") }
     }
+    /// The computer picked for "Match your Mac" in Settings › Appearance, by host id; nil for the
+    /// first paired (`lookComputer`, AppModel+Look.swift).
+    var lookHostId: String? {
+        didSet { UserDefaults.standard.set(lookHostId, forKey: AppearanceKey.lookHost) }
+    }
     /// The client pairing right now, before it becomes a link (no host id until it pairs).
     private var pairingClient: TrekClient?
 
@@ -182,6 +187,8 @@ final class AppModel {
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]
+    /// Threads whose composer holds something typed under a secret's card: never kept on disk.
+    @ObservationIgnored var offDisk: Set<String> = []
     /// The thread screens up, the one in view last (a side chat's sheet is over its thread's).
     @ObservationIgnored private(set) var screens: [String] = []
     /// The app is in front (not in the background, nor under the app switcher).
@@ -198,6 +205,7 @@ final class AppModel {
         self.plus = plus ?? PlusStore()
         followUpMode = SendMode(rawValue: UserDefaults.standard.string(forKey: "followUpMode") ?? "") ?? .steer
         selectedHostId = UserDefaults.standard.string(forKey: "selectedHost")
+        lookHostId = UserDefaults.standard.string(forKey: AppearanceKey.lookHost)
         self.plus.changed = { [weak self] _ in self?.applyPlus() }
     }
 
@@ -325,7 +333,11 @@ final class AppModel {
     /// on threads, not on pairing.
     func attachPhone() {
         guard link(id: PhoneHost.hostId) == nil else { return }
-        attach(HostLink(paired: .phone, backend: PhoneHost()))
+        let phone = PhoneHost()
+        // Read as each turn starts: Plus bought mid-thread counts from the next message.
+        phone.tools = { [weak self] in self?.phoneTools ?? [] }
+        attach(HostLink(paired: .phone, backend: phone))
+        if Launch.demoComputer { attach(HostLink(paired: .demo, backend: MockHost())) }
         mode = .live
     }
 
@@ -515,6 +527,7 @@ final class AppModel {
         detach(link)
         PairedMac.remove(hostId: link.id)
         VoiceCatalog.forget(host: link.id)
+        forgetLook(of: link.id)
         // What was typed for its threads and never sent goes with the pairing.
         drafts.forget(host: link.id)
         pairingError = nil
@@ -564,6 +577,7 @@ final class AppModel {
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
         sending = sending.filter { !link.owns($0.key) }
+        offDisk = offDisk.filter { !link.owns($0) }
         sideChats = sideChats.filter { !link.owns($0.key) }
         commands = commands.filter { !link.owns($0.key) }
         gitStatus = gitStatus.filter { !$0.key.owned(by: link) }
@@ -632,6 +646,7 @@ final class AppModel {
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
         sending = [:]
+        offDisk = []
         sideChats = [:]
         unlisted = [:]
         gitStatus = [:]
@@ -648,7 +663,7 @@ final class AppModel {
     /// links to (sub-agents, parents, forks) and rows that open one. All become `link.qualified`
     /// the moment they enter shared state, and `bare` again on the way out (`stripped`).
     func qualify(_ t: ThreadSummary, on link: HostLink) -> ThreadSummary {
-        var t = t
+        var t = SecretWords.tidied(t)
         t.id = link.qualified(t.id)
         if let pid = t.project?.id { t.project?.id = link.qualified(pid) }
         t.parentId = t.parentId.map { link.qualified($0) }
@@ -704,6 +719,7 @@ final class AppModel {
             link.fullAccessAllowed = s.fullAccess ?? false
             link.release = s.release
             link.look = s.look
+            if !link.lookHeard { link.lookHeard = true }
             // Rows the host no longer lists (a sub-agent deleted while this phone was away) go,
             // unless a thread is open on one. Other hosts' unlisted rows are theirs alone.
             let kept = Set(s.unlisted.map { link.qualified($0.id) })
@@ -939,6 +955,10 @@ final class AppModel {
         guard let link = explicit ?? route(message) else {
             // No machine to ask: whoever waits for the answer hears so, rather than never.
             then?(.error(re: nil, code: .notSent, message: Self.notConnected))
+            return ""
+        }
+        if let why = heldForSecret(message) {
+            then?(.error(re: nil, code: .notSent, message: why))
             return ""
         }
         // A model on this phone other than Apple's is Trek Plus (AppModel+Plus.swift): asked
@@ -1269,16 +1289,16 @@ final class AppModel {
                    effort: String? = nil, access: Access? = nil, plan: Bool = false, images: [ImageUpload] = [],
                    files: [String] = [], study: StudyKind? = nil, failed: ((ErrorCode) -> Void)? = nil,
                    opened: @escaping (String) -> Void) {
-        // The sheet shows the paywall instead; this stops any other way in (AppModel+Plus.swift).
-        guard allows(.newThreads) else {
-            // What sent it stops waiting (its Send comes back) as for any refusal.
-            failed?(.notSent)
-            return askForPlus(.newThreads)
-        }
         let message = ClientMessage.newThread(projectId: project, agent: agent, model: model, text: text, worktree: worktree,
                                               effort: effort, access: access, plan: plan, images: images, files: files,
                                               study: study?.rawValue)
         let link = route(message)
+        // The sheet shows the paywall instead; this stops any other way in (AppModel+Plus.swift).
+        guard mayStart(agent, on: link) else {
+            // What sent it stops waiting (its Send comes back) as for any refusal.
+            failed?(.notSent)
+            return askForPlus(.newThreads)
+        }
         request(message) { [weak self, weak link] reply in
             if case .error(_, let code, let text) = reply {
                 self?.show(text, error: true)
@@ -1753,6 +1773,9 @@ struct PairedMac: Codable {
         p.platform = "windows"
         return p
     }
+
+    /// One of the demo's machines.
+    nonisolated static func isDemo(_ hostId: String?) -> Bool { hostId == "demo" || hostId == "demo-pc" }
 
     /// The Keychain read once: views ask for it as they draw (the Settings tab, the connection
     /// banner), and a Keychain query on every redraw made them slow to appear.

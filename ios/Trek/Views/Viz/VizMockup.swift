@@ -113,7 +113,7 @@ private struct MockPart: View {
                     let label = node.children[i].text ?? ""
                     let on = label == active
                     VStack(spacing: 7) {
-                        Text(label).font(.system(size: 13, weight: on ? .medium : .regular)).foregroundStyle(on ? look.fg : look.muted).lineLimit(1)
+                        Text(label).font(.system(size: 13, weight: on ? .medium : .regular)).foregroundStyle(on ? look.fg : look.muted).lineLimit(1).frame(maxWidth: 200)
                         UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2).fill(on ? color : .clear).frame(height: 2)
                     }
                     .fixedSize()
@@ -135,7 +135,7 @@ private struct MockPart: View {
             let neutral = node.tone == .neutral
             Text(text)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(primary ? .white : neutral ? look.fg : color)
+                .foregroundStyle(primary ? Trek.onAccent : neutral ? look.fg : color)
                 .padding(.horizontal, 13)
                 .frame(height: 32)
                 .background {
@@ -176,6 +176,7 @@ private struct MockPart: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         case .toggle:
             let on = node.value == "on"
+            let knob = on && (node.tone == nil || node.tone == .accent) ? Trek.onAccent : .white
             HStack(spacing: 12) {
                 Text(text).font(.system(size: 13.5)).foregroundStyle(look.fg)
                 Spacer(minLength: 0)
@@ -183,7 +184,7 @@ private struct MockPart: View {
                     .fill(on ? color : look.fg.opacity(0.16))
                     .frame(width: 36, height: 21)
                     .overlay(alignment: on ? .trailing : .leading) {
-                        Circle().fill(.white).frame(width: 17, height: 17).shadow(color: .black.opacity(0.25), radius: 1, y: 1).padding(2)
+                        Circle().fill(knob).frame(width: 17, height: 17).shadow(color: .black.opacity(0.25), radius: 1, y: 1).padding(2)
                     }
             }
             .frame(maxWidth: .infinity)

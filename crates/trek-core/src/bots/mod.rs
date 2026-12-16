@@ -20,6 +20,7 @@
 
 pub mod access;
 pub mod custom;
+pub mod events;
 pub mod fake;
 pub mod gateway;
 pub mod grok_bot;
@@ -28,7 +29,13 @@ pub mod http;
 pub mod manus;
 pub mod mausbot;
 pub mod memory;
+pub mod muse;
+pub mod muse_control;
+pub mod muse_link;
+pub mod muse_says;
+pub mod muse_tools;
 pub mod partner;
+pub mod profiles;
 pub mod reply;
 pub mod responses;
 pub mod schedule;
@@ -157,14 +164,17 @@ pub enum Platform {
     /// the person allows there.
     #[serde(rename = "mausbot")]
     MausBot,
+    /// Muse, Meta's assistant: its own page at muse.ai, where the person signs in.
+    Muse,
     /// Any bot behind an OpenAI-compatible endpoint (OpenClaw's gateway, a local server…).
     Custom,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 8] = [
+    pub const ALL: [Platform; 9] = [
         Platform::Trek,
         Platform::Telegram,
+        Platform::Muse,
         Platform::MausBot,
         Platform::Manus,
         Platform::Openai,
@@ -182,6 +192,7 @@ impl Platform {
             Platform::Manus => "Manus",
             Platform::GrokBot => "Grok Bot",
             Platform::MausBot => "MausBot",
+            Platform::Muse => "Muse",
             Platform::Custom => "Custom",
         }
     }
@@ -210,16 +221,20 @@ impl Platform {
             Platform::MausBot => {
                 "Your MausBot bots on this computer: message them and read what they say, once you allow Trek in MausBot."
             }
+            Platform::Muse => {
+                "Your Muse, with its connectors, approvals and files. You sign in once, on its own page."
+            }
             Platform::Custom => {
                 "Any bot behind an OpenAI-compatible endpoint: OpenClaw's gateway, Meta's Model API, a local server."
             }
         }
     }
 
-    /// What the credential is called where it's asked for; `None` for Trek's own.
+    /// What the credential is called where it's asked for; `None` for Trek's own, and for Muse,
+    /// which the person signs in to on its page.
     pub fn credential(self) -> Option<&'static str> {
         match self {
-            Platform::Trek => None,
+            Platform::Trek | Platform::Muse => None,
             Platform::Telegram => Some("Bot token from @BotFather"),
             Platform::Openai => Some("OpenAI API key"),
             Platform::Xai => Some("xAI API key"),
@@ -233,7 +248,7 @@ impl Platform {
     /// Where to get that credential.
     pub fn credential_page(self) -> Option<&'static str> {
         match self {
-            Platform::Trek => None,
+            Platform::Trek | Platform::Muse => None,
             Platform::Telegram => {
                 Some("https://core.telegram.org/bots/tutorial#obtain-your-bot-token")
             }
@@ -256,6 +271,7 @@ impl Platform {
             Platform::Manus => manus::CAPABILITIES,
             Platform::GrokBot => grok_bot::CAPABILITIES,
             Platform::MausBot => mausbot::CAPABILITIES,
+            Platform::Muse => muse::CAPABILITIES,
             Platform::Custom => custom::CAPABILITIES,
         }
     }
@@ -616,6 +632,20 @@ pub struct Turn {
     pub history: Vec<Message>,
     pub text: String,
     pub files: Vec<std::path::PathBuf>,
+    /// Set for a task from the staff's lead (`crate::staff::bus`), not the user's own words.
+    pub staff: Option<StaffTask>,
+}
+
+/// A task the staff's lead hands a bot outside Trek.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StaffTask {
+    /// The event its run is started with: the answer names it.
+    pub event: String,
+    /// The lead's name.
+    pub from: String,
+    /// The owner's request and the task, as the trail names them.
+    pub request: String,
+    pub task: String,
 }
 
 /// What a send came back with.
@@ -629,13 +659,14 @@ pub struct Sent {
     pub cursor: Option<String>,
 }
 
-/// The adapter for `platform` (`None` for Trek's own, which the app runs as threads).
+/// The adapter for `platform` (`None` for Trek's own, which the app runs as threads, and for
+/// Muse, which is its own page).
 pub fn provider(
     platform: Platform,
     transport: Arc<dyn http::Transport>,
 ) -> Option<Arc<dyn Provider>> {
     match platform {
-        Platform::Trek => None,
+        Platform::Trek | Platform::Muse => None,
         Platform::Telegram => Some(Arc::new(telegram::Telegram::new(transport))),
         Platform::Openai => Some(Arc::new(responses::Responses::openai(transport))),
         Platform::Xai => Some(Arc::new(responses::Responses::xai(transport))),
@@ -691,23 +722,74 @@ pub fn secret_account(bot_id: &str) -> String {
     format!("bot:{bot_id}")
 }
 
-/// Save a bot's credential in the system keychain, and tell the scrubbers to take it out of
-/// anything that leaves Trek.
-pub fn save_secret(bot_id: &str, secret: &str) -> anyhow::Result<()> {
+/// What a bot has in the keychain: its credential, where it answers, and Muse's keys. Trek keeps
+/// them in memory (`keychain::copy`), as the window asks for them all the time and the keychain
+/// can take seconds: [`fetch_keys`] reads them once, then the `read_` ones answer from memory, a
+/// `set_` one counts at once, and [`store_keys`] saves what was set.
+fn key_accounts(bot_id: &str) -> [String; 3] {
+    [
+        secret_account(bot_id),
+        reply_account(bot_id),
+        muse_control::account(bot_id),
+    ]
+}
+
+/// Whether bot `bot_id`'s keys are in memory, so that reading them doesn't ask the keychain.
+pub fn keys_at_hand(bot_id: &str) -> bool {
+    (key_accounts(bot_id).iter()).all(|a| crate::keychain::copy::at_hand(a).is_some())
+}
+
+/// Whether they're in memory and none was locked: one that was may have been unlocked since, so
+/// [`fetch_keys`] is worth another go.
+pub fn keys_ready(bot_id: &str) -> bool {
+    (key_accounts(bot_id).iter())
+        .all(|a| crate::keychain::copy::at_hand(a).is_some_and(|k| !k.is_locked()))
+}
+
+/// Bring bot `bot_id`'s keys into memory, and have them cut from anything that leaves Trek: off
+/// the window's thread.
+pub fn fetch_keys(bot_id: &str) {
+    for account in key_accounts(bot_id) {
+        crate::keychain::copy::fetch(&account);
+    }
+    read_secret(bot_id);
+    read_reply_route(bot_id);
+    muse_control::read_keys(bot_id);
+}
+
+/// Bot `bot_id` was just made: it has no keys until some are set.
+pub fn no_keys_yet(bot_id: &str) {
+    for account in key_accounts(bot_id) {
+        crate::keychain::copy::none_yet(&account);
+    }
+}
+
+/// Save what was set (or forgotten) of bot `bot_id`'s keys: off the window's thread.
+pub fn store_keys(bot_id: &str) -> anyhow::Result<()> {
+    (key_accounts(bot_id).iter())
+        .map(|a| crate::keychain::copy::save(a))
+        .fold(Ok(()), |all, one| all.and(one))
+}
+
+/// Forget bot `bot_id`'s keys, from now; [`store_keys`] takes them out of the keychain.
+pub fn forget_keys(bot_id: &str) {
+    for account in key_accounts(bot_id) {
+        crate::keychain::copy::set(&account, None);
+    }
+}
+
+/// Bot `bot_id`'s credential is `secret` from now ([`store_keys`] saves it), and the scrubbers
+/// take it out of anything that leaves Trek.
+pub fn set_secret(bot_id: &str, secret: &str) {
     crate::session_secrets::remember(&format!("BOT_{}", short(bot_id)), secret);
-    crate::keychain::write(&secret_account(bot_id), secret)
+    crate::keychain::copy::set(&secret_account(bot_id), Some(secret));
 }
 
 /// A bot's credential, read quietly (a locked item is as good as none here: Settings unlocks).
 pub fn read_secret(bot_id: &str) -> Option<String> {
-    let secret = crate::keychain::read(&secret_account(bot_id)).found()?;
+    let secret = crate::keychain::copy::read(&secret_account(bot_id)).found()?;
     crate::session_secrets::remember(&format!("BOT_{}", short(bot_id)), &secret);
     Some(secret)
-}
-
-pub fn delete_secret(bot_id: &str) {
-    let _ = crate::keychain::delete(&secret_account(bot_id));
-    delete_reply_route(bot_id);
 }
 
 /// The keychain account a bot's reply route (its relay topic and reply token) is saved under.
@@ -715,23 +797,25 @@ pub fn reply_account(bot_id: &str) -> String {
     format!("bot-reply:{bot_id}")
 }
 
-/// Save where bot `bot_id` answers, in the keychain, and tell the scrubbers to take its topic and
-/// token out of anything that leaves Trek.
-pub fn save_reply_route(bot_id: &str, route: &reply::Route) -> anyhow::Result<()> {
+/// Bot `bot_id` answers at `route` from now ([`store_keys`] saves it), and the scrubbers take its
+/// topic and token out of anything that leaves Trek.
+pub fn set_reply_route(bot_id: &str, route: &reply::Route) -> anyhow::Result<()> {
     remember_route(bot_id, route);
-    crate::keychain::write(&reply_account(bot_id), &serde_json::to_string(route)?)
+    crate::keychain::copy::set(&reply_account(bot_id), Some(&serde_json::to_string(route)?));
+    Ok(())
 }
 
 /// Where bot `bot_id` answers, read quietly: `None` when replies are off (or the item is locked).
 pub fn read_reply_route(bot_id: &str) -> Option<reply::Route> {
-    let text = crate::keychain::read(&reply_account(bot_id)).found()?;
+    let text = crate::keychain::copy::read(&reply_account(bot_id)).found()?;
     let route: reply::Route = serde_json::from_str(&text).ok()?;
     remember_route(bot_id, &route);
     Some(route)
 }
 
-pub fn delete_reply_route(bot_id: &str) {
-    let _ = crate::keychain::delete(&reply_account(bot_id));
+/// Bot `bot_id` answers nowhere from now ([`store_keys`] takes its route out of the keychain).
+pub fn forget_reply_route(bot_id: &str) {
+    crate::keychain::copy::set(&reply_account(bot_id), None);
 }
 
 fn remember_route(bot_id: &str, route: &reply::Route) {
@@ -824,7 +908,7 @@ mod tests {
                     assert!(why.ends_with('.'), "{p:?}: {why}");
                 }
             }
-            assert!(p == Platform::Trek || p.credential().is_some());
+            assert!(matches!(p, Platform::Trek | Platform::Muse) || p.credential().is_some());
             assert!(p.blurb().ends_with('.') && p.pause_means().ends_with('.'));
         }
     }

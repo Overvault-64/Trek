@@ -1,9 +1,9 @@
 import Foundation
 
 /// The providers this phone calls with the user's own key: the cloud rows of the desktop's
-/// `trek_core::catalog::DIRECT_PROVIDERS`, same ids, URLs and wires
-/// (`PhoneModelsTests` reads catalog.rs to check). Ollama, LM Studio and llama.cpp aren't here: on the phone, models run in
-/// the app itself (`LocalModels`).
+/// `trek_core::catalog::DIRECT_PROVIDERS`, same ids, URLs and wires (`PhoneModelsTests` reads
+/// catalog.rs to check), and Hugging Face's Inference Providers. Ollama, LM Studio and llama.cpp
+/// are servers the user adds by address (`CustomServers`): none runs on the phone itself.
 nonisolated struct PhoneProviderInfo: Identifiable, Hashable, Sendable {
     enum Wire: Sendable { case anthropic, openAIChat }
 
@@ -24,12 +24,26 @@ nonisolated struct PhoneProviderInfo: Identifiable, Hashable, Sendable {
     var blurb: String
 
     var agentKey: String { "direct:\(id)" }
+
+    /// The empty key field's words: what goes in it and what one looks like, where that says more
+    /// ("API key (sk-…)"; "API key" where a key has no shape of its own).
+    var keyPrompt: String {
+        let word = id == HuggingFace.id ? "Access token" : "API key"
+        return keyHint.isEmpty || keyHint.caseInsensitiveCompare(word) == .orderedSame ? word : "\(word) (\(keyHint))"
+    }
 }
 
 nonisolated enum PhoneCatalog {
     static let reasoningEfforts = ["low", "medium", "high"]
 
-    static let providers: [PhoneProviderInfo] = [
+    static let providers: [PhoneProviderInfo] = desktop + [huggingFace]
+
+    static let huggingFace = PhoneProviderInfo(
+        id: HuggingFace.id, name: "Hugging Face", baseURL: "https://router.huggingface.co/v1", wire: .openAIChat,
+        keyHint: "hf_…", keysPage: HuggingFace.tokensPage, starters: [],
+        blurb: "Open models in the cloud, on your Hugging Face account")
+
+    static let desktop: [PhoneProviderInfo] = [
         PhoneProviderInfo(id: "anthropic", name: "Anthropic API", baseURL: "https://api.anthropic.com", wire: .anthropic,
                           keyHint: "sk-ant-…", keysPage: "https://console.anthropic.com/settings/keys",
                           starters: PhoneAgents.anthropicAgent().models, blurb: "Claude: Opus, Sonnet, Haiku and Fable"),
@@ -66,7 +80,7 @@ nonisolated enum PhoneCatalog {
     /// The provider an agent key (`direct:openai`) names.
     static func provider(agent: String) -> PhoneProviderInfo? {
         guard agent.hasPrefix("direct:") else { return nil }
-        return provider(String(agent.dropFirst(7)))
+        return provider(String(agent.dropFirst(7))) ?? CustomServers.server(agent: agent)?.info
     }
 
     // MARK: Model lists
@@ -84,7 +98,7 @@ nonisolated enum PhoneCatalog {
             let id = raw.hasPrefix("models/") ? String(raw.dropFirst(7)) : raw
             guard isChat(id, provider: provider), writesText(m, id: id), !id.hasSuffix(":batch"),
                   seen.insert(id).inserted else { continue }
-            var name = (m["display_name"] as? String) ?? (provider == "openrouter" ? m["name"] as? String : nil) ?? ModelNaming.display(id)
+            var name = (m["display_name"] as? String) ?? (provider == "openrouter" ? m["name"] as? String : nil) ?? plainName(id, provider: provider)
             if name.hasPrefix("models/") { name = String(name.dropFirst(7)) }
             if name.trimmingCharacters(in: .whitespaces).isEmpty { name = id }
             out.append(ModelOption(id: id, label: name, efforts: efforts(id, provider: provider, entry: m)))
@@ -98,6 +112,14 @@ nonisolated enum PhoneCatalog {
             out.sort { (created[$0.id] ?? 0) > (created[$1.id] ?? 0) }
         }
         return out
+    }
+
+    /// A model its list doesn't name: from its id; on the user's own server, or a list of
+    /// repositories, the id itself without its folder (it's how they know it).
+    static func plainName(_ id: String, provider: String) -> String {
+        guard provider == HuggingFace.id || provider.hasPrefix(CustomServers.prefix) else { return ModelNaming.display(id) }
+        let last = id.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? id
+        return last.hasSuffix(".gguf") ? String(last.dropLast(5)) : last
     }
 
     /// A model whose list says it answers in text only (OpenRouter's `output_modalities`): its
@@ -131,6 +153,11 @@ nonisolated enum PhoneCatalog {
             let order = ["minimal", "low", "medium", "high", "xhigh"]
             let known = order.filter { (listed ?? reasoningEfforts).contains($0) }
             return known.isEmpty ? reasoningEfforts : known
+        }
+        if provider == HuggingFace.id {
+            let listed = (entry["reasoning"] as? [String: Any])?["supported_efforts"] as? [String] ?? []
+            let known = ["minimal", "low", "medium", "high", "xhigh", "max"].filter(listed.contains)
+            return known.isEmpty ? nil : known
         }
         if provider == "openai" {
             let l = id.lowercased()
@@ -178,8 +205,17 @@ nonisolated enum PhoneModelLists {
     static func refreshMissing(session: URLSession = .shared) async -> Bool {
         var read = false
         for p in PhoneCatalog.providers where p.wire == .openAIChat && cached(p.id).isEmpty {
-            guard let key = PhoneKeys.key(p.id) else { continue }
+            guard let key = p.id == HuggingFace.id ? try? await HuggingFace.token(session: session) : PhoneKeys.key(p.id) else { continue }
             if case .works(let n) = await PhoneKeyCheck.run(p, key: key, session: session), n > 0 { read = true }
+        }
+        // The user's own servers: what they serve changes as models are loaded there.
+        for id in CustomServers.all().filter({ stale($0.keyName) }).map(\.id) {
+            // As it is now: its address and key may have changed while another was asked.
+            guard let s = CustomServers.server(id) else { continue }
+            guard case .works(let models) = await CustomServerCheck.run(s.baseURL, key: PhoneKeys.key(s.keyName) ?? "", session: session),
+                  CustomServers.server(s.id) == s else { continue }
+            if models != cached(s.keyName) { read = true }
+            store(models, for: s.keyName)
         }
         return read
     }

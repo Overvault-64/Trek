@@ -15,17 +15,26 @@
 // marks the submit a script's `button.click()` or `requestSubmit()` causes as trusted, so a submit
 // needs the user's activation too.
 //
-// It fills only when Trek calls `__trekFill` in this world, after the user picked an account on
-// Trek's own bar and Touch ID confirmed it: never by itself, and only while the page is still at
-// the origin Trek offered the password for.
+// It fills only when Trek calls it in this world: `__trekFill` after the user picked an account on
+// Trek's own bar and Touch ID confirmed it, `__trekFillRef` after they allowed an agent's
+// `browser_fill_secret`. Never by itself, and only while the page is still at the origin Trek named.
+//
+// With the user's setting off (`__trekKeep` is false) it is here for an agent's fills alone: what
+// the user types and sends is never read.
 (() => {
   if (globalThis.__trekPasswords) return;
   globalThis.__trekPasswords = true;
+  const keep = globalThis.__trekKeep !== false;
+  // When this document began, by this world's own clock.
+  const born = Date.now();
   const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.trekPasswords;
   if (!handler) return;
   const post = (m) => { try { handler.postMessage(JSON.stringify(m)); } catch (_) {} };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  // A page of the site itself: a `blob:` page a script made has the site's origin too, and is
+  // whatever that script wrote.
+  const web = /^https?:$/.test(location.protocol);
   const USER_HINT = /user|login|email|e-mail|account|identifier|phone/i;
 
   function visible(el) {
@@ -36,7 +45,7 @@
     return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05;
   }
   const passwordFields = () =>
-    [...document.querySelectorAll('input[type=password]')].filter(visible);
+    web ? [...document.querySelectorAll('input[type=password]')].filter(visible) : [];
   function isUserField(el) {
     if (!el || el.tagName !== 'INPUT') return false;
     const t = (el.type || 'text').toLowerCase();
@@ -57,6 +66,7 @@
       ['text', 'email', 'tel'].includes((el.type || 'text').toLowerCase())) || null;
   }
   function loneUserField() {
+    if (!web) return null;
     return [...document.querySelectorAll('input')].filter(visible).find(isUserField) || null;
   }
 
@@ -65,12 +75,16 @@
   // reload), and Trek filled a password into it.
   let scripted = false;
   let filledHere = false;
-  globalThis.__trekScripted = () => { scripted = true; said = ''; report(); return 'ok'; };
+  // What an agent had Trek fill: never offered to be saved as the user's.
+  const given = new Set();
+  // Its answer says whether the page holds what Trek filled: the panel may not have heard yet.
+  globalThis.__trekScripted = () => { scripted = true; said = ''; report(); return globalThis.__trekHolds(); };
+  globalThis.__trekHolds = () => (filledHere ? 'filled' : 'ok');
   let said = '';
   function report() {
     const pw = passwordFields();
     const user = pw.length ? userFieldFor(pw[0]) : loneUserField();
-    const now = JSON.stringify({ kind: 'fields', password: pw.length > 0, username: !!user, scripted, filled: filledHere });
+    const now = JSON.stringify({ kind: 'fields', password: pw.length > 0, username: !!user, scripted, filled: filledHere, born });
     if (now !== said) { said = now; post(JSON.parse(now)); }
   }
   let timer = 0;
@@ -90,11 +104,11 @@
     ? navigator.userActivation.isActive
     : Date.now() - gesture < 5000);
   function capture(e) {
-    if (!e.isTrusted) return;
+    if (!keep || !e.isTrusted) return;
     if (e.type === 'submit' && !activated()) return;
     const pw = passwordFields().find((f) => f.value);
     if (pw) {
-      if (pw.value.length > 4096) return;
+      if (pw.value.length > 4096 || given.has(pw.value)) return;
       const user = userFieldFor(pw);
       const key = `${user ? user.value : ''}\u0000${pw.value}`;
       if (key === sent) return;
@@ -106,7 +120,7 @@
       return;
     }
     const user = loneUserField();
-    if (user && user.value) post({ kind: 'username', username: user.value.slice(0, 4096) });
+    if (user && user.value && !given.has(user.value)) post({ kind: 'username', username: user.value.slice(0, 4096) });
   }
   document.addEventListener('submit', capture, true);
   document.addEventListener('click', (e) => {
@@ -125,7 +139,7 @@
   }
   // Fill the account Trek's user picked: `expected` is the origin Trek offered it for.
   globalThis.__trekFill = (expected, username, password) => {
-    if (location.origin !== expected || window.top !== window) return 'moved';
+    if (!web || location.origin !== expected || window.top !== window) return 'moved';
     if (scripted) return 'scripted';
     const pw = passwordFields()[0] || null;
     const user = pw ? userFieldFor(pw) : loneUserField();
@@ -136,5 +150,89 @@
     if (pw) filledHere = true;
     return pw ? 'filled' : 'username';
   };
+
+  // ---- an agent's fill (`browser_fill_secret`) ----------------------------------------------
+  const OTP_HINT = /one.?time|otp|2fa|mfa|two.?factor|verification|passcode|security.?code|auth.?code|\bcode\b/i;
+  const words = (el) => `${el.name} ${el.id} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`;
+  // The kind of sign-in field `el` is, by what the element itself says.
+  function isKind(el, kind) {
+    const type = (el.type || 'text').toLowerCase();
+    const auto = (el.autocomplete || '').toLowerCase();
+    const code = auto.includes('one-time-code');
+    if (kind === 'password') return type === 'password' && !code;
+    if (kind === 'otp') {
+      return ['text', 'tel', 'number', 'password', ''].includes(type) && (code || OTP_HINT.test(words(el)));
+    }
+    if (kind !== 'username' || type === 'password' || code) return false;
+    const pw = passwordFields()[0];
+    return isUserField(el) || (!!pw && userFieldFor(pw) === el);
+  }
+  // The elements a ref names, in this document and its open shadow roots.
+  function named(ref) {
+    if (!/^e\d{1,9}$/.test(ref)) return [];
+    const out = [];
+    const look = (root) => {
+      for (const el of root.querySelectorAll('*')) {
+        if (el.getAttribute('data-trek-ref') === ref) out.push(el);
+        if (el.shadowRoot) look(el.shadowRoot);
+      }
+    };
+    look(document);
+    return out;
+  }
+  // The other origins `el`'s form can be sent to, sorted: its own address, and those its buttons
+  // give. Read as attributes, resolved here: a field called `action` hides the form's property.
+  const controlsOf = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
+  function sends(el) {
+    const form = el.form;
+    if (!form) return '';
+    const given = [form.getAttribute('action')];
+    const buttons = [...controlsOf.call(form), ...document.querySelectorAll('input[type=image]')];
+    // Only a button that submits sends the form where it says.
+    const submits = (b) => b.form === form && (b.type === 'submit' || b.type === 'image');
+    for (const b of buttons) if (submits(b)) given.push(b.getAttribute('formaction'));
+    const out = new Set();
+    for (const a of given) {
+      if (a === null || !a.trim()) continue;
+      let to = '';
+      try { to = new URL(a, document.baseURI); } catch (_) { continue; }
+      if (to.protocol !== 'javascript:' && to.origin !== location.origin) {
+        out.add(to.origin === 'null' ? to.protocol : to.origin);
+      }
+    }
+    return [...out].sort().join(' ');
+  }
+  // `value` null: say whether Trek could (`ok`, with where else the form is sent), before the user
+  // is asked. `asked`: what that was then, which the user said yes to, in `page`, this one's
+  // `born`: another page of the site may have come since.
+  globalThis.__trekFillRef = (expected, ref, kind, value, asked, page) => {
+    if (!web || location.origin !== expected || window.top !== window) return 'moved';
+    if (value !== null && page !== String(born)) return 'moved';
+    if (scripted) return 'scripted';
+    const hits = named(ref);
+    // The page can copy a ref onto another element: one that names two names neither.
+    if (hits.length !== 1) return hits.length ? 'copied' : 'none';
+    const el = hits[0];
+    if (!(el instanceof HTMLInputElement) || !isKind(el, kind)) return 'kind';
+    if (!visible(el)) return 'hidden';
+    const to = sends(el);
+    if (value === null) return to ? `ok ${to}` : 'ok';
+    if (to !== asked) return 'sends';
+    // The page hears the focus before anything is in the field, and may change the form then.
+    el.focus();
+    const still = named(ref);
+    if (still.length !== 1 || still[0] !== el || !isKind(el, kind) || !visible(el)) return 'none';
+    if (sends(el) !== asked) return 'sends';
+    given.add(value);
+    filledHere = true;
+    put(el, value);
+    said = '';
+    report();
+    // The page's own handlers ran: one that emptied the field, or took it away, has no sign-in.
+    return el.isConnected && el.value ? 'filled' : 'cleared';
+  };
+  // Trek filled a payment into this document (`payments.js`): it counts as filled, also when the
+  // back/forward cache brings it back.
+  globalThis.__trekMarkFilled = () => { filledHere = true; said = ''; report(); return 'ok'; };
   report();
 })();

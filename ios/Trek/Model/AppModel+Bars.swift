@@ -65,6 +65,12 @@ extension AppModel {
         threadAction(tid, .stayOnAgent)
     }
 
+    /// Muse asks again before each message to `tid`.
+    func endMuseHour(_ tid: String) {
+        if let i = threads.firstIndex(where: { $0.id == tid }) { withAnimation(.snappy) { threads[i].museUntil = nil } }
+        threadAction(tid, .endMuseHour)
+    }
+
     func loadSwitchPreview(_ tid: String, done: @escaping (SwitchPreview) -> Void) {
         request(.switchPreview(threadId: tid)) { [weak self] reply in
             switch reply {

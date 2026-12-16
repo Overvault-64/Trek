@@ -586,7 +586,7 @@ impl Render for PageHost {
                 .gap(px(8.))
                 .text_size(px(crate::scale::text::BODY))
                 .text_color(theme.muted_foreground)
-                .child(Icon::empty().path(super::icon_path("puzzle")).size(px(20.)))
+                .child(Icon::new(crate::icons::Mark::Plugins).size(px(20.)))
                 .child(text)
         };
         let body = match (&self.web, self.open.is_some()) {
@@ -612,7 +612,7 @@ impl Render for PageHost {
                     .px(px(32.))
                     .text_size(px(crate::scale::text::BODY))
                     .text_color(theme.muted_foreground)
-                    .child(Icon::empty().path(super::icon_path("puzzle")).size(px(20.)))
+                    .child(Icon::new(crate::icons::Mark::Plugins).size(px(20.)))
                     .child(
                         div()
                             .id("plugin-page-closed")

@@ -2111,6 +2111,8 @@ fn every_animation_goes_through_the_motion_policy() {
         "pr_card.rs",
         // A new title's reveal: Workspace::motion, at the motion scale.
         "root.rs",
+        // A link to a part of a page, scrolled to once it's measured: not motion.
+        "settings_view.rs",
         "sidebar.rs",
         "thread_window.rs",
         // The strip re-measured: not motion.

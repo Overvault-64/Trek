@@ -190,7 +190,9 @@ fn agents_reach_app_store_connect_through_trek_and_what_publishes_asks_every_tim
         assert!(!trek.read(cx, |ws, _| ws.session_approval_offered(&id, &request)));
         assert!(
             trek.read(cx, |ws, _| ws.rule_asking(&id, &request))
-                .is_some_and(|r| r.contains("App Store Connect"))
+                .is_some_and(|r| r
+                    .line()
+                    .starts_with("Trek always asks about App Store Connect"))
         );
         // A passkey is asked every time too, but may still be allowed for the session.
         let (passkey, _answer) = trek.update(cx, |ws, cx| {
@@ -220,6 +222,7 @@ fn agents_reach_app_store_connect_through_trek_and_what_publishes_asks_every_tim
             tr::ItemBody::Approval {
                 request_id,
                 asked_by,
+                asked_by_trek: true,
                 ..
             } if *request_id == request => Some(asked_by.clone()),
             _ => None,
@@ -376,6 +379,64 @@ fn the_row_says_where_it_stands_and_its_sheet_sets_it_up() {
             .await;
         trek.wait_until(cx, "the key gone", |_, _| asc::load() == asc::Stored::None)
             .await;
+        running::stop();
+    });
+}
+
+/// The staff's product digest reads reviews through a server of its own, with the same key, and
+/// what it makes of them has neither the key nor who wrote them.
+#[test]
+fn the_digest_reads_reviews_through_it() {
+    use trek_app::workspace::bots::NewTrekBot;
+    use trek_core::staff::bus::{LEAD_ROLE, MARKETING, Member};
+    use trek_core::staff::digest::{Pick, Source};
+    let _one = one_at_a_time();
+    run(async |cx| {
+        set_up();
+        let trek = open_with(cx, |s| s.tools.app_store_connect = true);
+        trek.update(cx, |ws, cx| {
+            let members: Vec<Member> = [("Maple", LEAD_ROLE), ("Wren", MARKETING)]
+                .into_iter()
+                .map(|(name, role)| Member {
+                    bot: ws
+                        .bot_add_trek(
+                            NewTrekBot {
+                                name: name.into(),
+                                agent: Some(common::mock()),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                        .expect("a bot"),
+                    role: role.into(),
+                })
+                .collect();
+            let lead = members[0].bot.clone();
+            ws.staff_set(&lead, members, cx).expect("a staff");
+            assert!(ws.digest_connections(Source::Sentry).is_empty());
+            let connection = ws.digest_connections(Source::AppStore)[0].clone();
+            let pick = Pick {
+                connection,
+                id: "1".into(),
+                label: "Kite".into(),
+                region: String::new(),
+            };
+            ws.digest_pick(Source::AppStore, pick, cx);
+            ws.digest_switch(Source::AppStore, true, cx);
+            ws.digest_make(cx).expect("a digest");
+        });
+        trek.wait(cx, "the digest", |ws| {
+            !ws.digest_busy() && !ws.staff().requests.is_empty()
+        })
+        .await;
+        let text = trek.read(cx, |ws, _| ws.staff().requests[0].tasks[0].text.clone());
+        assert!(
+            text.contains("[2 of 5 stars] Widget: It's empty."),
+            "{text}"
+        );
+        for private in ["robin", KEY_ID, ISSUER] {
+            assert!(!text.contains(private), "{text}");
+        }
         running::stop();
     });
 }

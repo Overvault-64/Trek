@@ -71,6 +71,12 @@ const ALIASES: &[(&str, &str, &[&str])] = &[
     ),
     ("browser_open", "url", &["href", "link", "address"]),
     ("browser_type", "text", &["value", "content", "input"]),
+    (
+        "browser_fill_secret",
+        "reference",
+        &["secret", "secret_ref", "uri"],
+    ),
+    ("browser_fill_secret", "why", &["reason"]),
     ("browser_press", "key", &["keys", "combo"]),
     ("browser_select", "option", &["value", "label", "choice"]),
     ("browser_switch", "tab", &["tab_id", "id"]),

@@ -528,6 +528,8 @@ impl DemoHost {
                         detail: "pnpm add -D @testing-library/user-event".into(),
                         state: ApprovalState::Pending,
                         asked_by: None,
+                        asked_by_trek: false,
+                        session_label: None,
                         always_allow: None,
                     },
                 );
@@ -970,9 +972,11 @@ impl RemoteHost for DemoHost {
                     detail,
                     state,
                     asked_by,
+                    asked_by_trek,
+                    session_label,
                     always_allow,
                 },
-                AnswerResponse::Approval { decision },
+                AnswerResponse::Approval { decision, .. },
             ) => {
                 if state != ApprovalState::Pending {
                     return Err(HostError::conflict("Already answered"));
@@ -991,6 +995,8 @@ impl RemoteHost for DemoHost {
                         detail: detail.clone(),
                         state,
                         asked_by,
+                        asked_by_trek,
+                        session_label,
                         always_allow,
                     },
                 );
@@ -1288,7 +1294,8 @@ impl RemoteHost for DemoHost {
             | ThreadAction::SendFailedChecks
             | ThreadAction::DismissFailedChecks
             | ThreadAction::ContinueOnAccount { .. }
-            | ThreadAction::StayOnAgent => {}
+            | ThreadAction::StayOnAgent
+            | ThreadAction::EndMuseHour => {}
         });
         Ok(())
     }
@@ -2057,6 +2064,8 @@ fn seed() -> (Vec<ProjectSummary>, Vec<Seed>) {
                 detail: "rm -rf target/".into(),
                 state: ApprovalState::Pending,
                 asked_by: None,
+                asked_by_trek: false,
+                session_label: None,
                 always_allow: None,
             },
         ],

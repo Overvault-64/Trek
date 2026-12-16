@@ -1131,13 +1131,19 @@ fn merge_asks_the_gh_the_card_looks_with() {
         assert_eq!(gh.calls("pr merge"), 0);
         // GitHub has it merged once asked.
         gh.pr(43, "MERGED");
-        trek.update(cx, |ws, cx| ws.pr_merge(&id, &row, cx));
+        trek.update(cx, |ws, cx| ws.pr_merge(&id, &row, None, cx));
         let_watchers_look(cx);
         assert_eq!(gh.calls("--merge --delete-branch"), 1);
         assert_eq!(gh.calls("pr merge"), 1);
+        assert_eq!(gh.calls("--match-head-commit"), 0);
         let card = cards(&trek, cx, &id).remove(0).1;
         assert_eq!(card.phase, Phase::Merged, "{card:?}");
         assert!(card.branch_deleted && !card.merging, "{card:?}");
+        // One that was said yes to for a commit is for that commit.
+        let commit = Some("d29f50a1".to_string());
+        trek.update(cx, |ws, cx| ws.pr_merge(&id, &row, commit, cx));
+        let_watchers_look(cx);
+        assert_eq!(gh.calls("--match-head-commit d29f50a1"), 1);
     });
 }
 

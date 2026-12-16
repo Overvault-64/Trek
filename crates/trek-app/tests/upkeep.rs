@@ -133,13 +133,10 @@ fn the_connections_page_reads_the_agents_setup_off_the_main_thread() {
             window.render_frame(cx);
             window.try_find("tools-reading").is_some()
         });
-        assert!(reading, "a loading state until it's read");
+        assert!(reading, "the page is drawn before it's read");
         cx.run_until_parked();
         trek.render(cx);
-        assert!(
-            trek.window(cx, |window, _| window.try_find("tools-reading").is_none()
-                && window.try_find("tools-refresh").is_some())
-        );
+        assert!(trek.window(cx, |window, _| window.try_find("tools-reading").is_none()));
     });
 }
 

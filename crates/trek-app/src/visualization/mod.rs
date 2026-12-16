@@ -3,7 +3,7 @@
 //! Agents emit a fenced `trek-viz` JSON block. The core crate owns and validates the bounded
 //! wire format; this module only turns the parsed data into theme-aware GPUI elements. A block
 //! still being written draws as far as it validates (its frame, then its marks as they arrive);
-//! one that closed invalid shows a compact reason, with its JSON folded behind a disclosure.
+//! a finished one always draws, with what had to be left out in one quiet line under it.
 //!
 //! Every artifact is built from the same three layers: the card (a hairline edge and the faint
 //! sheen of Trek's glass panes), an inset surface the marks sit on, and floating readouts above
@@ -17,15 +17,15 @@ mod mockup;
 use crate::scale::{radius, text};
 use crate::ui::Tip as _;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash as _, Hasher as _};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use trek_core::visualization::{
-    MockNode, SemanticTone, TableCell, TimePoint, Visualization, VisualizationContent,
+    Drawn, MockNode, SemanticTone, TableCell, TimePoint, Visualization, VisualizationContent, read,
 };
 
 use crate::assets::Lucide;
@@ -43,32 +43,49 @@ const ASSUMED_WIDTH: f32 = 620.;
 /// Below this the artifact is in a side bar: tighter type, stacked legends.
 pub(super) const NARROW: f32 = 460.;
 
+/// The tallest a mockup grows: past it (a block that repeats itself), it scrolls in place.
+const TALLEST: f32 = 3600.;
+
+/// A picture to draw, and its identity.
+#[derive(Clone)]
+struct Picture {
+    drawn: Drawn,
+    ident: u64,
+    /// The block as it was written, for "Copy data as JSON" where something was left out.
+    source: String,
+}
+
+impl Picture {
+    fn of(payload: &str) -> Picture {
+        let drawn = read(payload);
+        Picture {
+            ident: ident(&drawn.visualization),
+            drawn,
+            source: payload.to_string(),
+        }
+    }
+}
+
 /// A `trek-viz` block as parsed.
 #[derive(Clone)]
 enum Block {
-    /// Closed and valid.
-    Drawn {
-        visualization: Visualization,
-        ident: u64,
-    },
+    /// Closed: there is always a picture of it.
+    Drawn(Picture),
     /// Its fence hasn't closed: what's been written so far.
     Arriving {
         kind: Option<String>,
         title: Option<String>,
-        /// As far as it validates, in whole marks, with its identity.
-        drawable: Option<(Visualization, u64)>,
+        /// As far as it validates, in whole marks.
+        drawable: Option<Picture>,
         /// The JSON is all there; only the closing fence is missing.
         complete: bool,
         source: String,
+        /// The whole of it as a finished block, once the answer has ended without closing it.
+        settled: OnceLock<Box<Picture>>,
     },
-    /// Closed, but not something Trek can draw: why, the block as written, and the title and
-    /// summary it still carries (shown as plain text, so the answer keeps its message).
-    Invalid {
-        reason: String,
-        source: String,
-        title: Option<String>,
-        summary: Option<String>,
-    },
+    /// What a second fence inside a block left after it: its own closing line, and the rest of
+    /// the answer, which that line made code.
+    After(String),
 }
 
 /// Identifies one visualization across re-renders, re-parses and the deltas of its stream (its
@@ -91,9 +108,32 @@ fn fence_closed(source: &str) -> bool {
         })
 }
 
+/// `before` ends in a `trek-viz` (or `trek-html`) block that opened a second fence inside (```json) and was closed
+/// by that one's closing line, so its own comes next and would open a code block of its own.
+fn after_inner_fence(before: &str) -> bool {
+    let mut lines = before.trim_end().lines().rev().map(str::trim);
+    if !lines.next().is_some_and(|line| line == "```") {
+        return false;
+    }
+    let outer = |info: &str| info == "trek-viz" || info == trek_core::artifact::FENCE;
+    let mut inside = None;
+    for line in lines {
+        if let Some(info) = line.strip_prefix("```") {
+            match inside {
+                None if !info.is_empty() && !outer(info) => inside = Some(()),
+                Some(()) => return outer(info),
+                None => return false,
+            }
+        } else if inside.is_some() && !line.is_empty() {
+            return false;
+        }
+    }
+    false
+}
+
 /// The assistant-answer Markdown extension: claims every `trek-viz` fence. `live`: the answer
 /// is still being written, so a fence still open is one on its way rather than one never closed.
-/// `size`: the answer's text size, for an invalid block's code.
+/// `size`: the answer's text size.
 #[derive(Clone, Copy)]
 pub struct VisualizationPlugin {
     pub live: bool,
@@ -121,46 +161,24 @@ impl MarkdownPlugin for VisualizationPlugin {
             return None;
         };
         if code.lang.as_deref() != Some("trek-viz") {
-            return None;
+            let start = node.position()?.start.offset;
+            return (code.lang.is_none() && after_inner_fence(cx.source().get(..start)?)).then(
+                || {
+                    MarkdownNode::new(PLUGIN, Block::After(code.value.clone()))
+                        .text(code.value.clone())
+                        .markdown(code.value.clone())
+                },
+            );
         }
         let source = cx.node_source(node)?;
         let (block, text) = if fence_closed(source) {
-            match trek_core::visualization::parse_fenced(source) {
-                Ok(visualization) => {
-                    let text = accessible_description(&visualization);
-                    (
-                        Block::Drawn {
-                            ident: ident(&visualization),
-                            visualization,
-                        },
-                        text,
-                    )
-                }
-                Err(error) => {
-                    let (title, summary) = trek_core::visualization::declared_metadata(source);
-                    let note = invalid_note(&error.reason());
-                    let text = [&title, &summary]
-                        .into_iter()
-                        .flatten()
-                        .cloned()
-                        .chain([note])
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    (
-                        Block::Invalid {
-                            reason: error.reason(),
-                            source: source.to_string(),
-                            title,
-                            summary,
-                        },
-                        text,
-                    )
-                }
-            }
+            let picture = Picture::of(&code.value);
+            let text = accessible_description(&picture.drawn);
+            (Block::Drawn(picture), text)
         } else {
             let partial = trek_core::visualization::parse_partial(&code.value);
             let text = match &partial.drawable {
-                Some(visualization) => accessible_description(visualization),
+                Some(visualization) => accessible_description(&Drawn::plainly(visualization)),
                 None => format!(
                     "Visualization{}, being drawn",
                     partial
@@ -170,9 +188,10 @@ impl MarkdownPlugin for VisualizationPlugin {
                         .unwrap_or_default()
                 ),
             };
-            let drawable = partial.drawable.map(|v| {
-                let id = ident(&v);
-                (v, id)
+            let drawable = partial.drawable.map(|visualization| Picture {
+                ident: ident(&visualization),
+                drawn: Drawn::plainly(&visualization),
+                source: code.value.clone(),
             });
             (
                 Block::Arriving {
@@ -180,7 +199,8 @@ impl MarkdownPlugin for VisualizationPlugin {
                     title: partial.title,
                     drawable,
                     complete: partial.complete,
-                    source: source.to_string(),
+                    source: code.value.clone(),
+                    settled: OnceLock::new(),
                 },
                 text,
             )
@@ -198,51 +218,35 @@ impl MarkdownPlugin for VisualizationPlugin {
         // Padding, not margin: a margin here collapses through the Markdown block it sits in,
         // and the answer would be measured shorter than it draws.
         let shown = match node.data::<Block>() {
-            Some(Block::Drawn {
-                visualization,
-                ident,
-            }) => artifact(visualization, key, *ident, false, window, cx),
+            Some(Block::Drawn(picture)) => artifact(picture, key, false, window, cx),
             Some(Block::Arriving {
-                drawable: Some((visualization, ident)),
+                drawable: Some(picture),
                 complete,
                 ..
-            }) if self.live || *complete => artifact(
-                visualization,
-                key,
-                *ident,
-                self.live && !complete,
-                window,
-                cx,
-            ),
+            }) if self.live => artifact(picture, key, !complete, window, cx),
             Some(Block::Arriving { kind, title, .. }) if self.live => {
                 pending(kind.as_deref(), title.as_deref(), key, window, cx)
             }
-            Some(Block::Arriving { source, title, .. }) => invalid(
-                "the answer ended before the block was finished",
-                source,
-                key,
-                self.size,
-                title.as_deref(),
+            // The answer ended with its fence still open: what there is of it is finished.
+            Some(Block::Arriving {
+                source, settled, ..
+            }) => {
+                let picture = settled.get_or_init(|| Box::new(Picture::of(source)));
+                artifact(picture, key, false, window, cx)
+            }
+            Some(Block::After(text)) if !text.trim().is_empty() => crate::md::keyed(
+                SharedString::from(format!("viz-after-{key}")),
+                text.clone(),
                 None,
-                window,
-                cx,
-            ),
-            Some(Block::Invalid {
-                reason,
-                source,
-                title,
-                summary,
-            }) => invalid(
-                reason,
-                source,
-                key,
+                None,
                 self.size,
-                title.as_deref(),
-                summary.as_deref(),
-                window,
+                false,
+                false,
+                None,
                 cx,
-            ),
-            None => return div().into_any_element(),
+            )
+            .into_any_element(),
+            Some(Block::After(_)) | None => return div().into_any_element(),
         };
         div().py_2().child(shown).into_any_element()
     }
@@ -367,12 +371,29 @@ pub(super) struct Frame {
     /// The entrance, 0 to 1, linear (marks ease and stagger it themselves).
     pub enter: f32,
     pub look: Look,
+    /// Text cut to fit, with the whole of it.
+    whole: Vec<(String, String)>,
 }
 
 impl Frame {
     /// A stable element id for part `ix` of kind `part`: `viz-<part>-<key>-<ix>`.
     pub fn id(&self, part: &str, ix: usize) -> SharedString {
         SharedString::from(format!("viz-{part}-{}-{ix}", self.key))
+    }
+
+    /// The whole of `text`, when it was cut to fit.
+    pub fn whole(&self, text: &str) -> Option<String> {
+        let found = self.whole.iter().find(|(cut, _)| cut == text);
+        found.map(|(_, whole)| hint(whole))
+    }
+
+    /// `el` holding `text`, with the whole of it on hover where it was cut to fit.
+    pub fn named(&self, el: Div, part: &str, ix: usize, text: &str) -> AnyElement {
+        let el = el.child(text.to_string());
+        match self.whole(text) {
+            Some(whole) => el.id(self.id(part, ix)).tip(whole).into_any_element(),
+            None => el.into_any_element(),
+        }
     }
 
     pub fn narrow(&self) -> bool {
@@ -472,6 +493,16 @@ pub(super) fn ease_out(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }
 
+/// As much of a text as a tooltip has room for.
+fn hint(text: &str) -> String {
+    let short: String = text.chars().take(1_200).collect();
+    if short.len() < text.len() {
+        format!("{short}…")
+    } else {
+        short
+    }
+}
+
 // ---------- colour ----------
 
 /// A mark's colour for its semantic tone; no tone is the accent.
@@ -517,6 +548,13 @@ pub(super) fn format_number(value: f64) -> String {
         compact(1e6, "M")
     } else if abs >= 1e4 {
         compact(1e3, "K")
+    } else if abs > 0. && abs < 1e-6 {
+        // Too small for two decimals: its own first two digits, so it never reads as zero.
+        format!("{value:.1e}").replace(".0e", "e")
+    } else if abs > 0. && abs < 0.01 {
+        let decimals = (1. - abs.log10().floor()) as usize;
+        let text = format!("{value:.decimals$}");
+        text.trim_end_matches('0').to_string()
     } else {
         let decimals = if value.fract().abs() < 1e-9 {
             0
@@ -545,7 +583,7 @@ pub(super) fn format_exact(value: f64) -> String {
 
 /// A tick label: as many decimals as the step needs, and no more.
 pub(super) fn format_tick(value: f64, step: f64) -> String {
-    if value.abs() >= 1e4 {
+    if value.abs() >= 1e4 || (step > 0. && step < 1e-5) {
         return format_number(value);
     }
     // As many decimals as the step has: 0.25 needs two, 0.5 one, 200 none.
@@ -606,6 +644,7 @@ fn kind_icon_named(kind: &str) -> Lucide {
         "flow" => Lucide::Workflow,
         "layers" => Lucide::Layers,
         "mockup" => Lucide::AppWindow,
+        "text" => Lucide::TextAlignStart,
         _ => Lucide::ChartNoAxesColumn,
     }
 }
@@ -670,10 +709,10 @@ pub fn shell(id: SharedString, look: &Look, cx: &App) -> Stateful<Div> {
 /// The title row: what it is, its name, and what can be done with it; the summary runs the full
 /// width beneath, so a narrow column doesn't squeeze it beside the actions.
 pub fn header(
-    icon: Lucide,
+    icon: impl Into<Icon>,
     title: AnyElement,
     actions: AnyElement,
-    summary: AnyElement,
+    summary: impl Into<Option<AnyElement>>,
     look: &Look,
 ) -> Div {
     v_flex()
@@ -703,7 +742,9 @@ pub fn header(
                 .child(div().flex_1().min_w_0().child(title))
                 .child(actions),
         )
-        .child(div().pl(px(32.)).child(summary))
+        .when_some(summary.into(), |el, summary| {
+            el.child(div().pl(px(32.)).child(summary))
+        })
 }
 
 pub fn title_text(title: impl Into<SharedString>, look: &Look) -> AnyElement {
@@ -754,20 +795,20 @@ fn drawing_label(key: usize, phase: f32, look: &Look) -> AnyElement {
 }
 
 fn artifact(
-    viz: &Visualization,
+    picture: &Picture,
     key: usize,
-    ident: u64,
     drawing: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let viz = &picture.drawn.visualization;
     let state = window.use_keyed_state(
         SharedString::from(format!("trek-viz-state-{key}")),
         cx,
         |_, _| VizState::default(),
     );
     let motion = motion(cx);
-    let enter = entrance(ident ^ key as u64, motion, window);
+    let enter = entrance(picture.ident ^ key as u64, motion, window);
     let (hover, hover_at, cursor, hidden, showing_data, width) = {
         let s = state.read(cx);
         (
@@ -803,6 +844,7 @@ fn artifact(
         width: width.unwrap_or(ASSUMED_WIDTH),
         enter,
         look: look.clone(),
+        whole: picture.drawn.whole.clone(),
     };
     let data = data_table(viz);
     let body = if showing_data && let Some(data) = &data {
@@ -836,12 +878,14 @@ fn artifact(
                 x_labels,
                 series,
                 area,
+                x_label,
                 y_label,
                 unit,
             } => charts::line(
                 x_labels,
                 series,
                 *area,
+                x_label.as_deref(),
                 y_label.as_deref(),
                 unit.as_deref(),
                 &frame,
@@ -862,8 +906,11 @@ fn artifact(
                 x_labels,
                 y_labels,
                 values,
-            } => charts::heatmap(x_labels, y_labels, values, &frame, cx),
-            VisualizationContent::Treemap { items } => charts::treemap(items, &frame, cx),
+                unit,
+            } => charts::heatmap(x_labels, y_labels, values, unit.as_deref(), &frame, cx),
+            VisualizationContent::Treemap { items, unit } => {
+                charts::treemap(items, unit.as_deref(), &frame, cx)
+            }
             VisualizationContent::Timeline {
                 events,
                 ticks,
@@ -871,7 +918,14 @@ fn artifact(
             } => diagrams::timeline(events, ticks.as_deref(), unit.as_deref(), &frame, cx),
             VisualizationContent::Flow { nodes, edges } => diagrams::flow(nodes, edges, &frame, cx),
             VisualizationContent::Layers { layers } => diagrams::layers(layers, &frame, cx),
-            VisualizationContent::Mockup { nodes } => mockup::mockup(nodes, &frame, cx),
+            VisualizationContent::Mockup { nodes } => div()
+                .id(frame.id("tall", 0))
+                .w_full()
+                .max_h(px(TALLEST))
+                .overflow_y_scroll()
+                .child(mockup::mockup(nodes, &frame, cx))
+                .into_any_element(),
+            VisualizationContent::Plain { text } => plain(text, &frame),
         }
     };
 
@@ -905,7 +959,12 @@ fn artifact(
     let actions = if drawing {
         drawing_label(key, shimmer(motion, window), &look)
     } else {
-        let json = serde_json::to_string_pretty(viz).unwrap_or_default();
+        // As it was written, where the picture leaves something out.
+        let json = if picture.drawn.notes.is_empty() {
+            serde_json::to_string_pretty(viz).unwrap_or_default()
+        } else {
+            picture.source.clone()
+        };
         let markdown = data.as_ref().map(|d| d.markdown());
         h_flex()
             .flex_none()
@@ -940,21 +999,44 @@ fn artifact(
             .into_any_element()
     };
     let csv = data.as_ref().map(|d| d.csv());
+    let title = if viz.title.is_empty() {
+        // Its block gave no title: the picture's kind, quietly.
+        div()
+            .text_size(px(text::TITLE))
+            .line_height(relative(1.3))
+            .font_medium()
+            .text_color(look.muted)
+            .child(kind_name(viz.content.kind()))
+            .into_any_element()
+    } else {
+        whole_on_hover(
+            &frame,
+            "title",
+            &viz.title,
+            title_text(viz.title.clone(), &look),
+        )
+    };
+    let summary = (!viz.summary.is_empty() && viz.summary != viz.title).then(|| {
+        let text = summary_text(viz.summary.clone(), &look);
+        whole_on_hover(&frame, "summary", &viz.summary, text)
+    });
+    let notes = picture.drawn.notes.join(" · ");
 
     shell(SharedString::from(format!("trek-viz-{key}")), &look, cx)
         .test_support()
         .group(group.clone())
         .child(header(
             kind_icon(&viz.content),
-            title_text(viz.title.clone(), &look),
+            title,
             actions,
-            summary_text(viz.summary.clone(), &look),
+            summary,
             &look,
         ))
         .child(
             div()
                 // No scroll of its own: the transcript scrolls, and a box that scrolls inside
-                // one that scrolls traps the wheel (every type is bounded by the schema).
+                // one that scrolls traps the wheel (every type is bounded by the schema, and
+                // a mockup nested past that by `TALLEST`).
                 .id(("viz-body", key))
                 .relative()
                 .w_full()
@@ -974,8 +1056,77 @@ fn artifact(
                             &look,
                         )))
                     })
+                })
+                .when(!notes.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .id(frame.id("note", 0))
+                            .aria_label(notes.clone())
+                            .test_support()
+                            .pt(px(10.))
+                            .text_size(px(crate::scale::text::META))
+                            .line_height(relative(1.45))
+                            .text_color(look.muted)
+                            .child(notes),
+                    )
                 }),
         )
+        .into_any_element()
+}
+
+/// `el`, showing `text`, with the whole of it on hover where it was cut to fit.
+fn whole_on_hover(frame: &Frame, part: &str, text: &str, el: AnyElement) -> AnyElement {
+    match frame.whole(text) {
+        Some(whole) => div()
+            .id(frame.id(part, 0))
+            .tip(whole)
+            .child(el)
+            .into_any_element(),
+        None => el,
+    }
+}
+
+/// A kind's plain name: what a card without a title is called.
+fn kind_name(kind: &str) -> &'static str {
+    match kind {
+        "bar" => "Bar chart",
+        "line" => "Line chart",
+        "donut" => "Donut chart",
+        "stats" => "Figures",
+        "table" => "Table",
+        "heatmap" => "Heatmap",
+        "treemap" => "Treemap",
+        "timeline" => "Timeline",
+        "flow" => "Flow",
+        "layers" => "Layers",
+        "mockup" => "Mockup",
+        _ => "Text",
+    }
+}
+
+/// A block nothing could be read from, as it was written.
+fn plain(text: &str, frame: &Frame) -> AnyElement {
+    if text.is_empty() {
+        return div().into_any_element();
+    }
+    written(frame.id("text", 0).into(), text, &frame.look)
+}
+
+/// Text as it was written, in a box that scrolls past a few hundred pixels.
+pub fn written(id: ElementId, text: &str, look: &Look) -> AnyElement {
+    inset(look)
+        .id(id)
+        .aria_label(text.to_string())
+        .test_support()
+        .w_full()
+        .max_h(px(340.))
+        .overflow_y_scroll()
+        .p_3()
+        .font_family(look.mono.clone())
+        .text_size(px(crate::scale::text::META))
+        .line_height(relative(1.5))
+        .text_color(look.fg)
+        .child(text.to_string())
         .into_any_element()
 }
 
@@ -1092,131 +1243,6 @@ fn pending(
                     .when(motion, |el| el.child(sweep)),
             ),
         )
-        .into_any_element()
-}
-
-/// Keep parser diagnostics (which can quote an entire bad value) out of the transcript.
-fn invalid_note(reason: &str) -> String {
-    let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = reason.chars().take(160).collect();
-    format!(
-        "Couldn't draw this visualization: {short}{}",
-        if short.len() < reason.len() {
-            "…"
-        } else {
-            ""
-        }
-    )
-}
-
-/// A failed block stays one quiet line until the reader asks to inspect its source. Whatever
-/// title or summary the spec still carries renders above it as plain text, so the answer
-/// keeps its message.
-#[allow(clippy::too_many_arguments)]
-fn invalid(
-    reason: &str,
-    source: &str,
-    key: usize,
-    size: Pixels,
-    title: Option<&str>,
-    summary: Option<&str>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let look = Look::of(cx);
-    let state = window.use_keyed_state(
-        SharedString::from(format!("viz-invalid-open-{key}")),
-        cx,
-        |_, _| false,
-    );
-    let open = *state.read(cx);
-    let note = invalid_note(reason);
-    v_flex()
-        .id(SharedString::from(format!("viz-invalid-{key}")))
-        .aria_label(note.clone())
-        .test_support()
-        .w_full()
-        .gap(px(6.))
-        .when_some(title, |el, title| {
-            el.child(
-                div()
-                    .id(SharedString::from(format!("viz-invalid-title-{key}")))
-                    .aria_label(title.to_string())
-                    .test_support()
-                    .text_size(size)
-                    .font_medium()
-                    .child(title.to_string()),
-            )
-        })
-        .when_some(summary.filter(|s| Some(*s) != title), |el, summary| {
-            el.child(
-                div()
-                    .id(SharedString::from(format!("viz-invalid-summary-{key}")))
-                    .aria_label(summary.to_string())
-                    .test_support()
-                    .text_color(look.muted)
-                    .child(summary.to_string()),
-            )
-        })
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("viz-invalid-toggle-{key}")))
-                .aria_label(if open {
-                    "Hide visualization JSON"
-                } else {
-                    "Show visualization JSON"
-                })
-                .test_support()
-                .w_full()
-                .gap(px(8.))
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(px(fluent::control(radius::BUTTON)))
-                .cursor_pointer()
-                .hover(|s| s.bg(cx.theme().list_hover))
-                .text_size(px(text::LABEL))
-                .text_color(look.muted)
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(13.))
-                        .text_color(crate::palette::caution(cx)),
-                )
-                .child(div().flex_1().min_w_0().line_clamp(1).child(note))
-                .child(div().flex_none().text_size(px(text::META)).child("JSON"))
-                .child(
-                    Icon::new(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size(px(12.)),
-                )
-                .on_click(move |_, _, cx| {
-                    state.update(cx, |open, cx| {
-                        *open = !*open;
-                        cx.notify();
-                    });
-                    relayout(cx);
-                }),
-        )
-        .when(open, |el| {
-            el.child(
-                div()
-                    .id(SharedString::from(format!("viz-raw-{key}")))
-                    .test_support()
-                    .child(crate::md::keyed(
-                        SharedString::from(format!("viz-raw-code-{key}")),
-                        source.to_string(),
-                        None,
-                        None,
-                        size,
-                        false,
-                        false,
-                        None,
-                        cx,
-                    )),
-            )
-        })
         .into_any_element()
 }
 
@@ -1452,6 +1478,13 @@ fn time_text(point: &TimePoint) -> TableCell {
     }
 }
 
+/// What's shown for a value that isn't there.
+pub(super) const NONE: &str = "—";
+
+fn value(value: Option<f64>) -> TableCell {
+    value.map_or_else(|| text(NONE), TableCell::Number)
+}
+
 /// The values behind `viz` as a table, for every type that has values (a mockup has none).
 pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
     use VisualizationContent as V;
@@ -1471,9 +1504,12 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
                 .collect(),
         ),
         V::Line {
-            x_labels, series, ..
+            x_labels,
+            series,
+            x_label,
+            ..
         } => (
-            std::iter::once(String::new())
+            std::iter::once(x_label.clone().unwrap_or_default())
                 .chain(series.iter().map(|s| s.label.clone()))
                 .collect(),
             x_labels
@@ -1481,7 +1517,7 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
                 .enumerate()
                 .map(|(i, x)| {
                     std::iter::once(text(x))
-                        .chain(series.iter().map(|s| TableCell::Number(s.values[i])))
+                        .chain(series.iter().map(|s| value(s.values[i])))
                         .collect()
                 })
                 .collect(),
@@ -1523,6 +1559,7 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
             x_labels,
             y_labels,
             values,
+            ..
         } => (
             std::iter::once(String::new())
                 .chain(x_labels.iter().cloned())
@@ -1532,12 +1569,12 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
                 .zip(values)
                 .map(|(y, row)| {
                     std::iter::once(text(y))
-                        .chain(row.iter().map(|v| TableCell::Number(*v)))
+                        .chain(row.iter().map(|v| value(*v)))
                         .collect()
                 })
                 .collect(),
         ),
-        V::Treemap { items } => {
+        V::Treemap { items, .. } => {
             let total: f64 = items.iter().map(|i| i.weight).sum();
             (
                 vec!["Item".into(), "Weight".into(), "Share".into()],
@@ -1570,7 +1607,7 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
                             row.push(text(e.lane.as_deref().unwrap_or("")));
                         }
                         row.push(time_text(&e.start));
-                        row.push(e.end.as_ref().map(time_text).unwrap_or_else(|| text("—")));
+                        row.push(e.end.as_ref().map(time_text).unwrap_or_else(|| text(NONE)));
                         row
                     })
                     .collect(),
@@ -1628,22 +1665,35 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
                 })
                 .collect(),
         ),
-        V::Mockup { .. } => return None,
+        V::Mockup { .. } | V::Plain { .. } => return None,
     };
     Some(DataTable { columns, rows })
 }
 
 /// A text equivalent for VoiceOver and transcript selection. Visual marks always carry visible
 /// labels too; this adds their values so nothing is communicated through colour alone.
-fn accessible_description(viz: &Visualization) -> String {
-    let mut out = format!("Visualization: {}. {}", viz.title, viz.summary);
+fn accessible_description(drawn: &Drawn) -> String {
+    let viz = &drawn.visualization;
+    let mut said: Vec<&str> = vec![&viz.title];
+    if viz.summary != viz.title {
+        said.push(&viz.summary);
+    }
+    said.retain(|text| !text.is_empty());
+    let mut out = match said.as_slice() {
+        [] => format!("Visualization: {}", kind_name(viz.content.kind())),
+        said => format!("Visualization: {}", said.join(". ")),
+    };
     let mut push = |text: String| {
         if out.chars().count() < 4_096 {
             out.push_str("; ");
             out.push_str(&text);
         }
     };
+    for note in &drawn.notes {
+        push(note.clone());
+    }
     match &viz.content {
+        VisualizationContent::Plain { text } => push(text.clone()),
         VisualizationContent::Mockup { nodes } => {
             fn visit(nodes: &[MockNode], out: &mut Vec<String>) {
                 for node in nodes {
@@ -1717,8 +1767,8 @@ fn accessible_description(viz: &Visualization) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        TableCell, Visualization, accessible_description, data_table, fence_closed, format_exact,
-        format_number, format_tick, ident, with_unit,
+        Drawn, TableCell, Visualization, accessible_description, after_inner_fence, data_table,
+        fence_closed, format_exact, format_number, format_tick, ident, with_unit,
     };
 
     #[test]
@@ -1748,12 +1798,14 @@ mod tests {
     }
 
     #[test]
-    fn invalid_visualizations_have_a_compact_single_line_description() {
-        let note = super::invalid_note(&format!("invalid value\n  {}", "x".repeat(1_000)));
-        assert!(note.starts_with("Couldn't draw this visualization: invalid value "));
-        assert!(note.ends_with('…'));
-        assert!(!note.contains('\n'));
-        assert!(note.chars().count() < 200);
+    fn a_fence_inside_the_block_leaves_no_code_behind_it() {
+        let viz = "Here:\n\n```trek-viz\n```json\n{\"type\":\"bar\"}\n```\n";
+        assert!(after_inner_fence(viz));
+        assert!(!after_inner_fence("```trek-viz\n{\"a\":1}\n```\n"));
+        assert!(after_inner_fence("```trek-html\n```html\n<p>a</p>\n```\n"));
+        assert!(!after_inner_fence("```json\n{\"a\":1}\n```\n"));
+        assert!(!after_inner_fence("Some text.\n"));
+        assert!(!after_inner_fence(""));
     }
 
     #[test]
@@ -1767,6 +1819,12 @@ mod tests {
         assert_eq!(format_number(3.25), "3.25");
         assert_eq!(format_number(1284.), "1,284");
         assert_eq!(format_number(-1284.5), "-1,284.5");
+        // Nothing that isn't zero reads as zero.
+        assert_eq!(format_number(0.0004), "0.0004");
+        assert_eq!(format_number(0.00999), "0.01");
+        assert_eq!(format_number(-0.000_000_4), "-4e-7");
+        assert_eq!(format_number(2.5e-9), "2.5e-9");
+        assert_eq!(format_number(0.), "0");
         assert_eq!(format_exact(1_284_000.), "1,284,000");
         assert_eq!(format_exact(-0.25), "-0.25");
         assert_eq!(format_tick(0.5, 0.25), "0.50");
@@ -1791,12 +1849,14 @@ mod tests {
             "|  | p95 |\n| --- | ---: |\n| Mon | 120 |\n| Tue | 80 |\n"
         );
         assert_eq!(data.csv(), ",p95\nMon,120\nTue,80\n");
-        assert!(accessible_description(&line).contains("Mon, p95 120; Tue, p95 80"));
+        assert!(
+            accessible_description(&Drawn::plainly(&line)).contains("Mon, p95 120; Tue, p95 80")
+        );
 
         let flow = viz(
             r#"{"version":1,"title":"Send","summary":"s","type":"flow","nodes":[{"id":"a","label":"Composer"},{"id":"b","label":"Agent","detail":"runs the turn"}],"edges":[{"from":"a","to":"b","label":"prompt"}]}"#,
         );
-        let described = accessible_description(&flow);
+        let described = accessible_description(&Drawn::plainly(&flow));
         assert!(
             described.contains("Agent: runs the turn")
                 && described.contains("Composer to Agent (prompt)"),
@@ -1818,6 +1878,6 @@ mod tests {
             r#"{"version":1,"title":"M","summary":"s","type":"mockup","nodes":[{"kind":"frame","device":"phone","children":[{"kind":"button","text":"Deploy"}]}]}"#,
         );
         assert!(data_table(&mock).is_none());
-        assert!(accessible_description(&mock).contains("phone frame; Deploy"));
+        assert!(accessible_description(&Drawn::plainly(&mock)).contains("phone frame; Deploy"));
     }
 }

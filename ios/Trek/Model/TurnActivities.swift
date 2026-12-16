@@ -561,7 +561,8 @@ extension AppModel {
             return
         }
         let failed: String? = await withCheckedContinuation { done in
-            request(.answer(threadId: qid, requestId: rid, response: .approval(allow ? .allow : .deny))) { reply in
+            // (Allow is only there when the whole request fits: `showsWhole`.)
+            request(.answer(threadId: qid, requestId: rid, response: .approval(allow ? .allow : .deny, read: true))) { reply in
                 if case .error(_, _, let text) = reply { done.resume(returning: text) } else { done.resume(returning: nil) }
             }
         }

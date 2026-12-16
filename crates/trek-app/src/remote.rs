@@ -19,6 +19,7 @@
 //! their end (`subscribe` with a `limit`) and are paged in (`transcript_before`); items no phone
 //! has been sent aren't followed either.
 
+use crate::workspace::permission_requests::EveryTime;
 use crate::workspace::{
     ForkAt, LineageRow, LiveThread, Route, ThreadState, Workspace, WorkspaceEvent,
 };
@@ -41,20 +42,22 @@ pub mod bonjour;
 mod cards;
 mod commands;
 pub mod firewall;
-mod git;
+pub(crate) mod git;
 mod icons;
 mod integrations;
 pub mod link;
 mod look;
-mod machines;
+pub(crate) mod machines;
 mod media;
-mod notes;
+mod muse;
+pub(crate) mod notes;
 pub mod phone_update;
 mod queue;
 mod rules;
 pub mod search;
 mod settings;
 mod side_chat;
+mod staff;
 pub mod step;
 mod sub_agent_view;
 mod sub_agents;
@@ -93,6 +96,8 @@ pub struct Remote {
     pub web: Option<bool>,
     /// Paired devices and which are connected, refreshed from the server's notices.
     pub devices: Vec<tr::DeviceInfo>,
+    /// Devices that wait for the owner's word (`workspace::seals`).
+    pub held: Vec<tr::DeviceInfo>,
     pub connected: HashSet<String>,
     /// Thread rows as last sent.
     pub sent: HashMap<String, tr::ThreadSummary>,
@@ -123,6 +128,12 @@ pub struct Remote {
 }
 
 impl Remote {
+    /// Take the paired devices from the server again.
+    pub fn read_devices(&mut self) {
+        self.devices = self.handle.devices();
+        self.held = self.handle.held_devices();
+    }
+
     /// A server just started, with nothing sent through it yet. Its paired devices and the
     /// phones connected already are read from it: call this after subscribing to its notices
     /// (`hear_notices`), as a phone that connected before then was announced to no one.
@@ -136,6 +147,7 @@ impl Remote {
         tasks: Vec<Task<()>>,
     ) -> Self {
         let devices = handle.devices();
+        let held = handle.held_devices();
         let connected = handle.connected_devices().into_iter().collect();
         Remote {
             handle,
@@ -146,6 +158,7 @@ impl Remote {
             started_with,
             web: None,
             devices,
+            held,
             connected,
             sent: HashMap::new(),
             unlisted: HashMap::new(),
@@ -715,6 +728,52 @@ fn devices_file() -> PathBuf {
     mobile_dir().join("devices.json")
 }
 
+/// The phones and machines in the devices file, whoever put them there: what a first run starts
+/// from (`workspace::seals`).
+pub(crate) fn phones_on_file() -> Vec<trek_core::seal::facts::Phone> {
+    tr::DeviceRegistry::load(devices_file())
+        .map(|r| r.known())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, token)| trek_core::seal::facts::Phone { id, token })
+        .collect()
+}
+
+/// The phone server's private keys, kept where no other program can read them, on a build that
+/// has such a place (`keychain::out_of_reach`): with the key, one could answer in Trek's place and
+/// be handed a phone's token.
+#[derive(Debug)]
+struct PhoneKeys;
+
+impl PhoneKeys {
+    fn account(name: &str) -> String {
+        format!("{}phone-server:{name}", trek_core::seal::PREFIX)
+    }
+}
+
+impl tr::KeySafe for PhoneKeys {
+    fn read(&self, name: &str) -> std::io::Result<Option<String>> {
+        use trek_core::keychain::Lookup;
+        match trek_core::keychain::read(&Self::account(name)) {
+            Lookup::Found(v) => Ok(Some(v)),
+            Lookup::Missing => Ok(None),
+            Lookup::Locked => Err(std::io::Error::other(format!(
+                "{} is locked, and the phone server's key is in it",
+                crate::words::words().your_credential_store
+            ))),
+        }
+    }
+
+    fn write(&self, name: &str, value: &str) -> std::io::Result<()> {
+        trek_core::keychain::replace(&Self::account(name), value).map_err(std::io::Error::other)
+    }
+}
+
+/// The names [`PhoneKeys`] are kept under, for "Delete all Trek data".
+pub(crate) fn phone_key_accounts() -> Vec<String> {
+    ["identity", "web-certs"].map(PhoneKeys::account).to_vec()
+}
+
 /// The web remote's side of the phone server: its certificates beside the server's own, and the
 /// page at trekdesktop.com/remote, or the copy `TREK_WEB_REMOTE_PAGE` names
 /// (`http://localhost:8080/remote/`, one served on this machine while it's worked on or checked),
@@ -856,13 +915,29 @@ impl Workspace {
         let port = self.settings.mobile.port;
         let reach = self.settings.mobile.reach;
         let web = self.settings.mobile.web;
+        let seals = self.seals();
+        let vouch = self.vouch();
         cx.spawn(async move |this, cx| {
             let started = cx
                 .background_executor()
                 .spawn(async move {
+                    // Who may connect is known once Trek's own list has been looked at.
+                    if let Some(seals) = seals {
+                        seals.wait();
+                    }
+                    // Not with the key in the file instead: it isn't the one the phones know.
+                    let safe = trek_core::keychain::out_of_reach().ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{} can't be opened just now, and the phone server's key is in it",
+                            crate::words::words().your_credential_store
+                        )
+                    })?;
                     let host = host_info();
                     let announce = (host.name.clone(), host.id.clone());
-                    let identity = tr::TlsIdentity::load_or_create(&mobile_dir(), &host.name)?;
+                    let identity = match safe {
+                        true => tr::TlsIdentity::load_or_create_in(&mobile_dir(), &host.name, &PhoneKeys)?,
+                        false => tr::TlsIdentity::load_or_create(&mobile_dir(), &host.name)?,
+                    };
                     // What the addresses were found from is what `follow_addresses` compares with
                     // later: an interface that comes up after this read is a change to act on.
                     let address_inputs = AddressInputs::read();
@@ -883,11 +958,15 @@ impl Workspace {
                             })
                     });
                     config.devices_path = Some(devices_file());
+                    config.vouch = vouch;
                     // What a Trek that quit mid-upload left of a phone's file.
                     uploads::sweep_stale(&uploads::uploads_dir(), uploads::STALE);
                     config.tls = Some(identity);
                     config.features = server_features();
                     config.web = web.then(web_config);
+                    if safe && let Some(web) = config.web.as_mut() {
+                        web.safe = Some(Arc::new(PhoneKeys));
+                    }
                     #[cfg(target_os = "macos")]
                     phone_update::refresh_agent_copy();
                     let (host, requests) = tr::ChannelHost::new();
@@ -941,7 +1020,9 @@ impl Workspace {
                         for id in std::mem::take(&mut ws.unpaired_while_starting) {
                             remote.handle.revoke(&id);
                         }
-                        remote.devices = remote.handle.devices();
+                        // And one the owner let in meanwhile.
+                        remote.handle.vouch_again();
+                        remote.read_devices();
                         ws.remote = Some(remote);
                         // A port or address changed while it started (`sync_remote` waits for a start
                         // to finish): start again with the new one.
@@ -1067,6 +1148,7 @@ impl Workspace {
         config.devices_path = Some(devices_file());
         config.tls = Some(identity);
         config.features = server_features();
+        config.vouch = self.vouch();
         let web = self.settings.mobile.web;
         config.web = web.then(web_config);
         let routes = config.routes.clone();
@@ -1149,7 +1231,7 @@ impl Workspace {
     pub fn revoke_device(&mut self, device_id: &str, cx: &mut Context<Self>) {
         if let Some(remote) = self.remote.as_mut() {
             remote.handle.revoke(device_id);
-            remote.devices = remote.handle.devices();
+            remote.read_devices();
             remote.connected.remove(device_id);
             cx.notify();
             return;
@@ -1162,6 +1244,37 @@ impl Workspace {
                 message: format!("Couldn't unpair it: {e}."),
             });
         }
+        if let Some(seals) = self.seals() {
+            seals.unpaired(device_id);
+        }
+        *self.saved_devices.borrow_mut() = None;
+        cx.notify();
+    }
+
+    /// Phones and machines in the devices file that Trek doesn't know as the owner's
+    /// (`workspace::seals`): they can't connect.
+    pub fn held_phones(&self) -> Vec<tr::DeviceInfo> {
+        match &self.remote {
+            Some(remote) => remote.held.clone(),
+            None => self.saved().1,
+        }
+    }
+
+    /// The owner says held device `device_id` is theirs.
+    pub(crate) fn admit_phone(&mut self, device_id: &str, cx: &mut Context<Self>) {
+        if let Some(remote) = self.remote.as_mut() {
+            remote.handle.admit(device_id);
+            remote.read_devices();
+        } else if let Some(vouch) = self.vouch() {
+            match tr::DeviceRegistry::load_vouched(devices_file(), vouch) {
+                Ok(mut devices) => {
+                    devices.admit(device_id);
+                }
+                Err(e) => cx.emit(WorkspaceEvent::Failure {
+                    message: format!("Couldn't save the phone: {e}."),
+                }),
+            }
+        }
         *self.saved_devices.borrow_mut() = None;
         cx.notify();
     }
@@ -1172,12 +1285,21 @@ impl Workspace {
         if let Some(remote) = &self.remote {
             return remote.devices.clone();
         }
+        self.saved().0
+    }
+
+    /// The devices file's phones while no server has it open: the owner's, and those held.
+    fn saved(&self) -> (Vec<tr::DeviceInfo>, Vec<tr::DeviceInfo>) {
         self.saved_devices
             .borrow_mut()
             .get_or_insert_with(|| {
-                tr::DeviceRegistry::load(devices_file())
-                    .map(|r| r.list())
-                    .unwrap_or_default()
+                let devices = match self.vouch() {
+                    Some(vouch) if !self.seal_pending() => {
+                        tr::DeviceRegistry::load_vouched(devices_file(), vouch)
+                    }
+                    _ => tr::DeviceRegistry::load(devices_file()),
+                };
+                devices.map(|r| (r.list(), r.held())).unwrap_or_default()
             })
             .clone()
     }
@@ -1417,6 +1539,13 @@ impl Workspace {
             tr::HostRequest::BotHire { req, reply } => {
                 let _ = reply.send(self.remote_bot_hire(req, cx));
             }
+            // Bots › Staff (`staff.rs`).
+            tr::HostRequest::Staff { reply } => {
+                let _ = reply.send(Ok(self.remote_staff(cx)));
+            }
+            tr::HostRequest::StaffAction { req, reply } => {
+                let _ = reply.send(self.remote_staff_action(req, cx));
+            }
             tr::HostRequest::Connections { reply } => {
                 let _ = reply.send(Ok(self.remote_connections(cx)));
             }
@@ -1424,7 +1553,7 @@ impl Workspace {
                 let _ = reply.send(Ok(self.remote_connection_catalog()));
             }
             tr::HostRequest::ConnectionAction { req, reply } => {
-                let _ = reply.send(self.remote_connection_action(req, cx));
+                self.remote_connection_action(req, reply, cx)
             }
         }
     }
@@ -1747,12 +1876,14 @@ impl Workspace {
                 Some("") => {
                     return Err(tr::HostError::bad_request("The secret is empty"));
                 }
-                Some(value) => self.answer(
-                    &id,
-                    &req.request_id,
-                    vec![(String::new(), value.to_string())],
-                    cx,
-                ),
+                Some(value) => {
+                    if !self.secret_answer(&id, &req.request_id, value, cx) {
+                        return Err(tr::HostError::other(format!(
+                            "Trek on {} couldn't save it, so the agent carries on without it.",
+                            crate::words::words().this_computer
+                        )));
+                    }
+                }
                 // Declined: its agent is told to carry on without it.
                 None => self.respond(&id, &req.request_id, trek_agents::Decision::Deny, cx),
             }
@@ -1773,11 +1904,24 @@ impl Workspace {
                 .insert((id.clone(), req.request_id.clone()), phone_response);
         }
         match (response, prompt) {
-            (tr::AnswerResponse::Approval { decision }, None) => {
+            (tr::AnswerResponse::Approval { decision, read }, None) => {
+                if !read
+                    && decision != tr::Decision::Deny
+                    && crate::workspace::muse_control::is_card(&req.request_id)
+                {
+                    if let Some(remote) = self.remote.as_mut() {
+                        remote
+                            .answered
+                            .remove(&(id.clone(), req.request_id.clone()));
+                    }
+                    return Err(tr::HostError::bad_request(
+                        "Update Trek on this device to allow this, or allow it on your computer.",
+                    ));
+                }
                 let decision = match decision {
                     tr::Decision::Allow => trek_agents::Decision::Allow,
-                    // A rule of the user's asks about this every time: a session's yes would
-                    // never let it ask again (a phone from before `asked_by` still offers it).
+                    // It's asked about every time: a session's yes would never let it ask again
+                    // (a phone from before `asked_by` still offers it).
                     tr::Decision::AllowForSession
                         if !self.session_approval_offered(&id, &req.request_id) =>
                     {
@@ -1786,13 +1930,22 @@ impl Workspace {
                                 .answered
                                 .remove(&(id.clone(), req.request_id.clone()));
                         }
-                        return Err(tr::HostError::bad_request(
-                            "Your rule asks about this every time. Allow it just this once, or deny it.",
-                        ));
+                        let who = match self.rule_asking(&id, &req.request_id) {
+                            Some(EveryTime::Rule(_)) => "Your rule asks about this every time.",
+                            _ => "Trek always asks about this.",
+                        };
+                        return Err(tr::HostError::bad_request(format!(
+                            "{who} Allow it just this once, or deny it."
+                        )));
                     }
                     // Anything that holds the phone's token can say this, whatever the phone's
                     // own check (Face ID) was: only the Mac's setting lets it through.
-                    tr::Decision::AllowForSession if !self.settings.mobile.session_approvals => {
+                    // An hour of Muse's messages to one thread is let through without it: a phone
+                    // may send any of them itself.
+                    tr::Decision::AllowForSession
+                        if !self.settings.mobile.session_approvals
+                            && !crate::workspace::muse_control::offers_hour(&req.request_id) =>
+                    {
                         if let Some(remote) = self.remote.as_mut() {
                             remote
                                 .answered
@@ -1867,7 +2020,7 @@ impl Workspace {
 
     /// Answer `reply` with `f` once thread `id` is read in (from the agent's files or the
     /// database), as opening it on the Mac would.
-    fn when_loaded<T: 'static>(
+    pub(crate) fn when_loaded<T: 'static>(
         &mut self,
         id: String,
         reply: tr::Reply<T>,
@@ -2073,7 +2226,7 @@ impl Workspace {
     }
 
     /// A thread's row on the phone.
-    fn remote_summary(&self, t: &Thread, now: i64) -> tr::ThreadSummary {
+    pub(crate) fn remote_summary(&self, t: &Thread, now: i64) -> tr::ThreadSummary {
         let live = self.live.get(&t.id);
         let needs = live
             .and_then(|l| l.permissions.first())
@@ -2290,6 +2443,11 @@ impl Workspace {
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),
             pending_switch: self.remote_pending_switch(t),
+            muse_until: self.muse_hour(&t.id).map(|until| {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                // To the second, so the row doesn't change with each look at it.
+                (now_ms() + left.as_millis() as i64 + 500).div_euclid(1000) * 1000
+            }),
             // A secret's request, for another computer's card (`secret_answer`).
             secret: live.and_then(|l| {
                 l.permissions.iter().find_map(|p| match &p.prompt {
@@ -3161,7 +3319,7 @@ impl Workspace {
         let Some(remote) = self.remote.as_mut() else {
             return;
         };
-        remote.devices = remote.handle.devices();
+        remote.read_devices();
         match notice {
             tr::ServerNotice::Paired { name, .. } => {
                 remote.offer = None;
@@ -3271,7 +3429,7 @@ fn item_body(
             aside,
             ..
         } => tr::ItemBody::User {
-            text: clip_text(text),
+            text: clip_text(&trek_core::bots::muse_control::to_compose(text)),
             images: images.len() as u32,
             aside: *aside,
             // What the Mac plays under the message (`video::AttachedVideos`).
@@ -3448,6 +3606,16 @@ fn secret_closed(text: &str) -> Option<String> {
     ))
 }
 
+/// What card `p` says on a phone: its detail, and what a yes for longer gives a bot, which the
+/// computer's card says beside its buttons.
+pub fn detail_for_phone(p: &crate::workspace::PendingPermission) -> String {
+    let longer = crate::workspace::secret_use::card_info(&p.request_id).and_then(|i| i.longer);
+    match longer {
+        Some(words) => format!("{}\n\n{words}", p.detail),
+        None => p.detail.clone(),
+    }
+}
+
 /// The requests open in thread `id`, as cards, by request id.
 fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
     let Some(live) = ws.live.get(id) else {
@@ -3456,20 +3624,23 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
     live.permissions
         .iter()
         .map(|p| {
+            let asked_by = ws.rule_asking(id, &p.request_id);
             let body = match &p.prompt {
                 None => tr::ItemBody::Approval {
                     request_id: p.request_id.clone(),
                     // Drawn as the Mac's card draws them: nothing in them reads as something else.
                     title: clip_text_to(&trek_core::approval_text::shown(&p.title), 64 << 10),
                     detail: clip_text_to(
-                        &trek_core::approval_text::shown(&p.detail),
+                        &trek_core::approval_text::shown(&detail_for_phone(p)),
                         MAX_PHONE_ITEM_TEXT - (64 << 10),
                     ),
                     state: tr::ApprovalState::Pending,
-                    // No "Allow for session" on the phone for what a rule asks about every time.
-                    asked_by: ws
-                        .rule_asking(id, &p.request_id)
-                        .map(|r| clip_text_to(&r, 1 << 10)),
+                    // No "Allow for session" on the phone for what's asked about every time.
+                    asked_by: asked_by.as_ref().map(|r| clip_text_to(r.what(), 1 << 10)),
+                    asked_by_trek: matches!(asked_by, Some(EveryTime::Trek(_))),
+                    session_label: crate::workspace::muse_control::offers_hour(&p.request_id).then(
+                        || crate::workspace::muse_control::more_label(&p.request_id).to_string(),
+                    ),
                     // "Always allow…": the rule it would add (`rules.rs`).
                     always_allow: rules::always_allow_draft(ws, id, p),
                 },
@@ -3672,7 +3843,10 @@ fn instant_ms(at: std::time::Instant) -> i64 {
 /// when it was answered on the Mac (or the turn ended).
 fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::ItemBody {
     match (&mut body, answer) {
-        (tr::ItemBody::Approval { state, .. }, Some(tr::AnswerResponse::Approval { decision })) => {
+        (
+            tr::ItemBody::Approval { state, .. },
+            Some(tr::AnswerResponse::Approval { decision, .. }),
+        ) => {
             *state = match decision {
                 tr::Decision::Allow => tr::ApprovalState::Allowed,
                 tr::Decision::AllowForSession => tr::ApprovalState::AllowedForSession,

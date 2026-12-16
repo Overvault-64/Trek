@@ -205,6 +205,17 @@ fn toggle_sidebar(
 }
 
 impl TrekWindow {
+    /// Back from Settings to the thread that was there, or a new one.
+    fn leave_settings(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .workspace
+            .read(cx)
+            .focused_thread()
+            .map(|id| Route::Thread(id.to_string()))
+            .unwrap_or(Route::Draft { project: None });
+        self.workspace.update(cx, |ws, cx| ws.navigate(target, cx));
+    }
+
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Its close button asks about unsaved edits, and where the app ends with its main window
         // it's the Quit command, which asks about agents at work (`main_window_should_close`).
@@ -430,6 +441,21 @@ impl TrekWindow {
                         }
                     }
                     WorkspaceEvent::PaymentFill(_) => {}
+                    // A checkout the user said to open (Shop's card): the main window's Browser.
+                    WorkspaceEvent::OpenCheckout(page)
+                        if this.workspace.read(cx).main_window == Some(window.window_handle()) =>
+                    {
+                        let page = page.clone();
+                        this.workspace
+                            .update(cx, |ws, cx| ws.set_mode(crate::workspace::Mode::Agents, cx));
+                        // Settings covers the Browser (the yes can come from the phone).
+                        if matches!(this.workspace.read(cx).route, Route::Settings(_)) {
+                            this.leave_settings(cx);
+                        }
+                        this.right_panel
+                            .update(cx, |p, cx| p.open_checkout(&page, window, cx));
+                    }
+                    WorkspaceEvent::OpenCheckout(_) => {}
                     WorkspaceEvent::BotBrowser(bot)
                         if this.workspace.read(cx).main_window == Some(window.window_handle()) =>
                     {
@@ -464,13 +490,7 @@ impl TrekWindow {
                         };
                         let cwd = cwd.clone();
                         if matches!(this.workspace.read(cx).route, Route::Settings(_)) {
-                            let target = this
-                                .workspace
-                                .read(cx)
-                                .focused_thread()
-                                .map(|id| Route::Thread(id.to_string()))
-                                .unwrap_or(Route::Draft { project: None });
-                            this.workspace.update(cx, |ws, cx| ws.navigate(target, cx));
+                            this.leave_settings(cx);
                         }
                         if this.workspace.read(cx).ide() {
                             this.ide
@@ -643,16 +663,16 @@ impl TrekWindow {
         }
         // TREK_OPEN_SETTINGS=updates (or any page label, dashes for spaces) opens that settings
         // page at launch, for design review of states that are hard to reach by hand.
-        if let Some(page) = std::env::var("TREK_OPEN_SETTINGS")
+        if let Some(place) = std::env::var("TREK_OPEN_SETTINGS")
             .ok()
-            .and_then(|n| crate::settings_view::page_named(&n))
+            .and_then(|n| crate::settings_view::place_named(&n))
         {
             // The project page opens on the project on screen.
             workspace.update(cx, |ws, cx| {
-                if page == SettingsPage::Project {
+                if place.page == SettingsPage::Project {
                     ws.open_project_settings(None, cx)
                 } else {
-                    ws.navigate(Route::Settings(page), cx)
+                    ws.open_settings(place, cx)
                 }
             });
         }
@@ -1641,6 +1661,28 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
         }
         WorkspaceEvent::ActivateMain => show_main(ws, cx),
         WorkspaceEvent::OpenPalette => show_palette(ws, cx),
+        // A checkout the user said to open from their phone, or from a thread's own window, with
+        // the main window closed: it opens behind what they're doing, and then the page in it.
+        WorkspaceEvent::OpenCheckout(page) if ws.read(cx).main_window.is_none() => {
+            if let Err(e) = open_main(ws.clone(), false, cx) {
+                tracing::warn!("main window: {e:#}");
+                return;
+            }
+            let (ws, page) = (ws.clone(), page.clone());
+            cx.spawn(async move |cx| {
+                // A window opened just now hears nothing until it's up.
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                ws.update(cx, |ws, cx| {
+                    // Nor once the agent has been told it didn't open.
+                    if ws.main_window.is_some() && !page.opened().is_closed() {
+                        cx.emit(WorkspaceEvent::OpenCheckout(page));
+                    }
+                });
+            })
+            .detach();
+        }
         _ => {}
     })
     .detach();
@@ -2307,7 +2349,10 @@ pub fn reveal_thread(workspace: &Entity<Workspace>, thread: &str, cx: &mut App) 
 fn reveal_now(workspace: &Entity<Workspace>, thread: &str, cx: &mut App) {
     // A bot's alert opens Bots on it.
     if let Some(bot) = thread.strip_prefix(crate::workspace::bots::ALERT_PREFIX) {
-        workspace.update(cx, |ws, cx| ws.open_bot(bot, cx));
+        workspace.update(cx, |ws, cx| match bot {
+            crate::workspace::bot_staff::ALERT => ws.open_staff(cx),
+            bot => ws.open_bot(bot, cx),
+        });
         return show_main(workspace.clone(), cx);
     }
     if workspace.read(cx).thread(thread).is_none() {
@@ -2712,6 +2757,11 @@ impl Render for TrekWindow {
                     .max(px(120.))
                     + px(16.)
             }
+            // Over the header of a bot that is a web page, which would cover them lower down.
+            Route::Bots => match self.bots.read(cx).toasts_top(cx) {
+                Some(top) => (window.viewport_size().height - top + px(6.)).max(px(24.)),
+                None => px(24.),
+            },
             _ => px(24.),
         };
         place_toasts(toast_bottom, window, cx);

@@ -6,8 +6,9 @@ mod common;
 use common::runs;
 use common::{Trek, open, run};
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt;
 use std::time::Duration;
-use trek_app::workspace::{Route, SettingsPage};
+use trek_app::workspace::{Route, SettingsPage, SettingsSection};
 use trek_core::AgentId;
 use trek_core::detect::{Availability, DetectedAgent};
 
@@ -80,24 +81,60 @@ fn signing_in_is_forgotten_once_the_agent_is_signed_in() {
 }
 
 #[test]
-fn the_agents_a_key_makes_ready_are_found_once_until_a_key_changes() {
+fn the_agents_a_key_makes_ready_follow_the_keys_saved_and_removed() {
     run(async |cx| {
         let trek = open(cx);
-        let ready = |trek: &Trek, cx: &mut TestAppContext| {
-            trek.read(cx, |ws, _| {
-                ws.ready_agents()
-                    .contains(&AgentId::Direct("openrouter".into()))
-            })
-        };
-        assert!(!ready(&trek, cx));
-        // What was found is what the pages (drawn often) use...
-        trek.read(cx, |ws, _| {
-            *ws.keyed_providers.borrow_mut() = Some(vec!["openrouter"])
+        let openrouter = AgentId::Direct("openrouter".into());
+        let ready = |trek: &Trek, cx: &mut TestAppContext| trek.read(cx, |ws, _| ws.ready_agents());
+        assert!(!ready(&trek, cx).contains(&openrouter));
+        // Saved behind Trek's back: drawing doesn't ask the Keychain, so nothing changes until
+        // the agents are looked for again.
+        trek_core::settings::secrets::set_api_key("openrouter", "sk-test-ready").unwrap();
+        trek.render(cx);
+        assert!(!ready(&trek, cx).contains(&openrouter), "never asked here");
+        // What Trek saves and removes itself shows at once.
+        trek.update(cx, |ws, cx| {
+            ws.save_api_key("openrouter", "sk-test-ready", cx).detach()
         });
-        assert!(ready(&trek, cx), "the Keychain isn't asked again");
-        // ...until a key is saved or removed.
-        trek.read(cx, |ws, _| ws.forget_keyed_providers());
-        assert!(!ready(&trek, cx));
+        cx.run_until_parked();
+        assert!(ready(&trek, cx).contains(&openrouter));
+        trek.update(cx, |ws, cx| ws.remove_api_key("openrouter", cx).detach());
+        cx.run_until_parked();
+        assert!(!ready(&trek, cx).contains(&openrouter));
+        assert_eq!(trek_core::settings::secrets::api_key("openrouter"), None);
+    });
+}
+
+/// The Keychain can take seconds to answer (6.6 in one report), so removing a key says so and the
+/// window goes on drawing, instead of both waiting for it.
+#[test]
+fn the_window_never_waits_for_the_keychain() {
+    run(async |cx| {
+        trek_core::settings::secrets::set_api_key("groq", "sk-test-slow").unwrap();
+        let trek = open(cx);
+        // Tall enough for every provider's row without scrolling.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+        );
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, "del-groq"), "the saved key");
+        // Not `trek.click` and `trek.render`, which let the background work finish first.
+        trek.window(cx, |window, cx| {
+            window.click("del-groq", cx);
+        });
+        trek_app::settings_view::shown::take();
+        trek.window(cx, |window, cx| window.render_frame(cx));
+        assert!(
+            trek_app::settings_view::shown::take()
+                .iter()
+                .any(|t| t.contains("Removing…")),
+            "drawn while the key is being removed"
+        );
+        trek.render(cx);
+        assert!(!trek.visible(cx, "del-groq"));
+        assert_eq!(trek_core::settings::secrets::api_key("groq"), None);
     });
 }
 
@@ -107,9 +144,7 @@ fn a_key_an_earlier_copy_saved_shows_as_locked_until_the_user_allows_access() {
         // Saved by "another build": macOS would only hand it over with the user's password.
         trek_core::keychain::plant_locked("deepseek", "sk-from-before");
         let trek = open(cx);
-        trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
-        });
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
         trek_app::settings_view::shown::take();
         trek.render(cx);
         // Opening Trek and the page read it quietly: locked, not handed to anything.
@@ -257,10 +292,10 @@ fn phone_notifications_say_a_phones_browser_needs_the_phone_server() {
             s.mobile.push = true;
         });
         trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::Mobile), cx)
+            ws.navigate(Route::Settings(SettingsPage::Notifications), cx)
         });
         trek.render(cx);
-        scroll_settings(&trek, cx, 300.);
+        scroll_settings(&trek, cx, 2000.);
         assert!(trek.visible(cx, "push-web-off"), "says why none gets them");
         assert!(!trek.visible(cx, "push-web-none"));
         // With phones let in, it says how to pair one instead.
@@ -420,6 +455,68 @@ fn the_video_tools_say_what_trek_downloads_and_how_far_it_has_got() {
     });
 }
 
+/// Passwords & Keys has no Passkeys section until one is saved: there's nothing to show, and
+/// nothing to wonder about. The switch for making them is with the Browser's settings, and says
+/// why the ones in Apple Passwords aren't here.
+#[cfg(target_os = "macos")]
+#[test]
+fn passkeys_show_only_once_there_is_one() {
+    use trek_app::settings_view::shown;
+    run(async |cx| {
+        let store = trek_passkeys::Store::default();
+        for old in store.list().unwrap() {
+            store.remove(&old.id).unwrap();
+        }
+        let trek = open(cx);
+        let said = |trek: &Trek, cx: &mut TestAppContext, page| {
+            trek.update(cx, |ws, cx| ws.open_settings(page, cx));
+            trek.render(cx);
+            shown::take();
+            trek.render(cx);
+            shown::take()
+        };
+        let page = said(&trek, cx, SettingsPage::Passwords);
+        for section in ["Your password manager", "Saved in Trek"] {
+            assert!(page.iter().any(|s| s == section), "{section}: {page:?}");
+        }
+        assert!(!page.iter().any(|s| s == "Passkeys"), "{page:?}");
+        store
+            .add(
+                serde_json::from_value(serde_json::json!({
+                    "id": "cGFzc2tleQ",
+                    "rp_id": "example.com",
+                    "user_handle": "dXNlcg",
+                    "user_name": "pat@example.com",
+                    "public_key": "",
+                    "key": "plain:",
+                    "created": 1_700_000_000,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let page = said(&trek, cx, SettingsPage::Passwords);
+        assert!(
+            page.iter().any(|s| s == "Passkeys") && page.iter().any(|s| s == "example.com"),
+            "{page:?}"
+        );
+        store.remove("cGFzc2tleQ").unwrap();
+        assert!(
+            !said(&trek, cx, SettingsPage::Passwords)
+                .iter()
+                .any(|s| s == "Passkeys")
+        );
+        let tools = said(&trek, cx, SettingsPage::Tools);
+        assert!(
+            tools.iter().any(|s| s.contains("Apple Passwords")),
+            "{tools:?}"
+        );
+        assert!(
+            tools.iter().any(|s| s == "Passkeys made in Trek"),
+            "the switch is with the Browser's own: {tools:?}"
+        );
+    });
+}
+
 #[test]
 fn a_saved_key_can_be_copied_and_says_where_it_lives() {
     run(async |cx| {
@@ -427,9 +524,7 @@ fn a_saved_key_can_be_copied_and_says_where_it_lives() {
         // and a row near the top, in view without scrolling.
         trek_core::settings::secrets::set_api_key("google", "sk-test-copy").unwrap();
         let trek = open(cx);
-        trek.update(cx, |ws, cx| {
-            ws.navigate(Route::Settings(SettingsPage::ApiKeys), cx)
-        });
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
         trek_app::settings_view::shown::take();
         trek.render(cx);
         assert!(trek.visible(cx, "copy-google"), "Copy is offered");
@@ -453,6 +548,63 @@ fn a_saved_key_can_be_copied_and_says_where_it_lives() {
             cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
             Some("sk-test-copy")
         );
+    });
+}
+
+/// Anthropic's workspace ID is asked for under its key only when the key is an organization's
+/// (Anthropic says so when asked about the key, or when its models are listed at launch), and
+/// shown while one is saved.
+#[test]
+fn the_workspace_id_shows_only_for_a_key_that_needs_one() {
+    run(async |cx| {
+        trek_core::settings::secrets::set_api_key("anthropic", "sk-test-org").unwrap();
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
+        trek.render(cx);
+        let asks = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.render(cx);
+            trek.visible(cx, "save-anthropic-workspace")
+        };
+        assert!(trek.visible(cx, "del-anthropic"), "the saved key");
+        assert!(!asks(&trek, cx), "a key like most needs no workspace");
+
+        // Anthropic says it needs one: its models couldn't be listed at launch.
+        trek.update(cx, |ws, cx| ws.anthropic_needs_workspace(cx));
+        assert!(asks(&trek, cx));
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.key_check_note("anthropic")),
+            Some(("Needs a workspace ID. The key is valid.".to_string(), false))
+        );
+
+        // Another key saved in its place: nothing to ask until Anthropic says so of that one.
+        trek.update(cx, |ws, cx| {
+            ws.save_api_key("anthropic", "sk-test-org-2", cx).detach()
+        });
+        cx.run_until_parked();
+        assert!(!asks(&trek, cx));
+        trek.update(cx, |ws, cx| {
+            ws.key_checks.insert("anthropic".into(), None);
+            ws.key_checked("anthropic", trek_agents::KeyCheck::NeedsWorkspace, cx)
+        });
+        assert!(asks(&trek, cx));
+
+        // Removed with its key.
+        trek.click(cx, "del-anthropic");
+        cx.run_until_parked();
+        assert!(!asks(&trek, cx));
+        assert_eq!(trek_core::settings::secrets::api_key("anthropic"), None);
+
+        // One saved shows, whatever Anthropic was last asked, so it can be changed or removed.
+        trek_core::settings::secrets::set_api_key("anthropic", "sk-test-org").unwrap();
+        trek_core::settings::secrets::set_anthropic_workspace("wrkspc_test").unwrap();
+        let again = open(cx);
+        again.update(cx, |ws, cx| ws.open_settings(SettingsSection::ApiKeys, cx));
+        assert!(asks(&again, cx));
+        again.click(cx, "del-anthropic-workspace");
+        cx.run_until_parked();
+        assert!(!asks(&again, cx));
+        assert_eq!(trek_core::settings::secrets::anthropic_workspace(), None);
+        trek_core::settings::secrets::delete_api_key("anthropic").unwrap();
     });
 }
 

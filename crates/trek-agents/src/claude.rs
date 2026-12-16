@@ -268,14 +268,94 @@ fn rules_hook() -> Value {
     json!({ "hooks": { "PreToolUse": [{ "matcher": null, "hookCallbackIds": [RULES_HOOK] }] } })
 }
 
+/// What a session outside text started (`BotSession::outside`) reads without asking: its project,
+/// and of that nothing Claude Code or Trek keeps about the user, should the project hold it.
+struct Reads {
+    /// Claude Code's config folder for the session (its transcripts, its memory), and Trek's own.
+    kept: Vec<PathBuf>,
+}
+
+impl Reads {
+    /// For `config`'s session, on the account it runs on. `None`: an ordinary one, whose reads are
+    /// between Claude Code and its user.
+    fn of(config: &SessionConfig) -> Option<Reads> {
+        config.bot.as_ref().filter(|b| b.outside)?;
+        let kept = [config_dir(), trek_core::paths::data_dir()];
+        Some(Reads {
+            // A project inside one is the project; only one inside the project is kept from it.
+            kept: (kept.into_iter())
+                .filter(|k| !crate::acp::within(&config.cwd, k))
+                .collect(),
+        })
+    }
+
+    /// Whether `tool`, called with `input` in folder `at`, looks at something that isn't the
+    /// project `cwd`'s. Claude Code itself lets its own folder for the project by unasked: earlier
+    /// conversations, and what it remembers of them.
+    fn asks(&self, tool: &str, input: &Value, at: &Path, cwd: &Path) -> bool {
+        looked_at(tool, input, at).iter().any(|p| {
+            !crate::acp::within(p, cwd) || self.kept.iter().any(|k| crate::acp::within(p, k))
+        })
+    }
+}
+
+/// The files and folders `tool`, called with `input` in folder `at`, looks at.
+fn looked_at(tool: &str, input: &Value, at: &Path) -> Vec<PathBuf> {
+    let path = |key: &str| input[key].as_str().map(str::trim).filter(|p| !p.is_empty());
+    let mut places: Vec<PathBuf> = ["file_path", "filePath", "notebook_path", "path"]
+        .iter()
+        .filter_map(|k| path(k))
+        .map(|p| place(p, at))
+        .collect();
+    if matches!(tool, "Grep" | "Glob") {
+        if places.is_empty() {
+            places.push(at.to_path_buf());
+        }
+        // A pattern can name a folder of its own.
+        if let Some(p) = path("pattern").filter(|_| tool == "Glob") {
+            let folder: PathBuf = (Path::new(p).components())
+                .take_while(|c| {
+                    !c.as_os_str()
+                        .to_string_lossy()
+                        .contains(['*', '?', '[', '{'])
+                })
+                .collect();
+            places.push(place(&folder.to_string_lossy(), &places[0]));
+        }
+    }
+    places
+}
+
+/// Whether `tool` reads the CV and drafts Trek keeps for its owner, in a bot's session.
+fn reads_kept(list: &[PermissionRule], tool: &str, input: &Value, at: &Path) -> bool {
+    use trek_core::permission_rules::own_apps;
+    let searched = matches!(tool, "Grep" | "Glob");
+    (searched || matches!(tool, "Read" | "NotebookRead"))
+        && looked_at(tool, input, at)
+            .iter()
+            .any(|p| own_apps::keeps(list, p, searched, crate::acp::within))
+}
+
+/// `path` as Claude Code takes it: from the home folder with `~`, else from `at`.
+fn place(path: &str, at: &Path) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => trek_core::paths::home(),
+        Some(rest) if rest.starts_with(['/', '\\']) => trek_core::paths::home().join(&rest[1..]),
+        _ => at.join(path),
+    }
+}
+
 /// The answer to a `hook_callback` (a tool call about to happen), and what the transcript should
 /// say about it. Empty, the session carries on as if no hook had spoken. An ask comes back through
-/// the permission prompt, as a card.
+/// the permission prompt, as a card. `reads`: what the session may look at unasked, where that's
+/// held to its project.
 fn rules_hook_answer(
     v: &Value,
     list: &[PermissionRule],
+    reads: Option<&Reads>,
     cwd: &Path,
     may_allow: bool,
+    asks_all: bool,
 ) -> (Value, Option<String>) {
     let input = &v["request"]["input"];
     let tool = input["tool_name"].as_str().unwrap_or_default();
@@ -291,10 +371,26 @@ fn rules_hook_answer(
         return (control_response(id, json!({})), None);
     }
     let call = crate::rules::claude_call(tool, &input["tool_input"]);
+    // Where the session is now: a command can have moved it.
+    let at = input["cwd"].as_str().map_or(cwd, Path::new);
+    if reads_kept(list, tool, &input["tool_input"], at) {
+        let why = trek_core::permission_rules::own_apps::KEPT;
+        return (control_response(id, decision("deny", why)), None);
+    }
     match crate::rules::ruling(list, &[call], cwd, may_allow) {
         Ruling::Refuse { message, note } => {
             (control_response(id, decision("deny", &message)), Some(note))
         }
+        _ if reads.is_some_and(|r| r.asks(tool, &input["tool_input"], at, cwd)) => (
+            control_response(
+                id,
+                decision(
+                    "ask",
+                    "Trek asks before this thread looks outside its project.",
+                ),
+            ),
+            None,
+        ),
         Ruling::Ask => (
             control_response(
                 id,
@@ -309,7 +405,35 @@ fn rules_hook_answer(
             ),
             None,
         ),
+        // The user's own Claude settings may allow it without a word to Trek.
+        Ruling::Level if asks_all && asked_about(tool, &input["tool_input"], cwd) => (
+            control_response(
+                id,
+                decision(
+                    "ask",
+                    "Every edit and command of this task is the user's call.",
+                ),
+            ),
+            None,
+        ),
         Ruling::Level => (control_response(id, json!({})), None),
+    }
+}
+
+/// Whether a call changes something, runs something or reaches out: what `BotSession::asks_all`
+/// asks about. A command that only reads isn't one.
+fn asked_about(tool: &str, input: &Value, cwd: &Path) -> bool {
+    match tool {
+        "Bash" => {
+            !crate::direct::is_read_only_here(input["command"].as_str().unwrap_or_default(), cwd)
+        }
+        "PowerShell" | "Monitor" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "WebFetch"
+        | "WebSearch" => true,
+        // Trek's tools with no card of their own (watching a video, the Simulator): an address or
+        // a text goes out with them. The owner's connections are asked about by Trek itself.
+        _ => trek_core::staff::split_tool(tool).is_some_and(|(server, _)| {
+            server.starts_with("trek-") && !crate::asks_for_itself(server)
+        }),
     }
 }
 
@@ -357,19 +481,17 @@ fn rule_asks(v: &Value, list: &[PermissionRule], cwd: &Path) -> bool {
     crate::rules::ruling(list, &[call], cwd, false) == Ruling::Ask
 }
 
-/// The answer to a request to use one of Trek's orchestration tools (`trek-orchestrate`) or its
-/// browser tools (`trek-browser`, which ask the user themselves where the thread's access level
-/// says to): allowed.
+/// The answer to a request to use a tool of one of Trek's servers that ask the user themselves
+/// (`crate::asks_for_itself`): allowed.
 fn trek_tool_allowed(v: &Value) -> Option<Value> {
     let r = &v["request"];
     let tool = r["tool_name"].as_str()?;
     let ours = v["type"] == "control_request"
         && r["subtype"] == "can_use_tool"
-        && (tool.starts_with("mcp__trek-orchestrate__")
-            || tool
-                .strip_prefix("mcp__")
-                .and_then(|t| t.strip_prefix(trek_ipc::browser::SERVER))
-                .is_some_and(|t| t.starts_with("__")));
+        && tool
+            .strip_prefix("mcp__")
+            .and_then(|t| t.split_once("__"))
+            .is_some_and(|(server, _)| crate::asks_for_itself(server));
     ours.then(|| {
         control_response(
             v["request_id"].as_str().unwrap_or_default(),
@@ -571,19 +693,24 @@ fn anthropic_url(name: &str, value: &str) -> bool {
             .eq_ignore_ascii_case("https://api.anthropic.com")
 }
 
-/// The settings files whose `env` Claude Code applies to a session in `cwd`: the user's (the
-/// account's folder, else `CLAUDE_CONFIG_DIR`, else `~/.claude`), the project's and its local
-/// ones, and the machine's managed settings (each platform's place; only one exists).
-fn settings_files(cwd: &Path) -> Vec<PathBuf> {
-    let user = crate::account_dir("CLAUDE_CONFIG_DIR")
+/// Claude Code's folder for the running task's sessions: the account's, else `CLAUDE_CONFIG_DIR`,
+/// else `~/.claude`.
+fn config_dir() -> PathBuf {
+    crate::account_dir("CLAUDE_CONFIG_DIR")
         .or_else(|| {
             std::env::var_os("CLAUDE_CONFIG_DIR")
                 .map(PathBuf::from)
                 .filter(|d| d.is_absolute())
         })
-        .unwrap_or_else(|| trek_core::paths::home().join(".claude"));
+        .unwrap_or_else(|| trek_core::paths::home().join(".claude"))
+}
+
+/// The settings files whose `env` Claude Code applies to a session in `cwd`: the user's
+/// (`config_dir`), the project's and its local ones, and the machine's managed settings (each
+/// platform's place; only one exists).
+fn settings_files(cwd: &Path) -> Vec<PathBuf> {
     vec![
-        user.join("settings.json"),
+        config_dir().join("settings.json"),
         cwd.join(".claude").join("settings.json"),
         cwd.join(".claude").join("settings.local.json"),
         "/Library/Application Support/ClaudeCode/managed-settings.json".into(),
@@ -650,8 +777,25 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
         denied.extend(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
         settings.insert("sandbox".into(), read_only_sandbox(config));
     }
+    // It reads files with its own tools: a sandboxed shell can still reach the hosts the user's
+    // settings allow.
+    if config.bot.as_ref().is_some_and(|b| b.offline) {
+        denied.extend(["WebFetch", "WebSearch", "Bash", "PowerShell", "Monitor"]);
+    }
     if !config.claude_extra_tools {
         denied.extend(LEFT_OUT_TOOLS);
+    }
+    // What outside text has it do, the user is asked about: an `ask` rule comes before any `allow`
+    // in the user's or the project's settings, and commands in a sandbox aren't let off asking.
+    if config.bot.as_ref().is_some_and(|b| b.outside) {
+        settings.insert("permissions".into(), json!({ "ask": ASKED_OUTSIDE }));
+        // Nor is it told what Claude Code remembers of the user's earlier conversations here, which
+        // goes into the first prompt. Both ways, as either of them can be set in their settings.
+        settings.insert("autoMemoryEnabled".into(), json!(false));
+        settings.insert("env".into(), json!({ NO_MEMORY_VAR: "1" }));
+        let sandbox = settings.entry("sandbox").or_insert_with(|| json!({}));
+        sandbox["autoAllowBashIfSandboxed"] = json!(false);
+        flag(&mut args, "--tools", &TOOLS_OUTSIDE.join(","));
     }
     // Handed Trek's computer use, the session lists no skill named `computer-use`: one another
     // agent app left in the user's folders sends the model to that app's CLI instead (and
@@ -692,9 +836,56 @@ fn cli_args(config: &SessionConfig) -> Vec<String> {
     args
 }
 
+/// The built-in tools a session outside text started (`BotSession::outside`) has: what it takes to
+/// work in its folder and talk to the user. Named, so that none a later Claude Code adds comes in.
+/// Among the rest are tools that message the user's other sessions (`SendMessage`), publish pages
+/// (`Artifact`), start cloud agents and schedules (`RemoteTrigger`, `CronCreate`), and start
+/// sub-agents that work on after the turn (`Agent`, and `Skill` for a skill that asks for one).
+/// Checked against Claude Code 2.1.346, which takes no notice of a name it doesn't have.
+const TOOLS_OUTSIDE: [&str; 23] = [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "Glob",
+    "Grep",
+    "LSP",
+    "MultiEdit",
+    "NotebookEdit",
+    "PowerShell",
+    "Read",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskOutput",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+/// Those it asks about every time.
+const ASKED_OUTSIDE: [&str; 8] = [
+    "Bash",
+    "PowerShell",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+];
+
 /// Claude Code's switch for the claude.ai connectors: off in a bot's session as well as
 /// `--strict-mcp-config`, in case a version loads them in spite of it.
 pub const CLAUDEAI_SERVERS_VAR: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
+
+/// Claude Code's switch for its memory, which settings can turn back on but for `--settings`.
+const NO_MEMORY_VAR: &str = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
 
 /// `--mcp-config` with no servers, for a bot's session that's handed none.
 const NO_SERVERS: &str = r#"{"mcpServers":{}}"#;
@@ -919,6 +1110,13 @@ struct Turns {
     model: Option<String>,
     /// What runs in the background, and what started it.
     background: BackgroundTasks,
+    /// A bot's session: what its turn has used is told as it goes (`AgentEvent::Spending`).
+    tells_spending: bool,
+    /// Each request of this turn's: what it cost, or its tokens where that isn't known. By the
+    /// message's id.
+    spending: HashMap<String, (f64, u64)>,
+    /// The request streaming now: its id, model and prompt tokens.
+    streaming: Option<(String, String, TokenUsage)>,
 }
 
 /// Claude's background tasks as Trek shows them: the set `background_tasks_changed` reports
@@ -1206,9 +1404,76 @@ impl Turns {
         }
     }
 
+    /// What the turn has used so far, when `v` adds to it: the main thread's requests as their
+    /// messages end, sub-agents' as they come (their streams don't).
+    fn spent_so_far(&mut self, v: &Value) -> Option<AgentEvent> {
+        let tokens = |u: &Value| {
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            TokenUsage {
+                input: n("input_tokens"),
+                output: n("output_tokens"),
+                cache_read: n("cache_read_input_tokens"),
+                cache_write: n("cache_creation_input_tokens"),
+            }
+        };
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let (id, model, used) = match v["type"].as_str()? {
+            "result" => {
+                self.spending.clear();
+                self.streaming = None;
+                return None;
+            }
+            "stream_event" => {
+                let e = &v["event"];
+                match e["type"].as_str()? {
+                    "message_start" => {
+                        let m = &e["message"];
+                        self.streaming =
+                            Some((text(&m["id"]), text(&m["model"]), tokens(&m["usage"])));
+                        return None;
+                    }
+                    "message_delta" => {
+                        let (id, model, mut used) = self.streaming.clone()?;
+                        used.output = e["usage"]["output_tokens"].as_u64().unwrap_or(used.output);
+                        (id, model, used)
+                    }
+                    _ => return None,
+                }
+            }
+            "assistant" if !v["parent_tool_use_id"].is_null() => {
+                let m = &v["message"];
+                (text(&m["id"]), text(&m["model"]), tokens(&m["usage"]))
+            }
+            _ => return None,
+        };
+        let cost =
+            trek_core::pricing::request(&model, &trek_core::AgentId::ClaudeCode, &used, 0, false);
+        self.spending
+            .insert(id, cost.map_or((0., used.total()), |c| (c.usd, 0)));
+        Some(AgentEvent::Spending {
+            usd: self.spending.values().map(|(usd, _)| usd).sum(),
+            unpriced: self.spending.values().map(|(_, n)| n).sum(),
+        })
+    }
+
     /// Events for one line of the CLI's output: `translate`'s, less a `TurnComplete` that
     /// messages sent since still belong to.
     fn step(
+        &mut self,
+        v: &Value,
+        pending: &mut HashMap<String, Value>,
+        streamed_text: &mut bool,
+    ) -> Vec<AgentEvent> {
+        let spent = match self.tells_spending {
+            true => self.spent_so_far(v),
+            false => None,
+        };
+        let mut out = self.events(v, pending, streamed_text);
+        out.extend(spent);
+        out
+    }
+
+    fn events(
         &mut self,
         v: &Value,
         pending: &mut HashMap<String, Value>,
@@ -1690,6 +1955,7 @@ pub async fn run(
             &serde_json::to_string(&json!({ "mcpServers": servers }))?,
         )?)
     };
+    let reads = Reads::of(&config);
     let mut cli = Cli::spawn(&bin, &config, mcp_file.as_ref())?;
     let mut ctl = Control { next_id: 0 };
     let mut init_id = cli.initialize(&mut ctl).await?;
@@ -1709,6 +1975,7 @@ pub async fn run(
     let (mut fast, mut effort) = (config.fast.is_some(), config.effort);
     let mut in_turn = false;
     let mut turns = Turns {
+        tells_spending: config.bot.is_some(),
         resumed: config.resume.is_some(),
         resumed_from: config.resume.clone(),
         ledger: Some(UsageLedger::dir()),
@@ -1897,7 +2164,7 @@ pub async fn run(
                 // Every tool call, at every level: the user's rules go first.
                 if v["type"] == "control_request" && v["request"]["subtype"] == "hook_callback" {
                     let may_allow = !config.read_only && !planning;
-                    let (answer, note) = rules_hook_answer(&v, &config.rules(), &config.cwd, may_allow);
+                    let (answer, note) = rules_hook_answer(&v, &config.rules(), reads.as_ref(), &config.cwd, may_allow, config.bot.as_ref().is_some_and(|b| b.asks_all));
                     write_line(&mut cli.stdin, &answer).await?;
                     if let Some(note) = note
                         && events.send(AgentEvent::Notice(note)).await.is_err()
@@ -2339,17 +2606,27 @@ fn translate(
             // For a command, the command itself: the description is the model's own account of
             // it, and a card that's there to be checked has to show what would really run.
             let shows_command = matches!(tool, "Bash" | "PowerShell") && !detail.is_empty();
+            // For a search, what for and where, whole: its description leaves out the folder and
+            // cuts a long pattern.
+            let search = matches!(tool, "Grep" | "Glob").then(|| {
+                match r["input"]["path"].as_str().filter(|p| !p.trim().is_empty()) {
+                    Some(place) => format!("{detail}\nin {place}"),
+                    None => detail.clone(),
+                }
+            });
             let call = prompt
                 .is_none()
                 .then(|| crate::rules::claude_call(tool, &r["input"]));
             out.push(AgentEvent::PermissionRequest {
                 request_id,
                 title: r["title"].as_str().map(String::from).unwrap_or(title),
-                detail: r["description"]
-                    .as_str()
-                    .filter(|_| !shows_command)
-                    .map(String::from)
-                    .unwrap_or(detail),
+                detail: search.unwrap_or_else(|| {
+                    r["description"]
+                        .as_str()
+                        .filter(|_| !shows_command)
+                        .map(String::from)
+                        .unwrap_or(detail)
+                }),
                 prompt,
                 call,
             });
@@ -2383,6 +2660,20 @@ mod tests {
 
     /// A Bash call's row is its command, which Trek's cards read (`pr_card::call`), not its
     /// description (this one, from a real thread, made no card for other reasons).
+    #[test]
+    fn a_held_bots_tools_of_trek_without_a_card_ask() {
+        let on = |tool: &str| asked_about(tool, &json!({}), Path::new("/tmp"));
+        assert!(on("mcp__trek-video__watch_video") && on("mcp__trek-simulator__sim_open_url"));
+        for asks_itself in [
+            "mcp__trek-browser__browser_open",
+            "mcp__trek-cv__read_cv",
+            "mcp__gmail__get_thread",
+            "Read",
+        ] {
+            assert!(!on(asks_itself), "{asks_itself}");
+        }
+    }
+
     #[test]
     fn a_bash_call_is_its_command() {
         assert_eq!(
@@ -2420,7 +2711,8 @@ mod tests {
         ];
         let cwd = Path::new("/p");
         let answer = |tool: &str, input: Value| {
-            let (reply, note) = rules_hook_answer(&hook_call(tool, input), &list, cwd, true);
+            let (reply, note) =
+                rules_hook_answer(&hook_call(tool, input), &list, None, cwd, true, false);
             assert_eq!(reply["response"]["request_id"], "h1");
             (reply["response"]["response"].clone(), note)
         };
@@ -2466,19 +2758,272 @@ mod tests {
         let (reply, _) = rules_hook_answer(
             &hook_call("Bash", json!({ "command": "git status" })),
             &list,
+            None,
             cwd,
+            false,
             false,
         );
         assert_eq!(reply["response"]["response"], json!({}));
         let (reply, _) = rules_hook_answer(
             &hook_call("Bash", json!({ "command": "rm x" })),
             &list,
+            None,
             cwd,
+            false,
             false,
         );
         assert_eq!(
             decision(&reply["response"]["response"]).as_deref(),
             Some("deny")
+        );
+    }
+
+    /// Through the real CLI in `tests/rules_live.rs`; here, every way a path can be written.
+    #[test]
+    fn what_outside_text_started_asks_before_it_looks_outside_its_project() {
+        use trek_core::permission_rules::{RuleAction::*, RuleKind::*};
+        let top = std::env::temp_dir().join(format!("trek-reads-{}", std::process::id()));
+        let (project, claude, away) = (top.join("p"), top.join("p/.kept"), top.join("away"));
+        for dir in [&project.join("src"), &claude, &away] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&away, project.join("link")).unwrap();
+        let reads = Reads {
+            kept: vec![claude.clone()],
+        };
+        let list = [PermissionRule::new(Tool, "Deny*", Deny)];
+        let asked = |reads: Option<&Reads>, tool: &str, input: Value, at: &Path| {
+            let mut call = hook_call(tool, input);
+            call["request"]["input"]["cwd"] = json!(at);
+            let (reply, _) = rules_hook_answer(&call, &list, reads, &project, true, false);
+            let said = &reply["response"]["response"]["hookSpecificOutput"]["permissionDecision"];
+            said.as_str().map(String::from)
+        };
+        let home = trek_core::paths::home();
+        let (src, up) = (
+            project.join("src"),
+            format!(" {}/notes.txt", away.display()),
+        );
+        let beyond = [
+            ("Read", json!({ "file_path": away.join("notes.txt") })),
+            ("Read", json!({ "file_path": up })),
+            ("Read", json!({ "file_path": "../away/notes.txt" })),
+            (
+                "Read",
+                json!({ "file_path": src.join("../../away/notes.txt") }),
+            ),
+            (
+                "Read",
+                json!({ "file_path": "~/.claude/projects/x/a.jsonl" }),
+            ),
+            ("Read", json!({ "file_path": home.join("notes.txt") })),
+            #[cfg(unix)]
+            ("Read", json!({ "file_path": "link/notes.txt" })),
+            ("Grep", json!({ "pattern": "x", "path": "~" })),
+            ("Grep", json!({ "pattern": "x", "path": away })),
+            ("Glob", json!({ "pattern": away.join("*.txt") })),
+            ("Glob", json!({ "pattern": "../away/**" })),
+            ("Glob", json!({ "pattern": "~/*" })),
+            (
+                "LSP",
+                json!({ "operation": "hover", "filePath": away.join("a.rs") }),
+            ),
+            // In the project, but Claude Code's own.
+            ("Read", json!({ "file_path": claude.join("a.jsonl") })),
+            ("Grep", json!({ "pattern": "x", "path": ".kept" })),
+        ];
+        for (tool, input) in beyond {
+            let at = format!("{tool} {input}");
+            assert_eq!(
+                asked(Some(&reads), tool, input.clone(), &project).as_deref(),
+                Some("ask"),
+                "{at}"
+            );
+            assert_eq!(
+                asked(None, tool, input, &project),
+                None,
+                "{at}: an ordinary thread"
+            );
+        }
+        let its_own = [
+            ("Read", json!({ "file_path": "src/a.rs" })),
+            ("Read", json!({ "file_path": project.join("a.rs") })),
+            ("Read", json!({ "file_path": "src/../a.rs" })),
+            ("Grep", json!({ "pattern": "~/x ../y" })),
+            ("Glob", json!({ "pattern": "**/*.rs" })),
+            (
+                "Glob",
+                json!({ "pattern": "src/*.{rs,toml}", "path": project }),
+            ),
+            ("TodoWrite", json!({ "todos": [] })),
+        ];
+        for (tool, input) in its_own {
+            let at = format!("{tool} {input}");
+            assert_eq!(asked(Some(&reads), tool, input, &project), None, "{at}");
+        }
+        // From where a command left it.
+        let grep = json!({ "pattern": "x" });
+        assert_eq!(asked(Some(&reads), "Grep", grep.clone(), &src), None);
+        assert_eq!(
+            asked(Some(&reads), "Grep", grep, &away).as_deref(),
+            Some("ask")
+        );
+        let up = json!({ "file_path": "../a.rs" });
+        assert_eq!(asked(Some(&reads), "Read", up, &src), None);
+        // A rule that refuses still does.
+        let no = json!({ "file_path": away });
+        assert_eq!(
+            asked(Some(&reads), "DenyMe", no, &project).as_deref(),
+            Some("deny")
+        );
+
+        // Only a thread outside text started, and never kept from a project in those folders.
+        let mut c = config();
+        c.cwd = project.clone();
+        c.bot = Some(crate::BotSession::default());
+        assert!(Reads::of(&c).is_none());
+        c.bot.as_mut().unwrap().outside = true;
+        assert_eq!(Reads::of(&c).unwrap().kept.len(), 2);
+        c.cwd = trek_core::paths::data_dir().join("worktrees/p");
+        assert_eq!(Reads::of(&c).unwrap().kept, [config_dir()]);
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_search_outside_says_where_it_looks() {
+        let detail = |tool: &str, input: Value| {
+            let v = json!({ "type": "control_request", "request_id": "r1", "request": {
+                "subtype": "can_use_tool", "tool_name": tool, "input": input, "description": "cut…",
+            }});
+            let (mut pending, mut streamed) = (HashMap::new(), false);
+            let events = Turns::default().step(&v, &mut pending, &mut streamed);
+            match &events[0] {
+                AgentEvent::PermissionRequest { detail, .. } => detail.clone(),
+                _ => panic!("{events:?}"),
+            }
+        };
+        assert_eq!(
+            detail("Grep", json!({ "pattern": "said", "path": "/x" })),
+            "said\nin /x"
+        );
+        assert_eq!(detail("Grep", json!({ "pattern": "said" })), "said");
+        assert_eq!(detail("Read", json!({ "file_path": "/x" })), "cut…");
+    }
+
+    #[test]
+    fn a_bot_that_asks_about_everything_is_waved_through_nothing() {
+        use trek_core::permission_rules::{RuleAction::*, RuleKind::*};
+        let mut c = config();
+        c.bot = Some(crate::BotSession {
+            rules: vec![PermissionRule::new(Command, "npm", Allow)],
+            asks_all: true,
+            ..Default::default()
+        });
+        let rules = c.rules();
+        assert!(rules.iter().all(|r| r.action != Allow), "{rules:?}");
+        let said = |tool: &str, input: Value| {
+            let (v, _) = rules_hook_answer(
+                &hook_call(tool, input),
+                &rules,
+                None,
+                Path::new("/p"),
+                true,
+                true,
+            );
+            v["response"]["response"]["hookSpecificOutput"]["permissionDecision"]
+                .as_str()
+                .map(String::from)
+        };
+        // Claude's own settings may allow these without a word to Trek.
+        for (tool, input) in [
+            ("Bash", json!({ "command": "npm run build" })),
+            ("Edit", json!({ "file_path": "/p/a" })),
+            ("WebFetch", json!({ "url": "https://example.com" })),
+            ("WebSearch", json!({ "query": "x" })),
+        ] {
+            assert_eq!(said(tool, input).as_deref(), Some("ask"), "{tool}");
+        }
+        assert_eq!(said("Read", json!({ "file_path": "/p/a" })), None);
+    }
+
+    #[test]
+    fn an_offline_bot_has_no_web_and_no_shell() {
+        let mut c = config();
+        c.read_only = true;
+        c.bot = Some(crate::BotSession {
+            offline: true,
+            asks_all: true,
+            ..Default::default()
+        });
+        let args = cli_args(&c);
+        let at = args.iter().position(|a| a == "--disallowedTools").unwrap();
+        for tool in ["WebFetch", "WebSearch", "Bash", "Monitor", "Edit"] {
+            assert!(args[at + 1].split(',').any(|t| t == tool), "{args:?}");
+        }
+        // And by rule, for an agent that asks Trek.
+        let calls = [
+            crate::rules::claude_call("WebFetch", &json!({ "url": "https://example.com/a" })),
+            crate::rules::claude_call("WebSearch", &json!({ "query": "x" })),
+        ];
+        for call in calls {
+            assert!(matches!(
+                crate::rules::ruling(&c.rules(), &[call], Path::new("/p"), false),
+                crate::rules::Ruling::Refuse { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_bots_turn_says_what_it_used_as_it_goes() {
+        let mut turns = Turns {
+            tells_spending: true,
+            ..Default::default()
+        };
+        let (mut pending, mut streamed) = (HashMap::new(), false);
+        let mut step = |v: Value| -> Vec<(f64, u64)> {
+            turns
+                .step(&v, &mut pending, &mut streamed)
+                .into_iter()
+                .filter_map(|e| match e {
+                    AgentEvent::Spending { usd, unpriced } => Some((usd, unpriced)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let start = |id: &str, model: &str| {
+            json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_start",
+                "message": { "id": id, "model": model, "usage": { "input_tokens": 1_000_000, "output_tokens": 1 } } } })
+        };
+        let end = json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_delta",
+            "usage": { "output_tokens": 1000 } } });
+        assert!(step(start("m1", "claude-haiku-4-5")).is_empty());
+        let one = step(end.clone())[0];
+        assert!(one.0 > 0. && one.1 == 0, "{one:?}");
+        // Said twice it counts once; the next request adds to it, a sub-agent's too.
+        assert_eq!(step(end.clone()), [one]);
+        step(start("m2", "claude-haiku-4-5"));
+        let two = step(end.clone())[0];
+        assert!((two.0 - 2. * one.0).abs() < 1e-9, "{two:?}");
+        let sub = step(
+            json!({ "type": "assistant", "parent_tool_use_id": "t1", "message": {
+            "id": "m3", "model": "unheard-of", "usage": { "input_tokens": 70, "output_tokens": 7 }, "content": [] } }),
+        );
+        assert_eq!(sub, [(two.0, 77)]);
+        // The next turn starts from nothing.
+        step(json!({ "type": "result", "is_error": false, "usage": {} }));
+        step(start("m4", "claude-haiku-4-5"));
+        assert_eq!(step(end), [one]);
+        // Anyone else's session says nothing of the kind.
+        let mut other = Turns::default();
+        assert!(
+            other
+                .step(
+                    &start("m1", "claude-haiku-4-5"),
+                    &mut HashMap::new(),
+                    &mut false
+                )
+                .is_empty()
         );
     }
 
@@ -3531,12 +4076,139 @@ mod tests {
         );
         c.bot = Some(crate::BotSession {
             rules: vec![own.clone()],
+            ..Default::default()
         });
         assert_eq!(c.rules()[0], own);
         assert_eq!(
             c.rules().len(),
             trek_core::permission_rules::current().len() + 1
         );
+    }
+
+    /// The owner's CV is read through Trek's tool alone, and a bot that looks for work searches
+    /// the web unasked while everything else it reaches for is asked about.
+    #[test]
+    fn a_bots_file_tools_never_read_the_cv() {
+        use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind, own_apps};
+        let mut bot = crate::BotSession {
+            rules: vec![own_apps::rule(), own_apps::pages()],
+            asks_all: true,
+            searches: true,
+            ..Default::default()
+        };
+        let cwd = Path::new("/work/app");
+        let said = |bot: &crate::BotSession,
+                    theirs: &[PermissionRule],
+                    tool: &str,
+                    input: Value| {
+            let v = json!({ "request_id": "1", "request": { "input": { "tool_name": tool, "tool_input": input } } });
+            let (answer, _) =
+                rules_hook_answer(&v, &bot.rules_before(theirs), None, cwd, true, bot.asks_all);
+            answer["response"]["response"]["hookSpecificOutput"]["permissionDecision"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let cv = trek_core::desk::store::cv_path("b1").display().to_string();
+        let above = trek_core::paths::data_dir().display().to_string();
+        for (tool, input) in [
+            ("Read", json!({ "file_path": cv })),
+            ("Grep", json!({ "pattern": "phone", "path": above })),
+            ("Glob", json!({ "pattern": format!("{above}/**/*.md") })),
+            (
+                "WebFetch",
+                json!({ "url": "https://example.com/?cv=x", "prompt": "x" }),
+            ),
+        ] {
+            assert_eq!(said(&bot, &[], tool, input), "deny", "{tool}");
+        }
+        assert_eq!(
+            said(
+                &bot,
+                &[],
+                "Read",
+                json!({ "file_path": "/work/app/README.md" })
+            ),
+            ""
+        );
+        let search = json!({ "query": "bridge engineer jobs" });
+        assert_eq!(said(&bot, &[], "WebSearch", search.clone()), "allow");
+        // The owner's own no still holds, and so does a session kept off the web.
+        let no = PermissionRule::new(RuleKind::Tool, "WebSearch", RuleAction::Deny);
+        assert_eq!(said(&bot, &[no], "WebSearch", search.clone()), "deny");
+        bot.searches = false;
+        assert_eq!(said(&bot, &[], "WebSearch", search.clone()), "ask");
+        (bot.searches, bot.offline) = (true, true);
+        assert_eq!(said(&bot, &[], "WebSearch", search), "deny");
+    }
+
+    #[test]
+    fn a_thread_outside_text_started_is_asked_about_what_the_users_rules_allow() {
+        use trek_core::permission_rules::{PermissionRule, RuleAction::*, RuleKind::*};
+        let theirs = [
+            PermissionRule::new(Command, "npm", Allow),
+            PermissionRule::new(Command, "git push", Ask),
+            PermissionRule::new(Edit, "*.lock", Deny),
+        ];
+        let mut bot = crate::BotSession::default();
+        assert_eq!(bot.rules_before(&theirs), theirs);
+        bot.outside = true;
+        assert_eq!(bot.rules_before(&theirs), theirs[1..]);
+
+        // Nor what their own Claude Code settings allow: an ask there comes before an allow.
+        let settings = |c: &SessionConfig| -> Value {
+            let args = cli_args(c);
+            let at = args.iter().position(|a| a == "--settings");
+            at.map_or(Value::Null, |at| {
+                serde_json::from_str(&args[at + 1]).unwrap()
+            })
+        };
+        let mut c = config();
+        c.bot = Some(crate::BotSession::default());
+        assert!(settings(&c)["permissions"].is_null());
+        assert!(!cli_args(&c).iter().any(|a| a == "--tools"));
+        c.bot = Some(bot);
+        c.read_only = true;
+        let s = settings(&c);
+        for tool in ["Bash", "Edit", "Write", "WebFetch"] {
+            let asked = s["permissions"]["ask"].as_array().unwrap();
+            assert!(asked.contains(&json!(tool)), "{s}");
+        }
+        assert_eq!(s["sandbox"]["autoAllowBashIfSandboxed"], json!(false));
+        // Nor does it hear what Claude Code remembers of the user.
+        assert_eq!(s["autoMemoryEnabled"], json!(false));
+        assert_eq!(s["env"][NO_MEMORY_VAR], json!("1"));
+        assert_eq!(
+            s["sandbox"]["enabled"],
+            json!(true),
+            "an advisor's stays shut in"
+        );
+        // It has the tools for work in its folder: none that reaches another session, the web
+        // unasked or the cloud, nor sub-agents, and with the setting that keeps Claude's extras.
+        c.claude_extra_tools = true;
+        let args = cli_args(&c);
+        let at = args.iter().position(|a| a == "--tools").unwrap();
+        let has: Vec<&str> = args[at + 1].split(',').collect();
+        for tool in ["Read", "Bash", "Edit", "AskUserQuestion", "ExitPlanMode"] {
+            assert!(has.contains(&tool), "{has:?}");
+        }
+        for tool in [
+            "Agent",
+            "Task",
+            "Skill",
+            "SendMessage",
+            "ListAgents",
+            "Artifact",
+            "RemoteTrigger",
+            "CronCreate",
+            "Monitor",
+            "Workflow",
+        ] {
+            assert!(!has.contains(&tool), "{tool}");
+        }
+        for asked in ASKED_OUTSIDE {
+            assert!(TOOLS_OUTSIDE.contains(&asked), "{asked}");
+        }
     }
 
     #[test]

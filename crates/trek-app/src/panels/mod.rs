@@ -39,10 +39,10 @@ pub fn tool_icon(tool: PanelTool) -> Icon {
         PanelTool::Explorer => Icon::new(IconName::FolderOpen),
         PanelTool::SideChat => Icon::new(crate::assets::Lucide::MessageSquare),
         PanelTool::Git => Icon::new(crate::assets::Lucide::GitBranch),
-        PanelTool::Simulator => Icon::new(crate::assets::Lucide::Smartphone),
+        PanelTool::Simulator => Icon::new(crate::icons::Mark::Simulator),
         PanelTool::Android => Icon::new(crate::assets::Lucide::Tablet),
-        PanelTool::Phone => Icon::new(crate::assets::Lucide::Smartphone),
-        PanelTool::Plugin => Icon::new(crate::assets::Lucide::Puzzle),
+        PanelTool::Phone => Icon::new(crate::icons::Mark::Phone),
+        PanelTool::Plugin => Icon::new(crate::icons::Mark::Plugins),
     }
 }
 
@@ -279,6 +279,23 @@ impl RightPanel {
         }) = self.active_tab()
         {
             b.update(cx, |b, cx| b.open_url(url, window, cx));
+        }
+    }
+
+    /// Open `page`, a checkout the user said to open, in the Browser: a tab no agent acts in.
+    pub fn open_checkout(
+        &mut self,
+        page: &crate::workspace::shop::Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tool(PanelTool::Browser, window, cx);
+        if let Some(Tab {
+            view: View::Browser(b),
+            ..
+        }) = self.active_tab()
+        {
+            b.update(cx, |b, cx| b.open_checkout(page, window, cx));
         }
     }
 

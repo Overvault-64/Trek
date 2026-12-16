@@ -37,7 +37,78 @@ pub fn fingerprint(cert_der: &[u8]) -> String {
         .collect()
 }
 
+/// Where the server's private keys are kept when the host has somewhere better than a file beside
+/// the devices: any program of the user's can read that file, and one with the key can pass for
+/// this computer to a phone.
+pub trait KeySafe: Send + Sync + std::fmt::Debug {
+    /// What's kept as `name`; `None` when nothing is, an error when it can't be read just now.
+    fn read(&self, name: &str) -> io::Result<Option<String>>;
+    fn write(&self, name: &str, value: &str) -> io::Result<()>;
+}
+
+/// Move what the file at `path` holds into `safe` as `name`, which holds `value` from then on: the
+/// file goes only once `safe` gives it back.
+pub(crate) fn keep_in_safe(
+    safe: &dyn KeySafe,
+    name: &str,
+    value: &str,
+    path: &Path,
+) -> io::Result<()> {
+    safe.write(name, value)?;
+    if safe.read(name)?.as_deref() != Some(value) {
+        return Err(io::Error::other(format!(
+            "the {name} key didn't read back after it was saved"
+        )));
+    }
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The identity in a [`KeySafe`]: the certificate with its key, so neither is taken from a file.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    cert: String,
+    key: String,
+}
+
+const IDENTITY: &str = "identity";
+
 impl TlsIdentity {
+    /// [`Self::load_or_create`], with the key in `safe` instead of a file: one from before there
+    /// was a safe is moved there. An error when `safe` can't be read, and no new identity then:
+    /// the phones would all have to pair again.
+    pub fn load_or_create_in(dir: &Path, host_name: &str, safe: &dyn KeySafe) -> io::Result<Self> {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let key_path = dir.join("identity.key");
+        if let Some(kept) = safe.read(IDENTITY)? {
+            let identity = serde_json::from_str::<Kept>(&kept).ok().and_then(|k| {
+                let cert_der = b64.decode(k.cert).ok()?;
+                Some(Self {
+                    fingerprint: fingerprint(&cert_der),
+                    cert_der,
+                    key_der: b64.decode(k.key).ok()?,
+                })
+            });
+            if let Some(identity) = identity.filter(|i| i.acceptor().is_ok()) {
+                // Left by a move that was cut short, or put there since: not used either way.
+                let _ = std::fs::remove_file(&key_path);
+                return Ok(identity);
+            }
+            tracing::warn!("the phone server's TLS identity doesn't load; making a new one");
+            let _ = std::fs::remove_file(&key_path);
+        }
+        let identity = Self::load_or_create(dir, host_name)?;
+        let kept = serde_json::to_string(&Kept {
+            cert: b64.encode(&identity.cert_der),
+            key: b64.encode(&identity.key_der),
+        })?;
+        keep_in_safe(safe, IDENTITY, &kept, &key_path)?;
+        Ok(identity)
+    }
+
     /// A new self-signed certificate and key.
     pub fn generate(host_name: &str) -> io::Result<Self> {
         let mut names = vec!["trek.local".to_string(), "localhost".to_string()];

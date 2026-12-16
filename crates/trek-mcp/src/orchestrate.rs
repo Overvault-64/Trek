@@ -14,16 +14,28 @@ use std::sync::{Arc, Mutex};
 
 pub struct Orchestrate {
     client: Option<trek_ipc::Client>,
-    /// Only the transcript tools: Trek's sub-agent tools are off (`trek_ipc::ENV_TOOLS`).
-    transcript_only: bool,
+    offer: Offer,
+}
+
+/// Which tools a session is offered (`trek_ipc::ENV_TOOLS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    All,
+    /// Only the transcript's and the secret ones: Trek's sub-agent tools are off.
+    Transcript,
+    /// A lead bot's: the staff's and the transcript's.
+    Staff,
 }
 
 impl Orchestrate {
     pub fn from_env() -> Self {
         Self {
             client: trek_ipc::Client::from_env(),
-            transcript_only: std::env::var(trek_ipc::ENV_TOOLS)
-                .is_ok_and(|v| v == trek_ipc::TRANSCRIPT_ONLY),
+            offer: match std::env::var(trek_ipc::ENV_TOOLS).as_deref() {
+                Ok(trek_ipc::TRANSCRIPT_ONLY) => Offer::Transcript,
+                Ok(trek_ipc::staff::TOOLS) => Offer::Staff,
+                _ => Offer::All,
+            },
         }
     }
 }
@@ -34,16 +46,30 @@ impl ToolSet for Orchestrate {
     }
 
     fn instructions(&self) -> &'static str {
-        if self.transcript_only {
-            return TRANSCRIPT_INSTRUCTIONS;
+        match self.offer {
+            Offer::Transcript => return TRANSCRIPT_INSTRUCTIONS,
+            Offer::Staff => return trek_ipc::staff::INSTRUCTIONS,
+            Offer::All => {}
         }
         "Trek runs other agents and models for this thread (list_models). delegate_task starts a sub-agent for a scoped task whose answer comes back to you (advise: read-only; implement: may change files); follow it with task_status, task_result or cancel_task. start_thread starts a thread of the user's own in their sidebar, for work they'll follow by itself (optionally in another project or a new git worktree); follow it with list_threads, thread_status or read_thread, and steer it with send_to_thread. handoff moves this work to a fresh thread when your context runs low: write a short brief, then end your turn. Sub-agents and threads see only the prompt or brief you give. transcript_search and transcript_read find this thread's exact earlier content. request_secret asks the user for a token by a private card; run_with_secrets runs a command with one from their password manager by reference (list_secrets), unseen."
     }
 
     fn tools(&self) -> Vec<ToolDef> {
-        trek_ipc::tools()
+        let staff = match self.offer {
+            Offer::Staff => trek_ipc::staff::tools(),
+            _ => vec![],
+        };
+        staff
             .into_iter()
-            .filter(|(name, ..)| !self.transcript_only || trek_ipc::always_offered(name))
+            .chain(
+                trek_ipc::tools()
+                    .into_iter()
+                    .filter(|(name, ..)| match self.offer {
+                        Offer::All => true,
+                        Offer::Transcript => trek_ipc::always_offered(name),
+                        Offer::Staff => trek_ipc::TRANSCRIPT_TOOLS.contains(name),
+                    }),
+            )
             .map(|(name, description, input_schema)| ToolDef {
                 name,
                 description,
@@ -197,7 +223,7 @@ mod tests {
     fn lists_the_shared_tools() {
         let tools = Orchestrate {
             client: None,
-            transcript_only: false,
+            offer: Offer::All,
         };
         let names: Vec<&str> = tools.tools().iter().map(|t| t.name).collect();
         assert_eq!(names, trek_ipc::TOOL_NAMES);
@@ -217,7 +243,7 @@ mod tests {
         // With the sub-agent tools off, only the transcript's, and the secret tools.
         let only = Orchestrate {
             client: None,
-            transcript_only: true,
+            offer: Offer::Transcript,
         };
         let names: Vec<&str> = only.tools().iter().map(|t| t.name).collect();
         let mut expected = vec![trek_ipc::SECRET_TOOL];
@@ -225,6 +251,17 @@ mod tests {
         expected.extend(trek_ipc::TRANSCRIPT_TOOLS);
         assert_eq!(names, expected);
         assert!(!only.instructions().contains("delegate_task"));
+        // A lead bot's: the staff's and the transcript's, and no other.
+        let lead = Orchestrate {
+            client: None,
+            offer: Offer::Staff,
+        };
+        let names: Vec<&str> = lead.tools().iter().map(|t| t.name).collect();
+        let expected: Vec<&str> = trek_ipc::staff::TOOL_NAMES
+            .into_iter()
+            .chain(trek_ipc::TRANSCRIPT_TOOLS)
+            .collect();
+        assert_eq!(names, expected);
         assert!(
             tools
                 .tools()
@@ -237,7 +274,7 @@ mod tests {
     fn without_trek_calls_say_why() {
         let mut tools = Orchestrate {
             client: None,
-            transcript_only: false,
+            offer: Offer::All,
         };
         let err = tools.call("list_models", &json!({})).unwrap_err();
         assert!(err.contains("only in agents that Trek started"), "{err}");
@@ -291,7 +328,7 @@ mod tests {
                 token: "t".into(),
                 session: "s".into(),
             }),
-            transcript_only: false,
+            offer: Offer::All,
         };
         let out = tools.call("task_status", &json!({"id": "abc"})).unwrap();
         let text = out[0]["text"].as_str().unwrap();

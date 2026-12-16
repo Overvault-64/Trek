@@ -410,6 +410,21 @@ fn the_phone_adds_switches_and_removes_a_connection_its_key_in_the_keychain() {
         .unwrap_err();
         assert_eq!(twice.code, tr::ErrorCode::Conflict);
 
+        // Another key in its place: the answer ("Saved") comes once it's kept.
+        let other = format!("phone-test-{}", "o".repeat(12));
+        ask(&trek, cx, |reply| tr::HostRequest::ConnectionAction {
+            req: tr::ConnectionActionRequest::SetValues {
+                name: "brave".into(),
+                values: vec![tr::Secret::new(other.clone())],
+            },
+            reply,
+        })
+        .unwrap();
+        assert_eq!(
+            trek_core::settings::secrets::mcp_env("brave", "BRAVE_API_KEY").as_deref(),
+            Some(other.as_str())
+        );
+
         let off = ask(&trek, cx, |reply| tr::HostRequest::ConnectionAction {
             req: tr::ConnectionActionRequest::SetOn {
                 name: "brave".into(),
@@ -507,6 +522,8 @@ fn rows_say_what_the_page_says_and_a_code_sign_in_shows_its_code() {
         );
 
         // A Google client from the phone: its ID in the settings, its secret in the Keychain.
+        // (Nothing here reaches Google: its addresses lead nowhere.)
+        trek_agents::stand_in::google(Some("http://127.0.0.1:9"));
         let secret = format!("phone-client-{}", "s".repeat(10));
         let _ = ask(&trek, cx, |reply| tr::HostRequest::ConnectionAction {
             req: tr::ConnectionActionRequest::SetClient {

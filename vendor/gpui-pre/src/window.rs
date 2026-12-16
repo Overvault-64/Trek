@@ -65,6 +65,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod live;
 mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
@@ -76,6 +77,7 @@ use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
     round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
 };
+pub use live::PaintRecording;
 pub use prompts::*;
 
 /// Default window size used when no explicit size is provided.
@@ -450,10 +452,16 @@ impl HeldWindowEvents {
             return DispatchEventResult::default();
         }
         self.deliver_held(handle, cx);
-        handle
-            .update(cx, |_, window, cx| event.deliver(window, cx))
-            .log_err()
-            .unwrap_or_default()
+        match handle.update(cx, |_, window, cx| event.deliver(window, cx)) {
+            Ok(result) => result,
+            // The platform can send a window one more event while it closes (Windows does, its
+            // activation say), or one held before it did can close it. A window that has gone
+            // takes nothing, as in `deliver_held`, and that's no error.
+            Err(_) => {
+                log::debug!("a window event arrived for a window that has gone");
+                DispatchEventResult::default()
+            }
+        }
     }
 
     fn hold(&self, event: HeldWindowEvent) {
@@ -1176,6 +1184,8 @@ pub(crate) struct Frame {
     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
+    /// Trek: what in `scene` moves by itself (`Window::paint_live`), in the order painted.
+    live_paints: Vec<live::LivePaint>,
     pub(crate) hitboxes: Vec<Hitbox>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
@@ -1206,6 +1216,8 @@ pub(crate) struct PrepaintStateIndex {
 #[derive(Clone, Default)]
 pub(crate) struct PaintIndex {
     scene_index: usize,
+    // Trek: see `live::LivePaint`.
+    live_paints_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
     mouse_listeners_index: usize,
@@ -1235,6 +1247,7 @@ impl Frame {
             mouse_listeners: Vec::new(),
             dispatch_tree,
             scene: Scene::default(),
+            live_paints: Vec::new(),
             hitboxes: Vec::new(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
@@ -1263,6 +1276,7 @@ impl Frame {
         self.mouse_listeners.clear();
         self.dispatch_tree.clear();
         self.scene.clear();
+        self.live_paints.clear();
         self.input_handlers.clear();
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
@@ -1426,6 +1440,8 @@ pub struct Window {
     /// Trek: the longest a frame no input asked for may be held back, and when a view last asked
     /// (`pace_frames`); none asked lately draws each as it's due.
     frame_pacing: Rc<Cell<Option<(Duration, Instant)>>>,
+    /// Trek: the frames that only paint again what moves by itself (`paint_live`).
+    live: live::LiveFrames,
     #[cfg(feature = "profiler")]
     window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
@@ -1819,6 +1835,7 @@ impl Window {
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
         let last_frame_time = Rc::new(Cell::new(None));
         let frame_pacing: Rc<Cell<Option<(Duration, Instant)>>> = Rc::new(Cell::new(None));
+        let live = live::LiveFrames::default();
 
         platform_window
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
@@ -1942,6 +1959,7 @@ impl Window {
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let frame_pacing = frame_pacing.clone();
+            let live_due = live.due.clone();
             let mut deferred_force_render = false;
             move |request_frame_options| {
                 #[cfg(feature = "profiler")]
@@ -2080,6 +2098,21 @@ impl Window {
                             })
                             .log_err();
                     })
+                } else if live_due.get() {
+                    // Trek: nothing changed but what moves by itself (`paint_live`).
+                    handle
+                        .update(&mut cx, |_, window, cx| {
+                            if window.platform_window.prepare_frame() {
+                                window.refresh();
+                                let arena_clear_needed = window.draw(cx);
+                                window.present();
+                                arena_clear_needed.clear(cx);
+                            } else {
+                                window.draw_live(cx);
+                                window.present();
+                            }
+                        })
+                        .log_err();
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, _| window.present())
@@ -2323,6 +2356,7 @@ impl Window {
             needs_present,
             input_rate_tracker,
             frame_pacing,
+            live,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
@@ -2423,6 +2457,8 @@ impl Window {
             self.visibility_observers
                 .clone()
                 .retain(&(), |callback| callback(visibility, self, cx));
+            // Trek: what moves by itself stands still while nobody sees it.
+            self.pace_live_frames(cx);
         }
         #[cfg(feature = "profiler")]
         if self.invalidator.is_dirty() || self.needs_present.get() {
@@ -2982,8 +3018,7 @@ impl Window {
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
     #[cfg(any(test, feature = "test-support"))]
     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
-        self.platform_window
-            .render_to_image(&self.rendered_frame.scene)
+        self.platform_window.render_to_image(self.shown_scene())
     }
 
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
@@ -2992,13 +3027,13 @@ impl Window {
     /// whose bounds don't intersect their content mask are culled at paint time and won't appear.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_quads(&self) -> Vec<Quad> {
-        self.rendered_frame.scene.quads.clone()
+        self.shown_scene().quads.clone()
     }
 
     /// Returns the underlines in the most recently rendered frame's scene.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
-        self.rendered_frame.scene.underlines.clone()
+        self.shown_scene().underlines.clone()
     }
 
     /// Trek: the one-colour sprites (text's glyphs, icons) in the most recently rendered frame's
@@ -3006,7 +3041,7 @@ impl Window {
     /// painted where.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_monochrome_sprites(&self) -> Vec<MonochromeSprite> {
-        self.rendered_frame.scene.monochrome_sprites.clone()
+        self.shown_scene().monochrome_sprites.clone()
     }
 
     /// Set the content size of the window.
@@ -3785,6 +3820,7 @@ impl Window {
         }
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear();
+        self.live_frame_drawn(cx);
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
@@ -3877,7 +3913,7 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
-        self.platform_window.draw(&self.rendered_frame.scene);
+        self.platform_window.draw(self.shown_scene());
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -4223,7 +4259,7 @@ impl Window {
                     })
                 })
             } else {
-                self.reuse_paint(deferred_draw.paint_range.clone());
+                self.reuse_paint(deferred_draw.paint_range.clone(), cx);
             }
             let paint_end = self.paint_index();
             deferred_draw.paint_range = paint_start..paint_end;
@@ -4304,6 +4340,7 @@ impl Window {
     pub(crate) fn paint_index(&self) -> PaintIndex {
         PaintIndex {
             scene_index: self.next_frame.scene.len(),
+            live_paints_index: self.next_frame.live_paints.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
@@ -4316,7 +4353,7 @@ impl Window {
         }
     }
 
-    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+    pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>, cx: &mut App) {
         // Cached elements still exist in the frame even when their paint methods don't run.
         #[cfg(any(test, feature = "test-support"))]
         for (selector, bounds) in &self.rendered_frame.debug_bounds_records
@@ -4364,9 +4401,11 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
+        // Trek: but for what moves by itself in it, which is painted as it is now.
+        self.replay_with_live(
             range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
+            range.start.live_paints_index..range.end.live_paints_index,
+            cx,
         );
     }
 

@@ -83,11 +83,20 @@ struct NewThreadSheet: View {
         ModelNaming.current(modelID, agent: agent)?.label ?? agent?.name ?? "Agent"
     }
 
-    /// Starting a thread from the phone is Trek Plus: without it, the paywall stands where the
-    /// composer would (every way in, `/new` and Study included, comes here).
+    /// Without Plus: the sheet opened to start a thread on this phone with the user's ChatGPT plan,
+    /// the one way that's free (`AppModel.mayStart`). Not from a computer's own thread or project.
+    private var onPlan: Bool {
+        !model.allows(.newThreads) && study == nil && machine?.isPhone != false && model.chatGPTLink != nil
+    }
+
+    /// Starting a thread from the phone is Trek Plus, except on the user's ChatGPT plan: without
+    /// either, the paywall stands where the composer would (every way in, `/new` and Study
+    /// included, comes here).
     var body: some View {
-        if model.allows(.newThreads) {
+        if model.allows(.newThreads) || onPlan {
             composer
+                // Over the composer: a computer, or another model, picked without Plus.
+                .showsPaywall()
         } else {
             PaywallView(feature: .newThreads)
                 // `/new`'s prompt is kept as the composer would keep it, for when Plus is there.
@@ -120,6 +129,10 @@ struct NewThreadSheet: View {
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.7)
                     }
+                    if link?.isPhone == true, agent?.key == PhoneAgents.chatGPT, study == nil {
+                        ChatGPTPlanRow(compact: true)
+                    }
+                    if onPlan { computers }
                     if needsModel {
                         // This phone has no model yet: setting one up is the way to start.
                         NavigationLink {
@@ -159,7 +172,7 @@ struct NewThreadSheet: View {
         .onAppear {
             // The machine it opened on stays its machine: a connection changing under it (a Mac
             // dropping off, so the selection falls to this phone) mustn't move it.
-            if machine == nil { machine = model.selected }
+            if machine == nil { machine = onPlan ? model.chatGPTLink : model.selected }
             projectID = linkProjects.contains(where: { $0.id == projectID }) || isNoProject
                 ? projectID : linkProjects.first?.id ?? noProjectID
             startFromDefaults()
@@ -181,7 +194,8 @@ struct NewThreadSheet: View {
     /// The machine's default agent, model and effort, unless one was picked here.
     private func startFromDefaults() {
         guard !pickedModel else { return }
-        let start = NewThreadStart.choice(agents: agents, settings: link?.macSettings)
+        let offered = onPlan ? agents.filter { $0.key == PhoneAgents.chatGPT } : agents
+        let start = NewThreadStart.choice(agents: offered, settings: link?.macSettings)
         agentKey = start.agent
         modelID = start.model
         effort = start.effort
@@ -202,7 +216,8 @@ struct NewThreadSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         photoChip
-                        if model.links.count > 1 { machineChip }
+                        // Without Plus the computers are over the composer, marked (`computers`).
+                        if model.links.count > 1, !onPlan { machineChip }
                         if link?.isPhone == true {
                             // Threads on this phone have no folder, tools or plan mode of their own.
                             agentChip
@@ -260,12 +275,12 @@ struct NewThreadSheet: View {
             Picker("Access", selection: Binding(get: { access }, set: { access = $0 })) {
                 Text("Default").tag(Access?.none)
                 ForEach(Access.allCases.filter { $0 != .fullAccess || link?.fullAccessAllowed == true }) { level in
-                    Label(level.label, systemImage: level.icon).tag(Optional(level))
+                    Label(level.label, symbol: level.icon).tag(Optional(level))
                 }
             }
         } label: {
             chip {
-                Image(systemName: (access ?? .autoAcceptEdits).icon).font(.system(size: 13, weight: .medium))
+                Image(symbol: (access ?? .autoAcceptEdits).icon).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(access?.tint ?? Trek.muted)
                 Text(access?.label ?? "Access")
             }
@@ -322,6 +337,30 @@ struct NewThreadSheet: View {
     private var needsModel: Bool { link?.isPhone == true && link?.agents.isEmpty == true }
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty && files.isEmpty }
+
+    /// Without Plus: the paired computers as places to run, marked; a tap says what it needs.
+    private var computers: some View {
+        ForEach(model.links.filter { !$0.isPhone }) { l in
+            Button { model.askForPlus(.newThreads) } label: {
+                HStack(spacing: 7) {
+                    MachineMark(kind: l.kind, size: 13)
+                    Text("Run it on \(l.name)").lineLimit(1).minimumScaleFactor(0.7)
+                    PlusMark()
+                }
+                .font(.ui(.subheadline).weight(.medium))
+                .foregroundStyle(Trek.muted)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 38)
+                .barText()
+                .background(Trek.foreground.opacity(0.05), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.press)
+            .padding(.horizontal, 24)
+            .accessibilityLabel("Run it on \(l.name). Trek Plus")
+            .accessibilityIdentifier("plus-computer")
+        }
+    }
 
     /// Which machine the thread runs on (several paired only).
     private var machineChip: some View {
@@ -383,7 +422,6 @@ struct NewThreadSheet: View {
                 effort: effort,
                 efforts: { key, id in ModelNaming.current(id, agent: agents.first { $0.key == key })?.efforts ?? [] },
                 pickModel: { key, id in
-                    guard model.mayRun(key, on: link) else { return model.askForPlus(.deviceModels) }
                     pickedModel = true
                     agentKey = key
                     modelID = id
@@ -391,7 +429,9 @@ struct NewThreadSheet: View {
                 pickEffort: {
                     pickedModel = true
                     effort = $0
-                })
+                },
+                plusFor: { model.plusFor($0, on: link, starting: true) },
+                offers: model.plusOffers(on: link, starting: true))
                 .showsPaywall()
         }
     }

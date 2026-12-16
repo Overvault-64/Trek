@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod add_agent;
 pub mod agent_updates;
+pub mod apple;
 pub mod artifact;
 pub use trek_assets::assets;
 pub mod attachments;
@@ -30,6 +31,7 @@ pub mod hub;
 pub use trek_assets::file_icon;
 pub use trek_assets::fonts;
 pub use trek_format as format;
+pub mod icons;
 pub mod ide;
 pub mod idle_sessions;
 pub mod image_preview;
@@ -70,6 +72,7 @@ pub mod push;
 pub mod remote;
 pub mod root;
 pub use trek_screenclip as screenclip;
+pub mod seal_review;
 pub mod settings_view;
 pub mod setup;
 pub mod share;
@@ -389,6 +392,13 @@ pub fn run() {
     });
     app.run(|cx| {
         perf::phase("run");
+        // While Trek is being tried out, a call to the Keychain on this thread is an error in the
+        // log (`trek_core::keychain::watch`).
+        #[cfg(debug_assertions)]
+        trek_core::keychain::watch::window_thread(
+            || true,
+            trek_core::keychain::watch::Caught::Logged,
+        );
         #[cfg(target_os = "macos")]
         if std::env::var_os("TREK_SHOT_DIR").is_some()
             || std::env::var_os("TREK_BACKGROUND").is_some()

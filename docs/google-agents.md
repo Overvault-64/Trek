@@ -87,7 +87,7 @@ and a link here.
 - If a file says anything else (`oauth-personal`, Cloud Shell, machine credentials), can't be
   parsed, or nothing says anything, Gemini CLI counts as a personal plan. Gemini CLI then asks
   for Google's login.
-- Trek's Gemini API agent (Settings › API Keys, `direct:gemini`) is pay-as-you-go and isn't
+- Trek's Gemini API agent (Settings › Models, `direct:gemini`) is pay-as-you-go and isn't
   limited at all.
 
 ## Not covered by Trek

@@ -18,6 +18,7 @@
 //! app owns the web view.
 
 pub mod net;
+pub mod watch;
 
 use std::fmt::Write as _;
 
@@ -26,7 +27,7 @@ pub const FENCE: &str = "trek-html";
 /// What agents are asked to stay under.
 pub const ADVISED_BYTES: usize = 200 * 1024;
 /// Past this a block isn't run (it shows as code, with the reason).
-pub const MAX_BYTES: usize = 512 * 1024;
+pub const MAX_BYTES: usize = 2 * 1024 * 1024;
 /// The card's web view is the document's height, within these.
 pub const MIN_HEIGHT: f32 = 160.;
 pub const MAX_HEIGHT: f32 = 720.;
@@ -78,6 +79,62 @@ pub fn fence_closed(source: &str) -> bool {
             let last = last.trim();
             last.len() >= 3 && (last.bytes().all(|b| b == b'`') || last.bytes().all(|b| b == b'~'))
         })
+}
+
+/// `html` without the ```` ```html ```` fence a model sometimes opens inside the block, which would
+/// otherwise stand at the top of the page as text.
+pub fn unfenced(html: &str) -> &str {
+    let is_fence = |line: &str| line.starts_with("```") || line.starts_with("~~~");
+    let Some((first, rest)) = html.trim_start().split_once('\n') else {
+        return html;
+    };
+    if !is_fence(first) {
+        return html;
+    }
+    match rest.trim_end().rsplit_once('\n') {
+        Some((body, last)) if is_fence(last.trim()) => body,
+        _ => rest,
+    }
+}
+
+/// `html` has something to put on the page: an element of its own, some text, or a whole script
+/// that may make some. A page with none (empty, or cut off in its styles) would be a blank card.
+pub fn shows(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find('<') {
+        if !rest[..at].trim().is_empty() {
+            return true;
+        }
+        rest = &rest[at..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            match comment.find("-->") {
+                Some(end) => rest = &comment[end + 3..],
+                None => return false,
+            }
+            continue;
+        }
+        // A tag still being written shows nothing yet.
+        let Some(end) = rest.find('>') else {
+            return false;
+        };
+        let name = rest[1..end]
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        rest = &rest[end + 1..];
+        match name {
+            "style" | "title" | "script" => match rest.find(&format!("</{name}")) {
+                Some(_) if name == "script" => return true,
+                Some(close) => rest = &rest[close..],
+                None => return false,
+            },
+            // A closing tag, a doctype, or one that only frames the page.
+            "" | "html" | "head" | "body" | "meta" | "link" | "base" => {}
+            _ => return true,
+        }
+    }
+    !rest.trim().is_empty()
 }
 
 /// A stable identity for a document (FNV-1a), the same from one run to the next: what its cached
@@ -399,7 +456,8 @@ pub fn document_with(html: &str, theme_css: &str, csp: &str) -> String {
 /// tagged with the secret: the content's height as it changes (`h`, debounced to a frame), that
 /// the page took the pointer or the keys (`focus`, so Trek's shortcuts stand aside), an Esc the
 /// page didn't use (`esc`, so the keys go back to Trek), a load the page's policy stopped
-/// (`blocked`, so the card can ask about its host), and a wheel it had no use for (`w`, so the
+/// (`blocked`, so the card can ask about its host), how the page is getting on (`watch::WATCH_JS`,
+/// so a page that fails or stays blank gets a word), and a wheel it had no use for (`w`, so the
 /// answer scrolls on past it). It also gives the page `trek.send` and `trek.copy` (`ACTIONS_JS`),
 /// heard only within `GESTURE_WINDOW` of the user's own click or key.
 ///
@@ -460,6 +518,7 @@ pub fn bootstrap_with(nonce: &str, extras: &Extras) -> String {
         .replace("</", "<\\/");
     BOOTSTRAP
         .replace("__ACTIONS__", ACTIONS_JS)
+        .replace("__WATCH__", watch::WATCH_JS)
         .replace("__REPLIES__", &replies)
         .replace(
             "__DICTATE__",
@@ -633,20 +692,9 @@ const BOOTSTRAP: &str = r#"(() => {
     const dx = e.deltaX * k, dy = e.deltaY * k;
     if (!scrolls(e.target, dx, dy)) post({ t: 'w', x: dx, y: dy });
   }, { passive: true });
-  // A load the policy stopped, as the engine reports it (a report the page makes up isn't
-  // trusted): the card asks the user about its host. Each site once, a few dozen sites a page.
-  let reports = 0;
-  const reported = make(null);
-  document.addEventListener('securitypolicyviolation', (e) => {
-    if (!e.isTrusted || reports >= 40) return;
-    const u = e.blockedURI;
-    if (typeof u !== 'string' || u.length > 2048 || !/^(https|wss):\/\/[^\/?#]/.test(u)) return;
-    const site = /^[a-z]+:\/\/[^\/?#]*/.exec(u)[0];
-    if (reported[site]) return;
-    reported[site] = true;
-    reports++;
-    post({ t: 'blocked', u });
-  }, true);
+  // What the card says of the page (`watch`): a load the policy stopped, a script that failed, or
+  // nothing to see.
+  (__WATCH__)(post);
   // No WebRTC: a peer connection reaches any server it's given, past the policy.
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'RTCSctpTransport', 'RTCDtlsTransport']) {
     try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (_) {}
@@ -665,6 +713,8 @@ pub enum Message {
     /// The page's policy stopped a load from this address (https or wss, at most 2 KB; the
     /// host is read by `net::host_of`), as the engine reported it.
     Blocked(String),
+    /// How the page is getting on: it shows something, or not yet, or part of it failed.
+    Health(watch::Report),
     /// A wheel the page didn't use, in CSS px (positive: right, down), for the answer around it.
     Wheel(f32, f32),
     /// `trek.dictate(on)`: start Trek's dictation into the page (`true`), or end the take
@@ -718,6 +768,7 @@ pub fn parse_message(body: &str, nonce: &str) -> Option<Message> {
             let text = object.get("text")?.as_str()?;
             (text.len() <= MAX_KEPT_BYTES).then(|| Message::Keep(text.to_string()))
         }
+        "state" | "trouble" => watch::report(object).map(Message::Health),
         _ => None,
     }
 }
@@ -850,6 +901,41 @@ mod tests {
             decode_entities("a &amp; b &mdash; &#x2713;; &日本語日本語"),
             "a & b — ✓; &日本語日本語"
         );
+    }
+
+    #[test]
+    fn a_fence_inside_the_block_is_not_part_of_the_page() {
+        assert_eq!(unfenced("```html\n<p>a</p>\n```"), "<p>a</p>");
+        assert_eq!(unfenced("\n```html\n<p>a</p>\n"), "<p>a</p>\n");
+        assert_eq!(unfenced("<p>a</p>\n```"), "<p>a</p>\n```");
+        assert_eq!(unfenced("<p>a</p>"), "<p>a</p>");
+        assert_eq!(unfenced("```"), "```");
+    }
+
+    #[test]
+    fn a_page_with_nothing_on_it_is_told_from_one_with_something() {
+        for html in [
+            "",
+            " \n",
+            "<!doctype html><html><head><title>Orbit</title><style>body{color:red}</style></head><body></body></html>",
+            "<title>Orbit</title><style>body{",
+            "<!-- a page",
+            "<html><body><div class=\"ca",
+            "<script>draw(",
+        ] {
+            assert!(!shows(html), "{html}");
+        }
+        for html in [
+            "Words",
+            "<body>Words",
+            "<style>a{}</style><div class=a></div>",
+            "<!doctype html><body><canvas></canvas>",
+            "<script>draw()</script>",
+            "<!-- note --><p>",
+            "<title>İ</title><p>İstanbul",
+        ] {
+            assert!(shows(html), "{html}");
+        }
     }
 
     fn theme() -> Theme {
@@ -1427,6 +1513,10 @@ process.stdout.write(JSON.stringify({ sent, out: out === undefined ? null : out 
             "LivePage.swift's `LivePage.csp` should be `artifact::net::page_csp(&[])`"
         );
         assert!(
+            swift.contains(&format!("static let maxBytes = {}", MAX_BYTES)),
+            "and the same size"
+        );
+        assert!(
             !swift.contains("connect-src https:")
                 && !swift.contains("script-src 'unsafe-inline' 'unsafe-eval' https:")
         );
@@ -1835,5 +1925,29 @@ process.stdout.write(JSON.stringify({ sent, out: out === undefined ? null : out 
         for recipe in crate::skills::CARD_RECIPES {
             assert!(md.contains(recipe), "{recipe}");
         }
+    }
+
+    /// The biggest page Trek runs costs little to read: all that's done with its source before
+    /// the engine has it, for a page that keeps the readers busiest (tags and addresses all
+    /// through it). Generous, for a slow machine building without optimisation.
+    #[test]
+    fn the_biggest_page_is_quick_to_read() {
+        let row = "<p title=\"a\">x</p><img src=\"https://a1.example.com/x.png\"><!-- c --><script>let a='<b>';</script>\n";
+        let mut page = String::from("<!doctype html><html><head></head><body>");
+        while page.len() + row.len() <= MAX_BYTES {
+            page.push_str(row);
+        }
+        // Nothing to see till the end.
+        let blank = "<style>p{color:red}</style><!-- c -->\n".repeat(MAX_BYTES / 40);
+        let started = std::time::Instant::now();
+        assert!(shows(&page) && !shows(&blank));
+        assert_eq!(title(&page), None);
+        assert_eq!(hosts(&page, 8), ["a1.example.com"]);
+        content_hash(&page);
+        let doc = document(&page, ":root{}");
+        assert!(doc.len() > page.len());
+        let took = started.elapsed();
+        eprintln!("read {} bytes twice in {took:?}", page.len());
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
     }
 }

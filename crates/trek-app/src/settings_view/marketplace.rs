@@ -6,12 +6,13 @@
 //! Keys: typing goes to the search; ↓ from the search moves into the grid, the arrows move
 //! between cards, Return opens one (and on its page, adds it); Esc closes the sheet.
 
+use super::mcp_family::FamilyPage;
 use super::mcp_servers::{NextStep, next_step, server_status};
 use crate::palette;
 use crate::scale::{radius, text};
 use crate::ui;
 use crate::ui::Tip as _;
-use crate::workspace::{McpCheck, Workspace};
+use crate::workspace::{McpCheck, SettingsSection, Workspace};
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState, MoveDown};
@@ -24,6 +25,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use trek_core::mcp_accounts::Family;
 use trek_core::mcp_catalog::{self, Access, Category, ENTRIES, Entry};
 use trek_core::secrets::Provider;
 use trek_core::settings::McpServerConfig;
@@ -73,12 +75,32 @@ pub(crate) fn logo_path(id: &str) -> Option<SharedString> {
     logo_paths().get(id).cloned()
 }
 
+/// The corners of an app icon's tile `size` square, and of the picture inside its border.
+fn icon_corners(size: f32) -> (Pixels, Pixels) {
+    // scale: ok, an app icon's squircle
+    let corner = (size * 0.24).round();
+    (px(corner), px(corner - 1.))
+}
+
 /// A listed server's logo, `size` square: its vendor's mark on its own tile, else its first
 /// letter on a quiet one.
 pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
+    logo_shaded(entry, size, false, cx)
+}
+
+/// [`logo`], in grey for an app that's off.
+pub(crate) fn logo_shaded(entry: &Entry, size: f32, grey: bool, cx: &App) -> AnyElement {
+    logo_tile(entry.id, entry.name, size, grey, cx)
+}
+
+/// The logo kept as `id`, of what's called `name`.
+pub(crate) fn logo_of(id: &str, name: &str, size: f32, cx: &App) -> AnyElement {
+    logo_tile(id, name, size, false, cx)
+}
+
+fn logo_tile(id: &str, name: &str, size: f32, grey: bool, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    // scale: ok, an app icon's squircle
-    let corner = px((size * 0.24).round());
+    let (corner, inside) = icon_corners(size);
     let tile = div()
         .flex_none()
         .size(px(size))
@@ -86,8 +108,10 @@ pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
         .overflow_hidden()
         .border_1()
         .border_color(theme.foreground.opacity(0.08));
-    match logo_path(entry.id) {
-        Some(path) => tile.child(img(path).size_full()).into_any_element(),
+    match logo_path(id) {
+        Some(path) => tile
+            .child(img(path).size_full().rounded(inside).grayscale(grey))
+            .into_any_element(),
         None => tile
             .flex()
             .items_center()
@@ -97,7 +121,7 @@ pub(crate) fn logo(entry: &Entry, size: f32, cx: &App) -> AnyElement {
             .text_size(px((size * 0.45).round()))
             .font_semibold()
             .text_color(theme.muted_foreground)
-            .child(entry.letter())
+            .child(name.chars().take(1).collect::<String>())
             .into_any_element(),
     }
 }
@@ -158,18 +182,6 @@ pub(crate) fn needs_client(entry: &Entry, ws: &Workspace) -> bool {
     }
 }
 
-/// Whether `entry` signs in as Trek's own client with its vendor (the user made none): one
-/// click, no setup.
-pub(crate) fn signs_in_as_trek(entry: &Entry, ws: &Workspace) -> bool {
-    match entry.access {
-        Access::OwnClient { setup, .. } => matches!(
-            ws.settings.tools.sign_in_client(setup),
-            Some(trek_core::settings::SignInClient::Trek(_))
-        ),
-        _ => false,
-    }
-}
-
 /// The runtime `entry`'s command needs that this computer lacks (Node.js for `npx`, uv for
 /// `uvx`), looked for on the login PATH as a terminal has it.
 pub(crate) fn missing_runtime(entry: &Entry) -> Option<&'static mcp_catalog::Runtime> {
@@ -189,9 +201,18 @@ pub static MISSING_FOR_TESTS: std::sync::Mutex<Option<Vec<&'static str>>> =
     std::sync::Mutex::new(None);
 
 /// Whether `entry`'s page comes before it can be added: it asks for something (a key, a folder,
-/// an address, the user's own client), or its command's runtime isn't installed.
-pub(crate) fn needs_page(entry: &Entry, ws: &Workspace) -> bool {
-    needs_client(entry, ws) || !entry.asks.is_empty() || missing_runtime(entry).is_some()
+/// an address, the user's own client), its command's runtime isn't installed, or one sign-in
+/// covers it with others, which the page offers to tick.
+pub(crate) fn needs_page(entry: &'static Entry, ws: &Workspace) -> bool {
+    family_of(entry).is_some()
+        || needs_client(entry, ws)
+        || !entry.asks.is_empty()
+        || missing_runtime(entry).is_some()
+}
+
+/// The family whose one sign-in covers `entry`: they share a page (`mcp_family`).
+fn family_of(entry: &'static Entry) -> Option<Family> {
+    Family::of_entry(entry).filter(|f| f.setup().is_some())
 }
 
 /// Add `entry` (as Settings › Connections' Add does).
@@ -217,39 +238,25 @@ fn retry(workspace: &Entity<Workspace>, entry: &'static Entry, cx: &mut App) {
 // -------------------------------------------------------------------------------------------
 // A card
 
-/// One listed server's card: its logo, name and line, and at its end an add (+), a check once
-/// it's added, a spinner while it signs in, or Try again once it failed (its line then says
-/// why). `prefix` names its controls (`mkt` in the sheet, `mcp-listed` on the page).
-pub(crate) fn card(
+/// What a listed server's card or tile has at its end: an add (+), a check once it's added, a
+/// spinner while it signs in, or Try again once it failed. `quiet`: the + has no edge.
+fn control(
     entry: &'static Entry,
     standing: &Standing,
-    selected: bool,
     prefix: &'static str,
+    quiet: bool,
     workspace: &Entity<Workspace>,
-    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    on_open: std::rc::Rc<impl Fn(&mut Window, &mut App) + 'static>,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = cx.theme().muted_foreground;
     let id = entry.id;
     let named = |what: &str| SharedString::from(format!("{prefix}-{what}-{id}"));
-    let (line, line_color): (SharedString, Hsla) = match standing {
-        Standing::Available | Standing::Added { .. } => (entry.about.into(), muted),
-        Standing::SigningIn { words } => (words.clone().into(), muted),
-        Standing::NeedsYou { words } => (words.clone().into(), palette::needs_you_text(cx)),
-        Standing::Failed { why } => (why.clone().into(), palette::red(cx)),
-    };
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        super::shown::text(entry.name);
-        super::shown::text(&line);
-    }
-    let on_open = std::rc::Rc::new(on_open);
-    let control: AnyElement = match standing {
+    match standing {
         Standing::Available => {
             let (ws, entry, open) = (workspace.clone(), entry, on_open.clone());
             ui::icon_button(named("add"), IconName::Plus, format!("Add {}", entry.name))
-                .outline()
+                .when(!quiet, |b| b.outline())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     // One that needs something first (a client, a key, a runtime) asks on its page.
@@ -293,7 +300,138 @@ pub(crate) fn card(
                     .text_color(palette::emerald(cx)),
             )
             .into_any_element(),
+    }
+}
+
+/// A connection's tile in Settings › Connections: its logo, its name, and `end`. What it does
+/// is in its tip. `id` is the tile's.
+pub(crate) fn plain_tile(
+    id: impl Into<SharedString>,
+    logo: AnyElement,
+    name: &'static str,
+    about: &'static str,
+    end: AnyElement,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    #[cfg(any(test, feature = "test-support"))]
+    super::shown::text(name);
+    let theme = cx.theme();
+    tile_place()
+        .child(
+            h_flex()
+                .id(id.into())
+                .test_support()
+                .w_full()
+                .h(px(44.))
+                .pl(px(10.))
+                .pr(px(4.))
+                .gap(px(8.))
+                .rounded(px(radius::CARD))
+                .border_1()
+                .border_color(theme.foreground.opacity(0.08))
+                .hover(|el| el.bg(theme.foreground.opacity(0.04)))
+                .cursor_pointer()
+                .aria_label(SharedString::from(format!("{name}: {about}")))
+                .tip(about)
+                .on_click(move |_, window, cx| on_open(window, cx))
+                .child(logo)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(text::BODY))
+                        .line_height(relative(1.2))
+                        .font_medium()
+                        .line_clamp(2)
+                        .child(name),
+                )
+                .child(div().flex_none().child(end)),
+        )
+        .into_any_element()
+}
+
+/// Where a tile sits: three to a row, two where the window is narrow.
+fn tile_place() -> Div {
+    div()
+        .flex_grow_1()
+        .flex_basis(relative(0.333))
+        .min_w(px(156.))
+        .max_w(relative(0.5))
+        .p(px(4.))
+}
+
+/// What fills out the last row of tiles.
+pub(crate) fn tile_spacer() -> AnyElement {
+    tile_place().py(px(0.)).into_any_element()
+}
+
+/// A listed server's tile, with the same control as its card.
+pub(crate) fn tile(
+    entry: &'static Entry,
+    standing: &Standing,
+    prefix: &'static str,
+    workspace: &Entity<Workspace>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let on_open = std::rc::Rc::new(on_open);
+    let end = control(
+        entry,
+        standing,
+        prefix,
+        true,
+        workspace,
+        on_open.clone(),
+        cx,
+    );
+    plain_tile(
+        format!("{prefix}-card-{}", entry.id),
+        logo(entry, 24., cx),
+        entry.name,
+        entry.about,
+        end,
+        move |window, cx| on_open(window, cx),
+        cx,
+    )
+}
+
+/// One listed server's card: its logo, name and line (why, once it failed), and its `control`.
+/// `prefix` names its controls (`mkt` in the sheet, `mcp-listed` on the page).
+pub(crate) fn card(
+    entry: &'static Entry,
+    standing: &Standing,
+    selected: bool,
+    prefix: &'static str,
+    workspace: &Entity<Workspace>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let id = entry.id;
+    let named = |what: &str| SharedString::from(format!("{prefix}-{what}-{id}"));
+    let (line, line_color): (SharedString, Hsla) = match standing {
+        Standing::Available | Standing::Added { .. } => (entry.about.into(), muted),
+        Standing::SigningIn { words } => (words.clone().into(), muted),
+        Standing::NeedsYou { words } => (words.clone().into(), palette::needs_you_text(cx)),
+        Standing::Failed { why } => (why.clone().into(), palette::red(cx)),
     };
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        super::shown::text(entry.name);
+        super::shown::text(&line);
+    }
+    let on_open = std::rc::Rc::new(on_open);
+    let control = control(
+        entry,
+        standing,
+        prefix,
+        false,
+        workspace,
+        on_open.clone(),
+        cx,
+    );
     let border = if selected {
         palette::accent(cx)
     } else {
@@ -369,38 +507,26 @@ enum Scope {
     Category(Category),
 }
 
-/// One line of the grid: a section's heading, or a row of up to two cards: listed servers, or
-/// password managers (Settings › Connections › Password managers, set up there, not added as a
-/// server: agents get references through Trek, never a vault).
+/// One line of the grid: a section's heading, or a row of up to two cards: listed servers, or,
+/// for a search that names one, password managers (Settings › Passwords & Keys, set up there,
+/// not added as a server: agents get references through Trek, never a vault).
 enum Line {
     Heading(SharedString),
     Row(Vec<&'static Entry>),
     Managers(Vec<Provider>),
 }
 
-/// The password managers a search finds: by name, by CLI, or by what they hold.
-pub(crate) fn managers_matching(query: &str) -> Vec<Provider> {
+/// The password managers a search names: by name or by CLI. None for nothing typed, nor for
+/// Trek's own keys, which no one looks for among apps.
+pub(crate) fn managers_named(query: &str) -> Vec<Provider> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return Provider::ALL.to_vec();
+    if q.chars().count() < 2 {
+        return vec![];
     }
-    const ABOUT: [&str; 6] = [
-        "password",
-        "secret",
-        "vault",
-        "credential",
-        "keychain",
-        "token",
-    ];
-    let general = ABOUT.iter().any(|w| w.starts_with(&q) || q.contains(w));
     Provider::ALL
         .into_iter()
-        .filter(|p| {
-            general
-                || p.name().to_lowercase().contains(&q)
-                || p.key().contains(&q)
-                || p.program().is_some_and(|c| c == q)
-        })
+        .filter(|p| *p != Provider::Trek)
+        .filter(|p| p.name().to_lowercase().contains(&q) || p.program().is_some_and(|c| c == q))
         .collect()
 }
 
@@ -420,8 +546,7 @@ fn manager_card(
         super::shown::text(line);
     }
     let size: f32 = 40.;
-    // scale: ok, an app icon's squircle
-    let corner = px((size * 0.24).round());
+    let (corner, inside) = icon_corners(size);
     let tile = div()
         .flex_none()
         .size(px(size))
@@ -429,22 +554,11 @@ fn manager_card(
         .overflow_hidden()
         .border_1()
         .border_color(theme.foreground.opacity(0.08));
-    let logo = match provider {
-        Provider::Trek => tile
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.foreground.opacity(0.06))
-            .child(
-                Icon::new(crate::assets::Lucide::KeyRound)
-                    .size(px(18.))
-                    .text_color(muted),
-            ),
-        Provider::OnePassword => tile.child(img("integrations/1password.svg").size_full()),
-        Provider::Bitwarden | Provider::BitwardenSecrets => {
-            tile.child(img("integrations/bitwarden.svg").size_full())
-        }
-    };
+    let logo = tile.child(
+        img(super::password_managers::logo_file(provider))
+            .size_full()
+            .rounded(inside),
+    );
     h_flex()
         .id(SharedString::from(format!("mkt-manager-{key}")))
         .test_support()
@@ -493,7 +607,7 @@ fn manager_card(
                 .flex()
                 .items_center()
                 .justify_center()
-                .tip("Set up in Settings › Connections")
+                .tip("Set up in Passwords & Keys")
                 .child(
                     Icon::new(IconName::ChevronRight)
                         .size(px(16.))
@@ -511,8 +625,8 @@ pub struct IntegrationsSheet {
     /// The OAuth client a server that takes one of the user's own (Google's) signs in as.
     client_id: Entity<InputState>,
     client_secret: Entity<InputState>,
-    /// The user's own client's form is open on a page whose server can sign in as Trek's.
-    own_client_open: bool,
+    /// The open page, for an app whose sign-in covers others too.
+    family: Option<Entity<FamilyPage>>,
     /// What the open page's server asks for (`Entry::asks`), in order, and whose they are.
     asks: Vec<Entity<InputState>>,
     asks_for: Option<&'static str>,
@@ -598,7 +712,7 @@ impl IntegrationsSheet {
             search,
             client_id,
             client_secret,
-            own_client_open: false,
+            family: None,
             asks: vec![],
             asks_for: None,
             _ask_subs: vec![],
@@ -645,6 +759,10 @@ impl IntegrationsSheet {
             .map(|i| cx.subscribe(i, |_, _, _: &InputEvent, cx| cx.notify()))
             .collect();
         self.asks_for = Some(entry.id);
+        self.family = family_of(entry).map(|family| {
+            let ws = self.workspace.clone();
+            cx.new(|cx| FamilyPage::new(ws, family, Some(entry), window, cx))
+        });
     }
 
     /// What's typed for what the open page's server asks, in order.
@@ -732,18 +850,8 @@ impl IntegrationsSheet {
         let mut lines = vec![];
         let mut places = vec![];
         let query = self.query(cx);
-        let managers = |lines: &mut Vec<Line>, these: Vec<Provider>| {
-            for pair in these.chunks(2) {
-                lines.push(Line::Managers(pair.to_vec()));
-            }
-        };
         for (heading, entries) in self.sections(cx) {
-            let security = heading.as_ref() == Category::Security.name();
             lines.push(Line::Heading(heading));
-            // Password managers lead Security & identity: set up on their own page.
-            if security && query.is_empty() && self.scope != Scope::Added {
-                managers(&mut lines, Provider::ALL.to_vec());
-            }
             for pair in entries.chunks(2) {
                 for col in 0..pair.len() {
                     places.push((lines.len(), col));
@@ -751,11 +859,11 @@ impl IntegrationsSheet {
                 lines.push(Line::Row(pair.to_vec()));
             }
         }
-        if !query.is_empty() {
-            let found = managers_matching(&query);
-            if !found.is_empty() {
-                lines.push(Line::Heading("Password managers".into()));
-                managers(&mut lines, found);
+        let managers = managers_named(&query);
+        if !managers.is_empty() {
+            lines.push(Line::Heading("In Passwords & Keys".into()));
+            for pair in managers.chunks(2) {
+                lines.push(Line::Managers(pair.to_vec()));
             }
         }
         (lines, places)
@@ -778,7 +886,6 @@ impl IntegrationsSheet {
 
     fn open_detail(&mut self, entry: &'static Entry, window: &mut Window, cx: &mut Context<Self>) {
         self.detail = Some(entry);
-        self.own_client_open = false;
         self.make_asks(entry, window, cx);
         if let Some(ix) = self.shown(cx).iter().position(|e| e.id == entry.id) {
             self.selected = Some(ix);
@@ -848,6 +955,7 @@ impl IntegrationsSheet {
             .into_iter()
             .chain(&self.asks)
             .any(|i| i.read(cx).focus_handle(cx).is_focused(window))
+            || (self.family.as_ref()).is_some_and(|p| p.read(cx).in_field(window, cx))
     }
 
     /// Keep the client typed in for `entry`'s vendor, and sign in with it.
@@ -882,7 +990,7 @@ impl IntegrationsSheet {
     fn search_enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
         // Return in a client's fields keeps it and signs in.
         if let Some(entry) = self.detail {
-            let wants = needs_client(entry, self.workspace.read(cx)) || self.own_client_open;
+            let wants = needs_client(entry, self.workspace.read(cx));
             if self.in_search(window, cx) && wants {
                 cx.stop_propagation();
                 self.save_client(entry, cx);
@@ -912,6 +1020,9 @@ impl IntegrationsSheet {
         }
         if let Some(entry) = self.detail {
             cx.stop_propagation();
+            if let Some(page) = self.family.clone() {
+                return page.update(cx, |page, cx| page.sign_in(window, cx));
+            }
             let ws = self.workspace.read(cx);
             if needs_client(entry, ws) {
                 self.save_client(entry, cx);
@@ -1063,13 +1174,7 @@ impl IntegrationsSheet {
                 (
                     Scope::Category(*c),
                     SharedString::from(c.name()),
-                    // Security & identity leads with the password managers' cards.
-                    c.entries().count()
-                        + if *c == Category::Security {
-                            Provider::ALL.len()
-                        } else {
-                            0
-                        },
+                    c.entries().count(),
                     SharedString::from(format!("mkt-scope-{i}")),
                 )
             })
@@ -1159,7 +1264,7 @@ impl IntegrationsSheet {
                         .text_color(theme.foreground)
                         .child(format!("No integration matches “{query}”.")),
                 )
-                .child("Any other remote server can be added by its address under MCP servers.")
+                .child("Any other server can be added by its address, under Add a connection.")
                 .into_any_element();
         }
         let ws = self.workspace.read(cx);
@@ -1197,11 +1302,14 @@ impl IntegrationsSheet {
                         row = row.child(manager_card(
                             provider,
                             move |window, cx| {
-                                // This sheet gives way to the manager's own.
+                                // This sheet gives way to the manager's own, on its page.
                                 window.close_dialog(cx);
                                 let settings = settings.clone();
                                 window.defer(cx, move |window, cx| {
                                     let _ = settings.update(cx, |s, cx| {
+                                        s.workspace.update(cx, |ws, cx| {
+                                            ws.open_settings(SettingsSection::PasswordManagers, cx)
+                                        });
                                         s.open_manager_sheet(provider, window, cx)
                                     });
                                 });
@@ -1256,65 +1364,6 @@ impl IntegrationsSheet {
             .into_any_element()
     }
 
-    /// For a vendor Trek has a client with: the user's own, as an option. Folded, a line and
-    /// a button that opens the form; with one kept, which one, and a way back to Trek's.
-    fn own_client_fact(
-        &self,
-        entry: &'static Entry,
-        setup: &'static mcp_catalog::ClientSetup,
-        saved: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let line = |s: String| div().line_height(relative(1.5)).child(s);
-        if saved.is_none() && !self.own_client_open {
-            return v_flex()
-                .id("mkt-own-client")
-                .test_support()
-                .gap(px(8.))
-                .child(line(format!(
-                    "Optional. Trek signs in as its own app. Use a client from your own {} Cloud project instead when your organisation lets in only its own apps.",
-                    setup.name
-                )).text_color(muted))
-                .child(
-                    h_flex().child(
-                        Button::new("mkt-own-client-open")
-                            .outline()
-                            .small()
-                            .label("Use your own client")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.own_client_open = true;
-                                cx.notify();
-                            })),
-                    ),
-                )
-                .into_any_element();
-        }
-        let vendor = setup.vendor;
-        let has_saved = saved.is_some();
-        let back = Button::new("mkt-own-client-forget")
-            .ghost()
-            .small()
-            .label(if has_saved {
-                "Sign in as Trek instead"
-            } else {
-                "Cancel"
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.own_client_open = false;
-                if has_saved {
-                    this.workspace
-                        .update(cx, |ws, cx| ws.forget_oauth_client(vendor, cx));
-                }
-                cx.notify();
-            }));
-        v_flex()
-            .gap(px(8.))
-            .child(h_flex().child(back))
-            .child(self.client_form(entry, setup, saved, cx))
-            .into_any_element()
-    }
-
     /// The client a server that takes one of the user's own signs in as: the steps that make
     /// one, and its ID and secret to paste. One already kept is named, and can be replaced.
     fn client_form(
@@ -1331,11 +1380,6 @@ impl IntegrationsSheet {
         if let Some(id) = &saved {
             form = form.child(line(format!(
                 "Trek signs in to {}'s servers as your client {id}. To use another, paste it below.",
-                setup.name
-            )));
-        } else if setup.trek_client().is_some() {
-            form = form.child(line(format!(
-                "Make a client in your own {} Cloud project, then give it to Trek:",
                 setup.name
             )));
         } else {
@@ -1470,18 +1514,54 @@ impl IntegrationsSheet {
             );
         }
         let ready = self.asks_filled(entry, cx) && missing_runtime(entry).is_none();
+        let saving = self.workspace.read(cx).mcp_server_saving(entry.id);
         form.child(
             h_flex().pt(px(2.)).child(
                 Button::new("mkt-asks-add")
                     .primary()
                     .small()
                     .icon(IconName::Plus)
-                    .label(format!("Add {}", entry.name))
+                    .label(match saving {
+                        true => "Saving…".to_string(),
+                        false => format!("Add {}", entry.name),
+                    })
+                    .loading(saving)
                     .disabled(!ready)
                     .on_click(cx.listener(move |this, _, _, cx| this.add_with_asks(entry, cx))),
             ),
         )
         .into_any_element()
+    }
+
+    /// The page of an app whose sign-in covers others too.
+    fn family_detail(&self, page: Entity<FamilyPage>, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("mkt-detail")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(PAD))
+            .pt(px(10.))
+            .pb(px(16.))
+            .gap(px(14.))
+            .child(self.back_button(cx))
+            .child(page)
+            .into_any_element()
+    }
+
+    /// Back to the grid, from a page.
+    fn back_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .child(
+                Button::new("mkt-back")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChevronLeft)
+                    .label("All integrations")
+                    .on_click(cx.listener(|this, _, window, cx| this.close_detail(window, cx))),
+            )
+            .into_any_element()
     }
 
     /// A server's page: what it does, how it lets Trek in, where it is, and its maker's page.
@@ -1536,14 +1616,13 @@ impl IntegrationsSheet {
                 "Trek opens {}'s sign-in in your browser, registers itself there, and keeps the sign-in in {store}. Agents reach the server through Trek, so none of them is handed the token.",
                 entry.name
             ),
+            Access::Open if host(entry.url).starts_with("localhost:") => {
+                "It's on this computer and answers any program here: there's nothing to sign in to.".to_string()
+            }
             Access::Open => "It answers anyone: there's nothing to sign in to.".to_string(),
             Access::Token { .. } => format!(
                 "Make a token in your {} account and add it to the server here. Trek keeps it in {store} and sends it as Authorization: Bearer.",
                 entry.name
-            ),
-            Access::OwnClient { setup, .. } if signs_in_as_trek(entry, ws) => format!(
-                "Trek opens {}'s sign-in in your browser, as Trek's own app, and keeps the sign-in in {store}. Agents reach the server through Trek, so none of them is handed the token.",
-                setup.name
             ),
             Access::OwnClient { setup, .. } => format!(
                 "{} lets in only apps registered with it, so Trek signs in as an OAuth client you make in {} Cloud (once, for all of {}'s servers). Trek keeps its secret and the sign-in in {store}; agents reach the server through Trek, so none of them is handed the token.",
@@ -1552,31 +1631,20 @@ impl IntegrationsSheet {
             Access::DeviceCode => "It runs on this computer (through npx, which comes with Node.js) and keeps its own sign-in. Sign in gives you a code to enter at Microsoft's page, in your browser, with a personal Microsoft account or a work or school one.".to_string(),
         };
         let wants_client = needs_client(entry, ws);
-        // Trek's own client makes it a plain browser sign-in.
-        let access_words = if signs_in_as_trek(entry, ws) {
-            Access::SignIn.words()
-        } else {
-            entry.access.words()
-        };
+        let access_words = entry.access.words();
         let action: AnyElement = match &standing {
             // Its client, or what it asks for, first: the form below.
             Standing::Available if wants_client || needs_page(entry, ws) => {
                 div().into_any_element()
             }
             Standing::Available => {
-                let as_trek = signs_in_as_trek(entry, ws);
                 let ws = self.workspace.clone();
-                let button = Button::new("mkt-detail-add").primary();
-                match (as_trek, entry.access) {
-                    (true, Access::OwnClient { setup, .. }) => {
-                        button.label(format!("Sign in with {}", setup.name))
-                    }
-                    _ => button
-                        .icon(IconName::Plus)
-                        .label(format!("Add {}", entry.name)),
-                }
-                .on_click(move |_, _, cx| add(&ws, entry, cx))
-                .into_any_element()
+                Button::new("mkt-detail-add")
+                    .primary()
+                    .icon(IconName::Plus)
+                    .label(format!("Add {}", entry.name))
+                    .on_click(move |_, _, cx| add(&ws, entry, cx))
+                    .into_any_element()
             }
             Standing::Failed { .. } => {
                 let ws = self.workspace.clone();
@@ -1726,24 +1794,12 @@ impl IntegrationsSheet {
                 .tools
                 .oauth_client(setup.vendor)
                 .map(str::to_string);
-            if setup.trek_client().is_some() {
-                // Trek's own client signs in; the user's is the advanced way, after how it
-                // signs in, folded until asked for.
-                facts.insert(
-                    1,
-                    fact(
-                        "Your own client",
-                        self.own_client_fact(entry, setup, saved, cx),
-                    ),
-                );
-            } else {
-                // Wanted before anything else can happen: first. Kept: after how it signs in.
-                let at = if saved.is_none() { 0 } else { 1 };
-                facts.insert(
-                    at,
-                    fact("Your client", self.client_form(entry, setup, saved, cx)),
-                );
-            }
+            // Wanted before anything else can happen: first. Kept: after how it signs in.
+            let at = if saved.is_none() { 0 } else { 1 };
+            facts.insert(
+                at,
+                fact("Your client", self.client_form(entry, setup, saved, cx)),
+            );
         }
         if let Some(runtime) = entry.runtime() {
             facts.insert(1, fact("Needs", self.runtime_fact(runtime, cx)));
@@ -1779,16 +1835,7 @@ impl IntegrationsSheet {
             .px(px(PAD))
             .pt(px(10.))
             .pb(px(16.))
-            .child(
-                h_flex().child(
-                    Button::new("mkt-back")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ChevronLeft)
-                        .label("All integrations")
-                        .on_click(cx.listener(|this, _, window, cx| this.close_detail(window, cx))),
-                ),
-            )
+            .child(self.back_button(cx))
             .child(
                 h_flex()
                     .pt(px(14.))
@@ -1839,6 +1886,7 @@ impl Render for IntegrationsSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let body = match self.detail {
+            Some(_) if let Some(page) = &self.family => self.family_detail(page.clone(), cx),
             Some(entry) => self.detail(entry, cx),
             None => self.grid(cx),
         };

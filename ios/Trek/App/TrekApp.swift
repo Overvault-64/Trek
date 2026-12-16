@@ -93,6 +93,8 @@ struct TrekApp: App {
                     if let which = Launch.demoOffline {
                         try? await Task.sleep(for: .seconds(0.6))
                         if let link = model.links.first(where: { $0.id == which || $0.name == which }) {
+                            // Silent since the start: the name a pairing would have kept.
+                            if link.host == nil { link.host = (link.backend as? MockHost)?.host }
                             link.connectionDetail = "This Wi-Fi may not let devices see each other. Tailscale didn't answer either: is it on, on this \(ThisDevice.noun) and on the Mac?"
                             link.connection = .offline("")
                         }
@@ -149,8 +151,11 @@ enum Launch {
     static var open: String? { UserDefaults.standard.string(forKey: "TrekOpen") }
     /// Seconds to wait before opening `open`, as if tapped once the app has settled (to measure).
     static var openDelay: Double { UserDefaults.standard.double(forKey: "TrekOpenDelay") }
+    /// What `-TrekTab local-models` searches Hugging Face for (`-TrekHub qwen`).
+    static var hubQuery: String? { UserDefaults.standard.string(forKey: "TrekHub") }
     /// `basecamp`, `usage`, `notes`, `study`, `bots`, `connections` (Settings), `settings`,
-    /// `appearance`, `feedback`, `search`, or this device's `models`, `local-models`, `provider:<id>`.
+    /// `appearance`, `feedback`, `page-sites`, `search`, or this device's `models`, `chatgpt`,
+    /// `local-models`, `providers`, `provider:<id>`, `server`.
     static var tab: String? { UserDefaults.standard.string(forKey: "TrekTab") }
     /// A note to open on the Notes tab.
     static var note: String? { UserDefaults.standard.string(forKey: "TrekNote") }
@@ -172,6 +177,15 @@ enum Launch {
     static var pairNow: String? { UserDefaults.standard.string(forKey: "TrekPair") }
     /// Debug builds: a Mac paired at this address, saved before boot (`-TrekSeedPaired host:port`).
     static var seedPaired: String? { UserDefaults.standard.string(forKey: "TrekSeedPaired") }
+    /// Debug builds: the demo Mac beside this device, as a paired computer outside the demo, where
+    /// what's free and what's Plus holds (`-TrekDemoComputer YES`).
+    static var demoComputer: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "TrekDemoComputer")
+        #else
+        false
+        #endif
+    }
     /// A demo machine shown as unreachable, with its banner (debug builds): its id or name.
     static var demoOffline: String? {
         #if DEBUG
@@ -180,6 +194,9 @@ enum Launch {
         nil
         #endif
     }
+    /// With `demoOffline`: that machine hasn't answered since the app started, rather than gone
+    /// after it had (`-TrekDemoSilent YES`).
+    static var demoSilent: Bool { demoOffline != nil && UserDefaults.standard.bool(forKey: "TrekDemoSilent") }
     /// A demo thread whose transcript the demo Mac doesn't send the first time it's opened (debug
     /// builds): the reply's wait runs out and the thread says it couldn't be loaded.
     static var demoNoAnswer: String? {
@@ -351,7 +368,7 @@ struct RootView: View {
         // A theme that holds still is Trek's Reduce motion; a compact one has compact rows.
         .environment(\.trekCalm, calm || look.look.motion == .still)
         .environment(\.compactRows, compact || look.look.density == .compact)
-        .modifier(LookFollower(mac: model.selected?.look, plus: model.allows(.themes)))
+        .modifier(LookFollower(followed: model.booted ? model.followedLook : nil, plus: model.allows(.themes)))
         .modifier(MotionPace(scale: look.look.motion.scale))
     }
 
@@ -362,10 +379,11 @@ struct RootView: View {
     }
 }
 
-/// Keeps `LookStore` up to date: Settings › Appearance's theme and art, and the look the paired
-/// Mac sends (for "Match your Mac").
+/// Keeps `LookStore` up to date: Settings › Appearance's theme and art, and the look of the
+/// computer "Match your Mac" follows.
 private struct LookFollower: ViewModifier {
-    var mac: MacLook?
+    /// Nil until the pairings have been read: the look kept from last time stays meanwhile.
+    var followed: FollowedLook?
     /// Trek Plus's themes and art are allowed: without, Match your Mac's are shown, and what was
     /// picked is kept for when Plus is back.
     var plus: Bool
@@ -378,7 +396,7 @@ private struct LookFollower: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: plus, initial: true) { _, plus in change { LookStore.shared.allowPicks(plus) } }
-            .onChange(of: mac, initial: true) { _, mac in change { LookStore.shared.macSent(mac) } }
+            .onChange(of: followed, initial: true) { _, now in if let now { change { LookStore.shared.follow(now) } } }
             .onChange(of: [theme, art, placement, "\(dim)"]) { _, _ in change { LookStore.shared.refresh() } }
     }
 
@@ -477,7 +495,7 @@ struct MainView: View {
                 if sizeClass != .regular { basecampPath = [.study] }
             // In Settings, under "Bots and connections".
             case "connections": tab = .settings
-            case "settings", "appearance", "feedback", "models", "local-models": tab = .settings
+            case "settings", "appearance", "feedback", "page-sites", "models", "local-models", "chatgpt", "providers", "server": tab = .settings
             case let t? where t.hasPrefix("provider:"): tab = .settings
             case "search": tab = .search
             default: break
@@ -643,6 +661,8 @@ struct NewThreadAccessory: View {
                     Text("New thread")
                         .font(.ui(.body).weight(.medium))
                         .foregroundStyle(Trek.foreground)
+                        // On one line beside "Can't reach …", which is the one to be cut short.
+                        .fixedSize()
                     Spacer(minLength: 8)
                 }
                 .frame(maxHeight: .infinity)

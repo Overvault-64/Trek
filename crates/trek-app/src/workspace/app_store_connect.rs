@@ -22,7 +22,7 @@ const CALL_SECS: u64 = 8 * 60;
 /// How long a card waits for the user before the call is given up.
 const ASK_WAIT: Duration = Duration::from_secs(15 * 60);
 /// The server's name inside Trek's hub (never an agent's).
-const INNER: &str = "asc-mcp";
+pub(super) const INNER: &str = "asc-mcp";
 
 /// The server running, and what it was started with (a digest of the key and its workers): a
 /// key or areas changed start a new one, and the old one ends once no call holds it.
@@ -69,6 +69,26 @@ pub(super) fn server(trek_mcp: &str, env: Vec<(String, String)>) -> McpServer {
 /// The server for `areas`, with the key read from the Keychain: the running one if it was
 /// started so, else a new one. Blocking (the Keychain).
 fn hub(areas: Option<&[String]>) -> Result<Arc<McpHub>, String> {
+    let (digest, config) = config(areas)?;
+    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((had, hub)) = running.as_ref()
+        && *had == digest
+    {
+        return Ok(hub.clone());
+    }
+    let hub = Arc::new(McpHub::new(vec![config]));
+    *running = Some((digest, hub.clone()));
+    Ok(hub)
+}
+
+/// A server of the product digest's own (`super::staff_digest`), for what it reads whatever parts
+/// agents have. It ends when it's dropped. Blocking (the Keychain).
+pub(super) fn reader(areas: &[String]) -> Result<McpHub, String> {
+    Ok(McpHub::new(vec![config(Some(areas))?.1]))
+}
+
+/// How the server for `areas` is started, and what tells it from another. Blocking (the Keychain).
+fn config(areas: Option<&[String]>) -> Result<(u64, McpServer), String> {
     let credentials = match asc::load() {
         asc::Stored::Found(c) => c,
         asc::Stored::Locked => {
@@ -108,19 +128,11 @@ fn hub(areas: Option<&[String]>) -> Result<Arc<McpHub>, String> {
             .hash(&mut h);
         h.finish()
     };
-    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((had, hub)) = running.as_ref()
-        && *had == digest
-    {
-        return Ok(hub.clone());
-    }
     let config = McpServer {
         tool_timeout_secs: Some(CALL_SECS),
         ..McpServer::stdio(INNER, command, args, credentials.server_env())
     };
-    let hub = Arc::new(McpHub::new(vec![config]));
-    *running = Some((digest, hub.clone()));
-    Ok(hub)
+    Ok((digest, config))
 }
 
 /// `answer` with every value Trek knows to be secret taken out (the key, should anything echo

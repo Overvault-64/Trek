@@ -9,6 +9,8 @@ nonisolated let protocolLog = Logger(subsystem: "dev.trek.TrekMobile", category:
 /// The optional requests a Mac may serve, as `welcome` lists them (`trek_remote::feature`). What
 /// the Mac doesn't list, the phone doesn't offer (an older Mac simply doesn't show it).
 nonisolated enum MacFeature: String, CaseIterable {
+    /// A secret an agent asked for, given from here (`ThreadSummary.secret`, 0.4.68).
+    case secretAnswer = "secret_answer"
     case search
     /// Sub-agents' threads open from their parent.
     case subAgents = "sub_agents"

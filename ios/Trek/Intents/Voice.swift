@@ -144,6 +144,8 @@ struct Voice {
         }
         // A sub-agent's ask is answered in its own thread: say whose it is, not its words.
         if t.needsThread != nil { return "\(name) has a sub-agent waiting on you." }
+        // Typed, never spoken: anyone near would hear it.
+        if needs.kind == .question, let secret = t.secret { return "\(name) needs \(secret.name). Open Trek to enter it." }
         let text = sentence(needs.text)
         switch needs.kind {
         case .approval: return "\(name) wants your OK: \(text)"
@@ -265,7 +267,8 @@ struct Voice {
     }
 
     /// Sends the answer to `requestId`, the request that was read out, and waits for the machine
-    /// to take it. A request the thread has moved on from since isn't answered.
+    /// to take it. A request the thread has moved on from since isn't answered. (What's allowed was
+    /// read out whole: `askWords`.)
     func answer(_ id: String, requestId: String, allow: Bool) async throws -> String {
         guard let t = model.thread(id), let ask = t.ask else {
             throw VoiceError("That request was already answered.")
@@ -276,7 +279,7 @@ struct Voice {
         if let link = model.link(for: id), link.connection != .connected {
             throw VoiceError(Self.excuse(missed: [link.name], refused: []) ?? Voice.lost)
         }
-        if let failed = await send(.answer(threadId: id, requestId: ask.requestId, response: .approval(allow ? .allow : .deny))) {
+        if let failed = await send(.answer(threadId: id, requestId: ask.requestId, response: .approval(allow ? .allow : .deny, read: true))) {
             throw VoiceError(failed)
         }
         return allow ? "Allowed. \(t.agent.name) carries on." : "Denied. \(t.agent.name) won't do it."

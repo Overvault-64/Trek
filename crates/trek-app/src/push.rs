@@ -55,12 +55,22 @@ pub struct Note {
 }
 
 /// The note's words for an alert the Mac raised: as the banner says it, unless the banner says what
-/// a thread is asking for (`attention::Why::alert`). Then only that it needs the user.
+/// a thread is asking for (`attention::Why::alert`). Then only that it needs the user, and whether
+/// it's Muse that asks: those are Trek's own words (`workspace::muse_control`).
 fn for_the_phone(message: &str, title: &str) -> String {
-    if message.starts_with("Waiting: ") {
-        format!("Needs your approval: {title}")
-    } else {
-        message.to_string()
+    let Some(asked) = message.strip_prefix("Waiting: ") else {
+        return message.to_string();
+    };
+    let muse = |does| format!("Needs your approval: Muse wants to {does} “{title}”");
+    match asked.split_once("? · ") {
+        Some(("Muse wants to start this thread", _)) => muse("start"),
+        Some(("Muse wants to send this message", _)) => muse("message"),
+        Some(("Muse wants to stop this thread", _)) => muse("stop"),
+        // What else it asks for is on the card: it can be in Muse's own words.
+        _ if asked.starts_with("Muse wants to ") => {
+            format!("Needs your approval: Muse asks about “{title}”")
+        }
+        _ => format!("Needs your approval: {title}"),
     }
 }
 
@@ -529,6 +539,19 @@ impl Workspace {
         if !due(m.push_when, idle_seconds, screen_locked) {
             return;
         }
+        let note = self.alert_note(message, thread);
+        for job in self.note_jobs(note, Some(thread), m.push_names, 1 + RETRIES.len()) {
+            trek_core::runtime().spawn(async move {
+                if let Ok(Err(e)) = job.await {
+                    tracing::warn!("phone notification: {e}");
+                }
+            });
+        }
+    }
+
+    /// What the phone is told of an alert the computer raised.
+    pub fn alert_note(&self, message: &str, thread: &str) -> Note {
+        let m = &self.settings.mobile;
         let project = self
             .thread(thread)
             .and_then(|t| t.project_id.as_deref())
@@ -538,21 +561,14 @@ impl Workspace {
             .thread(thread)
             .map(|t| t.title.as_str())
             .unwrap_or_default();
-        let note = note_for(
+        note_for(
             &m.push_topic,
             &for_the_phone(message, title),
             Some(thread),
             project.as_deref(),
             m.push_names,
             &crate::remote::host_info().id,
-        );
-        for job in self.note_jobs(note, Some(thread), m.push_names, 1 + RETRIES.len()) {
-            trek_core::runtime().spawn(async move {
-                if let Ok(Err(e)) = job.await {
-                    tracing::warn!("phone notification: {e}");
-                }
-            });
-        }
+        )
     }
 
     /// Whether a thread can be sent to the phone: phone notifications are on, and reach one.
@@ -574,17 +590,14 @@ impl Workspace {
 
     /// "Continue on your phone": a notification on the phone that opens thread `id` there when
     /// tapped (Trek has no other way to put a thread in front of the phone). Without phone
-    /// notifications, says how to turn them on and opens Settings › Phone & Machines.
+    /// notifications, says how to turn them on and opens Settings › Notifications.
     pub fn send_thread_to_phone(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.can_send_to_phone() {
             cx.emit(WorkspaceEvent::Toast {
                 message: "Turn on phone notifications first: the thread goes to your phone as one, which opens it when tapped.".into(),
                 undo: None,
             });
-            self.navigate(
-                crate::workspace::Route::Settings(crate::workspace::SettingsPage::Mobile),
-                cx,
-            );
+            self.open_settings(crate::workspace::SettingsSection::PhoneAlerts, cx);
             return;
         }
         let m = self.settings.mobile.clone();
@@ -681,6 +694,32 @@ mod tests {
         assert_eq!((n.message.as_str(), n.priority), (said.as_str(), 4));
         let n = note_for("trek-abc", &said, Some("t1"), None, false, "m1");
         assert_eq!(n.message, "A thread needs your approval");
+        // Muse's own asks say whose they are, and are still an approval with names off.
+        for (asked, says) in [
+            ("start this thread", "start"),
+            ("send this message", "message"),
+            ("stop this thread", "stop"),
+        ] {
+            let why = crate::workspace::attention::Why::asking(
+                &format!("Muse wants to {asked}"),
+                "Project: acorn\n\nTidy up",
+                None,
+            );
+            let said = for_the_phone(&why.alert("Tidy up"), "Tidy up");
+            let muse = format!("Needs your approval: Muse wants to {says} “Tidy up”");
+            assert_eq!(said, muse);
+            let n = note_for("trek-abc", &said, Some("t1"), None, false, "m1");
+            assert_eq!(n.message, "A thread needs your approval");
+        }
+        let why = crate::workspace::attention::Why::asking(
+            "Muse wants to give “Tidy up” in acorn “Full access”",
+            "Now: Supervised",
+            None,
+        );
+        assert_eq!(
+            for_the_phone(&why.alert("Tidy up"), "Tidy up"),
+            "Needs your approval: Muse asks about “Tidy up”"
+        );
         // Other news goes as the banner says it.
         assert_eq!(
             for_the_phone("Finished: Fix the login bug", "Fix the login bug"),

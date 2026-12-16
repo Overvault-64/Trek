@@ -43,7 +43,7 @@ if [[ -n ${TREK_TARGET:-} ]]; then
   export MACOSX_DEPLOYMENT_TARGET=13.0
 fi
 echo "• building $PROFILE $VERSION${TREK_TARGET:+ for $TREK_TARGET}"
-cargo build --profile "$PROFILE" -p trek-app -p trek-mcp "${CARGO_TARGET[@]}"
+cargo build --profile "$PROFILE" -p trek-app -p trek-mcp -p trek-apple "${CARGO_TARGET[@]}"
 
 echo "• icon"
 # The artwork below all derives from assets/brand/*.svg; rerender only when those files, the
@@ -102,10 +102,41 @@ cp "$BIN_DIR/trek-mcp" "$APP/Contents/MacOS/trek-mcp"
 if ! "$BIN_DIR/trek-mcp" phone-device build-helper "$APP/Contents/MacOS/trek-phone-helper"; then
   echo "• (no iPhone helper bundled: Trek builds it on first use)"
 fi
+# What a bot uses of the owner's Contacts, Calendar, Reminders and Messages goes through an app of
+# its own inside Trek's, which macOS gives the permissions to: Trek's own go to every agent's shell
+# (docs/ground-worker.md). trek_codesign_bundle signs it, with its own entitlements.
+# It answers only a Trek that checks its own files (TrekKeepsItsRecord below). The betas before
+# those had a helper named dev.trek.Trek.bots: what macOS allowed that one isn't this one's.
+BOTS="$APP/Contents/Helpers/Trek Bots.app"
+mkdir -p "$BOTS/Contents/MacOS" "$BOTS/Contents/Resources"
+cp "$BIN_DIR/trek-apple" "$BOTS/Contents/MacOS/trek-apple"
+cp "$ICON_CACHE/AppIcon.icns" "$BOTS/Contents/Resources/AppIcon.icns"
+cat > "$BOTS/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Trek Bots</string>
+  <key>CFBundleDisplayName</key><string>Trek Bots</string>
+  <key>CFBundleIdentifier</key><string>dev.trek.Trek.staff</string>
+  <key>CFBundleExecutable</key><string>trek-apple</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$SHORT</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSContactsUsageDescription</key><string>The Trek bots you gave Contacts find someone by name, number or email. They never change your contacts.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>The Trek bots you gave Calendar read your events. Trek asks you before each change.</string>
+  <key>NSCalendarsUsageDescription</key><string>The Trek bots you gave Calendar read your events. Trek asks you before each change.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>The Trek bots you gave Reminders read your reminders. Trek asks you before each change.</string>
+  <key>NSRemindersUsageDescription</key><string>The Trek bots you gave Reminders read your reminders. Trek asks you before each change.</string>
+  <key>NSAppleEventsUsageDescription</key><string>The Trek bots you gave Send texts send one from Messages after you approve who it goes to and what it says. They can't read your messages.</string>
+</dict></plist>
+PLIST
 # A build for another architecture holds nothing of this Mac's, and needs no library the app doesn't
 # hold: a mistake here would reach users as a Trek that won't open, with nothing here to show it.
 if [[ -n ${TREK_TARGET:-} ]]; then
-  for exe in "$APP"/Contents/MacOS/*; do
+  for exe in "$APP"/Contents/MacOS/* "$BOTS"/Contents/MacOS/*; do
     [[ $(lipo -archs "$exe") == "${TREK_TARGET%%-*}" ]] || { echo "bundle: ${exe:t} isn't only ${TREK_TARGET%%-*}" >&2; exit 1; }
     if otool -L "$exe" | grep -q '@rpath/'; then
       echo "bundle: ${exe:t} looks for a library in the app, which holds none: $(otool -L "$exe" | grep '@rpath/')" >&2
@@ -126,6 +157,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Trek</string>
+  <key>TrekKeepsItsRecord</key><string>1</string>
   <key>CFBundleDisplayName</key><string>Trek</string>
   <key>CFBundleIdentifier</key><string>dev.trek.Trek</string>
   <key>CFBundleExecutable</key><string>trek</string>

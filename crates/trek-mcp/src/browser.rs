@@ -86,7 +86,12 @@ mod tests {
     fn lists_the_shared_tools_with_their_instructions() {
         let tools = Browser { client: None };
         let names: Vec<&str> = tools.tools().iter().map(|t| t.name).collect();
-        assert_eq!(names, trek_ipc::browser::TOOL_NAMES);
+        let offered: Vec<&str> = trek_ipc::browser::TOOL_NAMES
+            .iter()
+            .copied()
+            .filter(|n| trek_ipc::browser::is_method(n))
+            .collect();
+        assert_eq!(names, offered);
         assert!(tools.instructions().contains("browser_snapshot"));
     }
 

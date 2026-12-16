@@ -305,6 +305,10 @@ impl Workspace {
         };
         let by = caller.to_string();
         let named = title.clone();
+        // What its starter knows is in its prompt.
+        let kept_from_muse = self.kept_from_muse(&parent);
+        // Only one of Muse's that the person let have Trek's tools gets here.
+        let muse = (parent.from_muse, parent.muse_allowed);
         // A worktree's branch is named after the title when there is one.
         let id = self
             .make_thread(
@@ -315,6 +319,8 @@ impl Workspace {
                 move |t| {
                     t.started_by = Some(by);
                     t.notify_starter = notify;
+                    t.kept_from_muse = kept_from_muse;
+                    (t.from_muse, t.muse_allowed) = muse;
                     if let Some(title) = named {
                         t.title = title;
                     }
@@ -450,7 +456,7 @@ impl Workspace {
                 agent,
                 model,
                 effort,
-                parent.hand_holding,
+                self.level_for(Some(caller), parent.hand_holding),
             )
             .map_err(|e| format!("Couldn't start the new thread: {e}"))?;
         t.title = text("title")
@@ -464,6 +470,8 @@ impl Workspace {
         t.continued_from = Some(caller.to_string());
         // An editor chat's work goes on in another editor chat.
         t.editor_chat = parent.editor_chat;
+        (t.from_muse, t.muse_allowed) = (parent.from_muse, parent.muse_allowed);
+        t.kept_from_muse = self.kept_from_muse(&parent);
         self.store
             .save_thread(&t)
             .map_err(|e| format!("Couldn't start the new thread: {e}"))?;
@@ -575,7 +583,7 @@ impl Workspace {
     }
 
     /// `id`'s last answer: what it said in its last turn, or why that failed.
-    fn thread_answer(&self, id: &str) -> Option<String> {
+    pub(super) fn thread_answer(&self, id: &str) -> Option<String> {
         let items = match self.live.get(id).filter(|l| l.loaded) {
             Some(l) => l.items.to_vec(),
             None => self.store.items(id).unwrap_or_default(),

@@ -519,6 +519,13 @@ pub mod words {
         )
     }
 
+    /// A saved secret would be used: answered in Trek, never over chat.
+    pub fn secret_waits_on_mac_or_phone(bot: &str, what: &str) -> String {
+        format!(
+            "{bot} needs your OK to use a saved secret: {what}. Answer it in Trek on your Mac or phone; secrets can't be approved from this chat."
+        )
+    }
+
     /// A key is asked for: never over chat.
     pub fn secret(bot: &str, name: &str) -> String {
         format!(
@@ -560,8 +567,16 @@ pub mod words {
 /// hand them a file.
 pub fn brief(app: &str, person: &str) -> String {
     format!(
-        "{person} is writing to you from {app}, probably on a phone: answer briefly and plainly. To send them a file or a picture, put `Attach: /absolute/path` on a line of its own in your answer."
+        "{person} is writing to you from {app}{FROM_A_PHONE} To send them a file or a picture, put `Attach: /absolute/path` on a line of its own in your answer."
     )
+}
+
+/// What [`brief`] says of every chat app's thread, whoever writes and wherever from.
+const FROM_A_PHONE: &str = ", probably on a phone: answer briefly and plainly.";
+
+/// Whether `first`, a thread's first message, has a [`brief`] in it: a chat app's thread.
+pub fn briefed(first: &str) -> bool {
+    first.contains(FROM_A_PHONE)
 }
 
 /// Whether what was typed answers a yes-or-no approval, and how.

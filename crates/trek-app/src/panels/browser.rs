@@ -31,6 +31,7 @@ use trek_core::browser_tabs::{self, Kept, KeptTab};
 // Browser use: agents drive this tool's page (`trek-mcp browser`).
 mod agent;
 mod agent_core;
+mod checkout;
 mod isolated;
 pub use agent::{AgentCall, AgentCallSlot};
 // What pages ask of the user, and what wry leaves out of WebKit's delegates and WebView2's events
@@ -45,6 +46,7 @@ mod passwords;
 // An approved Link purchase filled into a checkout (macOS; elsewhere it says so).
 pub(crate) mod payments;
 mod prompts;
+pub mod site;
 mod suspend;
 #[cfg(target_os = "macos")]
 mod webkit;
@@ -934,6 +936,8 @@ thread_local! {
 // The popup, failure and crash events come from `webkit.rs`, which is macOS's.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum Msg {
+    /// A link out of a site's page (`site`): the person's own browser has it.
+    Outside(String),
     Title(u64, String),
     /// `watch_load` gave up on tab `tab`'s load number `seq`: sent through the channel the
     /// view's own events come by, so it's weighed after any of them already sent (a page that
@@ -1359,6 +1363,8 @@ pub fn shown_at_launch(ws: &Workspace) -> bool {
 
 pub struct BrowserPanel {
     workspace: Entity<Workspace>,
+    /// One site's page rather than a browser (`site`): no strip, no address, no agents.
+    site: Option<site::Site>,
     tabs: Vec<Tab>,
     active: u64,
     address: Entity<InputState>,
@@ -1431,6 +1437,8 @@ pub struct BrowserPanel {
     /// Tabs whose page an agent opened or moved while the user wasn't looking at it: not kept
     /// until the user has seen it (an agent's thread is gone by the next launch).
     agent_unseen: HashSet<u64>,
+    /// The checkouts the user opened to pay on: no agent acts there (`checkout.rs`).
+    checkouts: checkout::Checkouts,
     /// A save of the tabs is due (`tabs_changed`).
     save_due: bool,
     /// Tabs being suspended (`begin_suspend`): their page asked, their picture taken.
@@ -1456,7 +1464,7 @@ pub fn set_passkeys(on: bool) {
     passkeys::set_enabled(on);
 }
 
-/// Saved passwords in the Browser on or off (Settings › Passwords & Passkeys), for tabs opened
+/// Saved passwords in the Browser on or off (Settings › Passwords & Keys), for tabs opened
 /// from now on.
 #[cfg(target_os = "macos")]
 pub fn set_passwords(on: bool) {
@@ -1778,6 +1786,7 @@ fn page_vars(cx: &App) -> String {
         ),
         ("--chip", css_color(fg.opacity(0.07))),
         ("--accent", css_color(accent)),
+        ("--on-accent", css_color(crate::palette::on_accent(cx))),
         ("--accent-soft", css_color(accent.opacity(0.6))),
         ("--accent-ring", css_color(accent.opacity(0.16))),
         ("--ok", css_color(ok)),
@@ -1981,6 +1990,36 @@ fn extract_title(html: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
+/// End the process web view `wv`'s page runs in, as a crash would (the capture build's `artifacts
+/// crash` and `editor crash-preview`). How many ended.
+#[cfg(all(feature = "shots", any(target_os = "macos", windows)))]
+pub fn end_page_process(wv: &wry::WebView) -> Result<usize, String> {
+    native::end_page_process(wv)
+}
+
+#[cfg(all(feature = "shots", target_os = "linux"))]
+pub fn end_page_process(wv: &wry::WebView) -> Result<usize, String> {
+    webkitgtk::end_page_process(wv)
+}
+
+/// The process web view `wv`'s page runs in, as WebKit has it (0: none, so nothing is drawn).
+#[cfg(all(feature = "shots", target_os = "macos"))]
+pub fn page_process(wv: &wry::WebView) -> i32 {
+    use objc2::{msg_send, sel};
+    use wry::WebViewExtMacOS as _;
+    let view = wv.webview();
+    // SAFETY: the live view, on the main thread; the selector (WebKit's own, which its tests
+    // use) is asked for first, takes nothing and returns a `pid_t`.
+    unsafe {
+        let can: bool = msg_send![&*view, respondsToSelector: sel!(_webProcessIdentifier)];
+        if can {
+            msg_send![&*view, _webProcessIdentifier]
+        } else {
+            0
+        }
+    }
+}
+
 /// A web view's page as a PNG, WebView2 drawing it (the editor's previews for `shots`, and the
 /// snapshots interactive artifacts stand in with).
 #[cfg(windows)]
@@ -2024,20 +2063,20 @@ pub fn webview_data_dir() -> PathBuf {
 
 /// Forget Trek bot `bot`'s browser profile (the bot was removed): its cookies, sign-ins and site
 /// data.
-pub fn remove_bot_profile(bot: &str) {
+pub fn remove_bot_profile(bot: &str, done: impl FnOnce(bool) + Send + 'static) {
     #[cfg(target_os = "macos")]
-    webkit::remove_profile(bot);
+    webkit::remove_profile(bot, done);
     #[cfg(any(windows, target_os = "linux"))]
     {
         let dir = trek_core::bots::browser_profile_dir(&webview_data_dir(), bot);
-        if dir.exists()
-            && let Err(e) = std::fs::remove_dir_all(&dir)
-        {
-            tracing::warn!("couldn't remove a bot's browser data: {e}");
-        }
+        let gone = !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists();
+        done(gone);
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
-    let _ = bot;
+    {
+        let _ = bot;
+        done(true);
+    }
 }
 
 /// Linux: the one WebKitGTK context every Browser view is made on. Left to itself wry gives each
@@ -2059,8 +2098,10 @@ mod gtk_context {
         /// and each Trek bot's, `None` the user's). GTK's: the main thread's alone.
         static CONTEXTS: RefCell<std::collections::HashMap<Option<String>, *mut wry::WebContext>> =
             RefCell::new(std::collections::HashMap::new());
-        /// The newest Browser's channel, for the context's download handlers.
-        static SENDER: RefCell<Option<async_channel::Sender<Msg>>> = const { RefCell::new(None) };
+        /// The newest Browser's channel (`None`), and each site's panel's by its profile, for the
+        /// contexts' download handlers.
+        static SENDER: RefCell<std::collections::HashMap<Option<String>, async_channel::Sender<Msg>>> =
+            RefCell::new(std::collections::HashMap::new());
         /// The colours of Trek's pages, which the context's scheme handler serves.
         static VARS: Rc<RefCell<String>> = Rc::default();
     }
@@ -2096,17 +2137,20 @@ mod gtk_context {
         VARS.with(Rc::clone)
     }
 
-    /// The context's download handlers' end: whichever Browser was made last.
-    #[derive(Clone, Copy)]
-    pub struct Downloads;
+    /// The download handlers' end of a profile's context: the panel that profile is a site's of,
+    /// else whichever Browser was made last.
+    pub struct Downloads(pub Option<String>);
 
     impl Downloads {
-        pub fn send_to(tx: async_channel::Sender<Msg>) {
-            SENDER.with(|s| *s.borrow_mut() = Some(tx));
+        pub fn send_to(site: Option<String>, tx: async_channel::Sender<Msg>) {
+            SENDER.with(|s| s.borrow_mut().insert(site, tx));
         }
 
         pub fn try_send(&self, msg: Msg) -> Result<(), async_channel::TrySendError<Msg>> {
-            match SENDER.with(|s| s.borrow().clone()) {
+            match SENDER.with(|s| {
+                let s = s.borrow();
+                s.get(&self.0).or_else(|| s.get(&None)).cloned()
+            }) {
                 Some(tx) => tx.try_send(msg),
                 None => Err(async_channel::TrySendError::Closed(msg)),
             }
@@ -2167,6 +2211,16 @@ fn capture_window_rect(
 
 impl BrowserPanel {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::make(None, workspace, window, cx)
+    }
+
+    /// A Browser, or `site`'s page alone.
+    fn make(
+        site: Option<site::Site>,
+        workspace: Entity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let address =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
         let (tx, rx) = async_channel::unbounded::<Msg>();
@@ -2181,7 +2235,10 @@ impl BrowserPanel {
             }
         });
         let adblock = AdBlocker::get(cx);
-        let mut subscriptions = vec![cx.observe(&adblock, |this, _, cx| this.sync_adblock(cx))];
+        let mut subscriptions = match site {
+            Some(_) => vec![],
+            None => vec![cx.observe(&adblock, |this, _, cx| this.sync_adblock(cx))],
+        };
         subscriptions.push(cx.subscribe_in(
             &address,
             window,
@@ -2211,6 +2268,7 @@ impl BrowserPanel {
         ));
         // The main window's Browser keeps its tabs (tests' don't: each starts on a new tab).
         let keeper = !cfg!(any(test, feature = "test-support"))
+            && site.is_none()
             && workspace.read(cx).main_window == Some(window.window_handle());
         let keeping = keeps_tabs(workspace.read(cx));
         subscriptions.push(cx.observe(&workspace, |this: &mut Self, ws, cx| {
@@ -2229,14 +2287,16 @@ impl BrowserPanel {
         }));
         subscriptions.push(cx.on_release(|this: &mut Self, cx| this.save_now(cx)));
         #[cfg(target_os = "linux")]
-        gtk_context::Downloads::send_to(tx.clone());
+        gtk_context::Downloads::send_to(site.as_ref().map(|s| s.profile.clone()), tx.clone());
+        let visible = site.is_none();
         let mut this = Self {
             workspace,
+            site,
             tabs: vec![],
             active: 0,
             address,
             editing: false,
-            visible: true,
+            visible,
             menu_open: false,
             extensions: None,
             adblock,
@@ -2272,7 +2332,7 @@ impl BrowserPanel {
             #[cfg(target_os = "macos")]
             passkeys: Vec::new(),
             #[cfg(target_os = "macos")]
-            passwords: Default::default(),
+            passwords: passwords::State::of_this_run(),
             area: Rc::default(),
             downloads: HashMap::new(),
             waiting: vec![],
@@ -2281,6 +2341,7 @@ impl BrowserPanel {
             keeping,
             shown: false,
             agent_unseen: HashSet::new(),
+            checkouts: checkout::Checkouts::of_this_run(),
             save_due: false,
             suspending: HashSet::new(),
             suspend_queue: Default::default(),
@@ -2327,8 +2388,9 @@ impl BrowserPanel {
 
     /// Show exactly one native view: the active tab's, when nothing GPUI-drawn needs that space.
     fn sync_views(&mut self, cx: &mut Context<Self>) {
+        // The extensions hear of the Browser's tabs, never of a site's.
         #[cfg(target_os = "macos")]
-        {
+        if self.site.is_none() {
             let tx = self.tx.clone();
             browser_extensions::sync_tabs(
                 cx.entity_id().as_u64(),
@@ -2378,13 +2440,73 @@ impl BrowserPanel {
         false
     }
 
-    /// An agent is about to run a script in tab `tab` (`passwords.rs`: no fill there until a
-    /// reload).
-    fn agent_script_mark(&mut self, tab: u64, cx: &mut Context<Self>) {
+    /// Whether a script in the page in front could reach another tab's page that holds one.
+    fn filled_password_beside(&self) -> bool {
         #[cfg(target_os = "macos")]
-        self.password_agent_script(tab, cx);
+        {
+            self.password_filled_beside(self.active)
+        }
         #[cfg(not(target_os = "macos"))]
-        let _ = (tab, cx);
+        false
+    }
+
+    /// Whether the page in front holds the card of a purchase the user approved (`payments`), for
+    /// the one thing an agent does next there: the tab, and the page in it (`holds_purchase`).
+    fn take_purchase(&mut self) -> Option<(u64, u64)> {
+        #[cfg(target_os = "macos")]
+        {
+            let tab = self.active;
+            let paid = self
+                .passwords
+                .tabs
+                .get_mut(&tab)
+                .is_some_and(|t| std::mem::take(&mut t.paid));
+            Some((tab, self.document_of(tab)?)).filter(|_| paid)
+        }
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
+    /// Whether the page in front is still the one `take_purchase` was about.
+    fn holds_purchase(&self, paid: (u64, u64)) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            paid.0 == self.active && self.document_of(paid.0) == Some(paid.1)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = paid;
+            false
+        }
+    }
+
+    /// An agent is about to run a script in tab `tab` (`passwords.rs`: no fill there until a
+    /// reload). Its page answers `filled` when it holds something Trek filled in.
+    fn agent_script_mark(
+        &mut self,
+        tab: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<async_channel::Receiver<String>> {
+        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            self.checkouts.script_ran(&t.page.url);
+        }
+        #[cfg(target_os = "macos")]
+        return self.password_agent_script(tab, cx);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = cx;
+            None
+        }
+    }
+
+    /// The fields in front that Trek filled for an agent: each ref, and the reference it came from.
+    fn filled_fields(&self) -> Vec<(String, String)> {
+        #[cfg(target_os = "macos")]
+        {
+            self.agent_filled_fields()
+        }
+        #[cfg(not(target_os = "macos"))]
+        vec![]
     }
 
     /// An agent tool's answer with every password Trek filled in taken out.
@@ -2423,6 +2545,9 @@ impl BrowserPanel {
     ) -> Option<wry::WebView> {
         #[cfg(target_os = "macos")]
         let (is_popup, popup_vars) = (popup.is_some(), vars.clone());
+        // A site's page is the person's alone (`site`): no extension, no developer tools, and
+        // nothing of Trek's that reads it.
+        let site = site::is(id);
         let built = {
             let handle = parent;
             // A bot's tab keeps its data in a folder of its own (`browser_profile_dir`).
@@ -2448,7 +2573,8 @@ impl BrowserPanel {
                     })
                     // Its extensions (see `browser_extensions`). Every view on this data folder
                     // must ask the same (the editor's preview does), or WebView2 makes none.
-                    .with_browser_extensions_enabled(true)
+                    // A site's is a folder of its own, with none.
+                    .with_browser_extensions_enabled(!site)
             };
             #[cfg(target_os = "macos")]
             let builder = wry::WebViewBuilder::new();
@@ -2465,8 +2591,16 @@ impl BrowserPanel {
             // A popup is made from the configuration WebKit hands over (it keeps its opener);
             // either way the extensions' controller is in it from the start.
             #[cfg(target_os = "macos")]
-            let builder = match popup.map(browser_extensions::with_extensions).or_else(|| {
-                let config = browser_extensions::webview_configuration();
+            let with_extensions = |config| match site {
+                true => config,
+                false => browser_extensions::with_extensions(config),
+            };
+            #[cfg(target_os = "macos")]
+            let builder = match popup.map(with_extensions).or_else(|| {
+                let config = match site {
+                    true => None,
+                    false => browser_extensions::webview_configuration(),
+                };
                 // A bot's tab: its own website data (a popup has its opener's already).
                 match profile {
                     Some(bot) => webkit::profile_configuration(config, bot),
@@ -2508,7 +2642,10 @@ impl BrowserPanel {
                 builder
             } else {
                 #[cfg(target_os = "linux")]
-                let (t5, t6) = (gtk_context::Downloads, gtk_context::Downloads);
+                let (t5, t6) = {
+                    let downloads = || gtk_context::Downloads(profile.map(str::to_string));
+                    (downloads(), downloads())
+                };
                 #[cfg(not(target_os = "linux"))]
                 let (t5, t6) = (tx.clone(), tx.clone());
                 // Linux: which tab a download came from isn't said; the panel works it out.
@@ -2552,10 +2689,13 @@ impl BrowserPanel {
             let builder = builder.with_url(to_view(url));
             let builder = builder
                 .with_visible(false)
-                .with_devtools(true)
+                .with_devtools(!site)
                 .with_accept_first_mouse(true)
-                .with_back_forward_navigation_gestures(true)
-                .with_initialization_script_for_main_only(INIT_JS, true);
+                .with_back_forward_navigation_gestures(true);
+            let builder = match site {
+                true => builder,
+                false => builder.with_initialization_script_for_main_only(INIT_JS, true),
+            };
             // Trek's own pages. On Linux the scheme is the shared context's, given once (a second
             // time fails the view), and serves every Browser's pages from the one set of colours
             // they share (`gtk_context::vars`).
@@ -2648,8 +2788,10 @@ impl BrowserPanel {
             // Before the first page: its scripts run at each document's start.
             passkeys::install(&built, id, tx.clone());
             passwords::install(&built, id, tx.clone());
-            payments::install(&built, id);
-            browser_adblock::page::install(&built, id);
+            if !site {
+                payments::install(&built, id);
+                browser_adblock::page::install(&built, id);
+            }
             webkit::hook(&built, id, tx, Some(make));
             if !is_popup {
                 // A kept tab's history, its page in front loading with it; one WebKit can't take
@@ -2689,6 +2831,7 @@ impl BrowserPanel {
         vars: Rc<RefCell<String>>,
     ) -> Option<objc2::rc::Retained<objc2_web_kit::WKWebView>> {
         let id = next_tab_id();
+        site::inherit(opener, id);
         webkit::own_scripts(&config);
         let built = Self::build_view(
             id,
@@ -2757,7 +2900,14 @@ impl BrowserPanel {
             self.handle(Msg::LocalFile { tab: opener, url }, window, cx);
             return;
         }
+        // A link out of a site's page, in a window of its own: the person's own browser's.
+        if size.is_none() && self.site_leaves(opener, &url) {
+            let _ = made.send(None);
+            self.handle(Msg::Outside(url), window, cx);
+            return;
+        }
         let id = next_tab_id();
+        site::inherit(opener, id);
         let (tx, vars) = (self.tx.clone(), self.page_vars.clone());
         let environment = from.environment;
         let profile = self
@@ -2789,6 +2939,13 @@ impl BrowserPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 let view = cx.new(|cx| WebView::new(built, window, cx));
                 let popup = handed.then_some((opener, size));
+                // On its own or not, what a checkout opens is the user's alone.
+                if this.checkouts.holds(opener) {
+                    this.checkout_add(id, &url, cx);
+                }
+                if this.agent_unseen.contains(&opener) {
+                    this.agent_unseen.insert(id);
+                }
                 this.add_tab(id, view, &url, dark, popup, window, cx);
             });
         }));
@@ -2798,6 +2955,9 @@ impl BrowserPanel {
     /// update (see `build_view`), so the tab joins a moment later.
     /// Returns the tab's id.
     fn new_tab(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> u64 {
+        if let Some((url, profile)) = self.site_tab(url) {
+            return self.new_tab_in(&url, Some(profile), window, cx);
+        }
         // A link opened in a new tab stays in the profile of the tab in front.
         let profile = self.active_tab().and_then(|t| t.profile.clone());
         self.new_tab_in(url, profile, window, cx)
@@ -2827,10 +2987,17 @@ impl BrowserPanel {
         cx: &mut Context<Self>,
     ) {
         let Some(parent) = ParentWindow::of(window) else {
+            self.checkouts.closed(id);
             self.unavailable = true;
             cx.notify();
             return;
         };
+        // A site's bot signs in on its own page only: its profile opens in no other Browser (a
+        // kept tab's file that names it, say).
+        let profile = profile.filter(|p| !self.kept_to_its_page(p, cx));
+        if let Some(site) = &self.site {
+            site::keep(id, &site.home);
+        }
         let url = url.to_string();
         // Trek opens it for the user: a file among them is the tab's to show (`file_gate`).
         file_gate::allow(id, &url);
@@ -2862,8 +3029,10 @@ impl BrowserPanel {
                     if let Some(t) = this.tab_mut(id) {
                         t.profile = profile;
                     }
+                    this.checkouts.there(id);
                 }
                 None => {
+                    this.checkouts.closed(id);
                     this.unavailable = true;
                     cx.notify();
                 }
@@ -2903,6 +3072,14 @@ impl BrowserPanel {
         }
         if popup.is_some_and(|(opener, _)| self.agent_unseen.contains(&opener)) {
             self.agent_unseen.insert(id);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((opener, _)) = popup {
+            self.password_popup(opener, id);
+        }
+        // What a checkout opens (Shop Pay's window) is the user's alone too.
+        if popup.is_some_and(|(opener, _)| self.checkouts.holds(opener)) {
+            self.checkout_add(id, url, cx);
         }
         // A popup is in its opener's profile (WebKit and WebView2 made it from the opener's).
         let profile = popup.and_then(|(opener, _)| {
@@ -2958,20 +3135,25 @@ impl BrowserPanel {
                 .clamp(ZOOM_STEPS[0], ZOOM_STEPS[ZOOM_STEPS.len() - 1]);
             self.apply_zoom(cx);
         }
+        // Blockers are the Browser's: on a site's page they could break its sign-in.
         #[cfg(target_os = "macos")]
-        if self.workspace.read(cx).settings.browser.block_trackers
+        if self.site.is_none()
+            && self.workspace.read(cx).settings.browser.block_trackers
             && let Some(tab) = self.tabs.get(at)
         {
             browser_extensions::blocker::set(tab.view.read(cx).raw(), true);
         }
         #[cfg(windows)]
-        if self.workspace.read(cx).settings.browser.block_trackers
+        if self.site.is_none()
+            && self.workspace.read(cx).settings.browser.block_trackers
             && let Some(tab) = self.tabs.get(at)
         {
             native::block_trackers(tab.view.read(cx).raw(), true);
         }
         #[cfg(target_os = "macos")]
-        if let Some(tab) = self.tabs.get(at) {
+        if self.site.is_none()
+            && let Some(tab) = self.tabs.get(at)
+        {
             browser_adblock::webkit::apply(tab.view.read(cx).raw(), &[], &self.adblock_applied);
         }
         self.sync_scheme(cx);
@@ -2982,7 +3164,9 @@ impl BrowserPanel {
         }
         // An ad blocker imported before this Browser had a view installs into this one.
         #[cfg(windows)]
-        self.sync_adblock(cx);
+        if self.site.is_none() {
+            self.sync_adblock(cx);
+        }
         // Reveal after a moment even if the first load never reports in (longer behind a picture,
         // which shows the page as it was: a view shown before its page paints would be blank).
         let reveal_after = Duration::from_millis(if pictured { 8000 } else { 1500 });
@@ -3034,6 +3218,7 @@ impl BrowserPanel {
                 .copied()
         });
         self.agent_unseen.remove(&id);
+        self.checkouts.closed(id);
         if let Some(ix) = self.waiting.iter().position(|w| w.id == id) {
             self.waiting.remove(ix);
             self.order.retain(|t| *t != id);
@@ -3086,6 +3271,7 @@ impl BrowserPanel {
         tab.view.update(cx, |v, _| v.hide());
         self.forget_asks(id);
         file_gate::forget(id);
+        site::forget(id);
         #[cfg(target_os = "macos")]
         {
             self.passkeys_gone(id, cx);
@@ -3246,15 +3432,23 @@ impl BrowserPanel {
     /// page shows), not a sign-in sheet over its opener, not an agent's page the user hasn't
     /// seen. Its history on macOS, cleaned of what forms sent.
     fn keep_tab(&self, t: &Tab, cx: &App) -> Option<KeptTab> {
-        if t.sheet.is_some() || self.agent_unseen.contains(&t.id) {
+        // Nor a checkout: its address opens it for whoever reads the file.
+        if t.sheet.is_some() || self.agent_unseen.contains(&t.id) || self.checkouts.holds(t.id) {
             return None;
         }
         let url = t.page.address();
         if !browser_tabs::keepable(&url) {
             return None;
         }
+        // A form sent with its password in the address (a page's mistake) isn't written down.
         #[cfg(target_os = "macos")]
-        let history = webkit::history(t.view.read(cx).raw())
+        if self.password_in_address(&url) {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        let history = (!self.password_was_filled_in(t.id))
+            .then(|| webkit::history(t.view.read(cx).raw()))
+            .flatten()
             .and_then(|state| browser_tabs::clean_webkit_history(&state));
         #[cfg(not(target_os = "macos"))]
         let history = {
@@ -3424,8 +3618,14 @@ impl BrowserPanel {
         why: Option<(&str, &str)>,
         cx: &mut Context<Self>,
     ) {
+        let site = self.site.is_some();
         if let Some(tab) = self.tab_mut(id) {
-            let error_page = tab.page.failed_to_load(url, why);
+            let mut error_page = tab.page.failed_to_load(url, why);
+            if site {
+                // There's no new tab to offer (`browser_start.html`).
+                let sep = if error_page.contains('?') { '&' } else { '?' };
+                error_page = error_page.replacen('#', &format!("{sep}site#"), 1);
+            }
             let _ = tab.view.read(cx).raw().load_url(&to_view(&error_page));
         }
         self.sync_views(cx);
@@ -3490,6 +3690,7 @@ impl BrowserPanel {
 
     fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
+            Msg::Outside(url) => self.open_outside(&url, cx),
             Msg::Title(id, title) => {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.page.title = title;
@@ -3503,6 +3704,8 @@ impl BrowserPanel {
             } => {
                 let Some(tab) = self.tab_mut(id) else { return };
                 tab.page.loaded(finished, from_view(url));
+                let at = tab.page.url.clone();
+                self.checkout_went(id, &at, cx);
                 if !finished && self.active == id {
                     self.picking = false;
                 }
@@ -3530,8 +3733,13 @@ impl BrowserPanel {
                         .filter(|t| self.tabs.iter().any(|tab| tab.id == *t))
                         .unwrap_or(self.active);
                     self.handle(Msg::LocalFile { tab, url }, window, cx);
+                } else if from.is_some_and(|tab| self.site_leaves(tab, &url)) {
+                    self.handle(Msg::Outside(url), window, cx);
                 } else if !url.is_empty() && url != "about:blank" {
-                    self.new_tab(&url, window, cx);
+                    let id = self.new_tab(&url, window, cx);
+                    if from.is_some_and(|t| self.checkouts.holds(t)) {
+                        self.checkout_add(id, &url, cx);
+                    }
                 }
             }
             Msg::Popup {
@@ -3578,7 +3786,10 @@ impl BrowserPanel {
                     site,
                     kind,
                 };
-                let for_agent = self.agent.acting().then(|| ask.for_agent()).flatten();
+                // A checkout's dialog is the user's to read and answer, whatever an agent is at.
+                let for_agent = (self.agent.acting() && !self.checkouts.holds(tab))
+                    .then(|| ask.for_agent())
+                    .flatten();
                 if !self.tabs.iter().any(|t| t.id == tab) {
                     reply_to_page(id, &Reply::No);
                 } else if let Some((reply, told)) = for_agent {
@@ -3834,6 +4045,10 @@ impl BrowserPanel {
                 .to_string()
         };
         let internal = origin.starts_with("trek://");
+        // A site's own pages have nothing to tell Trek.
+        if self.site.is_some() && !internal {
+            return;
+        }
         match msg.get("t").and_then(|v| v.as_str()).unwrap_or_default() {
             "meta" => {
                 if !internal {
@@ -4352,7 +4567,8 @@ impl BrowserPanel {
     /// light-only pages where the user asked for that.
     fn sync_scheme(&mut self, cx: &mut Context<Self>) {
         let dark = self.wants_dark(cx);
-        let forced = self.workspace.read(cx).settings.browser.force_dark && dark;
+        let forced =
+            self.site.is_none() && self.workspace.read(cx).settings.browser.force_dark && dark;
         let forced_changed = self.forced_dark != forced;
         self.forced_dark = forced;
         // Pages styled by `prefers-color-scheme` switch at once; one that picks its scheme as it
@@ -4378,6 +4594,10 @@ impl BrowserPanel {
 
     /// The scheme pages are asked for now: the setting's, Auto meaning Trek's theme's.
     fn wants_dark(&self, cx: &App) -> bool {
+        // A site's page is part of Trek's own: its theme, whatever the Browser's pages are asked for.
+        if self.site.is_some() {
+            return cx.theme().mode.is_dark();
+        }
         let browser = &self.workspace.read(cx).settings.browser;
         browser.page_scheme.is_dark(cx.theme().mode.is_dark())
     }
@@ -4389,7 +4609,7 @@ impl BrowserPanel {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return;
         };
-        if tab.scheme_reloads == 0 || !scheme_lags_a_load(&tab.page.url) {
+        if self.site.is_some() || tab.scheme_reloads == 0 || !scheme_lags_a_load(&tab.page.url) {
             return;
         }
         let tx = self.tx.clone();
@@ -4477,6 +4697,9 @@ impl BrowserPanel {
     /// Have the ad blocker's lists ready for the sites allowed now (macOS; found in WebKit's
     /// store at once when they were compiled before).
     fn compile_adblock(&mut self, cx: &mut Context<Self>) {
+        if self.site.is_some() {
+            return;
+        }
         #[cfg(target_os = "macos")]
         {
             let browser = self.workspace.read(cx).settings.browser.clone();
@@ -5118,7 +5341,7 @@ impl BrowserPanel {
             Some(
                 ui::menu_row("browser-block-trackers", false, cx)
                     .test_support()
-                    .child(Icon::new(Lucide::ShieldCheck).small().text_color(muted))
+                    .child(Icon::new(Lucide::Shield).small().text_color(muted))
                     .child(div().flex_1().child(label))
                     .when(blocking, |el| {
                         el.child(
@@ -5201,21 +5424,18 @@ impl BrowserPanel {
                     },
                 ))
             })
-            // Trek's own passwords and passkeys (macOS): the lists, import and the switches are
-            // in Settings.
+            // The passwords and passkeys it signs in with (macOS): the lists are in Settings.
             .when(cfg!(target_os = "macos"), |el| {
                 el.child(row(
                     "browser-passkeys",
-                    Icon::new(Lucide::KeyRound),
-                    "Passwords & Passkeys…",
+                    Icon::new(crate::icons::Mark::Passwords),
+                    "Passwords…",
                     true,
                     cx,
                     |this, cx| {
                         this.workspace.update(cx, |ws, cx| {
-                            ws.navigate(
-                                crate::workspace::Route::Settings(
-                                    crate::workspace::SettingsPage::Passwords,
-                                ),
+                            ws.open_settings(
+                                crate::workspace::SettingsSection::WebsitePasswords,
                                 cx,
                             )
                         });
@@ -5226,7 +5446,11 @@ impl BrowserPanel {
                 el.child(
                     ui::menu_row("browser-extensions-open", false, cx)
                         .test_support()
-                        .child(Icon::new(Lucide::Puzzle).small().text_color(muted))
+                        .child(
+                            Icon::new(crate::icons::Mark::Extensions)
+                                .small()
+                                .text_color(muted),
+                        )
                         .child(div().flex_1().child("Extensions…"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.set_menu_open(false, cx);
@@ -5291,7 +5515,7 @@ impl BrowserPanel {
         let icon: AnyElement = if page.loading && !page.is_start() {
             Spinner::new().xsmall().color(muted).into_any_element()
         } else if page.is_start() {
-            Icon::new(Lucide::Sparkle)
+            Icon::new(Lucide::Globe)
                 .xsmall()
                 .text_color(crate::palette::accent(cx))
                 .into_any_element()
@@ -5486,7 +5710,7 @@ impl BrowserPanel {
             Some(
                 tool_button(
                     "browser-passkey-offer",
-                    Lucide::Key,
+                    crate::icons::Mark::Passkeys,
                     format!("Sign in to {site} with a passkey Trek keeps"),
                 )
                 .selected(true)
@@ -5768,15 +5992,23 @@ impl BrowserPanel {
                 else {
                     anyhow::bail!("browser passwords-add <origin> <user name> <password>");
                 };
-                trek_passkeys::vault::Vault::default()
-                    .save(origin, username, password, trek_passkeys::now())
-                    .map_err(|e| anyhow::anyhow!("browser passwords-add: {e}"))?;
+                trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
+                    trek_passkeys::vault::Vault::default().save(
+                        origin,
+                        username,
+                        password,
+                        trek_passkeys::now(),
+                    )
+                })
+                .map_err(|e| anyhow::anyhow!("browser passwords-add: {e}"))?;
                 crate::settings_view::passwords::list_changed();
             }
             // `passwords-clear`: forget every saved password (a check's clean start).
             #[cfg(target_os = "macos")]
             "passwords-clear" => {
-                trek_passkeys::vault::Vault::default().destroy();
+                trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
+                    trek_passkeys::vault::Vault::default().destroy()
+                });
                 crate::settings_view::passwords::list_changed();
                 for t in self.passwords.tabs.values_mut() {
                     t.offers.clear();
@@ -5802,7 +6034,10 @@ impl BrowserPanel {
             "passkey-delete" => {
                 let store = trek_passkeys::Store::default();
                 for p in store.for_site(arg.trim()).map_err(anyhow::Error::msg)? {
-                    trek_passkeys::delete(&store, &p.id).map_err(anyhow::Error::msg)?;
+                    trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
+                        trek_passkeys::delete(&store, &p.id)
+                    })
+                    .map_err(anyhow::Error::msg)?;
                 }
             }
             // Bring tab `<id>` to the front.
@@ -6756,6 +6991,9 @@ impl Render for BrowserPanel {
         // A new tab, or the interface zoomed since: the pages grow with it.
         self.apply_zoom(cx);
         self.scale = window.scale_factor();
+        if self.site.is_some() && !(self.unavailable && self.tabs.is_empty()) {
+            return self.render_site(window, cx);
+        }
         // A waking tab's picture goes once its page paints (or another tab is in front).
         let painted = |p: &Self, id: u64| p.tabs.iter().any(|t| t.id == id && t.page.ready);
         if self

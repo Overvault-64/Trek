@@ -80,6 +80,8 @@ enum Trek {
     /// The look's own accent (the ink in Trek's own): what's picked or switched on. Never what
     /// needs you, which is always ember.
     static var accent: Color { paint.accent }
+    /// Text on the accent: white on ink, ink on Night's near-white.
+    static var onAccent: Color { paint.onAccent }
     /// Links in answers: the accent, a shade darker on Paper so it reads at body size.
     static var link: Color { paint.link }
     static let sunrise = LinearGradient(colors: [Color(hex: 0xFF4D2E), Color(hex: 0xFF8A3D), Color(hex: 0xFFC56B)],
@@ -421,20 +423,36 @@ nonisolated enum HSL {
 // MARK: Symbols
 
 /// Trek's own symbols: the Mac's Lucide icons as custom symbols (`Assets.xcassets/Lucide`, made
-/// by `ios/scripts/lucide-symbols.swift`), so Study and Bots look as they do on the Mac. They
-/// size, align, weigh and tint as SF Symbols do; a name of one goes wherever an SF Symbol's does.
+/// by `ios/scripts/lucide-symbols.swift`), one for each idea the Mac draws with its `Mark`, so
+/// Bots, Skills or Models look the same on both. They size, align, weigh and tint as SF Symbols
+/// do; a name of one goes wherever an SF Symbol's does, drawn with `Image(symbol:)`.
 nonisolated enum TrekSymbol {
     static let study = "lucide-graduation-cap"
-    static let bots = "lucide-bot"
-    static let all = [study, bots]
+    /// One of Trek's own soft creatures, drawn for Trek.
+    static let bots = "trek-bots"
+    /// Agents, and the accounts they run on.
+    static let agents = "lucide-circle-user-round"
+    static let skills = "lucide-scroll-text"
+    /// Models: on this device, by key, or of a server.
+    static let models = "lucide-box"
+    /// An interactive page an agent made.
+    static let artifact = "lucide-shapes"
+    /// The Auto access level: it finds its own way.
+    static let auto = "lucide-route"
+    static let all = [study, bots, agents, skills, models, artifact, auto]
 
-    static func isOwn(_ name: String) -> Bool { name.hasPrefix("lucide-") }
+    /// What stands for an agent with no logo of its own: a model reached by key is a model, the
+    /// rest are agents (the Mac's `agent_icon`).
+    static func unmarked(_ key: String) -> String { key.hasPrefix("direct:") ? models : agents }
+
+    static func isOwn(_ name: String) -> Bool { name.hasPrefix("lucide-") || name.hasPrefix("trek-") }
 }
 
 extension Image {
-    /// An SF Symbol, or one of Trek's own (`TrekSymbol`).
+    /// An SF Symbol, or one of Trek's own (`TrekSymbol`), which VoiceOver passes over: it would read
+    /// its file's name, and the words beside it say what it is.
     init(symbol name: String) {
-        if TrekSymbol.isOwn(name) { self.init(name) } else { self.init(systemName: name) }
+        if TrekSymbol.isOwn(name) { self.init(decorative: name) } else { self.init(systemName: name) }
     }
 }
 
@@ -462,9 +480,9 @@ enum AgentLogo {
         let id: String
         if key.hasPrefix("acp:") { id = String(key.dropFirst(4)) } else if key.hasPrefix("direct:") { id = String(key.dropFirst(7)) } else { id = key }
         let known: Set<String> = ["amp", "anthropic", "claude-code", "codex", "cursor", "deepseek", "devin", "droid", "figma", "gemini",
-                                  "github-copilot", "google", "goose", "grok", "groq", "kimi", "lmstudio", "mistral", "ollama",
+                                  "github-copilot", "google", "goose", "grok", "groq", "huggingface", "kimi", "lmstudio", "mistral", "ollama",
                                   "openai", "opencode", "openrouter", "pi", "qwen-code", "xai"]
-        let aliases = ["gemini-cli": "gemini", "copilot": "github-copilot", "qwen": "qwen-code", "factory": "droid"]
+        let aliases = ["phone:chatgpt": "openai", "gemini-cli": "gemini", "copilot": "github-copilot", "qwen": "qwen-code", "factory": "droid"]
         let name = aliases[id] ?? id
         return known.contains(name) ? name : nil
     }

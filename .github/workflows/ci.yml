@@ -105,6 +105,10 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all -- --check
 
+      # The Cloudflare Workers Trek has people deploy, on Node's own test runner.
+      - name: The Workers
+        run: node --test crates/trek-core/src/bots/muse_worker/worker.test.mjs docs/bot-replies/relay-worker.test.mjs
+
       # trek-app's test targets all land in a shard, on each runner (prints the split).
       - name: trek-app shards
         run: |
@@ -573,7 +577,7 @@ jobs:
       # not at release time. A check, in a target folder of its own.
       - name: Check for Intel Macs
         if: needs.plan.outputs.full == 'true'
-        run: MACOSX_DEPLOYMENT_TARGET=13.0 cargo check -p trek-app -p trek-mcp --target x86_64-apple-darwin --locked
+        run: MACOSX_DEPLOYMENT_TARGET=13.0 cargo check -p trek-app -p trek-mcp -p trek-apple --target x86_64-apple-darwin --locked
 
       - uses: ./.github/actions/rust-cache-save
         with:

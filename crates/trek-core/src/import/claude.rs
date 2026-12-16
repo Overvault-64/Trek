@@ -963,6 +963,30 @@ mod tests {
         index_file(path, 1, 0, &HashSet::new()).expect("indexed")
     }
 
+    /// What Claude Code keeps of a thread Muse started isn't one of the user's conversations, even
+    /// when Trek no longer knows the session for its own.
+    #[test]
+    fn a_thread_muse_started_stays_out() {
+        let dir = Scratch::new();
+        let said = crate::bots::muse_control::from_muse("Tidy up the notes");
+        let chat = |first: &str| {
+            [
+                user(
+                    json!([{ "type": "text", "text": first }]),
+                    "2026-12-13T10:00:00Z",
+                ),
+                reply("Tidied.", "2026-12-13T10:01:00Z"),
+                user("thanks, now ship it", "2026-12-13T10:02:00Z"),
+                reply("Shipped.", "2026-12-13T10:03:00Z"),
+            ]
+        };
+        let muse = session(&dir, "a", REPO, "trek", &chat(&said));
+        assert_eq!(index(&muse).skip, Some(Skip::Trek));
+        // One of the user's that Trek ran and no longer knows does come back.
+        let own = session(&dir, "b", REPO, "trek", &chat("Tidy up the notes"));
+        assert_eq!(index(&own).skip, None);
+    }
+
     /// Project folders on either system, scanned wherever Trek runs (a synced home): the folder
     /// name is never turned back into a path, the session's recorded `cwd` is the project.
     #[test]

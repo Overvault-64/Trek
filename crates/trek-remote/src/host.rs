@@ -33,6 +33,7 @@ use crate::protocol::{
 use crate::protocol::{ContextCard, Media, MediaRequest, TurnPreview, TurnPreviewRequest};
 use crate::protocol::{SideChat, SideChatRequest, UploadPart, UploadProgress};
 use crate::protocol::{SubAgentActionRequest, SubAgentRequest, SubAgentView};
+use crate::staff::{StaffActionRequest, StaffInfo};
 
 pub type HostResult<T> = Result<T, HostError>;
 
@@ -891,6 +892,14 @@ pub enum HostRequest {
     ConnectionAction {
         req: ConnectionActionRequest,
         reply: Reply<ConnectionsList>,
+    },
+    /// No phone's: see [`crate::staff`].
+    Staff {
+        reply: Reply<StaffInfo>,
+    },
+    StaffAction {
+        req: StaffActionRequest,
+        reply: Reply<StaffInfo>,
     },
 }
 

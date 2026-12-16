@@ -100,7 +100,7 @@ extension ServerState {
     }
 
     /// Something is under way: the page asks again shortly.
-    var moving: Bool { self == .checking || self == .signingIn }
+    nonisolated var moving: Bool { self == .checking || self == .signingIn }
 }
 
 /// A row's state line: a dot in the state's colour and the Mac's words.
@@ -144,7 +144,19 @@ extension HostLink {
     var secretsLine: String {
         takesSecrets
             ? "Sent to \(name) over the encrypted link and kept in its keychain. This \(ThisDevice.noun) keeps none of it."
-            : "The link to \(name) isn't encrypted, so keys are typed on \(name) itself (Bots or Settings › Connections there)."
+            : "The link to \(name) isn't encrypted, so a key can't go over it. Pair again to encrypt it."
+    }
+}
+
+/// Under a key's field on a link that isn't encrypted: the way to one that is.
+struct PairAgainRow: View {
+    var link: HostLink
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if !link.takesSecrets {
+            Button("Pair again…") { model.pairAgain(link) }
+        }
     }
 }
 

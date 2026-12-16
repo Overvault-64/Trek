@@ -23,7 +23,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 use trek_agents::Decision;
 use trek_core::checkpoint::{Change, FileChange};
 use trek_core::orchestrate as orch;
@@ -31,7 +34,7 @@ use trek_core::store::{Item, ToolStatus};
 
 mod permission_cards;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
-pub use permission_cards::{CardKey, CardReach, KEY_GUARD};
+pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
 
 /// How long a message a search result led to stays tinted (it holds, then fades).
 const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -527,9 +530,14 @@ pub struct ThreadView {
     shown: Option<Shown>,
     /// The confirmation open over a message or a turn's footer (rewind, undo, retry).
     confirm: Option<Confirm>,
-    /// Redraws while a sub-agent in this thread works: its time ticks and its dot breathes. The
-    /// flag: at the working bar's rate, for an opened sub-agent's live activity (its shimmer).
-    _ticker: Option<(bool, Task<()>)>,
+    /// How often the rows drawn last want the transcript drawn again, the briskest of them: a
+    /// time that counts, a sub-agent's steps. None of those in sight, it's drawn only when it
+    /// changes (what merely moves, a dot or a shimmer, paints itself: `Window::paint_live`).
+    redraw: Rc<Cell<Option<Duration>>>,
+    /// Drawn since the ticker last asked for it: out of sight, the ticker stops.
+    drawn: bool,
+    /// The ticker `redraw` keeps, and how often it ticks.
+    _ticker: Option<(Duration, Task<()>)>,
     /// Lines each opened sub-agent's live activity showed when last measured, by its row's key:
     /// its row is measured again when that changes.
     activity_lines: HashMap<String, usize>,
@@ -543,6 +551,8 @@ pub struct ThreadView {
     /// The approval card last drawn here and when it first was: keys answer it only once it's
     /// been on screen a moment (`KEY_GUARD`).
     card_seen: Option<(String, std::time::Instant)>,
+    /// How much of its text has been in view.
+    card_read: Option<CardRead>,
     /// On the approval card's buttons: Tab from the composer lands there (`card_reach`), and it
     /// says whether the card is in the frame on screen.
     card_focus: FocusHandle,
@@ -874,12 +884,15 @@ impl ThreadView {
             active: window.is_window_active() || crate::mascot::force_active(),
             shown: None,
             confirm: None,
+            redraw: Default::default(),
+            drawn: false,
             _ticker: None,
             activity_lines: HashMap::new(),
             sub_message: None,
             _scroller_sub: scroller_sub,
             card_keys: None,
             card_seen: None,
+            card_read: None,
             card_focus: cx.focus_handle(),
             card_up: Default::default(),
             _subscriptions: subscriptions,
@@ -1053,10 +1066,6 @@ impl ThreadView {
                 .and_then(|t| ws.thread_project_tint(t, cx)),
         };
         let end = shown.end;
-        let ticking = ws.any_task_live_in(&self.scope)
-            || ws
-                .thread_id_in(&self.scope)
-                .is_some_and(|id| ws.turn_running(&id));
         // Text added to messages already streaming moves no row: the rows built for the last
         // revision stand for this one (building them reads every item, and this runs for each
         // batch of tokens).
@@ -1179,7 +1188,6 @@ impl ThreadView {
         let tasks_moved = !switched
             && (revision != self.revision
                 || self.shown.as_ref().is_some_and(|s| s.tasks != shown.tasks));
-        self.sync_ticker(ticking, cx);
         if self.shown.as_ref() != Some(&shown) {
             self.shown = Some(shown);
             if !quiet {
@@ -1315,46 +1323,37 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Redraw on a ticker while a sub-agent works: fast enough for its dot to breathe while the
-    /// window is in front (at the working bar's rate while one is open, its activity shimmering),
-    /// once a second (for its time) otherwise.
-    fn sync_ticker(&mut self, live: bool, cx: &mut Context<Self>) {
-        if !live {
-            self._ticker = None;
-            self.activity_lines.clear();
+    /// Draw the transcript again as often as the rows just drawn want (`redraw`), or stop.
+    fn keep_ticking(&mut self, cx: &mut Context<Self>) {
+        // Behind another window, or with motion reduced, once a second is enough for its times.
+        let still = !(self.active && self.workspace.read(cx).motion(cx));
+        let every = self
+            .redraw
+            .get()
+            .map(|every| if still { every.max(COUNTS) } else { every });
+        if self._ticker.as_ref().map(|(every, _)| *every) == every {
             return;
         }
-        let thinking_live = self
-            .current
-            .as_ref()
-            .is_some_and(|id| self.workspace.read(cx).turn_running(id));
-        let shimmer = !self.open_activity(cx).is_empty() || thinking_live;
-        if self._ticker.as_ref().is_some_and(|(s, _)| *s == shimmer) {
-            return;
-        }
-        let task = cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(moving) = this.update(cx, |this, cx| {
-                    cx.notify();
-                    this.remeasure_activity(cx);
-                    this.active && this.workspace.read(cx).motion(cx)
-                }) else {
-                    break;
-                };
-                let fps = if shimmer {
-                    crate::mascot::FPS
-                } else {
-                    PULSE_FPS
-                };
-                let wait = if moving {
-                    std::time::Duration::from_millis(1000 / fps)
-                } else {
-                    std::time::Duration::from_secs(1)
-                };
-                cx.background_executor().timer(wait).await;
-            }
+        self._ticker = every.map(|every| {
+            let task = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(every).await;
+                    let drawn = this.update(cx, |this, cx| {
+                        if !std::mem::take(&mut this.drawn) {
+                            this._ticker = None;
+                            return false;
+                        }
+                        this.remeasure_activity(cx);
+                        cx.notify();
+                        true
+                    });
+                    if !matches!(drawn, Ok(true)) {
+                        break;
+                    }
+                }
+            });
+            (every, task)
         });
-        self._ticker = Some((shimmer, task));
     }
 
     /// What the turn ending at item `end` (by id) changed is in, or may have moved: its footer's
@@ -2416,11 +2415,24 @@ impl ThreadView {
                     ..
                 },
             ) => {
+                // Muse's message is only its words, said to be Muse's: nothing in it is read as
+                // what the composer adds to the user's.
+                let muse = trek_core::bots::muse_control::said_by_muse(&full);
+                let own = muse.is_none();
                 // A message sent with consultants shows as written, with who it consults under it.
-                let (said, consult) = orch::split_consult(&full);
-                let (said, restated) = trek_core::restate::split_restate(said);
+                let (said, consult) = match &muse {
+                    Some(said) => (said.as_str(), None),
+                    None => orch::split_consult(&full),
+                };
+                let (said, restated) = match own {
+                    true => trek_core::restate::split_restate(said),
+                    false => (said, false),
+                };
                 // What the editor's AI side bar added to it (its context chips, Ask mode) stays off.
-                let said = crate::ide::ai::context::split(said).said;
+                let said = match own {
+                    true => crate::ide::ai::context::split(said).said,
+                    false => said,
+                };
                 let consulting = consult.map(|c| {
                     let ws = at.workspace.read(cx);
                     let name = |k: &orch::Consultant| {
@@ -2472,9 +2484,13 @@ impl ThreadView {
                 // Videos attached to it (`@path`) play under it. Files sent with it (mentioned
                 // after its words, as the composer sends them) are chips under it rather than
                 // paths in it: the bubble has the words.
-                let videos = trek_core::media::mentioned_videos(said, at.cwd.as_deref());
-                let (words, sent_files) =
-                    trek_core::media::split_attached(said, std::path::Path::exists);
+                let (videos, (words, sent_files)) = match own {
+                    true => (
+                        trek_core::media::mentioned_videos(said, at.cwd.as_deref()),
+                        trek_core::media::split_attached(said, std::path::Path::exists),
+                    ),
+                    false => (vec![], (said, vec![])),
+                };
                 let sent_files: Vec<std::path::PathBuf> = sent_files
                     .into_iter()
                     .filter(|f| !videos.contains(f))
@@ -2494,11 +2510,10 @@ impl ThreadView {
                 let user_mark = look.user_mark.clone();
                 // A study session's first message shows what the learner asked for and what came
                 // with it, not the instructions Trek wrote the tutor.
-                let intro = trek_core::study::intro(said);
+                let intro = own.then(|| trek_core::study::intro(said)).flatten();
                 // What a question card sent reads as the card's answer, typeset (its options
                 // carry the tutor's maths).
-                let card_sent = intro
-                    .is_none()
+                let card_sent = (own && intro.is_none())
                     .then(|| trek_core::study::submission(&words))
                     .flatten();
                 let long = intro.is_none()
@@ -2523,7 +2538,10 @@ impl ThreadView {
                         thread.clone(),
                         scope.clone(),
                         item.clone(),
-                        full.clone(),
+                        match muse.is_some() {
+                            true => trek_core::bots::muse_control::to_compose(&full).into(),
+                            false => full.clone(),
+                        },
                     );
                     let images: Vec<std::path::PathBuf> =
                         images.iter().map(std::path::PathBuf::from).collect();
@@ -2622,7 +2640,7 @@ impl ThreadView {
                             .id(("user-msg", ix))
                             // A screen reader reads each message as a group named for who sent it.
                             .role(Role::Group)
-                            .aria_label("You")
+                            .aria_label(if own { "You" } else { "Muse" })
                             .test_support()
                             .w_full()
                             .group("user-msg")
@@ -2635,6 +2653,9 @@ impl ThreadView {
                             })
                             .pt_4()
                             .gap(px(4.))
+                            .when(!own, |el| {
+                                el.child(crate::bots::from_muse(at.workspace.read(cx), ix, cx))
+                            })
                             .when(!images.is_empty(), |el| {
                                 // A click previews them here, from that one.
                                 let all: Vec<std::path::PathBuf> =
@@ -3314,12 +3335,15 @@ impl ThreadView {
                     TaskState::Failed => palette::red(cx),
                     TaskState::Cancelled => muted.opacity(0.7),
                 };
-                // A slow breath while it works (the view re-renders on a ticker meanwhile).
-                let breath = if sub.state == TaskState::Running && at.pulse {
-                    0.45 + 0.55 * (0.5 - 0.5 * (at.clock * std::f32::consts::TAU / 2.4).cos())
-                } else {
-                    1.
-                };
+                // While it works its time counts, and what it's doing moves on.
+                if sub.state.live() {
+                    at.redraw_every(if open && sub.activity.is_some() {
+                        FOLLOWS
+                    } else {
+                        GLANCES
+                    });
+                }
+                let breathes = sub.state == TaskState::Running && at.pulse;
                 let logo = div()
                     .relative()
                     .flex_none()
@@ -3337,10 +3361,7 @@ impl ThreadView {
                             .right(px(-2.))
                             .bottom(px(-2.))
                             .size(px(9.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(theme.background)
-                            .bg(dot.opacity(breath)),
+                            .child(state_dot(dot, theme.background, breathes, at.clock)),
                     );
                 // Steering it from here: Stop while it works (Trek's own, or the agent's where its
                 // agent lets Trek), and a message for the agent's own where its agent takes one.
@@ -3833,10 +3854,10 @@ impl ThreadView {
                     }
                 });
                 let icon = match link.link {
-                    Link::Started => crate::assets::Lucide::MessageSquarePlus,
-                    Link::StartedBy => crate::assets::Lucide::CornerDownRight,
+                    Link::Started => Icon::new(crate::icons::Mark::NewThread),
+                    Link::StartedBy => Icon::new(crate::assets::Lucide::CornerDownRight),
                     Link::ContinuedIn | Link::ContinuedFrom => {
-                        crate::assets::Lucide::ArrowLeftRight
+                        Icon::new(crate::assets::Lucide::ArrowLeftRight)
                     }
                 };
                 let tip = match (link.open, link.link) {
@@ -3856,22 +3877,14 @@ impl ThreadView {
                             ThreadState::Finished => palette::emerald(cx),
                             ThreadState::Failed => palette::red(cx),
                         };
-                        let breath = if state == ThreadState::Working && at.pulse {
-                            0.45 + 0.55
-                                * (0.5 - 0.5 * (at.clock * std::f32::consts::TAU / 2.4).cos())
-                        } else {
-                            1.
-                        };
+                        let breathes = state == ThreadState::Working && at.pulse;
                         let logo = div()
                             .relative()
                             .flex_none()
                             .size(px(22.))
                             .child(match &link.agent {
                                 Some(a) => crate::ui::agent_logo(a, px(22.), cx),
-                                None => Icon::new(icon)
-                                    .size(px(18.))
-                                    .text_color(muted)
-                                    .into_any_element(),
+                                None => icon.size(px(18.)).text_color(muted).into_any_element(),
                             })
                             .child(
                                 div()
@@ -3879,10 +3892,7 @@ impl ThreadView {
                                     .right(px(-2.))
                                     .bottom(px(-2.))
                                     .size(px(9.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(theme.background)
-                                    .bg(dot.opacity(breath)),
+                                    .child(state_dot(dot, theme.background, breathes, at.clock)),
                             );
                         column(
                             v_flex().py(px(3.)).child(
@@ -3961,7 +3971,7 @@ impl ThreadView {
                                         .hover(|s| s.bg(theme.list_hover))
                                         .on_click(go)
                                 })
-                                .child(Icon::new(icon).xsmall().text_color(muted))
+                                .child(icon.xsmall().text_color(muted))
                                 .child(link.link.label())
                                 .child(
                                     div()
@@ -3996,7 +4006,7 @@ impl ThreadView {
                 let merge = (card.url.is_some() || card.number.is_some()).then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-                        ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, cx));
+                        ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, None, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
                 let resolve = {
@@ -4031,6 +4041,9 @@ impl ThreadView {
                             ws.update(cx, |ws, cx| ws.pr_checks_send(&thread, cx));
                         }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                     });
+                if let Some(every) = crate::pr_card::words_change(&card) {
+                    at.redraw_every(every);
+                }
                 let actions = crate::pr_card::Actions {
                     merge,
                     resolve: Some(resolve),
@@ -4927,12 +4940,17 @@ impl ThreadView {
                     .into_any_element(),
             );
         }
+        let first = (self.workspace.read(cx).live.get(&id))
+            .and_then(|l| l.permissions.first())
+            .map(|p| (p.request_id.clone(), !p.detail.is_empty()));
+        let shown = first
+            .map(|(request, text)| CardRead::look(&mut self.card_read, &request, text, window, cx));
         let ws = self.workspace.read(cx);
         let live = ws.live.get(&id)?;
         let thread = ws.thread(&id)?;
         let width = ws.column();
         let theme = cx.theme().clone();
-        if let Some(p) = live.permissions.first().cloned() {
+        if let Some((p, seen)) = live.permissions.first().cloned().zip(shown) {
             let agent = thread.agent.display_name();
             // More than one waiting: this is the first, the others come after it.
             let waiting = live.permissions.len();
@@ -4941,12 +4959,8 @@ impl ThreadView {
             let ws_handle = self.workspace.clone();
             // What the user's rules have to do with this card, and the one it could add.
             let cwd = thread.cwd.clone();
-            let rules_now = &ws.settings.permissions.rules;
-            let asked_by = p.call.as_ref().and_then(|call| {
-                let verdict = trek_core::permission_rules::decide(rules_now, call, cwd.as_deref())?;
-                (verdict.action == trek_core::permission_rules::RuleAction::Ask)
-                    .then(|| rules_now[verdict.rule].shown())
-            });
+            // (A bot's own rules and what Trek asks about on every call count too.)
+            let asked_by = ws.rule_asking(&id, &p.request_id);
             let draft = p
                 .call
                 .as_ref()
@@ -4957,6 +4971,7 @@ impl ThreadView {
             let keyed = self.keys_reach_here(ws);
             let writing = self.always_allow_row(&p, cwd.as_deref(), cx);
             let open_id = p.request_id.clone();
+            let unread = crate::workspace::muse_control::is_card(&p.request_id) && !seen.to_the_end;
             let since = match &self.card_seen {
                 Some((rid, at)) if *rid == p.request_id => *at,
                 _ => {
@@ -4972,16 +4987,26 @@ impl ThreadView {
                     since,
                     session: asked_by.is_none(),
                     always: draft.clone().filter(|_| self.always_allow.is_none()),
+                    unread,
                 });
             }
             let hint = move |key: crate::keys::Id, cx: &App| keyed.then(|| key_cap(key, cx));
             // A purchase's card: Deny, or approve with the user's presence; never for the session.
             let purchase_card = crate::workspace::purchase::is_card(&p.request_id);
+            // A checkout to open: Deny or open it; the paying is on the shop's page.
+            let shop_card = crate::workspace::shop::is_card(&p.request_id);
+            let hour = crate::workspace::muse_control::offers_hour(&p.request_id);
+            let more = crate::workspace::muse_control::more_label(&p.request_id);
             let secret_card = crate::workspace::secret_use::is_card(&p.request_id)
                 .then(|| crate::workspace::secret_use::card_info(&p.request_id))
                 .flatten();
             let (ws_grant, id_grant, rid_grant) =
                 (ws_handle.clone(), id.clone(), p.request_id.clone());
+            let heading = crate::workspace::permission_requests::card_heading(
+                &agent,
+                &p.request_id,
+                &trek_core::approval_text::shown(&p.title),
+            );
             let respond = move |decision: Decision| {
                 let ws = ws_handle.clone();
                 let id = id.clone();
@@ -5018,10 +5043,7 @@ impl ThreadView {
                                             .small()
                                             .text_color(ink),
                                     )
-                                    .child(div().font_semibold().child(format!(
-                                        "{agent} wants to: {}",
-                                        trek_core::approval_text::shown(&p.title)
-                                    )))
+                                    .child(div().font_semibold().child(heading))
                                     .when(waiting > 1, |el| {
                                         el.child(
                                             div()
@@ -5044,6 +5066,7 @@ impl ThreadView {
                                         .test_support()
                                         .max_h(px(PERMISSION_DETAIL_MAX))
                                         .overflow_y_scroll()
+                                        .track_scroll(&seen.scroll)
                                         .px_2()
                                         .py_1()
                                         .rounded(px(fluent::control(theme.radius.as_f32())))
@@ -5053,7 +5076,7 @@ impl ThreadView {
                                         .child(shown),
                                 )
                                 .when(
-                                    lines > PERMISSION_DETAIL_LINES,
+                                    seen.more,
                                     |el| {
                                         el.child(
                                             div()
@@ -5061,23 +5084,37 @@ impl ThreadView {
                                                 .test_support()
                                                 .text_size(to_rems(text::META))
                                                 .text_color(theme.muted_foreground)
-                                                .child(format!(
-                                                    "{lines} lines: scroll to read them all"
-                                                )),
+                                                .child(match lines > PERMISSION_DETAIL_LINES {
+                                                    true => format!(
+                                                        "{lines} lines: scroll to read them all"
+                                                    ),
+                                                    false => "There's more: scroll to read it all"
+                                                        .to_string(),
+                                                }),
                                         )
                                     },
                                 )
                             })
-                            .when_some(asked_by.clone(), |el, rule| {
+                            .when_some(asked_by.clone(), |el, why| {
                                 el.child(
                                     div()
                                         .text_size(to_rems(text::META))
                                         .text_color(theme.muted_foreground)
-                                        .child(format!(
-                                            "Your rule asks about this every time: {rule}."
-                                        )),
+                                        .child(why.line()),
                                 )
                             })
+                            // What a longer yes gives a bot: always in view, and not at the end
+                            // of what scrolls.
+                            .children(secret_card.as_ref().and_then(|i| i.longer.clone()).map(
+                                |words| {
+                                    div()
+                                        .id("secret-for-bot")
+                                        .test_support()
+                                        .text_size(to_rems(text::META))
+                                        .text_color(theme.muted_foreground)
+                                        .child(trek_core::approval_text::shown(&words))
+                                },
+                            ))
                             .children(writing)
                             .child(
                                 h_flex()
@@ -5093,18 +5130,23 @@ impl ThreadView {
                                             .children(hint(crate::keys::Id::DenyRequest, cx))
                                             .on_click(respond(Decision::Deny)),
                                     )
-                                    // A secret's card: allowed in this project for a while,
-                                    // as a grant, rather than for the session.
-                                    .when_some(secret_card.clone(), |el, info| {
+                                    // A secret's card: allowed for a while in this project, or
+                                    // for the bot whose thread it is, as a grant, rather than
+                                    // for the session.
+                                    .when_some(secret_card.clone().filter(|i| i.grants), |el, info| {
                                         let lengths = crate::workspace::secret_use::lengths(&info.references);
                                         let (ws, thread, rid) = (ws_grant.clone(), id_grant.clone(), rid_grant.clone());
+                                        let (button, label, menu_label) = match &info.bot {
+                                            Some(bot) => ("allow-bot", "Allow for this bot…", format!("Allow for {bot}")),
+                                            None => ("allow-project", "Allow in this project…", "Allow in this project".to_string()),
+                                        };
                                         el.child(
-                                            Button::new("allow-project")
+                                            Button::new(button)
                                                 .small()
                                                 .map(|b| chip_button(b, cx))
-                                                .label("Allow in this project…")
+                                                .label(label)
                                                 .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
-                                                    menu = menu.min_w(px(200.)).label("Allow in this project");
+                                                    menu = menu.min_w(px(200.)).label(menu_label.clone());
                                                     for length in lengths.clone() {
                                                         let (ws, thread, rid) = (ws.clone(), thread.clone(), rid.clone());
                                                         let label = match length {
@@ -5112,23 +5154,24 @@ impl ThreadView {
                                                             l => l.label(),
                                                         };
                                                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                                                            ws.update(cx, |ws, cx| ws.secret_allow_in_project(&thread, &rid, length, cx));
+                                                            ws.update(cx, |ws, cx| ws.secret_allow_for(&thread, &rid, length, cx));
                                                         }));
                                                     }
                                                     menu
                                                 }),
                                         )
                                     })
-                                    .when(asked_by.is_none() && secret_card.is_none() && !purchase_card, |el| {
+                                    .when(asked_by.is_none() && secret_card.is_none() && !purchase_card && !shop_card, |el| {
                                         el.child(
                                             Button::new("allow-session")
                                                 .small()
                                                 .map(|b| chip_button(b, cx))
-                                                .label("Allow for session")
+                                                .label(more)
                                                 .children(hint(
                                                     crate::keys::Id::AllowRequestForSession,
                                                     cx,
                                                 ))
+                                                .disabled(unread)
                                                 .on_click(respond(Decision::AllowForSession)),
                                         )
                                     })
@@ -5169,12 +5212,15 @@ impl ThreadView {
                                             })
                                             .label(if purchase_card {
                                                 SharedString::from(format!("Approve with {}", crate::presence::method()))
-                                            } else if secret_card.is_some() {
+                                            } else if shop_card {
+                                                SharedString::from("Open checkout")
+                                            } else if secret_card.is_some() || hour {
                                                 SharedString::from("Allow once")
                                             } else {
                                                 SharedString::from("Allow")
                                             })
                                             .children(hint(crate::keys::Id::AllowRequest, cx))
+                                            .disabled(unread)
                                             .on_click(respond(Decision::Allow)),
                                     )
                                     // Tab from the composer lands on the first of these.
@@ -5279,9 +5325,6 @@ fn toggle_row(
                     s.scroll_to_item(row_ix, cx);
                 }
             });
-            // An opened sub-agent's activity shimmers at the working bar's rate.
-            let live = this.workspace.read(cx).any_task_live_in(&this.scope);
-            this.sync_ticker(live, cx);
             cx.notify();
         });
     }
@@ -5609,9 +5652,46 @@ impl SubAgentRow {
     }
 }
 
-/// Frames a second for a working sub-agent's breathing dot (once a second when the window is in
-/// the background or motion is reduced).
+/// Frames a second for a working sub-agent's breathing dot.
 const PULSE_FPS: u64 = 5;
+/// How often the transcript is drawn again for a row on screen that changes by itself
+/// (`RowContext::redraw_every`): an opened sub-agent whose steps are followed as they come, a
+/// closed one that says what it's doing, a time that counts seconds.
+const FOLLOWS: Duration = Duration::from_millis(200);
+const GLANCES: Duration = Duration::from_millis(500);
+const COUNTS: Duration = Duration::from_secs(1);
+
+/// The dot on a sub-agent's or a thread's logo, in a ring of the window's colour, as big as what
+/// it's put in. While it `breathes` it fades slowly in and out by itself (`Window::paint_live`),
+/// from `clock` (seconds) on.
+fn state_dot(color: Hsla, ring: Hsla, breathes: bool, clock: f32) -> impl IntoElement {
+    let paint = move |b: Bounds<Pixels>, opacity: f32, window: &mut Window| {
+        window.paint_quad(gpui_kit::quad(
+            b,
+            b.size.width / 2.,
+            color.opacity(opacity),
+            px(2.),
+            ring,
+            Default::default(),
+        ));
+    };
+    canvas(
+        |_, _, _| {},
+        move |b, _, window, cx| {
+            if !breathes {
+                return paint(b, 1., window);
+            }
+            let since = Instant::now();
+            let every = Duration::from_millis(1000 / PULSE_FPS);
+            window.paint_live(b, every, cx, move |b, window, _| {
+                let at = clock + since.elapsed().as_secs_f32();
+                let breath = 0.5 - 0.5 * (at * std::f32::consts::TAU / 2.4).cos();
+                paint(b, 0.45 + 0.55 * breath, window)
+            });
+        },
+    )
+    .size_full()
+}
 
 /// `TREK_OPEN_BACKGROUND=1`: sub-agents' rows (and the background strip) open at launch, for
 /// design review.
@@ -5649,12 +5729,23 @@ struct RowContext {
     /// Working sub-agents' dots breathe, at `clock` (seconds).
     pulse: bool,
     clock: f32,
+    /// `ThreadView::redraw`, for the rows of this render to ask (`redraw_every`).
+    redraw: Rc<Cell<Option<Duration>>>,
     /// How to tell a turn ran the project's verification CLI, when it has one.
     verify_probe: Option<trek_core::verification::Probe>,
     /// The answer still streaming in, by item index.
     streaming: Option<usize>,
     /// The thread is a study session (it works in a learner's study folder).
     study: bool,
+}
+
+impl RowContext {
+    /// A row on screen changes by itself this often: the transcript is drawn again for it, while
+    /// it's in sight.
+    fn redraw_every(&self, every: Duration) {
+        let sooner = self.redraw.get().map_or(every, |asked| asked.min(every));
+        self.redraw.set(Some(sooner));
+    }
 }
 
 impl Render for ThreadView {
@@ -5666,6 +5757,20 @@ impl Render for ThreadView {
             "ThreadView"
         });
         self.draws += 1;
+        // The rows about to be drawn say how soon they want it again.
+        self.drawn = true;
+        self.redraw.set(None);
+        let ticks = {
+            let view = cx.entity().downgrade();
+            canvas(
+                |_, _, _| {},
+                move |_, _, _, cx| {
+                    let _ = view.update(cx, |this, cx| this.keep_ticking(cx));
+                },
+            )
+            .absolute()
+            .size_0()
+        };
         // A document too big to keep goes once it's off screen, not only when another is built.
         let draws = self.draws;
         drop(self.md.trim(|_, m| m.drawn + MD_ON_SCREEN > draws));
@@ -5696,7 +5801,8 @@ impl Render for ThreadView {
                 .child(forget)
                 .child(room)
                 .child(self.empty_state(cx))
-                .children(footer);
+                .children(footer)
+                .child(ticks);
         };
         // Where the last row's end is noted: for the working bar, or with a card up, for it.
         let tail = if footer.is_none() {
@@ -5734,7 +5840,8 @@ impl Render for ThreadView {
             cwd: ws.cwd_in(&self.scope),
             folder: t.and_then(|t| ws.thread_project_tint(t, cx)),
             animate: self.animate(window, cx),
-            pulse: self.animate(window, cx) && self._ticker.is_some(),
+            pulse: self.animate(window, cx),
+            redraw: self.redraw.clone(),
             clock: (std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() % 1_000_000)
@@ -5811,6 +5918,7 @@ impl Render for ThreadView {
                     .children(jump),
             )
             .children(footer)
+            .child(ticks)
     }
 }
 
@@ -5962,9 +6070,9 @@ impl ThreadView {
             .update(cx, |s, cx| _ = s.scroll_to_item(0, cx));
     }
 
-    /// Whether the transcript redraws on a ticker, and at the working bar's rate if so.
-    pub fn ticker(&self) -> Option<bool> {
-        self._ticker.as_ref().map(|(fast, _)| *fast)
+    /// How often the transcript is drawn again for what's on screen, while anything there asks.
+    pub fn ticker(&self) -> Option<Duration> {
+        self._ticker.as_ref().map(|(every, _)| *every)
     }
 
     /// The question card's masked field for its `n`th secret question.

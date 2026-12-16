@@ -233,6 +233,16 @@ final class ThreadStore {
     /// All of the transcript is in and there's nothing in it, nor anything at work: the list
     /// says so rather than stay blank.
     var nothingYet: Bool { loaded && !more && blocks.isEmpty && footerEmpty }
+    /// The one thing in it, a request, was turned down on this iPhone: a thread made for the
+    /// request (Muse asking to start it) goes with the answer, and its screen closes rather than
+    /// say it's gone.
+    @ObservationIgnored private(set) var turnedDown = false
+
+    /// A request in it was answered here: `goesAhead`, or turned down.
+    func answered(goesAhead: Bool) { turnedDown = nothingYet && !goesAhead }
+
+    /// The answer wasn't taken: the request is back.
+    func answerRefused() { turnedDown = false }
 
     @ObservationIgnored private(set) var items: [TItem] = []
     @ObservationIgnored private var index: [String: Int] = [:]
@@ -510,6 +520,7 @@ final class ThreadStore {
         guard !batch.isEmpty else { return }
         var dirty = items.count
         var requests = false
+        var given: Set<String> = []
         for item in batch {
             if case .approval = item.body { requests = true }
             if case .question = item.body { requests = true }
@@ -520,9 +531,10 @@ final class ThreadStore {
             } else if more, let key = Self.order(item.id), let first = items.first.flatMap({ Self.order($0.id) }), key < first {
                 // An update to an item before the loaded ones: it comes with its page.
                 continue
-            } else if let at = place(for: item.id), at < items.count {
+            } else if let at = place(for: item.id) ?? SecretWords.notice(for: item, in: batch, taken: &given).flatMap({ index[$0] }), at < items.count {
                 // One that belongs before the end (a turn's changed files, counted after later
-                // turns were already here): put where it goes, not under the newest message.
+                // turns were already here; a secret's request, sent after the notice that it was
+                // given): put where it goes, not under the newest message.
                 items.insert(item, at: at)
                 for i in at..<items.count { index[items[i].id] = i }
                 dirty = min(dirty, at)

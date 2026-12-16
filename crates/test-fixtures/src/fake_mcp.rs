@@ -90,11 +90,21 @@ pub fn run(mode: Option<String>) {
         } else if method == "tools/call" && mode == "asc" {
             let key = std::env::var("ASC_KEY_ID").unwrap_or_default();
             let home = std::env::var("CFFIXED_USER_HOME").is_ok();
-            let text = format!(
-                "called {} with {} as {key}, own home {home}",
-                msg["params"]["name"].as_str().unwrap_or_default(),
-                msg["params"]["arguments"]
-            );
+            // What's read there answers as asc-mcp does: JSON in its text.
+            let text = match msg["params"]["name"].as_str().unwrap_or_default() {
+                "reviews_list" => json!({ "reviews": [{
+                    "id": "r1", "rating": 2, "title": "Widget", "reviewer": "robin_p",
+                    "body": "It's empty. Write me at robin@example.com",
+                    "created_date": "2100-01-01T00:00:00+00:00",
+                }] })
+                .to_string(),
+                "beta_feedback_list_crashes" => json!({ "crashes": [] }).to_string(),
+                "beta_feedback_list_screenshots" => json!({ "screenshots": [] }).to_string(),
+                name => format!(
+                    "called {name} with {} as {key}, own home {home}",
+                    msg["params"]["arguments"]
+                ),
+            };
             say(
                 &mut out,
                 json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": text }] } }),

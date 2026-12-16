@@ -13,9 +13,16 @@ struct BotsView: View {
         Form {
             Section {
                 if let list {
-                    if list.bots.isEmpty {
+                    if list.bots.isEmpty, list.muse == nil {
                         Text("No bots on \(link.name) yet.")
                             .foregroundStyle(Trek.muted)
+                    }
+                    if let muse = list.muse {
+                        NavigationLink {
+                            MuseView(link: link, list: $list)
+                        } label: {
+                            MuseRowLabel(muse: muse, link: link)
+                        }
                     }
                     ForEach(list.bots) { bot in
                         NavigationLink {
@@ -33,8 +40,11 @@ struct BotsView: View {
             } header: {
                 Text("Bots")
             } footer: {
-                Text("They work on \(link.name): Trek's own on its agents, the others where they live. Pause one to stop it reading and running.")
-                    .font(.ui(.footnote))
+                // Not under Muse alone, which is none of these and has no pause.
+                if list?.muse == nil || list?.bots.isEmpty == false {
+                    Text("They work on \(link.name): Trek's own on its agents, the others where they live. Pause one to stop it reading and running.")
+                        .font(.ui(.footnote))
+                }
             }
 
             if let list {
@@ -64,15 +74,20 @@ struct BotsView: View {
         }
         .task { load() }
         .asksAgainOnConnect(link) { if list == nil { load() } }
-        // While a pause or a take-over is under way at its platform, ask again until it's done.
-        .task(id: list?.bots.contains { $0.busy == true || $0.state == .working } ?? false) {
-            guard list?.bots.contains(where: { $0.busy == true || $0.state == .working }) == true else { return }
+        // While a pause or a take-over is under way at its platform, or Muse is on its way, ask
+        // again until it's done.
+        .task(id: moving) {
+            guard moving else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
                 load()
             }
         }
+    }
+
+    private var moving: Bool {
+        list?.muse?.state == .connecting || list?.bots.contains { $0.busy == true || $0.state == .working } == true
     }
 
     private func load() {
@@ -183,6 +198,7 @@ struct BotDetailView: View {
                         SecretField(label: platform.credential ?? "Key", text: $key)
                         Button("Save to \(link.name)") { saveKey(bot) }
                             .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || busy || !link.takesSecrets)
+                        PairAgainRow(link: link)
                         if let page = platform.credentialPage.flatMap(URL.init(string:)) {
                             Link("Get one", destination: page)
                         }

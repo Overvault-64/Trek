@@ -226,17 +226,19 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 # the executable in the app, or it would name the wrong code. trek-phone-helper (Swift) has none.
 BIN_DIR=${CARGO_TARGET_DIR:-target}${TARGET:+/$TARGET}/release
 SYMS=$(mktemp -d)
-for exe in trek trek-mcp; do
+for exe in trek trek-mcp trek-apple; do
   dsym="$BIN_DIR/$exe.dSYM"
+  in_app="dist/Trek.app/Contents/MacOS/$exe"
+  [[ $exe != trek-apple ]] || in_app="dist/Trek.app/Contents/Helpers/Trek Bots.app/Contents/MacOS/$exe"
   [[ -d $dsym ]] || die "no $dsym: the release profile keeps line tables for rustc to put there (Cargo.toml)"
-  want=$(dwarfdump --uuid "dist/Trek.app/Contents/MacOS/$exe" | awk '{print $2}')
+  want=$(dwarfdump --uuid "$in_app" | awk '{print $2}')
   have=$(dwarfdump --uuid "$dsym" | awk '{print $2}')
   [[ -n $want && $want == "$have" ]] || die "$dsym has UUID ${have:-none}, but the app's $exe is ${want:-none}"
   # Cargo's $exe.dSYM is a link to the one in deps/.
   ditto "${dsym:A}" "$SYMS/$exe.dSYM"
   echo "• $exe.dSYM  $want"
 done
-(cd "$SYMS" && zip -qry -X "$OLDPWD/$OUT/$SYM_NAME" trek.dSYM trek-mcp.dSYM)
+(cd "$SYMS" && zip -qry -X "$OLDPWD/$OUT/$SYM_NAME" trek.dSYM trek-mcp.dSYM trek-apple.dSYM)
 rm -rf "$SYMS"
 echo "• $SYM_NAME  $(du -h "$OUT/$SYM_NAME" | cut -f1)"
 # One pass over the app: tee writes the compressed stream to the archive while shasum hashes

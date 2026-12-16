@@ -320,9 +320,20 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Whether App Store Connect's server is on this Mac, or on its way; `None` until it's
+    /// been looked for.
+    pub(super) fn app_store_connect_here(&mut self, cx: &mut Context<Self>) -> Option<bool> {
+        self.probe_app_store_connect(cx);
+        let installing = matches!(self.asc.install, Some(Install::Running(_)));
+        self.asc
+            .probe
+            .value
+            .as_ref()
+            .map(|p| p.installed || installing)
+    }
+
     /// App Store Connect's row: its state, its next step, Set up, and (with a key) its switch.
     pub(super) fn app_store_connect_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.probe_app_store_connect(cx);
         let on = self.workspace.read(cx).settings.tools.app_store_connect;
         let probe = self.asc.probe.value.clone();
         let (tone, words, detail) = status(probe.as_ref(), self.asc.install.as_ref(), on);
@@ -380,7 +391,7 @@ impl SettingsView {
         Self::integration(
             Self::icon_mark(crate::assets::Lucide::Rocket, cx),
             "App Store Connect",
-            "Agents check builds, TestFlight and review status, and draft versions and metadata. Submitting, releasing, prices and deleting wait for your approval, every time.",
+            "",
             Self::status_line("asc-status", tone, words, detail, cx),
             controls,
             cx,
@@ -590,7 +601,10 @@ impl AscSheet {
                 2,
                 true,
                 "API key",
-                format!("Key {key_id}, issuer {issuer}, in Trek's Keychain. Agents never see it."), // words: ok (the row is Mac only)
+                format!(
+                    "Key {key_id}, issuer {issuer}, saved in {}. Agents never see it.",
+                    crate::words::words().your_credential_store
+                ),
                 Some(
                     Button::new("asc-remove-key")
                         .small()

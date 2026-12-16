@@ -24,6 +24,7 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 use trek_core::store::{Item, ToolStatus};
 
 /// `Item::Tool` ids of this form are PR/release cards; the key after it is unique in the thread.
@@ -327,58 +328,65 @@ fn chip_hue(card: &Card, cx: &App) -> Option<Hue> {
 
 /// The reference's busy mark: a short arc running round a faint ring (not a dotted spinner).
 /// Still, as a quarter arc, when motion is reduced.
+///
+/// It turns by itself (`Window::paint_live`): the composer whose chip it's in isn't drawn again.
 pub fn ring_spinner(size: f32, color: Hsla, cx: &App) -> AnyElement {
     let motion = crate::motion::enabled(cx);
-    canvas(
-        move |_, _, _| {},
-        move |b, _, window, _| {
-            let c = b.center();
-            let r = size / 2. - 1.;
-            let w = px(1.4);
-            // The track.
-            let mut track = PathBuilder::stroke(w);
-            let steps = 32;
+    // Three quarters of the ring from `turn` of the way round, in a faint whole one.
+    let ring = move |b: Bounds<Pixels>, turn: f32, window: &mut Window| {
+        let c = b.center();
+        let r = size / 2. - 1.;
+        let mut arc = |from: f32, share: f32, steps: usize, color: Hsla| {
+            let mut path = PathBuilder::stroke(px(1.4));
             for i in 0..=steps {
-                let a = i as f32 / steps as f32 * std::f32::consts::TAU;
+                let a = from + i as f32 / steps as f32 * std::f32::consts::TAU * share;
                 let p = point(c.x + px(r) * a.cos(), c.y + px(r) * a.sin());
                 if i == 0 {
-                    track.move_to(p);
+                    path.move_to(p);
                 } else {
-                    track.line_to(p);
+                    path.line_to(p);
                 }
             }
-            if let Ok(p) = track.build() {
-                window.paint_path(p, color.opacity(0.15));
-            }
-            // The arc: three quarters of the ring, once round every 0.9 s.
-            let turn = if motion {
-                (now_ms() % 900) as f32 / 900.
-            } else {
-                0.
-            };
-            let mut arc = PathBuilder::stroke(w);
-            let from = turn * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-            for i in 0..=24 {
-                let a = from + i as f32 / 24. * std::f32::consts::TAU * 0.75;
-                let p = point(c.x + px(r) * a.cos(), c.y + px(r) * a.sin());
-                if i == 0 {
-                    arc.move_to(p);
-                } else {
-                    arc.line_to(p);
-                }
-            }
-            if let Ok(p) = arc.build() {
+            if let Ok(p) = path.build() {
                 window.paint_path(p, color);
             }
-            if motion {
-                window.request_animation_frame();
+        };
+        arc(0., 1., 32, color.opacity(0.15));
+        let from = turn * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        arc(from, 0.75, 24, color);
+    };
+    canvas(
+        move |_, _, _| {},
+        move |b, _, window, cx| {
+            if !motion {
+                return ring(b, 0., window);
             }
+            // Once round every 0.9 s.
+            window.paint_live(b, SPINS, cx, move |b, window, _| {
+                ring(b, (now_ms() % 900) as f32 / 900., window)
+            });
         },
     )
     .size(px(size))
     .flex_none()
     .into_any_element()
 }
+
+/// How often a small spinner is painted again: smooth at the size it is.
+const SPINS: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// How often the words on `card` change by themselves: every second while they say how long
+/// something has been going on, and a few times a minute once they say how long ago it was.
+pub fn words_change(card: &Card) -> Option<std::time::Duration> {
+    if card.phase.terminal() {
+        return Some(AGO);
+    }
+    // A pull request still open says nothing of time.
+    (card.kind != Kind::Pr).then_some(std::time::Duration::from_secs(1))
+}
+
+/// Often enough for "2m ago".
+const AGO: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The card of `Item::Tool` `id`/`detail`, when the row is one and its JSON reads.
 pub fn read(id: &str, detail: &str) -> Option<Card> {
@@ -403,24 +411,21 @@ fn write(detail: &mut String, card: &Card) {
     }
 }
 
-/// Every `trek-pr:` row in `live`: (index, row id, card).
-fn cards(live: &crate::workspace::LiveThread) -> Vec<(usize, String, Card)> {
-    live.items
-        .iter()
-        .enumerate()
-        .filter_map(|(ix, i)| match i {
-            Item::Tool { id, detail, .. } => read(id, detail).map(|c| (ix, id.clone(), c)),
-            _ => None,
-        })
-        .collect()
+/// Every card in `live`, first to last: (index, row id, card). Each is read from its JSON as it's
+/// asked for: a long thread has hundreds, and what's drawn each frame wants only the last
+/// (`latest`), so take them from the end and stop at the one that's wanted.
+fn cards(
+    live: &crate::workspace::LiveThread,
+) -> impl DoubleEndedIterator<Item = (usize, String, Card)> + '_ {
+    live.items.own_rows().filter_map(|(ix, i)| match i {
+        Item::Tool { id, detail, .. } => read(id, detail).map(|c| (ix, id.clone(), c)),
+        _ => None,
+    })
 }
 
 /// The latest card standing for a PR (not a release), if any.
 fn latest_pr(live: &crate::workspace::LiveThread) -> Option<(usize, String, Card)> {
-    cards(live)
-        .into_iter()
-        .filter(|(_, _, c)| c.kind == Kind::Pr)
-        .next_back()
+    cards(live).rfind(|(_, _, c)| c.kind == Kind::Pr)
 }
 
 /// The thread's latest pull request card (not a release's or a run's): the title bar's hub
@@ -540,7 +545,7 @@ pub fn chip_shown(card: &Card, now_ms: i64) -> bool {
 
 /// The latest card of the thread, of any kind (the composer chip's).
 pub fn latest(live: &crate::workspace::LiveThread) -> Option<(String, Card)> {
-    cards(live).pop().map(|(_, key, c)| (key, c))
+    cards(live).next_back().map(|(_, key, c)| (key, c))
 }
 
 // ---------- command tracking ----------
@@ -4554,7 +4559,8 @@ fn graph(card: &Card, clock: f32, motion: bool, cx: &App) -> AnyElement {
                 window,
                 cx,
             );
-            if motion && scene.live {
+            // Coming in, its lines draw themselves; after that only its marks move, by themselves.
+            if motion && scene.live && draw < 1. {
                 window.request_animation_frame();
             }
         },
@@ -4697,20 +4703,33 @@ fn paint_scene(
             }
             Prim::Halo { at: c, r, color } => dot(at(*c), *r, *color, window),
             Prim::Spinner { at: c, r, color } => {
-                circle(at(*c), *r, 1.5, false, color.opacity(0.25), window);
-                spin_arc(at(*c), *r, clock, *color, window);
+                let (c, r, color) = (at(*c), *r, *color);
+                circle(c, r, 1.5, false, color.opacity(0.25), window);
+                if motion {
+                    let since = Instant::now();
+                    window.paint_live(around(c, r + 1.), SPINS, cx, move |b, window, _| {
+                        let clock = clock + since.elapsed().as_secs_f32();
+                        spin_arc(b.center(), r, clock, color, window)
+                    });
+                } else {
+                    spin_arc(c, r, clock, color, window);
+                }
             }
             Prim::Pulse { at: c, color } => {
                 if motion {
-                    let phase = (clock / 1.2).fract();
-                    circle(
-                        at(*c),
-                        4. + 5. * phase,
-                        1.5,
-                        false,
-                        color.opacity(0.5 * (1. - phase)),
-                        window,
-                    );
+                    let (since, color) = (Instant::now(), *color);
+                    window.paint_live(around(at(*c), 10.), SPINS, cx, move |b, window, _| {
+                        let clock = clock + since.elapsed().as_secs_f32();
+                        let phase = (clock / 1.2).fract();
+                        circle(
+                            b.center(),
+                            4. + 5. * phase,
+                            1.5,
+                            false,
+                            color.opacity(0.5 * (1. - phase)),
+                            window,
+                        );
+                    });
                 }
             }
             Prim::Label {
@@ -5593,6 +5612,11 @@ fn bang(at: Point<Pixels>, r: f32, color: Hsla, window: &mut Window) {
         window,
     );
     dot(at + point(px(0.), px(3.2 * s)), 1.1 * s, color, window);
+}
+
+/// The square around a mark of radius `r` at `c`.
+fn around(c: Point<Pixels>, r: f32) -> Bounds<Pixels> {
+    Bounds::centered_at(c, size(px(2. * r), px(2. * r)))
 }
 
 fn spin_arc(at: Point<Pixels>, radius: f32, clock: f32, color: Hsla, window: &mut Window) {

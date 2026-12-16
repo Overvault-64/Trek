@@ -433,7 +433,7 @@ impl Onboarding {
                     .w(px(COLUMN))
                     .pt(px(30.))
                     .gap(px(10.))
-                    .child(point(Icon::new(IconName::Bot), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
+                    .child(point(Icon::new(crate::icons::Mark::Agents), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
                     .child(point(Icon::new(crate::assets::Lucide::Laptop), &format!("Kept on {this}"), "Threads, keys and settings stay here. Nothing goes through Trek's servers."))
                     .child(point(Icon::new(crate::assets::Lucide::ShieldCheck), "You decide", "How much an agent may do on its own, per thread.")),
             )
@@ -905,7 +905,7 @@ impl Onboarding {
                             .small()
                             .outline()
                             .loading(waiting)
-                            .icon(IconName::ArrowDown)
+                            .icon(crate::assets::Lucide::Download)
                             .label(if waiting { "Installing…" } else { "Install" })
                             .on_click(move |_, _, cx| install_agent(&ws, &cmd, cx))
                     }))
@@ -1037,16 +1037,17 @@ impl Onboarding {
                                 .ghost()
                                 .label("Remove")
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if let Err(e) = this
+                                    let removed = this
                                         .workspace
-                                        .update(cx, |ws, cx| ws.remove_api_key(id, cx))
-                                    {
-                                        crate::toast::push(
-                                            window,
-                                            format!("Couldn't remove the key: {e}"),
-                                            cx,
-                                        );
-                                    }
+                                        .update(cx, |ws, cx| ws.remove_api_key(id, cx));
+                                    cx.spawn_in(window, async move |this, cx| {
+                                        let Err(e) = removed.await else { return };
+                                        let _ = this.update_in(cx, |_, window, cx| {
+                                            let why = format!("Couldn't remove the key: {e}");
+                                            crate::toast::push(window, why, cx)
+                                        });
+                                    })
+                                    .detach();
                                 })),
                         )
                         .into_any_element()
@@ -1061,6 +1062,7 @@ impl Onboarding {
                                 .small()
                                 .outline()
                                 .label("Save")
+                                .loading(self.saving_keys.contains(id))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.save_key(id, window, cx)
                                 })),
@@ -1107,7 +1109,7 @@ impl Onboarding {
             .into_any_element()
     }
 
-    /// Save the key typed for `id` (in the platform's secret store, as Settings › API Keys does).
+    /// Save the key typed for `id` (in the platform's secret store, as Settings › Models does).
     pub(super) fn save_key(
         &mut self,
         id: &'static str,
@@ -1122,20 +1124,32 @@ impl Onboarding {
             crate::toast::push(window, "Paste a key first", cx);
             return;
         }
-        match self
-            .workspace
-            .update(cx, |ws, cx| ws.save_api_key(id, &key, cx))
-        {
-            Ok(()) => {
-                input.update(cx, |s, cx| s.set_value("", window, cx));
-                crate::toast::push(
-                    window,
-                    format!("Saved to {}", crate::words::words().your_credential_store),
-                    cx,
-                );
-            }
-            Err(e) => crate::toast::push(window, format!("Couldn't save the key: {e}"), cx),
+        // Return in the field while the last one is still being saved.
+        if !self.saving_keys.insert(id) {
+            return;
         }
+        let saved = self
+            .workspace
+            .update(cx, |ws, cx| ws.save_api_key(id, &key, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saving_keys.remove(id);
+                match saved {
+                    Ok(()) => {
+                        input.update(cx, |s, cx| s.set_value("", window, cx));
+                        crate::toast::push(
+                            window,
+                            format!("Saved to {}", crate::words::words().your_credential_store),
+                            cx,
+                        );
+                    }
+                    Err(e) => crate::toast::push(window, format!("Couldn't save the key: {e}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -1547,7 +1561,7 @@ impl Onboarding {
                 cx,
             ))
             .child(card(rows, cx))
-            .child(note("Trek on iPhone isn't on the App Store yet; an Android phone's browser works meanwhile. All of this is in Settings › Phone & Machines.", cx))
+            .child(note("An iPhone or iPad uses Trek from the App Store. An Android phone uses it in its browser. All of this is in Settings › Phone & Machines.", cx))
             .into_any_element()
     }
 

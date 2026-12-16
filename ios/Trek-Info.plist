@@ -9,6 +9,9 @@
 	     (`Address.needsNetworkLink`), which leaves it to the pin.
 	     ts.net: Tailscale MagicDNS names. ATS refuses a self-signed certificate on a fully
 	     qualified name even after the pin accepted it; this exception lets the pin decide.
+	     100.64.0.0/10 and fd7a:115c:a1e0::/48 (a tailnet's addresses), lan, home.arpa and internal
+	     (names only a local network answers): a model server of the user's own, Ollama say, over
+	     plain http (Phone/CustomServers.swift, which takes http for local addresses only).
 	     Nothing else is exempt (no NSAllowsArbitraryLoads). -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
@@ -23,6 +26,37 @@
 				<key>NSExceptionAllowsInsecureHTTPLoads</key>
 				<true/>
 			</dict>
+			<key>100.64.0.0/10</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>fd7a:115c:a1e0::/48</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>lan</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>home.arpa</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>internal</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
 		</dict>
 	</dict>
 	<!-- The thread at work and what waits on the user, on the Lock Screen and in the Dynamic Island
@@ -30,7 +64,7 @@
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Trek connects to Trek on your Mac, on your local network, to show your agents and relay your answers.</string>
+	<string>Trek connects to Trek on your Mac, to show your agents and relay your answers, and to a model server of your own when you add one.</string>
 	<!-- Trek on the Mac announces itself as _trek._tcp, so a paired Mac whose address changed is
 	     found again (MacFinder). -->
 	<key>NSBonjourServices</key>

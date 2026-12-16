@@ -30,15 +30,34 @@ pub const LEVELS: [HandHolding; 3] = [
     HandHolding::Auto,
 ];
 
+/// The iPhone tool. Unlike the others it asks nothing of its own: a bot that has it has the phone.
+pub const PHONE: &str = "trek-phone";
+
+/// What giving a bot [`PHONE`] means, under its switch.
+pub const PHONE_MEANS: &str = "Your whole iPhone, without asking you first: it can open any app, read your messages and send texts";
+
+/// The same in passing, in a list of what a bot uses.
+pub const PHONE_MEANS_SHORT: &str = "your whole iPhone without asking, its texts too";
+
 /// Trek's own tool servers a bot can be given, with the name the owner sees. Its transcript
 /// tools (`trek-orchestrate`, without sub-agents) every bot has.
-pub const TREK_TOOLS: [(&str, &str); 6] = [
+pub const TREK_TOOLS: [(&str, &str); 14] = [
     ("trek-browser", "Browser"),
     ("trek-computer", "Computer use"),
-    ("trek-phone", "iPhone"),
+    (PHONE, "iPhone"),
     ("trek-simulator", "Simulator"),
     ("trek-video", "Video"),
     (crate::app_store_connect::SERVER, "App Store Connect"),
+    // The owner's day (docs/ground-worker.md), each on its own.
+    (crate::ground::CONTACTS, "Contacts"),
+    (crate::ground::CALENDAR, "Calendar"),
+    (crate::ground::REMINDERS, "Reminders"),
+    (crate::ground::MESSAGES, "Send texts"),
+    (crate::ground::SCHOOL, "School"),
+    // The owner's professional presence (docs/pr-desk.md), each on its own.
+    (crate::desk::CV, "CV and drafts"),
+    (crate::desk::PROFILE, "GitHub profile"),
+    (crate::desk::JOBS, "Job search"),
 ];
 
 /// The name the owner sees for connection `name`: Trek's own by its word, the owner's as named.
@@ -67,8 +86,7 @@ pub enum Grant {
     /// Every connection of one kind, a listed integration's id (`gmail`, `outlook`;
     /// `crate::mcp_catalog::Entry::id`), the ones the owner adds later included.
     Kind { kind: String },
-    /// Some accounts inside one connection that holds several (the calendars of Trek's Apple
-    /// bridge, docs/bot-staff-plan.md Phase 3). It gives nothing until that connection holds a
+    /// Some accounts inside one connection that holds several. It gives nothing until that connection holds a
     /// bot to them ([`Access::accounts_in`]): never the whole connection.
     Accounts {
         connection: String,
@@ -274,6 +292,15 @@ impl Access {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_bot_has_no_iphone_and_its_switch_says_what_it_means() {
+        let new = Access::safe();
+        assert!(!new.has(Conn::named(PHONE)) && new.connections.is_empty());
+        for said in ["whole iPhone", "without asking", "send texts"] {
+            assert!(PHONE_MEANS.contains(said), "{said}");
+        }
+    }
 
     #[test]
     fn a_bot_never_runs_at_full_access() {
