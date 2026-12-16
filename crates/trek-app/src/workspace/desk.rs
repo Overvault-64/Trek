@@ -647,15 +647,15 @@ impl Workspace {
     // ---------- what's new in the mail, for what starts on an event ----------
 
     /// The mailboxes of bot `id`'s that [`Workspace::bot_new_mail`] reads: each Gmail account it
-    /// was given and that's on, by its connection's name. None for the staff's lead, and none
-    /// where the owner switched searching off.
+    /// was given and that's on and signed in, by its connection's name. None for the staff's lead,
+    /// and none where the owner switched searching off.
     pub fn bot_mailboxes(&self, id: &str) -> Vec<String> {
         let given = (self.bot(id)).and_then(|b| b.trek.as_ref()?.access.as_ref());
         let Some(access) = given.filter(|_| self.staff().lead.as_deref() != Some(id)) else {
             return vec![];
         };
         (self.settings.tools.mcp_servers.iter())
-            .filter(|s| s.enabled && s.is_http() && !super::mcp::is_reserved_server(&s.name))
+            .filter(|s| s.is_http() && self.for_agents(s))
             .filter(|s| self.connection_kind(&s.name) == Some(mail::KIND))
             .filter(|s| s.tool_on(mail::TOOL) && access.has(self.conn(&s.name)))
             .map(|s| s.name.clone())

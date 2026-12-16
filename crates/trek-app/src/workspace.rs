@@ -11797,46 +11797,29 @@ impl Workspace {
         out
     }
 
-    /// The user's own servers that are on, as a session is given them. One named as one of
-    /// Trek's own is left out (`mcp::is_reserved_server`).
+    /// The user's own servers that agents get ([`Workspace::for_agents`]), as a session is given
+    /// them.
     pub(crate) fn user_mcp_servers(&self) -> Vec<McpServer> {
-        self.user_servers_on().map(mcp_server_of).collect()
+        self.servers_for_agents().map(mcp_server_of).collect()
     }
 
     /// The names of the servers a session is handed, for drawing: `mcp_servers` reads the user's
     /// tokens from the Keychain, which can take seconds.
     pub fn mcp_server_names(&self) -> Vec<String> {
         let own = self.own_mcp_servers().into_iter().map(|s| s.name);
-        own.chain(self.user_servers_on().map(|s| s.name.clone()))
+        own.chain(self.servers_for_agents().map(|s| s.name.clone()))
             .collect()
     }
 
-    fn user_servers_on(&self) -> impl Iterator<Item = &trek_core::settings::McpServerConfig> {
-        self.settings
-            .tools
-            .mcp_servers
-            .iter()
-            .filter(|s| s.enabled)
-            .filter(|s| {
-                let reserved = mcp::is_reserved_server(&s.name);
-                if reserved {
-                    tracing::debug!(
-                        "MCP server {:?} has the name of one of Trek's own: left out",
-                        s.name
-                    );
-                }
-                !reserved
-            })
+    fn servers_for_agents(&self) -> impl Iterator<Item = &trek_core::settings::McpServerConfig> {
+        (self.settings.tools.mcp_servers.iter()).filter(|s| self.for_agents(s))
     }
 
     /// The same for a session that starts now: a command with tools switched off goes through
     /// `trek_mcp` (Trek's tool server as a command, when there is one), which leaves them out.
     pub(crate) fn session_user_servers(&self, trek_mcp: Option<&str>) -> Vec<McpServer> {
-        self.settings
-            .tools
-            .mcp_servers
-            .iter()
-            .filter(|s| s.enabled && !mcp::is_reserved_server(&s.name))
+        (self.settings.tools.mcp_servers.iter())
+            .filter(|s| self.for_agents(s))
             .map(|s| {
                 let whose = mcp::whose_of_several(&self.settings.tools.mcp_servers, s);
                 mcp::session_server_of(s, trek_mcp, whose)

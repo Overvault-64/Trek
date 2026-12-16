@@ -113,10 +113,11 @@ fn letter(id: &str, from: &str, subject: &str) -> Value {
 fn set_up(cx: &mut TestAppContext, given: &[&str]) -> (Trek, World, String) {
     let trek = open_with(cx, |s| {
         let gmail = "https://gmailmcp.googleapis.com/mcp/v1";
-        s.tools.mcp_servers = vec![
-            McpServerConfig::http("gmail", gmail, vec![]),
-            McpServerConfig::http("gmail-2", gmail, vec![]),
-        ];
+        let signed_in = |name: &str| McpServerConfig {
+            signed_in: true,
+            ..McpServerConfig::http(name, gmail, vec![])
+        };
+        s.tools.mcp_servers = vec![signed_in("gmail"), signed_in("gmail-2")];
     });
     let world = World::default();
     let (sentry, mail) = (world.clone(), world.clone());
@@ -1123,6 +1124,48 @@ fn a_recruiters_email_starts_it_from_the_mailbox_the_owner_named() {
         }
         look(&trek, cx, 4 * HOUR).await;
         assert_eq!(threads(&trek, cx, &quill).len(), 1);
+    });
+}
+
+/// A mailbox nobody signed in to is none of the bot's, though it was given it: an event neither
+/// offers it nor reads it, and one signed out of is read no more.
+#[test]
+fn an_event_never_reads_a_mailbox_nobody_signed_in_to() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &["gmail", "gmail-2"]);
+        let signed_in = |cx: &mut TestAppContext, name: &str, is: bool| {
+            trek.update(cx, |ws, _| {
+                let servers = &mut ws.settings.tools.mcp_servers;
+                let server = servers.iter_mut().find(|s| s.name == name);
+                server.unwrap().signed_in = is;
+            })
+        };
+        let offered = |cx: &TestAppContext| {
+            trek.read(cx, |ws, _| {
+                ws.bot_events_offered(&quill).contains(&On::Recruiter)
+            })
+        };
+        signed_in(cx, "gmail", false);
+        signed_in(cx, "gmail-2", false);
+        assert!(!offered(cx), "it has none to read");
+
+        signed_in(cx, "gmail", true);
+        assert!(offered(cx));
+        switch(&trek, cx, &quill, On::Recruiter).await;
+        trek.update(cx, |ws, cx| ws.bot_event_mailbox(&quill, "gmail-2", cx));
+        let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Recruiter);
+        assert_eq!(watch(cx).mailbox.as_deref(), Some("gmail"));
+        world.set(|w| w.letters = vec![letter("m1", "talent@alder.example", "Hello")]);
+        look(&trek, cx, HOUR).await;
+        world.set(|w| {
+            assert!(!w.mailboxes.is_empty() && w.mailboxes.iter().all(|m| m == "gmail"));
+        });
+
+        signed_in(cx, "gmail", false);
+        let calls = world.calls();
+        look(&trek, cx, 2 * HOUR).await;
+        assert_eq!(world.calls(), calls);
     });
 }
 

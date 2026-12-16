@@ -1409,6 +1409,12 @@ cancels a sign-in, signs out, checks again, `set_values` a key again, or `set_cl
 user's own OAuth client for a vendor (Google) and adds the entry, its sign-in opened on the Mac;
 each answers with `connections`.
 
+A sign-in of Google's goes as Trek's client or as one the user made, and Google's page may let only
+one of them in without ever coming back to say so. While one waits or once it failed, its account
+(or its `adding` row) has `other_client`: what to call starting it over as the other, "Sign in as
+Trek instead" or "Use your own client instead". The action `other_client` with that row's `key`
+does it: the wait is given up and the Mac's browser opens again at once. Absent, there's only one.
+
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only
 over an encrypted link, are never held to send later, and are stored on the Mac alone: the phone
 keeps none of it, and the Mac's logs print `Secret` values as `<secret>`.

@@ -39,8 +39,27 @@ organisations that let in only their own apps.
 - Trek's is used unless the user picks theirs (`OAuthClient::picked`). Picking either keeps the
   other, and accounts already here keep the client they were signed in with: a renewal uses the
   client saved with the sign-in.
+- An account signed in to again goes as the client that made its sign-in (`Saved::client_id`),
+  whichever is picked for new accounts: it may be the only one that lets it in. One whose client
+  was replaced or forgotten goes as a new account does.
 - A client made with Google's "Internal" or "personal" setup lets in only its own accounts;
-  anyone else gets `403 client_user_mismatch`. The choice says so in a line.
+  anyone else gets `403 client_user_mismatch`. The setup's steps and the choice say so in a line.
+- Google says that 403 on its own page and never comes back, so Trek can't know. A sign-in that
+  waits on the browser or failed therefore offers the other client, where there is one ("Sign in
+  as Trek instead", "Use your own client instead"): the wait is given up and the browser opens
+  again at once as that one. It's for that sign-in alone; what new accounts go as stays as picked.
+  The phone has the same (`other_client` on an account or a sign-in, and the action of that name).
+
+## Before the first sign-in
+
+- Google's servers list their tools to anyone and refuse only the calls, so a connection nobody
+  signed in to is kept from agents from the start (`McpServerConfig::needs_sign_in`).
+- Any other the catalogue says is signed in to goes to agents until its check, or its sign-in's
+  start, finds that it wants one: its vendor may let anyone in. What was found is kept
+  (`McpServerConfig::unsigned`), so it holds while the next check is under way and after a
+  restart. Nothing is kept of one an older Trek saved, so an update takes none away unasked.
+- Its line says "Not signed in yet" with **Sign in** and **Remove**. One whose sign-in ended
+  still goes to agents: its calls say to sign in again.
 
 ## The client
 

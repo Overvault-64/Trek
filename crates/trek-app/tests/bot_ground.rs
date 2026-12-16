@@ -926,7 +926,7 @@ fn a_calendar_is_reached_one_way() {
     run(async |cx| {
         let trek = open_with(cx, |s| {
             let mut g = McpServerConfig::http("googlecalendar", GOOGLE, vec![]);
-            g.signed_in_as = "ada@example.com".into();
+            (g.signed_in, g.signed_in_as) = (true, "ada@example.com".into());
             s.tools.mcp_servers = vec![g];
         });
         let (bot, thread) = quill(&trek, cx, &[CALENDAR]).await;
@@ -944,6 +944,13 @@ fn a_calendar_is_reached_one_way() {
             trek.read(cx, |ws, _| ws.bot_calendar_connections(&bot)),
             ["googlecalendar"]
         );
+        // Not signed in, it reaches nothing: the account's calendars stay with Apple's.
+        let sign = |trek: &Trek, cx: &mut TestAppContext, is: bool| {
+            trek.update(cx, |ws, _| ws.settings.tools.mcp_servers[0].signed_in = is)
+        };
+        sign(&trek, cx, false);
+        assert!(list(cx).await.starts_with("2 calendars."));
+        sign(&trek, cx, true);
         let add = json!({ "calendar": "work", "title": "Gym", "start": "2030-01-01T10:00", "end": "2030-01-01T11:00" });
         let why = call(&trek, cx, &thread, CALENDAR, "create_event", add)
             .await

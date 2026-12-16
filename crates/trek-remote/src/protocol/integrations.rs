@@ -470,6 +470,9 @@ pub struct ConnectionAccount {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInStep>,
+    /// As [`ConnectionAdding::other_client`], with `key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_client: Option<String>,
     /// Every app an account of these can have, in order.
     #[serde(default)]
     pub apps: Vec<ConnectionApp>,
@@ -498,13 +501,17 @@ pub struct ConnectionApp {
 /// A sign-in to another account, on its way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectionAdding {
-    /// What `retry_account` and `cancel_account` name it by.
+    /// What `retry_account`, `other_client` and `cancel_account` name it by.
     pub key: String,
     pub words: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInStep>,
+    /// What to call starting it over as the other client (`other_client`), while it waits or once
+    /// it failed: "Sign in as Trek instead". None: there's only the one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_client: Option<String>,
 }
 
 /// The reply to `connections` and `connection_action`.
@@ -663,6 +670,11 @@ pub enum ConnectionActionRequest {
     RetryAccount {
         key: String,
     },
+    /// Give a sign-in that waits or failed up and start it over at once, as Trek's client instead
+    /// of the user's own, or the other way ([`ConnectionAdding::other_client`]).
+    OtherClient {
+        key: String,
+    },
     /// Give a sign-in to an account up, or put away why it failed.
     CancelAccount {
         key: String,
@@ -740,6 +752,7 @@ mod tests {
             r#"{"type":"connection_action","action":"add_account","group":"google"}"#,
             r#"{"type":"connection_action","action":"add_account","group":"google","apps":["gmail"]}"#,
             r#"{"type":"connection_action","action":"retry_account","key":"google+1"}"#,
+            r#"{"type":"connection_action","action":"other_client","key":"google+1"}"#,
             r#"{"type":"connection_action","action":"cancel_account","key":"google+1"}"#,
             r#"{"type":"connection_action","action":"account_on","name":"gmail","on":false}"#,
             r#"{"type":"connection_action","action":"app_on","name":"gmail","entry_id":"googledrive","on":true}"#,
@@ -1000,6 +1013,7 @@ mod tests {
                     next: ConnectionStep::SignIn,
                     key: None,
                     sign_in: None,
+                    other_client: None,
                     apps: vec![
                         ConnectionApp {
                             entry: "gmail".into(),
@@ -1028,6 +1042,7 @@ mod tests {
                         url: "https://accounts.example.com/".into(),
                         code: None,
                     }),
+                    other_client: None,
                 }],
                 finding: true,
                 can_add: true,
