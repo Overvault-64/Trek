@@ -55,14 +55,13 @@ impl SecretQueue {
 
 #[cfg(test)]
 mod tests {
-    use trek_core::keychain::{self, Stays, stays, watch};
-
     /// The check that fails a test whose window asks the Keychain itself (`keychain::watch`) does:
     /// here too, in a build without debug info, as CI's are. (On Windows that build has no names
     /// either, and the check is the other platforms'.)
     #[cfg(not(windows))]
     #[test]
     fn a_call_on_the_windows_thread_is_caught() {
+        use trek_core::keychain::{self, Stays, stays, watch};
         if std::env::var_os("TREK_KEYCHAIN_LIST").is_some() {
             return;
         }

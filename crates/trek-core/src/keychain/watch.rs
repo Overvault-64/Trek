@@ -114,14 +114,33 @@ fn by_line(trace: &str) -> Vec<String> {
         .collect()
 }
 
-/// "  12:        0x104c0d5a8 - <trek_app::workspace::Workspace>::reload"
+/// "  12:        0x104c0d5a8 - <trek_app[bab0a2fb92e84f78]::workspace::Workspace>::reload"
 fn by_name(trace: &str) -> Vec<String> {
     (trace.lines())
         .filter_map(|l| l.trim_start().split_once(": ").map(|(_, frame)| frame))
         .map(|frame| frame.split_once(" - ").map_or(frame, |(_, name)| name))
+        .map(unhashed)
         .filter(|name| name.trim_start_matches('<').starts_with("trek_app::"))
-        .map(str::to_string)
         .collect()
+}
+
+/// `name` without the hash a full trace gives after each crate's name.
+fn unhashed(name: &str) -> String {
+    let mut parts = name.split('[');
+    let mut plain = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        match part.split_once(']') {
+            // Longer than any type in brackets that reads as one (`[f64]`).
+            Some((hash, rest)) if hash.len() > 4 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                plain.push_str(rest);
+            }
+            _ => {
+                plain.push('[');
+                plain.push_str(part);
+            }
+        }
+    }
+    plain
 }
 
 #[cfg(test)]
@@ -145,9 +164,10 @@ mod tests {
         assert!(app_lines(tests_own).is_empty());
     }
 
+    /// As a build with `debug = 0` writes them, crates' hashes and all.
     #[test]
     fn and_its_own_functions_where_the_build_has_no_lines() {
-        let trace = "   0: <std::backtrace::Backtrace>::create\n   1: trek_core::keychain::read\n   2:        0x104c0d5a8 - <trek_app::workspace::Workspace>::reload::{closure#0}\n   3: <gpui::app::App>::update_entity::<trek_app::workspace::Workspace, (), mcp::a_test::{closure#0}>\n   4: <trek_app::settings_view::SettingsView as gpui::element::Render>::render\n   5: mcp::a_test\n";
+        let trace = "   0:        0x1028d11d0 - <std[15f51b41b433de00]::backtrace::Backtrace>::create\n   1:        0x1028d11d4 - trek_core[5d2f9d3c1a7be004]::keychain::read\n   2:        0x1028d11d8 - <trek_app[bab0a2fb92e84f78]::workspace::Workspace>::reload::{closure#0}\n   3:        0x1028d13f4 - <gpui[77aa01fb92e84f78]::app::App>::update_entity::<trek_app[bab0a2fb92e84f78]::workspace::Workspace, (), mcp[1ab0a2fb92e84f78]::a_test::{closure#0}>\n   4:        0x1028d1c38 - <trek_app[bab0a2fb92e84f78]::settings_view::SettingsView as gpui[77aa01fb92e84f78]::element::Render>::render\n   5:        0x1028d1c40 - mcp[1ab0a2fb92e84f78]::a_test\n";
         assert_eq!(
             app_lines(trace),
             [
@@ -156,8 +176,12 @@ mod tests {
             ]
         );
         assert!(
-            app_lines("   0: trek_core::keychain::read\n   1: mcp::a_test\n   2: <gpui::app::App>::update_entity::<trek_app::workspace::Workspace, ()>\n")
+            app_lines("   0: trek_core[5d2f9d3c1a7be004]::keychain::read\n   1: mcp[1ab0a2fb92e84f78]::a_test\n   2: <gpui[77aa01fb92e84f78]::app::App>::update_entity::<trek_app[bab0a2fb92e84f78]::workspace::Workspace, ()>\n")
                 .is_empty()
+        );
+        assert_eq!(
+            super::unhashed("<[u8] as trek_app[bab0a2fb92e84f78]::x::Y<[f64]>>::z"),
+            "<[u8] as trek_app::x::Y<[f64]>>::z"
         );
     }
 }

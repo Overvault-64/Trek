@@ -278,7 +278,9 @@ mod tests {
             save("thread-1", "TOKEN", "hunter2-queued").unwrap();
             // The store is slow: the lines wait behind it.
             let (slow, wait) = std::sync::mpsc::channel::<()>();
-            crate::keychain::later::push(move || drop(wait.recv()));
+            crate::keychain::later::push(move || {
+                let _ = wait.recv();
+            });
             audit::note(audit::Event {
                 command: "curl -H hunter2-queued".into(),
                 detail: "said hunter2-queued".into(),
