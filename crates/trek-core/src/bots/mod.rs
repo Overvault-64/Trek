@@ -20,6 +20,7 @@
 
 pub mod access;
 pub mod custom;
+pub mod events;
 pub mod fake;
 pub mod gateway;
 pub mod grok_bot;

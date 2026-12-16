@@ -10,9 +10,9 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use trek_app::workspace::Workspace;
 use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::seals::Waits;
+use trek_app::workspace::{ForkAt, Workspace};
 use trek_core::bots::access::{Access, Grant};
 use trek_core::bots::store::{self, Bot};
 use trek_core::bots::{Platform, group};
@@ -314,6 +314,89 @@ fn a_bot_made_bolder_in_its_file_runs_as_the_owner_left_it() {
         let ws = start(cx, &db);
         assert!(waits(&ws, cx).is_empty());
         assert_eq!(access(&ws, &id, cx).level, HandHolding::Auto);
+    });
+}
+
+/// What has to be on disk before it goes on (a fork of a thread an event started) is saved as
+/// everything is: with the bots that wait, and on the list.
+#[test]
+fn a_fork_of_an_events_thread_keeps_what_waits_and_is_on_the_list() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        let thread = db
+            .create_thread(
+                None,
+                common::mock(),
+                None,
+                Effort::default(),
+                HandHolding::Supervised,
+            )
+            .unwrap();
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            let t = ws.bots.bots[0].trek.as_mut().unwrap();
+            t.threads.push(thread.id.clone());
+            (t.events.get_or_insert_default().threads).push(thread.id.clone());
+            ws.bot_events_most(&id, 2, cx);
+        });
+        quit(ws, cx);
+        tamper(|bots| bots.push(Bot::new(Platform::Trek, "Mallory")));
+        let ws = start(cx, &db);
+        assert_eq!(waits(&ws, cx).len(), 1);
+        let fork = ws.update(cx, |ws, cx| {
+            ws.ensure_loaded(&thread.id, cx);
+            (ws.fork_quietly(&thread.id, &ForkAt::End, cx))
+                .expect("a fork")
+                .0
+        });
+        let names: Vec<String> = store::load().into_iter().map(|b| b.name).collect();
+        assert_eq!(names, ["Wren", "Mallory"]);
+        quit(ws, cx);
+        let ws = start(cx, &db);
+        assert_eq!(waits(&ws, cx).len(), 1, "only the planted one");
+        ws.read_with(cx, |ws, _| {
+            assert!(ws.bot_events(&id).threads.contains(&fork));
+        });
+        quit(ws, cx);
+    });
+}
+
+/// Work an event started while an edit of its bot waits stays the bot's, and held: over a restart,
+/// and once the owner lets the edit in.
+#[test]
+fn a_thread_started_while_an_edit_waits_stays_the_bots() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        tamper(|bots| bolder(&mut bots[0]));
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            let t = ws.bots.bots[0].trek.as_mut().unwrap();
+            t.threads.push("by-an-event".into());
+            (t.events.get_or_insert_default().threads).push("by-an-event".into());
+            ws.bot_events_most(&id, 2, cx);
+        });
+        quit(ws, cx);
+        let kept = store::load().remove(0).trek.unwrap();
+        assert!(kept.threads.contains(&"by-an-event".to_string()));
+        assert_eq!(kept.events.unwrap().threads, ["by-an-event"]);
+
+        let ws = start(cx, &db);
+        let asked = waits(&ws, cx);
+        assert_eq!(asked.len(), 1, "the edit still waits");
+        // Nor is anything started: what it started on couldn't be kept in the file.
+        let held = |cx: &TestAppContext| ws.read_with(cx, |ws, _| ws.events_held(&id));
+        assert!(held(cx).expect("a reason").contains("outside Trek"));
+        ws.update(cx, |ws, cx| ws.seal_keep(&asked[0], cx));
+        assert_eq!(held(cx), None);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.bot_events(&id).threads, ["by-an-event"]);
+            let held = ws.thread_bot("by-an-event").expect("the bot's");
+            assert_eq!(held.access.level(), HandHolding::Supervised);
+        });
+        assert_eq!(access(&ws, &id, cx).level, HandHolding::Auto);
+        quit(ws, cx);
     });
 }
 

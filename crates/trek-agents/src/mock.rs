@@ -519,8 +519,14 @@ impl Script {
             })
             .collect();
         let duration_after = |i: usize| words.get(i + 1).and_then(|w| parse_duration(w));
+        let by_itself = text.contains(trek_core::bots::events::STARTED);
         let found = words.iter().enumerate().find_map(|(i, w)| {
-            let key = w.strip_prefix("mock:").unwrap_or(w);
+            // What started a bot by itself may well be an "error", and it's only told of it.
+            let key = match w.strip_prefix("mock:") {
+                Some(key) => key,
+                None if by_itself => return None,
+                None => w,
+            };
             Some(match key {
                 // Bare "long" and "stream" are too common to start a 30-second turn.
                 "long" if w.starts_with("mock:") => {

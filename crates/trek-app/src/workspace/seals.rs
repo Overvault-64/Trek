@@ -37,6 +37,8 @@ pub struct SealState {
     bots: Vec<Bot>,
     /// Bots that are something else there than on the list: the file's versions.
     changed: Vec<Bot>,
+    /// Those as Trek had them when it found that.
+    had: Vec<Bot>,
     /// Bots that were gone from the file, by name: said once.
     back: Vec<String>,
     groups: Vec<Group>,
@@ -330,6 +332,10 @@ impl Workspace {
         }
         let found = facts::bots(file, &seals.record());
         self.seal.bots = found.unknown;
+        self.seal.had = (found.run.iter())
+            .filter(|b| found.changed.iter().any(|c| c.id == b.id))
+            .cloned()
+            .collect();
         self.seal.changed = found.changed;
         self.seal.back = found.back;
         found.run
@@ -349,7 +355,28 @@ impl Workspace {
 
     /// What to write to the bots' file, with what waits in it as it was.
     pub(super) fn bots_for_the_file(&self) -> Vec<Bot> {
-        facts::bots_to_save(&self.bots.bots, &self.seal.bots, &self.seal.changed)
+        let mut file = facts::bots_to_save(&self.bots.bots, &self.seal.bots, &self.seal.changed);
+        for b in &mut file {
+            if self.seal_edit_waits(&b.id) {
+                self.seal_threads_since(b);
+            }
+        }
+        file
+    }
+
+    /// Whether an edit of bot `id` waits for the owner. The file keeps the edit till then, with
+    /// nothing in it of what an event started.
+    pub(super) fn seal_edit_waits(&self, id: &str) -> bool {
+        self.seal.changed.iter().any(|c| c.id == id)
+    }
+
+    /// What Trek's bot `edit` is an edit of got to work in since the edit was found is `edit`'s
+    /// too.
+    fn seal_threads_since(&self, edit: &mut Bot) {
+        let had = self.seal.had.iter().find(|b| b.id == edit.id);
+        if let (Some(had), Some(ran)) = (had, self.bot(&edit.id)) {
+            facts::threads_since(edit, had, ran);
+        }
     }
 
     pub(super) fn groups_for_the_file(&self) -> Vec<Group> {
@@ -550,8 +577,13 @@ impl Workspace {
             Waits::Changed(b) => {
                 self.seal.changed.retain(|x| x.id != b.id);
                 let had = self.bot(&b.id).cloned();
-                if let Some(now) = self.bot_mut(&b.id) {
-                    *now = facts::with_the_rest_of(b, now);
+                if let Some(had) = &had {
+                    let mut kept = facts::with_the_rest_of(b, had);
+                    self.seal_threads_since(&mut kept);
+                    facts::watch_afresh(&mut kept, had);
+                    if let Some(now) = self.bot_mut(&b.id) {
+                        *now = kept;
+                    }
                 }
                 if had.is_some_and(|h| facts::deciding(&h) != facts::deciding(b)) {
                     self.bot_access_moved(&b.id, cx);

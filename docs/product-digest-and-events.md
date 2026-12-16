@@ -100,33 +100,76 @@ grok.com by its owner.
 
 ## Phase 6: events that start work
 
-A bot can watch for something and start by itself when it happens. Each is a switch on the bot's
-page, off until it's turned on, and reads as a sentence: *When an error in **web** happens more than
-**50** times in an hour, do: …*
+A bot can start by itself when something happens. Each is a switch in the bot's settings, under
+**Starts by itself**, off until it's turned on, and reads as a sentence: *An error in **kite** has
+happened more than **50** times. Then Quill does this: …* The sentence after it is the owner's.
 
-| Event | Matches when | Read from |
-| --- | --- | --- |
-| A Sentry issue passes a number | An unresolved issue's count goes over what the owner picked | The Sentry connection, same calls as the digest |
-| A recruiter's email | Sender and subject look like one, by rules | Phase 4's mail reading |
-| A deadline | It's within 48 hours | Phase 3's calendars, reminders and school feeds |
-| A calendar conflict | Two events the owner is going to overlap | Phase 3's calendars |
+| Event | Matches when | Read from | Offered to a bot with |
+| --- | --- | --- | --- |
+| An error happens too often | An open error in one Sentry project has happened more times than the owner picked | Sentry's `search_issues`, the digest's own call | That Sentry connection |
+| A recruiter writes | The sender's name or address, or the subject, looks like one, by rules; lists of jobs and newsletters don't | One Gmail inbox the owner names: who wrote, the subject and when | That mailbox |
+| Something is due within 48 hours | Something due at school, a reminder with a date, or an event called a deadline | School feeds, Apple's Reminders and Calendar | Any of those |
+| Two things are at the same time | Two timed things in the next 7 days overlap, neither declined nor in a calendar the owner only follows | Apple's Calendar and school feeds | Either of those |
 
 ### What runs where
 
-Matching is ordinary code on this computer. No model runs, and nothing is spent, until something
-has matched. Then the bot starts in a thread of its own, with the owner's instruction for that event
-and the event itself quoted as data, at the access it has when the owner starts it.
+Trek looks every 15 minutes, on this computer, for each bot with a switch on. Looking and matching
+are ordinary code (`trek_core::bots::events`): no model runs and nothing is spent until something has
+matched. Nothing is asked for a bot that's paused, at its limit, that an edit made outside Trek waits
+for, or that may not start anything yet. The last has an exception: what a switch looks in is read
+once, to learn what's there already, when the switch was turned on or set to something else, or when
+the bot has it again. An inbox never is.
+
+Then the bot starts in a thread of its own, with what happened quoted and the owner's sentence after
+it.
+
+What leaves the computer is the question to Sentry or Google, with the sign-in the owner added, and
+then what the bot's own agent sends its provider, as in any of its threads. An email's text is never
+asked for; the first words of it that Google's summary of a conversation may have are dropped unread.
+
+### Once, and how often
+
+- **What matched is written down before the bot starts**, as a fingerprint, and is kept for longer
+  than it could match again (errors: the last 2,000 that matched, however long they were quiet). If it
+  can't be written down, nothing starts. So sleep, a restart or a crash never starts it twice; a crash
+  in the moment between costs that one start. When the bot's thread can't be made (its agent isn't one
+  a bot may run on, its folder is gone), neither what happened nor one of the day's starts is used up: it's tried again an
+  hour later.
+- **What's there when a switch is turned on doesn't count**, nor what's there after another project,
+  number or mailbox is picked, after a grant comes back, in a calendar or list the bot is given later,
+  or after the clock was more than an hour ahead.
+- **An inbox is the connection's name and the account it's signed in to**, as they were when the owner
+  turned it on, never its place in a list. Signed in to as someone else, or again where the sign-in
+  doesn't say who (so Trek can't tell it's the same), or removed or renamed, it's another inbox: the
+  switch goes off, the page says why, and the owner turns it on again for the one they want. While
+  it's signed out, nothing is read.
+- A deadline is known by its title, as some calendars give everything a new id each time. Moved by an
+  hour it's the same one, in two calendars it's one, and a reminder for every day starts one piece of
+  work, not one a day. A clash is known by its two titles; two of the same title that start together
+  are one thing in two calendars. An error is known by its project and its number there.
+- **What's found in one look is one piece of work**, whatever kinds it's of. Ten of a kind are named
+  and the rest counted.
+- **A bot starts at most 4 times a day** (1, 2, 4 or 8, as the owner picks), an hour apart, and never
+  while something an event started is still going or waits for the owner. What comes meanwhile is in the next, if
+  it's still so then: a deadline that has passed isn't.
+- With more than 100 matches at once, what's new among them can't be told: that's one piece of work,
+  then none until there are fewer, and the page says so. The first look at fewer only learns what's
+  there. The same goes for more than 200 events or overdue reminders, which is as many as macOS is
+  asked for at once. Of a mailbox the 200 newest conversations are looked at; the bot's activity says when there
+  were more.
 
 ### Threats, and what stops each
 
 | Threat | What stops it |
 | --- | --- |
-| One event starts work twice | Its id is written down before the bot starts, and kept for longer than the event can match. It's looked up after sleep, a restart and a crash alike. |
-| A flood after a week asleep | What matched since becomes one piece of work, and the rest of the hour's goes into the next. What was already there when a switch is turned on doesn't count. |
-| An event's words give orders | They're quoted, redacted as the digest is, and the thread asks about every edit and command. |
-| An event widens what a bot may do | The bot's access is read from its own settings, never from the event. Everything that always asks still asks. |
-| A source the bot wasn't given | An event is offered only where its bot has the grant it reads from, and stops matching when the grant goes. |
-| Work nobody asked for adds up | $5 a day for a bot and $15 for all, six Grok Bot runs an hour, two requests a day the chief of staff starts by itself. Pause staff stops the watching too. |
+| One event starts work twice | See above. |
+| A flood, or a week asleep | One piece of work, then an hour's wait and the day's limit. |
+| An event's words give orders | They're on one line each, quoted as someone else's, and redacted of keys and tokens; an error's title is redacted as the digest's are. The thread asks about every edit and command, and its title has only Trek's words. |
+| An event widens what a bot may do | The bot's access is read from its own settings. A thread an event started, or a fork of one, is held to Supervised, without the bot's own Allow rules, for as long as it exists, whatever is turned off or given later. No secret is used there unasked, and the bot learns nothing there for later. |
+| A source the bot wasn't given | An event is offered only where its bot was given what it reads. That's asked before the reading, after it and before the start; when the grant goes, the event rests. |
+| macOS asks the owner something out of nowhere | Reading never has it ask. What's missing is on the page. |
+| Work nobody asked for adds up | $5 a day for a bot and $15 for all hold before and after a reading, and stop what an event started when it reaches them. A bot that isn't on the staff has them here too, though its own conversations don't. What it used counts for the day after its switches are off. **Pause staff** and **Pause** stop the looking too. |
+| The chief of staff starts work by itself | Nothing here is offered to the staff's lead, and an event asks the staff nothing: it starts one bot's own thread. So no Grok Bot routine runs on one either. |
 
 ## Where it is
 
@@ -135,4 +178,7 @@ and the event itself quoted as data, at the access it has when the owner starts 
 | Rules, redaction, text, drafts | `crates/trek-core/src/staff/{digest,redact,drafts}.rs` |
 | Calls, schedule, sending | `crates/trek-app/src/workspace/staff_digest.rs` |
 | The Digest tab and the drafts | `crates/trek-app/src/bots/digest.rs` |
-| Tests | beside each, and `crates/trek-app/tests/staff_digest.rs` |
+| Events: rules, matching, what the bot is asked | `crates/trek-core/src/bots/events.rs` |
+| Events: reading and starting | `crates/trek-app/src/workspace/bot_events.rs` |
+| **Starts by itself** in a bot's settings | `crates/trek-app/src/bots/events.rs` |
+| Tests | beside each, and `crates/trek-app/tests/{staff_digest,bot_events}.rs` |

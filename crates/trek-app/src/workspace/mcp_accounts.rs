@@ -40,6 +40,8 @@ enum Step {
     Done {
         key: String,
         address: String,
+        /// It said itself whose it is ([`SignedIn::sure`]).
+        sure: bool,
         given: Vec<&'static Entry>,
     },
     Failed(String),
@@ -221,6 +223,7 @@ impl Workspace {
                         Step::Done {
                             key: kept,
                             address,
+                            sure,
                             given,
                         } => {
                             this.mcp_sign_ins.remove(&key);
@@ -229,6 +232,7 @@ impl Workspace {
                                 family: ask.family,
                                 key: kept,
                                 address,
+                                sure,
                                 from: ask.from.clone(),
                                 asked: ask.asked.clone(),
                                 given,
@@ -251,8 +255,23 @@ impl Workspace {
 
     /// Put a sign-in that came back into the connections, and check them.
     fn signed_in_account(&mut self, came: &SignedIn, cx: &mut Context<Self>) {
+        // Those on this very sign-in already stay whose they were.
+        let had: Vec<String> = (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.signed_in && s.sign_in_key() == came.key)
+            .map(|s| s.name.clone())
+            .collect();
         let left = mcp_accounts::adopt(&mut self.settings.tools.mcp_servers, came);
         let check = left.check.clone();
+        // A bot that looks in an inbox by itself does only while it's surely the same one: what
+        // the sign-in said counts, not whose it was meant to be.
+        let who = if came.sure { came.address.as_str() } else { "" };
+        let signed_in: Vec<String> = (self.settings.tools.mcp_servers.iter())
+            .filter(|s| s.is_http() && s.sign_in == came.key && !had.contains(&s.name))
+            .map(|s| s.name.clone())
+            .collect();
+        for name in signed_in {
+            self.events_signed_in(&name, who);
+        }
         self.settle_connections(left, cx);
         for name in check {
             mcp_remote::forget(&name);
@@ -393,6 +412,7 @@ impl Workspace {
                             family,
                             key,
                             address: account.address.clone(),
+                            sure: true,
                             from: account.connections.clone(),
                             asked: vec![entry],
                             given: vec![entry],
@@ -653,15 +673,15 @@ async fn sign_in(
             )
         })?;
     // Google says who it is with the sign-in; asked again should it ever not.
-    let address = match who.is_empty() {
-        false => who.to_string(),
-        true => mcp_oauth::google_account(&key, given[0].id)
-            .await
-            .unwrap_or_else(|| ask.address.clone()),
+    let said = match who.is_empty() {
+        false => Some(who.to_string()),
+        true => (mcp_oauth::google_account(&key, given[0].id).await)
+            .filter(|who| !who.trim().is_empty()),
     };
     Ok(Step::Done {
         key,
-        address,
+        sure: said.is_some(),
+        address: said.unwrap_or_else(|| ask.address.clone()),
         given,
     })
 }

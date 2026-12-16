@@ -86,8 +86,9 @@ impl Workspace {
             return;
         };
         // Nothing is learned on the staff's work: an answer from outside could say what to
-        // remember, and every later thread of the bot's would start from it.
-        if self.staff().whose(thread).is_some() {
+        // remember, and every later thread of the bot's would start from it. Nor where an event
+        // started it.
+        if self.staff().whose(thread).is_some() || self.event_thread(thread) {
             return;
         }
         let items = self.bot_transcript(thread);
