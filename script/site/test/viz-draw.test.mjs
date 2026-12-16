@@ -38,7 +38,7 @@ const SET_UP = `(async () => {
     const host = document.getElementById('host');
     host.style.width = width + 'px';
     const wrong = [];
-    for (const { block, says, viz, notes, whole } of list) {
+    const draw = ({ block, says, viz, notes, whole }) => {
       const start = performance.now();
       const node = card(viz, { width: width - 30, notes, whole, source: block });
       host.replaceChildren(node);
@@ -57,9 +57,14 @@ const SET_UP = `(async () => {
       look('a mark picked');
       const data = node.querySelector('[data-view=data]');
       if (data) { data.click(); look('its data'); }
-      const took = performance.now() - start;
-      if (took > 1000) bad.push('took ' + Math.round(took) + ' ms');
-      if (bad.length) wrong.push(bad.join('; ') + ' at ' + width + ' px: ' + block);
+      return { bad, took: performance.now() - start };
+    };
+    for (const one of list) {
+      let { bad, took } = draw(one);
+      // A machine that stalls (CI's do, for seconds) makes one drawing late; a slow one is slow twice.
+      if (took > 1000) ({ bad, took } = draw(one));
+      if (took > 1000) bad.push('took ' + Math.round(took) + ' ms, twice');
+      if (bad.length) wrong.push(bad.join('; ') + ' at ' + width + ' px: ' + one.block);
     }
     return wrong;
   };
