@@ -325,19 +325,21 @@ impl Composer {
             )
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(theme.foreground.opacity(0.85))
                     .child(text),
             )
+            // Right after the words: the controls at the end aren't the same width in each row, so
+            // names there would stand unevenly.
+            .children(from.map(|name| sender_label(("queue-from", ix), &name, muted)))
+            .child(div().flex_1())
             .when(images > 0 && !compact, |el| {
                 el.child(div().flex_none().text_color(muted).child(format!(
                     "{images} image{}",
                     if images == 1 { "" } else { "s" }
                 )))
             })
-            .children(from.map(|name| sender_label(("queue-from", ix), &name, muted)))
             // Shown with the pointer on the row; laid out always, so nothing moves as it comes.
             .child(
                 h_flex()
