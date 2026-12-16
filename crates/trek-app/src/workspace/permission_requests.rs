@@ -434,13 +434,14 @@ impl Workspace {
 
     /// The card's value: into the private file, and the agent told where. The transcript says the
     /// name was given; the value stays out of it, and comes out of whatever the agent prints.
-    pub(super) fn secret_answer(
+    /// Whether it was saved: if not, the agent has been told to carry on without it.
+    pub(crate) fn secret_answer(
         &mut self,
         id: &str,
         request_id: &str,
         value: &str,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let value = value.trim();
         let name = self.live.get(id).and_then(|l| {
             l.permissions
@@ -452,12 +453,13 @@ impl Workspace {
                 })
         });
         let Some(name) = name.filter(|_| !value.is_empty()) else {
-            return;
+            return false;
         };
         let reply = ASKS.lock().unwrap().remove(request_id);
         let saved = session_secrets::save(id, &name, value);
+        let kept = saved.is_ok();
         let Some(live) = self.live.get_mut(id) else {
-            return;
+            return kept;
         };
         live.settle_prompt(request_id);
         live.revision += 1;
@@ -495,6 +497,7 @@ impl Workspace {
         }
         self.persist_items(id, cx);
         cx.notify();
+        kept
     }
 }
 

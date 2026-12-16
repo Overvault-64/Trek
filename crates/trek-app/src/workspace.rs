@@ -8833,7 +8833,8 @@ impl Workspace {
             .is_some_and(|p| matches!(p.prompt, Some(trek_agents::Prompt::Secret { .. })));
         if is_secret {
             let value = answers.first().map(|(_, value)| value.as_str());
-            return self.secret_answer(id, request_id, value.unwrap_or_default(), cx);
+            self.secret_answer(id, request_id, value.unwrap_or_default(), cx);
+            return;
         }
         let questions = self
             .live

@@ -309,6 +309,9 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     var pendingSwitch: PendingSwitch? = nil
     /// Till when (ms) Muse may message it without a card each time.
     var museUntil: Int64? = nil
+    /// It waits for a secret (`secret_answer`): the request, to give it from here. From a Trek
+    /// that can't take one, what its `needs` says (`SecretWords.tidied`).
+    var secret: SecretAsk? = nil
 }
 
 /// The approval behind a row's `needs`.
@@ -1058,6 +1061,9 @@ nonisolated enum AnswerResponse {
     case approval(Decision, read: Bool = false)
     case questions([QuestionAnswer])
     case plan(approve: Bool, feedback: String?)
+    /// A secret the agent asked for; nil declines. It goes only over an encrypted link
+    /// (`HostLink.request`), and is never held for later.
+    case secret(SecretValue?)
 
     var json: [String: Any] {
         switch self {
@@ -1066,6 +1072,8 @@ nonisolated enum AnswerResponse {
             ["kind": "questions", "answers": qa.map { ["question": $0.question, "answer": $0.answer] }]
         case .plan(let approve, let feedback):
             ["kind": "plan", "approve": approve, "feedback": feedback ?? NSNull()]
+        case .secret(let value):
+            value.map { ["kind": "secret", "value": $0.reveal()] } ?? ["kind": "secret"]
         }
     }
 }

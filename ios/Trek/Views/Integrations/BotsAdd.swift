@@ -233,6 +233,7 @@ struct ConnectBotView: View {
                     }
                 }
                 .disabled(!canCheck || checking)
+                PairAgainRow(link: link)
                 if let page = platform.credentialPage.flatMap(URL.init(string:)) {
                     Link(platform.signsIn == true ? "Get \(platform.name)" : "Get one", destination: page)
                 }

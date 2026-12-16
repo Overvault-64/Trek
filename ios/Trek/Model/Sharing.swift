@@ -250,6 +250,7 @@ extension ClientMessage {
             case .approval: return nil
             case .questions: return .thread(tid)
             case .plan(_, let feedback): return (feedback ?? "").isEmpty ? nil : .thread(tid)
+            case .secret(let value): return value == nil ? nil : .thread(tid)
             }
         case .turnAction(let tid, _, .retry, _, _):
             // Asked again: the conversation goes to the agent once more.

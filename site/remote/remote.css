@@ -1217,6 +1217,43 @@ textarea.input {
   flex: none;
 }
 
+/* A secret an agent asks for: its name, why, and a field that hides what's typed. */
+.card.secret p {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+.secret-name {
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.secret-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.secret-field .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.card.secret pre.secret-shown {
+  margin-bottom: 8px;
+  max-height: 96px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.secret-note {
+  color: var(--caution);
+}
+
 .pinned-ask {
   margin: 0 0 8px;
   max-height: 46vh;

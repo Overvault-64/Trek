@@ -165,6 +165,8 @@ nonisolated enum DraftFile {
 struct HeldMessage {
     var text: String
     var photos: [PickedPhoto] = []
+    /// Typed under a secret's card: not kept on disk when it comes back either.
+    var offDisk = false
 }
 
 /// The words for a message that didn't go.
