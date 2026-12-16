@@ -416,26 +416,32 @@ fn thread_tools_reach_only_threads_the_agent_started() {
                 .contains("didn't start")
         );
         assert!(
-            trek.update(cx, |ws, cx| ws.send_to_thread(&other, &new, Some("hi"), None, cx))
-                .unwrap_err()
-                .contains("didn't start")
+            trek.update(cx, |ws, cx| ws.send_to_thread(
+                &other,
+                &new,
+                Some("hi"),
+                None,
+                cx
+            ))
+            .unwrap_err()
+            .contains("didn't start")
         );
         // Nor can the starter reach a thread of the user's it didn't start.
         assert!(
-            trek.update(cx, |ws, cx| ws.send_to_thread(&id, &other, Some("hi"), None, cx))
-                .unwrap_err()
-                .contains("didn't start")
+            trek.update(cx, |ws, cx| ws.send_to_thread(
+                &id,
+                &other,
+                Some("hi"),
+                None,
+                cx
+            ))
+            .unwrap_err()
+            .contains("didn't start")
         );
         // While it works, a follow-up can wait for its turn to end.
         let sent = trek
             .update(cx, |ws, cx| {
-                ws.send_to_thread(
-                    &id,
-                    &new,
-                    Some("and then the docs"),
-                    Some("after_turn"),
-                    cx,
-                )
+                ws.send_to_thread(&id, &new, Some("and then the docs"), Some("after_turn"), cx)
             })
             .unwrap();
         assert!(sent["note"].as_str().unwrap().contains("waits"), "{sent}");
@@ -459,7 +465,9 @@ fn thread_tools_reach_only_threads_the_agent_started() {
             ws.reload(cx);
         });
         let refused = trek
-            .update(cx, |ws, cx| ws.send_to_thread(&id, &new, Some("hi"), None, cx))
+            .update(cx, |ws, cx| {
+                ws.send_to_thread(&id, &new, Some("hi"), None, cx)
+            })
             .unwrap_err();
         assert!(
             refused.contains("only message threads you started"),

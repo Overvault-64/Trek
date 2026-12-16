@@ -1983,9 +1983,10 @@ impl Composer {
                         .text_color(theme.foreground.opacity(0.85))
                         .child(text),
                 )
-                .children(
-                    (q.from.as_ref()).map(|f| queue::sender_label(&f.name, theme.muted_foreground)),
-                )
+                .children(q.from.as_ref().map(|f| {
+                    let id = ("limit-queued-from", ix);
+                    queue::sender_label(id, &f.name, theme.muted_foreground)
+                }))
                 .when(!compact, |el| {
                     el.child(
                         div()

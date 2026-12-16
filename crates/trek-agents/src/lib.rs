@@ -3742,6 +3742,25 @@ IF EXIST "%NPM_PREFIX_NPX_CLI_JS%" (
 "%NODE_EXE%" "%NPX_CLI_JS%" %*
 "#;
 
+    /// Another agent's message is sent into a turn only where it can't be turned down.
+    #[test]
+    fn only_agents_that_never_turn_a_message_down_take_one_mid_turn() {
+        for agent in [
+            AgentId::ClaudeCode,
+            AgentId::Codex,
+            AgentId::Direct("mock".into()),
+        ] {
+            assert!(takes_messages_mid_turn(&agent), "{agent:?}");
+        }
+        for agent in [
+            AgentId::OpenCode,
+            AgentId::Droid,
+            AgentId::Acp("cursor".into()),
+        ] {
+            assert!(!takes_messages_mid_turn(&agent), "{agent:?}");
+        }
+    }
+
     #[test]
     fn npms_own_shim_is_read_for_its_script_and_a_global_npm() {
         let dir = Path::new(r"C:\nvm4w\nodejs");

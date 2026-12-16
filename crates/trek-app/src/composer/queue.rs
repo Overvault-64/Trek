@@ -62,8 +62,10 @@ struct Row {
 }
 
 /// Whose a message is that the user didn't write: the thread its sender was, by its name then.
-pub(super) fn sender_label(name: &str, muted: Hsla) -> AnyElement {
+pub(super) fn sender_label(id: impl Into<ElementId>, name: &str, muted: Hsla) -> AnyElement {
     div()
+        .id(id)
+        .test_support()
         .flex_none()
         .max_w(px(180.))
         .truncate()
@@ -335,7 +337,7 @@ impl Composer {
                     if images == 1 { "" } else { "s" }
                 )))
             })
-            .children(from.map(|name| sender_label(&name, muted)))
+            .children(from.map(|name| sender_label(("queue-from", ix), &name, muted)))
             // Shown with the pointer on the row; laid out always, so nothing moves as it comes.
             .child(
                 h_flex()
