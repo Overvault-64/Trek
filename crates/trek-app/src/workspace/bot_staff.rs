@@ -22,7 +22,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use trek_core::bots::{self, Author, Bot, Message, Platform};
 use trek_core::permission_rules::RuleAction;
-use trek_core::secrets::audit::Integrity;
 use trek_core::settings::FollowUp;
 use trek_core::staff::bus::{self, ALL, Guard, LEAD_ROLE, LeadStage, Member, Staff, Stage};
 use trek_core::staff::trail::{self, Entry, Kind};
@@ -72,10 +71,8 @@ pub struct StaffState {
     refused: Option<String>,
     /// Requests stopped while the store was locked, and why: the staff is read again once it opens.
     stopped: Vec<(String, String)>,
-    /// The trail's newest entries, newest first, as last read, and whether more was written since.
-    trail: Option<(Vec<Entry>, Integrity)>,
-    trail_old: bool,
-    trail_reading: bool,
+    /// The trail, as last read ([`Workspace::staff_trail`]).
+    pub(super) trail: super::kept_log::KeptLog<Entry>,
     /// The product digest's work (`super::staff_digest`).
     pub(super) digest: super::staff_digest::DigestState,
 }
@@ -241,48 +238,7 @@ impl Workspace {
         if !e.to.is_empty() {
             e.to_name = self.staff_name(&e.to);
         }
-        // With what's secret now: by the time it's written, a quit has let go of them.
-        let known = trek_core::session_secrets::known();
-        for text in [&mut e.text, &mut e.why] {
-            trek_core::session_secrets::scrub_string(text, &known);
-        }
-        writer::later(move || {
-            if let Err(err) = trail::append(e) {
-                tracing::warn!("couldn't write the staff's trail: {err}");
-            }
-        });
-        // Read again when it's next shown: the newest lines, as they are on disk.
-        self.bots.staff.trail_old = true;
-    }
-
-    /// The trail's newest entries, newest first, and whether it's as Trek left it: read here and
-    /// now, for tests.
-    #[doc(hidden)]
-    pub fn staff_trail(&mut self) -> (Vec<Entry>, Integrity) {
-        trail::read(trail::MAX_READ)
-    }
-
-    /// The same, for the page: as last read, and read again off the main thread (it's checked
-    /// against the Keychain) when more was written. `None`: it's being read for the first time.
-    pub fn staff_trail_shown(&mut self, cx: &mut Context<Self>) -> Option<(Vec<Entry>, Integrity)> {
-        let s = &mut self.bots.staff;
-        if (s.trail.is_none() || s.trail_old) && !s.trail_reading {
-            s.trail_old = false;
-            s.trail_reading = true;
-            let read = cx
-                .background_executor()
-                .spawn(async { trail::read(trail::MAX_READ) });
-            cx.spawn(async move |this, cx| {
-                let read = read.await;
-                let _ = this.update(cx, |ws, cx| {
-                    ws.bots.staff.trail = Some(read);
-                    ws.bots.staff.trail_reading = false;
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        self.bots.staff.trail.clone()
+        trail::note(e);
     }
 
     // ---------- who is on it ----------

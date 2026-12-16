@@ -318,12 +318,24 @@ pub enum Session {
     Locked,
 }
 
+/// It asks the Keychain: off the window's thread.
 pub fn session() -> Session {
     match crate::keychain::read(SESSION) {
         crate::keychain::Lookup::Found(s) if !s.trim().is_empty() => Session::Kept,
         crate::keychain::Lookup::Locked => Session::Locked,
         _ => Session::None,
     }
+}
+
+/// [`session`] as the Keychain last said it, without asking again: for the window's thread.
+/// `None` before the first time.
+pub fn session_seen() -> Option<Session> {
+    use crate::keychain::Seen;
+    Some(match crate::keychain::seen(SESSION)? {
+        Seen::Saved => Session::Kept,
+        Seen::Locked => Session::Locked,
+        Seen::Missing => Session::None,
+    })
 }
 
 /// Forget the session (Trek's copy).

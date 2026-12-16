@@ -13,13 +13,14 @@
 //! Lines older than a year go, from the front (`RETENTION_DAYS`): the chain still holds from the
 //! first line kept.
 
-use crate::keychain::Lookup;
+use crate::keychain::{Lookup, later};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The Keychain's name for the newest line's hash, in the user's own data folder.
 pub const HEAD_ACCOUNT: &str = "audit:connections";
@@ -191,8 +192,34 @@ fn head(newest: Option<&str>) -> Lookup {
     here
 }
 
-/// Add `event` (its `at` and `prev` are filled in). Values in its text are taken out first. When the
-/// last line isn't the one Trek wrote, a line saying so goes before it.
+/// How many lines were added since Trek started.
+static ADDED: AtomicU64 = AtomicU64::new(0);
+
+/// Goes up with every line added, at once: what was read of the log before is old then.
+pub fn revision() -> u64 {
+    ADDED.load(Ordering::SeqCst)
+}
+
+/// Add `event` without waiting for it: it's written after the ones before it, off this thread
+/// (`keychain::later`), and whoever reads the log reads it too.
+pub fn note(mut event: Event) {
+    if event.at == 0 {
+        event.at = chrono::Utc::now().timestamp_millis();
+    }
+    // With what's secret now: by the time it's written, a quit may have let go of it.
+    scrub(&mut event);
+    later::push(move || {
+        if let Err(e) = append(event) {
+            tracing::warn!("couldn't write the connections audit log: {e}");
+        }
+    });
+    // After it's queued: a read that begins at this count waits for the line.
+    ADDED.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Add `event` (its `at`, when unset, and `prev` are filled in). Values in its text are taken out
+/// first. When the last line isn't the one Trek wrote, a line saying so goes before it. It asks the
+/// Keychain: off the window's thread, where [`note`] is for.
 pub fn append(event: Event) -> std::io::Result<()> {
     let mut last = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     trek_private::create_dir(&dir())?;
@@ -226,6 +253,14 @@ fn newest(text: &str) -> Option<String> {
     text.lines().rfind(|l| !l.trim().is_empty()).map(hash)
 }
 
+/// Take what's secret out of `event`'s words.
+fn scrub(event: &mut Event) {
+    let known = crate::session_secrets::known();
+    for text in [&mut event.command, &mut event.detail] {
+        crate::session_secrets::scrub_string(text, &known);
+    }
+}
+
 /// Write one line, after whatever is there: its hash. `trusted`: the end the Keychain vouches for
 /// while it's written, where that isn't the line before it.
 fn write(mut event: Event, trusted: Option<String>) -> std::io::Result<String> {
@@ -235,10 +270,7 @@ fn write(mut event: Event, trusted: Option<String>) -> std::io::Result<String> {
     if event.at == 0 {
         event.at = chrono::Utc::now().timestamp_millis();
     }
-    let known = crate::session_secrets::known();
-    for text in [&mut event.command, &mut event.detail] {
-        crate::session_secrets::scrub_string(text, &known);
-    }
+    scrub(&mut event);
     let line = serde_json::to_string(&event).map_err(std::io::Error::other)?;
     let cutoff = event.at - RETENTION_DAYS * 86_400_000;
     let stale = existing
@@ -290,6 +322,7 @@ pub enum Integrity {
 
 /// The newest `limit` events, newest first, and whether the log holds together.
 pub fn read(limit: usize) -> (Vec<Event>, Integrity) {
+    later::settle();
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let integrity = whole(&lines, 0);
@@ -306,6 +339,7 @@ pub fn read(limit: usize) -> (Vec<Event>, Integrity) {
 /// log holds together: what Trek's record of spending starts from (`payments::limits`), which
 /// mustn't stop at [`MAX_READ`] lines.
 pub fn since(at: i64) -> (Vec<Event>, Integrity) {
+    later::settle();
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let integrity = whole(&lines, at);
@@ -361,6 +395,7 @@ fn whole(lines: &[&str], at: i64) -> Integrity {
 
 /// Every event as CSV, oldest first, for the user to keep.
 pub fn csv() -> String {
+    later::settle();
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let mut out = String::from(
         "time,event,project,thread,agent,machine,references,mode,command,by,detail,merchant,merchant_url,amount,currency,provider_request_id,card\n",

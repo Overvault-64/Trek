@@ -370,6 +370,7 @@ fn a_plugin_too_big_to_seal_says_so_and_waits() {
             std::fs::write(dir.join(format!("ui/{i}.json")), "{}").unwrap();
         }
         cx.update(|cx| trek_app::plugins::reread(&trek.ws, cx));
+        cx.run_until_parked();
         cx.update(|cx| allow("big", &trek.ws, cx));
         cx.update(|cx| {
             assert!(!trek_app::plugins::running("big", cx));
@@ -399,6 +400,7 @@ fn an_allowed_plugin_s_logic_edited_since_doesn_t_run_before_it_asks_again() {
         let main = |v: u32| format!("trek.command(\"go\", () => trek.state.set({{ v: {v} }}));\n");
         std::fs::write(dir.join("main.js"), main(1)).unwrap();
         cx.update(|cx| trek_app::plugins::reread(&trek.ws, cx));
+        cx.run_until_parked();
         cx.update(|cx| allow("nosy", &trek.ws, cx));
         let ws = trek.ws.clone();
         let go = |cx: &mut TestAppContext| {
@@ -420,6 +422,7 @@ fn an_allowed_plugin_s_logic_edited_since_doesn_t_run_before_it_asks_again() {
         std::fs::write(dir.join("main.js"), main(2)).unwrap();
         assert_eq!(go(cx), Some(1), "the edited logic didn't run");
         cx.update(|cx| trek_app::plugins::reread(&trek.ws, cx));
+        cx.run_until_parked();
         cx.update(|cx| assert!(!trek_app::plugins::running("nosy", cx), "it asks again"));
     });
 }

@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use trek_core::settings::Settings;
-use trek_passkeys::vault::{Entry, Vault};
+use trek_passkeys::vault::{Entry, Vault, VaultError};
 use zeroize::Zeroizing;
 
 /// How long a password shown in the list stays shown.
@@ -69,6 +69,8 @@ struct Editing {
     username: Entity<InputState>,
     password: Entity<InputState>,
     note: Entity<InputState>,
+    /// Being saved: its key is in the Keychain, which can take seconds.
+    saving: bool,
 }
 
 impl Page {
@@ -155,13 +157,15 @@ impl SettingsView {
         self.passwords.reading = Some(task);
     }
 
-    /// Ask for Touch ID or the password (`reason`), then run `then` on the main thread.
-    fn passwords_verified(
+    /// Ask for Touch ID or the password (`reason`), `read` what it's for off the window's thread,
+    /// then run `then` with it there. What can't be read is said on the page.
+    fn passwords_verified<T: Send + 'static>(
         &mut self,
         id: &str,
         reason: String,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        read: impl FnOnce(&Vault) -> Result<T, VaultError> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         let Some(auth) = trek_passkeys::platform() else {
             return;
@@ -176,11 +180,19 @@ impl SettingsView {
             let _ = tx.send_blocking(auth.verify(&reason));
         });
         cx.spawn(async move |this, cx| {
-            let ok = matches!(rx.recv().await, Ok(Ok(())));
+            let found = match rx.recv().await {
+                Ok(Ok(())) => {
+                    let read = cx.background_spawn(async move { read(&Vault::default()) });
+                    Some(read.await)
+                }
+                _ => None,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.passwords.verifying = None;
-                if ok {
-                    then(this, cx);
+                match found {
+                    Some(Ok(found)) => then(this, found, cx),
+                    Some(Err(e)) => this.passwords.said = Some((e.to_string(), true)),
+                    None => {}
                 }
                 cx.notify();
             });
@@ -195,8 +207,10 @@ impl SettingsView {
             entry.username,
             entry.site()
         );
-        self.passwords_verified(&entry.id.clone(), reason, cx, move |this, cx| {
-            if let Ok(Some(pw)) = Vault::default().password(&id) {
+        let its = id.clone();
+        let read = move |vault: &Vault| vault.password(&its);
+        self.passwords_verified(&entry.id.clone(), reason, cx, read, move |this, pw, cx| {
+            if let Some(pw) = pw {
                 this.passwords.shown = Some((id, pw, Instant::now()));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SHOWN_FOR).await;
@@ -224,8 +238,9 @@ impl SettingsView {
             entry.username,
             entry.site()
         );
-        self.passwords_verified(&entry.id.clone(), reason, cx, move |this, _| {
-            if let Ok(Some(pw)) = Vault::default().password(&id) {
+        let read = move |vault: &Vault| vault.password(&id);
+        self.passwords_verified(&entry.id.clone(), reason, cx, read, move |this, pw, _| {
+            if let Some(pw) = pw {
                 copy_concealed(&pw);
                 this.passwords.said = Some((
                     "Password copied. It leaves the clipboard in a minute.".into(),
@@ -243,36 +258,43 @@ impl SettingsView {
             entry.site()
         );
         let handle = window.window_handle();
-        self.passwords_verified(&entry.id.clone(), reason, cx, move |this, cx| {
-            let vault = Vault::default();
-            let (Ok(Some(pw)), Ok(note)) = (vault.password(&entry.id), vault.note(&entry.id))
-            else {
-                return;
-            };
-            let note = note.unwrap_or_default();
-            let _ = handle.update(cx, |_, window, cx| {
-                let mut field = |value: &str, masked: bool, cx: &mut App| {
-                    let value = value.to_string();
-                    cx.new(|cx| {
-                        let mut s = InputState::new(window, cx).masked(masked);
-                        s.set_value(value, window, cx);
-                        s
-                    })
+        let its = entry.id.clone();
+        let read = move |vault: &Vault| Ok((vault.password(&its)?, vault.note(&its)?));
+        self.passwords_verified(
+            &entry.id.clone(),
+            reason,
+            cx,
+            read,
+            move |this, kept, cx| {
+                let (Some(pw), note) = kept else {
+                    return;
                 };
-                let editing = Editing {
-                    id: entry.id.clone(),
-                    origin: field(&entry.origin, false, cx),
-                    username: field(&entry.username, false, cx),
-                    password: field(&pw, true, cx),
-                    note: field(&note, false, cx),
-                };
-                this.passwords.editing = Some(editing);
-            });
-        });
+                let note = note.unwrap_or_default();
+                let _ = handle.update(cx, |_, window, cx| {
+                    let mut field = |value: &str, masked: bool, cx: &mut App| {
+                        let value = value.to_string();
+                        cx.new(|cx| {
+                            let mut s = InputState::new(window, cx).masked(masked);
+                            s.set_value(value, window, cx);
+                            s
+                        })
+                    };
+                    let editing = Editing {
+                        id: entry.id.clone(),
+                        origin: field(&entry.origin, false, cx),
+                        username: field(&entry.username, false, cx),
+                        password: field(&pw, true, cx),
+                        note: field(&note, false, cx),
+                        saving: false,
+                    };
+                    this.passwords.editing = Some(editing);
+                });
+            },
+        );
     }
 
     fn passwords_save_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(e) = self.passwords.editing.as_ref() else {
+        let Some(e) = self.passwords.editing.as_ref().filter(|e| !e.saving) else {
             return;
         };
         let read = |s: &Entity<InputState>, cx: &App| s.read(cx).value().to_string();
@@ -283,22 +305,52 @@ impl SettingsView {
             self.passwords.said = Some(("A saved password can't be empty.".into(), true));
             return cx.notify();
         }
-        match Vault::default().edit(
-            &id,
-            &origin,
-            &username,
-            &password,
-            &note,
-            trek_passkeys::now(),
-        ) {
-            Ok(_) => {
-                self.passwords.editing = None;
-                self.passwords.said = None;
-                self.passwords_refresh(cx);
-            }
-            Err(e) => self.passwords.said = Some((e.to_string(), true)),
+        if let Some(e) = self.passwords.editing.as_mut() {
+            e.saving = true;
         }
+        let its = id.clone();
+        let saved = cx.background_spawn(async move {
+            let now = trek_passkeys::now();
+            Vault::default().edit(&its, &origin, &username, &password, &note, now)
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update(cx, |this, cx| {
+                // The one it's for, unless it was closed or another opened meanwhile.
+                let mut editing = this.passwords.editing.take_if(|e| e.id == id);
+                match saved {
+                    Ok(_) => {
+                        this.passwords.said = None;
+                        this.passwords_refresh(cx);
+                    }
+                    Err(e) => {
+                        if let Some(mut e) = editing.take() {
+                            e.saving = false;
+                            this.passwords.editing = Some(e);
+                        }
+                        this.passwords.said = Some((e.to_string(), true));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
+    }
+
+    fn passwords_remove(&mut self, id: String, cx: &mut Context<Self>) {
+        let gone = cx.background_spawn(async move { Vault::default().remove(&id) });
+        cx.spawn(async move |this, cx| {
+            let gone = gone.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(e) = gone {
+                    this.passwords.said = Some((format!("It wasn't deleted: {e}"), true));
+                }
+                this.passwords_refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn passwords_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -310,7 +362,7 @@ impl SettingsView {
             .map_or(0, Vec::len);
         let reason = format!("export {count} saved passwords as plain text");
         let handle = window.window_handle();
-        self.passwords_verified("export", reason, cx, move |_, cx| {
+        self.passwords_verified("export", reason, cx, |_| Ok(()), move |_, (), cx| {
             let dir = std::env::var_os("HOME")
                 .map(|h| PathBuf::from(h).join("Downloads"))
                 .filter(|d| d.is_dir())
@@ -497,7 +549,8 @@ impl SettingsView {
                                     Button::new("password-edit-save")
                                         .small()
                                         .primary()
-                                        .label("Save")
+                                        .label(if ed.saving { "Saving…" } else { "Save" })
+                                        .disabled(ed.saving)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.passwords_save_edit(cx)
                                         })),
@@ -699,13 +752,9 @@ fn confirm_delete(
                                 .with_variant(gpui_kit::component::button::ButtonVariant::Danger)
                                 .label("Delete")
                                 .on_click(move |_, _, cx| {
-                                    if let Err(e) = Vault::default().remove(&id) {
-                                        tracing::warn!("passwords: couldn't delete: {e}");
-                                    }
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.passwords_refresh(cx);
-                                        cx.notify()
-                                    });
+                                    let id = id.clone();
+                                    let _ =
+                                        view.update(cx, |this, cx| this.passwords_remove(id, cx));
                                 }),
                         ),
                     ),

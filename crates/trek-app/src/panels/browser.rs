@@ -5992,15 +5992,23 @@ impl BrowserPanel {
                 else {
                     anyhow::bail!("browser passwords-add <origin> <user name> <password>");
                 };
-                trek_passkeys::vault::Vault::default()
-                    .save(origin, username, password, trek_passkeys::now())
-                    .map_err(|e| anyhow::anyhow!("browser passwords-add: {e}"))?;
+                trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
+                    trek_passkeys::vault::Vault::default().save(
+                        origin,
+                        username,
+                        password,
+                        trek_passkeys::now(),
+                    )
+                })
+                .map_err(|e| anyhow::anyhow!("browser passwords-add: {e}"))?;
                 crate::settings_view::passwords::list_changed();
             }
             // `passwords-clear`: forget every saved password (a check's clean start).
             #[cfg(target_os = "macos")]
             "passwords-clear" => {
-                trek_passkeys::vault::Vault::default().destroy();
+                trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
+                    trek_passkeys::vault::Vault::default().destroy()
+                });
                 crate::settings_view::passwords::list_changed();
                 for t in self.passwords.tabs.values_mut() {
                     t.offers.clear();
@@ -6026,7 +6034,10 @@ impl BrowserPanel {
             "passkey-delete" => {
                 let store = trek_passkeys::Store::default();
                 for p in store.for_site(arg.trim()).map_err(anyhow::Error::msg)? {
-                    trek_passkeys::delete(&store, &p.id).map_err(anyhow::Error::msg)?;
+                    trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
+                        trek_passkeys::delete(&store, &p.id)
+                    })
+                    .map_err(anyhow::Error::msg)?;
                 }
             }
             // Bring tab `<id>` to the front.

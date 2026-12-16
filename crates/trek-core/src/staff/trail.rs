@@ -4,12 +4,14 @@
 //! carrying the hash of the one before, the newest line's hash in the Keychain, secrets taken
 //! out, a year kept, never sent anywhere. Changed outside Trek, it says so from then on.
 
+use crate::keychain::later;
 use crate::secrets::audit::{self, Integrity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The Keychain's name for `what` the staff keeps there, in this data folder: the newest line's
 /// hash ([`head_account`]), or the state's ([`super::bus::seal_account`]).
@@ -127,9 +129,34 @@ pub fn file() -> PathBuf {
 /// One writer at a time, in this process, and the hash of the last line it wrote, by file.
 static WRITING: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
+/// How many lines were added since Trek started.
+static ADDED: AtomicU64 = AtomicU64::new(0);
+
+/// Goes up with every line added, at once: what was read of the trail before is old then.
+pub fn revision() -> u64 {
+    ADDED.load(Ordering::SeqCst)
+}
+
+/// Add `entry` without waiting for it: it's written after the ones before it, off this thread
+/// (`keychain::later`), and whoever reads the trail reads it too.
+pub fn note(mut entry: Entry) {
+    if entry.at == 0 {
+        entry.at = chrono::Utc::now().timestamp_millis();
+    }
+    // With what's secret now: by the time it's written, a quit may have let go of it.
+    scrub(&mut entry);
+    later::push(move || {
+        if let Err(e) = append(entry) {
+            tracing::warn!("couldn't write the staff's trail: {e}");
+        }
+    });
+    // After it's queued: a read that begins at this count waits for the line.
+    ADDED.fetch_add(1, Ordering::SeqCst);
+}
+
 /// Add `entry` (its `at`, when unset, and `prev` are filled in), secrets taken out. When the last
 /// line isn't the one Trek wrote, a line saying so goes first: going on from a changed trail would
-/// make it whole again.
+/// make it whole again. It asks the Keychain: off the window's thread, where [`note`] is for.
 pub fn append(entry: Entry) -> std::io::Result<()> {
     let mut last = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     trek_private::create_dir(&dir())?;
@@ -158,6 +185,14 @@ pub fn append(entry: Entry) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Take what's secret out of `entry`'s words.
+fn scrub(entry: &mut Entry) {
+    let known = crate::session_secrets::known();
+    for text in [&mut entry.text, &mut entry.why] {
+        crate::session_secrets::scrub_string(text, &known);
+    }
+}
+
 /// Write one line, after whatever is there: its hash.
 fn write(mut entry: Entry) -> std::io::Result<String> {
     let path = file();
@@ -170,9 +205,8 @@ fn write(mut entry: Entry) -> std::io::Result<String> {
     if entry.at == 0 {
         entry.at = chrono::Utc::now().timestamp_millis();
     }
-    let known = crate::session_secrets::known();
+    scrub(&mut entry);
     for text in [&mut entry.text, &mut entry.why] {
-        crate::session_secrets::scrub_string(text, &known);
         if text.chars().count() > TEXT_KEPT {
             *text = text.chars().take(TEXT_KEPT).collect::<String>() + "…";
         }
@@ -205,7 +239,7 @@ fn write(mut entry: Entry) -> std::io::Result<String> {
 
 /// The newest `limit` entries, newest first, and whether the trail holds together.
 pub fn read(limit: usize) -> (Vec<Entry>, Integrity) {
-    super::writer::flush();
+    later::settle();
     // Never between a line and its hash.
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let text = std::fs::read_to_string(file()).unwrap_or_default();
@@ -230,7 +264,7 @@ pub fn read(limit: usize) -> (Vec<Entry>, Integrity) {
 
 /// Every entry as CSV, oldest first, for the owner to keep.
 pub fn csv() -> String {
-    super::writer::flush();
+    later::settle();
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let mut out = String::from("time,event,from,to,words_from,text,why,request,task\n");
     for e in text

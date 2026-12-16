@@ -319,14 +319,17 @@ pub fn account(bot: &str) -> String {
     format!("bot-muse:{bot}")
 }
 
-/// Save bot `bot`'s keys in the keychain, and have them cut from anything that leaves Trek.
-pub fn save_keys(bot: &str, keys: &Keys) -> anyhow::Result<()> {
+/// Bot `bot`'s keys are `keys` from now (`super::store_keys` saves them), and they're cut from
+/// anything that leaves Trek.
+pub fn set_keys(bot: &str, keys: &Keys) -> anyhow::Result<()> {
     remember(keys);
-    crate::keychain::write(&account(bot), &serde_json::to_string(keys)?)
+    crate::keychain::copy::set(&account(bot), Some(&serde_json::to_string(keys)?));
+    Ok(())
 }
 
+/// From memory, once `super::fetch_keys` has read them.
 pub fn read_keys(bot: &str) -> Option<Keys> {
-    let text = crate::keychain::read(&account(bot)).found()?;
+    let text = crate::keychain::copy::read(&account(bot)).found()?;
     let keys: Keys = serde_json::from_str(&text).ok()?;
     remember(&keys);
     Some(keys)
@@ -335,16 +338,12 @@ pub fn read_keys(bot: &str) -> Option<Keys> {
 /// Whether the keys are there and macOS wants the person's word before this build of Trek reads
 /// them: another build saved them, as after an update.
 pub fn keys_locked(bot: &str) -> bool {
-    crate::keychain::read(&account(bot)).is_locked()
+    crate::keychain::copy::read(&account(bot)).is_locked()
 }
 
 /// Read them, with macOS asking the person if it must: off the main thread, after a press.
 pub fn unlock_keys(bot: &str) -> bool {
     crate::keychain::unlock(&account(bot)).found().is_some()
-}
-
-pub fn delete_keys(bot: &str) {
-    let _ = crate::keychain::delete(&account(bot));
 }
 
 fn remember(keys: &Keys) {

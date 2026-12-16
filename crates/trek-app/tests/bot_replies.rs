@@ -323,7 +323,7 @@ fn a_missing_reply_key_never_silently_sends_a_one_way_run() {
             ws.bot_replies_on(&id, "https://relay.example", cx)
         })
         .unwrap();
-        bots::delete_reply_route(&id);
+        bots::forget_reply_route(&id);
         trek.update(cx, |ws, cx| {
             ws.bot_send(&id, None, "keep my note".into(), vec![], cx)
         });
@@ -467,7 +467,7 @@ fn run_registration_survives_a_locked_keychain_but_not_permission_changes() {
             cx.run_until_parked();
             assert!(grok.answer("kept only on the same route"));
             trek.update(cx, |ws, cx| match change {
-                "locked" => bots::delete_reply_route(&id),
+                "locked" => bots::forget_reply_route(&id),
                 "off" => ws.bot_replies_off(&id, cx),
                 "rotate" => {
                     ws.bot_replies_on(&id, "https://relay.example", cx).unwrap();
@@ -477,7 +477,7 @@ fn run_registration_survives_a_locked_keychain_but_not_permission_changes() {
             send_hold.send(()).unwrap();
             cx.run_until_parked();
             if change == "locked" {
-                bots::save_reply_route(&id, &route).unwrap();
+                bots::set_reply_route(&id, &route).unwrap();
                 read(&trek, cx, &id).await;
                 assert_eq!(answers(&trek, cx, &id), ["kept only on the same route"]);
             } else {
@@ -586,5 +586,120 @@ fn replies_settings_fit_the_sheet() {
                 "at {width}: the instructions show whole: {how:?}"
             );
         }
+    });
+}
+
+/// The Keychain can take seconds, and Trek asks it for the bots' keys in the background as it
+/// opens: what's sent before they're here goes as soon as they are.
+#[test]
+fn what_is_sent_as_trek_opens_waits_for_the_bots_key() {
+    run(async |cx| {
+        let first = open(cx);
+        let (_, id) = setup(&first, cx);
+        cx.run_until_parked();
+        // As when Trek starts: the store has the key and nothing in memory does.
+        let only_in_the_store = || {
+            let account = bots::secret_account(&id);
+            trek_core::keychain::plant_locked(&account, "another build's");
+            trek_core::keychain::write(&account, "routine-key").unwrap();
+            assert!(!bots::keys_at_hand(&id));
+        };
+        only_in_the_store();
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| ws.bots_ensure(cx));
+        cx.run_until_parked();
+        assert!(bots::keys_at_hand(&id), "read as Trek opens");
+
+        // Sent before that's done.
+        only_in_the_store();
+        let grok = fake::GrokBot::new();
+        trek.update(cx, |ws, cx| {
+            ws.bots_stand_in(Platform::GrokBot, grok.arc());
+            ws.bot_send(&id, None, "good morning".into(), vec![], cx);
+            assert!(!bots::keys_at_hand(&id), "not read yet");
+        });
+        let g = grok.clone();
+        trek.wait(cx, "it to go", move |_| !g.events().is_empty())
+            .await;
+        assert_eq!(grok.events()[0]["note"], "good morning");
+        assert_eq!(grok.events().len(), 1);
+        trek.read(cx, |ws, _| {
+            assert!(ws.bots.errors.is_empty(), "{:?}", ws.bots.errors);
+            assert!(ws.bots.missing_keys.is_empty());
+        });
+    });
+}
+
+/// A key macOS wouldn't give as Trek opened (the login keychain was locked) is asked for again as
+/// the bot is read, and as something is sent to it: nobody has to open Trek again.
+#[test]
+fn a_key_that_was_locked_is_asked_for_again() {
+    run(async |cx| {
+        let first = open(cx);
+        let (_, id) = setup(&first, cx);
+        cx.run_until_parked();
+        let account = bots::secret_account(&id);
+        let open_with_it_locked = |cx: &mut TestAppContext| {
+            trek_core::keychain::plant_locked(&account, "routine-key");
+            let trek = open(cx);
+            let grok = fake::GrokBot::new();
+            trek.update(cx, |ws, cx| {
+                ws.bots_stand_in(Platform::GrokBot, grok.arc());
+                ws.bots_ensure(cx);
+            });
+            cx.run_until_parked();
+            assert!(bots::keys_at_hand(&id) && !bots::keys_ready(&id));
+            trek.read(cx, |ws, _| assert!(ws.bots.missing_keys.contains(&id)));
+            (trek, grok)
+        };
+
+        let (trek, _) = open_with_it_locked(cx);
+        trek.update(cx, |ws, cx| ws.bot_poll(&id, cx));
+        cx.run_until_parked();
+        assert!(!bots::keys_ready(&id), "still locked");
+        trek_core::keychain::allow_outside_trek(&account);
+        trek.update(cx, |ws, cx| ws.bot_poll(&id, cx));
+        cx.run_until_parked();
+        assert_eq!(bots::read_secret(&id).as_deref(), Some("routine-key"));
+        trek.read(cx, |ws, _| assert!(ws.bots.missing_keys.is_empty()));
+
+        let (trek, grok) = open_with_it_locked(cx);
+        trek_core::keychain::allow_outside_trek(&account);
+        trek.update(cx, |ws, cx| {
+            ws.bot_send(&id, None, "good morning".into(), vec![], cx);
+        });
+        let g = grok.clone();
+        trek.wait(cx, "it to go", move |_| !g.events().is_empty())
+            .await;
+        assert_eq!(grok.events()[0]["note"], "good morning");
+        trek.read(cx, |ws, _| {
+            assert!(ws.bots.errors.is_empty(), "{:?}", ws.bots.errors);
+        });
+    });
+}
+
+/// A key is saved in the background; when that fails the bot's page says so, rather than the bot
+/// working until Trek is next opened and then not.
+#[test]
+fn a_key_that_cant_be_saved_is_said_on_the_bots_page() {
+    run(async |cx| {
+        let trek = open(cx);
+        let (_, id) = setup(&trek, cx);
+        cx.run_until_parked();
+        let account = bots::secret_account(&id);
+        // Every name Trek would save it under is taken by another build's item.
+        for n in 0..8 {
+            let slot = trek_core::keychain::slot_account(&account, n);
+            trek_core::keychain::plant_locked(&slot, "another build's");
+        }
+        trek.update(cx, |ws, cx| ws.bot_set_key(&id, "a-new-one", cx))
+            .expect("taken, and saved behind the window");
+        let its = id.clone();
+        trek.wait(cx, "the failure to be said", move |ws| {
+            (ws.bots.errors.get(&its)).is_some_and(|e| e.contains("couldn't be saved"))
+                && ws.bots.missing_keys.contains(&its)
+        })
+        .await;
+        assert!(bots::read_secret(&id).is_none(), "it isn't used either");
     });
 }

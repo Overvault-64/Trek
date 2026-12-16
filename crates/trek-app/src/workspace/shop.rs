@@ -281,7 +281,7 @@ impl Workspace {
         .detach();
     }
 
-    /// A line in the connections' Activity: the shop, the amount and what came of it, never the
+    /// A line in Settings › Passwords & Keys › Activity: the shop, the amount and what came of it, never the
     /// checkout's address.
     fn shop_log(&self, thread: &str, checkout: &Checkout, kind: audit::Kind, by: &str, why: &str) {
         let t = self.thread(thread);
@@ -304,9 +304,7 @@ impl Workspace {
             }),
             ..Default::default()
         };
-        if let Err(e) = audit::append(event) {
-            tracing::warn!("couldn't write the connections audit log: {e}");
-        }
+        audit::note(event);
     }
 }
 

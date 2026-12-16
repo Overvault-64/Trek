@@ -676,7 +676,7 @@ pub fn secret(agent: &str, var: &str) -> Option<String> {
     crate::keychain::read(&secret_account(agent, var)).found()
 }
 
-fn delete_secret(agent: &str, var: &str) {
+pub fn delete_secret(agent: &str, var: &str) {
     let _ = crate::keychain::delete(&secret_account(agent, var));
 }
 

@@ -3,6 +3,7 @@
 //! (`added_agents`) and in `catalog`, where launching, detection and names find it.
 
 use super::{Workspace, WorkspaceEvent};
+use gpui_kit::Task;
 use std::collections::HashMap;
 use trek_core::AgentId;
 use trek_core::detect::{Availability, DetectedAgent};
@@ -227,7 +228,10 @@ impl Workspace {
             .installs
             .insert(id.to_string(), Install::Running(None));
         let (tx, rx) = async_channel::unbounded();
+        // One by this id removed just before takes its download with it, not this one's.
+        let settled = self.keychain.settled();
         trek_core::runtime().spawn(async move {
+            settled.await;
             let steps = tx.clone();
             let progress = move |p: Progress| {
                 let _ = steps.try_send(Step::Progress(p));
@@ -256,7 +260,7 @@ impl Workspace {
     pub fn install_step(&mut self, id: &str, step: Step, cx: &mut gpui_kit::Context<Self>) {
         let Some(Install::Running(progress)) = self.added_agents.installs.get_mut(id) else {
             if let Step::Done(Ok(added)) = step {
-                trek_core::runtime().spawn_blocking(move || registry::remove(&added));
+                self.keychain.push(move || registry::remove(&added));
             }
             return;
         };
@@ -285,24 +289,34 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Add an agent of the user's own. `secrets` go to the Keychain first: if one can't, nothing
-    /// is added.
+    /// Add an agent of the user's own. `secrets` go to the Keychain first, after everything
+    /// written there before them (an agent by the same id, just removed, takes its own along):
+    /// if one can't, nothing is added.
     pub fn add_custom_agent(
         &mut self,
         agent: AddedAgent,
         secrets: Vec<(String, String)>,
         cx: &mut gpui_kit::Context<Self>,
-    ) -> anyhow::Result<()> {
-        for (name, value) in &secrets {
-            registry::set_secret(&agent.id, name, value).map_err(|e| {
-                anyhow::anyhow!(
-                    "Couldn't keep {name} in {}: {e}",
-                    crate::words::words().your_credential_store
-                )
-            })?;
-        }
-        self.put_added(agent, cx);
-        Ok(())
+    ) -> Task<anyhow::Result<()>> {
+        let id = agent.id.clone();
+        let kept = self.keychain.run(move || {
+            for (at, (name, value)) in secrets.iter().enumerate() {
+                if let Err(e) = registry::set_secret(&id, name, value) {
+                    for (kept, _) in &secrets[..at] {
+                        registry::delete_secret(&id, kept);
+                    }
+                    anyhow::bail!(
+                        "Couldn't keep {name} in {}: {e}",
+                        crate::words::words().your_credential_store
+                    );
+                }
+            }
+            Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            kept.await?;
+            this.update(cx, |this, cx| this.put_added(agent, cx))
+        })
     }
 
     /// Save `agent` as added (replacing one with its id) and look for it. A registry agent's other
@@ -400,7 +414,7 @@ impl Workspace {
         self.added_agents.installs.remove(id);
         self.save_settings(cx);
         let name = agent.name.clone();
-        trek_core::runtime().spawn_blocking(move || registry::remove(&agent));
+        self.keychain.push(move || registry::remove(&agent));
         self.sync_added_agents(cx);
         cx.emit(WorkspaceEvent::Toast {
             message: format!("Removed {name}"),

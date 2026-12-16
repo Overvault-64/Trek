@@ -13,7 +13,7 @@
 //! through, until Link ends it without money moving. Not the audit log, a file in the data folder
 //! that an agent's shell can delete or edit, and that refused requests add lines to without end.
 
-use crate::keychain::{self, Lookup};
+use crate::keychain::{self, Lookup, copy};
 use crate::secrets::audit;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
@@ -68,7 +68,7 @@ pub fn make(
     per_day: i64,
     per_30_days: i64,
 ) -> Result<Limits, String> {
-    let newest = match keychain::read(NEWEST_ACCOUNT) {
+    let newest = match copy::read_again(NEWEST_ACCOUNT) {
         Lookup::Found(t) => t.trim().parse().unwrap_or(0),
         Lookup::Missing => 0,
         Lookup::Locked => return Err(NO_KEY.into()),
@@ -131,22 +131,40 @@ fn make_after(
 }
 
 /// `limits`, if their seal is good (compared without stopping at the first difference) and
-/// they're the newest the user set.
+/// they're the newest the user set. It asks the Keychain: off the window's thread.
 pub fn verified(limits: Option<&Limits>) -> Option<Limits> {
-    let l = verified_with(limits, crate::secrets::grants::key().as_ref())?;
-    let newest = match keychain::read(NEWEST_ACCOUNT) {
+    // With none set there's nothing to check, and no key to make for it.
+    limits?;
+    let key = crate::secrets::grants::key();
+    let (l, newer) = checked(limits, key.as_ref(), copy::read_again(NEWEST_ACCOUNT))?;
+    if newer {
+        let _ = keychain::write(NEWEST_ACCOUNT, &l.made.to_string());
+    }
+    Some(l)
+}
+
+/// [`verified`], from what's in memory since the last time it ran: for what the window shows.
+/// `None` until it has run.
+pub fn verified_at_hand(limits: Option<&Limits>) -> Option<Limits> {
+    let key = crate::secrets::grants::key_at_hand();
+    checked(limits, key.as_ref(), copy::at_hand(NEWEST_ACCOUNT)?).map(|(l, _)| l)
+}
+
+/// `limits` if they're good, and whether they're newer than Trek's note of the newest.
+fn checked(
+    limits: Option<&Limits>,
+    key: Option<&[u8; 32]>,
+    newest: Lookup,
+) -> Option<(Limits, bool)> {
+    let l = verified_with(limits, key)?;
+    let newest = match newest {
         Lookup::Found(t) => Some(t.trim().parse::<i64>().ok()?),
         // Set before Trek kept when: these are the newest it knows of from now on.
         Lookup::Missing => None,
         Lookup::Locked => return None,
     };
-    if !current(&l, newest) {
-        return None;
-    }
-    if newest.is_none_or(|n| l.made > n) {
-        let _ = keychain::write(NEWEST_ACCOUNT, &l.made.to_string());
-    }
-    Some(l)
+    let newer = newest.is_none_or(|n| l.made > n);
+    current(&l, newest).then_some((l, newer))
 }
 
 /// Whether limits are the newest the user set (`newest`, their `made`; `None` when Trek doesn't
@@ -298,7 +316,7 @@ fn load(now: i64) -> Result<Ledger, String> {
 /// what's left would give back what was spent.
 pub fn from_log(events: &[audit::Event], integrity: &audit::Integrity) -> Result<Ledger, String> {
     match integrity {
-        audit::Integrity::Broken(_) | audit::Integrity::Truncated => Err("Trek's audit log was changed outside Trek, so Trek can't tell what's been spent against its limits, and no purchase can be made. The user can see the log in Settings › Connections.".into()),
+        audit::Integrity::Broken(_) | audit::Integrity::Truncated => Err("Trek's audit log was changed outside Trek, so Trek can't tell what's been spent against its limits, and no purchase can be made. The user can see the log in Settings › Passwords & Keys › Activity.".into()),
         _ => Ok(Ledger::from_events(events)),
     }
 }
