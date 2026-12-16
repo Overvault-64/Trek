@@ -556,6 +556,7 @@ impl Workspace {
         let before = t.access.replace(access.clone());
         let level = self.bot_level(&access);
         let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
+        self.events_access_changed(id);
         self.bots_save();
         self.bot_note(id, "Changed its access", false);
         // Its threads run at its level from their next message: the ones open now move too.

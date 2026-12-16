@@ -119,19 +119,39 @@ fn events(request: Request) -> Result<Vec<Event>, String> {
 }
 
 /// What a bot may be started on of the owner's next days (`super::bot_events`).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Day {
-    /// All that's in the calendars.
-    pub events: Vec<Event>,
-    /// What of it the owner would be at: not what's in a calendar they only follow.
+    /// What's in the calendars the owner would be at, the soonest first.
     pub going: Vec<Event>,
-    pub reminders: Vec<Reminder>,
+    /// Up to when (seconds) that's all there is: one answer holds so many.
+    pub going_to: i64,
+    /// What's in a calendar they only follow.
+    pub followed: Vec<Event>,
+    pub followed_to: i64,
+    /// Or why they couldn't be read: the calendars still count.
+    pub reminders: Result<Vec<Reminder>, String>,
+    pub reminders_to: i64,
 }
 
-/// The calendars, the reminders, or both, between `from` and `to` (seconds). Blocking, and it
-/// never has macOS ask the owner. Calendars the bot reaches through a connection too are read
-/// here: it has them either way, and nothing is listed twice.
-pub(super) fn day(calendar: bool, reminders: bool, from: i64, to: i64) -> Result<Day, String> {
+/// Up to when an answer of `read` things, the last of them at `last`, has all there is.
+fn all_to(read: usize, last: Option<i64>) -> i64 {
+    match last {
+        Some(at) if read >= trek_apple::MOST => at,
+        _ => i64::MAX,
+    }
+}
+
+/// The calendars, the reminders, or both, between `from` and `to` (seconds), and the calendars
+/// that are only `followed` where that's asked. Blocking, and it never has macOS ask the owner.
+/// Calendars the bot reaches through a connection too are read here: it has them either way, and
+/// nothing is listed twice.
+pub(super) fn day(
+    calendar: bool,
+    followed: bool,
+    reminders: bool,
+    from: i64,
+    to: i64,
+) -> Result<Day, String> {
     let allowed = |part: Part, outcome: Outcome| match outcome {
         Err(Failure::Permission(..)) => Err(format!(
             "macOS doesn't let Trek Bots use {} yet. Allow it in Your day.",
@@ -144,42 +164,56 @@ pub(super) fn day(calendar: bool, reminders: bool, from: i64, to: i64) -> Result
         Ok(a) => Ok(a),
     };
     let other = || "Trek Bots answered something else.".to_string();
-    let mut out = Day::default();
+    let mut out = Day {
+        going: vec![],
+        going_to: i64::MAX,
+        followed: vec![],
+        followed_to: i64::MAX,
+        reminders: Ok(vec![]),
+        reminders_to: i64::MAX,
+    };
     if calendar {
         let all = match allowed(Part::Calendar, apple::ask(Request::Calendars))? {
             Answer::Calendars(c) => c,
             _ => return Err(other()),
         };
-        // None to look in isn't all of them.
-        if !all.is_empty() {
+        let (follows, own): (Vec<Calendar>, Vec<Calendar>) = (all.into_iter())
+            .partition(|c| matches!(c.kind, AccountKind::Subscribed | AccountKind::Birthdays));
+        let within = |calendars: Vec<Calendar>| {
+            // None to look in isn't all of them.
+            if calendars.is_empty() {
+                return Ok(vec![]);
+            }
             let asked = Request::Events {
-                calendars: all.iter().map(|c| c.id.clone()).collect(),
+                calendars: calendars.into_iter().map(|c| c.id).collect(),
                 from,
                 to,
             };
-            out.events = match allowed(Part::Calendar, apple::ask(asked))? {
-                Answer::Events(e) => e,
-                _ => return Err(other()),
-            };
+            match allowed(Part::Calendar, apple::ask(asked))? {
+                Answer::Events(e) => Ok(e),
+                _ => Err(other()),
+            }
+        };
+        out.going = within(own)?;
+        out.going_to = all_to(out.going.len(), out.going.last().map(|e| e.start));
+        if followed {
+            out.followed = within(follows)?;
+            out.followed_to = all_to(out.followed.len(), out.followed.last().map(|e| e.start));
         }
-        let followed: HashSet<&str> = (all.iter())
-            .filter(|c| matches!(c.kind, AccountKind::Subscribed | AccountKind::Birthdays))
-            .map(|c| c.id.as_str())
-            .collect();
-        out.going = (out.events.iter())
-            .filter(|e| !followed.contains(e.calendar_id.as_str()))
-            .cloned()
-            .collect();
     }
     if reminders {
         let asked = Request::Reminders {
             lists: vec![],
             done: false,
         };
-        out.reminders = match allowed(Part::Reminders, apple::ask(asked))? {
-            Answer::Reminders(r) => r,
-            _ => return Err(other()),
-        };
+        out.reminders = allowed(Part::Reminders, apple::ask(asked)).and_then(|a| match a {
+            Answer::Reminders(r) => Ok(r),
+            _ => Err(other()),
+        });
+        // Those with no date come last.
+        if let Ok(r) = &out.reminders {
+            out.reminders_to = all_to(r.len(), r.last().and_then(|r| r.due));
+        }
     }
     Ok(out)
 }

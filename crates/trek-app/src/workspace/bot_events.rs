@@ -9,6 +9,7 @@
 
 use super::Workspace;
 use super::bot_access::BotOfThread;
+use super::bot_staff::midnight;
 use super::bots::By;
 use super::ground::{self, Day};
 use super::staff_digest::{self, Options, Through};
@@ -37,6 +38,8 @@ pub struct EventsState {
     /// The day each bot's work was last stopped at a limit: the owner
     /// may go on with it after that.
     stopped: HashMap<String, String>,
+    /// When each bot's work last couldn't start, in ms, and why, as its page says it.
+    failed: HashMap<String, (i64, String)>,
 }
 
 /// One kind to read, and how it was set when the reading began.
@@ -195,19 +198,27 @@ impl Workspace {
             .is_some_and(|e| e.watches.values().any(|w| w.on))
     }
 
-    /// Whether what bot `b` spends counts here: it's on the watch, or still does what an event
-    /// started.
+    /// Whether what bot `b` spends counts here: it's on the watch, or used something today in a
+    /// thread an event started, whatever was turned off since.
     pub(super) fn events_spend(&self, b: &Bot) -> bool {
+        if self.bot_watches(b) {
+            return true;
+        }
         let events = b.trek.as_ref().and_then(|t| t.events.as_ref());
-        self.bot_watches(b)
-            || (events.into_iter().flat_map(|e| &e.threads)).any(|t| {
-                self.thread(t)
-                    .is_some_and(|t| t.run_state == RunState::Working)
-            })
+        let Some(threads) = events.map(|e| &e.threads).filter(|t| !t.is_empty()) else {
+            return false;
+        };
+        let working = |t: &String| {
+            self.thread(t)
+                .is_some_and(|t| t.run_state == RunState::Working)
+        };
+        let today = midnight();
+        threads.iter().any(working)
+            || (self.store.usage_of(threads).unwrap_or_default().iter()).any(|r| r.at >= today)
     }
 
-    /// Bot `id`, which isn't on the staff, used something: what an event started is stopped when
-    /// a day's limit is reached. The owner may go on with it.
+    /// Bot `id` used something: what an event started for it is stopped when a day's limit is
+    /// reached. The owner may go on with it.
     pub(super) fn events_hold_to_limits(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.bot(id).is_some_and(|b| self.events_spend(b)) {
             return;
@@ -259,15 +270,25 @@ impl Workspace {
 
     /// `fork` was forked from `thread`: with an event's words in it, it's the same bot's, and held
     /// as the thread is.
-    pub(super) fn events_forked(&mut self, thread: &str, fork: &str) {
-        let of = (self.bots.bots.iter_mut())
-            .filter_map(|b| b.trek.as_mut())
-            .find(|t| (t.events.as_ref()).is_some_and(|e| e.threads.iter().any(|t| t == thread)));
-        if let Some(t) = of {
+    /// Where that can't be written down, it isn't.
+    pub(super) fn events_forked(&mut self, thread: &str, fork: &str) -> std::io::Result<()> {
+        let of = (self.bots.bots.iter()).position(|b| {
+            (b.trek.as_ref().and_then(|t| t.events.as_ref()))
+                .is_some_and(|e| e.threads.iter().any(|t| t == thread))
+        });
+        let Some(at) = of else {
+            return Ok(());
+        };
+        let before = self.bots.bots[at].clone();
+        if let Some(t) = self.bots.bots[at].trek.as_mut() {
             t.threads.push(fork.into());
             t.events.get_or_insert_default().threads.push(fork.into());
-            self.bots_save();
         }
+        let saved = trek_core::bots::store::save(&self.bots.bots);
+        if saved.is_err() {
+            self.bots.bots[at] = before;
+        }
+        saved
     }
 
     /// Where bot `id`'s events are read from for `on`, as its page says it.
@@ -304,12 +325,43 @@ impl Workspace {
         bot.asks_all = true;
     }
 
-    /// The last work an event started for bot `id` is still going, or waits for the owner.
+    /// Something an event started for bot `id` is still going, or waits for the owner: any of
+    /// it, as the last of its threads may be a fork.
     pub fn events_at_work(&self, id: &str) -> bool {
-        let threads = self.bot_events(id).threads;
-        (threads.iter().rev())
-            .find_map(|t| self.thread(t))
-            .is_some_and(|t| matches!(t.run_state, RunState::Working | RunState::NeedsYou))
+        (self.bot_events(id).threads.iter())
+            .filter_map(|t| self.thread(t))
+            .any(|t| {
+                t.archived_at.is_none()
+                    && matches!(t.run_state, RunState::Working | RunState::NeedsYou)
+            })
+    }
+
+    /// Whether an event may start bot `id` at `now`. One that couldn't start uses up none of the
+    /// day's, and is tried again in an hour.
+    fn events_may(&self, id: &str, events: &Events, now: i64) -> bool {
+        let failed = self.bots.events.failed.get(id);
+        events.may_start(now)
+            && !self.events_at_work(id)
+            && failed.is_none_or(|(at, _)| now.abs_diff(*at) >= events::APART_MS as u64)
+    }
+
+    /// Bot `id` was given something, or had something taken away: what it hasn't got any more
+    /// rests at once, also where it's given again before the next look.
+    pub(super) fn events_access_changed(&mut self, id: &str) {
+        let gone: Vec<On> = (self.bot_events(id).watches.iter())
+            .filter(|(on, w)| !self.event_has(id, **on, w))
+            .map(|(on, _)| *on)
+            .collect();
+        for on in gone {
+            let events = self
+                .bot_mut(id)
+                .and_then(|b| b.trek.as_mut()?.events.as_mut());
+            if let Some(w) = events.and_then(|e| e.watches.get_mut(&on)) {
+                w.rest();
+            }
+        }
+        // There may be other projects to choose from now.
+        self.bots.events.projects.remove(id);
     }
 
     // ---------- the owner's settings ----------
@@ -471,6 +523,7 @@ impl Workspace {
         self.bots.events.looked.remove(id);
         self.bots.events.projects.remove(id);
         self.bots.events.stopped.remove(id);
+        self.bots.events.failed.remove(id);
     }
 
     // ---------- the watch ----------
@@ -533,7 +586,7 @@ impl Workspace {
         }
         let events = self.bot_events(&id);
         // While it may not start anything, only what's new to it is looked at, to know what's old.
-        let may = events.may_start(now) && !self.events_at_work(&id);
+        let may = self.events_may(&id, &events, now);
         let asks: Vec<Ask> = (On::ALL.into_iter())
             .filter(|on| has.contains_key(on))
             .map(|on| Ask {
@@ -574,7 +627,7 @@ impl Workspace {
         let events = self.bot_events(id);
         let before = events.clone();
         let mut missed = false;
-        let may = events.may_start(now) && !self.events_at_work(id);
+        let may = self.events_may(id, &events, now);
         // Nothing Trek holds in secret is in it, whoever wrote it.
         let known = trek_core::session_secrets::known();
         let mut pieces = vec![];
@@ -633,19 +686,37 @@ impl Workspace {
             e.began(&gist, now);
         }
         // What isn't on disk would start again after a restart.
-        if let Err(e) = trek_core::bots::store::save(&self.bots.bots) {
-            let why = format!("{gist}, but Trek couldn't write that down, so it didn't start: {e}");
-            return self.bot_failed(id, why, cx);
-        }
-        let ask = events::ask(&pieces);
-        if (self.bot_start_thread_briefed(id, &ask, vec![], By::Event, "", cx)).is_none() {
-            // It says why itself. What happened isn't used up: it's tried again, as often as
-            // work may start.
-            if let Some(e) = self.events_mut(id) {
-                e.watches = before.watches;
-                e.last = "It couldn't start".into();
+        let started = match trek_core::bots::store::save(&self.bots.bots) {
+            Ok(()) => {
+                let ask = events::ask(&pieces);
+                // It says itself why it couldn't.
+                self.bot_start_thread_briefed(id, &ask, vec![], By::Event, "", cx)
             }
+            Err(e) => {
+                let why =
+                    format!("{gist}, but Trek couldn't write that down, so it didn't start: {e}");
+                self.bot_failed(id, why, cx);
+                None
+            }
+        };
+        if started.is_none() {
+            // What happened isn't used up, nor one of the day's.
+            if let Some(e) = self.events_mut(id) {
+                for p in pieces {
+                    e.watches.insert(p.on, before.watch(p.on));
+                }
+                (e.started, e.last) = (before.started, before.last);
+            }
+            let why = self.bots.errors.get(id).cloned().unwrap_or_default();
+            self.bots.events.failed.insert(id.into(), (now, why));
             return self.bots_save();
+        }
+        // A limit stops this one too.
+        self.bots.events.stopped.remove(id);
+        if let Some((_, why)) = self.bots.events.failed.remove(id)
+            && self.bots.errors.get(id) == Some(&why)
+        {
+            self.bots.errors.remove(id);
         }
         self.bot_note(id, format!("Started by itself: {gist}"), false);
     }
@@ -661,9 +732,9 @@ async fn read(
 ) -> Vec<Got> {
     let gone = || "Trek is closing.".to_string();
     // The calendar is read once for both.
-    let days = (asks.iter()).any(|a| matches!(a.on, On::Deadline | On::Clash));
-    let day = match days {
-        true => read_day(this, id, now / 1000, cx).await,
+    let due = asks.iter().any(|a| a.on == On::Deadline);
+    let day = match due || asks.iter().any(|a| a.on == On::Clash) {
+        true => read_day(this, id, due, now / 1000, cx).await,
         false => Err(gone()),
     };
     let mut out = vec![];
@@ -672,7 +743,11 @@ async fn read(
             On::Error => {
                 let started = this.update(cx, |ws, _| {
                     let pick = watch.pick.clone().unwrap_or_default();
-                    let through = ws.digest_through(Source::Sentry, &pick.connection);
+                    // The calendars took a while: the bot may not have it any more.
+                    let through = match ws.events_sentry(id).contains(&pick.connection) {
+                        true => ws.digest_through(Source::Sentry, &pick.connection),
+                        false => Err("It isn't given that connection any more.".into()),
+                    };
                     let people = ws.device_names();
                     let over = watch.over();
                     trek_core::runtime()
@@ -695,21 +770,32 @@ async fn read(
                     Err(_) => Err(gone()),
                 }
             }
-            On::Deadline => (day.as_ref().map_err(String::clone))
-                .map(|(school, d)| events::deadlines(school, &d.reminders, &d.events, now / 1000)),
-            On::Clash => (day.as_ref().map_err(String::clone))
-                .map(|(school, d)| events::clashes(school, &d.going, now / 1000)),
+            On::Deadline => (day.as_ref().map_err(String::clone)).and_then(|(school, d)| {
+                let reminders = d.reminders.as_ref().map_err(String::clone)?;
+                let all = [&d.going[..], &d.followed[..]].concat();
+                let to = d.going_to.min(d.followed_to).min(d.reminders_to);
+                let mut read = events::deadlines(school, reminders, &all, now / 1000);
+                read.full |= to <= now / 1000 + events::NEAR;
+                Ok(read)
+            }),
+            On::Clash => (day.as_ref().map_err(String::clone)).map(|(school, d)| {
+                let mut read = events::clashes(school, &d.going, now / 1000);
+                read.full |= d.going_to <= now / 1000 + events::AHEAD;
+                read
+            }),
         };
         out.push((on, watch, got));
     }
     out
 }
 
-/// The owner's next days, as far as bot `id` was given them. One part that can't be read fails
-/// all of it: what's in it would look new once it can.
+/// The owner's next days, as far as bot `id` was given them, with what only counts for what's
+/// `due` where that's asked. A part that can't be read fails all that needs it: what's in it
+/// would look new once it can.
 async fn read_day(
     this: &WeakEntity<Workspace>,
     id: &str,
+    due: bool,
     now: i64,
     cx: &mut AsyncApp,
 ) -> Result<(Vec<Item>, Day), String> {
@@ -731,7 +817,7 @@ async fn read_day(
         if let Some(why) = problems.into_iter().next() {
             return Err(why);
         }
-        let day = ground::day(calendar, reminders, now, now + events::AHEAD)?;
+        let day = ground::day(calendar, due, due && reminders, now, now + events::AHEAD)?;
         Ok((items, day))
     });
     read.await.unwrap_or_else(|e| Err(e.to_string()))

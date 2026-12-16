@@ -1190,7 +1190,22 @@ impl Workspace {
                 By::Owner => {}
             }
         }
-        self.bots_save();
+        match bots::store::save(&self.bots.bots) {
+            Ok(()) => {}
+            // After a restart nothing would hold it, so nothing is said there.
+            Err(e) if by == By::Event => {
+                if let Some(t) = self.bot_mut(id).and_then(|b| b.trek.as_mut()) {
+                    t.threads.retain(|t| *t != thread);
+                    if let Some(e) = &mut t.events {
+                        e.threads.retain(|t| *t != thread);
+                    }
+                }
+                self.delete_thread(&thread, cx);
+                self.bot_failed(id, format!("Couldn't start its thread: {e}"), cx);
+                return None;
+            }
+            Err(e) => tracing::warn!("couldn't save bots: {e}"),
+        }
         match by {
             By::Routine => self.bot_note(id, "Ran its routine", false),
             By::Owner => self.bot_note(id, "Started a conversation", false),

@@ -89,7 +89,7 @@ fn today() -> String {
 }
 
 /// When today began, in Unix ms.
-fn midnight() -> i64 {
+pub(super) fn midnight() -> i64 {
     use chrono::TimeZone as _;
     chrono::Local::now()
         .date_naive()
@@ -834,8 +834,14 @@ impl Workspace {
             self.staff_alert(text, cx);
         }
         self.staff_save();
+        let stopped = stop.contains(&bot);
         for id in stop {
             self.staff_stop_bot(&id, cx);
+        }
+        // With what events spent for bots that aren't on the staff, the day's total can be
+        // reached before the staff's is.
+        if !stopped {
+            self.events_hold_to_limits(&bot, cx);
         }
         cx.notify();
     }

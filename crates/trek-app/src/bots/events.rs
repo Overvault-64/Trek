@@ -371,7 +371,13 @@ impl BotsView {
                             }),
                     );
                 }
-                menu.scrollable(true).max_h(px(320.))
+                let (ws, id) = (ws.clone(), bid.clone());
+                menu.separator()
+                    .item(PopupMenuItem::new("Look again").on_click(move |_, _, cx| {
+                        let _ = ws.update(cx, |ws, cx| ws.bot_events_list(&id, cx));
+                    }))
+                    .scrollable(true)
+                    .max_h(px(320.))
             })
             .into_any_element()
     }

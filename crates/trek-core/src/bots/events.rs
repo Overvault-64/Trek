@@ -254,11 +254,14 @@ impl Watch {
             }
         }
         self.seen.retain(|_, until| *until > now);
-        if self.seen.len() > SEEN {
-            let mut ends: Vec<i64> = self.seen.values().copied().collect();
+        let over = self.seen.len().saturating_sub(SEEN);
+        if over > 0 {
+            let mut ends: Vec<(i64, String)> =
+                (self.seen.iter()).map(|(k, at)| (*at, k.clone())).collect();
             ends.sort_unstable();
-            let last = ends[ends.len() - SEEN];
-            self.seen.retain(|_, until| *until >= last);
+            for (_, key) in &ends[..over] {
+                self.seen.remove(key);
+            }
         }
         // After more than fit, the ones that weren't among them needn't be new.
         if learning || was_full {
@@ -384,6 +387,7 @@ pub fn errors_asked(pick: &Pick, over: u32) -> Value {
 /// error's title can have anything in it.
 pub fn errors(
     answer: &Value,
+    pick: &Pick,
     over: u32,
     redact: impl FnOnce(Vec<String>) -> Redactor,
 ) -> Result<Read, String> {
@@ -402,7 +406,8 @@ pub fn errors(
     Ok(Read {
         found: (report.findings.into_iter())
             .map(|f| Found {
-                key: fingerprint(&[&f.id]),
+                // Two projects can each have a KITE-1.
+                key: fingerprint(&[&pick.id, &f.id]),
                 line: format!(
                     "{} ({}): {}",
                     redact.line(&f.id, 40),
@@ -684,8 +689,8 @@ pub fn clashes(school: &[Item], events: &[Event], now: i64) -> Read {
     'all: for (i, a) in all.iter().enumerate() {
         for b in all[i + 1..].iter().take_while(|b| b.start < a.end) {
             let mut two = [name(a.title), name(b.title)];
-            // The same thing in two calendars.
-            if two[0] == two[1] {
+            // The same thing in two calendars. One that starts later is another of its name.
+            if two[0] == two[1] && a.start == b.start {
                 continue;
             }
             two.sort();
@@ -894,6 +899,14 @@ mod tests {
             w.take(On::Error, found(&[&key]), NOW + 400 * DAY + n * EVERY_MS);
         }
         assert_eq!(w.seen.len(), SEEN);
+        // Nor when many came at once.
+        let mut many = on(NOW);
+        for n in 0..=SEEN / 99 {
+            let keys: Vec<String> = (0..99).map(|i| format!("{n} {i}")).collect();
+            let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+            many.take(On::Error, found(&keys), NOW + n as i64);
+        }
+        assert_eq!(many.seen.len(), SEEN);
         let last = format!("k{}", SEEN + 499);
         assert!(w.seen.contains_key(&last) && !w.seen.contains_key("a"));
     }
@@ -978,6 +991,13 @@ mod tests {
         json!({ "shortId": id, "occurrences": n, "usersImpacted": 2, "title": title })
     }
 
+    fn project(id: &str) -> Pick {
+        Pick {
+            id: id.into(),
+            ..Default::default()
+        }
+    }
+
     fn redactor(people: Vec<String>) -> Redactor {
         Redactor::new(Some("/Users/robin".into()), people)
     }
@@ -989,20 +1009,24 @@ mod tests {
             issue("KITE-2", 50, "Not yet"),
             json!({ "shortId": "KITE-3", "title": "No count" }),
         ] });
-        let r = errors(&answer, 50, redactor).unwrap();
+        let pick = project("marlow/kite");
+        let r = errors(&answer, &pick, 50, redactor).unwrap();
         assert_eq!(r.found.len(), 1);
+        // Another project's of the same number is another.
+        let other = errors(&answer, &project("alder/kite"), 50, redactor).unwrap();
+        assert_ne!(other.found[0].key, r.found[0].key);
         let line = &r.found[0].line;
         assert!(line.starts_with("KITE-1 (51 times, 2 people): "), "{line}");
         for gone in ["robin", "ada@", "\n", "</"] {
             assert!(!line.contains(gone), "{gone} in {line}");
         }
         assert!(!r.full);
-        assert!(errors(&json!({}), 50, redactor).is_err());
+        assert!(errors(&json!({}), &pick, 50, redactor).is_err());
         let many: Vec<Value> = (0..100)
             .map(|i| issue(&format!("K-{i}"), 60, "x"))
             .collect();
         assert!(
-            errors(&json!({ "issues": many }), 50, redactor)
+            errors(&json!({ "issues": many }), &pick, 50, redactor)
                 .unwrap()
                 .full
         );
@@ -1190,6 +1214,12 @@ mod tests {
             event("Dentist", S + 8 * h, S + 10 * h),
         ];
         assert_eq!(clashes(&[], &week, S).found[0].key, r.found[0].key);
+        // Two of one name that only overlap are two.
+        let calls = [
+            event("Call", S + h, S + 2 * h),
+            event("Call", S + h + 1800, S + 3 * h),
+        ];
+        assert_eq!(clashes(&[], &calls, S).found.len(), 1);
         let class = [item("Statics", S + h, false)];
         assert_eq!(clashes(&class, &events[..1], S).found.len(), 1);
     }

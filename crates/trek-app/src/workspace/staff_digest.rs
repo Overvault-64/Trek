@@ -335,7 +335,7 @@ pub(super) async fn errors_over(
     let names = tokio::task::spawn_blocking(owner_names).await;
     people.extend(names.unwrap_or_default());
     let home = Some(trek_core::paths::home().display().to_string());
-    events::errors(&answer, over, |theirs| {
+    events::errors(&answer, &pick, over, |theirs| {
         people.extend(theirs);
         Redactor::new(home, people).keeping(&pick.id)
     })
