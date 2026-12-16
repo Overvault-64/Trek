@@ -2223,3 +2223,100 @@ export function salvage(payload, reading = lenient(payload)) {
     asAsked: !s.changed && !s.notes.length && !s.whole.length,
   };
 }
+
+// ---------------------------------------------------------------------------------------------
+// A tutor's question, in its words
+
+/** What a question's field is, by its name: `key` gives the answer away, `about` isn't part of
+ * the question. */
+function questionField(written) {
+  const name = written.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (/^(prompt|question|text|q|stem|body)$/.test(name)) return 'prompt';
+  if (/^(options|choices|answers|alternatives)$/.test(name)) return 'options';
+  if (/^(key|why|hints?)$|answer|correct|expected|explan|solution|rationale|reason|rubric|feedback/.test(name)) return 'key';
+  if (/^(kind|card|type|qtype|questiontype|format|language|lang|difficulty|level|targets?|claims|source|like|from|id|step|progress|where)$/.test(name)) return 'about';
+  return 'other';
+}
+
+/** LaTeX commands a JSON string would read as an escape (`\frac` as a form feed and "rac"). */
+const LATEX = /\\(?=(?:[^"\\/bfnrtu]|frac|forall|beta|bar|begin|binom|big|boxed|bmod|neq?|nabla|not|nu|right|rho|rangle|rceil|rfloor|rm|text|times|theta|tan|to|tfrac|triangle|tilde|underline|uparrow|upsilon)(?![a-z]{6}))/g;
+
+function optionText(value) {
+  if (value instanceof Num) return value.raw;
+  if (typeof value === 'boolean') return String(value);
+  if (typeof value === 'string') return value.trim();
+  if (!(value instanceof Obj)) return '';
+  // Its own text, not whether it's the right one.
+  for (const wanted of ['text', 'label', 'option', 'content', 'value', 'choice']) {
+    const found = value.members.find(([k, v]) => k.toLowerCase() === wanted && typeof v === 'string');
+    if (found) return found[1].trim();
+  }
+  return '';
+}
+
+/** Options lettered, without the letter or the "I don't know" a model gives them itself. */
+function lettered(values, out) {
+  let options = values.map(optionText).filter(Boolean);
+  const own = (o, i) => new RegExp(`^\\(?${String.fromCharCode(65 + (i % 26))}[.):] `, 'i').test(o);
+  if (options.length > 1 && options.every(own)) options = options.map((o) => o.replace(/^\(?[a-z][.):] /i, '').trim());
+  options.filter((o) => !/^i (don['’]t|do not) know\.?$/i.test(o)).forEach((o, i) => out.push(`${String.fromCharCode(65 + (i % 26))}. ${o}`));
+}
+
+/** `node` with the fields that fell into a list put back beside it: `"options": ["3", "4",
+ * "answer": "B"` is options never closed, and the answer isn't one of them. */
+function hoisted(node) {
+  if (Array.isArray(node)) return node.map(hoisted);
+  if (!(node instanceof Obj)) return node;
+  const out = [];
+  for (const [name, value] of node.members) {
+    if (!Array.isArray(value) || value[0] instanceof Obj) {
+      out.push([name, hoisted(value)]);
+      continue;
+    }
+    out.push([name, value.filter((v) => !(v instanceof Obj)).map(hoisted)]);
+    for (const v of value) if (v instanceof Obj) out.push(...v.members);
+  }
+  return new Obj(out);
+}
+
+function gatherWords(node, out) {
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = out.length;
+      gatherWords(item, out);
+      if (out.length > found) return;
+    }
+  } else if (node instanceof Obj) {
+    for (const wanted of ['prompt', 'other', 'options']) {
+      for (const [name, value] of node.members) {
+        if (questionField(name) !== wanted) continue;
+        if (wanted === 'options' && (Array.isArray(value) || value instanceof Obj)) {
+          lettered(Array.isArray(value) ? value : value.members.map(([, v]) => v), out);
+        } else if (typeof value === 'string') {
+          if (value.trim()) out.push(value.trim());
+        } else gatherWords(value, out);
+      }
+    }
+  }
+}
+
+/** A tutor's question block as words to read: the question and its options lettered, never its
+ * answer, explanation or solution. Null when there's nothing to show. The Mac says the same
+ * (`study::words` in trek-core; `fixtures/study-broken.json` holds both to it). */
+export function questionWords(data) {
+  const text = data.trim();
+  const out = [];
+  for (const form of [text.replace(/\\\\/g, '\u0001').replace(LATEX, '\\\\').replace(/\u0001/g, '\\\\'), text]) {
+    gatherWords(hoisted(lenient(form).root), out);
+    if (out.length) return out.join('\n\n');
+  }
+  // Plain words, up to where they give the answer.
+  if (text.includes('{') || /^["'“[]/.test(text)) return null;
+  const kept = [];
+  for (const line of text.split('\n')) {
+    const name = /^([^:=]{1,40})[:=]/.exec(line);
+    if (name && questionField(name[1]) === 'key') break;
+    kept.push(line);
+  }
+  return kept.join('\n').trim() || null;
+}

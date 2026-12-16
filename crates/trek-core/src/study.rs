@@ -16,6 +16,7 @@ pub mod plan;
 pub mod progress;
 pub mod review;
 pub mod tasks;
+pub mod words;
 
 /// The study folder of whoever is studying now (`learners::active`): the root for the first
 /// learner, `learners/<slug>/` inside it for the others.
@@ -1016,12 +1017,18 @@ impl Question {
     /// quotes, trailing commas, comments), curly quotes, LaTeX with its backslashes not doubled
     /// (`"$\frac{1}{2}$"`, which as JSON is a form feed and "rac"), a line break inside a string,
     /// a quote inside a string left bare, other names for the fields (`question`, `choices`, `type`),
-    /// options as objects or lettered ("A. …"), the whole in a list. `None` when there's no prompt.
+    /// options as objects or lettered ("A. …"), the whole in a list. JSON broken some other way (a
+    /// comma or a bracket missing, words around it) is read as a chart's is
+    /// (`visualization::lenient`). `None` when there's no prompt.
     pub fn read(data: &str) -> Option<Question> {
         let json = as_json(data.trim());
-        let value: serde_json::Value = serde_json::from_str(&json)
+        let mut value: serde_json::Value = serde_json::from_str(&json)
             .or_else(|_| serde_json::from_str(&closed_json(&json)))
-            .ok()?;
+            .ok()
+            .or_else(|| Some(words::read(data)?.value()))?;
+        if serde_json::from_str::<serde::de::IgnoredAny>(data).is_err() {
+            words::split_run_together(&mut value);
+        }
         Question::from_value(&value)
     }
 
@@ -1808,7 +1815,9 @@ fn expand(text: &str, done: bool) -> Option<String> {
                 }
                 Ok(q) => out.push_str(&q.markdown()),
                 // Not a question Trek can read: what it says, as text.
-                Err(body) => out.push_str(body.trim()),
+                Err(body) => {
+                    out.push_str(words::words(body).as_deref().unwrap_or(words::UNREADABLE))
+                }
             }
             copied = end;
             changed = true;
@@ -2350,11 +2359,11 @@ mod tests {
             expand_cards(&format!("```trek-study\n{q}\n```")),
             Some(format!("```trek-html\n{html}\n```"))
         );
-        // Not a question: what it says, as text rather than code.
+        // Not a question: what it says, as text rather than code, or that there was one.
         let odd = "```trek-study\n{\"kind\": \"question\"}\n```\nthen\n```trek-study\nnot\n```";
         assert_eq!(
             expand_cards(odd).as_deref(),
-            Some("{\"kind\": \"question\"}\nthen\nnot")
+            Some(format!("{}\nthen\nnot", words::UNREADABLE).as_str())
         );
         // Named in a line, not a fence: left alone, and a block after it is still drawn.
         let mixed = format!("Use ```trek-study blocks.\n```trek-study\n{q}\n```");

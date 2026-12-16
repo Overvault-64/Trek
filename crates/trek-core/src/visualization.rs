@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-mod lenient;
+pub(crate) mod lenient;
 mod salvage;
 
 pub const VERSION: u8 = 1;

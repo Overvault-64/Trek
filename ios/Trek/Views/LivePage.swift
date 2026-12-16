@@ -60,17 +60,34 @@ struct LivePageCard: View {
     @State private var running: Bool
     @State private var showingSource = false
     @State private var height: CGFloat
+    /// How the page is getting on, which the line under it says.
+    @State private var health = LivePageHealth()
+    /// Goes up each time the user runs the page again.
+    @State private var round = 0
+    private let sites = LivePageSites.shared
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.liveThreadID) private var threadID
     @Environment(AppModel.self) private var model: AppModel?
 
-    init(title: String?, html: String, size: CGFloat) {
+    init(title: String?, html: String, size: CGFloat, running: Bool = false) {
         self.title = title
         self.html = html
         self.size = size
         _height = State(initialValue: LivePage.heights[html.hashValue] ?? (LivePage.isBare(html) ? 220 : LivePage.defaultHeight))
-        _running = State(initialValue: LivePage.isBare(html))
+        _running = State(initialValue: running || LivePage.isBare(html))
+    }
+
+    /// What the page is known by, for what it may load (`LivePageSites`).
+    private var page: Int { html.hashValue }
+
+    /// The user answered the card's question about the sites it named.
+    private func answer(_ answer: LivePageSites.Answer, _ hosts: [String]) {
+        Task {
+            let local = await sites.answer(page, answer, hosts)
+            guard !local.isEmpty else { return }
+            model?.show("Trek didn’t allow \(LivePageNet.list(local)): it leads to this \(ThisDevice.noun) or its network, which a page can’t reach.")
+        }
     }
 
     /// A study card: no header or Run, it's part of the answer.
@@ -88,13 +105,20 @@ struct LivePageCard: View {
             if !bare { header }
             if running {
                 if !bare { Rectangle().fill(Trek.border).frame(height: 0.5) }
-                LivePageView(html: html, theme: theme, extras: extras, onHeight: { h in
+                let asking = sites.asking(page)
+                if !asking.isEmpty { LivePageAskStrip(hosts: asking, size: size, answer: answer) }
+                LivePageView(html: html, theme: theme, extras: extras, hosts: sites.allowed(page), round: round, onHeight: { h in
                     LivePage.heights[html.hashValue] = h
                     height = h
-                }, onAction: perform)
+                }, onAction: perform, onHealth: { health = $0 }, onBlocked: { sites.stopped(page, $0) })
                 .frame(height: height)
                 .background(bare ? Trek.surface : Trek.background)
                 .transition(.opacity)
+                // While the card asks about a site, that's the word.
+                if asking.isEmpty, let line = health.line {
+                    Rectangle().fill(Trek.border).frame(height: 0.5)
+                    LivePageHealthLine(line: line, details: health.details, size: size) { round += 1 }
+                }
             }
         }
         .background(Trek.surface)
@@ -188,6 +212,18 @@ enum LivePage {
     /// The web view is the page's height, within these (the Mac's, in points).
     static let minHeight: CGFloat = 160
     static let maxHeight: CGFloat = 720
+    /// Past this a page isn't run, as on the Mac (`artifact::MAX_BYTES`): its card says so, with
+    /// the code folded away.
+    static let maxBytes = 2097152
+
+    /// "This page is too big to run here (3.1 MB; Trek runs pages up to 2 MB)."
+    static func tooBig(_ html: String) -> String? {
+        let bytes = html.utf8.count
+        guard bytes > maxBytes else { return nil }
+        let mb = (Double(bytes) / 1_048_576 * 10).rounded(.up) / 10
+        return "This page is too big to run here (\(String(format: "%.1f", mb)) MB; Trek runs pages up to \(maxBytes / 1_048_576) MB)."
+    }
+
     /// Before the page has said how tall it is.
     static let defaultHeight: CGFloat = 360
     /// A page that keeps changing its height is let be at this many changes.
@@ -248,9 +284,9 @@ enum LivePage {
     /// (`artifact::net::page_csp(&[])`, held to it by `the_phone_serves_pages_under_the_macs_policy`).
     /// Inline code runs; scripts, styles, images, fonts, media and `fetch` reach only the hosts
     /// that load without asking on the Mac (cdnjs's library files, Google Fonts, the map card's
-    /// sources). The phone has no card that asks about another host: a page that needs one says
-    /// so, and runs in full on the Mac. Nothing over http or from files, no frames, no forms.
-    static let csp = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; style-src 'unsafe-inline' https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; img-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; font-src data: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; media-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; connect-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; worker-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'"
+    /// sources), and the sites the user allows when the card asks (`LivePageNet.csp`). Nothing
+    /// over http or from files, no frames, no forms.
+    nonisolated static let csp = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; style-src 'unsafe-inline' https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; img-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; font-src data: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; media-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; connect-src data: blob: https://cdnjs.cloudflare.com/ajax/libs/ https://fonts.googleapis.com/ https://fonts.gstatic.com/ https://tiles.openfreemap.org/ https://basemaps.cartocdn.com/rastertiles/ https://unpkg.com/leaflet@1.9.4/dist/ https://unpkg.com/maplibre-gl@5.24.0/dist/ https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/; worker-src blob:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'"
 
     /// `text` if a page may send or copy it: not blank, at most `maxActionBytes`, and no control
     /// characters but tab and line breaks (`artifact::action_text`).
@@ -277,8 +313,8 @@ enum LivePage {
     /// The page as it's loaded: `html` with Trek's head first (charset, the policy, the viewport
     /// and the theme's stylesheet), so the page's own styles come after and win. A fragment (no
     /// `<html>` or `<head>`) becomes the body.
-    static func document(_ html: String, theme: LivePageTheme) -> String {
-        let ours = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
+    static func document(_ html: String, theme: LivePageTheme, hosts: [String] = []) -> String {
+        let ours = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(LivePageNet.csp(hosts))\">"
             + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1\">"
             + "<style id=\"\(themeStyleID)\">\(theme.css.replacingOccurrences(of: "</", with: "<\\/"))</style>"
         // Ours is the very first thing the parser sees, so the policy is in force before any of
@@ -473,8 +509,15 @@ struct LivePageView: UIViewRepresentable {
     var theme: LivePageTheme
     /// Fixed for the view's life: the page reads them as it loads.
     var extras = LivePageExtras()
+    /// The sites the user allowed the page: it loads again when they change.
+    var hosts: [String] = []
+    /// Changes when the page is to run again.
+    var round = 0
     var onHeight: (CGFloat) -> Void
     var onAction: (LivePageAction) -> Void = { _ in }
+    var onHealth: (LivePageHealth) -> Void = { _ in }
+    /// The page's policy stopped a load from this address.
+    var onBlocked: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -489,6 +532,7 @@ struct LivePageView: UIViewRepresentable {
         config.dataDetectorTypes = []
         let controller = config.userContentController
         controller.addUserScript(WKUserScript(source: LivePage.bootstrap, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Coordinator.world))
+        controller.addUserScript(WKUserScript(source: LivePageHealth.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Coordinator.world))
         // The controller keeps its handlers: a weak go-between, so it doesn't keep the coordinator.
         controller.add(WeakScriptHandler(coordinator), contentWorld: Coordinator.world, name: "trek")
         // `trek.send` and `trek.copy` live in the page's world, with a channel of their own that
@@ -512,18 +556,25 @@ struct LivePageView: UIViewRepresentable {
         web.isInspectable = true
         #endif
         coordinator.web = web
+        listen(coordinator)
+        coordinator.round = round
+        coordinator.load(html, theme: theme, hosts: hosts)
+        return web
+    }
+
+    private func listen(_ coordinator: Coordinator) {
         coordinator.onHeight = onHeight
         coordinator.onAction = onAction
-        coordinator.load(html, theme: theme)
-        return web
+        coordinator.onHealth = onHealth
+        coordinator.onBlocked = onBlocked
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
         let coordinator = context.coordinator
-        coordinator.onHeight = onHeight
-        coordinator.onAction = onAction
-        if html != coordinator.html {
-            coordinator.load(html, theme: theme)
+        listen(coordinator)
+        if html != coordinator.html || hosts != coordinator.hosts || round != coordinator.round {
+            coordinator.round = round
+            coordinator.load(html, theme: theme, hosts: hosts)
         } else if theme != coordinator.theme {
             coordinator.theme = theme
             web.overrideUserInterfaceStyle = theme.dark ? .dark : .light
@@ -533,6 +584,7 @@ struct LivePageView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.stopLoading()
+        coordinator.silence?.cancel()
         web.configuration.userContentController.removeAllScriptMessageHandlers()
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -548,10 +600,17 @@ struct LivePageView: UIViewRepresentable {
         weak var web: WKWebView?
         var onHeight: (CGFloat) -> Void = { _ in }
         var onAction: (LivePageAction) -> Void = { _ in }
+        var onHealth: (LivePageHealth) -> Void = { _ in }
+        var onBlocked: (String) -> Void = { _ in }
+        private(set) var health = LivePageHealth()
+        /// Waits for the page's first word (`awaitWord`).
+        fileprivate var silence: Task<Void, Never>?
         /// When the user last touched or typed in the page, as Trek's script saw it.
         private var touched: Date?
         private var lastSend: Date?
         private(set) var html = ""
+        private(set) var hosts: [String] = []
+        var round = 0
         var theme = LivePageTheme(dark: true, fontSize: 15)
         /// The page's own load is under way and may go ahead; anything after it may not.
         private var loading = false
@@ -560,14 +619,51 @@ struct LivePageView: UIViewRepresentable {
         private var crashes = 0
         private var height: CGFloat = 0
 
-        func load(_ html: String, theme: LivePageTheme) {
-            if html != self.html { crashes = 0 }
+        /// `again`: by itself, after its process ended; otherwise the count of those starts over.
+        func load(_ html: String, theme: LivePageTheme, hosts: [String], again: Bool = false) {
+            if !again { crashes = 0 }
             self.html = html
             self.theme = theme
+            self.hosts = hosts
+            health = LivePageHealth()
+            told()
+            awaitWord()
             heightChanges = 0
             touched = nil
             loading = true
-            web?.loadHTMLString(LivePage.document(html, theme: theme), baseURL: nil)
+            web?.loadHTMLString(LivePage.document(html, theme: theme, hosts: hosts), baseURL: nil)
+        }
+
+        /// The card hears how the page is doing, once this turn of the view is over.
+        private func told() {
+            let health = health
+            Task { [weak self] in
+                guard let self, self.health == health else { return }
+                self.onHealth(health)
+            }
+        }
+
+        /// A page whose script never lets go says nothing at all, not even that it's loading:
+        /// after a while the card says so. One that's only slow is heard from.
+        private func awaitWord() {
+            silence?.cancel()
+            silence = Task { [weak self] in
+                try? await Task.sleep(for: LivePageHealth.silentAfter)
+                // Not while the view isn't on screen: it may not have been given its turn.
+                while !Task.isCancelled, let self, self.web?.window == nil {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.health.unanswered()
+                self.told()
+            }
+        }
+
+        private func heard(_ change: (inout LivePageHealth) -> Void) {
+            silence?.cancel()
+            let before = health
+            change(&health)
+            if health != before { told() }
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -585,7 +681,13 @@ struct LivePageView: UIViewRepresentable {
             switch kind {
             case "tap":
                 touched = Date()
+            case "state", "trouble":
+                heard { $0.hear(body) }
+            case "blocked":
+                guard let url = body["u"] as? String, url.utf8.count <= 2048 else { return }
+                onBlocked(url)
             case "h":
+                heard { $0.answered() }
                 guard let v = body["v"] as? Double, v.isFinite else { return }
                 let h = min(max(CGFloat(v), LivePage.minHeight), LivePage.maxHeight)
                 // Past the card's tallest, the page scrolls inside it.
@@ -656,9 +758,9 @@ struct LivePageView: UIViewRepresentable {
         /// The page crashed or was let go for memory: run it again.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             // Not for ever: a page that crashes as it starts would go round and round.
-            guard crashes < 3 else { return }
+            guard crashes < 3 else { return heard { $0.ended() } }
             crashes += 1
-            load(html, theme: theme)
+            load(html, theme: theme, hosts: hosts, again: true)
         }
     }
 }
@@ -671,5 +773,57 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message)
+    }
+}
+
+/// The card's question about the sites its page tried to load from and the policy stopped: the
+/// Mac's words and its three answers, with "Don't allow" what stands until one is tapped. Trek
+/// draws it above the page and outside it: nothing in the page can cover or word it.
+struct LivePageAskStrip: View {
+    var hosts: [String]
+    var size: CGFloat
+    var answer: (LivePageSites.Answer, [String]) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: LivePageNet.question(hosts))
+                .scaledFont(size * 0.86)
+                .foregroundStyle(Trek.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("page-ask")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 6) { buttons }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Trek.foreground.opacity(0.03))
+        .overlay(alignment: .bottom) { Rectangle().fill(Trek.border).frame(height: 0.5) }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        button("Allow once", .once, filled: true)
+        button("Always allow", .always)
+        button("Don’t allow", .no)
+    }
+
+    private func button(_ title: String, _ said: LivePageSites.Answer, filled: Bool = false) -> some View {
+        // The answer is for the sites drawn here, however the list moves before the tap.
+        Button { answer(said, hosts) } label: {
+            Text(title)
+                .scaledFont(size * 0.82, weight: .medium)
+                .foregroundStyle(Trek.foreground)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 11)
+                .frame(minHeight: 32)
+                .background(Trek.foreground.opacity(filled ? 0.09 : 0), in: Capsule())
+                .overlay(Capsule().strokeBorder(Trek.border, lineWidth: 0.5))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
