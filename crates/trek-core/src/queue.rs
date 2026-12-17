@@ -53,9 +53,27 @@ impl Queued {
     }
 }
 
+/// How each part of a message from more than one sender begins (`signed`).
+const FROM: &str = "[Trek: from ";
+
+/// The agent that sent `q`, in words.
+fn sender(q: &Queued) -> String {
+    let name = (q.from.as_ref())
+        .map(|f| format!(" “{}”", f.name.replace(['\n', '\r'], " ")))
+        .unwrap_or_default();
+    format!("the agent in the thread{name}")
+}
+
+/// `q`'s words under its sender's name.
+fn signed(q: &Queued) -> String {
+    format!("{FROM}{}.]\n{}", sender(q), q.text)
+}
+
 /// `queued` with what agents sent made one message, oldest first, where the first of them stood:
-/// they go in one turn, not one each. The user's keep their places. Their sender is one and the
-/// same: only the thread that started a thread may send there.
+/// they go in one turn, not one each. The user's keep their places. Their sender is nearly always
+/// one and the same, since only the thread that started a thread may send there. A handoff's brief
+/// comes from the thread it goes on from, though, and what the starter sends may wait beside it:
+/// each then says whose it is.
 pub fn together(queued: Vec<Queued>) -> Vec<Queued> {
     let mut out: Vec<Queued> = Vec::with_capacity(queued.len());
     let mut at: Option<usize> = None;
@@ -63,8 +81,18 @@ pub fn together(queued: Vec<Queued>) -> Vec<Queued> {
         match at.filter(|_| q.joins()) {
             Some(ix) => {
                 let first = &mut out[ix];
+                let thread = |q: &Queued| q.from.as_ref().map(|f| f.thread.clone());
+                let mixed = first.text.starts_with(FROM);
+                let text = if mixed || thread(first) != thread(&q) {
+                    if !mixed {
+                        first.text = signed(first);
+                    }
+                    signed(&q)
+                } else {
+                    q.text
+                };
                 first.text.push_str("\n\n");
-                first.text.push_str(&q.text);
+                first.text.push_str(&text);
                 first.images.extend(q.images);
             }
             None => {
@@ -93,19 +121,18 @@ pub fn take_from_agents(queued: &mut Vec<Queued>, alone: bool) -> Option<Queued>
 /// counts first. `goes_on`: `text` is Trek's word to carry on, which comes first then. The
 /// transcript has both as they were sent.
 pub fn with_waiting(waiting: &Queued, text: &str, goes_on: bool) -> String {
-    let who = waiting
-        .from
-        .as_ref()
-        .map(|f| format!(" “{}”", f.name.replace(['\n', '\r'], " ")))
-        .unwrap_or_default();
+    let who = match waiting.text.starts_with(FROM) {
+        true => "the agents named below".to_string(),
+        false => sender(waiting),
+    };
     if goes_on {
         return format!(
-            "{text}\n\n[Trek: sent here meanwhile by the agent in the thread{who}.]\n{}",
+            "{text}\n\n[Trek: sent here meanwhile by {who}.]\n{}",
             waiting.text
         );
     }
     format!(
-        "[Trek: this was sent here earlier by the agent in the thread{who}, and waited until now.]\n{}\n\n[Trek: the user's message, written after that. Where the two differ, follow this one.]\n{text}",
+        "[Trek: this was sent here earlier by {who}, and waited until now.]\n{}\n\n[Trek: the user's message, written after that. Where the two differ, follow this one.]\n{text}",
         waiting.text
     )
 }
@@ -156,6 +183,43 @@ mod tests {
             said.find("No docs, please").unwrap(),
         );
         assert!(waited < mine && said.contains("“Trek dev”"), "{said}");
+    }
+
+    /// A handoff's brief, and what the thread that started it sent while that waited.
+    #[test]
+    fn messages_from_two_threads_each_say_whose_they_are() {
+        let starter = |text: &str| {
+            let from = Sender {
+                thread: "b".into(),
+                name: "Release notes".into(),
+            };
+            Queued::sent_by(from, text)
+        };
+        let mut q = vec![agent("The brief"), agent("And more"), starter("Skip it")];
+        let one = together(q.clone());
+        assert_eq!(
+            texts(&one),
+            [
+                "[Trek: from the agent in the thread “Trek dev”.]\nThe brief\n\nAnd more\n\n\
+                 [Trek: from the agent in the thread “Release notes”.]\nSkip it"
+            ]
+        );
+        assert_eq!(together(one.clone()), one, "once is enough");
+        // One that joins them later says so too.
+        let later = together(vec![one[0].clone(), agent("Go on")]);
+        assert!(
+            later[0]
+                .text
+                .ends_with("\n\n[Trek: from the agent in the thread “Trek dev”.]\nGo on"),
+            "{later:?}"
+        );
+        // With the user's message, neither's words are put down to the other.
+        let waited = take_from_agents(&mut q, false).unwrap();
+        for goes_on in [false, true] {
+            let said = with_waiting(&waited, "Carry on", goes_on);
+            assert!(said.contains("by the agents named below"), "{said}");
+            assert!(said.contains(&one[0].text), "{said}");
+        }
     }
 
     #[test]
