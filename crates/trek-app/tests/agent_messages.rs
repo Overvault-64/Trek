@@ -362,6 +362,23 @@ fn a_way_to_send_that_isnt_one_is_refused() {
     });
 }
 
+#[test]
+fn one_with_nothing_in_it_is_refused() {
+    run(async |cx| {
+        let trek = open(cx);
+        let (from, id) = long_turn(&trek, cx).await;
+        for when in [None, Some("after_turn")] {
+            let err = try_tell(&trek, cx, (&from, &id), " \n", when).unwrap_err();
+            assert!(err.contains("needs a prompt"), "{err}");
+        }
+        assert_eq!(waiting(&trek, cx, &id), []);
+        stop(&trek, cx, &id).await;
+        try_tell(&trek, cx, (&from, &id), "  ", None).unwrap_err();
+        assert!(user_stopped(&trek, cx, &id), "nothing went on");
+        assert_eq!(said(&trek, cx, &id), ["mock:long 600s"]);
+    });
+}
+
 // ---------- in line ----------
 
 #[test]
@@ -523,6 +540,63 @@ fn the_users_stop_holds_what_agents_sent_until_the_user_goes_on() {
         );
         assert_eq!(waiting(&trek, cx, &id), []);
         assert!(!user_stopped(&trek, cx, &id));
+    });
+}
+
+/// The turn ended well as the user pressed Stop, before its agent heard of it: nothing queued
+/// starts by itself, the user's own included, which would let the agent's go after it.
+#[test]
+fn a_stop_holds_though_the_turn_had_just_ended_well() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.general.follow_up = FollowUp::Queue);
+        let (from, id) = long_turn(&trek, cx).await;
+        trek.send(cx, "then open a pull request");
+        tell(
+            &trek,
+            cx,
+            (&from, &id),
+            "Skip the docs.",
+            Some("after_turn"),
+        );
+        trek.update(cx, |ws, cx| {
+            ws.interrupt(&id, cx);
+            ws.apply_events(&id, vec![AgentEvent::TurnComplete { error: None }], cx);
+        });
+        cx.run_until_parked();
+        assert!(!trek.read(cx, |ws, _| ws.turn_running(&id)));
+        assert_eq!(said(&trek, cx, &id), ["mock:long 600s"], "nothing went");
+        assert_eq!(trek.composer_text(cx), "then open a pull request");
+        assert_eq!(waiting(&trek, cx, &id), [theirs("Skip the docs.")]);
+        assert!(user_stopped(&trek, cx, &id));
+    });
+}
+
+/// With the thread's folder gone, the user's message fails, and what an agent sent isn't lost
+/// with it.
+#[test]
+fn with_its_folder_gone_it_stays_in_line() {
+    run(async |cx| {
+        let trek = open(cx);
+        let (from, id) = long_turn(&trek, cx).await;
+        tell(
+            &trek,
+            cx,
+            (&from, &id),
+            "Skip the docs.",
+            Some("after_turn"),
+        );
+        stop(&trek, cx, &id).await;
+        let gone = std::env::temp_dir().join(format!("trek-gone-{id}"));
+        trek.update(cx, |ws, cx| {
+            ws.store
+                .update_thread(&id, |t| t.cwd = Some(gone.clone()))
+                .expect("a folder that isn't there");
+            ws.reload(cx);
+        });
+        trek.send(cx, "carry on");
+        trek.wait_done(cx, &id, RunState::Failed).await;
+        assert_eq!(said(&trek, cx, &id), ["mock:long 600s", "carry on"]);
+        assert_eq!(waiting(&trek, cx, &id), [theirs("Skip the docs.")]);
     });
 }
 
@@ -889,6 +963,26 @@ fn after_a_restart_the_users_stop_still_holds() {
     });
 }
 
+/// With nothing waiting, whoever sends next is still told the user had stopped it; not once the
+/// user has gone on.
+#[test]
+fn after_a_restart_the_sender_still_hears_of_the_users_stop() {
+    run(async |cx| {
+        let run_ = Run::new("agents-stopped-empty");
+        let trek = run_.launch(cx, |_| {});
+        let (from, id) = long_turn(&trek, cx).await;
+        stop(&trek, cx, &id).await;
+        let again = run_.relaunch(cx, trek, &id);
+        assert!(user_stopped(&again, cx, &id));
+        let sent = try_tell(&again, cx, (&from, &id), "Say where it stands.", None).unwrap();
+        assert_eq!(sent["delivery"], "started_turn");
+        assert!(sent["note"].as_str().unwrap().contains("user had stopped"));
+        again.wait_done(cx, &id, RunState::Idle).await;
+        let third = run_.relaunch(cx, again, &id);
+        assert!(!user_stopped(&third, cx, &id));
+    });
+}
+
 // ---------- the drafts older versions left ----------
 
 const STOP_IT: &str = "Stop the benchmark run and leave what it wrote.";
@@ -1018,5 +1112,31 @@ fn old_drafts_are_looked_through_once() {
         let again = run_.launch(cx, |_| {});
         show(&again, cx, &id);
         assert_eq!(again.composer_text(cx), STOP_IT);
+    });
+}
+
+/// Cleaned up but not saved, the drafts on disk are as they were: the next launch looks again.
+#[test]
+fn old_drafts_that_couldnt_be_saved_are_looked_through_again() {
+    run(async |cx| {
+        let run_ = Run::new("old-draft-unsaved");
+        let id = left_behind(&run_, RunState::Idle, &[STOP_IT], STOP_IT);
+        let db = rusqlite::Connection::open(&run_.db).expect("its database");
+        db.execute_batch(
+            "CREATE TRIGGER no_saving BEFORE DELETE ON unsent_messages
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+        let trek = run_.launch(cx, |_| {});
+        show(&trek, cx, &id);
+        assert_eq!(trek.composer_text(cx), "");
+        trek.window(cx, |window, _| window.remove_window());
+        assert_eq!(run_.store().unsent_messages().unwrap()[0].text, STOP_IT);
+        db.execute_batch("DROP TRIGGER no_saving").unwrap();
+        let again = run_.launch(cx, |_| {});
+        show(&again, cx, &id);
+        assert_eq!(again.composer_text(cx), "");
+        again.update(cx, |ws, _| ws.save_unsent());
+        assert_eq!(run_.store().unsent_messages().unwrap(), []);
     });
 }

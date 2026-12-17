@@ -9,8 +9,8 @@
 
 use serde_json::Value;
 
-/// The tool that sends a message to a thread, as a row or a session file names it
-/// (`mcp__trek-orchestrate__send_to_thread`, `send_to_thread`).
+/// Trek's tool that sends a message to a thread, as a row or a session file names it after its
+/// server (`mcp__trek-orchestrate__send_to_thread`). By itself it may be another server's.
 pub const TOOL: &str = "send_to_thread";
 
 /// A message this short is as likely to be the user's own words ("Go on").

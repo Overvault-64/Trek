@@ -6361,7 +6361,10 @@ impl Workspace {
             self.queue_push(&id, message, cx);
             return;
         }
-        let waited = (along && !running)
+        // Its folder was moved or deleted: no agent can start there (each said "No such file or
+        // directory", as if it weren't installed). The message stays, and the turn fails saying so.
+        let gone = (!running).then(|| self.folder_gone(&id)).flatten();
+        let waited = (along && !running && gone.is_none())
             .then(|| self.takes_along(&id, &message))
             .flatten();
         let Queued {
@@ -6390,9 +6393,6 @@ impl Workspace {
         };
         let muse_turn = (!running).then(|| self.muse_begins(&id, &text));
         let cwd = self.thread(&id).and_then(|t| t.cwd.clone());
-        // Its folder was moved or deleted: no agent can start there (each said "No such file or
-        // directory", as if it weren't installed). The message stays, and the turn fails saying so.
-        let gone = (!running).then(|| self.folder_gone(&id)).flatten();
         if gone.is_none() {
             self.ensure_session(&id, cx);
         }
@@ -6430,6 +6430,7 @@ impl Workspace {
             .then(|| live.items.id_at(ix).map(str::to_string))
             .flatten();
         // A message sent while a turn runs steers that turn: its clock and its sub-agents go on.
+        let mut was_stopped = false;
         if !running {
             live.turn_started = Some(Instant::now());
             live.turn_error = false;
@@ -6438,7 +6439,7 @@ impl Workspace {
             live.stop_first = false;
             // Going on again, unless it's only told that what it had sent out is done.
             if !trek_core::orchestrate::is_wake(&text) {
-                live.stopped = false;
+                was_stopped = std::mem::take(&mut live.stopped);
                 live.left_behind = false;
             }
             live.quiet_turn = false;
@@ -6461,6 +6462,9 @@ impl Workspace {
         }
         live.last_active = Some(cx.background_executor().now());
         live.revision += 1;
+        if was_stopped {
+            self.unsent_changed();
+        }
         if let Some(folder) = gone {
             self.apply_events(
                 &id,
@@ -7590,14 +7594,13 @@ impl Workspace {
                     AgentEvent::Billing(b) => live.billing = Some(b),
                     AgentEvent::TurnComplete { error } => {
                         live.revived = false;
+                        let asked_to_stop =
+                            live.stop_asked.is_some() && live.stop_asked == live.turn_started;
                         // Asked to stop, an agent may put it its own way ("exit status 130"): the
                         // user stopped it, and nothing failed.
-                        let error = error.map(|e| {
-                            if live.stop_asked.is_some() && live.stop_asked == live.turn_started {
-                                "Interrupted".to_string()
-                            } else {
-                                e
-                            }
+                        let error = error.map(|e| match asked_to_stop {
+                            true => "Interrupted".to_string(),
+                            false => e,
                         });
                         // Models that hide their reasoning leave empty "Thought" rows behind. Removing
                         // them shifts positions; the rows' ids keep saves and views lined up.
@@ -7654,7 +7657,9 @@ impl Workspace {
                         } else {
                             live.resuming = None;
                             run_state = Some(RunState::Idle);
-                            continue_queue = true;
+                            // Done just as the user pressed Stop: that still counts, and what was
+                            // queued goes where it does after any other.
+                            continue_queue = !(live.stopped && asked_to_stop);
                             wrapped = wrap_up;
                         }
                         finished = true;

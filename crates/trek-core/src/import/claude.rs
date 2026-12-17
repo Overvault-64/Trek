@@ -517,8 +517,7 @@ pub fn has_message(id: &str, uuid: &str) -> bool {
     super::jsonl_lines(BufReader::new(file)).any(|l| l.contains(&needle))
 }
 
-/// The arguments of session `id`'s calls to `tool` (whatever server's name it goes by) that name
-/// `word`, whole and in order.
+/// The arguments of session `id`'s calls to Trek's `tool` that name `word`, whole and in order.
 pub fn calls_of(id: &str, tool: &str, word: &str) -> Vec<Value> {
     find_session(id)
         .map(|p| calls_in(&p, tool, word))
@@ -537,7 +536,8 @@ fn calls_in(path: &Path, tool: &str, word: &str) -> Vec<Value> {
             _ => vec![],
         })
         .filter(|b| {
-            b["type"] == "tool_use" && b["name"].as_str().is_some_and(|n| n.ends_with(tool))
+            b["type"] == "tool_use"
+                && (b["name"].as_str()).is_some_and(|n| crate::orchestrate::is_ours(n, tool))
         })
         .map(|mut b| b["input"].take())
         .filter(|input| input.to_string().contains(word))
@@ -1512,6 +1512,7 @@ mod tests {
                 call("a", "mcp__trek-orchestrate__send_to_thread", "t1"),
                 call("b", "mcp__trek-orchestrate__send_to_thread", "t2"),
                 call("c", "mcp__trek-orchestrate__read_thread", "t1"),
+                call("d", "mcp__other__send_to_thread", "t1"),
                 json!({"type":"user","message":{"content":"send_to_thread t1"}}),
             ],
         );

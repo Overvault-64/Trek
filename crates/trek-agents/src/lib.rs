@@ -676,6 +676,10 @@ pub enum Command {
         request_id: String,
         decision: Decision,
     },
+    /// The user typed a reply at a card: the `Respond`s that decline what's up come next, then
+    /// their words, as a `Prompt`. Trek's own loop waits for those before it goes on; a CLI has
+    /// its own way to take them.
+    Replying,
     SetHandHolding(HandHolding),
     SetModel {
         model: String,

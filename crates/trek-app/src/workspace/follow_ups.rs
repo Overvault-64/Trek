@@ -24,6 +24,8 @@
 //!   well before the stop reached it. It's a row to send or remove, or goes with the user's next
 //!   message.
 //! - One that comes while the stop is under way waits the same.
+//! - The user's own that were queued go back to the composer, even if the turn ended well just as
+//!   they pressed it: one of those starting by itself would undo the Stop, for agents' too.
 //! - An agent may stop a turn for its message (`When::StopFirst`). A Stop from the user, before it
 //!   or after, undoes that: the message waits.
 //! - What an agent sends to a thread that's already stopped starts a turn, as it always has: that's
@@ -175,13 +177,14 @@ impl Workspace {
     }
 
     /// `id`'s turn is over, or stopping: what agents sent and is still there waits for the thread to
-    /// go on. Kept so at once (`unsent`).
+    /// go on. Kept so at once (`unsent`), as is the user's Stop.
     pub(super) fn leave_behind(&mut self, id: &str) {
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
-        if live.queued.iter().any(|q| q.from_agent()) {
-            live.left_behind = true;
+        let theirs = live.queued.iter().any(|q| q.from_agent());
+        live.left_behind |= theirs;
+        if theirs || live.stopped {
             self.keep_agents_queue();
         }
     }

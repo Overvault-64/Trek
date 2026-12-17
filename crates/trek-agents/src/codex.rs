@@ -1180,11 +1180,12 @@ impl Session {
 
     /// Codex refused a steer. The message is never dropped: it goes into whatever turn is next.
     fn steer_failed(&mut self, input: Value, turn: String, retried: bool, out: &mut Out) {
+        // It was stopped, rather: the message doesn't go on in whatever runs now.
+        if self.stopped.as_ref() == Some(&turn) {
+            out.events.push(AgentEvent::Notice(unread(&[input])));
+            return;
+        }
         match self.turn.clone() {
-            // It was stopped, rather.
-            Turn::Idle if self.stopped.as_ref() == Some(&turn) => {
-                out.events.push(AgentEvent::Notice(unread(&[input])));
-            }
             // The turn ended first ("no active turn to steer"): the message starts the next one.
             Turn::Idle => self.prompt(input, true, out),
             Turn::Starting => self.held.push(input),
@@ -1317,7 +1318,7 @@ impl Session {
                     "The sub-agent had finished before your message reached it.".into(),
                 )),
             },
-            Command::Shutdown => {}
+            Command::Replying | Command::Shutdown => {}
         }
         out
     }
@@ -4263,6 +4264,25 @@ mod tests {
             assert!(outs.iter().all(|o| o.send.is_empty()), "nothing starts");
             assert!(outs.iter().any(says), "and it says what wasn't read");
             assert_eq!(s.turn, Turn::Idle);
+        }
+
+        // Nor does it go into the next turn, when Codex refuses it as late as that.
+        for started in [false, true] {
+            let mut s = session("t", false);
+            s.turn = Turn::Running("turn-1".into());
+            let steer = s.command(prompt("before")).send[0]["id"].clone();
+            s.command(Command::Interrupt);
+            s.incoming(&done);
+            let start = s.command(prompt("something else")).send[0]["id"].clone();
+            if started {
+                s.incoming(
+                    &json!({"id":start,"result":{"turn":{"id":"turn-2","status":"inProgress","items":[]}}}),
+                );
+                assert_eq!(s.turn, Turn::Running("turn-2".into()));
+            }
+            let out = s.incoming(&refused(&steer));
+            assert!(out.send.is_empty() && s.held.is_empty(), "{out:?}");
+            assert!(says(&out), "and it says so");
         }
 
         let mut s = session("t", false);

@@ -54,7 +54,8 @@ impl Queued {
 }
 
 /// `queued` with what agents sent made one message, oldest first, where the first of them stood:
-/// they go in one turn, not one each. The user's keep their places.
+/// they go in one turn, not one each. The user's keep their places. Their sender is one and the
+/// same: only the thread that started a thread may send there.
 pub fn together(queued: Vec<Queued>) -> Vec<Queued> {
     let mut out: Vec<Queued> = Vec::with_capacity(queued.len());
     let mut at: Option<usize> = None;

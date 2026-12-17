@@ -783,7 +783,8 @@ impl Workspace {
             return Err("You can only message threads you started with start_thread.".into());
         }
         google::check(&t.agent, t.cwd.as_deref(), Driver::SendToThread)?;
-        let prompt = prompt.ok_or("send_to_thread needs a prompt: the message.")?;
+        let prompt = (prompt.map(str::trim).filter(|p| !p.is_empty()))
+            .ok_or("send_to_thread needs a prompt: the message.")?;
         let when = match when {
             Some(w) => When::parse(w).ok_or_else(|| {
                 format!("“{w}” isn't a way to send it. when is now, after_turn or stop_first.")

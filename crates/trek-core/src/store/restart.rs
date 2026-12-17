@@ -117,7 +117,8 @@ impl Store {
         Ok(())
     }
 
-    /// The details of `thread`'s rows for `tool` that name `word`, read without holding up a save.
+    /// The details of `thread`'s rows for Trek's `tool` (not another server's of that name) that
+    /// name `word`, read without holding up a save.
     pub fn tool_details(&self, thread: &str, tool: &str, word: &str) -> Result<Vec<String>> {
         let rows: Vec<String> = self.reading(|c| {
             let mut st = c.prepare(
@@ -130,7 +131,9 @@ impl Store {
             .iter()
             .filter_map(|d| serde_json::from_str::<Item>(d).ok())
             .filter_map(|i| match i {
-                Item::Tool { title, detail, .. } if title.contains(tool) => Some(detail),
+                Item::Tool { title, detail, .. } if crate::orchestrate::is_ours(&title, tool) => {
+                    Some(detail)
+                }
                 _ => None,
             })
             .collect())
@@ -168,6 +171,43 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex's rows have another server's tools by their bare names, so one of those isn't
+    /// Trek's either.
+    #[test]
+    fn only_treks_own_calls_count() {
+        let s = Store::in_memory().unwrap();
+        let t = s
+            .create_thread(
+                None,
+                crate::AgentId::Codex,
+                None,
+                crate::Effort::Medium,
+                crate::HandHolding::Auto,
+            )
+            .unwrap();
+        s.save_thread(&t).unwrap();
+        let items: Vec<Item> = [
+            "mcp__trek-orchestrate__send_to_thread",
+            "mcp__other__send_to_thread",
+            "send_to_thread",
+        ]
+        .iter()
+        .map(|title| Item::Tool {
+            id: title.to_string(),
+            title: title.to_string(),
+            detail: format!("t1 by {title}"),
+            output: String::new(),
+            status: crate::store::ToolStatus::Done,
+        })
+        .collect();
+        s.save_transcript(&t.id, &mut crate::transcript::Transcript::unsaved(items))
+            .unwrap();
+        assert_eq!(
+            s.tool_details(&t.id, "send_to_thread", "t1").unwrap(),
+            ["t1 by mcp__trek-orchestrate__send_to_thread"]
+        );
+    }
 
     #[test]
     fn a_turn_cut_off_again_keeps_its_count_of_tries() {

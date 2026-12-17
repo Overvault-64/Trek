@@ -81,8 +81,10 @@ impl Workspace {
                 for s in sorted {
                     this.old_draft_sorted(s, cx);
                 }
-                this.keep_agents_queue();
-                this.old_drafts_sorted();
+                // Not saved, the drafts are there as they were: looked through again next time.
+                if this.keep_agents_queue() {
+                    this.old_drafts_sorted();
+                }
                 cx.notify();
             });
         });

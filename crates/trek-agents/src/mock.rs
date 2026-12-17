@@ -483,6 +483,10 @@ impl Script {
         if let Some(tutor) = Tutor::of(text) {
             return Script::Study(tutor);
         }
+        // A message for the thread it started, whatever that message has its agent do.
+        if text.trim_start().starts_with("mock:tell") {
+            return Script::Tell;
+        }
         // Tasks for other bots, before the words in them.
         if let Some((_, tasks)) = text.split_once("mock:staff ") {
             return Script::Staff(
@@ -1353,7 +1357,10 @@ pub async fn run(
             Command::MessageTask { id, text } => s.message_task(&id, &text),
             Command::Shutdown => break,
             // No turn is running and nothing is pending between turns.
-            Command::Interrupt | Command::Respond { .. } | Command::Answer { .. } => {}
+            Command::Interrupt
+            | Command::Respond { .. }
+            | Command::Replying
+            | Command::Answer { .. } => {}
         }
     }
     Ok(())
@@ -2043,7 +2050,12 @@ impl Session {
             Ok(Command::StopTask { id }) => self.stop_task(&id),
             Ok(Command::MessageTask { id, text }) => self.message_task(&id, &text),
             Ok(Command::Shutdown) | Err(_) => return Err(Stop::Closed),
-            Ok(Command::SetModel { .. } | Command::Respond { .. } | Command::Answer { .. }) => {}
+            Ok(
+                Command::SetModel { .. }
+                | Command::Respond { .. }
+                | Command::Replying
+                | Command::Answer { .. },
+            ) => {}
         }
         Ok(())
     }
@@ -5110,6 +5122,15 @@ mod tests {
             Script::parse("mock:tell stop_first Say where the plan stands", false),
             Script::Tell,
             "whatever the message says"
+        );
+        assert_eq!(
+            Script::parse("mock:tell after_turn mock:say hello", false),
+            Script::Tell,
+            "the message is for the other thread's agent to play"
+        );
+        assert_eq!(
+            Script::parse("mock:say hello", false),
+            Script::Say("hello".into())
         );
         assert_eq!(Script::parse("consult a friend", false), Script::Answer);
         assert_eq!(
