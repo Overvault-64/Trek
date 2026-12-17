@@ -65,7 +65,7 @@ impl Workspace {
     /// does. The rest of `prefs` (access, plan, fast) belongs to the thread and applies now too.
     pub fn choose_prefs_in(&mut self, scope: &Scope, prefs: Prefs, cx: &mut Context<Self>) {
         // What waits is kept across a restart with the unsent messages (`unsent`).
-        self.switch_changed();
+        self.unsent_changed();
         let prefs = Prefs {
             account: self.account_on(&prefs.agent, prefs.account.clone()),
             ..prefs
@@ -118,7 +118,7 @@ impl Workspace {
             live.pending_switch = None;
         }
         self.muse_look_at_hour(id, cx);
-        self.switch_changed();
+        self.unsent_changed();
         cx.notify();
     }
 
@@ -141,7 +141,7 @@ impl Workspace {
         let Some(pending) = self.live.get_mut(&id).and_then(|l| l.pending_switch.take()) else {
             return;
         };
-        self.switch_changed();
+        self.unsent_changed();
         let prefs = Prefs {
             agent: pending.agent,
             model: pending.model,

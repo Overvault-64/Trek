@@ -2057,7 +2057,7 @@ pub async fn run(
                     }
                     // Not Claude's to take: a sub-agent of its own runs on in the session, and
                     // the user's words go to the thread's agent.
-                    Command::MessageTask { .. } => {}
+                    Command::MessageTask { .. } | Command::Replying => {}
                     Command::StopTask { id } => {
                         // One of its sub-agents, by the call that sent it out: Claude stops tasks
                         // by their own ids.

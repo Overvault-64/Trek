@@ -81,7 +81,7 @@ One more, only on the maintainer's own installs: `internal: true`, so the projec
 
 | Event | When | Its own properties |
 | --- | --- | --- |
-| `install` | The first launch with a yes (once per data folder). | `set_up_before`: Trek was already set up there (an existing user counted for the first time, not a new install). |
+| `install` | The first yes (once per data folder). | `set_up_before`: Trek was already set up there at the first launch that kept this (an existing user counted for the first time, not a new install). |
 | `app_opened` | A launch, at most once a day (and once more if Trek is still open the next day). | none |
 | `app_updated` | The first launch of a new version. | `from_version`, `to_version` |
 | `feature_used` | The day after: one per thing used that day. | `kind` (`agent`, `tool`, or with usage totals `action`), `name`, `count`, `day` (`YYYY-MM-DD`) |

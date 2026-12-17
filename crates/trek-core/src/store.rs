@@ -3336,14 +3336,8 @@ mod tests {
             true,
         );
         pause.queued = vec![
-            Queued {
-                text: "then the tests".into(),
-                images: vec![],
-            },
-            Queued {
-                text: "and the docs".into(),
-                images: vec![dir.join("a.png")],
-            },
+            Queued::new("then the tests", vec![]),
+            Queued::new("and the docs", vec![dir.join("a.png")]),
         ];
         s.update_thread("old", |t| t.paused = Some(pause.clone()))
             .unwrap();

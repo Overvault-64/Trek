@@ -1977,12 +1977,16 @@ impl Composer {
                 )
                 .child(
                     div()
-                        .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_color(theme.foreground.opacity(0.85))
                         .child(text),
                 )
+                .children(q.from.as_ref().map(|f| {
+                    let id = ("limit-queued-from", ix);
+                    queue::sender_label(id, &f.name, theme.muted_foreground)
+                }))
+                .child(div().flex_1())
                 .when(!compact, |el| {
                     el.child(
                         div()

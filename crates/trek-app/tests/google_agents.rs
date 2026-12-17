@@ -215,12 +215,12 @@ fn send_to_thread_refuses_a_personal_plan_google_thread() {
         let id = trek.quiet_thread(cx);
         let personal = thread_on(&trek, cx, antigravity(), Some(&id));
         refused(trek.update(cx, |ws, cx| {
-            ws.send_to_thread(&id, &personal, Some("Next step"), cx)
+            ws.send_to_thread(&id, &personal, Some("Next step"), None, cx)
         }));
         // On an API key it goes on to what the call lacks.
         let keyed = thread_on(&trek, cx, gemini(), Some(&id));
         let err = trek
-            .update(cx, |ws, cx| ws.send_to_thread(&id, &keyed, None, cx))
+            .update(cx, |ws, cx| ws.send_to_thread(&id, &keyed, None, None, cx))
             .unwrap_err();
         assert!(err.contains("needs a prompt"), "{err}");
     });

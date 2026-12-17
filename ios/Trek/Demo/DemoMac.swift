@@ -61,7 +61,7 @@ enum DemoMac {
                                                 line: "test result: ok. 214 passed; 0 failed", since: now - 18 * 60_000,
                                                 readable: true, stoppable: true)]
             t.queued = [QueuedMessage(text: "Once the tests pass, write a short note in CHANGELOG.md under Unreleased."),
-                        QueuedMessage(text: "Then open a PR against main.")]
+                        QueuedMessage(text: "Leave the release script as it is.", from: "Plan the release")]
             t.git = GitSummary(changed: 3, ahead: 2, behind: 0, defaultBranch: "main")
         case "t-flaky":
             t.context = ContextUse(used: 61_200, window: 200_000, percent: 31)

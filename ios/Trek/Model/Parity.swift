@@ -21,6 +21,8 @@ nonisolated struct QueuedMessage: Codable, Hashable {
     var text: String
     var images: Int? = nil
     var reset: Bool? = nil
+    /// Another thread's agent sent it: that thread's name then. It's sent or removed, not edited.
+    var from: String? = nil
 }
 
 nonisolated enum BackgroundKind: String, LenientEnum {
@@ -218,6 +220,8 @@ nonisolated extension ClientMessage {
                                     "action": edit.map { ["kind": "edit", "text": $0] } ?? ["kind": "remove"]]
             if reset { o["reset"] = true }
             return o
+        case .queueSend(let threadId, let index, let text):
+            return ["type": "queue_action", "thread_id": threadId, "index": index, "text": text, "action": ["kind": "send"]]
         case .attachment(let threadId, let itemId, let index, let maxPx, let long):
             var o: [String: Any] = ["type": "attachment", "thread_id": threadId, "item_id": itemId, "index": index]
             if let maxPx { o["max_px"] = maxPx }
@@ -279,6 +283,13 @@ extension AppModel {
                 if let text { taken?(text) } else if edit != nil { self?.show("Changed") }
             default: break
             }
+        }
+    }
+
+    /// Send a queued message now, rather than when its turn comes.
+    func queueSend(_ tid: String, index: Int, _ q: QueuedMessage) {
+        request(.queueSend(threadId: tid, index: index, text: q.text)) { [weak self] reply in
+            if case .error(_, _, let text) = reply { self?.show(text, error: true) }
         }
     }
 

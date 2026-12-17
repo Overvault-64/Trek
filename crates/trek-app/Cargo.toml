@@ -227,6 +227,8 @@ trek-app = { path = ".", features = ["test-support"] }
 # tests/accessibility.rs reads the window's accessibility tree as the platforms' adapters do
 # (the version they use, already in the lockfile through GPUI).
 accesskit_consumer = "=0.38.0"
+# tests/agent_messages.rs has a save fail (the version trek-core's store uses).
+rusqlite.workspace = true
 # tests/google_accounts.rs reads the address a sign-in opens (the version trek-agents uses).
 url = "2"
 

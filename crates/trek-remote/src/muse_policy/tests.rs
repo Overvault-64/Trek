@@ -355,6 +355,7 @@ fn a_message_goes_by_what_its_thread_can_do_unasked() {
             text: "Push it".into(),
         };
         assert_eq!(class(queue(edit), facts), want);
+        assert_eq!(class(queue(QueueAction::Send), facts), want);
         assert_eq!(class(queue(QueueAction::Remove), facts), Class::Everyday);
     }
 }

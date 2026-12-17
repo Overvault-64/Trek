@@ -858,7 +858,7 @@ final class AppModel {
         case .subscribe(let tid, _, _), .transcriptBefore(let tid, _, _), .unsubscribe(let tid),
              .send(let tid, _, _, _, _), .threadAction(let tid, _), .answer(let tid, _, _),
              .interrupt(let tid), .markSeen(let tid), .worktreeMerge(let tid),
-             .commands(let tid), .turnAction(let tid, _, _, _, _), .queueAction(let tid, _, _, _, _),
+             .commands(let tid), .turnAction(let tid, _, _, _, _), .queueAction(let tid, _, _, _, _), .queueSend(let tid, _, _),
              .attachment(let tid, _, _, _, _), .backgroundOutput(let tid, _), .stopBackground(let tid, _),
              .cardAction(let tid, _, _), .media(let tid, _, _, _, _, _), .contextCard(let tid), .turnPreview(let tid, _, _),
              .sendConsult(let tid, _, _, _, _, _), .sideChat(let tid, _, _), .subAgent(let tid, _),
@@ -918,6 +918,8 @@ final class AppModel {
         case .commands(let tid): return .commands(threadId: b(tid))
         case .queueAction(let tid, let ix, let reset, let text, let edit):
             return .queueAction(threadId: b(tid), index: ix, reset: reset, text: text, edit: edit)
+        case .queueSend(let tid, let ix, let text):
+            return .queueSend(threadId: b(tid), index: ix, text: text)
         case .attachment(let tid, let iid, let ix, let px, let long):
             return .attachment(threadId: b(tid), itemId: iid, index: ix, maxPx: px, long: long)
         case .backgroundOutput(let tid, let task): return .backgroundOutput(threadId: b(tid), taskId: task)

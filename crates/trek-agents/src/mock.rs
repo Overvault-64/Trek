@@ -77,6 +77,9 @@
 //! |                              | ends its turn; `mock:start-worktree-thread` starts it in a    |
 //! |                              | new worktree, `mock:start-thread-wait` waits for its answer   |
 //! |                              | (`read_thread`)                                               |
+//! | `mock:tell` [how] [message]  | sends the thread it started last what follows (Trek's         |
+//! |                              | `send_to_thread`), and says what became of it: into its turn, |
+//! |                              | or `after_turn` or `stop_first` as the first word says        |
 //! | `mock:handoff` [brief]       | hands its work to a fresh thread (Trek's `handoff`) with a    |
 //! |                              | brief ending in what follows the keyword, and ends its turn   |
 //! | `mock:staff` A=task \| B=task | hands each bot its task as the staff's lead does (Trek's       |
@@ -413,6 +416,8 @@ enum Script {
         worktree: bool,
         wait: bool,
     },
+    /// Send the thread it started last a message through Trek (`send_to_thread`).
+    Tell,
     /// Hand the work to a fresh thread through Trek (`handoff`).
     Handoff,
     /// Leave a dev server running in the background, for a while or until stopped.
@@ -477,6 +482,10 @@ impl Script {
         // words in it (the guide's path and the learner's topic are full of them).
         if let Some(tutor) = Tutor::of(text) {
             return Script::Study(tutor);
+        }
+        // A message for the thread it started, whatever that message has its agent do.
+        if text.trim_start().starts_with("mock:tell") {
+            return Script::Tell;
         }
         // Tasks for other bots, before the words in them.
         if let Some((_, tasks)) = text.split_once("mock:staff ") {
@@ -622,6 +631,7 @@ impl Script {
                     worktree: false,
                     wait: true,
                 },
+                "tell" if w.starts_with("mock:") => Script::Tell,
                 "handoff" if w.starts_with("mock:") => Script::Handoff,
                 "task" if w.starts_with("mock:") => {
                     Script::Task(duration_after(i).unwrap_or(Duration::from_secs(6)))
@@ -773,6 +783,7 @@ pub fn title(request: &str) -> String {
         Script::Delegate { .. } => "Get a second opinion",
         Script::Pair => "Get two opinions",
         Script::StartThread { .. } => "Split off the test work",
+        Script::Tell => "Steer the test work",
         Script::Handoff => "Refactor the request parser",
         Script::Server(_) => "Start the dev server",
         Script::Watch(_) => "Watch the tests",
@@ -1346,7 +1357,10 @@ pub async fn run(
             Command::MessageTask { id, text } => s.message_task(&id, &text),
             Command::Shutdown => break,
             // No turn is running and nothing is pending between turns.
-            Command::Interrupt | Command::Respond { .. } | Command::Answer { .. } => {}
+            Command::Interrupt
+            | Command::Respond { .. }
+            | Command::Replying
+            | Command::Answer { .. } => {}
         }
     }
     Ok(())
@@ -1495,6 +1509,7 @@ impl Session {
             Script::StartThread { worktree, wait } => {
                 self.start_thread(text, worktree, wait).await?
             }
+            Script::Tell => self.tell(text).await?,
             Script::Handoff => self.handoff(text).await?,
             Script::Background => self.background_use(text).await?,
             Script::Video => self.watch_video().await?,
@@ -2035,7 +2050,12 @@ impl Session {
             Ok(Command::StopTask { id }) => self.stop_task(&id),
             Ok(Command::MessageTask { id, text }) => self.message_task(&id, &text),
             Ok(Command::Shutdown) | Err(_) => return Err(Stop::Closed),
-            Ok(Command::SetModel { .. } | Command::Respond { .. } | Command::Answer { .. }) => {}
+            Ok(
+                Command::SetModel { .. }
+                | Command::Respond { .. }
+                | Command::Replying
+                | Command::Answer { .. },
+            ) => {}
         }
         Ok(())
     }
@@ -3585,6 +3605,39 @@ impl Session {
         }
     }
 
+    /// `mock:tell [after_turn|stop_first] <message>`: the message goes to the thread it started
+    /// last, through Trek, and it says what Trek answered.
+    async fn tell(&mut self, text: &str) -> Step {
+        let rest = after_keyword(text, &["mock:tell"]).unwrap_or("Skip the docs for now.");
+        let (when, message) = match rest.split_once(char::is_whitespace) {
+            Some((w @ ("now" | "after_turn" | "stop_first"), m)) => (Some(w), m.trim()),
+            _ => (None, rest),
+        };
+        let mut params = serde_json::json!({ "prompt": message });
+        if let Some(w) = when {
+            params["when"] = w.into();
+        }
+        let threads = match self.ipc("list_threads", serde_json::json!({})).await? {
+            Ok(v) => v,
+            Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
+        };
+        let Some(last) = threads["threads"].as_array().and_then(|t| t.last()) else {
+            return self.say("I haven't started a thread to tell.").await;
+        };
+        params["id"] = last["id"].clone();
+        let title = last["title"].as_str().unwrap_or("the thread").to_string();
+        match self
+            .orchestrate_call("send_to_thread", &title, params)
+            .await?
+        {
+            Ok(v) => {
+                let note = v["note"].as_str().unwrap_or("Sent.");
+                self.say(&format!("I told “{title}”. {note}")).await
+            }
+            Err(e) => self.say(&format!("I couldn't tell “{title}”: {e}")).await,
+        }
+    }
+
     /// `mock:handoff`: the work goes to a fresh thread, with a brief whose next step is whatever
     /// follows the keyword.
     async fn handoff(&mut self, text: &str) -> Step {
@@ -5064,6 +5117,20 @@ mod tests {
         assert_eq!(
             Script::parse("mock:handoff mock:long 2s", false),
             Script::Handoff
+        );
+        assert_eq!(
+            Script::parse("mock:tell stop_first Say where the plan stands", false),
+            Script::Tell,
+            "whatever the message says"
+        );
+        assert_eq!(
+            Script::parse("mock:tell after_turn mock:say hello", false),
+            Script::Tell,
+            "the message is for the other thread's agent to play"
+        );
+        assert_eq!(
+            Script::parse("mock:say hello", false),
+            Script::Say("hello".into())
         );
         assert_eq!(Script::parse("consult a friend", false), Script::Answer);
         assert_eq!(
