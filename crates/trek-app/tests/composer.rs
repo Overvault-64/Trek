@@ -1564,6 +1564,45 @@ fn arrows_reach_the_ends_of_the_text() {
     });
 }
 
+/// In a wrapped line scrolled out of view an arrow leaves the caret where it is, bringing it back
+/// into view: there are rows above and below it, so it doesn't go to the ends of the text.
+#[test]
+fn arrows_in_a_wrapped_line_out_of_view_dont_reach_the_ends() {
+    run(async |cx| {
+        let trek = open(cx);
+        let text = format!("{}{}", "wrapped ".repeat(100), "\nline".repeat(40));
+        trek.type_text(cx, &text);
+        for _ in 0..10 {
+            trek.press(cx, "pageup");
+        }
+        trek.press(cx, "down");
+        trek.press(cx, "down");
+        for arrow in ["up", "down", "shift-up", "shift-down"] {
+            trek.type_text(cx, "|");
+            let card = trek.bounds(cx, "composer-card").expect("the composer");
+            let wheel = gpui_kit::ScrollWheelEvent {
+                position: card.center(),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(-10_000.),
+                )),
+                ..Default::default()
+            };
+            trek.window(cx, |window, cx| {
+                _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
+            });
+            trek.render(cx);
+            trek.press(cx, arrow);
+            trek.type_text(cx, "^");
+            let text = trek.composer_text(cx);
+            assert!(text.contains("|^"), "{arrow}: {text:?}");
+            // For the next arrow, only its own mark.
+            trek.press(cx, "backspace");
+            trek.press(cx, "backspace");
+        }
+    });
+}
+
 /// The Photos picker's side of "Photos & videos…" (Mac), played by hand: what it says arrives on
 /// `take_photos`'s channel as the picker sends it.
 fn take_photos(
