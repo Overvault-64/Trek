@@ -588,7 +588,7 @@ fn an_app_google_didnt_allow_never_takes_the_others_with_it() {
         );
         let said = shown(&trek, cx);
         assert!(
-            said.iter().any(|t| t == "Google didn't allow Sheets"),
+            said.iter().any(|t| t == "Sheets was left unticked"),
             "{said:?}"
         );
         // Asked for again, it starts with the same account and asks for all of it, as a sign-in
@@ -608,7 +608,10 @@ fn an_app_google_didnt_allow_never_takes_the_others_with_it() {
         assert_eq!(all.len(), 1);
         assert_eq!(states(&all[0]), [AppState::On; 6]);
         let said = shown(&trek, cx);
-        assert!(!said.iter().any(|t| t.contains("didn't allow")), "{said:?}");
+        assert!(
+            !said.iter().any(|t| t.contains("left unticked")),
+            "{said:?}"
+        );
     });
 }
 
@@ -772,7 +775,7 @@ fn twenty_three_sign_ins_become_four_accounts_and_bots_keep_what_they_had() {
         }
         // Gmail is simply off at school: not an error, and nothing asks for anything.
         for loud in [
-            "didn't allow",
+            "left unticked",
             "Sign in",
             "Not signed in",
             "needs you to",
@@ -1064,7 +1067,7 @@ fn an_account_signs_in_again_as_the_client_that_made_it() {
         assert_eq!(trek.read(cx, |ws, _| ws.other_client("gmail")), None);
         // A client just given for the app is the one it's signed in with.
         trek.update(cx, |ws, cx| {
-            ws.save_oauth_client("google", "456-new", "", entry("gmail"), cx)
+            ws.save_oauth_client("google", "456-new", "", entry("gmail"), cx, |_, _, _| {})
         });
         trek.wait(cx, "the new client's page", |ws| {
             matches!(ws.mcp_sign_ins.get("gmail"), Some(McpSignIn::Waiting { url, .. })
@@ -1379,7 +1382,7 @@ fn google_clouds_servers_sign_in_as_the_users_client() {
         );
         // One given for it isn't one the user picked for their Gmail.
         trek.update(cx, |ws, cx| {
-            ws.save_oauth_client("google", MINE, "", entry("bigquery"), cx)
+            ws.save_oauth_client("google", MINE, "", entry("bigquery"), cx, |_, _, _| {})
         });
         assert_eq!(client_of_page(&trek, cx, "bigquery").await, MINE);
         assert!(!trek.read(cx, |ws, _| ws.settings.tools.own_client_picked("google")));
@@ -1561,7 +1564,7 @@ fn a_phone_gets_the_accounts_and_an_older_one_its_rows() {
         let titles: Vec<&str> = google.accounts.iter().map(|a| a.title.as_str()).collect();
         assert_eq!(titles, [MAYA, STUDIO]);
         let maya = &google.accounts[0];
-        assert_eq!(maya.words, "Google didn't allow Sheets");
+        assert_eq!(maya.words, "Sheets was left unticked");
         let app = |id: &str| maya.apps.iter().find(|a| a.entry == id).unwrap();
         assert!(app("gmail").on && !app("googledocs").on && !app("googledocs").refused);
         assert!(app("googlesheets").refused);
@@ -1609,5 +1612,351 @@ fn a_phone_gets_the_accounts_and_an_older_one_its_rows() {
         )
         .unwrap_err();
         assert_eq!(err.code, tr::ErrorCode::NotFound);
+    });
+}
+
+// ---------- signing in on the phone ----------
+
+type Heard = tokio::sync::oneshot::Receiver<tr::HostResult<tr::PhoneSignIn>>;
+
+/// A phone asks, as `Session` hands its message on.
+fn ask(trek: &Trek, cx: &mut TestAppContext, req: tr::PhoneSignInRequest) -> Heard {
+    let (reply, rx) = tokio::sync::oneshot::channel();
+    trek.update(cx, |ws, cx| {
+        ws.remote_request(tr::HostRequest::PhoneSignIn { req, reply }, cx)
+    });
+    rx
+}
+
+/// What it hears, whenever that comes.
+async fn heard(trek: &Trek, cx: &mut TestAppContext, rx: Heard) -> tr::HostResult<tr::PhoneSignIn> {
+    let (rx, said) = (std::cell::RefCell::new(rx), std::cell::RefCell::new(None));
+    trek.wait(cx, "an answer to the phone", |_| {
+        let mut said = said.borrow_mut();
+        if said.is_none() {
+            *said = rx.borrow_mut().try_recv().ok();
+        }
+        said.is_some()
+    })
+    .await;
+    said.into_inner().unwrap()
+}
+
+async fn begin(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    ask_: tr::ConnectionActionRequest,
+) -> tr::PhoneSignIn {
+    let rx = ask(trek, cx, tr::PhoneSignInRequest::Begin { ask: ask_ });
+    heard(trek, cx, rx).await.unwrap()
+}
+
+fn add_google() -> tr::ConnectionActionRequest {
+    tr::ConnectionActionRequest::AddAccount {
+        group: "google".into(),
+        apps: vec![],
+    }
+}
+
+/// What the page `p` asks Google for.
+fn asks(p: &tr::PhoneSignInPage) -> HashMap<String, String> {
+    (url::Url::parse(p.url.expose()).unwrap().query_pairs())
+        .into_owned()
+        .collect()
+}
+
+/// Google's page on the phone: `who` is picked, every box but `without`'s is ticked, and the
+/// phone's own port gets this.
+fn answer_as(p: &tr::PhoneSignInPage, who: &str, without: &[&str]) -> tr::Secret {
+    let asked = asks(p);
+    let scope: Vec<&str> = (asked["scope"].split(' '))
+        .filter(|s| !without.iter().any(|app| s.contains(boxes_of(app))))
+        .collect();
+    let code = json!({ "email": who, "scope": scope.join(" ") }).to_string();
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("state", &asked["state"])
+        .append_pair("code", &code)
+        .finish();
+    tr::Secret::new(query)
+}
+
+async fn finish(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    attempt: u64,
+    answer: tr::Secret,
+) -> tr::HostResult<tr::PhoneSignIn> {
+    let rx = ask(trek, cx, tr::PhoneSignInRequest::Finish { attempt, answer });
+    heard(trek, cx, rx).await
+}
+
+/// Add account on the phone: it gets Google's page and the address that comes back to it, this
+/// computer's browser opens nothing, and the phone's answer is the account. Then one more
+/// permission for it, its sign-in again as somebody else, and an app left unticked: each in the
+/// words this computer has for them.
+#[test]
+fn a_phone_signs_in_to_google_without_this_computers_browser() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = common::open(cx);
+        use tr::ConnectionActionRequest as A;
+
+        let began = begin(&trek, cx, add_google()).await;
+        let page = began.page.expect("the page, for the phone to open");
+        assert_eq!(cx.opened_url(), None, "nothing opens here");
+        let asked = asks(&page);
+        assert!(
+            page.url
+                .expose()
+                .contains("/accounts.google.com/o/oauth2/v2/auth?")
+        );
+        assert_eq!(asked["redirect_uri"], page.redirect);
+        assert!(
+            page.redirect.starts_with("http://127.0.0.1:") && page.redirect.ends_with("/callback")
+        );
+        // Nothing that proves who asks is in it.
+        assert!(!asked.contains_key("code_verifier") && !asked.contains_key("client_secret"));
+        let [adding] = began.connections.groups[0].adding.as_slice() else {
+            panic!("{:?}", began.connections.groups);
+        };
+        assert_eq!(adding.words, "Signing in on your iPhone or iPad");
+        // The address isn't with the connections, which every paired device can read.
+        assert_eq!(adding.sign_in, None);
+        connections(&trek, cx);
+        let here = shown(&trek, cx);
+        assert!(
+            (here.iter()).any(|s| s == "Signing in on your iPhone or iPad"),
+            "{here:?}"
+        );
+
+        // Another sign-in's answer changes nothing, and nor does one for another try.
+        let stray = tr::Secret::new("code=x&state=someone-elses");
+        let refused = finish(&trek, cx, page.attempt, stray).await.unwrap_err();
+        assert_eq!(refused.message, "That came from another sign-in.");
+        let refused = finish(&trek, cx, page.attempt + 99, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(refused.unwrap_err().code, tr::ErrorCode::NotFound);
+
+        // Twice at once: the second is refused, and the first is the sign-in.
+        let first = ask(
+            &trek,
+            cx,
+            tr::PhoneSignInRequest::Finish {
+                attempt: page.attempt,
+                answer: answer_as(&page, MAYA, &[]),
+            },
+        );
+        let again = finish(&trek, cx, page.attempt, answer_as(&page, CLUB, &[])).await;
+        assert!(again.is_err());
+        let done = heard(&trek, cx, first).await.unwrap();
+        assert_eq!((done.why, done.page), (None, None));
+        assert_eq!(done.connections.groups[0].accounts[0].title, MAYA);
+        assert_eq!(addresses(&trek, cx), [MAYA]);
+        assert_eq!(google.asked("/token"), 1);
+        // It's over: the same answer once more finds nothing.
+        let late = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(
+            late.unwrap_err().message,
+            "That sign-in is over. Start it again."
+        );
+
+        // Somebody else's account: theirs isn't taken, and this one's stays.
+        let began = begin(
+            &trek,
+            cx,
+            A::AccountSignIn {
+                name: "gmail".into(),
+            },
+        )
+        .await;
+        let page = began.page.unwrap();
+        assert_eq!(asks(&page)["login_hint"], MAYA);
+        let wrong = finish(&trek, cx, page.attempt, answer_as(&page, STUDIO, &[])).await;
+        let why = wrong.unwrap().why.unwrap();
+        assert!(
+            why.starts_with(&format!("You picked {STUDIO} in the browser")),
+            "{why}"
+        );
+        assert_eq!(addresses(&trek, cx), [MAYA]);
+
+        // Another account with Sheets left unticked, then Sheets asked for from its switch.
+        let page = begin(&trek, cx, add_google()).await.page.unwrap();
+        let done = finish(
+            &trek,
+            cx,
+            page.attempt,
+            answer_as(&page, CLUB, &["googlesheets"]),
+        )
+        .await
+        .unwrap();
+        let club = &done.connections.groups[0].accounts[1];
+        assert_eq!(
+            (club.title.as_str(), club.words.as_str()),
+            (CLUB, "Sheets was left unticked")
+        );
+        let sheets = A::AppOn {
+            name: club.name.clone(),
+            entry_id: "googlesheets".into(),
+            on: true,
+        };
+        let page = begin(&trek, cx, sheets.clone()).await.page.unwrap();
+        let done = finish(&trek, cx, page.attempt, answer_as(&page, CLUB, &[]))
+            .await
+            .unwrap();
+        let sheets_on = |c: &tr::ConnectionsList| {
+            let app = c.groups[0].accounts[1].apps.iter();
+            app.clone().any(|a| a.entry == "googlesheets" && a.on)
+        };
+        assert!(sheets_on(&done.connections));
+        // Off and on again: the sign-in covers it now, so no page.
+        trek.update(cx, |ws, cx| {
+            ws.set_account_app("gmail-2", entry("googlesheets"), false, cx)
+        });
+        let on = begin(&trek, cx, sheets).await;
+        assert!(on.page.is_none() && on.why.is_none() && sheets_on(&on.connections));
+        assert_eq!(cx.opened_url(), None, "and all along nothing opened here");
+    });
+}
+
+/// The ways it ends without a sign-in: closed on the phone, declined there, given up here, its
+/// port taken there (which starts it over at another), and one begun again in its place.
+#[test]
+fn a_sign_in_on_the_phone_can_end_early_or_start_over() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        let trek = common::open(cx);
+        use tr::PhoneSignInRequest as P;
+        let busy = |trek: &Trek, cx: &TestAppContext| {
+            trek.read(cx, |ws, _| ws.mcp_sign_ins.values().any(McpSignIn::busy))
+        };
+
+        // Closed.
+        let page = begin(&trek, cx, add_google()).await.page.unwrap();
+        let rx = ask(
+            &trek,
+            cx,
+            P::Cancel {
+                attempt: page.attempt,
+            },
+        );
+        let after = heard(&trek, cx, rx).await.unwrap();
+        assert!(after.connections.groups.is_empty() && !busy(&trek, cx));
+        let late = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(late.unwrap_err().code, tr::ErrorCode::NotFound);
+        assert_eq!(google.asked("/token"), 0);
+
+        // Declined on Google's page.
+        let page = begin(&trek, cx, add_google()).await.page.unwrap();
+        let no = format!("error=access_denied&state={}", asks(&page)["state"]);
+        let said = finish(&trek, cx, page.attempt, tr::Secret::new(no)).await;
+        let said = said.unwrap();
+        assert_eq!(said.why.as_deref(), Some("It was declined in the browser."));
+        let key = said.connections.groups[0].adding[0].key.clone();
+
+        // Tried again from the row, with the port taken on the phone: the same, at another.
+        let retry = tr::ConnectionActionRequest::RetryAccount { key };
+        let first = begin(&trek, cx, retry).await.page.unwrap();
+        let rx = ask(
+            &trek,
+            cx,
+            P::AnotherPort {
+                attempt: first.attempt,
+            },
+        );
+        let second = heard(&trek, cx, rx).await.unwrap().page.unwrap();
+        assert_ne!(first.redirect, second.redirect);
+        assert_ne!(asks(&first)["state"], asks(&second)["state"]);
+        let old = finish(&trek, cx, first.attempt, answer_as(&first, MAYA, &[])).await;
+        assert!(old.is_err(), "the one before is over");
+
+        // Given up here while the phone's page is open and its answer is on its way.
+        let key = new_sign_in(&trek, cx);
+        trek.update(cx, |ws, cx| ws.cancel_account_sign_in(&key, cx));
+        let gone = finish(&trek, cx, second.attempt, answer_as(&second, MAYA, &[])).await;
+        assert_eq!(gone.unwrap_err().code, tr::ErrorCode::NotFound);
+        assert!(addresses(&trek, cx).is_empty());
+
+        // An account's sign-in begun twice (the app was closed on its page): the last has it.
+        add(&trek, cx, MAYA, &[]).await;
+        let again = || tr::ConnectionActionRequest::AccountSignIn {
+            name: "gmail".into(),
+        };
+        let left = begin(&trek, cx, again()).await.page.unwrap();
+        let page = begin(&trek, cx, again()).await.page.unwrap();
+        assert!(
+            finish(&trek, cx, left.attempt, answer_as(&left, MAYA, &[]))
+                .await
+                .is_err()
+        );
+        let done = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(done.unwrap().why, None);
+
+        // One open in this computer's browser isn't taken over.
+        trek.update(cx, |ws, cx| ws.sign_in_connected_account("gmail", &[], cx));
+        let rx = ask(&trek, cx, P::Begin { ask: again() });
+        let refused = heard(&trek, cx, rx).await.unwrap_err();
+        assert_eq!(refused.code, tr::ErrorCode::Conflict);
+        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("gmail", cx));
+
+        // And what signs in to nothing begins nothing.
+        let remove = tr::ConnectionActionRequest::RemoveAccount {
+            name: "gmail".into(),
+        };
+        let rx = ask(&trek, cx, P::Begin { ask: remove });
+        assert!(heard(&trek, cx, rx).await.is_err());
+        assert_eq!(addresses(&trek, cx), [MAYA]);
+    });
+}
+
+/// With the user's own client given from the phone, its sign-in's page is the phone's too, once
+/// the client is kept; an app that needs no sign-in has no page.
+#[test]
+fn a_client_or_an_app_added_on_the_phone_signs_in_there() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        let client = tr::ConnectionActionRequest::SetClient {
+            vendor: "google".into(),
+            entry_id: "gmail".into(),
+            client_id: "an-own-client".into(),
+            client_secret: tr::Secret::new("an-own-secret"),
+        };
+        let page = begin(&trek, cx, client).await.page.expect("its page");
+        assert_eq!(asks(&page)["client_id"], "an-own-client");
+        assert!(!page.url.expose().contains("an-own-secret"));
+        let done = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(done.unwrap().why, None);
+        assert_eq!(servers(&trek, cx)[0].name, "gmail");
+        assert_eq!(cx.opened_url(), None);
+    });
+}
+
+/// Google's page turned the client away, which only the person sees, so they close it: the row
+/// stays, as failed, and offers the other client. That one's page opens on the phone too.
+#[test]
+fn a_page_closed_on_the_phone_offers_the_other_client() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = with_my_client(cx, true);
+        use tr::PhoneSignInRequest as P;
+        let page = begin(&trek, cx, add_google()).await.page.unwrap();
+        assert_eq!(asks(&page)["client_id"], MINE);
+        let attempt = page.attempt;
+        let rx = ask(&trek, cx, P::Cancel { attempt });
+        let closed = heard(&trek, cx, rx).await.unwrap();
+        assert_eq!(closed.why, None, "they closed it themselves");
+        let row = closed.connections.groups[0].adding[0].clone();
+        assert!(row.failed);
+        assert_eq!(row.other_client.as_deref(), Some("Sign in as Trek instead"));
+
+        let other = tr::ConnectionActionRequest::OtherClient { key: row.key };
+        let page = begin(&trek, cx, other).await.page.unwrap();
+        assert_ne!(asks(&page)["client_id"], MINE);
+        let done = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(done.unwrap().why, None);
+        assert_eq!(addresses(&trek, cx), [MAYA]);
     });
 }

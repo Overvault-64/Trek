@@ -94,7 +94,9 @@ desktop app is the story; "Trek" with a capital T. No other companies' names in 
 or keywords (guideline 2.3.7); the description names the agents it works with, as facts.
 
 - **Name** (30): `Trek: Coding Agent Inbox`
-- **Subtitle** (30): `Your Mac's agents, in reach`
+- **Subtitle** (30): `Run AI coding from anywhere` (goes in with 0.4.82; live until then: `Your Mac's agents, in reach`).
+  It has to stay true with no Mac paired: there, a new sign-in or model works on the device itself, and a
+  thread writes, explains and reviews code in chat, but nothing on the device runs code or opens a project.
 - **Promotional text** (170): `Trek runs your coding agents side by side on your Mac. This is its inbox: answer approvals, questions and plans while the agents keep working there.`
 - **Description**:
 
@@ -123,7 +125,9 @@ or keywords (guideline 2.3.7); the description names the agents it works with, a
   > Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
   > Privacy Policy: https://trekdesktop.com/privacy/
 
-- **Keywords** (100, no spaces after commas): `coding agent,ai agent,approval,remote control,developer,inbox,worktree,pull request,code review`
+- **Keywords** (100, no spaces after commas): `vibe,code,developer,programming,remote,approval,review,git,diff,worktree,llm,local,offline,chat`
+  (goes in with 0.4.82). Single words, and none from the name or the subtitle, which count already
+  (coding, agent, inbox, AI). Each is something this app does: no `terminal`, as it has none.
 - **Support URL**: `https://trekdesktop.com/support/` · **Marketing URL**: `https://trekdesktop.com/`
 - **Privacy policy URL**: `https://trekdesktop.com/privacy/` (its "The iPhone and iPad app" section)
 - **Category**: Developer Tools (secondary: Productivity)

@@ -13,6 +13,7 @@ mod integrations;
 mod look;
 mod machines;
 mod parity;
+mod phone_sign_in;
 mod phone_update;
 mod rules;
 mod side_chat;
@@ -27,6 +28,7 @@ pub use integrations::*;
 pub use look::*;
 pub use machines::*;
 pub use parity::*;
+pub use phone_sign_in::*;
 pub use phone_update::*;
 pub use rules::*;
 pub use side_chat::*;
@@ -311,6 +313,9 @@ pub enum ClientMessage {
     ConnectionCatalog,
     /// Add, remove, switch, sign in or out of a server (answered with `connections`).
     ConnectionAction(ConnectionActionRequest),
+    /// Sign in to a connection on this phone (answered with `phone_sign_in`; feature
+    /// `phone_sign_in`).
+    PhoneSignIn(PhoneSignInRequest),
 }
 
 /// `web_push`. Neither field: only what's set now.
@@ -409,6 +414,7 @@ impl ClientMessage {
             Self::Connections => "connections",
             Self::ConnectionCatalog => "connection_catalog",
             Self::ConnectionAction(_) => "connection_action",
+            Self::PhoneSignIn(_) => "phone_sign_in",
         }
     }
 }
@@ -797,6 +803,10 @@ pub mod feature {
     /// `connections`, `connection_catalog` and `connection_action`, and `icon {integration}`:
     /// Settings › Connections and its catalog in the phone's Settings (`integrations.rs`).
     pub const CONNECTIONS: &str = "connections";
+    /// `phone_sign_in`: a connection's sign-in page opened and finished on the phone, the
+    /// sign-in itself kept on the computer (`phone_sign_in.rs`). Announced to the phone app over
+    /// an encrypted link alone.
+    pub const PHONE_SIGN_IN: &str = "phone_sign_in";
     /// `new_thread.study`: a study session started from the phone's composer, as the Mac's Study
     /// screen starts one. Its question cards come in answers as `trek-html` pages that send
     /// their answer as the user's next message.
@@ -840,6 +850,7 @@ pub mod feature {
         SECRET_ANSWER,
         BOTS,
         CONNECTIONS,
+        PHONE_SIGN_IN,
         STUDY,
     ];
 }
@@ -1260,6 +1271,8 @@ pub enum ServerMessage {
     Connections(ConnectionsList),
     /// The reply to `connection_catalog`.
     ConnectionCatalog(ConnectionCatalog),
+    /// The reply to `phone_sign_in`.
+    PhoneSignIn(PhoneSignIn),
 }
 
 /// The reply to `search`: title matches first (best first), then message matches.

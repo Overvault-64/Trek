@@ -247,6 +247,45 @@ async fn a_certificate_not_in_the_link_isnt_trusted() {
     handle.shutdown();
 }
 
+/// The page can't listen for a sign-in's answer, so it isn't told of signing in on a phone, and
+/// is refused should it ask. The link it's on is encrypted and, as a phone's is, has the rest.
+#[tokio::test]
+async fn a_page_doesnt_sign_in_as_a_phone_does() {
+    let mut config = ServerConfig::new(host_info());
+    config.bind = "127.0.0.1:0".parse().unwrap();
+    config.tls = Some(trek_remote::TlsIdentity::generate("Test Mac").unwrap());
+    config.features = vec![
+        feature::CONNECTIONS.to_string(),
+        feature::PHONE_SIGN_IN.to_string(),
+    ];
+    config.web = Some(WebConfig::new(None).serving_from(PAGE));
+    let handle = RemoteServer::start(config, Arc::new(Host)).await.unwrap();
+    let offer = handle.pairing_offer_with_code("K7Q2-9XMV");
+    let link = link_payload(offer.web_url.as_deref().unwrap());
+    let pinned: Vec<String> = (link["certs"].as_array().unwrap().iter())
+        .map(|c| c.as_str().unwrap().to_string())
+        .collect();
+    let (_conn, mut page) = open(&handle, &pinned, Some(ORIGIN), "/trek").await.unwrap();
+    say(
+        &mut page,
+        json!({"type":"pair","id":"1","protocol":1,"code":"K7Q2-9XMV","device_id":"web-1","device_name":"Pixel 9","platform":"web"}),
+    )
+    .await;
+    assert_eq!(hear(&mut page).await["features"], json!(["connections"]));
+    assert_eq!(hear(&mut page).await["type"], "snapshot");
+    say(
+        &mut page,
+        json!({"type":"phone_sign_in","id":"2","step":"begin","ask":{"action":"add_account","group":"google"}}),
+    )
+    .await;
+    let refused = hear(&mut page).await;
+    assert_eq!(
+        refused["message"], "Sign in from the iPhone or iPad app, or on the computer itself.",
+        "{refused}"
+    );
+    handle.shutdown();
+}
+
 /// A page asks for notifications: the computer's key comes with its feature, the subscription is
 /// kept with the page's pairing (and turns notifications on at once), a bad one is refused, and
 /// unsubscribing or unpairing lets it go.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for Google on this computer, for the isolated app: its sign-in, and the six servers
-a Google account's apps have. Nothing here reaches Google, and nobody in it is real.
+a Google account's apps have. Beside it a server that takes any app that registers with it, as
+Notion and Linear do, at <address>/notes/mcp. Nothing here reaches Google, and nobody in it is real.
 
     google-stand-in serve [port]              answer as Google until it's stopped (default 8765)
     google-stand-in pick <page> <address> [--without gmail,googledrive]
@@ -9,10 +10,13 @@ a Google account's apps have. Nothing here reaches Google, and nobody in it is r
     google-stand-in decline <page>            be the user pressing Cancel
 
 Then `trek-dev control "connections google-at http://127.0.0.1:8765"` has the isolated app ask it.
-<page> is the address Trek's log says the browser would open (`trek-dev logs`).
+<page> is the address Trek's log says the browser would open (`trek-dev logs`). Opened in a browser
+it's a page with the same choices: an account each for maya@, studio@ and club@example.com, the
+apps as boxes, Cancel. That's what a phone in the simulator signs in on.
 """
 
 import base64
+import html
 import json
 import sys
 import urllib.parse
@@ -57,15 +61,74 @@ class Google(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def page(self, body):
+        raw = f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Sign in</title><style>body{{font:17px -apple-system;margin:32px 24px;color:#1f1f1f}}h1{{font-size:26px;font-weight:500}}
+label,button{{display:block;width:100%;box-sizing:border-box;padding:13px 4px;text-align:left;font:inherit}}
+button{{border:0;border-top:1px solid #ddd;background:none;color:#0b57d0}}</style>{body}""".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def choose(self, asked):
+        """The sign-in page: who, and which of the apps asked for."""
+        kept = "".join(f'<input type="hidden" name="{k}" value="{html.escape(asked.get(k, ""))}">' for k in ("redirect_uri", "state", "scope"))
+        scopes = asked.get("scope", "").split()
+        apps = [app for app, mark in SCOPES.items() if any(mark in s for s in scopes)]
+        boxes = "".join(f'<label><input type="checkbox" name="app" value="{a}" checked> {a.removeprefix("google").title()}</label>' for a in apps)
+        people = "".join(f'<button name="who" value="{w}@example.com">{w}@example.com</button>' for w in ("maya", "studio", "club"))
+        self.page(f'<h1>Choose an account</h1><p>to continue to Trek</p><form action="/choose">{kept}{boxes}{people}'
+                  '<button name="who" value="">Cancel</button></form>')
+
+    def chosen(self, query):
+        """Send the browser back with what was picked."""
+        said = dict(urllib.parse.parse_qsl(query))
+        boxes = [v for k, v in urllib.parse.parse_qsl(query) if k == "app"]
+        left_out = [a for a in SCOPES if a not in boxes]
+        given = [s for s in said.get("scope", "").split() if not any(SCOPES[a] in s for a in left_out)]
+        what = {"code": pack({"email": said["who"], "scope": " ".join(given)})} if said.get("who") else {"error": "access_denied"}
+        self.send_response(302)
+        self.send_header("Location", said["redirect_uri"] + "?" + urllib.parse.urlencode({**what, "state": said["state"]}))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def whose(self):
         """Whose the token is and what it's for: it says so itself, so nothing is kept here."""
         return unpack(self.headers.get("Authorization", "").removeprefix("Bearer "))
 
+    def serve_tools(self, asked, app, count):
+        results = {
+            "initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": app, "version": "1"}},
+            "tools/list": {"tools": [
+                {"name": f"{app}_{n + 1}", "description": "A made-up tool.", "inputSchema": {"type": "object"}}
+                for n in range(count)
+            ]},
+        }
+        self.say(200, {"jsonrpc": "2.0", "id": asked.get("id"), "result": results.get(asked.get("method"), {})})
+
     def do_GET(self):
         me = f"http://{self.headers['Host']}"
-        path = self.path.split("?")[0].strip("/").split("/")
+        path, _, query = self.path.partition("?")
+        path = path.strip("/").split("/")
         who = self.whose()
         match path:
+            case ["accounts.google.com", "o", "oauth2", "v2", "auth"] | ["notes", "authorize"]:
+                self.choose(dict(urllib.parse.parse_qsl(query)))
+            case ["choose"]:
+                self.chosen(query)
+            case [".well-known", "oauth-protected-resource", "notes", "mcp"]:
+                self.say(200, {"resource": f"{me}/notes/mcp", "authorization_servers": [f"{me}/notes"]})
+            case [".well-known", "oauth-authorization-server", "notes"]:
+                self.say(200, {
+                    "issuer": f"{me}/notes",
+                    "authorization_endpoint": f"{me}/notes/authorize",
+                    "token_endpoint": f"{me}/oauth2.googleapis.com/token",
+                    "registration_endpoint": f"{me}/notes/register",
+                    "code_challenge_methods_supported": ["S256"],
+                    "token_endpoint_auth_methods_supported": ["none"],
+                })
             case [".well-known", "oauth-protected-resource", host, *rest]:
                 self.say(200, {"resource": f"{me}/{host}/{'/'.join(rest)}", "authorization_servers": [f"{me}/accounts.google.com"]})
             case [".well-known", "oauth-authorization-server", "accounts.google.com"]:
@@ -98,6 +161,14 @@ class Google(BaseHTTPRequestHandler):
                 if "openid" in given["scope"].split():
                     said["id_token"] = f"{pack({'alg': 'none'})}.{pack({'email': given['email']})}.x"
                 self.say(200, said)
+            case ["notes", "register"]:
+                asked = json.loads(body or "{}")
+                self.say(201, {"client_id": "registered", "redirect_uris": asked.get("redirect_uris", []), "token_endpoint_auth_method": "none"})
+            case ["notes", "mcp"]:
+                if not self.whose():
+                    at = f'Bearer resource_metadata="{me}/.well-known/oauth-protected-resource/notes/mcp"'
+                    return self.say(401, {}, WWW_Authenticate=at)
+                self.serve_tools(json.loads(body or "{}"), "notes", 3)
             case [host, "mcp", "v1"]:
                 app = host.removesuffix("mcp.googleapis.com")
                 app = app if app == "gmail" else f"google{app}"
@@ -107,15 +178,7 @@ class Google(BaseHTTPRequestHandler):
                     return self.say(401, {}, WWW_Authenticate=at)
                 if SCOPES.get(app, "?") not in who["scope"]:
                     return self.say(403, {})
-                asked = json.loads(body or "{}")
-                results = {
-                    "initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": app, "version": "1"}},
-                    "tools/list": {"tools": [
-                        {"name": f"{app}_{n + 1}", "description": "A made-up tool.", "inputSchema": {"type": "object"}}
-                        for n in range(TOOLS.get(app, 1))
-                    ]},
-                }
-                self.say(200, {"jsonrpc": "2.0", "id": asked.get("id"), "result": results.get(asked.get("method"), {})})
+                self.serve_tools(json.loads(body or "{}"), app, TOOLS.get(app, 1))
             case _:
                 self.say(404, {})
 

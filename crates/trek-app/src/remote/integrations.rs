@@ -14,7 +14,7 @@
 use crate::bots::Character;
 use crate::settings_view::connections::Tone;
 use crate::settings_view::mcp_groups::{
-    Fix, account_status, other_client_label, sign_in_words, tools_words,
+    Fix, UNTICKED, account_status, other_client_label, sign_in_words, tools_words,
 };
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
@@ -122,7 +122,7 @@ fn sign_in_step(at: &McpSignIn) -> Option<tr::SignInStep> {
             url: url.clone(),
             code: Some(code.clone()),
         }),
-        McpSignIn::Starting(_) | McpSignIn::Failed(_) => None,
+        McpSignIn::Starting(_) | McpSignIn::OnPhone(_) | McpSignIn::Failed(_) => None,
     }
 }
 
@@ -632,7 +632,7 @@ impl Workspace {
 
     // ---------- Connections ----------
 
-    pub(super) fn remote_connections(&mut self, cx: &mut Context<Self>) -> tr::ConnectionsList {
+    pub(crate) fn remote_connections(&mut self, cx: &mut Context<Self>) -> tr::ConnectionsList {
         self.find_out_accounts(cx);
         // As the page does: each server that's on and not known yet is checked, so its row says
         // what the check finds rather than that nobody asked.
@@ -813,7 +813,7 @@ impl Workspace {
                         logo: logo_hash(a.entry.id),
                         on: a.state == AppState::On,
                         words: match refused {
-                            true => format!("{} didn't allow it", family.name()),
+                            true => UNTICKED.to_string(),
                             false => (a.lead().filter(|_| a.state == AppState::On))
                                 .and_then(|n| {
                                     let m = servers.iter().find(|s| s.name == n)?;
@@ -923,7 +923,7 @@ impl Workspace {
         reply: tr::Reply<tr::ConnectionsList>,
         cx: &mut Context<Self>,
     ) {
-        let saved = match self.start_connection_action(req, cx) {
+        let saved = match self.start_connection_action(req, &mut None, cx) {
             Ok(Some(saved)) => saved,
             Ok(None) => {
                 let _ = reply.send(Ok(self.remote_connections(cx)));
@@ -944,10 +944,36 @@ impl Workspace {
         self.keep(task);
     }
 
-    /// Do it, or start to: what's returned is what there is to wait for.
+    /// Do `ask` for a phone that opens the sign-in's page itself, and give it the page.
+    pub(crate) fn start_phone_sign_in(
+        &mut self,
+        ask: tr::ConnectionActionRequest,
+        reply: tr::Reply<tr::PhoneSignIn>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut waits = Some(reply);
+        let mut did = Ok(None);
+        let began = self.sign_in_started_by(cx, |this, cx| {
+            did = this.start_connection_action(ask, &mut waits, cx);
+        });
+        // Taken by what saves something first, which answers when its sign-in begins.
+        let Some(reply) = waits else {
+            return;
+        };
+        match did {
+            Ok(_) => self.page_for_phone(Ok(began), reply, cx),
+            Err(e) => {
+                let _ = reply.send(Err(e));
+            }
+        }
+    }
+
+    /// Do it, or start to: what's returned is what there is to wait for. `phone` waits for the
+    /// page of the sign-in that follows; what only starts one once something is saved takes it.
     fn start_connection_action(
         &mut self,
         req: tr::ConnectionActionRequest,
+        phone: &mut Option<tr::Reply<tr::PhoneSignIn>>,
         cx: &mut Context<Self>,
     ) -> tr::HostResult<Option<Task<anyhow::Result<()>>>> {
         use tr::ConnectionActionRequest as A;
@@ -978,7 +1004,12 @@ impl Workspace {
                     return Err(bad(format!("Fill in {} first.", ask.label)));
                 }
                 if values.iter().any(|v| !v.is_empty()) {
-                    self.add_listed_mcp_server_with(entry, values, cx);
+                    let phone = phone.take();
+                    self.add_listed_mcp_server_with(entry, values, cx, |this, began, cx| {
+                        if let Some(reply) = phone {
+                            this.page_for_phone(began, reply, cx);
+                        }
+                    });
                 } else {
                     self.add_listed_mcp_server(entry, cx);
                 }
@@ -1037,7 +1068,20 @@ impl Workspace {
                 if client_id.trim().is_empty() {
                     return Err(bad("Paste the client's ID first."));
                 }
-                self.save_oauth_client(setup.vendor, &client_id, client_secret.expose(), entry, cx);
+                let phone = phone.take();
+                let secret = client_secret.expose();
+                self.save_oauth_client(
+                    setup.vendor,
+                    &client_id,
+                    secret,
+                    entry,
+                    cx,
+                    |this, began, cx| {
+                        if let Some(reply) = phone {
+                            this.page_for_phone(began, reply, cx);
+                        }
+                    },
+                );
             }
             A::SetValues { name, values } => {
                 if !there(self, &name) {

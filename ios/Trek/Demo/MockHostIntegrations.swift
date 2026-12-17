@@ -123,7 +123,7 @@ extension MockHost {
                 D.google.adding.append(ConnectionAdding(key: key, words: "Waiting for you in the browser",
                                                         signIn: SignInStep(url: "https://accounts.google.com/", code: nil)))
                 D.adding[key] = (.now, apps)
-            case .retryAccount(let key):
+            case .retryAccount(let key), .otherClient(let key):
                 D.adding[key]?.since = .now
             case .cancelAccount(let key):
                 D.adding[key] = nil

@@ -2564,7 +2564,11 @@ async fn welcome_lists_the_features_and_a_host_without_them_says_so() {
     let mut c = connect(&handle).await;
     send(&mut c, json!({"type": "pair", "id": "1", "protocol": 1, "code": offer.code, "device_id": "dev-f", "device_name": "Test iPhone"})).await;
     let paired = recv(&mut c).await;
-    assert_eq!(paired["features"], json!(feature::ALL), "{paired}");
+    // This link is plain: a sign-in on the phone isn't for it, and asked for is refused.
+    let told: Vec<&str> = (feature::ALL.iter().copied())
+        .filter(|f| *f != feature::PHONE_SIGN_IN)
+        .collect();
+    assert_eq!(paired["features"], json!(told), "{paired}");
     assert_eq!(recv(&mut c).await["type"], "snapshot");
     // The fake host does none of them: each is refused, as an older Mac would.
     for (i, req) in [
@@ -2590,6 +2594,19 @@ async fn welcome_lists_the_features_and_a_host_without_them_says_so() {
         let reply = recv(&mut c).await;
         assert_eq!((reply["type"].as_str(), reply["code"].as_str(), reply["re"].as_str()), (Some("error"), Some("bad_request"), Some(format!("q{i}").as_str())), "{reply}");
         assert!(reply["message"].as_str().unwrap().starts_with("This Mac can't"), "the server knows the type; the host doesn't do it: {reply}");
+    }
+    for step in [
+        json!({"step": "begin", "ask": {"action": "sign_in", "name": "linear"}}),
+        json!({"step": "finish", "attempt": 1, "answer": "code=c&state=s"}),
+    ] {
+        let mut req = step;
+        (req["type"], req["id"]) = (json!("phone_sign_in"), json!("s"));
+        send(&mut c, req).await;
+        let reply = recv(&mut c).await;
+        assert_eq!(
+            reply["message"], "This link isn't encrypted. Pair again to sign in from here.",
+            "{reply}"
+        );
     }
 }
 

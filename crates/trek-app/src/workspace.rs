@@ -24,6 +24,7 @@ mod limits;
 mod lineage;
 mod mcp;
 mod mcp_accounts;
+mod mcp_phone;
 mod media_setup;
 pub mod muse_control;
 mod muse_deeds;
@@ -2310,6 +2311,10 @@ pub struct Workspace {
     pub mcp_sign_ins: HashMap<String, McpSignIn>,
     /// The work of each sign-in under way, to give it up.
     mcp_sign_in_work: HashMap<String, tokio::task::AbortHandle>,
+    /// Those whose page is open on a phone, or will be (`mcp_phone`).
+    mcp_phone: HashMap<String, mcp_phone::PhoneSide>,
+    /// Ports a phone said are taken there: no sign-in comes back to one of them.
+    phone_ports_taken: Vec<u16>,
     /// The servers being added or changed, whose tokens are on their way to the Keychain.
     mcp_saving: Vec<mcp::McpSaving>,
     /// What's written to the Keychain for servers and added agents, in order.
@@ -2960,6 +2965,8 @@ impl Workspace {
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
             mcp_sign_in_work: HashMap::new(),
+            mcp_phone: HashMap::new(),
+            phone_ports_taken: vec![],
             mcp_saving: vec![],
             keychain: secret_queue::SecretQueue::new(cx),
             activity: Default::default(),

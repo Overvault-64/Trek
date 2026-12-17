@@ -917,6 +917,8 @@ nonisolated enum ServerMessage {
     case connections(re: String?, ConnectionsList)
     /// Every listed server (`connection_catalog`).
     case connectionCatalog(re: String?, ConnectionCatalog)
+    /// A sign-in's page to open here, or how it went (`phone_sign_in`).
+    case phoneSignIn(re: String?, PhoneSignInReply)
     case unknown(String)
 
     private struct Raw: Decodable {
@@ -1021,6 +1023,7 @@ nonisolated enum ServerMessage {
         case "bots": return .bots(re: r.re, try decoder.decode(BotsList.self, from: data))
         case "bot_check": return .botCheck(re: r.re, try decoder.decode(BotCheckReply.self, from: data))
         case "connections": return .connections(re: r.re, try decoder.decode(ConnectionsList.self, from: data))
+        case "phone_sign_in": return .phoneSignIn(re: r.re, try decoder.decode(PhoneSignInReply.self, from: data))
         case "connection_catalog": return .connectionCatalog(re: r.re, try decoder.decode(ConnectionCatalog.self, from: data))
         default: return .unknown(r.type)
         }
@@ -1191,6 +1194,8 @@ nonisolated enum ClientMessage {
     /// Every listed server to add.
     case connectionCatalog
     case connectionAction(ConnectionAction)
+    /// A connection's sign-in on this device (ConnectionSignIn.swift).
+    case phoneSignIn(PhoneSignInStep)
     /// A listed server's logo, a bot's picture, one of Trek's characters (`icon`).
     case integrationIcon(integration: String?, bot: String?, pal: Int?)
 
@@ -1319,7 +1324,7 @@ nonisolated enum ClientMessage {
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             o = barsJSON
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction,
-             .integrationIcon:
+             .phoneSignIn, .integrationIcon:
             o = integrationsJSON
         }
         if let id { o["id"] = id }

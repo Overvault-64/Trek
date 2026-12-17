@@ -35,10 +35,10 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
         self.accepts = accepts
     }
 
-    /// Listens on a free port and says which.
-    func start() async throws -> UInt16 {
+    /// Listens on a free port and says which; or on `wanted`, and throws when that one is taken.
+    func start(on wanted: UInt16? = nil) async throws -> UInt16 {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<UInt16, Error>) in
-            queue.async { self.listen(on: nil) { c.resume(with: $0) } }
+            queue.async { self.listen(on: wanted) { c.resume(with: $0) } }
         }
     }
 
@@ -106,7 +106,7 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
 
     private func relisten(tries: Int) {
         guard !stopped, result == nil, listener == nil else { return }
-        listen(on: port) { [weak self] r in
+        listen(on: port, again: true) { [weak self] r in
             guard let self, case .failure(let e) = r else { return }
             self.listener?.cancel()
             self.listener = nil
@@ -115,9 +115,11 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
         }
     }
 
-    private func listen(on wanted: UInt16?, _ ready: @escaping @Sendable (Result<UInt16, Error>) -> Void) {
+    /// `again`: at the port it had, whose last socket may not be quite gone. Otherwise a port
+    /// someone else listens at is never shared with them.
+    private func listen(on wanted: UInt16?, again: Bool = false, _ ready: @escaping @Sendable (Result<UInt16, Error>) -> Void) {
         let params = NWParameters.tcp
-        params.allowLocalEndpointReuse = true
+        params.allowLocalEndpointReuse = again
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: wanted.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
         let l: NWListener
         do { l = try NWListener(using: params) } catch { return ready(.failure(error)) }

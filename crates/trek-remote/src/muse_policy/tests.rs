@@ -820,6 +820,28 @@ fn bots_and_connections_are_turned_off_freely_and_on_by_the_person() {
     }
 }
 
+/// A sign-in on the phone starts with a tap there and nothing else: Muse can't ask for one, nor
+/// for any of its steps, with a yes or without.
+#[test]
+fn a_sign_in_on_the_phone_is_never_muses() {
+    use PhoneSignInRequest as P;
+    let ask = || ConnectionActionRequest::AddAccount {
+        group: "google".into(),
+        apps: vec![],
+    };
+    for req in [
+        P::Begin { ask: ask() },
+        P::AnotherPort { attempt: 1 },
+        P::Finish {
+            attempt: 1,
+            answer: secret(),
+        },
+        P::Cancel { attempt: 1 },
+    ] {
+        assert_eq!(class(ask!(PhoneSignIn { req: req }), HELD), Class::Never);
+    }
+}
+
 #[test]
 fn the_staff_is_paused_freely_and_let_do_more_by_the_person() {
     use StaffActionRequest as S;
