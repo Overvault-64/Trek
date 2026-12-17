@@ -3372,7 +3372,9 @@ async fn ask_permission(
 
     // What arrives while the card is open (a steering message, a mode change) waits in `later`
     // and goes behind what was already kept once this is answered. Commands already in `kept`
-    // can't answer this request, so only the channel is read here.
+    // can't answer this request, so only the channel is read here. Nor does a message answer it:
+    // it may be another agent's, or sent before the card was on screen. The user's typed reply
+    // declines the card itself (`Workspace::decline_for_reply`), ahead of its words.
     let mut later = Vec::new();
     let answer = loop {
         let cmd = match commands.recv().await {
@@ -3392,12 +3394,6 @@ async fn ask_permission(
             Command::Shutdown => {
                 *shutdown = true;
                 break Err("Shutdown");
-            }
-            // A message while the card is up is the user's answer to it: no, and why. (Trek's
-            // queue key holds a message back in the app, so one that arrives here was sent.)
-            prompt @ Command::Prompt { .. } => {
-                later.push(prompt);
-                break Ok(Decision::Deny);
             }
             other => later.push(other),
         }
@@ -8074,6 +8070,54 @@ mod tests {
         s.finish().await;
     }
 
+    /// A message that joins the turn just as its card goes up leaves the answer to the user: what
+    /// they allow runs, and the model reads the message after it. A reply the user types declines
+    /// the card in its own right, ahead of the words.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_message_at_a_card_is_read_after_the_users_answer() {
+        for decision in [Decision::Allow, Decision::Deny] {
+            let s = TestSession::start(
+                "ollama",
+                HandHolding::Supervised,
+                vec![
+                    openai_tool_call("call_1", "bash", json!({ "command": "touch made" })),
+                    openai_text("a"),
+                ],
+            )
+            .await;
+            s.prompt("one").await;
+            let request_id = s
+                .until(|e| match e {
+                    AgentEvent::PermissionRequest { request_id, .. } => Some(request_id.clone()),
+                    _ => None,
+                })
+                .await;
+            let allowed = decision == Decision::Allow;
+            let respond = Command::Respond {
+                request_id,
+                decision,
+            };
+            if allowed {
+                s.prompt("steer").await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(requests(&s), 1, "the card still waits");
+                s.send(respond).await;
+            } else {
+                s.send(respond).await;
+                s.prompt("steer").await;
+            }
+            assert_eq!(s.tool_finished().await.1, allowed);
+            assert_eq!(s.turn_complete().await, None);
+            assert_eq!(s.cwd.join("made").exists(), allowed);
+            let messages = s.body(1)["messages"].as_array().unwrap().clone();
+            assert_tool_calls_answered(&messages);
+            assert_eq!(user_texts(&messages), ["one", "steer"]);
+            assert_eq!(requests(&s), 2);
+            s.finish().await;
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_secret_a_tool_printed_never_reaches_the_model() {
@@ -8713,11 +8757,18 @@ mod tests {
         s.finish().await;
     }
 
-    /// A message sent while a card is up is the answer to it.
+    /// Only the user's answer closes a card: a message that comes as it's going up (another
+    /// agent's, or one sent before the card was on screen) waits for it.
     #[tokio::test]
-    async fn a_message_while_a_card_is_up_declines_it_and_is_kept() {
+    async fn a_message_never_answers_a_card_and_is_kept() {
         let (tx, commands) = async_channel::unbounded();
         let (events, rx) = async_channel::unbounded();
+        let prompt = |text: &str| Command::Prompt {
+            text: text.into(),
+            images: vec![],
+        };
+        // One there before the card, one after it.
+        tx.send(prompt("skip the docs")).await.unwrap();
         let task = tokio::spawn(async move {
             let (mut kept, mut shutdown) = (VecDeque::new(), false);
             let decision = ask_permission(
@@ -8732,12 +8783,13 @@ mod tests {
             .await;
             (decision, kept)
         });
-        let Ok(AgentEvent::PermissionRequest { .. }) = rx.recv().await else {
+        let Ok(AgentEvent::PermissionRequest { request_id, .. }) = rx.recv().await else {
             panic!("no permission request")
         };
-        tx.send(Command::Prompt {
-            text: "no, use git status".into(),
-            images: vec![],
+        tx.send(prompt("then the tests")).await.unwrap();
+        tx.send(Command::Respond {
+            request_id,
+            decision: Decision::Allow,
         })
         .await
         .unwrap();
@@ -8745,10 +8797,15 @@ mod tests {
             .await
             .expect("the card never closed")
             .unwrap();
-        assert_eq!(decision.unwrap(), Decision::Deny);
-        assert!(
-            matches!(kept.front(), Some(Command::Prompt { text, .. }) if text == "no, use git status")
-        );
+        assert_eq!(decision.unwrap(), Decision::Allow);
+        let kept: Vec<_> = kept
+            .iter()
+            .filter_map(|c| match c {
+                Command::Prompt { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept, ["skip the docs", "then the tests"]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
