@@ -44,8 +44,7 @@ struct SideChatSheet: View {
         NavigationStack {
             content
         }
-        // What goes wrong here is said here: the app's own toast is under the sheet.
-        .overlay(alignment: .top) { ToastOverlay(feels: false).padding(.top, 4) }
+        .showsToasts()
         .asksBeforeSharing()
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)

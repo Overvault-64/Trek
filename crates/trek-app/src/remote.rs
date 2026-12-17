@@ -1555,6 +1555,9 @@ impl Workspace {
             tr::HostRequest::ConnectionAction { req, reply } => {
                 self.remote_connection_action(req, reply, cx)
             }
+            tr::HostRequest::PhoneSignIn { req, reply } => {
+                self.remote_phone_sign_in(req, reply, cx)
+            }
         }
     }
 

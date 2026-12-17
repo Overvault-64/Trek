@@ -576,6 +576,17 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             | ConnectionActionRequest::CheckAccount { name: _ }
             | ConnectionActionRequest::RemoveAccount { name: _ } => Tap,
         }),
+        // A phone's own: the page's address and what the person's browser came back with would be
+        // in Muse's hands. Its own way to an account is `AddAccount`, with their yes.
+        HostRequest::PhoneSignIn { req, reply: _ } => trek(match req {
+            PhoneSignInRequest::Begin { ask: _ }
+            | PhoneSignInRequest::AnotherPort { attempt: _ }
+            | PhoneSignInRequest::Finish {
+                attempt: _,
+                answer: _,
+            }
+            | PhoneSignInRequest::Cancel { attempt: _ } => Never,
+        }),
     }
 }
 
