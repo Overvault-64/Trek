@@ -10,6 +10,7 @@ import { html, Icon, IconButton, Menu, Sheet, Spinner, Segmented, addIcons, ago,
 import { Markdown } from '../markdown.js';
 import * as app from '../model.js';
 import { fromBase64, toBase64 } from '../link.js';
+import { LongPage, SeeAll, asking, longLabel, longOne } from '../long-picture.js';
 import { ConnectionBanner } from '../thread.js';
 import { registerListMenuItems, registerScreen } from '../routes.js';
 
@@ -383,37 +384,38 @@ const assetAsks = new Map();
 
 const assetKey = (noteId, path, px) => `${noteId}\n${path}\n${px}`;
 
-function keepAsset(key, url) {
-  assetUrls.set(key, url);
+function keepAsset(key, got) {
+  assetUrls.set(key, got);
   while (assetUrls.size > KEEP_PICTURES) {
     const [oldest, gone] = assetUrls.entries().next().value;
     assetUrls.delete(oldest);
     assetAsks.delete(oldest);
-    URL.revokeObjectURL(gone);
+    URL.revokeObjectURL(gone.url);
   }
 }
 
-/** A picture already here, at `px` or bigger. */
+/** A picture already here, at `px` or bigger: `{ url, width, height, long, cut }`. */
 function cachedAsset(noteId, path, px = THUMB_PX) {
   return assetUrls.get(assetKey(noteId, path, 'full')) || (px <= THUMB_PX ? assetUrls.get(assetKey(noteId, path, THUMB_PX)) : null) || assetUrls.get(assetKey(noteId, path, FULL_PX)) || null;
 }
 
-/** One of a note's pictures as a blob: URL, fitting `px` a side. */
+/** One of a note's pictures as a blob: URL, fitting `px` a side; of a long one, its top `px` across, or all of it for the viewer. */
 function noteAsset(noteId, path, px) {
   const here = assetUrls.get(assetKey(noteId, path, 'full')) || assetUrls.get(assetKey(noteId, path, px));
   if (here) return Promise.resolve(here);
   const key = assetKey(noteId, path, px);
-  let asking = assetAsks.get(key);
-  if (!asking) {
-    asking = app.ask({ type: 'note_asset', note_id: noteId, path, max_px: px }).then((reply) => {
+  let pending = assetAsks.get(key);
+  if (!pending) {
+    pending = app.ask(asking({ type: 'note_asset', note_id: noteId, path }, px, px === FULL_PX ? 'whole' : 'top')).then((reply) => {
       const url = URL.createObjectURL(new Blob([fromBase64(reply.data || '')], { type: reply.mime || 'image/jpeg' }));
-      keepAsset(key, url);
-      return url;
+      const got = { url, width: reply.width, height: reply.height, cut: !!reply.cut, long: longOne(reply) };
+      keepAsset(key, got);
+      return got;
     });
-    asking.catch(() => assetAsks.delete(key));
-    assetAsks.set(key, asking);
+    pending.catch(() => assetAsks.delete(key));
+    assetAsks.set(key, pending);
   }
-  return asking;
+  return pending;
 }
 
 function canvasBlob(canvas, quality) {
@@ -443,7 +445,7 @@ async function photoUpload(file) {
     blob = await canvasBlob(canvas, quality);
   }
   if (!blob) throw new Error('no JPEG');
-  return { blob, data: toBase64(new Uint8Array(await blob.arrayBuffer())) };
+  return { blob, width: canvas.width, height: canvas.height, data: toBase64(new Uint8Array(await blob.arrayBuffer())) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -864,7 +866,7 @@ function NoteScreen({ noteId, isNew }) {
       }
       const reply = await app.ask({ type: 'add_note_image', note_id: noteId, data: photo.data }, { timeout: 60_000 });
       // What the phone just sent is drawn at once, without asking for it back.
-      keepAsset(assetKey(noteId, reply.path, 'full'), URL.createObjectURL(photo.blob));
+      keepAsset(assetKey(noteId, reply.path, 'full'), { url: URL.createObjectURL(photo.blob), width: photo.width, height: photo.height, cut: false, long: longOne(photo) });
       const [from, to] = pickAt.current || [e.text.length, e.text.length];
       const edit = insertLines(e.text, from, to, reply.markdown);
       setText(edit.text, edit.cursor);
@@ -1024,20 +1026,23 @@ function NoteImage({ image, noteId, onOpen }) {
   const web = /^https?:\/\//i.test(image.link) ? image.link : null;
   const served = app.has('note_images');
   const label = image.alt.trim() || baseName(image.link) || 'Picture';
-  const [url, setUrl] = useState(() => (path && served ? cachedAsset(noteId, path) : null));
+  const [pic, setPic] = useState(() => (path && served ? cachedAsset(noteId, path) : null));
   const [broken, setBroken] = useState(false);
   useEffect(() => {
-    if (!path || !served || url) return undefined;
+    if (!path || !served || pic) return undefined;
     let alive = true;
     noteAsset(noteId, path, THUMB_PX).then(
-      (u) => alive && setUrl(u),
+      (got) => alive && setPic(got),
       () => alive && setBroken(true),
     );
     return () => {
       alive = false;
     };
   }, [noteId, path, served]);
-  if (url) return html`<button type="button" class="note-img" aria-label=${image.alt.trim() || 'Picture'} title="Show it full screen" onClick=${() => onOpen(path)}><img src=${url} alt=${image.alt} /></button>`;
+  if (pic?.long) {
+    return html`<button type="button" class="note-img long" style=${{ '--wide': `${pic.width}px` }} aria-label=${longLabel(image.alt.trim() || 'Picture')} title="Show it full screen" onClick=${() => onOpen(path)}><img src=${pic.url} alt=${image.alt} /><${SeeAll} /></button>`;
+  }
+  if (pic) return html`<button type="button" class="note-img" aria-label=${image.alt.trim() || 'Picture'} title="Show it full screen" onClick=${() => onOpen(path)}><img src=${pic.url} alt=${image.alt} /></button>`;
   if (path && served && !broken) return html`<div class="note-ph" role="status" aria-label="Loading the picture"><${Spinner} /></div>`;
   if (broken) return html`<div class="note-ph"><${Icon} name="image" /><span>Couldn’t load ${label}</span></div>`;
   // The page draws only what comes from the computer; one on the web opens in the browser.
@@ -1045,18 +1050,18 @@ function NoteImage({ image, noteId, onOpen }) {
   return html`<div class="note-ph"><${Icon} name="image" /><span>${label} · on your computer</span></div>`;
 }
 
-/** A note's pictures full screen, the one tapped first; a swipe or the arrows step through the rest. */
+/** A note's pictures full screen, the one tapped first; a swipe or the arrows step through the rest. A long one scrolls. */
 function Viewer({ items, start, onClose }) {
   const [at, setAt] = useState(start);
   const item = items[at];
-  const [url, setUrl] = useState(() => cachedAsset(item.noteId, item.path));
+  const [pic, setPic] = useState(() => cachedAsset(item.noteId, item.path));
   const swipe = useRef(null);
   const step = (by) => setAt((i) => Math.min(items.length - 1, Math.max(0, i + by)));
   useEffect(() => {
     let alive = true;
-    setUrl(cachedAsset(item.noteId, item.path));
+    setPic(cachedAsset(item.noteId, item.path));
     noteAsset(item.noteId, item.path, FULL_PX).then(
-      (u) => alive && setUrl(u),
+      (got) => alive && setPic(got),
       () => {},
     );
     return () => {
@@ -1088,7 +1093,9 @@ function Viewer({ items, start, onClose }) {
       <${IconButton} icon="x" label="Close" onClick=${onClose} />
       <span class="grow">${items.length > 1 ? `${at + 1} of ${items.length}` : ''}</span>
     </div>
-    <div class="note-viewer-pic">${url ? html`<img src=${url} alt=${item.alt} draggable="false" />` : html`<${Spinner} />`}</div>
+    ${pic?.long && !pic.cut
+      ? html`<${LongPage} key=${at} url=${pic.url} label=${item.alt.trim() || 'Picture'} width=${pic.width} />`
+      : html`<div class="note-viewer-pic">${pic ? html`<img src=${pic.url} alt=${item.alt} draggable="false" />` : html`<${Spinner} />`}</div>`}
     ${items.length > 1 &&
     html`<div class="note-viewer-steps">
       <${IconButton} icon="back" label="Previous picture" disabled=${at === 0} onClick=${() => step(-1)} />

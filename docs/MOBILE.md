@@ -246,7 +246,7 @@ Both may carry `features`, the optional requests this Mac serves; a phone offers
 listed, so an older Mac (no list) simply doesn't show them. The protocol version stays 1:
 
 ```json
-{"type":"welcome","re":"1","protocol":1,"host":{…},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","queue_send"]}
+{"type":"welcome","re":"1","protocol":1,"host":{…},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","queue_send","long_pictures"]}
 ```
 
 | Feature | What it adds |
@@ -261,6 +261,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `queue_action` | change or drop a queued follow-up (rows carry `queued`) |
 | `queue_send` | `queue_action` `send`, and who sent a queued message (`queued[].from`) |
 | `attachment` | `attachment`: a message's images |
+| `long_pictures` | `long` on `attachment`, `note_asset` and `media`: the part of a long picture to send |
 | `background` | `background_output` and `stop_background` (rows carry `background_tasks`) |
 | `icon` | `icon`: an added agent's or a project's icon |
 | `basecamp_v2` | `basecamp` carries `totals`, `chart`, `projects`, `models` and `review[].needs_you` |
@@ -954,7 +955,8 @@ the most it may be **wide**: `top` is its top, as tall as it's wide, with `cut: 
 (what a thread and a note show); `whole` is all of it, at most 16,000 pixels tall, 12 million in all
 and ~3 MB (what the full-screen view scrolls through), compressed harder before it's made narrower.
 Any other picture comes as without it. A Mac from before `long` ignores it and sends the picture
-fitted, and a phone from before it doesn't ask.
+fitted, and a phone from before it doesn't ask. The web remote asks for it, and draws a long picture as
+one, only where `long_pictures` is served.
 
 ```json
 {"type":"attachment","id":"4","thread_id":"t","item_id":"i12","index":0,"max_px":480}

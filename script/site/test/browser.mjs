@@ -58,6 +58,8 @@ export async function openChrome(path) {
     };
     return {
       run,
+      /** A DevTools command for the page: a key pressed, a finger moved. */
+      send: (method, params) => send(method, params, sessionId),
       async shoot({ width, height }) {
         return Buffer.from((await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 }, captureBeyondViewport: true }, sessionId)).data, 'base64');
       },

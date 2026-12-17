@@ -59,6 +59,7 @@ const SHELL = [
   '/remote/js/items.js',
   '/remote/js/lenient-links.js',
   '/remote/js/link.js',
+  '/remote/js/long-picture.js',
   '/remote/js/look.js',
   '/remote/js/main.js',
   '/remote/js/markdown.js',

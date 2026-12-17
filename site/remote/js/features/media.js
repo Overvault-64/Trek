@@ -14,9 +14,10 @@
 // them; past a budget the least recently used are let go and their URLs revoked.
 
 import { render } from '../../vendor/preact.mjs';
-import { useEffect, useRef, useState } from '../../vendor/hooks.mjs';
+import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.mjs';
 import { html, Icon, Spinner, addIcons } from '../ui.js';
 import * as app from '../model.js';
+import { LongPage, asking, longLabel, longOne, seeAllNode } from '../long-picture.js';
 import * as routes from '../routes.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -287,6 +288,8 @@ function entryFor(key, load) {
       e.url = URL.createObjectURL(got.blob);
       e.width = got.width || 0;
       e.height = got.height || 0;
+      e.long = !!got.long;
+      e.cut = !!got.cut;
       e.kind = got.kind || 'picture';
       e.mime = got.blob.type;
       e.size = got.blob.size;
@@ -384,22 +387,25 @@ const attachmentKey = (threadId, itemId, index, px) => `attachment:${threadId}/$
 const mediaKey = (threadId, path, px) => `media:${threadId}/${path}@${px}`;
 const fileKey = (threadId, path) => `file:${threadId}/${path}`;
 
-/** Image `index` of a message, fitting `px` a side. */
+/** The part of a long picture asked for: its top where a thread shows it, all of it full screen. */
+const partFor = (px) => (px === FULL_PX ? 'whole' : 'top');
+
+/** Image `index` of a message, fitting `px` a side (a long one, `px` across). */
 function loadAttachment(threadId, itemId, index, px) {
   return () =>
     queued(async () => {
-      const r = await askFor({ type: 'attachment', thread_id: threadId, item_id: itemId, index, max_px: px });
-      return { blob: new Blob([toBytes(r.data)], { type: r.mime || 'image/jpeg' }), width: r.width, height: r.height };
+      const r = await askFor(asking({ type: 'attachment', thread_id: threadId, item_id: itemId, index }, px, partFor(px)));
+      return { blob: new Blob([toBytes(r.data)], { type: r.mime || 'image/jpeg' }), width: r.width, height: r.height, cut: !!r.cut, long: longOne(r) };
     });
 }
 
 const SHOWABLE = /^image\/(jpeg|png|gif|webp|avif|bmp|svg\+xml)$/;
 
-/** A picture the thread names, fitting `px` a side: whole in one reply, or (one the computer can't scale) in pieces. */
+/** A picture the thread names, fitting `px` a side (a long one, `px` across): whole in one reply, or (one the computer can't scale) in pieces. */
 function loadMediaPicture(threadId, path, px) {
   return () =>
     queued(async () => {
-      const first = await askFor({ type: 'media', thread_id: threadId, path, max_px: px });
+      const first = await askFor(asking({ type: 'media', thread_id: threadId, path }, px, partFor(px)));
       const parts = [toBytes(first.bytes_b64)];
       let got = (first.offset || 0) + parts[0].length;
       const total = first.total || got;
@@ -415,7 +421,7 @@ function loadMediaPicture(threadId, path, px) {
       }
       const blob = new Blob(parts, { type: first.mime || 'image/jpeg' });
       const size = first.width && first.height ? { width: first.width, height: first.height } : await measure(blob);
-      return { blob, ...size };
+      return { blob, ...size, cut: !!first.cut, long: longOne({ ...size, cut: first.cut }) };
     });
 }
 
@@ -536,7 +542,7 @@ function usePicture(key, load, ready = true) {
     };
   }, [key, ready, tries]);
   const mine = entry && entry.key === key && entry.url ? entry : null;
-  return { url: mine?.url || null, width: mine?.width, height: mine?.height, failed, retry: () => setTries((n) => n + 1) };
+  return { url: mine?.url || null, width: mine?.width, height: mine?.height, long: !!mine?.long, cut: !!mine?.cut, failed, retry: () => setTries((n) => n + 1) };
 }
 
 // What the viewer shows: `{ label, name, thumbPx, key(px), load(px) }`.
@@ -1163,7 +1169,8 @@ export function tileSide(count) {
 
 function Thumb({ source, px, ready }) {
   const pic = usePicture(source.key(px), source.load(px), ready);
-  if (pic.url) return html`<img src=${pic.url} alt="" draggable="false" />`;
+  // A long one's top: its middle says nothing.
+  if (pic.url) return html`<img class=${pic.long ? 'long' : ''} src=${pic.url} alt="" draggable="false" />`;
   if (pic.failed) return html`<${Icon} name="image-off" />`;
   return ready ? html`<${Spinner} />` : null;
 }
@@ -1416,10 +1423,14 @@ function localPicture(img, link, threadId, root) {
     holdFor(img, mediaKey(threadId, path, ANSWER_PX), loadMediaPicture(threadId, path, ANSWER_PX)).promise.then(
       (got) => {
         img.src = got.url;
-        box.className = 'md-pic';
+        box.className = got.long ? 'md-pic long' : 'md-pic';
+        if (got.long) {
+          box.style.setProperty('--wide', `${got.width}px`);
+          if (!box.querySelector('.see-all')) box.append(seeAllNode());
+        }
         box.tabIndex = 0;
         box.setAttribute('role', 'button');
-        box.setAttribute('aria-label', `${label}. Opens it full screen`);
+        box.setAttribute('aria-label', got.long ? longLabel(label) : `${label}. Opens it full screen`);
       },
       () => {
         box.className = 'md-pic failed';
@@ -1462,7 +1473,7 @@ export function enhancePictures(root, { threadId } = {}) {
 
 let viewerHost = null;
 
-/** Pictures full screen: swipe (or the arrow keys) between them, double-tap to zoom, pull down or Back to close. */
+/** Pictures full screen: swipe (or the arrow keys) between them, double-tap to zoom, pull down or Back to close. A long one scrolls. */
 export function openViewer(sources, start = 0) {
   if (typeof document === 'undefined' || !sources.length) return;
   if (!viewerHost) {
@@ -1477,26 +1488,30 @@ function closeViewer() {
   if (viewerHost) render(null, viewerHost);
 }
 
-function ViewerPage({ source, transform, settling, onUrl }) {
+function ViewerPage({ source, transform, settling, onPicture, scroller, zoom }) {
   const thumb = usePicture(source.thumbPx ? source.key(source.thumbPx) : null, null);
   const full = usePicture(source.key(FULL_PX), source.load(FULL_PX));
-  useEffect(() => onUrl(full.url), [full.url]);
+  useEffect(() => onPicture({ url: full.url, long: full.long }), [full.url]);
   const style = { transform, transition: settling ? 'transform 0.25s ease-out' : 'none' };
+  if (full.url && full.long) return html`<${LongPage} url=${full.url} label=${source.label} width=${full.width} zoom=${zoom} box=${scroller} style=${style} />`;
   if (full.url) return html`<img class="viewer-img" src=${full.url} alt=${source.label} style=${style} draggable="false" />`;
   if (full.failed) {
     return html`<div class="viewer-failed"><${Icon} name="image-off" /><b>Couldn’t load this image</b><span>It may not be on your computer any more.</span></div>`;
   }
-  return html`${thumb.url && html`<img class="viewer-img blurred" src=${thumb.url} alt="" style=${style} draggable="false" />`}<span class="viewer-spin"><${Spinner} /></span>`;
+  return html`${thumb.url && html`<img class=${`viewer-img blurred ${thumb.cut ? 'top' : ''}`} src=${thumb.url} alt="" style=${style} draggable="false" />`}<span class="viewer-spin"><${Spinner} /></span>`;
 }
 
 function Viewer({ sources, start }) {
   const [page, setPage] = useState(start);
   const [shift, setShift] = useState({ x: 0, y: 0, settling: false });
   const [zoom, setZoom] = useState(null);
-  const [url, setUrl] = useState(null);
+  const [{ url, long }, setPicture] = useState({ url: null, long: false });
   const stage = useRef(null);
+  /** A long picture's: what scrolls. */
+  const scroller = useRef(null);
   const gesture = useRef(null);
   const lastTap = useRef(0);
+  const zoomedAt = useRef(null);
   const pushed = useRef(false);
   const count = sources.length;
 
@@ -1535,18 +1550,64 @@ function Viewer({ sources, start }) {
   }, []);
   // A new page starts unzoomed; it says its own URL once it has it.
   useEffect(() => setZoom(null), [page]);
+  // A long picture scrolls as the browser scrolls. What isn't scrolling is ours to follow: a swipe
+  // to the next picture, and a pull down from its top.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!long || !el) return undefined;
+    let from = null;
+    const start = (e) => {
+      from = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: el.scrollTop <= 0, ours: null } : null;
+    };
+    const follow = (e) => {
+      if (!from || gesture.current?.zoom) return;
+      if (from.ours == null) {
+        const dx = e.touches[0].clientX - from.x;
+        const dy = e.touches[0].clientY - from.y;
+        if (!dx && !dy) return;
+        from.ours = Math.abs(dx) > Math.abs(dy) || (from.top && dy > 0);
+      }
+      if (from.ours && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener('touchstart', start, { passive: true });
+    el.addEventListener('touchmove', follow, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', start);
+      el.removeEventListener('touchmove', follow);
+    };
+  }, [long, url]);
+  // Zoomed, it stays where the taps were; back again, it's where it was read to.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const at = zoomedAt.current;
+    if (!el || !at) return;
+    zoomedAt.current = null;
+    const r = el.firstElementChild.getBoundingClientRect();
+    el.scrollBy(r.left + at.x * r.width - at.left, r.top + at.y * r.height - at.top);
+  }, [zoom]);
 
   const down = (e) => {
     if (e.button > 0) return;
+    const el = long ? scroller.current : null;
+    // The scroll bar's own press.
+    if (el && e.pointerType === 'mouse' && e.clientX - el.getBoundingClientRect().left >= el.clientWidth) return;
     stage.current?.setPointerCapture?.(e.pointerId);
-    gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, zoom };
+    gesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, zoom, mouse: e.pointerType === 'mouse', top: el?.scrollTop || 0, left: el?.scrollLeft || 0 };
   };
   const move = (e) => {
     const g = gesture.current;
     if (!g || g.id !== e.pointerId) return;
     const dx = e.clientX - g.x;
     const dy = e.clientY - g.y;
-    if (!g.axis && Math.hypot(dx, dy) > 8) g.axis = g.zoom ? 'pan' : Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (!g.axis && Math.hypot(dx, dy) > 8) {
+      g.axis = g.zoom ? 'pan' : Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      // A long picture: the browser scrolls it under a finger, and a mouse drags it.
+      if (long && (g.zoom || (g.axis === 'y' && (g.mouse || g.top > 0 || dy < 0)))) g.axis = 'scroll';
+    }
+    if (g.axis === 'scroll') {
+      if (g.mouse && scroller.current) scroller.current.scrollTo(g.left - dx, g.top - dy);
+      return;
+    }
     if (g.axis === 'pan') setZoom({ ...g.zoom, x: g.zoom.x + dx, y: g.zoom.y + dy });
     // Past the first or the last, it gives a little and no more.
     else if (g.axis === 'x') setShift({ x: (page === 0 && dx > 0) || (page === count - 1 && dx < 0) ? dx / 3 : dx, y: 0, settling: false });
@@ -1562,7 +1623,11 @@ function Viewer({ sources, start }) {
       const now = Date.now();
       if (now - lastTap.current < 320) {
         lastTap.current = 0;
-        if (zoom) setZoom(null);
+        if (long) {
+          const r = scroller.current.firstElementChild.getBoundingClientRect();
+          zoomedAt.current = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, left: e.clientX, top: e.clientY };
+          setZoom(zoom ? null : { s: 2.5, x: 0, y: 0 });
+        } else if (zoom) setZoom(null);
         else {
           const r = stage.current.getBoundingClientRect();
           const s = 2.5;
@@ -1576,18 +1641,24 @@ function Viewer({ sources, start }) {
     if (g.axis === 'x' && dx > 60) go(-1);
     setShift({ x: 0, y: 0, settling: true });
   };
+  /** The browser took the gesture over: it scrolls. */
+  const cancel = (e) => {
+    if (gesture.current?.id !== e.pointerId) return;
+    gesture.current = null;
+    setShift({ x: 0, y: 0, settling: true });
+  };
 
   const tall = typeof window === 'undefined' ? 800 : window.innerHeight;
   const pull = Math.min(1, Math.max(0, shift.y / (tall * 0.5)));
-  const transform = zoom ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : `translate(${shift.x}px, ${shift.y}px) scale(${1 - 0.15 * pull})`;
+  const transform = zoom && !long ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : `translate(${shift.x}px, ${shift.y}px) scale(${1 - 0.15 * pull})`;
   const source = sources[page];
-  return html`<div class="viewer" role="dialog" aria-modal="true" aria-label=${count > 1 ? `Pictures, ${page + 1} of ${count}` : 'Picture'} style=${{ background: `rgb(0 0 0 / ${1 - pull})` }}>
-    <div class="viewer-stage" ref=${stage} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
-      <${ViewerPage} key=${page} source=${source} transform=${transform} settling=${shift.settling && !zoom} onUrl=${setUrl} />
+  return html`<div class=${`viewer ${long ? 'long' : ''}`} role="dialog" aria-modal="true" aria-label=${count > 1 ? `Pictures, ${page + 1} of ${count}` : 'Picture'} style=${{ background: `rgb(0 0 0 / ${1 - pull})` }}>
+    <div class="viewer-stage" ref=${stage} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${cancel}>
+      <${ViewerPage} key=${page} source=${source} transform=${transform} settling=${shift.settling && !zoom} onPicture=${setPicture} scroller=${scroller} zoom=${zoom?.s || 1} />
     </div>
     <div class="viewer-bar" style=${{ opacity: Math.max(0, 1 - pull * 3) }}>
       <button type="button" class="viewer-btn" aria-label="Close" onClick=${close}><${Icon} name="x" /></button>
-      <span class="viewer-count">${count > 1 ? `${page + 1} of ${count}` : ''}</span>
+      <span class="viewer-count">${count > 1 && html`<span>${page + 1} of ${count}</span>`}</span>
       ${url ? html`<a class="viewer-btn" href=${url} download=${source.name} aria-label="Save" title="Save"><${Icon} name="download" /></a>` : html`<span class="viewer-btn" aria-hidden="true"></span>`}
     </div>
     ${count > 1 && page > 0 && html`<button type="button" class="viewer-step prev" aria-label="Previous" onClick=${() => go(-1)}><${Icon} name="back" /></button>`}

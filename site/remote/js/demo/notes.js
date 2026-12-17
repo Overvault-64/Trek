@@ -5,6 +5,7 @@
 // for. Nothing leaves the page.
 
 import { fromBase64, toBase64 } from '../link.js';
+import { sent } from './media.js';
 
 const min = 60_000;
 const hour = 60 * min;
@@ -216,22 +217,20 @@ function drawSketch(g) {
   g.fillText('Reply…', 380, 1255);
 }
 
-async function picture(file, px, stored) {
-  const fit = Math.min(1, px / Math.max(file.width, file.height));
-  const w = Math.max(1, Math.round(file.width * fit));
-  const h = Math.max(1, Math.round(file.height * fit));
+async function picture(file, px, stored, long) {
+  const [w, h, tall] = sent(file.width, file.height, { max_px: px, long });
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const g = canvas.getContext('2d');
   if (stored) {
     const bitmap = await createImageBitmap(new Blob([stored], { type: 'image/jpeg' }));
-    g.drawImage(bitmap, 0, 0, w, h);
+    g.drawImage(bitmap, 0, 0, w, tall || h);
   } else {
-    g.scale(w / file.width, h / file.height);
+    g.scale(w / file.width, (tall || h) / file.height);
     file.picture(g);
   }
-  return { data: canvas.toDataURL('image/jpeg', 0.86).split(',')[1], width: w, height: h };
+  return { data: canvas.toDataURL('image/jpeg', 0.86).split(',')[1], width: w, height: h, ...(tall ? { cut: true } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -359,10 +358,10 @@ export default {
     if (!file.picture && !file.photo) throw error('bad_request', 'That file isn’t a picture');
     const px = Math.max(64, Math.min(2048, msg.max_px || 2048));
     const s = of(demo);
-    const key = `${msg.path}@${px}`;
-    if (!s.pictures.has(key)) s.pictures.set(key, picture(file, px, file.photo));
+    const key = `${msg.path}@${px}/${msg.long || ''}`;
+    if (!s.pictures.has(key)) s.pictures.set(key, picture(file, px, file.photo, msg.long));
     const made = await s.pictures.get(key);
-    return { type: 'note_asset', note_id: msg.note_id, path: msg.path, mime: 'image/jpeg', data: made.data, width: made.width, height: made.height };
+    return { type: 'note_asset', note_id: msg.note_id, path: msg.path, mime: 'image/jpeg', data: made.data, width: made.width, height: made.height, ...(made.cut ? { cut: true } : {}) };
   },
 
   add_note_image: async (msg, demo) => {

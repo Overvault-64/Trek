@@ -136,7 +136,7 @@ export class DemoClient {
     this.hooks = hooks;
     this.status = 'idle';
     this.host = { id: 'demo', name: 'Demo computer', version: 'demo' };
-    this.features = new Set(['search', 'snooze', 'mark_unread', 'delete', 'regenerate_title', 'use_reset', 'basecamp_v2', 'rules', 'machines', 'note_images', 'note_files', 'diff_viewed', 'attachment', 'media', 'uploads', 'icon', 'secret_answer']);
+    this.features = new Set(['search', 'snooze', 'mark_unread', 'delete', 'regenerate_title', 'use_reset', 'basecamp_v2', 'rules', 'machines', 'note_images', 'note_files', 'diff_viewed', 'attachment', 'media', 'uploads', 'icon', 'secret_answer', 'long_pictures']);
     this.threads = new Map(threads.map((t) => [t.id, { ...t }]));
     this.transcripts = Object.fromEntries(Object.entries(transcripts).map(([k, v]) => [k, v.map((i) => ({ ...i }))]));
     this.subscribed = new Set();

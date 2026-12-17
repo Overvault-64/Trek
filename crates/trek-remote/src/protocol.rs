@@ -813,6 +813,9 @@ pub mod feature {
     /// screen starts one. Its question cards come in answers as `trek-html` pages that send
     /// their answer as the user's next message.
     pub const STUDY: &str = "study";
+    /// `attachment`, `note_asset` and `media` take `long`: the part of a long picture to send
+    /// ([`super::LongPicture`]).
+    pub const LONG_PICTURES: &str = "long_pictures";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -855,6 +858,7 @@ pub mod feature {
         PHONE_SIGN_IN,
         STUDY,
         QUEUE_SEND,
+        LONG_PICTURES,
     ];
 }
 
