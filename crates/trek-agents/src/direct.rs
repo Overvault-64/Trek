@@ -17,7 +17,7 @@ pub mod web;
 use crate::rules::Ruling;
 use crate::{AgentEvent, Billing, Command, Decision, SessionConfig, load_image};
 use anyhow::{Context as _, Result, bail};
-use executor::{ExecutorGone, LocalExecutor, ToolExecutor};
+use executor::{ExecutorGone, LocalExecutor, Ran, ToolExecutor};
 use failure::{FailureKind, RequestFailure};
 use futures::StreamExt;
 use serde_json::{Value, json};
@@ -1241,6 +1241,11 @@ async fn session(
                                                 Some(&message),
                                             )
                                         });
+                                        // The user's message can't go before the notes it
+                                        // goes on from: they're written again.
+                                        if e.is::<ReadFirst>() {
+                                            continue;
+                                        }
                                         // A Stop while it wrote its notes is a Stop.
                                         if is_stop(e) {
                                             turn_error.get_or_insert(message);
@@ -1326,6 +1331,37 @@ async fn session(
                                 )))
                                 .await?;
                             estimate = estimate_now(&history, &tools, &system, used);
+                        }
+                        // The messages that came while it worked reach the model with its next
+                        // request, not after it has finished all it planned.
+                        macro_rules! take_in {
+                            () => {
+                                while let Some(pos) = kept
+                                    .iter()
+                                    .position(|c| matches!(c, Command::Prompt { .. }))
+                                {
+                                    let Some(Command::Prompt { text, images }) = kept.remove(pos)
+                                    else {
+                                        continue;
+                                    };
+                                    let (message, skipped) =
+                                        user_message(provider.wire, &text, &images, caps.as_ref());
+                                    for e in skipped {
+                                        events
+                                            .send(AgentEvent::Notice(format!(
+                                                "Image left out: {e}"
+                                            )))
+                                            .await?;
+                                    }
+                                    history.push(message);
+                                    trail.steer(&text);
+                                    // It may change what's wanted, so only what it names itself
+                                    // is looked for.
+                                    let exec = options.executor.as_ref();
+                                    asked = asked::Request::of(&text, exec, &config.cwd).await;
+                                    events.send(AgentEvent::Read(text)).await?;
+                                }
+                            };
                         }
                         turn_count += 1;
                         let max_output =
@@ -1542,6 +1578,12 @@ async fn session(
                                     )
                                     .await
                                     {
+                                        // The calls haven't begun: the model answers again, with
+                                        // the message.
+                                        if stopped.is::<ReadFirst>() {
+                                            take_in!();
+                                            continue;
+                                        }
                                         turn_error.get_or_insert_with(|| format!("{stopped:#}"));
                                         break;
                                     }
@@ -1642,6 +1684,8 @@ async fn session(
                                                 continue;
                                             }
                                             Ok(_) => {}
+                                            // Its answer is whole: the message is next.
+                                            Err(e) if e.is::<ReadFirst>() => {}
                                             Err(stopped) => {
                                                 turn_error
                                                     .get_or_insert_with(|| format!("{stopped:#}"));
@@ -1721,8 +1765,14 @@ async fn session(
                                             .await
                                         }
                                     };
+                                    let mut read_first = false;
                                     let (mut output, ok, lines, stop) = match ran {
                                         Ok((output, ok, lines)) => (output, ok, lines, None),
+                                        // Stopped for the user's message: the turn goes on with it.
+                                        Err(e) if e.is::<ReadFirst>() => {
+                                            read_first = true;
+                                            (e.to_string(), false, None, None)
+                                        }
                                         // A Stop (or shutdown) while the tool ran or waited for
                                         // permission: it ends this turn, not the session.
                                         Err(e) => (format!("{e:#}"), false, None, Some(e)),
@@ -1786,6 +1836,17 @@ async fn session(
                                             ));
                                         }
                                         stopped = Some(e);
+                                        break;
+                                    }
+                                    if read_first {
+                                        for rest in &resp.tool_calls[i + 1..] {
+                                            results.push((
+                                                rest.id.clone(),
+                                                "Not run: the user sent a message, which comes first"
+                                                    .to_string(),
+                                                false,
+                                            ));
+                                        }
                                         break;
                                     }
                                     // The user declined this call and said something: what they said
@@ -1907,31 +1968,18 @@ async fn session(
                                     &mut plan,
                                     &mut history,
                                 );
-                                while let Some(pos) = kept
-                                    .iter()
-                                    .position(|c| matches!(c, Command::Prompt { .. }))
-                                {
-                                    let Some(Command::Prompt { text, images }) = kept.remove(pos)
-                                    else {
-                                        continue;
-                                    };
-                                    let (message, skipped) =
-                                        user_message(provider.wire, &text, &images, caps.as_ref());
-                                    for e in skipped {
-                                        events
-                                            .send(AgentEvent::Notice(format!(
-                                                "Image left out: {e}"
-                                            )))
-                                            .await?;
-                                    }
-                                    history.push(message);
-                                    trail.steer(&text);
-                                    // It may change what's wanted, so only what it names itself
-                                    // is looked for.
-                                    let exec = options.executor.as_ref();
-                                    asked = asked::Request::of(&text, exec, &config.cwd).await;
-                                }
+                                take_in!();
                                 kept.retain(|c| !matches!(c, Command::Replying));
+                            }
+                            // What it had written stays, and it goes on with the message.
+                            Err(e) if e.is::<ReadFirst>() => {
+                                if !partial.trim().is_empty() {
+                                    events.send(AgentEvent::TextDone(partial.clone())).await?;
+                                    history.push(
+                                        json!({ "role": "assistant", "content": partial.clone() }),
+                                    );
+                                }
+                                take_in!();
                             }
                             Err(e) => {
                                 let interrupted = e.downcast_ref::<RequestFailure>().is_none();
@@ -2131,6 +2179,7 @@ async fn session(
                                 }
                             }
                             Command::Prompt { text, images } => {
+                                events.send(AgentEvent::Read(text.clone())).await?;
                                 next = Some((text, images));
                                 break;
                             }
@@ -2157,6 +2206,8 @@ async fn session(
                             }
                             Command::Answer { .. }
                             | Command::Interrupt
+                            | Command::MakeWay
+                            | Command::ReadNow
                             | Command::Replying
                             | Command::Respond { .. }
                             | Command::ReadTask { .. }
@@ -2193,6 +2244,8 @@ async fn session(
             Command::Answer { .. } => {}
             Command::Shutdown => break,
             Command::Interrupt
+            | Command::MakeWay
+            | Command::ReadNow
             | Command::Replying
             | Command::Respond { .. }
             | Command::ReadTask { .. }
@@ -2251,6 +2304,9 @@ impl BackgroundGroups {
     /// Whether anything the model started may still be running. Where that can't be told, it may.
     async fn running(&self, exec: &dyn ToolExecutor, cwd: &Path) -> bool {
         if self.unnamed {
+            return true;
+        }
+        if self.held.iter().any(executor::Held::running) {
             return true;
         }
         if self.groups.is_empty() {
@@ -3782,8 +3838,10 @@ async fn execute_tool(
                 }
                 (limit, _) => limit,
             };
-            let (out, ok) =
-                run_bash_command(exec, command, cwd, timeout, commands, kept, shutdown).await?;
+            let (out, ok) = run_bash_command(
+                exec, command, cwd, timeout, background, commands, kept, shutdown,
+            )
+            .await?;
             Ok((out, ok, None))
         }
         "read_file" => {
@@ -4199,18 +4257,77 @@ async fn fit_output(
     ))
 }
 
+/// How long a command runs before it makes way for a message of the user's (`Command::MakeWay`):
+/// one that ends by itself in a moment isn't worth leaving.
+const LEAVE_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    crate::STEER_GRACE
+};
+
+/// `command` run to its end, or, where it can be, left running so the model reads a message of the
+/// user's (`Ran::Left`). Asked for it now (`Command::ReadNow`), one that can't be is stopped.
+async fn run_or_make_way(
+    exec: &dyn ToolExecutor,
+    command: &str,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    log: &Path,
+    commands: &async_channel::Receiver<Command>,
+    kept: &mut VecDeque<Command>,
+    shutdown: &mut bool,
+) -> Result<Result<Ran>> {
+    let (leave, told) = tokio::sync::oneshot::channel();
+    let mut leave = Some(leave).filter(|_| exec.is_local());
+    let run = exec.exec_or_leave(command, cwd, timeout, log, told);
+    tokio::pin!(run);
+    let began = Instant::now();
+    loop {
+        tokio::select! {
+            res = &mut run => return Ok(res),
+            cmd = commands.recv() => {
+                let waits = kept.iter().any(|c| matches!(c, Command::Prompt { .. }));
+                let make_way = match &cmd {
+                    Ok(Command::MakeWay) => waits && began.elapsed() >= LEAVE_AFTER,
+                    Ok(Command::ReadNow) => waits,
+                    _ => false,
+                };
+                // Asked again after that, it's as if it couldn't be left.
+                match leave.take_if(|_| make_way) {
+                    Some(leave) => _ = leave.send(()),
+                    None => keep_command(cmd, kept, shutdown)?,
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_bash_command(
     exec: &dyn ToolExecutor,
     command: &str,
     cwd: &Path,
     timeout: Option<Duration>,
+    background: &mut BackgroundGroups,
     commands: &async_channel::Receiver<Command>,
     kept: &mut VecDeque<Command>,
     shutdown: &mut bool,
 ) -> Result<(String, bool)> {
+    let log = exec
+        .temp_dir()
+        .join("trek-output")
+        .join(format!("left-running-{}.log", next_id()));
     let ran =
-        match until_stopped(exec.exec(command, cwd, timeout), commands, kept, shutdown).await? {
-            Ok(ran) => ran,
+        match run_or_make_way(exec, command, cwd, timeout, &log, commands, kept, shutdown).await? {
+            Ok(Ran::Done(ran)) => ran,
+            Ok(Ran::Left {
+                group,
+                so_far,
+                held,
+            }) => {
+                background.held.push(held);
+                return Ok((left_running(group, &so_far, &log), true));
+            }
             Err(e) if e.downcast_ref::<ExecutorGone>().is_some() => return Err(e),
             Err(e) => return Ok((format!("Failed to execute command: {e:#}"), false)),
         };
@@ -4254,6 +4371,29 @@ async fn run_bash_command(
         out = "(Command finished with no output)".to_string();
     }
     Ok((out, ok))
+}
+
+/// What the model is told of a command left running for the user's message.
+fn left_running(group: i32, so_far: &str, log: &Path) -> String {
+    let stop = match (cfg!(windows), executor::runs_git_bash()) {
+        (true, true) => format!("taskkill //T //F //PID {group}"),
+        (true, false) => format!("taskkill /T /F /PID {group}"),
+        (false, _) => format!("kill -- -{group}"),
+    };
+    let mut out = format!(
+        "[Still running, in the background now: the user sent a message, and it comes next. The command goes on as it was. All its output goes to {}: read it with read_file, and once it has ended the last line says how. Don't run it again. To stop it: {stop}]",
+        log.display()
+    );
+    let mut from = so_far.len().saturating_sub(MAX_OUT / 5);
+    while !so_far.is_char_boundary(from) {
+        from += 1;
+    }
+    let said = so_far[from..].trim_end();
+    if !said.is_empty() {
+        out.push_str("\n\nOutput so far:\n");
+        out.push_str(said);
+    }
+    out
 }
 
 /// Starts `command` and doesn't wait for it: its output goes to a file, and it stays running until
@@ -4798,6 +4938,19 @@ fn sse_events(buf: &mut Vec<u8>) -> Vec<String> {
     out
 }
 
+/// What was under way is dropped for a message the user wants read now (`Command::ReadNow`): the
+/// turn goes on with it.
+#[derive(Debug)]
+struct ReadFirst;
+
+impl std::fmt::Display for ReadFirst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::STOPPED_TO_READ)
+    }
+}
+
+impl std::error::Error for ReadFirst {}
+
 fn keep_command(
     cmd: Result<Command, async_channel::RecvError>,
     kept: &mut VecDeque<Command>,
@@ -4805,6 +4958,14 @@ fn keep_command(
 ) -> Result<()> {
     match cmd {
         Ok(Command::Interrupt) => bail!("Interrupted"),
+        // Nothing here can go on without being waited for.
+        Ok(Command::MakeWay) => Ok(()),
+        Ok(Command::ReadNow) => {
+            if kept.iter().any(|c| matches!(c, Command::Prompt { .. })) {
+                return Err(ReadFirst.into());
+            }
+            Ok(())
+        }
         Ok(Command::Shutdown) | Err(_) => {
             *shutdown = true;
             bail!("Interrupted")
@@ -8114,6 +8275,130 @@ mod tests {
         s.finish().await;
     }
 
+    /// A message of the user's behind a long command is read at once, and the command goes on: its
+    /// output is in a file the model is told of, to the end. Ended with the session, as any the
+    /// model leaves in the background.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_running_command_makes_way_for_a_message_and_goes_on() {
+        for now in [Command::MakeWay, Command::ReadNow] {
+            let s = TestSession::start(
+                "ollama",
+                HandHolding::FullAccess,
+                vec![
+                    openai_tool_call(
+                        "call_1",
+                        "bash",
+                        json!({ "command": "echo early; sleep 2; echo late; touch went-on" }),
+                    ),
+                    openai_text("5"),
+                ],
+            )
+            .await;
+            s.prompt("one").await;
+            s.until(|e| matches!(e, AgentEvent::ToolStarted { .. }).then_some(()))
+                .await;
+            tokio::time::sleep(LEAVE_AFTER + Duration::from_millis(300)).await;
+            // With no message waiting it isn't touched.
+            s.send(now.clone()).await;
+            s.prompt("steer").await;
+            let asked = Instant::now();
+            s.send(now).await;
+            let (output, ok) = s.tool_finished().await;
+            assert!(asked.elapsed() < Duration::from_millis(900), "{output}");
+            assert!(ok && output.contains("Still running"), "{output}");
+            assert!(output.ends_with("Output so far:\nearly"), "{output}");
+            let read = s
+                .until(|e| match e {
+                    AgentEvent::Read(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .await;
+            assert_eq!(read, "steer");
+            assert_eq!(s.turn_complete().await, None);
+            let messages = s.body(1)["messages"].as_array().unwrap().clone();
+            assert_tool_calls_answered(&messages);
+            assert_eq!(messages.last().unwrap()["content"], "steer");
+
+            let log = output
+                .split("All its output goes to ")
+                .nth(1)
+                .and_then(|rest| rest.split(": read it").next())
+                .unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            let said = loop {
+                let said = std::fs::read_to_string(log).unwrap();
+                if said.contains("[ended") || Instant::now() > until {
+                    break said;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            assert_eq!(said, "early\nlate\n\n[ended: exit code 0]\n");
+            assert!(s.cwd.join("went-on").exists(), "its work went on");
+            let _ = std::fs::remove_file(log);
+            s.finish().await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_left_running_ends_with_the_session() {
+        let dir = std::env::temp_dir().join(format!("trek_test_left_{}", next_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (leave, told) = tokio::sync::oneshot::channel();
+        leave.send(()).unwrap();
+        let log = dir.join("logs/left.log");
+        let ran = LocalExecutor
+            .exec_or_leave("sleep 1; touch went-on", &dir, None, &log, told)
+            .await
+            .unwrap();
+        let Ran::Left { held, .. } = ran else {
+            panic!("it ran to its end")
+        };
+        assert!(held.running());
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!dir.join("went-on").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Send now on a step that can't be left running: it's stopped, the model is told so, the
+    /// calls after it don't run, and the turn goes on with the message.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn send_now_stops_what_cant_be_left_running() {
+        let (tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown) = (VecDeque::new(), false);
+        tx.send(Command::ReadNow).await.unwrap();
+        tx.send(Command::Prompt {
+            text: "steer".into(),
+            images: vec![],
+        })
+        .await
+        .unwrap();
+        tx.send(Command::MakeWay).await.unwrap();
+        let wait = until_stopped(
+            tokio::time::sleep(Duration::from_millis(200)),
+            &commands,
+            &mut kept,
+            &mut shutdown,
+        );
+        wait.await
+            .expect("only a message that waits is made way for");
+        assert_eq!(kept.len(), 1);
+        tx.send(Command::ReadNow).await.unwrap();
+        let stopped = until_stopped(
+            std::future::pending::<()>(),
+            &commands,
+            &mut kept,
+            &mut shutdown,
+        )
+        .await
+        .unwrap_err();
+        assert!(stopped.is::<ReadFirst>() && !is_stop(&stopped) && !shutdown);
+        assert!(stopped.to_string().contains("run it again"), "{stopped}");
+    }
+
     /// A message that joins the turn just as its card goes up leaves the answer to the user: what
     /// they allow runs, and the model reads the message after it. A reply the user types declines
     /// the card in its own right, ahead of the words.
@@ -8961,6 +9246,7 @@ mod tests {
             "printf a; yes '✓' | head -n 20000 | tr -d '\\n'",
             Path::new("."),
             None,
+            &mut BackgroundGroups::default(),
             &commands,
             &mut kept,
             &mut shutdown,
@@ -11005,6 +11291,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
                     command,
                     Path::new("."),
                     None,
+                    &mut BackgroundGroups::default(),
                     &commands,
                     &mut kept_here,
                     &mut shutdown_here,
@@ -11035,6 +11322,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
             "seq 1 40000; echo 'error: the real failure' >&2; exit 1",
             Path::new("."),
             None,
+            &mut BackgroundGroups::default(),
             &commands,
             &mut kept,
             &mut shutdown,

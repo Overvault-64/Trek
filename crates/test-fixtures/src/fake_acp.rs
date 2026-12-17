@@ -2,6 +2,8 @@
 //! session/prompt (saying how many text blocks it got), and logs every message it's sent to
 //! acp-log.jsonl in its working folder. A prompt "hold" isn't answered until the next prompt, a
 //! "refuse" that comes while one is held is turned down, and the held one then ends.
+//! A prompt "busy" runs a command that never ends: prompts after it wait, unanswered, and
+//! session/cancel ends them all as cancelled.
 //! session/new and session/load turn down `mcpServers` that aren't what the spec says: an array
 //! of stdio servers {name, command, args, env: [{name, value}]}, plus {type: "http", name, url,
 //! headers: [{name, value}]} only when the agent said it takes HTTP. It says so when its working
@@ -27,6 +29,7 @@ pub fn run() {
         .unwrap_or_else(|e| panic!("log: {e}"));
     let mut sessions = 0u64;
     let mut held: Option<Value> = None;
+    let mut busy: Vec<Value> = vec![];
     let caps = read_json("fake-acp-mcp.json").unwrap_or_else(|| json!({}));
     let mut config = read_json("fake-acp-config.json");
     let mut effort = config.as_ref().and_then(|c| default_effort(c));
@@ -47,6 +50,14 @@ pub fn run() {
         let entry = json!({ "method": method, "params": m["params"] });
         writeln!(log, "{entry}").unwrap();
         log.flush().unwrap();
+        if method == "session/cancel" {
+            for id in busy.drain(..) {
+                say(
+                    &mut out,
+                    json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }),
+                );
+            }
+        }
         let Some(id) = m.get("id").filter(|i| !i.is_null()).cloned() else {
             continue;
         };
@@ -117,6 +128,17 @@ pub fn run() {
                 .first()
                 .and_then(|t| t["text"].as_str())
                 .unwrap_or_default();
+            if text == "busy" {
+                let update = json!({ "sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "sleep 300", "kind": "execute", "status": "in_progress" });
+                say(
+                    &mut out,
+                    json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": m["params"]["sessionId"], "update": update } }),
+                );
+            }
+            if text == "busy" || !busy.is_empty() {
+                busy.push(id);
+                continue;
+            }
             if text == "hold" {
                 held = Some(id);
                 continue;

@@ -947,6 +947,20 @@ impl Turn {
         Some(added)
     }
 
+    /// What was running ended without its turn doing so: the turn goes on with a message.
+    fn cut_short(&mut self) -> Vec<AgentEvent> {
+        let mut out = vec![];
+        self.flush_text(&mut out);
+        for (id, _) in self.tools.drain() {
+            out.push(AgentEvent::ToolFinished {
+                id,
+                output: crate::STOPPED_TO_READ.into(),
+                ok: false,
+            });
+        }
+        out
+    }
+
     fn finish(&mut self, stop: std::result::Result<&str, String>) -> Vec<AgentEvent> {
         let if_empty = self.if_empty.take();
         let mut out = Vec::new();
@@ -1677,6 +1691,7 @@ pub async fn run(
         turn,
         perms: HashMap::new(),
         prompts: vec![],
+        again: vec![],
         planning,
         agent: config.agent.clone(),
         name: agent.name.clone(),
@@ -1709,20 +1724,35 @@ pub async fn run(
                             }
                         }
                         prompt.push(json!({ "type": "text", "text": text }));
-                        let params = json!({ "sessionId": s.session_id, "prompt": prompt });
                         // Sent mid-turn, it's another prompt open at once: the turn ends with the last.
-                        if s.turn_began.is_none() {
+                        let mid_turn = s.turn_began.is_some();
+                        if !mid_turn {
                             s.turn.begin();
                         }
                         s.turn_began.get_or_insert_with(trek_core::store::now_ms);
-                        s.prompts.push(agent.rpc.request("session/prompt", params).await?);
+                        let prompt = SentPrompt { id: 0, prompt: json!(prompt), text, mid_turn, wanted: false };
+                        s.send(prompt, &mut agent.rpc).await?;
+                    }
+                    // ACP has no way to leave a step running: the message waits for it, and the
+                    // user may have it stopped (`ReadNow`).
+                    Command::MakeWay => {}
+                    Command::ReadNow => {
+                        let mut any = false;
+                        for p in s.prompts.iter_mut().filter(|p| p.mid_turn) {
+                            any |= !p.wanted;
+                            p.wanted = true;
+                        }
+                        if any {
+                            s.cancel(&mut agent.rpc).await?;
+                        }
                     }
                     Command::Interrupt => {
                         s.turn.interrupted |= s.turn_began.is_some();
-                        agent.rpc.notify("session/cancel", json!({ "sessionId": s.session_id })).await?;
-                        for (_, (rpc_id, _)) in s.perms.drain() {
-                            agent.rpc.reply(rpc_id, Ok(permission_outcome(None))).await?;
+                        s.again.clear();
+                        for p in &mut s.prompts {
+                            p.wanted = false;
                         }
+                        s.cancel(&mut agent.rpc).await?;
                     }
                     Command::SetHandHolding(h) => {
                         hand_holding = h;
@@ -1856,7 +1886,10 @@ struct Live {
     perms: HashMap<String, (Value, Vec<Value>)>,
     /// `session/prompt` requests not answered yet. A message sent while a turn runs is a prompt
     /// of its own; agents merge it into the turn, queue it, or turn it down.
-    prompts: Vec<i64>,
+    prompts: Vec<SentPrompt>,
+    /// Messages the agent dropped as the step before them was cancelled so that they'd be read
+    /// (`Command::ReadNow`): they're sent again once it has answered everything else.
+    again: Vec<SentPrompt>,
     /// In plan mode: edits are never approved on the user's behalf.
     planning: bool,
     agent: AgentId,
@@ -1868,7 +1901,37 @@ struct Live {
     turn_began: Option<i64>,
 }
 
+/// A `session/prompt` request under way.
+#[derive(Debug, Clone)]
+struct SentPrompt {
+    id: i64,
+    prompt: Value,
+    text: String,
+    /// Sent while a turn ran.
+    mid_turn: bool,
+    /// The turn was cancelled for it to be read: the cancelling isn't of this one.
+    wanted: bool,
+}
+
 impl Live {
+    async fn send(&mut self, mut prompt: SentPrompt, rpc: &mut Rpc) -> Result<()> {
+        let params = json!({ "sessionId": self.session_id, "prompt": prompt.prompt });
+        prompt.id = rpc.request("session/prompt", params).await?;
+        self.prompts.push(prompt);
+        Ok(())
+    }
+
+    /// Cancel what the agent is on, declining what it asks: ACP has no way to leave a step
+    /// running, or to end one step alone.
+    async fn cancel(&mut self, rpc: &mut Rpc) -> Result<()> {
+        rpc.notify("session/cancel", json!({ "sessionId": self.session_id }))
+            .await?;
+        for (_, (rpc_id, _)) in self.perms.drain() {
+            rpc.reply(rpc_id, Ok(permission_outcome(None))).await?;
+        }
+        Ok(())
+    }
+
     /// Handle one message from the agent. Returns false once the UI has gone away.
     async fn handle(
         &mut self,
@@ -1892,9 +1955,9 @@ impl Live {
             (None, _) => {
                 if let Some(i) = v["id"]
                     .as_i64()
-                    .and_then(|id| self.prompts.iter().position(|p| *p == id))
+                    .and_then(|id| self.prompts.iter().position(|p| p.id == id))
                 {
-                    self.prompts.remove(i);
+                    let sent = self.prompts.remove(i);
                     let stop = match v.get("error") {
                         Some(e) => Err(rpc_message(e)),
                         None => Ok(v["result"]["stopReason"].as_str().unwrap_or("end_turn")),
@@ -1903,7 +1966,23 @@ impl Live {
                     if let Some(used) = prompt_usage(&v["result"]["usage"]) {
                         add_usage(&mut self.turn.tokens, None, &used, None);
                     }
-                    if self.prompts.is_empty() {
+                    // Cancelled along with the step that was stopped for it.
+                    let dropped = sent.wanted && !matches!(stop, Ok(s) if s != "cancelled");
+                    let read =
+                        (sent.mid_turn && !dropped).then(|| AgentEvent::Read(sent.text.clone()));
+                    if dropped {
+                        self.again.push(sent);
+                    }
+                    if self.prompts.is_empty() && !self.again.is_empty() {
+                        let mut out = self.turn.cut_short();
+                        out.extend(read);
+                        for mut prompt in std::mem::take(&mut self.again) {
+                            out.push(AgentEvent::Read(prompt.text.clone()));
+                            (prompt.mid_turn, prompt.wanted) = (false, false);
+                            self.send(prompt, rpc).await?;
+                        }
+                        out
+                    } else if self.prompts.is_empty() {
                         self.perms.clear();
                         if let Some(began) = self.turn_began.take()
                             && self.agent == AgentId::OpenCode
@@ -1938,12 +2017,15 @@ impl Live {
                     } else {
                         // Others are still open: the turn goes on. A message the agent turned down
                         // didn't reach it, so the user is told.
-                        match stop {
-                            Err(e) => vec![AgentEvent::Notice(format!(
+                        let mut out = match stop {
+                            Err(e) if !dropped => vec![AgentEvent::Notice(format!(
                                 "A message sent during the turn wasn't taken: {e}"
                             ))],
-                            Ok(_) => vec![],
-                        }
+                            Ok("cancelled") => self.turn.cut_short(),
+                            _ => vec![],
+                        };
+                        out.extend(read);
+                        out
                     }
                 } else {
                     if let Some(e) = v.get("error") {
@@ -2699,6 +2781,86 @@ mod tests {
         );
         assert_eq!(prompts[1], "and now?", "only the first message carries it");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ACP has no way to leave a step running, so a message waits for it. Send now cancels the
+    /// step, and the message an agent cancelled along with it is sent again: the turn goes on with
+    /// it, where a Stop ends it.
+    #[test]
+    fn send_now_cancels_the_step_and_the_message_still_gets_its_answer() {
+        for stop in [false, true] {
+            let dir =
+                std::env::temp_dir().join(format!("trek-acp-now-{stop}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let h = crate::start(SessionConfig {
+                agent: fake_agent(),
+                cwd: dir.clone(),
+                model: None,
+                effort: Effort::Off,
+                hand_holding: HandHolding::Auto,
+                plan: false,
+                read_only: false,
+                resume: None,
+                resume_at: None,
+                fork: false,
+                recap: None,
+                fast: None,
+                mcp_servers: vec![],
+                instructions: None,
+                read_dirs: vec![],
+                claude_extra_tools: false,
+                compact_claude_at: None,
+                script: false,
+                transcript: None,
+                bot: None,
+            });
+            let seen = trek_core::runtime().block_on(async {
+                let send = |cmd| h.commands.try_send(cmd).unwrap();
+                let prompt = |text: &str| Command::Prompt {
+                    text: text.into(),
+                    images: vec![],
+                };
+                send(prompt("busy"));
+                while !matches!(next_event(&h, &dir).await, AgentEvent::ToolStarted { .. }) {}
+                send(prompt("what is 2+3?"));
+                // Nothing it can do by itself.
+                send(Command::MakeWay);
+                send(if stop {
+                    Command::Interrupt
+                } else {
+                    Command::ReadNow
+                });
+                let mut seen = vec![];
+                while !matches!(seen.last(), Some(AgentEvent::TurnComplete { .. })) {
+                    seen.push(next_event(&h, &dir).await);
+                }
+                send(Command::Shutdown);
+                seen
+            });
+            let log = std::fs::read_to_string(dir.join("acp-log.jsonl")).unwrap();
+            let cancels = log.matches("session/cancel").count();
+            let asked = log.matches("what is 2+3?").count();
+            let error = match seen.last() {
+                Some(AgentEvent::TurnComplete { error }) => error.clone(),
+                _ => unreachable!(),
+            };
+            if stop {
+                assert_eq!((cancels, asked), (1, 1), "{log}");
+                assert_eq!(error.as_deref(), Some("Interrupted"));
+            } else {
+                assert_eq!((cancels, asked), (1, 2), "{log}");
+                assert_eq!(error, None);
+                let at = |want: &dyn Fn(&AgentEvent) -> bool| seen.iter().position(want).unwrap();
+                let cut = at(
+                    &|e| matches!(e, AgentEvent::ToolFinished { ok: false, output, .. } if output == crate::STOPPED_TO_READ),
+                );
+                let read = at(&|e| *e == AgentEvent::Read("what is 2+3?".into()));
+                let answer = at(&|e| *e == AgentEvent::TextDone("heard 1".into()));
+                assert!(cut < read && read < answer, "{seen:?}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

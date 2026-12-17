@@ -184,6 +184,8 @@ pub struct Computer {
     target: Option<Target>,
     /// Tells Trek what it's doing in the background, for its picture-in-picture window.
     report: Option<Reporter>,
+    /// The user's messages end a wait.
+    user: trek_ipc::UserWrote,
     /// When input was last posted behind, and how idle the user was just before (`user_idle`).
     posted: Option<(std::time::Instant, Option<Duration>)>,
     /// When a click or drag was last posted behind: the system may count it as a mouse press of
@@ -451,6 +453,7 @@ impl Default for Computer {
             mode,
             target: None,
             report,
+            user: trek_ipc::UserWrote::from_env(),
             posted: None,
             clicked: None,
             front: None,
@@ -3127,7 +3130,17 @@ impl Computer {
         if !waits_on_elements(args) {
             let asked = arg_f64(args, "ms")?;
             let ms = asked.clamp(0.0, WAIT_MOST_MS);
-            self.pause(Duration::from_millis(ms as u64));
+            let until = std::time::Instant::now() + Duration::from_millis(ms as u64);
+            loop {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                self.pause(left.min(WAIT_POLL));
+                if left <= WAIT_POLL {
+                    break;
+                }
+                if self.user.wrote() {
+                    return Ok(vec![text(trek_ipc::WAIT_CUT)]);
+                }
+            }
             return Ok(vec![text(if ms < asked {
                 format!(
                     "Waited {} ms, the most one wait takes (you asked for {}): call wait again to wait longer, or wait for text or an element to show.",
@@ -3161,7 +3174,7 @@ impl Computer {
                 Ok(read) => read,
                 // An app too busy to answer has said nothing either way: it's asked again
                 // until the time is up.
-                Err(_) if started.elapsed() < within => {
+                Err(_) if started.elapsed() < within && !self.user.wrote() => {
                     self.pause(WAIT_POLL);
                     continue;
                 }
@@ -3179,14 +3192,17 @@ impl Computer {
                 there
             };
             let waited = started.elapsed();
-            if met || waited >= within {
+            let cut = !met && waited < within && self.user.wrote();
+            if met || cut || waited >= within {
                 let view = Self::view(&scope, None, false, outline::DEFAULT_MAX);
                 let outlined = self.outlined(&scope, &read, &view);
                 if self.mode == Mode::Background {
                     self.seen = Some((scope.w.id, body_lines(&outlined)));
                 }
                 let outlined = outlined.trim_end();
-                return if met {
+                return if cut {
+                    Ok(vec![text(format!("{}\n\n{outlined}", trek_ipc::WAIT_CUT))])
+                } else if met {
                     Ok(vec![text(format!(
                         "{} after {:.1} s.\n\n{outlined}",
                         if gone {
@@ -3864,6 +3880,7 @@ mod tests {
             mode: Mode::Front,
             target: None,
             report: None,
+            user: Default::default(),
             posted: None,
             clicked: None,
             front: None,

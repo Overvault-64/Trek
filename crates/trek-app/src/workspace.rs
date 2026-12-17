@@ -40,6 +40,7 @@ mod secret_queue;
 pub(crate) mod server_asks;
 mod setup;
 mod sign_in;
+pub mod steers;
 mod tabs;
 mod transcript_log;
 #[cfg(any(test, feature = "test-support"))]
@@ -451,6 +452,12 @@ pub struct LiveThread {
     /// Messages waiting to go: the user's follow-ups held while a turn runs (`FollowUp::Queue`),
     /// sent one per finished turn, and what other threads' agents sent (`follow_ups`).
     pub queued: Vec<Queued>,
+    /// What the user sent into the running turn that the agent hasn't said it read (`steers`).
+    pub steers: Vec<steers::Steer>,
+    /// Has what the agent is on make way for them.
+    _steers: Option<Task<()>>,
+    /// For a thread on another machine: the same, as that machine says it.
+    pub machine_steers: Vec<trek_remote::Steer>,
     /// The user stopped the last turn (or the running one): what agents sent waits for the user
     /// (`follow_ups`), until a message starts a turn.
     stopped: bool,
@@ -6510,6 +6517,10 @@ impl Workspace {
             None => (text, images),
         };
         images.extend(waited.iter().flat_map(|w| w.images.clone()));
+        // Whatever the agent is waiting on, it reads the user's own words within seconds.
+        if running && sender.is_none() {
+            self.steer_sent(&id, &text, &images, cx);
+        }
         let text = self.resume_prompt(&id, text);
         crate::privacy::count_agent(self, &id);
         self.dispatch(&id, Command::Prompt { text, images });
@@ -7093,6 +7104,8 @@ impl Workspace {
         let mut pr_fx = crate::pr_card::Effects::default();
         // Paper cards put in by this batch, to be filled from Paper (`paper_refresh`).
         let mut paper_rows: Vec<String> = vec![];
+        // Something a message of the user's may have waited for.
+        let mut steers_moved = false;
         // The group of tool calls on show in the working bar, which these events may end.
         let live_group = self.live_group_start(id);
         let mut diff: Option<(i64, i64)> = None;
@@ -7175,6 +7188,11 @@ impl Workspace {
                         live.mark = Some(m);
                         continue;
                     }
+                    AgentEvent::Read(text) => {
+                        live.steer_read(&text, cx.background_executor().now());
+                        steers_moved = true;
+                        continue;
+                    }
                     ev => ev,
                 };
                 // Output with no turn open: the agent woke itself (a background sub-agent finished).
@@ -7197,6 +7215,14 @@ impl Workspace {
                     run_state = Some(RunState::Working);
                     transcript_only = false;
                 }
+                steers_moved |= !live.steers.is_empty()
+                    && matches!(
+                        ev,
+                        AgentEvent::ToolStarted { .. }
+                            | AgentEvent::ToolFinished { .. }
+                            | AgentEvent::TurnComplete { .. }
+                            | AgentEvent::Exited
+                    );
                 transcript_only &= matches!(
                     ev,
                     AgentEvent::TextDelta(_)
@@ -7691,7 +7717,7 @@ impl Workspace {
                         }
                         finished = true;
                     }
-                    AgentEvent::Mark(_) => {}
+                    AgentEvent::Mark(_) | AgentEvent::Read(_) => {}
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).
@@ -7756,6 +7782,9 @@ impl Workspace {
                 && !exited
                 && live.turn_started.is_none()
                 && live.background_agents().next().is_none();
+        }
+        if steers_moved {
+            self.steers_moved(id, cx);
         }
         // What the turn ended on, as it said it: kept with its stop. A turn that failed for a
         // reason that passes (the network, a crash, the output limit) is taken up again

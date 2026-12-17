@@ -1084,9 +1084,20 @@ impl Replay {
 /// (`--replay-user-messages`), so a result that leaves a message unread isn't the end yet.
 #[derive(Default)]
 struct Turns {
-    /// Messages written that Claude hasn't echoed yet, and whether each was sent while a turn
-    /// ran. Slash commands aren't echoed (some never reach the model), so they aren't counted.
-    unread: Vec<(String, bool)>,
+    /// Messages written that Claude hasn't echoed yet. Slash commands aren't echoed (some never
+    /// reach the model), so they aren't counted.
+    unread: Vec<Unread>,
+    /// The main thread's calls that are running, by id, with each one's tool.
+    steps: Vec<(String, String)>,
+    /// Requests out to move one of `steps` to the background, by request id.
+    moving: HashMap<String, String>,
+    /// This Claude Code has no such request (an older one): not asked again.
+    cant_move: bool,
+    /// It can stop a step for a message it has (`interrupt` with `send_now`).
+    sends_now: bool,
+    /// The user wanted an unread message read now, so the step was stopped: the turn goes on
+    /// with the message once that step's result is in.
+    read_now: bool,
     /// A result held back for unread messages: when to stop waiting for Claude to take them in
     /// (they may never come, and the turn mustn't hang).
     waiting: Option<tokio::time::Instant>,
@@ -1117,6 +1128,34 @@ struct Turns {
     spending: HashMap<String, (f64, u64)>,
     /// The request streaming now: its id, model and prompt tokens.
     streaming: Option<(String, String, TokenUsage)>,
+}
+
+/// A message written to Claude that it hasn't said it read.
+#[derive(Debug, Clone, PartialEq)]
+struct Unread {
+    text: String,
+    /// Sent while a turn ran.
+    mid_turn: bool,
+    /// The id it was sent with, to ask for it by.
+    uuid: String,
+}
+
+/// An id for a message, in the form Claude Code takes one.
+fn message_id() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(
+        "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
+        (at >> 32) as u32,
+        (at >> 16) as u16,
+        at & 0xfff,
+        std::process::id() & 0xfff,
+        n & 0xffff_ffff_ffff
+    )
 }
 
 /// Claude's background tasks as Trek shows them: the set `background_tasks_changed` reports
@@ -1385,9 +1424,103 @@ fn windows_used(info: &Value) -> Vec<AgentEvent> {
 }
 
 impl Turns {
-    fn sent(&mut self, text: &str, mid_turn: bool) {
+    /// A message goes to Claude; the id to send it with.
+    fn sent(&mut self, text: &str, mid_turn: bool) -> String {
+        let uuid = message_id();
         if !text.trim_start().starts_with('/') {
-            self.unread.push((text.to_string(), mid_turn));
+            self.unread.push(Unread {
+                text: text.to_string(),
+                mid_turn,
+                uuid: uuid.clone(),
+            });
+        }
+        uuid
+    }
+
+    /// The first message sent mid-turn that Claude hasn't read.
+    fn waits(&self) -> Option<&Unread> {
+        self.unread.iter().find(|m| m.mid_turn)
+    }
+
+    /// What to ask so that a message behind a running step is read and the step goes on: that it
+    /// moves to the background, as Ctrl+B has it in Claude Code's own window. The command or the
+    /// sub-agent isn't touched, so it's safe whatever it's doing; Claude is told where its output
+    /// goes, and hears when it ends. An MCP call can't be moved, nor a call still waiting for the
+    /// user's yes: those answer no, and are asked again while the message waits.
+    fn make_way(&mut self, ctl: &mut Control) -> Vec<Value> {
+        if self.cant_move || self.waits().is_none() {
+            return vec![];
+        }
+        let steps: Vec<String> = self
+            .steps
+            .iter()
+            .filter(|(id, tool)| {
+                !tool.starts_with("mcp__") && !self.moving.values().any(|step| step == id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        steps
+            .into_iter()
+            .map(|id| {
+                let r = ctl.request("background_tasks", json!({ "tool_use_id": id }));
+                self.moving
+                    .insert(r["request_id"].as_str().unwrap_or_default().to_string(), id);
+                r
+            })
+            .collect()
+    }
+
+    /// Claude's answer to one of `make_way`'s requests. False: it was to something else.
+    fn made_way(&mut self, request: &str, answer: &Value) -> bool {
+        if self.moving.remove(request).is_none() {
+            return false;
+        }
+        if answer["subtype"] == "error" {
+            tracing::debug!(
+                "claude can't move a step to the background: {}",
+                answer["error"]
+            );
+            self.cant_move = true;
+        }
+        true
+    }
+
+    /// What to ask so that the message waiting is read now, whatever it takes: the step is
+    /// stopped, Claude is told it was, and the message runs next. `None`: none waits.
+    fn read_now(&mut self, ctl: &mut Control) -> Option<Value> {
+        // Its result is in, and Claude is about to start on the message.
+        if self.waiting.is_some() {
+            return None;
+        }
+        let uuid = self.waits()?.uuid.clone();
+        self.read_now = true;
+        Some(match self.sends_now {
+            true => ctl.request(
+                "interrupt",
+                json!({ "send_now": true, "message_uuid": uuid }),
+            ),
+            // An older one goes on to the messages it has after any stop.
+            false => ctl.request("interrupt", json!({})),
+        })
+    }
+
+    /// The main thread's running calls, as `v` starts and ends them.
+    fn track_steps(&mut self, v: &Value) {
+        if !v["parent_tool_use_id"].is_null() {
+            return;
+        }
+        for b in v["message"]["content"].as_array().into_iter().flatten() {
+            let text = |key: &str| b[key].as_str().unwrap_or_default().to_string();
+            match (v["type"].as_str(), b["type"].as_str()) {
+                (Some("assistant"), Some("tool_use")) => {
+                    self.steps.push((text("id"), text("name")))
+                }
+                (Some("user"), Some("tool_result")) => {
+                    let id = text("tool_use_id");
+                    self.steps.retain(|(step, _)| *step != id);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -1481,16 +1614,22 @@ impl Turns {
     ) -> Vec<AgentEvent> {
         if v["type"] == "user" && v["isReplay"] == true {
             let text = Self::echo_text(v);
-            if let Some(i) = self.unread.iter().position(|(t, _)| *t == text) {
-                self.unread.remove(i);
+            if let Some(i) = self.unread.iter().position(|m| m.text == text) {
+                let message = self.unread.remove(i);
                 // Claude is on it: the turn goes on until its result.
                 self.waiting = None;
+                if message.mid_turn {
+                    return vec![AgentEvent::Read(text)];
+                }
             }
             return vec![];
         }
+        self.track_steps(v);
         if v["type"] == "system" && v["subtype"] == "init" {
             // The next turn has begun.
             self.waiting = None;
+            self.sends_now = (v["capabilities"].as_array().into_iter().flatten())
+                .any(|c| c == "interrupt_send_now_v1");
             if let Some(m) = v["model"].as_str().filter(|m| !m.is_empty()) {
                 self.model = Some(m.to_string());
             }
@@ -1665,6 +1804,12 @@ impl Turns {
             }
         }
         if v["type"] == "result" {
+            self.steps.clear();
+            self.moving.clear();
+            // Stopped for a message the user wanted read now: the message runs next.
+            let for_message = std::mem::take(&mut self.read_now)
+                && result_error(v) == "Interrupted"
+                && self.waits().is_some();
             // A turn that failed at a limit without saying so in a message of its own.
             if v["is_error"] == true
                 && !std::mem::take(&mut self.limited)
@@ -1695,7 +1840,7 @@ impl Turns {
             out.splice(0..0, used);
             // A stopped or failed turn ends here whatever was sent: Claude may drop what it hadn't
             // read yet, and a turn that waited on it would never end.
-            if v["is_error"] == true || !self.unread.iter().any(|(_, mid_turn)| *mid_turn) {
+            if (v["is_error"] == true && !for_message) || self.waits().is_none() {
                 self.unread.clear();
                 self.waiting = None;
             } else {
@@ -1899,8 +2044,8 @@ impl Turns {
         let missed: Vec<String> = self
             .unread
             .iter()
-            .filter(|(_, mid_turn)| *mid_turn)
-            .map(|(text, _)| format!("“{}”", clip(text, 120)))
+            .filter(|m| m.mid_turn)
+            .map(|m| format!("“{}”", clip(&m.text, 120)))
             .collect();
         tracing::warn!(
             "claude: {} message(s) sent mid-turn were never taken in",
@@ -2003,14 +2148,15 @@ pub async fn run(
                             Some(r) => crate::recap_prompt(&r, &text),
                             None => text,
                         };
-                        let (msg, skipped) = user_message(&text, &images);
+                        let (mut msg, skipped) = user_message(&text, &images);
                         for e in skipped {
                             let _ = events.send(AgentEvent::Notice(e)).await;
                         }
-                        turns.sent(&text, mid_turn);
+                        msg["uuid"] = json!(turns.sent(&text, mid_turn));
                         write_line(&mut cli.stdin, &msg).await?;
                     }
                     Command::Interrupt => {
+                        turns.read_now = false;
                         write_line(&mut cli.stdin, &ctl.request("interrupt", json!({}))).await?;
                         // Between a held result and the turn for what was sent after it, there may
                         // be nothing for Claude to stop: the turn ends here.
@@ -2020,6 +2166,16 @@ pub async fn run(
                             if events.send(AgentEvent::TurnComplete { error: Some("Interrupted".into()) }).await.is_err() {
                                 return Ok(());
                             }
+                        }
+                    }
+                    Command::MakeWay => {
+                        for msg in turns.make_way(&mut ctl) {
+                            write_line(&mut cli.stdin, &msg).await?;
+                        }
+                    }
+                    Command::ReadNow => {
+                        if let Some(msg) = turns.read_now(&mut ctl) {
+                            write_line(&mut cli.stdin, &msg).await?;
                         }
                     }
                     Command::SetHandHolding(h) => {
@@ -2110,8 +2266,9 @@ pub async fn run(
                             Some(r) => crate::recap_prompt(&r, text),
                             None => text.clone(),
                         };
-                        turns.sent(&text, i > 0);
-                        write_line(&mut cli.stdin, &user_message(&text, images).0).await?;
+                        let mut msg = user_message(&text, images).0;
+                        msg["uuid"] = json!(turns.sent(&text, i > 0));
+                        write_line(&mut cli.stdin, &msg).await?;
                     }
                     continue;
                 }
@@ -2144,6 +2301,8 @@ pub async fn run(
                                 return Ok(());
                             }
                         }
+                    } else if turns.made_way(id, r) {
+                        // Its tool result and `background_tasks_changed` say the rest.
                     } else if stop_requests.remove(id) {
                         if r["subtype"] == "error" {
                             let msg = r["error"].as_str().unwrap_or("it didn't say why");
@@ -3847,6 +4006,143 @@ mod tests {
         // Slash commands aren't echoed, so they never hold a turn open.
         turns.sent("/context", true);
         assert_eq!(turn_ends(&turns.step(&ok, &mut pending, &mut streamed)), 1);
+    }
+
+    /// What Claude Code 2.1.350 sent (cut to what's read) as `sleep 240` ran and a message came.
+    fn calls(tools: &[(&str, &str)]) -> Value {
+        let calls: Vec<Value> = tools
+            .iter()
+            .map(|(id, name)| json!({"type":"tool_use","id":id,"name":name,"input":{"command":"sleep 240"}}))
+            .collect();
+        json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","role":"assistant","content":calls}})
+    }
+
+    fn gave(id: &str) -> Value {
+        json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"Command was manually backgrounded by user with ID: b1. Output is being written to: /tmp/b1.output."}]}})
+    }
+
+    #[test]
+    fn a_message_behind_a_running_step_has_it_moved_to_the_background() {
+        let (mut pending, mut streamed) = (HashMap::new(), false);
+        let mut ctl = Control { next_id: 0 };
+        let mut turns = Turns::default();
+        turns.sent("watch the checks", false);
+        let running = calls(&[
+            ("toolu_1", "Bash"),
+            ("toolu_2", "mcp__linear__wait"),
+            ("toolu_3", "Agent"),
+        ]);
+        turns.step(&running, &mut pending, &mut streamed);
+        assert!(turns.make_way(&mut ctl).is_empty(), "nobody is waiting");
+
+        turns.sent("what's the time?", true);
+        let asked = turns.make_way(&mut ctl);
+        let what: Vec<(&str, &str)> = asked
+            .iter()
+            .map(|r| {
+                let r = &r["request"];
+                (
+                    r["subtype"].as_str().unwrap(),
+                    r["tool_use_id"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        // Not the other server's call, which Claude Code can't move.
+        assert_eq!(
+            what,
+            [
+                ("background_tasks", "toolu_1"),
+                ("background_tasks", "toolu_3")
+            ]
+        );
+        assert!(turns.make_way(&mut ctl).is_empty(), "asked already");
+        // It couldn't be moved yet (a command takes seconds to get that far): asked again.
+        let id = |r: &Value| r["request_id"].as_str().unwrap().to_string();
+        let no = json!({"subtype":"success","response":{"backgrounded":false}});
+        assert!(turns.made_way(&id(&asked[0]), &no));
+        let again = turns.make_way(&mut ctl);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0]["request"]["tool_use_id"], "toolu_1");
+        assert!(
+            !turns.made_way("trek-99", &no),
+            "that was to something else"
+        );
+
+        // Moved: its call is over, and Claude reads the message.
+        turns.step(&gave("toolu_1"), &mut pending, &mut streamed);
+        let echo = json!({"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"what's the time?"}]}});
+        assert_eq!(
+            turns.step(&echo, &mut pending, &mut streamed),
+            [AgentEvent::Read("what's the time?".into())]
+        );
+        assert!(turns.make_way(&mut ctl).is_empty(), "nothing waits");
+
+        // A Claude Code without the request is asked once.
+        turns.sent("and now?", true);
+        turns.step(&calls(&[("toolu_4", "Bash")]), &mut pending, &mut streamed);
+        turns.moving.clear();
+        let asked = turns.make_way(&mut ctl);
+        assert!(turns.made_way(
+            &id(&asked[0]),
+            &json!({"subtype":"error","error":"Unsupported control request subtype: background_tasks"})
+        ));
+        assert!(turns.make_way(&mut ctl).is_empty());
+    }
+
+    #[test]
+    fn send_now_stops_the_step_and_the_turn_goes_on_with_the_message() {
+        let mut ctl = Control { next_id: 0 };
+        // Claude Code 2.1.350's result for the turn it stopped for the message.
+        let stopped = json!({"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","total_cost_usd":0.1});
+        let done = json!({"type":"result","subtype":"success","is_error":false,"result":"5","total_cost_usd":0.2});
+        let echo = json!({"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":"what is 2+3?"}]}});
+        for (capabilities, sends_now) in
+            [(json!(["interrupt_send_now_v1"]), true), (json!([]), false)]
+        {
+            let (mut pending, mut streamed) = (HashMap::new(), false);
+            let mut turns = Turns::default();
+            let init = json!({"type":"system","subtype":"init","session_id":"s","capabilities":capabilities});
+            turns.sent("wait for it", false);
+            turns.step(&init, &mut pending, &mut streamed);
+            assert!(turns.read_now(&mut ctl).is_none(), "no message waits");
+            turns.step(
+                &calls(&[("toolu_1", "mcp__linear__wait")]),
+                &mut pending,
+                &mut streamed,
+            );
+            let uuid = turns.sent("what is 2+3?", true);
+            let asked = turns.read_now(&mut ctl).unwrap();
+            assert_eq!(asked["request"]["subtype"], "interrupt");
+            assert_eq!(asked["request"]["send_now"] == true, sends_now);
+            assert_eq!(asked["request"]["message_uuid"] == json!(uuid), sends_now);
+
+            // The stopped step's result isn't the turn's end: the message runs next.
+            let ev = turns.step(&stopped, &mut pending, &mut streamed);
+            assert_eq!(turn_ends(&ev), 0, "{ev:?}");
+            assert!(turns.waiting.is_some());
+            turns.step(&init, &mut pending, &mut streamed);
+            let ev = turns.step(&echo, &mut pending, &mut streamed);
+            assert_eq!(ev, [AgentEvent::Read("what is 2+3?".into())]);
+            let ev = turns.step(&done, &mut pending, &mut streamed);
+            assert!(
+                matches!(ev.last(), Some(AgentEvent::TurnComplete { error: None })),
+                "{ev:?}"
+            );
+        }
+        // The user's Stop still ends the turn, message or not.
+        let mut turns = Turns::default();
+        turns.sent("what is 2+3?", true);
+        let ev = turns.step(&stopped, &mut HashMap::new(), &mut false);
+        assert_eq!(turn_ends(&ev), 1);
+    }
+
+    #[test]
+    fn message_ids_are_uuids_of_their_own() {
+        let (a, b) = (message_id(), message_id());
+        assert_ne!(a, b);
+        let parts: Vec<usize> = a.split('-').map(str::len).collect();
+        assert_eq!(parts, [8, 4, 4, 4, 12], "{a}");
+        assert!(a.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
     }
 
     #[test]

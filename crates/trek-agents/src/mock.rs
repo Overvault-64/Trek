@@ -95,6 +95,10 @@
 //! | `mock:dev`                   | leaves a dev server and a quiet test watcher running          |
 //! | `mock:hold`                  | runs a real command until Stop, through Trek's own executor:  |
 //! |                              | a shell and a program under it (`ping`; `sleep` on a Mac)     |
+//! | `mock:wait` [dur] [`stuck`]  | waits on a run (`gh run watch`) in the turn's foreground for   |
+//! |                              | `dur` (default 5m). A message has it moved to the background, |
+//! |                              | as Claude Code does, and is answered; `stuck`, it's a call no |
+//! |                              | agent can move, which only Send now stops                     |
 //! | `mock:cost` [`plan`]         | a turn on Claude Sonnet 5.5 at its API price, billed per      |
 //! |                              | token (or, with `plan`, on a Claude Max plan)                 |
 //! | `mock:verify` [`broken`]     | changes `src/notes.rs` (for real; `broken` leaves a `todo!()`  |
@@ -404,6 +408,12 @@ enum Script {
     Deaf(Duration),
     /// A real command that runs until Stop, through Trek's own executor (`mock:hold`).
     Hold,
+    /// Wait on something for a while, in the turn's foreground (`mock:wait`); `stuck`: it can't
+    /// make way for a message.
+    Wait {
+        duration: Duration,
+        stuck: bool,
+    },
     /// Start a sub-agent through Trek's orchestration tools: waiting for its answer, or not.
     Delegate {
         wait: bool,
@@ -616,6 +626,10 @@ impl Script {
                     Script::Deaf(duration_after(i).unwrap_or(Duration::from_secs(60)))
                 }
                 "hold" if w.starts_with("mock:") => Script::Hold,
+                "wait" if w.starts_with("mock:") => Script::Wait {
+                    duration: duration_after(i).unwrap_or(Duration::from_secs(300)),
+                    stuck: words.iter().any(|w| w == "stuck"),
+                },
                 "consult" if w.starts_with("mock:") => Script::Delegate { wait: true },
                 "delegate" if w.starts_with("mock:") => Script::Delegate { wait: false },
                 "pair" if w.starts_with("mock:") => Script::Pair,
@@ -780,6 +794,7 @@ pub fn title(request: &str) -> String {
         Script::Limit(_) | Script::NearLimit(_) => "Refactor the parser",
         Script::Deaf(_) => "Run the long migration",
         Script::Hold => "Keep a program running",
+        Script::Wait { .. } => "Watch the checks",
         Script::Delegate { .. } => "Get a second opinion",
         Script::Pair => "Get two opinions",
         Script::StartThread { .. } => "Split off the test work",
@@ -983,6 +998,9 @@ struct Session {
     next_id: u64,
     /// Prompts sent while a turn ran; the turn acknowledges them at its next step.
     steer: Vec<String>,
+    /// Told to let them be read: by moving the step out of the way, or by stopping it.
+    make_way: bool,
+    read_now: bool,
     /// Sub-agents of its own in the turn's foreground the user stopped (`mock:task`), by call.
     sub_stopped: Vec<String>,
     /// Work left running between turns: background sub-agents and shells. Shared with the tasks
@@ -1254,6 +1272,8 @@ pub async fn run(
         context: 9_400,
         next_id: 0,
         steer: vec![],
+        make_way: false,
+        read_now: false,
         sub_stopped: vec![],
         background: Jobs::default(),
         notes,
@@ -1358,6 +1378,8 @@ pub async fn run(
             Command::Shutdown => break,
             // No turn is running and nothing is pending between turns.
             Command::Interrupt
+            | Command::MakeWay
+            | Command::ReadNow
             | Command::Respond { .. }
             | Command::Replying
             | Command::Answer { .. } => {}
@@ -1745,6 +1767,7 @@ impl Session {
             Script::NearLimit(after) => return self.near_limit(after).await,
             Script::Deaf(d) => return self.deaf(d).await,
             Script::Hold => self.hold().await?,
+            Script::Wait { duration, stuck } => self.wait_on(duration, stuck).await?,
             Script::Cost { plan } => return self.priced_turn(plan).await,
             Script::Restate => self.restate(text).await?,
             Script::Arena => self.arena(text).await?,
@@ -1941,6 +1964,74 @@ impl Session {
         self.say("The program ran to its end.").await
     }
 
+    /// `mock:wait`: a call that waits on something, as an agent's does on CI. A message moves it to
+    /// the background, where it ends by itself, and is read; a `stuck` one stays in the way until
+    /// it ends, or the user has it stopped.
+    async fn wait_on(&mut self, duration: Duration, stuck: bool) -> Step {
+        let command = "gh run watch 4711 --exit-status";
+        let id = self.id("wait");
+        let (title, detail) = match stuck {
+            true => ("mcp__linear__wait_for_issue", "TRAIL-12"),
+            false => ("Run command", command),
+        };
+        self.tool_start(&id, title, detail).await?;
+        let ends = tokio::time::Instant::now() + duration;
+        (self.make_way, self.read_now) = (false, false);
+        let moved = loop {
+            let heard = !self.steer.is_empty();
+            if heard && (self.read_now || self.make_way) && !stuck {
+                break true;
+            }
+            if heard && self.read_now {
+                self.emit(AgentEvent::ToolFinished {
+                    id,
+                    output: crate::STOPPED_TO_READ.into(),
+                    ok: false,
+                })
+                .await?;
+                return Ok(());
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(ends) => break false,
+                cmd = self.commands.recv() => self.handle_midturn(cmd)?,
+            }
+        };
+        let output = match moved {
+            true => {
+                "Command was moved to the background. It goes on, and you'll hear when it ends."
+            }
+            false => "The run finished: success.",
+        };
+        self.emit(AgentEvent::ToolFinished {
+            id: id.clone(),
+            output: output.into(),
+            ok: true,
+        })
+        .await?;
+        if !moved {
+            return self.say("The run passed.").await;
+        }
+        self.background.add(BackgroundTask {
+            id: id.clone(),
+            kind: BackgroundKind::Shell,
+            title: command.into(),
+            call: Some(id.clone()),
+            readable: true,
+            stoppable: true,
+        });
+        self.emit(self.background.event()).await?;
+        let (jobs, events) = (self.background.clone(), self.events.clone());
+        tokio::spawn(async move {
+            while jobs.running(&id) && tokio::time::Instant::now() < ends {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            if jobs.remove(&id) {
+                let _ = events.send(jobs.event()).await;
+            }
+        });
+        Ok(())
+    }
+
     /// Wait up to `d` of real time for the next message sent mid-turn.
     async fn hear(&mut self, d: Duration) -> Step {
         let sleep = tokio::time::sleep(d);
@@ -2039,6 +2130,8 @@ impl Session {
                 self.steer.push(text);
             }
             Ok(Command::Interrupt) => return Err(Stop::Interrupted),
+            Ok(Command::MakeWay) => self.make_way = true,
+            Ok(Command::ReadNow) => self.read_now = true,
             Ok(Command::SetHandHolding(h)) => self.hand_holding = h,
             Ok(Command::SetModes { plan, .. }) => self.plan = plan,
             Ok(Command::ReadTask { id }) => self.read_task(&id),
@@ -2176,7 +2269,9 @@ impl Session {
 
     /// A prompt sent mid-turn is folded into the running turn, as Claude Code does.
     async fn acknowledge_steer(&mut self) -> Step {
+        (self.make_way, self.read_now) = (false, false);
         for text in std::mem::take(&mut self.steer) {
+            self.emit(AgentEvent::Read(text.clone())).await?;
             self.say(&format!(
                 "Noted — {}. I've taken that into account.",
                 text.trim().trim_end_matches('.')

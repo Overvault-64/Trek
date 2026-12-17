@@ -100,6 +100,13 @@ impl TaskState {
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// Trek's computer-use server, as sessions name it.
 pub const COMPUTER_SERVER: &str = "trek-computer";
+/// Trek's tool servers that wait for a screen by themselves, and so ask Trek whether the user has
+/// written meanwhile (`trek_ipc::UserWrote`).
+const WAITING_SERVERS: [&str; 3] = [
+    COMPUTER_SERVER,
+    "trek-simulator",
+    trek_core::android::SERVER,
+];
 /// The per-call limit Codex and Claude get for Trek's orchestration tools: longer than the
 /// longest wait.
 const TOOL_TIMEOUT_SECS: u64 = 1900;
@@ -295,13 +302,11 @@ impl Workspace {
         let link = self.link_tools() && (mock || bin.is_some()) && bot.is_none();
         // Nor is shopping.
         let shop = self.shop_tools() && (mock || bin.is_some()) && bot.is_none();
-        // Among Trek's own only: the user's come after them.
-        let behind = servers[..own].iter().position(|s| {
-            s.name == COMPUTER_SERVER
-                && s.env().iter().any(|(k, v)| {
-                    k == trek_ipc::ENV_COMPUTER_MODE && v == trek_ipc::COMPUTER_BACKGROUND
-                })
-        });
+        // Background use says what it does, and these wait for things by themselves, which a
+        // message from the user ends. Among Trek's own only: the user's come after them.
+        let waits = servers[..own]
+            .iter()
+            .any(|s| WAITING_SERVERS.contains(&s.name.as_str()));
         let Some(ipc) = self.ipc.as_ref().filter(|_| {
             transcript
                 || browser
@@ -310,7 +315,7 @@ impl Workspace {
                 || link
                 || shop
                 || !ground.is_empty()
-                || behind.is_some()
+                || waits
                 || !through_trek.is_empty()
                 || !guarded.is_empty()
         }) else {
@@ -361,8 +366,13 @@ impl Workspace {
                 }
             }
         }
-        if let Some(McpTransport::Stdio { env, .. }) = behind.map(|i| &mut servers[i].transport) {
-            env.extend(ipc.env(&key));
+        for server in servers[..own]
+            .iter_mut()
+            .filter(|s| WAITING_SERVERS.contains(&s.name.as_str()))
+        {
+            if let McpTransport::Stdio { env, .. } = &mut server.transport {
+                env.extend(ipc.env(&key));
+            }
         }
         if browser {
             servers.push(super::browser_use::server(

@@ -1831,7 +1831,13 @@ impl Workspace {
             .filter(|_| !offline)
             .map(|r| r.background_tasks.clone())
             .unwrap_or_default();
+        // What was sent into its turn and waits there to be read.
+        let steers = row
+            .filter(|_| !offline)
+            .map(|r| r.steers.clone())
+            .unwrap_or_default();
         let live = self.live.entry(local.clone()).or_default();
+        live.machine_steers = steers;
         let reasoning = (working
             && matches!(mapped.rows.last(), Some((_, Item::Reasoning { .. }))))
         .then(|| mapped.rows.len() - 1);
@@ -2098,6 +2104,30 @@ impl Workspace {
             id,
             "stop it",
             |thread_id| tr::ClientMessage::Interrupt { thread_id },
+            cx,
+        );
+    }
+
+    /// Send now, on a message that waits to be read in a machine's thread.
+    pub(crate) fn machine_steer_now(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(text) = (self.live.get(id))
+            .and_then(|l| l.machine_steers.iter().find(|s| s.send_now))
+            .map(|s| s.text.clone())
+        else {
+            return;
+        };
+        self.machine_request(
+            id,
+            "send it now",
+            |thread_id| {
+                tr::ClientMessage::QueueAction(tr::QueueActionRequest {
+                    thread_id,
+                    index: 0,
+                    reset: false,
+                    text,
+                    action: tr::QueueAction::ReadNow,
+                })
+            },
             cx,
         );
     }

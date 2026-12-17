@@ -1,5 +1,6 @@
 //! The follow-ups queued behind a running turn, each in its own row above the prompt: moved up or
-//! down, sent now, taken back into the prompt to change, or removed. One another thread's agent
+//! down, sent now, taken back into the prompt to change, or removed. Before them, what was sent
+//! into the turn and waits there to be read: what it waits on, and Send now (`workspace::steers`). One another thread's agent
 //! sent says whose it is, and isn't the user's to change. The row's controls show as the pointer
 //! comes to it, so a queue reads as a list of what's coming and nothing else.
 
@@ -239,6 +240,7 @@ impl Composer {
                 from: q.from.as_ref().map(|f| f.name.clone()),
             })
             .collect();
+        let steers = ws.steers(id);
         let sends = ws.cant_send_now(id).is_none();
         let editing = self
             .queue_edit
@@ -250,7 +252,7 @@ impl Composer {
                     first_line(&e.original.text, e.original.images.len()),
                 )
             });
-        if queued.is_empty() && editing.is_none() {
+        if queued.is_empty() && steers.is_empty() && editing.is_none() {
             return None;
         }
         let theme = cx.theme().clone();
@@ -263,6 +265,8 @@ impl Composer {
         if let Some((at, text)) = editing {
             rows.insert(at, self.editing_row(text, cx));
         }
+        let steers = steers.into_iter().enumerate();
+        rows.splice(0..0, steers.map(|(ix, s)| self.steer_row(id, ix, s, cx)));
         Some(
             v_flex()
                 .id("queue-bar")
@@ -402,6 +406,66 @@ impl Composer {
                             }),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// The row of a message sent into the running turn that its agent hasn't read yet, or has just
+    /// read. Its button shows without the pointer: it's what the row is there for.
+    fn steer_row(
+        &self,
+        id: &str,
+        ix: usize,
+        steer: trek_remote::Steer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let foreground = cx.theme().foreground;
+        let (ws, id) = (self.workspace.clone(), id.to_string());
+        let icon = match steer.read {
+            true => Icon::new(IconName::Check),
+            false => Icon::new(crate::assets::Lucide::Clock),
+        };
+        h_flex()
+            .id(("steer-row", ix))
+            .test_support()
+            .h(px(28.))
+            .pl(px(12.))
+            .pr(px(4.))
+            .gap(px(8.))
+            .child(icon.xsmall().text_color(muted))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(relative(0.4))
+                    .truncate()
+                    .text_color(foreground.opacity(0.85))
+                    .child(first_line(&steer.text, steer.images as usize)),
+            )
+            .child(
+                div()
+                    .id(("steer-says", ix))
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(muted)
+                    .child(steer.says),
+            )
+            .when(steer.send_now, |el| {
+                el.child(
+                    Button::new(("steer-now", ix))
+                        .ghost()
+                        .xsmall()
+                        .label("Send now")
+                        .tooltip("Stop what it's waiting for and read this")
+                        .on_click(move |_, _, cx| {
+                            // Read since the row was drawn: the row says so.
+                            ws.update(cx, |ws, cx| {
+                                let _ = ws.steer_now(&id, cx);
+                            })
+                        }),
+                )
+            })
             .into_any_element()
     }
 

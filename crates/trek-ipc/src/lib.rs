@@ -328,6 +328,69 @@ impl Client {
     }
 }
 
+/// What a wait that `trek-mcp` polls for itself (for a simulator's screen, an app's window) asks
+/// Trek as it goes: whether the user has sent the thread a message its agent hasn't read yet.
+/// Answered `{"wrote": bool}`.
+pub const USER_WROTE: &str = "user_wrote";
+
+/// What an agent is told of a wait of Trek's that ended because the user wrote.
+pub const WAIT_CUT: &str = "The user has sent you a message, so this wait ended early. It comes next: read it first, then wait again if you still need to.";
+
+/// Whether the user has written to the thread this server works for ([`USER_WROTE`]): a wait asks
+/// between two looks, and ends if so. One with no way to ask (no channel, or Trek has gone) is
+/// told no, and waits as long as it would have.
+#[derive(Default)]
+pub struct UserWrote {
+    trek: Option<Client>,
+    conn: Option<Connection>,
+}
+
+impl UserWrote {
+    /// How often a wait asks at the most.
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+    pub fn new(trek: Option<Client>) -> Self {
+        Self { trek, conn: None }
+    }
+
+    pub fn from_env() -> Self {
+        Self::new(Client::from_env())
+    }
+
+    pub fn wrote(&mut self) -> bool {
+        let Some(trek) = &self.trek else {
+            return false;
+        };
+        if self.conn.is_none() {
+            self.conn = trek.connect().ok();
+        }
+        let said = (self.conn.as_mut()).map(|c| c.call(USER_WROTE, &serde_json::json!({})));
+        match said {
+            Some(Ok(v)) => v["wrote"] == Value::Bool(true),
+            // It's asked once: a wait mustn't spend its time on a Trek that isn't there.
+            _ => {
+                (self.trek, self.conn) = (None, None);
+                false
+            }
+        }
+    }
+
+    /// Sleep for `time`, or until the user writes. True: they did.
+    pub fn sleep(&mut self, time: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + time;
+        loop {
+            if self.wrote() {
+                return true;
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Self::EVERY));
+        }
+    }
+}
+
 pub struct Connection {
     reader: BufReader<Stream>,
     writer: Stream,

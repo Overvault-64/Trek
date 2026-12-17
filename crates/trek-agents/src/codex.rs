@@ -493,6 +493,11 @@ fn change_lines(item: &Value) -> (u32, u32) {
         })
 }
 
+/// All of a message's text, as Codex gives it back in its `userMessage`.
+fn whole_text(input: &Value) -> String {
+    message_text(&json!({ "content": input }))
+}
+
 /// A message's text, to name it ("an image" when it's only images).
 fn input_text(input: &Value) -> String {
     let text: Vec<&str> = input
@@ -934,6 +939,12 @@ struct Session {
     stopped: Option<String>,
     /// Messages sent after the Stop, while that turn still ends: they start the next turn.
     after_stop: Vec<Value>,
+    /// Messages sent mid-turn that Codex hasn't said it took in (its `userMessage` item), in
+    /// order. It ends whatever wait it's in to take one, and leaves the command running.
+    steers: Vec<Value>,
+    /// The turn last interrupted to have the messages in `steers` read: they start the next one,
+    /// as the same turn to the user.
+    cut_short: Option<String>,
     calls: HashMap<i64, Call>,
     next_id: i64,
     /// Questions and approvals by Trek request id.
@@ -1030,6 +1041,8 @@ impl Session {
             after_turn: vec![],
             stopped: None,
             after_stop: vec![],
+            steers: vec![],
+            cut_short: None,
             interrupt: false,
             calls: HashMap::new(),
             next_id,
@@ -1153,6 +1166,11 @@ impl Session {
 
     /// A user message: starts a turn, or steers the running one.
     fn prompt(&mut self, input: Value, retried: bool, out: &mut Out) {
+        // The turn is being cut short for the messages before it: it goes with them.
+        if matches!(&self.turn, Turn::Running(id) if self.cut_short.as_ref() == Some(id)) {
+            self.steers.push(input);
+            return;
+        }
         match self.turn.clone() {
             Turn::Idle => {
                 let m = self.turn_start(input);
@@ -1164,6 +1182,7 @@ impl Session {
             Turn::Running(id) => {
                 let params =
                     json!({ "threadId": self.thread_id, "expectedTurnId": id, "input": input });
+                self.steers.push(input.clone());
                 let m = self.request(
                     "turn/steer",
                     params,
@@ -1180,6 +1199,13 @@ impl Session {
 
     /// Codex refused a steer. The message is never dropped: it goes into whatever turn is next.
     fn steer_failed(&mut self, input: Value, turn: String, retried: bool, out: &mut Out) {
+        // That turn was cut short for it already: it starts the next one.
+        if self.cut_short.as_ref() == Some(&turn) {
+            return;
+        }
+        if let Some(at) = self.steers.iter().position(|s| *s == input) {
+            self.steers.remove(at);
+        }
         // It was stopped, rather: the message doesn't go on in whatever runs now.
         if self.stopped.as_ref() == Some(&turn) {
             out.events.push(AgentEvent::Notice(unread(&[input])));
@@ -1238,8 +1264,26 @@ impl Session {
                 };
                 self.prompt(user_input(&text, &images), false, &mut out)
             }
+            // Codex makes way by itself: a message ends the wait it's in, and the command goes on.
+            Command::MakeWay => {}
+            Command::ReadNow => {
+                if let Turn::Running(id) = self.turn.clone()
+                    && self.stopped.as_ref() != Some(&id)
+                    && self.cut_short.as_ref() != Some(&id)
+                    && !self.steers.is_empty()
+                {
+                    self.cut_short = Some(id.clone());
+                    let m = self.request(
+                        "turn/interrupt",
+                        json!({ "threadId": self.thread_id, "turnId": id }),
+                        Call::Other,
+                    );
+                    out.send.push(m);
+                }
+            }
             Command::Interrupt => match self.turn.clone() {
                 Turn::Running(id) => {
+                    self.cut_short = None;
                     self.stopped = Some(id.clone());
                     let m = self.request(
                         "turn/interrupt",
@@ -1880,6 +1924,13 @@ impl Session {
             _ => None,
         };
         self.turn_error = None;
+        let steers = std::mem::take(&mut self.steers);
+        // Cut short for messages the user wanted read now: the next turn starts with them, and to
+        // the user it's the same one going on.
+        let goes_on = self.cut_short.is_some()
+            && self.cut_short.as_deref() == turn["id"].as_str()
+            && !steers.is_empty()
+            && error.as_deref() == Some("Interrupted");
         let limited = std::mem::take(&mut self.limited) || is_limit_error(&turn["error"]);
         if let Some(message) = error
             .as_ref()
@@ -1918,9 +1969,16 @@ impl Session {
             self.background.extend(left);
             out.events.push(self.background_event());
         }
-        out.events.push(AgentEvent::TurnComplete { error });
+        if !goes_on {
+            out.events.push(AgentEvent::TurnComplete { error });
+        }
         // Messages that missed this turn start the next one, and answer its plan.
         let mut late = std::mem::take(&mut self.after_turn);
+        if goes_on {
+            out.events
+                .extend(steers.iter().map(|s| AgentEvent::Read(whole_text(s))));
+            late.splice(0..0, steers);
+        }
         // Stopped, only what was sent since does.
         if self.stopped.is_some() && self.stopped.as_deref() == turn["id"].as_str() {
             if !late.is_empty() {
@@ -1956,6 +2014,18 @@ impl Session {
 
     fn item_started(&mut self, item: &Value, out: &mut Out) {
         let id = item["id"].as_str().unwrap_or_default().to_string();
+        if item["type"] == "userMessage" {
+            let text = message_text(item);
+            // Two sent together may come as one.
+            self.steers.retain(|s| {
+                let read = text.contains(&whole_text(s));
+                if read {
+                    out.events.push(AgentEvent::Read(whole_text(s)));
+                }
+                !read
+            });
+            return;
+        }
         let (title, detail) = match item["type"].as_str() {
             Some("commandExecution") => {
                 self.commands
@@ -4240,6 +4310,67 @@ mod tests {
         assert!(out.send.is_empty() && out.events.is_empty());
         let out = s.incoming(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"new","status":"completed","items":[]}}}));
         assert_eq!(out.send[0]["params"]["input"][0]["text"], "more");
+    }
+
+    /// Codex 0.178 ends its own wait for a steer, and says it took it in with a `userMessage`.
+    /// One that hasn't is had out of the way by Send now: the turn is cut short, and the next
+    /// starts with the message, as the same turn to the user.
+    #[test]
+    fn a_steer_is_read_when_codex_says_so_and_send_now_cuts_the_turn_short_for_it() {
+        let item = |text: &str| json!({"method":"item/started","params":{"threadId":"t","turnId":"one","item":{"type":"userMessage","id":"i","content":[{"type":"text","text":text,"text_elements":[]}]}}});
+        let ended = |status: &str| json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"one","status":status,"items":[]}}});
+        let running = || {
+            let mut s = session("t", false);
+            s.turn = Turn::Running("one".into());
+            s
+        };
+        let mut s = running();
+        assert!(s.command(Command::ReadNow).send.is_empty(), "none waits");
+        s.command(prompt("what is 2+3?"));
+        assert!(
+            s.command(Command::MakeWay).send.is_empty(),
+            "it does by itself"
+        );
+        // The turn's own first message isn't one of them.
+        assert!(s.incoming(&item("watch the checks")).events.is_empty());
+        assert_eq!(
+            s.incoming(&item("what is 2+3?")).events,
+            [AgentEvent::Read("what is 2+3?".into())]
+        );
+        assert!(s.command(Command::ReadNow).send.is_empty(), "read already");
+
+        let mut s = running();
+        let steer = s.command(prompt("what is 2+3?")).send[0]["id"].clone();
+        let out = s.command(Command::ReadNow);
+        assert_eq!(out.send[0]["method"], "turn/interrupt");
+        assert!(s.command(Command::ReadNow).send.is_empty(), "asked already");
+        assert!(
+            s.command(prompt("and 3+4?")).send.is_empty(),
+            "it goes along"
+        );
+        let out = s.incoming(&ended("interrupted"));
+        assert_eq!(turn_completes(&out.events), 0, "{:?}", out.events);
+        assert!(
+            out.events
+                .contains(&AgentEvent::Read("what is 2+3?".into()))
+        );
+        assert_eq!(out.send[0]["method"], "turn/start");
+        assert_eq!(out.send[0]["params"]["input"][0]["text"], "what is 2+3?");
+        assert_eq!(s.held.len(), 1, "the other steers the new turn");
+        // The steer's refusal, late: it's with the model already.
+        let late = s.incoming(
+            &json!({"id":steer,"error":{"code":-32600,"message":"no active turn to steer"}}),
+        );
+        assert!(late.send.is_empty() && late.events.is_empty() && s.held.len() == 1);
+
+        // A Stop after it is a Stop.
+        let mut s = running();
+        s.command(prompt("what is 2+3?"));
+        s.command(Command::ReadNow);
+        s.command(Command::Interrupt);
+        let out = s.incoming(&ended("interrupted"));
+        assert_eq!(turn_completes(&out.events), 1);
+        assert!(out.send.is_empty());
     }
 
     /// A message Codex refused because its turn was ending would start the next one: not after a

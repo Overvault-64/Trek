@@ -1493,6 +1493,9 @@ pub struct ThreadSummary {
     /// Follow-ups waiting to go, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<QueuedMessage>,
+    /// What was sent into the running turn and waits there for the agent to read it, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steers: Vec<Steer>,
     /// `background`, in full: what each is, its last line, Stop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTask>,

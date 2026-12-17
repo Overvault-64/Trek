@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, BufReader};
+use tokio::sync::oneshot;
 
 /// What a command did. `exit_code` is `None` when it ended on a signal or timed out.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -27,6 +28,19 @@ impl ExecOutput {
     pub fn success(&self) -> bool {
         self.exit_code == Some(0) && !self.timed_out
     }
+}
+
+/// What became of a command that may be left running ([`ToolExecutor::exec_or_leave`]).
+pub enum Ran {
+    Done(ExecOutput),
+    /// It runs on, its output (what it wrote before too) going to the log it was given, whose
+    /// last line says how it ended. Dropping `held` ends it.
+    Left {
+        /// Its process group (its process, on Windows), to stop it by.
+        group: i32,
+        so_far: String,
+        held: Held,
+    },
 }
 
 /// The executor itself is gone (the sandbox's end of the pipe closed): no tool can run any more,
@@ -71,6 +85,19 @@ pub trait ToolExecutor: Send + Sync {
     ) -> BoxFuture<'a, Result<(ExecOutput, Held)>> {
         Box::pin(async move { Ok((self.exec(command, cwd, timeout).await?, Held::default())) })
     }
+    /// `exec` for a command that's left running if `leave` is told to: the answer comes then, and
+    /// the command goes on by itself, writing to `log` ([`Ran::Left`]). One that can't be left
+    /// takes no notice, and answers when it ends.
+    fn exec_or_leave<'a>(
+        &'a self,
+        command: &'a str,
+        cwd: &'a Path,
+        timeout: Option<Duration>,
+        _log: &'a Path,
+        _leave: oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, Result<Ran>> {
+        Box::pin(async move { Ok(Ran::Done(self.exec(command, cwd, timeout).await?)) })
+    }
     /// Whether the tools run on this machine, where a search can run in-process and folders can be
     /// looked at directly.
     fn is_local(&self) -> bool {
@@ -96,10 +123,16 @@ const KEEP_TAIL: usize = 8 * 1024 * 1024;
 struct Capped {
     bytes: Vec<u8>,
     dropped: u64,
+    /// Where it goes from now on instead: the command was left running.
+    to: Option<std::fs::File>,
 }
 
 impl Capped {
     fn push(&mut self, chunk: &[u8]) {
+        if let Some(file) = &mut self.to {
+            let _ = std::io::Write::write_all(file, chunk);
+            return;
+        }
         self.bytes.extend_from_slice(chunk);
         // Twice over before cutting, so it isn't a copy per chunk.
         if self.bytes.len() > 2 * (KEEP_HEAD + KEEP_TAIL) {
@@ -133,6 +166,27 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Capped>>) {
             Ok(n) => into.lock().expect("output").push(&chunk[..n]),
         }
     }
+}
+
+/// `out` and `err`, the output of a command that's being left running, go to `log` from here on,
+/// after what they held. That much is the answer.
+fn write_to_log(log: &Path, out: &Mutex<Capped>, err: &Mutex<Capped>) -> std::io::Result<String> {
+    if let Some(folder) = log.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut file = std::fs::File::create(log)?;
+    let mut so_far = String::new();
+    // Both held at once, so nothing that comes meanwhile is lost or out of its place.
+    let mut pipes = [out, err].map(|p| p.lock().expect("output"));
+    for pipe in &pipes {
+        so_far.push_str(&pipe.text());
+    }
+    std::io::Write::write_all(&mut file, so_far.as_bytes())?;
+    for pipe in &mut pipes {
+        pipe.to = Some(file.try_clone()?);
+        pipe.bytes = Vec::new();
+    }
+    Ok(so_far)
 }
 
 /// The shell commands run in: bash where there is one (the tool is called `bash`, and models write
@@ -286,6 +340,24 @@ fn shell_command(windows: WindowsShell, command: &str) -> tokio::process::Comman
 pub struct Held {
     #[cfg(windows)]
     _job: Option<crate::job::Job>,
+    /// A command left running by itself ([`Ran::Left`]): what waits for its end.
+    left: Option<Left>,
+}
+
+impl Held {
+    /// The command left running hasn't ended.
+    pub fn running(&self) -> bool {
+        self.left.as_ref().is_some_and(|l| !l.0.is_finished())
+    }
+}
+
+/// The task that holds a command left running, and so its process group: aborted, they end.
+struct Left(tokio::task::JoinHandle<()>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// A job of its own for `child`, the shell of a command that starts something in the background,
@@ -302,7 +374,10 @@ fn hold(child: &tokio::process::Child) -> Held {
         Ok(job)
     });
     match job {
-        Ok(job) => Held { _job: Some(job) },
+        Ok(job) => Held {
+            _job: Some(job),
+            ..Default::default()
+        },
         Err(e) => {
             tracing::warn!(
                 "couldn't hold background command {:?} in a job; it will outlive the session: {e}",
@@ -316,11 +391,27 @@ fn hold(child: &tokio::process::Child) -> Held {
 /// Run `shell` (a `shell_command`) in `cwd` for at most `timeout`, and with `keep` hold what it
 /// leaves running (on Windows; see [`Held`]).
 async fn run_local(
-    mut shell: tokio::process::Command,
+    shell: tokio::process::Command,
     cwd: &Path,
     timeout: Option<Duration>,
     keep: bool,
 ) -> Result<(ExecOutput, Held)> {
+    match run_or_leave(shell, cwd, timeout, keep, None).await? {
+        (Ran::Done(ran), held) => Ok((ran, held)),
+        // Only when it's asked for.
+        (Ran::Left { .. }, _) => bail!("the command was left running"),
+    }
+}
+
+/// `run_local`, and told by `leave` the command is left running with its output in the log there
+/// ([`Ran::Left`]). Nothing limits its time from then on, as with one started in the background.
+async fn run_or_leave(
+    mut shell: tokio::process::Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    keep: bool,
+    leave: Option<(oneshot::Receiver<()>, &Path)>,
+) -> Result<(Ran, Held)> {
     shell
         .current_dir(cwd)
         // The user's real PATH, as every other agent gets: an app started from the Dock
@@ -350,21 +441,71 @@ async fn run_local(
     let stderr = child.stderr.take().expect("stderr");
     let out = Arc::new(Mutex::new(Capped::default()));
     let err = Arc::new(Mutex::new(Capped::default()));
-    let read_out = tokio::spawn(drain(stdout, out.clone()));
-    let read_err = tokio::spawn(drain(stderr, err.clone()));
-    let status = {
+    let mut readers = futures::future::join(
+        tokio::spawn(drain(stdout, out.clone())),
+        tokio::spawn(drain(stderr, err.clone())),
+    );
+    let (asked, log) = match leave {
+        Some((asked, log)) => (Some(asked), Some(log)),
+        None => (None, None),
+    };
+    let ended = {
         let run = async {
             let status = child.wait().await?;
-            let readers = async {
-                let _ = read_out.await;
-                let _ = read_err.await;
-            };
-            let _ = tokio::time::timeout(PIPE_GRACE, readers).await;
+            let _ = tokio::time::timeout(PIPE_GRACE, &mut readers).await;
             anyhow::Ok(status)
         };
-        match timeout {
-            None => Some(run.await?),
-            Some(limit) => tokio::time::timeout(limit, run).await.ok().transpose()?,
+        let run = async {
+            match timeout {
+                None => Ok(Some(run.await?)),
+                Some(limit) => tokio::time::timeout(limit, run).await.ok().transpose(),
+            }
+        };
+        // What it wrote until then, once it's to be left. Never, if nobody asks (or can: its log
+        // can't be written).
+        let left = async {
+            if let (Some(asked), Some(log)) = (asked, log)
+                && asked.await.is_ok()
+            {
+                match write_to_log(log, &out, &err) {
+                    Ok(so_far) => return so_far,
+                    Err(e) => tracing::warn!("a command can't be left running: {e}"),
+                }
+            }
+            std::future::pending().await
+        };
+        tokio::select! {
+            status = run => Ok(status?),
+            so_far = left => Err(so_far),
+        }
+    };
+    let status = match ended {
+        Ok(status) => status,
+        Err(so_far) => {
+            let group = child.group;
+            let wait = async move {
+                let status = child.wait().await;
+                let _ = tokio::time::timeout(PIPE_GRACE, readers).await;
+                let how = match status.map(|s| s.code()) {
+                    Ok(Some(code)) => format!("\n[ended: exit code {code}]\n"),
+                    Ok(None) => "\n[ended by a signal]\n".to_string(),
+                    Err(e) => format!("\n[lost sight of it: {e}]\n"),
+                };
+                out.lock().expect("output").push(how.as_bytes());
+                child.release();
+            };
+            let left = Held {
+                left: Some(Left(tokio::spawn(wait))),
+                ..Default::default()
+            };
+            return Ok((
+                Ran::Left {
+                    group,
+                    so_far,
+                    held: left,
+                },
+                held,
+            ));
         }
     };
     match status {
@@ -382,7 +523,7 @@ async fn run_local(
         exit_code: status.and_then(|s| s.code()),
         timed_out: status.is_none(),
     };
-    Ok((ran, held))
+    Ok((Ran::Done(ran), held))
 }
 
 /// The tools on this machine: what Trek's own Direct sessions use.
@@ -410,6 +551,25 @@ impl ToolExecutor for LocalExecutor {
             #[cfg(windows)]
             let shell = shell_command(windows_shell(), command);
             Ok(run_local(shell, cwd, timeout, false).await?.0)
+        })
+    }
+
+    fn exec_or_leave<'a>(
+        &'a self,
+        command: &'a str,
+        cwd: &'a Path,
+        timeout: Option<Duration>,
+        log: &'a Path,
+        leave: oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, Result<Ran>> {
+        Box::pin(async move {
+            #[cfg(unix)]
+            let shell = shell_command(command);
+            #[cfg(windows)]
+            let shell = shell_command(windows_shell(), command);
+            Ok(run_or_leave(shell, cwd, timeout, false, Some((leave, log)))
+                .await?
+                .0)
         })
     }
 
