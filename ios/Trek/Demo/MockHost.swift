@@ -464,7 +464,7 @@ final class MockHost: Backend {
             takeSubAgent(message, id: id)
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             takeBars(message, id: id)
-        case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction, .integrationIcon:
+        case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction, .phoneSignIn, .integrationIcon:
             takeIntegrations(message, id: id)
         }
     }
@@ -1406,10 +1406,12 @@ final class MockHost: Backend {
 
 extension MockHost {
     /// What this Mac serves besides the first phones' requests: everything.
-    /// Every feature, less those `-TrekDemoWithout bots,connections,study` names: an older Mac's
-    /// list, for screenshots of what the phone says then.
+    /// Every feature, less a sign-in's page (the demo has none to open) and those
+    /// `-TrekDemoWithout bots,connections,study` names: an older Mac's list, for screenshots of
+    /// what the phone says then.
     static let features: [String] = {
         let without = Set((UserDefaults.standard.string(forKey: "TrekDemoWithout") ?? "").split(separator: ",").map(String.init))
+            .union([MacFeature.phoneSignIn.rawValue])
         return MacFeature.allCases.map(\.rawValue).filter { !without.contains($0) }
     }()
 

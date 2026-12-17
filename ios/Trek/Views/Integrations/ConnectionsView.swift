@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// The Mac's Settings › Connections: every server Trek's agents can reach with how it stands, each
@@ -8,11 +9,15 @@ struct ConnectionsView: View {
     @Environment(AppModel.self) private var model
     @State private var list: ConnectionsList?
     @State private var removing: ConnectionRow?
+    @State private var doing: ConnectionAction?
+    /// Where VoiceOver goes on once a sign-in's page has closed.
+    @AccessibilityFocusState private var focus: ConnectionAction?
+    @Environment(\.webAuthenticationSession) private var web
 
     var body: some View {
         Form {
             ForEach(list?.groups ?? []) { group in
-                ConnectionGroupSection(group: group, link: link, list: $list) { act($0) }
+                ConnectionGroupSection(group: group, link: link, doing: doing, focus: $focus, list: $list) { act($0) }
             }
 
             // With only accounts connected there's nothing else to list.
@@ -86,13 +91,14 @@ struct ConnectionsView: View {
     }
 
     private func act(_ action: ConnectionAction, said: String? = nil) {
-        model.connectionAction(action, on: link) { result in
-            switch result {
-            case .success(let after):
-                list = after
-                if let said { model.show(said) }
-            case .failure(let e):
-                model.show(e.message, error: true)
+        let before = list
+        doing = action
+        model.connect(action, on: link, web: web) { went in
+            doing = nil
+            if let after = went.list { list = after }
+            model.say(went, since: before, said: said)
+            if action.maySignIn, let row = list?.row(of: action, since: before) {
+                AfterSheet.place { focus = row }
             }
         }
     }
@@ -109,7 +115,8 @@ struct ConnectionRowLabel: View {
                 .opacity(row.on ? 1 : 0.5)
             VStack(alignment: .leading, spacing: 3) {
                 Text(row.title).foregroundStyle(Trek.foreground)
-                if let summary = row.summary, !summary.isEmpty {
+                // Where it is, for one added by its address: the catalog's own go by their name.
+                if row.entry == nil, let summary = row.summary, !summary.isEmpty {
                     Text(summary)
                         .font(.ui(.footnote))
                         .foregroundStyle(Trek.muted)
@@ -123,7 +130,7 @@ struct ConnectionRowLabel: View {
     }
 }
 
-/// One server's page: how it stands, its sign-in (a code to enter here, or the Mac's browser),
+/// One server's page: how it stands, its sign-in (here, with a code, or in the Mac's browser),
 /// its keys again, on and off, check again, remove.
 struct ConnectionDetailView: View {
     var link: HostLink
@@ -135,6 +142,9 @@ struct ConnectionDetailView: View {
     @State private var catalog: ConnectionCatalog?
     @State private var busy = false
     @State private var removing = false
+    /// VoiceOver goes on at how it stands, once a sign-in's page has closed.
+    @AccessibilityFocusState private var atState: Bool
+    @Environment(\.webAuthenticationSession) private var web
 
     private var row: ConnectionRow? { list?.servers.first { $0.name == name } }
     private var entry: CatalogEntry? { catalog?.entry(row?.entry) }
@@ -152,9 +162,12 @@ struct ConnectionDetailView: View {
                         IntegrationLogo(hash: row.logo, entry: row.entry, name: row.title, link: link, size: 44)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.title).font(.ui(.headline)).foregroundStyle(Trek.foreground)
-                            StateLine(words: row.words, tint: row.state.tint)
+                            StateLine(words: row.words, tint: row.state.tint, whole: true)
                         }
+                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityFocused($atState)
                     if let detail = row.detail, !detail.isEmpty {
                         Text(detail)
                             .font(.ui(.subheadline))
@@ -167,18 +180,18 @@ struct ConnectionDetailView: View {
                     if let summary = row.summary { Text(summary).font(.ui(.footnote)) }
                 }
 
-                if row.state == .signingIn, let step = row.signIn {
-                    SignInStepSection(step: step, link: link) { act(.cancelSignIn(row.name)) }
+                if row.state == .signingIn, !busy {
+                    SignInStepSection(step: row.signIn, link: link) { act(.cancelSignIn(row.name)) }
                 }
 
                 switch row.next.kind {
                 case "sign_in":
                     Section {
-                        Button("Sign in") { act(.signIn(row.name)) }.disabled(busy)
+                        SignInButton("Sign in", busy: busy) { act(.signIn(row.name)) }
                     } footer: {
                         Text(entry?.access.kind == "device_code"
                              ? "You get a code to enter on its page, from here."
-                             : "The sign-in opens in the browser on \(link.name), to finish there.")
+                             : link.signInLine)
                             .font(.ui(.footnote))
                     }
                 case "add_key":
@@ -259,16 +272,13 @@ struct ConnectionDetailView: View {
 
     private func act(_ action: ConnectionAction, said: String? = nil, then: (() -> Void)? = nil) {
         busy = true
-        model.connectionAction(action, on: link) { result in
+        let before = list
+        model.connect(action, on: link, web: web) { went in
             busy = false
-            switch result {
-            case .success(let after):
-                list = after
-                if let said { model.show(said) }
-                then?()
-            case .failure(let e):
-                model.show(e.message, error: true)
-            }
+            if let after = went.list { list = after }
+            model.say(went, since: before, said: said)
+            if action.maySignIn { AfterSheet.place { atState = true } }
+            if went.why == nil { then?() }
         }
     }
 }
@@ -387,6 +397,7 @@ struct CatalogEntryView: View {
     @State private var clientSaved = false
     @State private var busy = false
     @State private var error: String?
+    @Environment(\.webAuthenticationSession) private var web
 
     private var asks: [CatalogAsk] { entry.asks ?? [] }
     private var needsClient: Bool { entry.access.needsClient && !clientSaved }
@@ -452,15 +463,12 @@ struct CatalogEntryView: View {
             }
 
             Section {
-                Button {
-                    add()
-                } label: {
-                    HStack {
-                        Text(entry.added == true ? "Added" : "Add \(entry.name)")
-                        if busy { Spacer(); ProgressView() }
-                    }
+                if entry.added == true {
+                    Text("Added").foregroundStyle(Trek.muted)
+                } else {
+                    SignInButton("Add \(entry.name)", busy: busy) { add() }
+                        .disabled(!ready || (asksSecret && !link.takesSecrets))
                 }
-                .disabled(entry.added == true || !ready || busy || (asksSecret && !link.takesSecrets))
                 if let error {
                     Text(error).font(.ui(.footnote)).foregroundStyle(Trek.failed)
                 }
@@ -480,13 +488,13 @@ struct CatalogEntryView: View {
     private var accessLine: String {
         let a = entry.access
         switch a.kind {
-        case "sign_in": return "You sign in once it's added."
+        case "sign_in": return link.signsInHere ? link.signInLine : "You sign in once it's added."
         case "device_code": return "You sign in with a code once it's added: here, or on \(link.name)."
         case "open": return "Nothing to sign in to."
         case "token": return a.from.map { "It needs a key from \($0)." } ?? "It needs a key."
         case "cli": return a.login.map { "It uses the sign-in of \($0) on \(link.name)." } ?? "It uses a sign-in on \(link.name)."
         case "own_client":
-            if a.hasClient == true || clientSaved { return "You sign in once it's added, with your own \(a.vendorName ?? "app") client." }
+            if a.hasClient == true || clientSaved { return "You sign in \(link.signsInHere ? "here" : "once it's added"), with your own \(a.vendorName ?? "app") client." }
             return "It signs in with your own \(a.vendorName ?? "app") client: set one up once, then every \(a.vendorName ?? "such") connection uses it."
         default: return ""
         }
@@ -528,17 +536,10 @@ struct CatalogEntryView: View {
         let id = clientId.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         clientSecret = ""
-        model.connectionAction(.setClient(vendor: vendor, entryId: entry.id, clientId: id, clientSecret: secret), on: link) { result in
-            busy = false
-            switch result {
-            // The Mac keeps the client, adds the server and opens its sign-in in its browser.
-            case .success(let after):
-                clientSaved = true
-                model.show("Added \(entry.name): finish signing in on \(link.name)")
-                added(after)
-                dismiss()
-            case .failure(let e): error = e.message
-            }
+        // The Mac keeps the client, adds the server and starts its sign-in: here, or in its browser.
+        model.connect(.setClient(vendor: vendor, entryId: entry.id, clientId: id, clientSecret: secret), on: link, web: web) { went in
+            if went.list != nil { clientSaved = true }
+            over(went, said: "Added \(entry.name): finish signing in on \(link.name)")
         }
     }
 
@@ -546,17 +547,29 @@ struct CatalogEntryView: View {
         busy = true
         error = nil
         let typed = asks.indices.map { i in i < values.count ? values[i].trimmingCharacters(in: .whitespacesAndNewlines) : "" }
-        model.connectionAction(.add(entryId: entry.id, values: typed), on: link) { result in
-            busy = false
-            switch result {
-            case .success(let after):
-                values = []
-                model.show("Added \(entry.name)")
-                added(after)
-                dismiss()
-            case .failure(let e):
-                error = e.message
+        model.connect(.add(entryId: entry.id, values: typed), on: link, web: web) { went in
+            over(went, said: "Added \(entry.name)")
+        }
+    }
+
+    /// Added, whatever became of its sign-in, which the list shows; or not at all, and why.
+    private func over(_ went: ConnectionOutcome, said: String) {
+        busy = false
+        guard let after = went.list else {
+            error = went.why
+            return
+        }
+        values = []
+        if let why = went.why {
+            model.show(why, error: true, after: AfterSheet.words)
+        } else {
+            switch went.signIn {
+            case .none: model.show(said)
+            case .done: model.show("Signed in to \(entry.name)", after: AfterSheet.words)
+            case .closed: model.show("Added \(entry.name), not signed in yet", after: AfterSheet.words)
             }
         }
+        added(after)
+        dismiss()
     }
 }

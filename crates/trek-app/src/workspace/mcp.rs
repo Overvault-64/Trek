@@ -3,6 +3,7 @@
 //! one through Trek (`trek-mcp remote`: a server signed in from Trek, or with tools off).
 
 use super::Workspace;
+use super::mcp_phone::{Begins, SignInPage};
 use super::server_asks::{Came, Person};
 use crate::ipc::{Call, Reply};
 use gpui_kit::{App, Context, Task};
@@ -74,6 +75,8 @@ pub enum McpSignIn {
     Starting(u64),
     /// The browser has it: `url` is the page that was opened.
     Waiting { id: u64, url: String },
+    /// The page is open on a phone (`mcp_phone`).
+    OnPhone(u64),
     /// A server that runs here gave a code to enter at `url` (opened in the browser).
     Code { id: u64, url: String, code: String },
     /// Why it didn't go through.
@@ -89,6 +92,7 @@ impl McpSignIn {
     pub(super) fn id(&self) -> Option<u64> {
         match self {
             McpSignIn::Starting(id)
+            | McpSignIn::OnPhone(id)
             | McpSignIn::Waiting { id, .. }
             | McpSignIn::Code { id, .. } => Some(*id),
             McpSignIn::Failed(_) => None,
@@ -98,8 +102,8 @@ impl McpSignIn {
 
 /// What a sign-in under way tells the workspace.
 enum Step {
-    /// The browser should open `url`.
-    Browser(String),
+    /// The page for the browser to open.
+    Browser(SignInPage),
     /// The browser should open `url`, where the user enters `code`.
     Code {
         url: String,
@@ -124,8 +128,8 @@ pub(crate) fn open_sign_in_page(url: &str, cx: &App) {
 }
 
 /// Sign-ins a phone started (`crate::remote::integrations`): a code to enter is shown there, and
-/// the phone opens its page, so the Mac's browser isn't opened for one. A browser sign-in still
-/// opens here: its page comes back to this computer.
+/// the phone opens its page, so the Mac's browser isn't opened for one. A browser sign-in opens
+/// there too when the phone can finish it (`mcp_phone`), and here for one that can't.
 static FROM_PHONE: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
     std::sync::Mutex::new(None);
 
@@ -709,25 +713,35 @@ impl Workspace {
 
     /// Add a listed server with what the user filled in for what it asks (`Entry::asks`, in
     /// order): its keys go to the Keychain first, then it's added as [`Self::add_listed_mcp_server`]
-    /// adds one.
+    /// adds one. `then` hears what sign-in that started.
     pub fn add_listed_mcp_server_with(
         &mut self,
         entry: &'static trek_core::mcp_catalog::Entry,
         values: Vec<String>,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Begins, &mut Context<Self>) + 'static,
     ) {
         if entry.added(&self.mcp_servers_and_saving()) {
-            return;
+            return then(self, Ok(None), cx);
         }
         let added = self.add_mcp_server(entry.server_with(&values), cx);
         let task = cx.spawn(async move |this, cx| {
             let added = added.await;
-            let _ = this.update(cx, |this, cx| match added {
-                Ok(()) => this.after_listed_added(entry, entry.id, cx),
-                Err(e) => cx.emit(super::WorkspaceEvent::Toast {
-                    message: format!("{} wasn't added: {e}.", entry.name),
-                    undo: None,
-                }),
+            let _ = this.update(cx, |this, cx| {
+                let began = match added {
+                    Ok(()) => Ok(this.sign_in_started_by(cx, |this, cx| {
+                        this.after_listed_added(entry, entry.id, cx)
+                    })),
+                    Err(e) => {
+                        let why = format!("{} wasn't added: {e}.", entry.name);
+                        cx.emit(super::WorkspaceEvent::Toast {
+                            message: why.clone(),
+                            undo: None,
+                        });
+                        Err(why)
+                    }
+                };
+                then(this, began, cx)
             });
         });
         self.keep(task);
@@ -948,7 +962,8 @@ impl Workspace {
     }
 
     /// Keep the OAuth client the user made with `vendor` (its ID in the settings, its secret in
-    /// the Keychain), then add `entry` and sign in to it, or sign in again if it's there.
+    /// the Keychain), then add `entry` and sign in to it, or sign in again if it's there. `then`
+    /// hears what sign-in that started.
     pub fn save_oauth_client(
         &mut self,
         vendor: &str,
@@ -956,6 +971,7 @@ impl Workspace {
         secret: &str,
         entry: &'static trek_core::mcp_catalog::Entry,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Begins, &mut Context<Self>) + 'static,
     ) {
         let at = vendor.to_string();
         self.keep_oauth_client(vendor, id, secret, cx, move |this, cx| {
@@ -967,14 +983,15 @@ impl Workspace {
             let there = (this.settings.tools.mcp_servers.iter())
                 .find(|s| entry.is(s))
                 .map(|s| s.name.clone());
-            match there {
+            let began = this.sign_in_started_by(cx, |this, cx| match there {
                 Some(name) => {
                     this.cancel_mcp_sign_in(&name, cx);
                     // As the client just given, whichever made the sign-in it has.
                     this.sign_in_connected_account_as(&name, &[], Some(true), cx);
                 }
                 None => this.add_listed_mcp_server(entry, cx),
-            }
+            });
+            then(this, Ok(began), cx);
         });
     }
 
@@ -1053,6 +1070,7 @@ impl Workspace {
         let (tx, rx) = async_channel::unbounded();
         let server = name.to_string();
         let (command, args) = (config.command.clone(), config.args.clone());
+        let taken = self.phone_ports_taken.clone();
         let work = trek_core::runtime().spawn(async move {
             settled.await;
             if device {
@@ -1115,11 +1133,13 @@ impl Workspace {
                     hint: None,
                 },
             });
-            let step = match mcp_oauth::begin_with(&url, was.as_ref(), own.as_ref()).await {
+            let begun = mcp_oauth::begin_avoiding(&url, was.as_ref(), own.as_ref(), &taken).await;
+            let step = match begun {
                 Err(why) => Step::Failed(why),
                 Ok(Begun::Open) => Step::Open,
-                Ok(Begun::Browser(sign_in)) => {
-                    let _ = tx.send(Step::Browser(sign_in.url.clone())).await;
+                Ok(Begun::Browser(mut sign_in)) => {
+                    let page = SignInPage::of(&mut sign_in);
+                    let _ = tx.send(Step::Browser(page)).await;
                     match sign_in.finish().await {
                         Err(why) => Step::Failed(why),
                         Ok(saved) => {
@@ -1157,7 +1177,13 @@ impl Workspace {
                     }
                     cx.notify();
                     match step {
-                        Step::Browser(url) => {
+                        Step::Browser(page) => {
+                            let url = page.url.clone();
+                            if this.hand_to_phone(&name, id, page) {
+                                this.mcp_sign_ins
+                                    .insert(name.clone(), McpSignIn::OnPhone(id));
+                                return false;
+                            }
                             match is_for_muse(&name) {
                                 true => cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone())),
                                 false => open_sign_in_page(&url, cx),
@@ -1168,6 +1194,7 @@ impl Workspace {
                             return false;
                         }
                         Step::Code { url, code } => {
+                            this.code_for_phone(&name);
                             if is_for_muse(&name) {
                                 cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone()));
                                 cx.emit(super::WorkspaceEvent::Toast {
@@ -1220,7 +1247,7 @@ impl Workspace {
                         }
                     }
                     this.mcp_sign_in_work.remove(&name);
-                    from_phone(&name, Some(false));
+                    this.phone_is_done(&name);
                     true
                 });
                 if !matches!(over, Ok(false)) {
@@ -1349,7 +1376,7 @@ impl Workspace {
     /// Give up the sign-in to `name` that's under way (the port for the browser closes), or
     /// put away why the last one failed.
     pub fn cancel_mcp_sign_in(&mut self, name: &str, cx: &mut Context<Self>) {
-        from_phone(name, Some(false));
+        self.phone_is_done(name);
         if let Some(work) = self.mcp_sign_in_work.remove(name) {
             work.abort();
         }

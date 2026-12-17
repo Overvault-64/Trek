@@ -7,7 +7,8 @@
 //! deleted: whatever happens in between, every connection has one that works.
 
 use super::Workspace;
-use super::mcp::{McpSignIn, from_phone, is_for_muse, next_sign_in, open_sign_in_page};
+use super::mcp::{McpSignIn, is_for_muse, next_sign_in, open_sign_in_page};
+use super::mcp_phone::SignInPage;
 use gpui_kit::Context;
 use trek_agents::mcp_oauth::{self, Begun, Saved};
 use trek_agents::mcp_remote;
@@ -44,7 +45,7 @@ pub struct AccountAsk {
 enum Step {
     /// It signs in as the user's own client (`true`), or as Trek's.
     As(bool),
-    Browser(String),
+    Browser(SignInPage),
     Done {
         key: String,
         address: String,
@@ -200,7 +201,9 @@ impl Workspace {
     /// The client the sign-in `key`, which waits on the browser or failed, could go as instead:
     /// the user's own (`true`) or Trek's. `None` where there's only the one.
     pub fn other_client(&self, key: &str) -> Option<bool> {
-        let (McpSignIn::Waiting { .. } | McpSignIn::Failed(_)) = self.mcp_sign_ins.get(key)? else {
+        let (McpSignIn::Waiting { .. } | McpSignIn::OnPhone(_) | McpSignIn::Failed(_)) =
+            self.mcp_sign_ins.get(key)?
+        else {
             return None;
         };
         let ask = self.mcp_asks.get(key)?;
@@ -271,10 +274,11 @@ impl Workspace {
         cx.notify();
         let (tx, rx) = async_channel::unbounded();
         let for_it = ask.clone();
+        let taken = self.phone_ports_taken.clone();
         let work = trek_core::runtime().spawn(async move {
             let client = made_with(made, both).await.unwrap_or(client);
             let _ = tx.send(Step::As(client.is_own())).await;
-            let step = match sign_in(setup.vendor, client, &for_it, &tx).await {
+            let step = match sign_in(setup.vendor, client, &for_it, &taken, &tx).await {
                 Ok(done) => done,
                 Err(why) => Step::Failed(why),
             };
@@ -301,7 +305,13 @@ impl Workspace {
                             }
                             return false;
                         }
-                        Step::Browser(url) => {
+                        Step::Browser(page) => {
+                            let url = page.url.clone();
+                            if this.hand_to_phone(&key, id, page) {
+                                this.mcp_sign_ins
+                                    .insert(key.clone(), McpSignIn::OnPhone(id));
+                                return false;
+                            }
                             // Muse asks by the app's name, or a connection's.
                             let muse = is_for_muse(&key)
                                 || ask.from.iter().any(|c| is_for_muse(c))
@@ -340,7 +350,7 @@ impl Workspace {
                         }
                     }
                     this.mcp_sign_in_work.remove(&key);
-                    from_phone(&key, Some(false));
+                    this.phone_is_done(&key);
                     true
                 });
                 if !matches!(over, Ok(false)) {
@@ -506,6 +516,7 @@ impl Workspace {
                 this.mcp_sign_ins.remove(&name);
                 match covers {
                     true => {
+                        this.phone_is_done(&name);
                         let came = SignedIn {
                             family,
                             key,
@@ -729,6 +740,7 @@ async fn sign_in(
     vendor: &'static str,
     client: SignInClient,
     ask: &AccountAsk,
+    taken: &[u16],
     tell: &async_channel::Sender<Step>,
 ) -> Result<Step, String> {
     let (id, secret) = match client {
@@ -752,11 +764,13 @@ async fn sign_in(
     let first = (ask.asked.iter())
         .find(|e| matches!(e.access, Access::OwnClient { .. }))
         .ok_or("Pick at least one app.")?;
-    let sign_in = match mcp_oauth::begin_with(first.url, None, Some(&own)).await? {
+    let begun = mcp_oauth::begin_avoiding(first.url, None, Some(&own), taken).await?;
+    let mut sign_in = match begun {
         Begun::Browser(sign_in) => sign_in,
         Begun::Open => return Err("It didn't ask for a sign-in.".into()),
     };
-    let _ = tell.send(Step::Browser(sign_in.url.clone())).await;
+    let page = SignInPage::of(&mut sign_in);
+    let _ = tell.send(Step::Browser(page)).await;
     let saved = sign_in.finish().await?;
     let given: Vec<&'static Entry> = {
         let scope = saved.scope.as_deref().unwrap_or_default();

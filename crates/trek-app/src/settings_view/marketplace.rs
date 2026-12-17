@@ -790,7 +790,7 @@ impl IntegrationsSheet {
         }
         let values = self.ask_values(cx);
         self.workspace.update(cx, |ws, cx| {
-            ws.add_listed_mcp_server_with(entry, values, cx)
+            ws.add_listed_mcp_server_with(entry, values, cx, |_, _, _| {})
         });
     }
 
@@ -969,7 +969,7 @@ impl IntegrationsSheet {
             return;
         }
         self.workspace.update(cx, |ws, cx| {
-            ws.save_oauth_client(setup.vendor, &id, &secret, entry, cx)
+            ws.save_oauth_client(setup.vendor, &id, &secret, entry, cx, |_, _, _| {})
         });
     }
 

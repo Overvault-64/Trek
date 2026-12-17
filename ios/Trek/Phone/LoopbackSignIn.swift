@@ -8,27 +8,46 @@ enum LoopbackSignIn {
     static let scheme = "trek-signed-in"
     static let closing = URL(string: "\(scheme)://done")!
 
-    /// Opens the page `url` makes for the listener's port and waits for the callback at `path`
-    /// whose `state` is this attempt's. Throws `CancellationError` when the user closes the sheet.
+    /// Shows a page until it goes to an address of `scheme`, or is closed (which throws).
+    typealias Browser = @MainActor (_ page: URL, _ scheme: String) async throws -> Void
+
+    /// The port the page comes back to belongs to something else on this device.
+    struct PortTaken: Error {}
+
+    /// The system's own browser sheet.
+    static func browser(_ web: WebAuthenticationSession) -> Browser {
+        { page, scheme in _ = try await web.authenticate(using: page, callbackURLScheme: scheme) }
+    }
+
     static func run(web: WebAuthenticationSession, path: String, state: String, url: (_ port: UInt16) -> URL) async throws -> URL {
+        try await run(in: browser(web), path: path, state: state, url: url)
+    }
+
+    /// Opens the page `url` makes for the listener's port and waits for the callback at `path`
+    /// whose `state` is this attempt's. Throws `CancellationError` when the user closes the sheet,
+    /// and `PortTaken` when it has to be `port` and that can't be had.
+    static func run(in browser: @escaping Browser, path: String, state: String, port: UInt16? = nil,
+                    url: (_ port: UInt16) -> URL) async throws -> URL {
         let listener = LoopbackListener(path: path, then: closing) { callback in
             OAuthCallback(callback)["state"] == state
         }
         defer { listener.stop() }
-        let page = url(try await listener.start())
+        let got: UInt16
+        do { got = try await listener.start(on: port) } catch { throw port == nil ? error : PortTaken() }
+        let page = url(got)
         // Left for a password manager and opened again: iOS took the listener's socket.
         let back = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             listener.revive()
         }
         defer { NotificationCenter.default.removeObserver(back) }
 
-        let got = Task { try await listener.callback() }
+        let answer = Task { try await listener.callback() }
         let sheet = Task { @MainActor in
-            _ = try await web.authenticate(using: page, callbackURLScheme: scheme)
+            try await browser(page, scheme)
         }
         // The answer closes the sheet; if that didn't, this does.
         let closer = Task {
-            _ = try? await got.value
+            _ = try? await answer.value
             try? await Task.sleep(for: .seconds(2))
             sheet.cancel()
         }
@@ -45,7 +64,7 @@ enum LoopbackSignIn {
                 }
                 return url
             }
-            return try await got.value
+            return try await answer.value
         } onCancel: {
             sheet.cancel()
             listener.stop()

@@ -280,6 +280,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `secret_answer` | a row's `secret` while its thread waits for a secret, and `answer` with a `secret` response: another computer's Trek gives it (0.4.68; see "A secret from another computer") |
 | `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
+| `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -1427,8 +1428,9 @@ lists each with its `state` (`connected` · `off` · `checking` · `signing_in` 
 `cancel`, `sign_out`, `add_key` with where the key comes `from`, or `none`), and while it signs in
 `sign_in`: the page and, for a device-code sign-in (Microsoft 365), the `code` to enter there, which
 the phone shows and opens itself (the Mac doesn't open its browser for a sign-in a phone started).
-A browser sign-in (Google, Slack…) redirects to the Mac's loopback, which a phone can't deliver, so
-it carries no code: the Mac's browser has the page and the phone says to finish there.
+A browser sign-in (Google, Slack…) comes back to a loopback port: the phone's own with
+`phone_sign_in` (below), else the Mac's, whose browser has the page, and the phone says to finish
+there.
 `connection_catalog` is the catalog the Mac's Add sheet shows: `categories`, every `entry` with how
 it lets Trek in (`access.kind` `sign_in` · `open` · `token` · `own_client` · `device_code` · `cli`),
 (a server that works through a page in the computer's browser, Google Colab's, is a `cli` whose
@@ -1444,6 +1446,43 @@ one of them in without ever coming back to say so. While one waits or once it fa
 (or its `adding` row) has `other_client`: what to call starting it over as the other, "Sign in as
 Trek instead" or "Use your own client instead". The action `other_client` with that row's `key`
 does it: the wait is given up and the Mac's browser opens again at once. Absent, there's only one.
+
+**Signing in to a connection on the phone** (`phone_sign_in`). Every connection that signs in with
+a browser does it the same way (OAuth with PKCE, back to `http://127.0.0.1:<port>/callback`, RFC
+8252 §7.3), so the page can be opened on the device in the user's hand:
+
+1. `begin` carries a `connection_action` (`ask`) that may lead to a sign-in: `add`, `sign_in`,
+   `set_client`, `add_account`, `retry_account`, `other_client`, `account_sign_in`, and `set_on` /
+   `app_on` turning something on. The Mac does it, and answers with the `connections` and, when a sign-in started,
+   its `page`: an `attempt` number, the `url` to open, and the `redirect` it comes back to. No
+   `page`: none was needed, or it gives a code to enter (in the connections, as ever), or the server
+   is on the Mac itself, whose browser has it.
+2. The phone checks the page (https, and back to 127.0.0.1 with the `redirect` named), listens on
+   that port of its own, and opens the page in `ASWebAuthenticationSession`. The callback with this
+   sign-in's `state` is answered with a redirect to the app's scheme, which closes the sheet;
+   anything else gets a 404. A port that's taken there: `another_port`, answered as `begin` is, with
+   the sign-in started over at another.
+3. `finish` hands over the callback's query as it came. The Mac checks the `state` (and `iss`),
+   trades the code with the verifier only it has, and answers when that's done: the `connections`,
+   and `why` when it didn't go through, in the words its own page uses. Its sheet closed, or left for
+   five minutes: `cancel`.
+
+The verifier, the client's secret and the sign-in never leave the Mac; the phone keeps nothing, and
+the page's address and what came back are `Secret`s, in no log on either end. Only a device paired
+over TLS can ask (a plain link or the web remote isn't told of the feature, and is refused), Muse
+never (`muse_policy`), and the page goes only to the phone that asked: everyone else sees "Signing
+in on your iPhone or iPad". One sign-in at a time for a connection: one open in the Mac's browser is
+a `conflict`, one left on a phone gives way. An answer with another's `state`, a second answer or an
+attempt that's over is refused.
+
+```json
+{"type":"phone_sign_in","id":"6","step":"begin","ask":{"action":"add_account","group":"google"}}
+  → {"type":"phone_sign_in","re":"6","connections":{…},"page":{"attempt":12,"url":"https://accounts.google.com/…","redirect":"http://127.0.0.1:50123/callback"}}
+{"type":"phone_sign_in","id":"7","step":"finish","attempt":12,"answer":"code=…&state=…"}
+  → {"type":"phone_sign_in","re":"7","connections":{…}}
+{"type":"phone_sign_in","id":"8","step":"another_port","attempt":12}   → as begin
+{"type":"phone_sign_in","id":"9","step":"cancel","attempt":12}         → connections, no page
+```
 
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only
 over an encrypted link, are never held to send later, and are stored on the Mac alone: the phone

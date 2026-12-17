@@ -192,7 +192,6 @@ struct ImageViewer: View {
             // "Saved to Photos", "Copied": the app's own toast is under this cover. Below the
             // buttons, and felt once (the one under the cover feels what goes wrong).
             ToastOverlay(feels: false)
-                .padding(.top, 52)
         }
         .modifier(PictureOutcomes(runner: runner))
         .preferredColorScheme(.dark)

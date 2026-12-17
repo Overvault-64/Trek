@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 // The accounts of Connections: Google's apps by whose they are, and any app signed in to twice.
@@ -8,8 +9,13 @@ import SwiftUI
 struct ConnectionGroupSection: View {
     var group: ConnectionGroup
     var link: HostLink
+    /// What's being done now, its sign-in here with it.
+    var doing: ConnectionAction?
+    var focus: AccessibilityFocusState<ConnectionAction?>.Binding
     @Binding var list: ConnectionsList?
     var act: (ConnectionAction) -> Void
+
+    private var add: ConnectionAction { .addAccount(group: group.id, apps: []) }
 
     var body: some View {
         Section {
@@ -28,13 +34,18 @@ struct ConnectionGroupSection: View {
                 Text("Finding out whose these are…").foregroundStyle(Trek.muted)
             }
             ForEach(group.adding) { adding in
-                ConnectionAddingRow(adding: adding, link: link, act: act)
+                ConnectionAddingRow(adding: adding, link: link, focus: focus, act: act).disabled(doing != nil)
             }
             if group.canAdd {
-                Button { act(.addAccount(group: group.id, apps: [])) } label: {
-                    Label("Add account", systemImage: "plus")
+                Button { act(add) } label: {
+                    HStack {
+                        Label("Add account", systemImage: "plus")
+                        if doing == add { Spacer(); ProgressView() }
+                    }
                 }
+                .disabled(doing != nil)
                 .accessibilityLabel("Add a \(group.name) account")
+                .accessibilityFocused(focus, equals: add)
             } else {
                 NavigationLink {
                     GroupSetUpView(link: link, group: group.id) { list = $0 }
@@ -90,23 +101,42 @@ struct ConnectionAccountLabel: View {
 struct ConnectionAddingRow: View {
     var adding: ConnectionAdding
     var link: HostLink
+    var focus: AccessibilityFocusState<ConnectionAction?>.Binding
     var act: (ConnectionAction) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("New account").foregroundStyle(Trek.foreground)
-            StateLine(words: adding.failed == true ? adding.words : "Finish signing in on \(link.name)",
-                      tint: adding.failed == true ? Trek.failed : Trek.needsYou)
-            HStack(spacing: 18) {
+                .accessibilityFocused(focus, equals: .retryAccount(key: adding.key))
+            // With no page open on the computer it's being signed in to on a phone, as it says.
+            StateLine(words: adding.failed == true || (link.signsInHere && adding.signIn == nil)
+                          ? adding.words : "Finish signing in on \(link.name)",
+                      tint: adding.failed == true ? Trek.failed : Trek.needsYou, whole: true)
+            if adding.otherClient != nil { BlockedLine() }
+            CardFlow(spacing: 8, lineSpacing: 8) {
+                if let other = adding.otherClient {
+                    Button(other) { act(.otherClient(key: adding.key)) }
+                }
                 if adding.failed == true {
                     Button("Try again") { act(.retryAccount(key: adding.key)) }
                 }
                 Button("Cancel") { act(.cancelAccount(key: adding.key)) }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.glass)
             .font(.ui(.subheadline))
+            .padding(.top, 2)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Why there's another client to sign in as.
+struct BlockedLine: View {
+    var body: some View {
+        Text("Blocked on Google's page? It may let in only the other client.")
+            .font(.ui(.footnote))
+            .foregroundStyle(Trek.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -119,6 +149,9 @@ struct ConnectionAccountView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var busy = false
     @State private var removing = false
+    /// Where VoiceOver goes on once a sign-in's page has closed.
+    @AccessibilityFocusState private var focus: ConnectionAction?
+    @Environment(\.webAuthenticationSession) private var web
 
     private var account: ConnectionAccount? { list?.account(name) }
     private var group: ConnectionGroup? {
@@ -130,14 +163,22 @@ struct ConnectionAccountView: View {
             if let account, let group {
                 Section {
                     if let words = account.words, !words.isEmpty {
-                        StateLine(words: words, tint: account.state.tint)
+                        StateLine(words: words, tint: account.state.tint, whole: true)
                     }
                     Toggle("On", isOn: Binding(get: { account.on }, set: { act(.accountOn(account.name, $0)) }))
                         .disabled(busy)
                 }
 
-                if account.state == .signingIn, let step = account.signIn {
-                    SignInStepSection(step: step, link: link) { act(.cancelAccount(key: account.key ?? account.name)) }
+                if account.state == .signingIn, !busy {
+                    SignInStepSection(step: account.signIn, link: link) { act(.cancelAccount(key: account.key ?? account.name)) }
+                }
+
+                if let other = account.otherClient, !busy {
+                    Section {
+                        Button(other) { act(.otherClient(key: account.key ?? account.name)) }
+                    } footer: {
+                        BlockedLine()
+                    }
                 }
 
                 if let apps = account.apps, !apps.isEmpty {
@@ -157,11 +198,12 @@ struct ConnectionAccountView: View {
                                 }
                             }
                             .disabled(busy || account.state == .signingIn)
+                            .accessibilityFocused($focus, equals: .appOn(account.name, entryId: app.entry, true))
                         }
                     } header: {
                         Text("\(group.name) apps")
                     } footer: {
-                        Text("An app \(account.title) hasn't allowed yet asks on \(link.name) when you turn it on.")
+                        Text("An app \(account.title) hasn't allowed yet asks \(link.signsInHere ? "here" : "on \(link.name)") when you turn it on.")
                             .font(.ui(.footnote))
                     }
                 }
@@ -171,6 +213,7 @@ struct ConnectionAccountView: View {
                         .disabled(busy || !account.on || account.state.moving)
                     Button(account.state == .needsSignIn ? "Sign in" : "Sign in again") { act(.accountSignIn(account.name)) }
                         .disabled(busy || account.state == .signingIn)
+                        .accessibilityFocused($focus, equals: .accountSignIn(account.name))
                     Button("Remove account", role: .destructive) { removing = true }.disabled(busy)
                 }
             } else if list != nil {
@@ -202,30 +245,31 @@ struct ConnectionAccountView: View {
 
     private func act(_ action: ConnectionAction, said: String? = nil, then: (() -> Void)? = nil) {
         busy = true
-        model.connectionAction(action, on: link) { result in
+        let before = list
+        model.connect(action, on: link, web: web) { went in
             busy = false
-            switch result {
-            case .success(let after):
-                list = after
-                if let said { model.show(said) }
-                then?()
-            case .failure(let e):
-                model.show(e.message, error: true)
+            if let after = went.list { list = after }
+            model.say(went, since: before, said: said)
+            if action.maySignIn {
+                AfterSheet.place {
+                    if case .appOn = action { focus = action } else { focus = .accountSignIn(name) }
+                }
             }
+            if went.why == nil { then?() }
         }
     }
 }
 
-/// A sign-in under way: a code to enter here, or the Mac's browser.
+/// A sign-in under way: a code to enter here, the Mac's browser, or another phone (no step).
 struct SignInStepSection: View {
-    var step: SignInStep
+    var step: SignInStep?
     var link: HostLink
     var cancel: () -> Void
     @Environment(\.openURL) private var openURL
     @State private var copied = false
 
     var body: some View {
-        if let code = step.code {
+        if let step, let code = step.code {
             Section {
                 HStack {
                     Text(code)
@@ -260,10 +304,12 @@ struct SignInStepSection: View {
             }
         } else {
             Section {
-                HStack(spacing: 10) {
-                    Image(systemName: "macbook").foregroundStyle(Trek.foreground)
-                    Text("Finish signing in on \(link.name): its browser has the page open.")
-                        .foregroundStyle(Trek.foreground)
+                if step != nil {
+                    HStack(spacing: 10) {
+                        Image(systemName: "macbook").foregroundStyle(Trek.foreground)
+                        Text("Finish signing in on \(link.name): its browser has the page open.")
+                            .foregroundStyle(Trek.foreground)
+                    }
                 }
                 HStack(spacing: 10) {
                     ProgressView()
@@ -291,6 +337,7 @@ struct CatalogGroupView: View {
     @State private var picked: Set<String> = []
     @State private var busy = false
     @State private var error: String?
+    @Environment(\.webAuthenticationSession) private var web
 
     private var accounts: [ConnectionAccount] { list?.group(entry.group)?.accounts ?? [] }
     private var family: String { entry.access.vendorName ?? "Google" }
@@ -342,26 +389,21 @@ struct CatalogGroupView: View {
                     }
                     .accessibilityAddTraits(picked.contains(app.id) ? .isSelected : [])
                 }
-                Button {
+            } header: {
+                Text(accounts.isEmpty ? "One sign-in for" : "Another account, for")
+            }
+
+            Section {
+                SignInButton("Sign in with \(family)", busy: busy) {
                     let asked = apps.map(\.id).filter(picked.contains)
-                    act(.addAccount(group: entry.group ?? "", apps: asked)) {
-                        model.show("Finish signing in on \(link.name)")
-                        dismiss()
-                    }
-                } label: {
-                    HStack {
-                        Text("Sign in with \(family)")
-                        if busy { Spacer(); ProgressView() }
-                    }
+                    act(.addAccount(group: entry.group ?? "", apps: asked), said: "Finish signing in on \(link.name)") { dismiss() }
                 }
-                .disabled(busy || picked.isEmpty || entry.group == nil)
+                .disabled(picked.isEmpty || entry.group == nil)
                 if let error {
                     Text(error).font(.ui(.footnote)).foregroundStyle(Trek.failed)
                 }
-            } header: {
-                Text(accounts.isEmpty ? "One sign-in for" : "Another account, for")
             } footer: {
-                Text("The sign-in opens in the browser on \(link.name), to finish there.").font(.ui(.footnote))
+                Text(link.signInLine).font(.ui(.footnote))
             }
         }
         .scrollContentBackground(.hidden)
@@ -381,18 +423,23 @@ struct CatalogGroupView: View {
         }
     }
 
-    private func act(_ action: ConnectionAction, then: (() -> Void)? = nil) {
+    private func act(_ action: ConnectionAction, said: String? = nil, then: (() -> Void)? = nil) {
         busy = true
         error = nil
-        model.connectionAction(action, on: link) { result in
+        let before = list
+        model.connect(action, on: link, web: web) { went in
             busy = false
-            switch result {
-            case .success(let after):
+            if let after = went.list {
                 list = after
                 changed(after)
-                then?()
-            case .failure(let e):
-                error = e.message
+            }
+            if let why = went.why {
+                error = why
+                model.announce(why, error: true, after: AfterSheet.words)
+            } else {
+                model.say(went, since: before, said: said)
+                // A sheet that was closed leaves the page as it was.
+                if went.signIn != .closed { then?() }
             }
         }
     }

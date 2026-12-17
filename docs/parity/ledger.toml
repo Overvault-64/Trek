@@ -2001,6 +2001,19 @@ code = ["crates/trek-core/src/server_form.rs", "crates/trek-agents/src/mcp_remot
 tests = ["crates/trek-core/src/server_form.rs", "crates/trek-agents/src/mcp_remote.rs", "crates/trek-app/tests/server_asks.rs", "crates/trek-remote/tests/protocol.rs"]
 
 [[feature]]
+id = "phone-sign-in"
+area = "Agents"
+what = "Signing in to a connection on the iPhone or iPad: adding a Google account or any connection that signs in with a browser, signing in again and turning on an app that needs more permission finish there, in the system's browser sheet, while the sign-in itself is made and kept on this computer"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["connections clear", "route settings:connections", "wait 300", "reveal mcp-add", "count mcp-add 1"]
+how = { macos = "The page comes back to a port of the phone's own; what came is handed to this computer, which checks it and trades it for the sign-in. The live check only opens the page it shows on: the sign-in needs a phone (docs/MOBILE.md).", windows = "The same code; not tried with a phone and a PC.", linux = "The same code; not tried with a phone and a Linux computer." }
+note = "New feature `phone_sign_in`: with an older Trek the phone says to finish on the computer, as it did. Not over an unencrypted link, not from the web remote (a page can't listen on a port), never by Muse."
+code = ["crates/trek-remote/src/protocol/phone_sign_in.rs", "crates/trek-app/src/workspace/mcp_phone.rs", "crates/trek-agents/src/mcp_oauth.rs", "ios/Trek/Model/ConnectionSignIn.swift", "ios/Trek/Phone/LoopbackSignIn.swift"]
+tests = ["crates/trek-app/tests/google_accounts.rs", "crates/trek-agents/src/mcp_oauth.rs", "crates/trek-remote/tests/tls.rs", "crates/trek-remote/src/muse_policy/tests.rs", "ios/TrekTests/ConnectionSignInTests.swift"]
+
+[[feature]]
 id = "paper"
 area = "Agents"
 what = "Paper: agents design on Paper Desktop's canvas through its own MCP server, with where it stands in Settings › Connections and a card of the frames a turn drew"

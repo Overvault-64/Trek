@@ -24,7 +24,7 @@ use crate::protocol::{
 };
 use crate::protocol::{
     BotActionRequest, BotAddRequest, BotCheck, BotCheckRequest, BotHireRequest, BotsList,
-    ConnectionActionRequest, ConnectionCatalog, ConnectionsList,
+    ConnectionActionRequest, ConnectionCatalog, ConnectionsList, PhoneSignIn, PhoneSignInRequest,
 };
 use crate::protocol::{
     CardActionRequest, CloneProjectRequest, FileUpload, MachineInfo, PhoneUpdate, ServerMessage,
@@ -570,6 +570,15 @@ pub trait RemoteHost: Send + Sync + 'static {
         unsupported("change your connections")
     }
 
+    /// A connection's sign-in, done on the phone (feature `phone_sign_in`).
+    fn phone_sign_in(
+        &self,
+        req: PhoneSignInRequest,
+    ) -> impl Future<Output = HostResult<PhoneSignIn>> + Send {
+        let _ = req;
+        unsupported("sign in from a phone")
+    }
+
     /// No phone has `thread_id` open any more (its last subscriber unsubscribed or went away):
     /// the host can stop following its transcript. A `transcript` call for it after this starts
     /// following it again. Called as it happens, in order with the calls that follow.
@@ -892,6 +901,10 @@ pub enum HostRequest {
     ConnectionAction {
         req: ConnectionActionRequest,
         reply: Reply<ConnectionsList>,
+    },
+    PhoneSignIn {
+        req: PhoneSignInRequest,
+        reply: Reply<PhoneSignIn>,
     },
     /// No phone's: see [`crate::staff`].
     Staff {
@@ -1312,6 +1325,11 @@ impl RemoteHost for ChannelHost {
 
     async fn connection_action(&self, req: ConnectionActionRequest) -> HostResult<ConnectionsList> {
         self.call(|reply| HostRequest::ConnectionAction { req, reply })
+            .await
+    }
+
+    async fn phone_sign_in(&self, req: PhoneSignInRequest) -> HostResult<PhoneSignIn> {
+        self.call(|reply| HostRequest::PhoneSignIn { req, reply })
             .await
     }
 }
