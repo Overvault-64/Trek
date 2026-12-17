@@ -180,6 +180,7 @@ struct ThreadsView: View {
         }
         .sheet(isPresented: $showingSettings) {
             SettingsView(done: { showingSettings = false })
+                .showsToasts()
                 .presentationSizing(.form)
         }
         // "Pair again", tapped in Settings: its scanner is the app's own sheet, which can't come up

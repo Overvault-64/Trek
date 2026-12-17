@@ -84,6 +84,9 @@ nonisolated enum MacFeature: String, CaseIterable {
     case bots
     /// The Mac's MCP servers and the catalog to add from, with their sign-ins.
     case connections
+    /// A connection's sign-in finished on this device, in the system's browser sheet
+    /// (ConnectionSignIn.swift). Only over an encrypted link.
+    case phoneSignIn = "phone_sign_in"
     /// `new_thread.study`: a study session started from the composer, as the Mac's Study screen
     /// starts one; its question cards answer in the thread.
     case study

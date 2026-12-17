@@ -122,6 +122,8 @@ final class AppModel {
     private(set) var workingCount = 0
     private(set) var needsYouCount = 0
     var toast: Toast?
+    /// How many sheets that show the toast themselves are open: the one behind them stays away.
+    var toastSheets = 0
     var pairing = false
     var pairingError: String?
     /// The last pairing asked for, for Try again after it failed (`retryPairing`).
@@ -793,7 +795,7 @@ final class AppModel {
              .noteAsset(let re, _), .noteImage(let re, _), .noteFileChunk(let re, _), .media(let re, _), .contextCard(let re, _),
              .turnPreview(let re, _), .uploadProgress(let re, _), .sideChat(let re, _), .subAgent(let re, _),
              .switchPreview(let re, _), .rules(let re, _), .ruleTest(let re, _), .bots(let re, _), .botCheck(let re, _),
-             .connections(let re, _), .connectionCatalog(let re, _):
+             .connections(let re, _), .connectionCatalog(let re, _), .phoneSignIn(let re, _):
             link.reply(re, message)
         case .unlisted(let t):
             setUnlisted(qualify(t, on: link))
@@ -1631,14 +1633,23 @@ final class AppModel {
 
     /// A toast for a moment: 3 s, or 5 s for something that went wrong (two lines take longer to
     /// read than "Copied").
-    func show(_ text: String, error: Bool = false) {
+    func show(_ text: String, error: Bool = false, after wait: Duration = .zero) {
         withAnimation(.snappy) { toast = Toast(text: text, isError: error) }
         endToast(after: error ? 5 : 3)
-        // VoiceOver doesn't move to the toast: it's read out where the user is, and what went
-        // wrong before whatever else it was about to say.
+        // VoiceOver doesn't move to the toast: it's read out where the user is.
+        announce(text, error: error, after: wait)
+    }
+
+    /// Reads `text` out to VoiceOver: what went wrong, and what a closed sheet led to, before
+    /// whatever else it was about to say.
+    func announce(_ text: String, error: Bool = false, after wait: Duration = .zero) {
         var announcement = AttributedString(text)
-        announcement.accessibilitySpeechAnnouncementPriority = error ? .high : .default
-        AccessibilityNotification.Announcement(announcement).post()
+        announcement.accessibilitySpeechAnnouncementPriority = error || wait > .zero ? .high : .default
+        guard wait > .zero else { return AccessibilityNotification.Announcement(announcement).post() }
+        Task {
+            try? await Task.sleep(for: wait)
+            AccessibilityNotification.Announcement(announcement).post()
+        }
     }
 
     /// A finger on the toast keeps it up; let go of it, it stays a moment longer.
