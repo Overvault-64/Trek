@@ -96,6 +96,13 @@ export function queuedPreview(q) {
   return plural(q?.images || 0, 'image');
 }
 
+/** What's said under it: when it goes, or whose it is when another thread's agent sent it. */
+export function queuedSub(q) {
+  const when = q?.reset ? 'Sends when your limit resets' : 'Sends after this turn';
+  if (!q?.from) return when;
+  return q.reset ? `From ${q.from} · ${when}` : `From ${q.from}`;
+}
+
 /** What the agent left running: the row's tasks, or from a computer that only names them, their titles. */
 export function backgroundWork(row) {
   if (row?.background_tasks?.length) return row.background_tasks;
@@ -507,6 +514,14 @@ function QueuedStrip({ row, threadId }) {
   };
   // Now: out of the queue and into the running turn.
   const sendNow = async (place) => {
+    if (app.has('queue_send')) {
+      try {
+        await ask(place, { kind: 'send' });
+      } catch (err) {
+        app.toast(err.message, 'negative');
+      }
+      return;
+    }
     let text;
     try {
       text = (await ask(place, { kind: 'remove' })).text ?? place.q.text;
@@ -536,7 +551,7 @@ function QueuedStrip({ row, threadId }) {
             <span class="te-row-lead"><${Icon} name="clock" size="s" /></span>
             <span class="te-row-text">
               <span class="te-row-title">${queuedPreview(place.q)}</span>
-              <span class="te-row-sub">${place.q.reset ? 'Sends when your limit resets' : 'Sends after this turn'}</span>
+              <span class="te-row-sub">${queuedSub(place.q)}</span>
             </span>
           </div>
           <button type="button" class="te-icon" aria-label="Queued message actions" onClick=${() => setMenu(place)}><${Icon} name="te-dots" size="s" /></button>
@@ -548,8 +563,8 @@ function QueuedStrip({ row, threadId }) {
       title="Queued message"
       onClose=${() => setMenu(null)}
       items=${[
-        { label: 'Edit', icon: 'pencil', onClick: () => setEditing(menu) },
-        { label: 'Send now', icon: 'send', hidden: !working || menu.q.reset || menu.q.images > 0, onClick: () => sendNow(menu) },
+        { label: 'Edit', icon: 'pencil', hidden: !!menu.q.from, onClick: () => setEditing(menu) },
+        { label: 'Send now', icon: 'send', hidden: menu.q.reset || (!app.has('queue_send') && (!working || menu.q.images > 0)), onClick: () => sendNow(menu) },
         { label: 'Don’t send', icon: 'undo', onClick: () => drop(menu) },
       ]}
     /><//>`}

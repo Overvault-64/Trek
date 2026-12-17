@@ -39,9 +39,13 @@ pub struct QueuedMessage {
     /// It waits for the thread's usage limit to reset, not for a turn to end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reset: bool,
+    /// Another thread's agent sent it: that thread's name, as it was then. It can be sent or
+    /// removed, not edited, and once removed it doesn't come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
-/// `queue_action`: change or drop one of a thread's queued follow-ups. `index` counts among
+/// `queue_action`: send, change or drop one of a thread's queued follow-ups. `index` counts among
 /// those with the same `reset`; `text` is the message as the phone shows it, so one that has
 /// gone out meanwhile (another took its place) is refused with `conflict`. A removed message
 /// comes back in `ack.text`.
@@ -62,6 +66,8 @@ pub enum QueueAction {
     Remove,
     /// Send this instead, in its place.
     Edit { text: String },
+    /// Send it now, into the running turn or as one of its own ([`super::feature::QUEUE_SEND`]).
+    Send,
 }
 
 /// `attachment`: image `index` of a message (`item_id`, a `user` item), as a JPEG that fits in

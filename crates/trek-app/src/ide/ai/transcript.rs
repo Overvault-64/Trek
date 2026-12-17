@@ -1623,7 +1623,7 @@ impl AiTranscript {
             .queued
             .iter()
             .enumerate()
-            .map(|(i, (t, _))| (i, orch::preview(context::split(t).said, 80)))
+            .map(|(i, q)| (i, orch::preview(context::split(&q.text).said, 80)))
             .collect();
         Some(
             v_flex()
@@ -1674,13 +1674,7 @@ impl AiTranscript {
                                 .child(Icon::new(IconName::Close).size(px(11.)))
                                 .on_click(move |_, _, cx| {
                                     ws.update(cx, |ws, cx| {
-                                        if let Some(l) =
-                                            ws.live.get_mut(&id).filter(|l| i < l.queued.len())
-                                        {
-                                            l.queued.remove(i);
-                                            l.revision += 1;
-                                        }
-                                        cx.notify();
+                                        ws.queue_take(&id, i, cx);
                                     })
                                 }),
                         )

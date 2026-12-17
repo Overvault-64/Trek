@@ -484,12 +484,13 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "send_to_thread",
-            "Send a follow-up message to a thread you started, as if the user typed it there: if it's working, the message waits for its turn to end. Only threads you started take one; not while it waits on the user's approval.",
+            "Send a message to a thread you started. If it's working, its agent reads the message at its next step, in the running turn (some agents take none mid-turn: then it waits for the turn's end). The result says what happened. Only threads you started take one; not while it waits on the user's approval.",
             json!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The thread's id, as start_thread returned it." },
-                    "prompt": { "type": "string", "description": "The message." }
+                    "prompt": { "type": "string", "description": "The message." },
+                    "when": { "type": "string", "enum": ["now", "after_turn", "stop_first"], "description": "If it's working: now (default) joins the running turn; after_turn waits for its end, for separate work to do next; stop_first stops the turn, then sends: for \"stop doing that\"." }
                 },
                 "required": ["id", "prompt"]
             }),

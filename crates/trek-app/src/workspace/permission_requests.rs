@@ -15,7 +15,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
-use trek_agents::{AgentEvent, Decision, Prompt};
+use trek_agents::{AgentEvent, Command, Decision, Prompt};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction};
 use trek_core::{RunState, session_secrets};
 
@@ -314,6 +314,13 @@ impl Workspace {
             .get(id)
             .map(LiveThread::declined_by_reply)
             .unwrap_or_default();
+        // Said first, so the agent doesn't go on to the next card before the words are there.
+        if let Some(tx) = (self.live.get(id))
+            .filter(|_| !waiting.is_empty())
+            .and_then(|l| l.commands.as_ref())
+        {
+            let _ = tx.try_send(Command::Replying);
+        }
         for request in &waiting {
             self.respond(id, request, Decision::Deny, cx);
         }

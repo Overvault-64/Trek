@@ -88,6 +88,11 @@ const ALIASES: &[(&str, &str, &[&str])] = &[
         &["message", "text", "content", "body"],
     ),
     ("send_to_thread", "id", &["thread_id", "thread"]),
+    (
+        "send_to_thread",
+        "when",
+        &["mode", "delivery", "follow_up", "timing"],
+    ),
     ("read_thread", "id", &["thread_id", "thread"]),
     ("thread_status", "id", &["thread_id", "thread"]),
     ("task_status", "id", &["task_id", "task"]),
@@ -156,8 +161,23 @@ pub fn normalize(tool: &str, args: &mut Value) {
     match tool {
         "wait" | "sim_wait" | "browser_wait" => waits(obj),
         "scroll" => scrolls(obj),
+        "send_to_thread" => sends(obj),
         _ => {}
     }
+}
+
+/// `when` in the words agents have for it: what the composer calls it, or plainly what's meant.
+fn sends(obj: &mut Map<String, Value>) {
+    let Some(Value::String(when)) = obj.get_mut("when") else {
+        return;
+    };
+    let said = when.trim().to_lowercase().replace([' ', '-'], "_");
+    *when = match said.as_str() {
+        "steer" | "join" | "immediately" => "now".into(),
+        "queue" | "queued" | "later" | "after" | "turn_end" => "after_turn".into(),
+        "stop" | "interrupt" | "interrupt_first" | "stop_then_send" => "stop_first".into(),
+        _ => said,
+    };
 }
 
 /// Whether `key` is absent, null or an empty string.
@@ -309,6 +329,22 @@ mod tests {
             ),
             json!({"id": "t1", "prompt": "Go on"})
         );
+        for (said, when) in [
+            (json!({"when": "stop_first"}), "stop_first"),
+            (json!({"mode": "steer"}), "now"),
+            (json!({"delivery": "queue"}), "after_turn"),
+            (json!({"when": "After turn"}), "after_turn"),
+            (json!({"when": "interrupt"}), "stop_first"),
+            (json!({"when": "tomorrow"}), "tomorrow"),
+        ] {
+            let mut args = json!({"id": "t1", "prompt": "Go on"});
+            let more = said.as_object().unwrap().clone();
+            args.as_object_mut().unwrap().extend(more);
+            assert_eq!(
+                n("send_to_thread", args),
+                json!({"id": "t1", "prompt": "Go on", "when": when}),
+            );
+        }
         for tool in ["read_thread", "thread_status"] {
             assert_eq!(
                 n(tool, json!({"thread_id": "t1"})),
@@ -525,7 +561,10 @@ mod tests {
                 json!({"x": 1, "y": 2, "direction": "down", "amount": "15"}),
             ),
             ("wait", json!({"seconds": "20"})),
-            ("send_to_thread", json!({"thread_id": "t", "message": "m"})),
+            (
+                "send_to_thread",
+                json!({"thread_id": "t", "message": "m", "mode": "steer"}),
+            ),
             ("browser_eval", json!({"expression": "1"})),
         ] {
             let once = n(tool, args);

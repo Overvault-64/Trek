@@ -77,8 +77,8 @@ impl Feature {
 /// One thing Trek tells PostHog.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// The first launch with telemetry on, once per install id. `set_up_before`: Trek was
-    /// already set up in this data folder (an existing user's first count, not a new install).
+    /// The first yes, once per data folder. `set_up_before`: Trek was already set up here at
+    /// the first launch that kept this (an existing user's first count, not a new install).
     Install { set_up_before: bool },
     /// Trek was opened: at most once a day.
     Opened,

@@ -640,6 +640,36 @@ windows = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_s
 linux = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_started_since_still_finds_its_earlier_row"
 
 [[feature]]
+id = "agent-messages"
+area = "Threads"
+what = "What one thread's agent sends another joins its running turn; one that has to wait is a row with the sender's name, which the user can send now or remove, never a draft in their message box"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route project:{project}", "send mock:start-thread mock:long 60s", "wait 4000", "send mock:tell after_turn Skip the docs for now.", "wait 3000", "click lineage*", "wait 1000", "count queue-row* 1", "count queue-from* 1", "hover queue-row#0", "click queue-send#0", "wait 1500", "count queue-row* 0", "click stop"]
+how = { macos = "Shared code: `send_to_thread` in workspace/lineage.rs, the rules in workspace/follow_ups.rs, kept across a restart with the messages not sent yet (workspace/unsent.rs). An agent that may turn a message down mid-turn (over the Agent Client Protocol) gets it once its turn ends, and the sender is told so.", windows = "The same on both." }
+code = ["crates/trek-app/src/workspace/follow_ups.rs", "crates/trek-app/src/workspace/lineage.rs", "crates/trek-app/src/workspace/unsent.rs", "crates/trek-app/src/workspace/old_drafts.rs", "crates/trek-app/src/composer/queue.rs", "crates/trek-core/src/queue.rs", "crates/trek-core/src/sent_drafts.rs"]
+tests = ["crates/trek-app/tests/agent_messages.rs", "crates/trek-core/src/queue.rs", "crates/trek-core/src/sent_drafts.rs"]
+
+[[feature.promise]]
+what = "The user's Stop wins: after it nothing an agent had sent goes by itself"
+macos = "crates/trek-app/tests/agent_messages.rs::the_users_stop_holds_what_agents_sent_until_the_user_goes_on"
+windows = "crates/trek-app/tests/agent_messages.rs::the_users_stop_holds_what_agents_sent_until_the_user_goes_on"
+linux = "crates/trek-app/tests/agent_messages.rs::the_users_stop_holds_what_agents_sent_until_the_user_goes_on"
+
+[[feature.promise]]
+what = "A restart keeps an agent's waiting message, with its sender, and sends it once"
+macos = "crates/trek-app/tests/agent_messages.rs::after_a_restart_it_waits_as_it_was_and_goes_with_the_resumed_turn"
+windows = "crates/trek-app/tests/agent_messages.rs::after_a_restart_it_waits_as_it_was_and_goes_with_the_resumed_turn"
+linux = "crates/trek-app/tests/agent_messages.rs::after_a_restart_it_waits_as_it_was_and_goes_with_the_resumed_turn"
+
+[[feature.promise]]
+what = "What several agents' messages were waiting go as one"
+macos = "crates/trek-app/tests/agent_messages.rs::what_agents_sent_goes_as_one_message_and_the_users_one_a_turn"
+windows = "crates/trek-app/tests/agent_messages.rs::what_agents_sent_goes_as_one_message_and_the_users_one_a_turn"
+linux = "crates/trek-app/tests/agent_messages.rs::what_agents_sent_goes_as_one_message_and_the_users_one_a_turn"
+
+[[feature]]
 id = "share-sheet"
 area = "Threads"
 what = "Share a thread through the system (AirDrop, Messages, Mail)"

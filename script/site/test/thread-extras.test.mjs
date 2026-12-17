@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backgroundWork, checksWords, cutWords, limitLine, queuedPlaces, queuedPreview, subAgentCounts, switchSentence, tokens } from '../../../site/remote/js/features/thread-extras.js';
+import { backgroundWork, checksWords, cutWords, limitLine, queuedPlaces, queuedPreview, queuedSub, subAgentCounts, switchSentence, tokens } from '../../../site/remote/js/features/thread-extras.js';
 import { confirmWords, previewVerb, responseText, retryModels, turnEnds } from '../../../site/remote/js/features/turn-actions.js';
 import answers, { seed } from '../../../site/remote/js/demo/thread.js';
 
@@ -173,14 +173,25 @@ test('the demo answers the bars’ thread actions, and leaves the rest to itself
   assert.throws(() => demo.action(demo.threads.get('t-done'), { kind: 'pin' }), { code: 'bad_request' });
 });
 
+test('a queued message says whose it is when another agent sent it', () => {
+  assert.equal(queuedSub({ text: 'a' }), 'Sends after this turn');
+  assert.equal(queuedSub({ text: 'a', reset: true }), 'Sends when your limit resets');
+  assert.equal(queuedSub({ text: 'a', from: 'Plan the release' }), 'From Plan the release');
+  assert.equal(queuedSub({ text: 'a', reset: true, from: 'Plan the release' }), 'From Plan the release · Sends when your limit resets');
+});
+
 test('a queued message is changed or taken back, unless it moved on', () => {
   const demo = new Demo();
   seed(demo);
   const ask = (index, text, action) => answers.queue_action({ type: 'queue_action', thread_id: 't-work', index, text, action }, demo);
-  ask(1, 'And open a pull request against main.', { kind: 'edit', text: 'And open it as a draft.' });
-  assert.equal(demo.threads.get('t-work').queued[1].text, 'And open it as a draft.');
-  assert.deepEqual(ask(0, 'Then update the build section of the README.', { kind: 'remove' }), { type: 'ack', text: 'Then update the build section of the README.' });
-  assert.throws(() => ask(0, 'Then update the build section of the README.', { kind: 'remove' }), { code: 'conflict' });
+  const theirs = 'Leave the release script as it is.';
+  ask(0, 'Then update the build section of the README.', { kind: 'edit', text: 'Then update the README.' });
+  assert.equal(demo.threads.get('t-work').queued[0].text, 'Then update the README.');
+  assert.throws(() => ask(1, theirs, { kind: 'edit', text: 'Change it.' }), { code: 'conflict' }, 'an agent wrote it');
+  assert.deepEqual(ask(0, 'Then update the README.', { kind: 'remove' }), { type: 'ack', text: 'Then update the README.' });
+  assert.throws(() => ask(0, 'Then update the README.', { kind: 'remove' }), { code: 'conflict' });
+  assert.deepEqual(ask(0, theirs, { kind: 'send' }), { type: 'ack' }, 'nothing to put back in the composer');
+  assert.equal(demo.threads.get('t-work').queued, undefined);
 });
 
 test('undo takes the turn back to before its message, and gives the message back', () => {

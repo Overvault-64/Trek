@@ -246,7 +246,7 @@ Both may carry `features`, the optional requests this Mac serves; a phone offers
 listed, so an older Mac (no list) simply doesn't show them. The protocol version stays 1:
 
 ```json
-{"type":"welcome","re":"1","protocol":1,"host":{…},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files"]}
+{"type":"welcome","re":"1","protocol":1,"host":{…},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","queue_send"]}
 ```
 
 | Feature | What it adds |
@@ -259,6 +259,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `regenerate_title` | `thread_action` `regenerate_title` |
 | `use_reset` | `use_reset`: spend a Codex rate-limit reset |
 | `queue_action` | change or drop a queued follow-up (rows carry `queued`) |
+| `queue_send` | `queue_action` `send`, and who sent a queued message (`queued[].from`) |
 | `attachment` | `attachment`: a message's images |
 | `background` | `background_output` and `stop_background` (rows carry `background_tasks`) |
 | `icon` | `icon`: an added agent's or a project's icon |
@@ -932,10 +933,15 @@ turn runs (they go one a finished turn), then those waiting for a usage limit to
 (`reset: true`). Text is cut at 16 KiB. The phone drops one (`remove`: it comes back in
 `ack.text`, for the composer, as the Mac's ✕ hands it back to its own) or changes its words in
 place (`edit`; its photos stay). `index` counts among those with the same `reset`, and `text` is
-the message as shown: if the queue moved on meanwhile, `conflict`.
+the message as shown: if the queue moved on meanwhile, `conflict`. With `queue_send`, `send` sends
+one now: into the running turn, or as a turn of its own (`conflict` with the reason when it can't
+go yet, as for one that waits for a limit). A message another thread's agent sent carries that
+thread's name in `from`: it can be sent or removed but not edited, and its text doesn't come back,
+since it was never the user's draft.
 
 ```json
-row: "queued":[{"text":"then write the docs"},{"text":"","images":1},{"text":"carry on","reset":true}]
+row: "queued":[{"text":"then write the docs"},{"text":"","images":1},{"text":"leave the release script","from":"Plan the release"},{"text":"carry on","reset":true}]
+{"type":"queue_action","id":"1","thread_id":"t","index":2,"text":"leave the release script","action":{"kind":"send"}}   → ack
 {"type":"queue_action","id":"2","thread_id":"t","index":0,"text":"then write the docs","action":{"kind":"remove"}}   → {"type":"ack","re":"2","text":"then write the docs"}
 {"type":"queue_action","id":"3","thread_id":"t","index":0,"reset":true,"text":"carry on","action":{"kind":"edit","text":"carry on, then stop"}}  → ack
 ```

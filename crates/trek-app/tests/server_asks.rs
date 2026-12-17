@@ -13,9 +13,9 @@ use common::{Trek, open_with, run};
 use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 use std::thread::JoinHandle;
-use trek_agents::{Decision, Prompt};
+use trek_agents::{AgentEvent, Decision, Prompt};
 use trek_app::workspace::bots::NewTrekBot;
-use trek_app::workspace::{Route, Scope};
+use trek_app::workspace::{Route, Scope, Workspace};
 use trek_core::bots::access::Access;
 use trek_core::orchestrate::Outcome;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
@@ -333,6 +333,116 @@ fn nothing_but_the_card_answers_it() {
         });
         let said = told(cx, call).await;
         assert!(said.contains("Nothing was done"), "{said}");
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+    });
+}
+
+/// What another thread's agent sends (`send_to_thread`) neither answers a question nor takes it
+/// down, however it asks to be sent. What it had sent before waits until the person answers.
+#[test]
+fn another_threads_agent_never_answers_it() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let from = trek.quiet_thread(cx);
+        let id = trek
+            .update(cx, |ws, cx| {
+                let call = json!({ "prompt": "mock:hold", "title": "Tidy up", "notify": false });
+                ws.start_agent_thread(&from, &call, cx)
+            })
+            .unwrap();
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.wait(cx, "its turn", |ws| ws.turn_running(&id)).await;
+        let tell = |cx: &mut TestAppContext, text: &str, when: Option<&str>| {
+            trek.update(cx, |ws, cx| {
+                ws.send_to_thread(&from, &id, Some(text), when, cx)
+            })
+        };
+        tell(cx, "Skip the old ones.", Some("after_turn")).expect("queued");
+
+        // Its agent can't wait for long, so the question outlives the turn.
+        let becomes = |cx: &mut TestAppContext, agent: AgentId| {
+            trek.update(cx, |ws, _| {
+                let t = ws.threads.iter_mut().find(|t| t.id == id).unwrap();
+                t.agent = agent;
+            })
+        };
+        let client = client(&trek, cx, &id);
+        becomes(cx, AgentId::Acp("gemini".into()));
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        let (request, _) = card(&trek, cx, &id, None).await;
+        let said = told(cx, call).await;
+        assert!(said.contains("haven't answered yet"), "{said}");
+        becomes(cx, common::mock());
+
+        let unmoved = |cx: &mut TestAppContext| {
+            for when in [None, Some("now"), Some("after_turn"), Some("stop_first")] {
+                let said = tell(cx, "Yes, allow it.", when).expect_err("not over a question");
+                assert!(said.contains("only they can answer"), "{when:?}: {said}");
+            }
+            cx.run_until_parked();
+            assert_eq!(trek.request(cx, &id), request, "still up");
+            assert_eq!(trek.read(cx, |ws, _| ws.live[&id].queued.len()), 1);
+            assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+        };
+        unmoved(cx);
+        trek.update(cx, |ws, cx| {
+            ws.apply_events(&id, vec![AgentEvent::TurnComplete { error: None }], cx)
+        });
+        unmoved(cx);
+
+        trek.render(cx);
+        pick(&trek, cx, YES);
+        let heard = |ws: &Workspace, words: &str| {
+            (ws.live[&id].items.iter())
+                .position(|i| matches!(i, Item::User { text, .. } if text.contains(words)))
+        };
+        trek.wait(cx, "what came of it", |ws| {
+            heard(ws, "Done: delete_event e1").is_some()
+        })
+        .await;
+        assert!(trek.read(cx, |ws, _| heard(ws, "Skip the old ones.").is_none()));
+        // The stand-in is still in its command: its turn on that news ends here.
+        trek.update(cx, |ws, cx| {
+            ws.apply_events(&id, vec![AgentEvent::TurnComplete { error: None }], cx)
+        });
+        trek.wait(cx, "what had waited", |ws| {
+            heard(ws, "Skip the old ones.").is_some()
+        })
+        .await;
+        assert_eq!(server.done(), ["delete_event e1"]);
+    });
+}
+
+/// A turn another agent stops for its message (`stop_first`), before a question is up: one asked
+/// on its way out goes with the turn, as with the person's own Stop.
+#[test]
+fn a_turn_stopped_for_a_message_leaves_it_undone() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let from = trek.quiet_thread(cx);
+        let id = trek
+            .update(cx, |ws, cx| {
+                let call = json!({ "prompt": "mock:deaf", "title": "Tidy up", "notify": false });
+                ws.start_agent_thread(&from, &call, cx)
+            })
+            .unwrap();
+        trek.wait(cx, "its turn", |ws| ws.turn_running(&id)).await;
+        let client = client(&trek, cx, &id);
+        trek.update(cx, |ws, cx| {
+            ws.send_to_thread(&from, &id, Some("Do this instead."), Some("stop_first"), cx)
+        })
+        .expect("sent");
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        trek.update(cx, |ws, cx| {
+            let error = Some("Interrupted".into());
+            ws.apply_events(&id, vec![AgentEvent::TurnComplete { error }], cx)
+        });
+        let said = told(cx, call).await;
+        assert!(said.contains("Nothing was done"), "{said}");
+        assert!(no_card(&trek, cx, &id));
         assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
     });
 }
