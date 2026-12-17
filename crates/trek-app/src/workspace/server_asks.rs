@@ -46,6 +46,14 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(if cfg!(any(test, feature = 
 /// How often one call may come back with more to ask.
 const ROUNDS: usize = 5;
 
+/// What the agent hears of a call that goes no further: nothing had gone to the server.
+const UNDONE: &str = "Nothing was done.";
+
+/// The same, once the person had said yes to an earlier question of it: that the server asks more
+/// doesn't say what it has done so far.
+const PERHAPS: &str = "They had said yes to an earlier question about it, so some of it may have \
+                       been done: look before you say which.";
+
 /// Whether `request_id` is a server's question, which only the person answers.
 pub(crate) fn is_ask(request_id: &str) -> bool {
     request_id.starts_with(ASK_PREFIX)
@@ -85,12 +93,16 @@ pub(super) struct Person {
     account: Option<String>,
     /// The connection's address, which the call goes to.
     url: Option<String>,
+    /// How often the thread had been stopped when the call came in.
+    stops: u64,
     began: Instant,
     waits_out: bool,
     reply: async_channel::Sender<Reply>,
     then: async_channel::Sender<Then>,
     /// A card went up for it.
     asked: std::sync::Arc<AtomicBool>,
+    /// A yes of the person's went to the server.
+    said_yes: std::sync::Arc<AtomicBool>,
 }
 
 /// How a question ended.
@@ -110,12 +122,8 @@ pub(super) struct ServerCall {
     card: Option<(String, async_channel::Sender<Told>)>,
     /// The agent has been told that it waits: what comes of it goes in a message.
     late: bool,
-    /// The person's yes is on its way to the server, or was.
-    sent: bool,
     /// Its answer is on its way back by the call.
     over: bool,
-    /// It ended because the thread was stopped: nothing wakes the agent for it.
-    stopped: bool,
 }
 
 /// What a call came to, by whose words say it.
@@ -152,16 +160,20 @@ impl Person {
                 Answer::Asks(_) if round == ROUNDS => break,
                 Answer::Asks(asks) => asks,
             };
+            let earlier = |words: String| match round {
+                0 => words,
+                _ => words.replace(UNDONE, PERHAPS),
+            };
             let said = match self.ask(&asks, round > 0).await {
                 Ok(said) => said,
-                Err(words) => return Came::Trek(words),
+                Err(words) => return Came::Trek(earlier(words)),
             };
             // From here on it may be done: that's written down before it's sent.
             let call = self.call;
             match self.main(move |ws, _| ws.server_call_goes(call)).await {
                 Some(Ok(())) => {}
-                Some(Err(why)) => return Came::Trek(why),
-                None => return Came::Trek(self.undone("Trek is closing")),
+                Some(Err(why)) => return Came::Trek(earlier(why)),
+                None => return Came::Trek(earlier(self.undone("Trek is closing"))),
             }
             let again =
                 mcp_remote::resume(target, &self.tool, self.arguments.clone(), &asks, said).await;
@@ -183,7 +195,7 @@ impl Person {
                 Err(failed) => return Came::Server(Err(failed.words)),
             };
         }
-        Came::Trek(self.undone(&format!("{} kept asking", self.from)))
+        Came::Trek(format!("{} kept asking. {PERHAPS}", self.from))
     }
 
     /// Put each of `asks` to the person: what they said to all of them, or the words for the
@@ -243,7 +255,7 @@ impl Person {
     }
 
     fn undone(&self, why: &str) -> String {
-        format!("{why}. Nothing was done.")
+        format!("{why}. {UNDONE}")
     }
 
     /// The call is over: its answer goes back by the call if that's still open, else in a
@@ -365,11 +377,13 @@ impl Workspace {
             from: listed.unwrap_or_else(|| config.name.clone()),
             account,
             url: config.url.clone(),
+            stops: self.server_stops.get(thread).copied().unwrap_or(0),
             began: Instant::now(),
             waits_out: waits_out(agent),
             reply,
             then: self.server_then.clone()?,
             asked: Default::default(),
+            said_yes: Default::default(),
         })
     }
 
@@ -379,15 +393,19 @@ impl Workspace {
         &self,
         thread: &str,
         server: &str,
+        url: &Option<String>,
         tool: &str,
         arguments: &Value,
     ) -> Option<String> {
         self.server_calls
             .values()
+            // One whose answer is on its way back asks nothing more: its agent may have that.
+            .filter(|c| c.late || !c.over)
             .map(|c| (&c.person, c))
             .find(|(p, _)| {
                 p.thread == thread
                     && p.server == server
+                    && p.url == *url
                     && p.tool == tool
                     && p.arguments == *arguments
             })
@@ -406,7 +424,8 @@ impl Workspace {
 
     /// Whether what comes of a call in thread `id` is still to reach it in a message.
     pub(super) fn server_call_reports(&self, id: &str) -> bool {
-        (self.server_calls.values()).any(|c| c.person.thread == id && c.late && !c.stopped)
+        (self.server_calls.values())
+            .any(|c| c.person.thread == id && c.late && !self.stopped(&c.person))
     }
 
     /// Put `form` up in its thread. `told` hears how it ended. `Err`: it isn't put up, as the very
@@ -420,24 +439,33 @@ impl Workspace {
     ) -> Result<(), String> {
         let (call, thread) = (person.call, person.thread.clone());
         let before = self.server_calls.get(&call);
-        let (late, stopped) = before.map_or((false, false), |c| (c.late, c.stopped));
+        let late = before.is_some_and(|c| c.late);
         let here = self.live.contains_key(&thread) && !self.thread_gone(&thread);
         // Stopped, or the agent gave up on the call meanwhile.
-        if !here || stopped || (!late && person.reply.is_closed()) {
+        if !here || self.stopped(&person) || (!late && person.reply.is_closed()) {
             let _ = told.try_send(Told::Gone);
             return Ok(());
         }
         if before.is_none()
-            && let Some(why) =
-                self.already_asked(&thread, &person.server, &person.tool, &person.arguments)
+            && let Some(why) = self.already_asked(
+                &thread,
+                &person.server,
+                &person.url,
+                &person.tool,
+                &person.arguments,
+            )
         {
             return Err(why);
         }
         let request_id = super::permission_requests::new_id(ASK_PREFIX);
         let first = !person.asked.swap(true, Ordering::Relaxed);
         // What the agent hears if Trek closes now.
-        let closed = "Trek closed before the person answered. Nothing was done.";
-        let _ = self.hold_word(&person, closed);
+        let after = match person.said_yes.load(Ordering::Relaxed) {
+            true => PERHAPS,
+            false => UNDONE,
+        };
+        let closed = format!("Trek closed before the person answered. {after}");
+        let _ = self.hold_word(&person, &closed);
         if first {
             let _ = person.reply.try_send(Reply::WaitingOnPerson);
             self.watch_caller(&person, cx);
@@ -449,9 +477,7 @@ impl Workspace {
                 person,
                 card: None,
                 late: false,
-                sent: false,
                 over: false,
-                stopped: false,
             })
             .card = Some((request_id.clone(), told));
         let prompt = Prompt::Server(form);
@@ -479,6 +505,11 @@ impl Workspace {
         });
         cx.notify();
         Ok(())
+    }
+
+    /// Whether the thread was stopped since the call came in.
+    fn stopped(&self, person: &Person) -> bool {
+        self.server_stops.get(&person.thread).copied().unwrap_or(0) != person.stops
     }
 
     fn thread_gone(&self, id: &str) -> bool {
@@ -551,7 +582,7 @@ impl Workspace {
             return;
         };
         let p = &c.person;
-        let words = match c.sent {
+        let words = match p.said_yes.load(Ordering::Relaxed) {
             true => format!(
                 "The person said yes to {}, and it hasn't answered yet. Don't call {} again for \
                  it: Trek tells you in a message what came of it.",
@@ -658,12 +689,11 @@ impl Workspace {
     /// Thread `id` is stopped: what servers ask in it goes, and nothing is done. What was already
     /// said yes to is on its way and can't be called back; its answer wakes nobody.
     pub(super) fn stop_server_asks(&mut self, id: &str, cx: &mut Context<Self>) {
-        let calls: Vec<u64> = (self.server_calls.iter_mut())
+        // A call still with its server for the first time is stopped too.
+        *self.server_stops.entry(id.to_string()).or_default() += 1;
+        let calls: Vec<u64> = (self.server_calls.iter())
             .filter(|(_, c)| c.person.thread == id)
-            .map(|(call, c)| {
-                c.stopped = true;
-                *call
-            })
+            .map(|(call, _)| *call)
             .collect();
         for call in calls {
             self.end_server_ask(call, Told::Gone, cx);
@@ -703,9 +733,13 @@ impl Workspace {
             c.person.from.clone(),
             c.person.label.clone(),
         );
+        let nothing = match c.person.said_yes.load(Ordering::Relaxed) {
+            true => "",
+            false => ", nothing done",
+        };
         let said = match how {
             Told::No => Some(format!(
-                "{from} asked before “{tool}”: not answered, nothing done"
+                "{from} asked before “{tool}”: not answered{nothing}"
             )),
             _ => None,
         };
@@ -759,7 +793,7 @@ impl Workspace {
         let Some(c) = self.server_calls.get(&call) else {
             return Err("Nothing was done.".into());
         };
-        let (person, stopped) = (c.person.clone(), c.stopped);
+        let person = c.person.clone();
         let Person {
             thread,
             server,
@@ -769,7 +803,7 @@ impl Workspace {
             url,
             ..
         } = &person;
-        if stopped || self.thread_gone(thread) {
+        if self.stopped(&person) || self.thread_gone(thread) {
             return Err(format!(
                 "The person stopped it before their answer went to {from}. Nothing was done."
             ));
@@ -815,9 +849,7 @@ impl Workspace {
                  it was about to be ({e}). Nothing was done."
             ));
         }
-        if let Some(c) = self.server_calls.get_mut(&call) {
-            c.sent = true;
-        }
+        person.said_yes.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -839,7 +871,7 @@ impl Workspace {
             return;
         }
         let (report, _) = self.hold_word(&c.person, &in_words(&answer));
-        match c.stopped {
+        match self.stopped(&c.person) {
             // They stopped it: it hears once they've written to it again.
             true => self.parked.entry(thread).or_default().push(report),
             false => {

@@ -201,6 +201,32 @@ async fn message(trek: &Trek, cx: &mut TestAppContext, id: &str, words: &str) ->
     trek.read(cx, |ws, _| find(ws)).unwrap()
 }
 
+/// Nothing is left to tell an agent, a moment after it heard by its call.
+async fn none_held(trek: &Trek, cx: &mut TestAppContext) {
+    trek.wait(cx, "nothing left to say", |ws| {
+        ws.store.held_reports().unwrap().is_empty()
+    })
+    .await;
+}
+
+/// The agent calls `delete_event` on `event`, and what it's told comes here.
+fn by_hand(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    id: &str,
+    event: &str,
+) -> async_channel::Receiver<Reply> {
+    let (reply, answers) = async_channel::unbounded();
+    let call = trek_app::ipc::Call {
+        thread: id.to_string(),
+        method: trek_ipc::remote::CALL.into(),
+        params: json!({ "server": "agenda", "name": "delete_event", "arguments": { "id": event } }),
+        reply,
+    };
+    trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+    answers
+}
+
 #[test]
 fn a_yes_does_it_once_and_a_no_leaves_it() {
     run(async |cx| {
@@ -276,7 +302,7 @@ fn a_yes_does_it_once_and_a_no_leaves_it() {
             notices.contains(&"agenda asked before “delete event”: Allow once".to_string()),
             "{notices:?}"
         );
-        assert!(held(&trek, cx).is_empty());
+        none_held(&trek, cx).await;
     });
 }
 
@@ -530,10 +556,7 @@ fn a_quit_leaves_word_for_the_agent() {
         pick(&trek, cx, YES);
         told(cx, call).await;
         // It heard by the call itself, and isn't told twice.
-        trek.wait(cx, "nothing left to say", |ws| {
-            ws.store.held_reports().unwrap().is_empty()
-        })
-        .await;
+        none_held(&trek, cx).await;
     });
 }
 
@@ -593,7 +616,7 @@ fn one_that_cant_wait_is_told_and_hears_later() {
             "{words}"
         );
         assert_eq!(server.done(), ["delete_event e1"]);
-        assert!(held(&trek, cx).is_empty());
+        none_held(&trek, cx).await;
     });
 }
 
@@ -1171,14 +1194,7 @@ fn what_was_done_is_never_said_to_be_undone() {
         trek.wait_done(cx, &id, RunState::Idle).await;
 
         // The caller leaves with its answer on the way to it.
-        let (reply, answers) = async_channel::unbounded();
-        let call = trek_app::ipc::Call {
-            thread: id.clone(),
-            method: trek_ipc::remote::CALL.into(),
-            params: json!({ "server": "agenda", "name": "delete_event", "arguments": { "id": "e3" } }),
-            reply,
-        };
-        trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+        let answers = by_hand(&trek, cx, &id, "e3");
         card(&trek, cx, &id, Some(&request)).await;
         assert_eq!(answers.try_recv(), Ok(Reply::WaitingOnPerson));
         pick(&trek, cx, YES);
@@ -1191,7 +1207,7 @@ fn what_was_done_is_never_said_to_be_undone() {
             server.done(),
             ["odd_answer e1", "long_answer e2", "delete_event e3"]
         );
-        assert!(held(&trek, cx).is_empty());
+        none_held(&trek, cx).await;
     });
 }
 
@@ -1303,6 +1319,59 @@ fn a_stopped_call_doesnt_ask_again() {
     });
 }
 
+/// Stopped before its server has asked anything, a call whose agent stays on the line asks nothing.
+/// One made after the Stop does.
+#[test]
+fn a_stop_counts_before_the_first_question() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        server.books().slow = true;
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        trek.wait(cx, "the call", |_| {
+            !server.books().of("tools/call").is_empty()
+        })
+        .await;
+        trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+        server.books().slow = false;
+        trek.wait(cx, "its end, or a card", |ws| {
+            call.is_finished() || !ws.live[&id].permissions.is_empty()
+        })
+        .await;
+        assert!(no_card(&trek, cx, &id));
+        let said = told(cx, call).await;
+        assert!(said.contains("Nothing was done"), "{said}");
+
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, call).await, "Done: delete_event e1");
+    });
+}
+
+/// After a yes to its first question, a no to the next doesn't say what the server had done by then.
+#[test]
+fn a_no_after_a_yes_doesnt_say_nothing_was_done() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "one_then_another", json!({ "id": "e1" }));
+        let (first, _) = card(&trek, cx, &id, None).await;
+        pick(&trek, cx, YES);
+        card(&trek, cx, &id, Some(&first)).await;
+        let kept = held(&trek, cx).join("");
+        trek.click(cx, "server-close");
+        for said in [kept, told(cx, call).await] {
+            assert!(
+                said.contains("may have been done") && !said.contains("Nothing was done"),
+                "{said}"
+            );
+        }
+    });
+}
+
 /// The connection was pointed somewhere else while the card was up: the yes was for where it was.
 #[test]
 fn a_yes_is_for_the_address_that_asked() {
@@ -1315,6 +1384,11 @@ fn a_yes_is_for_the_address_that_asked() {
         trek.update(cx, |ws, _| {
             ws.settings.tools.mcp_servers[0].url = Some(other.url());
         });
+        // The same call to where it is now isn't the one that waits.
+        let there = calling(&client, "delete_event", json!({ "id": "e1" }));
+        trek.wait(cx, "its own card", |ws| ws.live[&id].permissions.len() == 2)
+            .await;
+        trek.render(cx);
         pick(&trek, cx, YES);
         let said = told(cx, call).await;
         assert!(
@@ -1322,6 +1396,10 @@ fn a_yes_is_for_the_address_that_asked() {
             "{said}"
         );
         assert_eq!((answers_sent(&server), answers_sent(&other)), (0, 0));
+        trek.render(cx);
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, there).await, "Done: delete_event e1");
+        assert_eq!((server.done().len(), other.done().len()), (0, 1));
     });
 }
 
@@ -1365,6 +1443,16 @@ fn the_same_call_twice_at_once_is_asked_about_once() {
         for call in both(cx, "search").await {
             assert_eq!(told(cx, call).await, "Done: search e1");
         }
+
+        // Made again once the first has its answer, it's another call, however soon.
+        let first = by_hand(&trek, cx, &id, "e2");
+        let (request, _) = card(&trek, cx, &id, None).await;
+        pick(&trek, cx, YES);
+        trek.wait(cx, "its answer", |_| first.len() == 2).await;
+        let again = calling(&client, "delete_event", json!({ "id": "e2" }));
+        card(&trek, cx, &id, Some(&request)).await;
+        trek.click(cx, "server-close");
+        assert!(told(cx, again).await.contains("Nothing was done"));
     });
 }
 

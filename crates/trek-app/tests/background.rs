@@ -795,6 +795,19 @@ fn a_relaunch_delivers_reports_held_and_says_what_quitting_cut_off() {
             let nested = thread("Nested", Some(&parent));
             let grandkid = thread("Deep", Some(&nested));
             store.await_report(&nested, &grandkid).unwrap();
+            // But what came of a server's call it made goes to the one it worked for.
+            store
+                .hold_report(
+                    &nested,
+                    &Report {
+                        id: "server-ask-1".into(),
+                        title: "send_message".into(),
+                        model: "Gmail".into(),
+                        outcome: Outcome::Done("Sent.".into()),
+                        thread: Some(trek_core::orchestrate::A_SERVER.into()),
+                    },
+                )
+                .unwrap();
             (parent, done, cut, busy, busy_done, nested)
         };
         let mut s = settings();
@@ -823,6 +836,11 @@ fn a_relaunch_delivers_reports_held_and_says_what_quitting_cut_off() {
         assert!(
             woke[0].contains(&format!("task {cut}"))
                 && woke[0].contains(trek_core::orchestrate::CUT_OFF),
+            "{}",
+            woke[0]
+        );
+        assert!(
+            woke[0].contains("Call “send_message” to Gmail") && woke[0].contains("Sent."),
             "{}",
             woke[0]
         );

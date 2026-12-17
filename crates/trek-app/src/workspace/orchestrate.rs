@@ -723,6 +723,22 @@ impl Workspace {
         })
     }
 
+    /// The thread sub-agent `id` works for in the end; `None` for one that isn't a sub-agent.
+    fn top_parent(&self, id: &str) -> Option<String> {
+        let parent = |id: &str| {
+            let kept = || self.store.thread(id).ok().flatten();
+            self.thread(id).cloned().or_else(kept)?.parent_id
+        };
+        let mut top = parent(id)?;
+        for _ in 0..MAX_DEPTH {
+            match parent(&top) {
+                Some(above) => top = above,
+                None => break,
+            }
+        }
+        Some(top)
+    }
+
     /// Start a sub-agent of `caller` as `params` ask. Returns its thread id.
     pub fn delegate(
         &mut self,
@@ -1786,7 +1802,8 @@ impl Workspace {
     /// and its reports go out once that turn is over (`parked`). So with one an earlier launch
     /// parked that the user hasn't picked up since: its transcript promised them for after their
     /// next message. Nor is a parent that's a sub-agent itself: its own answer would have nobody
-    /// to go to (its parent hears it was cut off).
+    /// to go to (its parent hears it was cut off). What came of a server's call it made goes to the
+    /// thread it worked for, which might have the same thing done again.
     pub(super) fn restore_wakes(&mut self, cut_off: &[String], cx: &mut Context<Self>) {
         let held = self.store.held_reports().unwrap_or_else(|e| {
             tracing::warn!("read held reports: {e:#}");
@@ -1795,7 +1812,14 @@ impl Workspace {
         let mut parked_before: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
         let mut waiting_parents: HashSet<String> = HashSet::new();
-        for (parent, child, report) in held {
+        for (mut parent, child, report) in held {
+            if let Some(r) =
+                (report.as_ref()).filter(|r| r.thread.as_deref() == Some(orch::A_SERVER))
+                && let Some(above) = self.top_parent(&parent)
+                && self.store.hold_report(&above, r).is_ok()
+            {
+                parent = above;
+            }
             let alive = self
                 .thread(&parent)
                 .is_some_and(|t| t.archived_at.is_none() && t.parent_id.is_none());

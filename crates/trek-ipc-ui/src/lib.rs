@@ -21,6 +21,13 @@ const HELLO_WITHIN: Duration = Duration::from_secs(if cfg!(any(test, feature = "
 } else {
     5
 });
+/// How long a caller has to take an answer that matters ([`Reply::DoneForSure`]): one that stays and
+/// doesn't read is as good as gone.
+const TAKEN_WITHIN: Duration = Duration::from_secs(if cfg!(any(test, feature = "test-support")) {
+    3
+} else {
+    30
+});
 /// How long `delegate_task` with `wait` waits unless asked otherwise, and the bounds it may ask for.
 pub const WAIT_DEFAULT: Duration = Duration::from_secs(600);
 /// Shorter in tests, so a wait that runs out doesn't hold them up.
@@ -482,11 +489,17 @@ async fn serve(
         {
             return;
         }
-        if write(&mut w, &trek_ipc::reply(&id, answer)).await.is_err() {
-            return;
-        }
-        if let Some(written) = written {
-            written.yes();
+        let frame = trek_ipc::reply(&id, answer);
+        let writing = write(&mut w, &frame);
+        let Some(written) = written else {
+            if writing.await.is_err() {
+                return;
+            }
+            continue;
+        };
+        match tokio::time::timeout(TAKEN_WITHIN, writing).await {
+            Ok(Ok(())) => written.yes(),
+            _ => return,
         }
     }
 }
@@ -837,6 +850,18 @@ mod tests {
         assert!(caller.join().unwrap().is_err());
         std::thread::sleep(Duration::from_millis(200));
         assert!(!answered(call.reply), "nobody was there to read it");
+        // There, and not reading: an answer longer than the socket holds.
+        use std::io::Write as _;
+        let mut s = trek_ipc::Stream::connect(&server.path).unwrap();
+        s.write_all(trek_ipc::encode(&trek_ipc::hello(&server.token, &key)).as_bytes())
+            .unwrap();
+        s.write_all(b"{\"id\":1,\"method\":\"remote_call\"}\n")
+            .unwrap();
+        let call = calls.recv_blocking().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let long = json!("x".repeat(trek_ipc::MAX_FRAME - 100));
+        assert!(!rt.block_on(Reply::done_for_sure(&call.reply, Ok(long))));
+        drop(s);
         // Taken, and dropped before it was written.
         let (reply, rx) = async_channel::unbounded();
         let taken = std::thread::spawn(move || drop(rx.recv_blocking().unwrap()));
