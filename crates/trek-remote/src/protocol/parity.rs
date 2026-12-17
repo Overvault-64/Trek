@@ -70,6 +70,19 @@ pub enum QueueAction {
     Send,
 }
 
+/// The part of a long picture to send: one over 2.6 times as tall as it's wide, such as a page's
+/// full-length screenshot, which fitted in a square would be too narrow to read. Asked for with
+/// `long` beside `max_px`, which is then the most it may be wide. Any other picture is sent as
+/// without it, and so is every one by a Trek from before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LongPicture {
+    /// Its top, as tall as it's wide (`cut` in the reply).
+    Top,
+    /// All of it, narrower only where it would be too much to send.
+    Whole,
+}
+
 /// `attachment`: image `index` of a message (`item_id`, a `user` item), as a JPEG that fits in
 /// `max_px` (the Mac caps it at [`MAX_ATTACHMENT_PX`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +92,8 @@ pub struct AttachmentRequest {
     pub index: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_px: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<LongPicture>,
 }
 
 /// The longest side of an image the Mac sends.
@@ -97,6 +112,9 @@ pub struct Attachment {
     /// As sent (after scaling down).
     pub width: u32,
     pub height: u32,
+    /// Only the top of it, as asked ([`LongPicture::Top`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// Something a thread's agent runs in the background: a dev server, a watcher (not its own
@@ -232,6 +250,8 @@ pub struct NoteAssetRequest {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_px: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<LongPicture>,
 }
 
 /// The reply to `note_asset`.
@@ -246,6 +266,9 @@ pub struct NoteAsset {
     /// As sent (after scaling down).
     pub width: u32,
     pub height: u32,
+    /// Only the top of it, as asked ([`LongPicture::Top`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// `add_note_image`: a photo (JPEG or PNG, base64) to keep with the notes, for note `note_id`.

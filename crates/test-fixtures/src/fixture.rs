@@ -16,6 +16,7 @@
 //!   -version, --version    a version line on stdout (a stand-in ffmpeg or yt-dlp that starts)
 //!   fake-acp               run the stand-in ACP agent
 //!   fake-mcp [<mode>]      run the stand-in MCP server
+//!   asking [<port>]        run the stand-in remote MCP server that asks first (see `asking`)
 //!   serve <dir> [<port>]   the files in `dir` over HTTP on 127.0.0.1 (see `serve`)
 //!   minisign-keygen <dir>  a test update-signing key (see `minisign`); prints the key line
 //!   minisign-sign <seed file> <file> <trusted comment>
@@ -132,6 +133,7 @@ pub fn run() -> i32 {
             crate::fake_mcp::run(args.next());
             0
         }
+        Some("asking") => crate::asking::run(args.next().and_then(|p| p.parse().ok()).unwrap_or(0)),
         Some("serve") => match args.next() {
             Some(dir) => crate::serve::run(
                 dir.into(),

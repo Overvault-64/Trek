@@ -5,6 +5,7 @@
 
 use crate::rpc;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{BufRead as _, Write as _};
 use std::sync::{Arc, Mutex};
 use trek_core::mcp_accounts;
@@ -14,6 +15,41 @@ const NO_TREK: &str =
 
 /// Ask Trek: `method` of `trek_ipc::remote`, with its parameters.
 type Trek<'a> = &'a (dyn Fn(&str, &Value) -> Result<Value, String> + Sync);
+
+/// The tool calls under way, by the agent's ids for them, each with what gives it up once it's
+/// on its way to Trek.
+#[derive(Default)]
+struct Calls(Mutex<HashMap<String, Option<trek_ipc::Handle>>>);
+
+impl Calls {
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<trek_ipc::Handle>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The agent gave call `id` up: Trek hears it by its connection closing, and takes back what
+    /// it was asking the person.
+    fn give_up(&self, id: &Value) {
+        if let Some(Some(handle)) = self.all().remove(&id.to_string()) {
+            let _ = handle.shutdown();
+        }
+    }
+
+    /// Ask Trek for call `id`, unless it's been given up.
+    fn ask(
+        &self,
+        id: &Value,
+        client: &trek_ipc::Client,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let mut conn = client.connect()?;
+        match self.all().get_mut(&id.to_string()) {
+            Some(handle) => *handle = conn.handle().ok(),
+            None => return Err("The call was given up.".into()),
+        }
+        conn.call(method, params)
+    }
+}
 
 /// The answer to one message from the agent (`None`: a notification, or a reply of its own).
 /// `whose`: the account the server is signed in to, where that's known.
@@ -79,11 +115,12 @@ pub fn serve(name: String) {
         env!("CARGO_PKG_VERSION")
     );
     let whose = (std::env::var(mcp_accounts::WHOSE_ENV).ok()).filter(|w| !w.trim().is_empty());
-    let client = trek_ipc::Client::from_env();
-    let trek = Arc::new(move |method: &str, params: &Value| match &client {
+    let client = Arc::new(trek_ipc::Client::from_env());
+    let calls = Arc::new(Calls::default());
+    let trek = |method: &str, params: &Value| match client.as_ref() {
         Some(client) => client.call(method, params),
         None => Err(NO_TREK.to_string()),
-    });
+    };
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let write = |out: &Mutex<std::io::Stdout>, v: &Value| {
         let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
@@ -109,14 +146,25 @@ pub fn serve(name: String) {
             }
         };
         if msg["method"] == "tools/call" {
-            let (name, trek, out) = (name.clone(), trek.clone(), out.clone());
+            let (name, client, out) = (name.clone(), client.clone(), out.clone());
+            let (calls, id) = (calls.clone(), msg["id"].clone());
+            calls.all().insert(id.to_string(), None);
             std::thread::spawn(move || {
+                let trek = |method: &str, params: &Value| match client.as_ref() {
+                    Some(client) => calls.ask(&id, client, method, params),
+                    None => Err(NO_TREK.to_string()),
+                };
                 // A call's answer doesn't say whose it is.
-                if let Some(answer) = handle(&name, None, &msg, trek.as_ref()) {
+                let answer = handle(&name, None, &msg, &trek);
+                // One the agent gave up gets none.
+                let wanted = calls.all().remove(&id.to_string()).is_some();
+                if let Some(answer) = answer.filter(|_| wanted) {
                     write(&out, &answer);
                 }
             });
-        } else if let Some(answer) = handle(&name, whose.as_deref(), &msg, trek.as_ref())
+        } else if msg["method"] == "notifications/cancelled" {
+            calls.give_up(&msg["params"]["requestId"]);
+        } else if let Some(answer) = handle(&name, whose.as_deref(), &msg, &trek)
             && !write(&out, &answer)
         {
             break;

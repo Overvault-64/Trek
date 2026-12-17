@@ -135,6 +135,7 @@ final class MockHost: Backend {
                 t.needs = nil
                 t.needsThread = nil
                 t.secret = nil
+                t.server = nil
                 t.unseen = false
                 t.pinned = false
                 t.activity = nil
@@ -549,6 +550,7 @@ final class MockHost: Backend {
             t.needs = nil
             t.needsThread = nil
             t.secret = nil
+            t.server = nil
             t.activity = nil
             t.workingSince = nil
             t.section = .inbox
@@ -600,7 +602,7 @@ final class MockHost: Backend {
         items[tid] = Array((items[tid] ?? []).prefix(i))
         let n = nextSeq(tid)
         rewritten[tid] = n
-        update(tid) { $0.runState = .idle; $0.needs = nil; $0.secret = nil; $0.activity = nil; $0.workingSince = nil; $0.updatedAt = Self.now }
+        update(tid) { $0.runState = .idle; $0.needs = nil; $0.secret = nil; $0.server = nil; $0.activity = nil; $0.workingSince = nil; $0.updatedAt = Self.now }
     }
 
     private func rewound(_ tid: String, restoreFiles: Bool) {
@@ -641,7 +643,25 @@ final class MockHost: Backend {
         }
     }
 
+    /// What a server asks, picked or closed, as the Mac does it.
+    private func answerServer(_ tid: String, _ rid: String, _ answer: [String: ServerValue]?, id: String?) {
+        guard let ask = thread(tid)?.server, ask.requestId == rid else { return refuse(id, .conflict, "Already answered") }
+        let picked = ask.form.fields.flatMap(\.choices).first { c in answer?.values.contains { $0.has(c.value) } == true }
+        let no = answer == nil || picked?.no == true
+        ack(id, after: 0.3)
+        later(0.4) { [weak self] in
+            guard let self else { return }
+            self.put(tid, TItem(id: "r\(rid)", seq: 0, body: .notice(DemoServerAsk.closed(self.platform))), keepID: true)
+            self.append(tid, .notice(DemoServerAsk.said(answer == nil ? "not answered, nothing done" : picked?.title ?? "answered")))
+            self.update(tid) { $0.server = nil; $0.needs = nil; $0.runState = .working; $0.workingSince = Self.now; $0.activity = "Thinking" }
+            self.later(2) { [weak self] in
+                self?.finish(tid, with: no ? "It wasn't sent. The draft is still there if you want to change it." : "Sent. I'll watch for the hut's answer.", took: 41)
+            }
+        }
+    }
+
     private func answer(_ tid: String, _ rid: String, _ response: AnswerResponse, id: String?) {
+        if case .server(let given) = response { return answerServer(tid, rid, given, id: id) }
         if case .secret(let value) = response {
             return answerSecret(tid, rid, given: value != nil, empty: value?.reveal().isEmpty == true, id: id)
         }
@@ -992,6 +1012,8 @@ final class MockHost: Backend {
             t(DemoSecret.thread, "Hut forecasts on the trail map", "p-mobile", "claude-code", "claude-opus-5-5", .needsYou,
               needs: Needs(kind: .question, text: DemoSecret.waiting(DemoSecret.name, platform)), section: .inbox,
               branch: "feat/hut-weather", worktree: true, ago: 18, add: 37, del: 2),
+            t(DemoServerAsk.thread, "Book the huts for July", "p-mobile", "claude-code", "claude-opus-5-5", .needsYou,
+              needs: Needs(kind: .question, text: DemoServerAsk.waiting(platform)), section: .inbox, branch: nil, ago: 21),
             t("t-vite", "Upgrade to Vite 7", "p-atlas", "opencode", "kimi-k3", .failed,
               needs: Needs(kind: .failed, text: "Build failed: 3 type errors"), section: .inbox, branch: "chore/vite-7",
               worktree: true, ago: 31, add: 120, del: 96),
@@ -1098,6 +1120,15 @@ final class MockHost: Backend {
         add(id, tool(.edit, "Edit", "app/map/HutPin.tsx", add: 8, del: 2))
         add(id, .assistant(text: "The pins have room for tomorrow's high, low and wind. The forecast service wants a key with every request, so I'm asking you for it. It stays in a private file and never goes into the repository.", streaming: false))
         askForSecret(id, "secret-demo-1", DemoSecret.name, DemoSecret.why)
+
+        // A connection asks before it sends something
+        id = DemoServerAsk.thread
+        add(id, .user(text: "Ask Glacier Hut for two bunks, 18 to 20 July.", images: 0), at: now - 22 * m)
+        add(id, .assistant(text: "The hut takes bookings by mail. I've written it, and Gmail asks you before it goes.", streaming: false))
+        items[id, default: []].append(TItem(id: "r\(DemoServerAsk.ask.requestId)", seq: nextSeq(id), body: .notice(DemoServerAsk.waiting(platform))))
+        if Self.features.contains(MacFeature.serverAnswer.rawValue), let i = threads.firstIndex(where: { $0.id == id }) {
+            threads[i].server = DemoServerAsk.ask
+        }
 
         // Plan
         id = "t-settings"

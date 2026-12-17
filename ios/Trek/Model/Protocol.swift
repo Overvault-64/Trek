@@ -312,6 +312,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     /// It waits for a secret (`secret_answer`): the request, to give it from here. From a Trek
     /// that can't take one, what its `needs` says (`SecretWords.tidied`).
     var secret: SecretAsk? = nil
+    /// A server its agent called asks the person something first (`server_answer`).
+    var server: ServerAsk? = nil
 }
 
 /// The approval behind a row's `needs`.
@@ -1067,6 +1069,8 @@ nonisolated enum AnswerResponse {
     /// A secret the agent asked for; nil declines. It goes only over an encrypted link
     /// (`HostLink.request`), and is never held for later.
     case secret(SecretValue?)
+    /// What was picked or filled in on a server's card, by the server's names; nil closes it.
+    case server([String: ServerValue]?)
 
     var json: [String: Any] {
         switch self {
@@ -1077,6 +1081,8 @@ nonisolated enum AnswerResponse {
             ["kind": "plan", "approve": approve, "feedback": feedback ?? NSNull()]
         case .secret(let value):
             value.map { ["kind": "secret", "value": $0.reveal()] } ?? ["kind": "secret"]
+        case .server(let answer):
+            answer.map { ["kind": "server", "answer": $0.mapValues(\.json)] } ?? ["kind": "server"]
         }
     }
 }
@@ -1131,12 +1137,12 @@ nonisolated enum ClientMessage {
     /// `text`: the message as shown, so one that went out meanwhile isn't touched.
     case queueAction(threadId: String, index: Int, reset: Bool, text: String, edit: String?)
     case queueSend(threadId: String, index: Int, text: String)
-    case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?)
+    case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?, long: LongPicture.Part? = nil)
     case backgroundOutput(threadId: String, taskId: String)
     case stopBackground(threadId: String, taskId: String)
     case icon(agent: String?, projectId: String?)
     /// One of a note's pictures (`attachments/…`), fitting `maxPx` a side.
-    case noteAsset(noteId: String, path: String, maxPx: Int?)
+    case noteAsset(noteId: String, path: String, maxPx: Int?, long: LongPicture.Part? = nil)
     /// Keep a photo (a base64 JPEG) with the notes; the Mac answers with its link.
     case addNoteImage(noteId: String, data: String, name: String?)
     /// `length` bytes from `offset` of a file kept with the notes (`attachments/…`), as it is.
@@ -1148,7 +1154,7 @@ nonisolated enum ClientMessage {
     case updatePhone(version: String?)
     /// A file the thread names (`media`): an image fitting `maxPx`, or `length` bytes of a video
     /// from `offset`.
-    case media(threadId: String, path: String, maxPx: Int?, offset: Int64, length: Int?)
+    case media(threadId: String, path: String, maxPx: Int?, offset: Int64, length: Int?, long: LongPicture.Part? = nil)
     /// What fills the thread's context window (`context_card`).
     case contextCard(threadId: String)
     /// Which files undoing, retrying or rewinding would put back (`turn_preview`).

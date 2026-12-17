@@ -621,6 +621,10 @@ pub enum Prompt {
     /// or from a paired device over its own connection (`secret_answer`), the value going one
     /// way only, to the computer that asked.
     Secret { name: String, why: String },
+    /// What a remote server asks the person before it does what the agent called it for
+    /// (`mcp_remote::Asks`). The agent has no part in it: it's answered in its card or on a
+    /// paired device, and a plain decision is only ever a no.
+    Server(trek_core::server_form::ServerForm),
 }
 
 impl Prompt {

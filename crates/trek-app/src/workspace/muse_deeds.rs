@@ -2290,7 +2290,7 @@ impl Workspace {
             (Some(Prompt::Plan(_)), _) => {
                 return Err(format!("{name} has a plan to review: give plan."));
             }
-            (Some(Prompt::Secret { .. }) | None, _) => {
+            (Some(Prompt::Secret { .. } | Prompt::Server(_)) | None, _) => {
                 return Err(format!(
                     "{} That's answered only {}: trek://thread/{id}.",
                     nothing(),

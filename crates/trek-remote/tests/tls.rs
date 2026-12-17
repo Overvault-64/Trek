@@ -233,3 +233,43 @@ async fn signing_in_on_the_phone_is_announced_over_tls() {
     let refused = said("error", Some(begin)).await;
     assert_eq!(refused["message"], "This Mac can't sign in from a phone");
 }
+
+/// A phone that goes while it waits for a sign-in's page: the Mac hears that nobody waits.
+#[tokio::test]
+async fn a_phone_that_goes_stops_waiting_for_its_sign_in() {
+    let identity = TlsIdentity::generate("Test Mac").unwrap();
+    let mut config = ServerConfig::new(HostInfo {
+        id: "h".into(),
+        name: "Test Mac".into(),
+        version: "0".into(),
+    });
+    config.bind = "127.0.0.1:0".parse().unwrap();
+    config.tls = Some(identity.clone());
+    config.features = feature::ALL.iter().map(|f| f.to_string()).collect();
+    let (host, requests) = ChannelHost::new();
+    let handle = RemoteServer::start(config, Arc::new(host)).await.unwrap();
+    let offer = handle.pairing_offer();
+    let mut ws = connect_pinned(&handle, &identity.fingerprint)
+        .await
+        .unwrap();
+    for said in [
+        json!({"type": "pair", "id": "1", "protocol": 1, "code": offer.code, "device_id": "d1", "device_name": "iPhone"}),
+        json!({"type": "phone_sign_in", "id": "2", "step": "begin", "ask": {"action": "sign_in", "name": "linear"}}),
+    ] {
+        ws.send(Message::text(said.to_string())).await.unwrap();
+        // Paired first: what follows is read once that's answered.
+        let frame = tokio::time::timeout(Duration::from_millis(500), ws.next());
+        let _ = frame.await;
+    }
+    // The snapshot it asks for first is refused: what's next waits for that.
+    let mut reply = loop {
+        let next = tokio::time::timeout(Duration::from_secs(5), requests.recv());
+        if let HostRequest::PhoneSignIn { reply, .. } = next.await.unwrap().unwrap() {
+            break reply;
+        }
+    };
+    assert!(!reply.is_closed());
+    drop(ws);
+    (tokio::time::timeout(Duration::from_secs(5), reply.closed()).await)
+        .expect("nobody waits for it");
+}

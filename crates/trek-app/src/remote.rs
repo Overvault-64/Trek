@@ -1892,6 +1892,36 @@ impl Workspace {
             }
             return Ok(());
         }
+        // What a server asks the person (`server_answer`): its own choices or nothing, and no
+        // other kind of answer reaches it.
+        let asks = matches!(prompt, Some(trek_agents::Prompt::Server(_)));
+        if asks || matches!(req.response, tr::AnswerResponse::Server { .. }) {
+            let tr::AnswerResponse::Server { answer } = req.response else {
+                return Err(tr::HostError::bad_request(
+                    "That answer doesn't fit the request",
+                ));
+            };
+            if !asks {
+                return Err(tr::HostError::bad_request(
+                    "That answer doesn't fit the request",
+                ));
+            }
+            let Some(answer) = answer else {
+                self.respond(&id, &req.request_id, trek_agents::Decision::Deny, cx);
+                return Ok(());
+            };
+            // "Always allow" is as lasting as a session's yes, and the same setting covers it.
+            let lasts = (self.server_form(&id, &req.request_id))
+                .is_some_and(|form| form.picks_lasting(&answer));
+            if lasts && !self.settings.mobile.session_approvals {
+                return Err(tr::HostError::bad_request(format!(
+                    "Allowing for longer than once from the phone is off on {} (Settings › Phone). Allow just this once, or turn it on there.",
+                    crate::words::words().this_computer
+                )));
+            }
+            return (self.server_answer(&id, &req.request_id, &answer, cx))
+                .map_err(tr::HostError::bad_request);
+        }
         let phone_response = req.response.clone();
         let mut response = req.response;
         if let (
@@ -2246,6 +2276,10 @@ impl Workspace {
                     kind: tr::NeedsKind::Question,
                     text: secret_elsewhere(name),
                 },
+                Some(trek_agents::Prompt::Server(form)) => tr::Needs {
+                    kind: tr::NeedsKind::Question,
+                    text: server_elsewhere(form),
+                },
                 // The words the Mac's own row says after "Waiting:".
                 None => tr::Needs {
                     kind: tr::NeedsKind::Approval,
@@ -2459,6 +2493,20 @@ impl Workspace {
                         name: name.clone(),
                         why: why.clone(),
                     }),
+                    _ => None,
+                })
+            }),
+            server: live.and_then(|l| {
+                l.permissions.iter().find_map(|p| match &p.prompt {
+                    Some(trek_agents::Prompt::Server(form)) => {
+                        let form = serde_json::to_value(form).ok()?;
+                        // Whole or not at all: nobody says yes to half a question.
+                        (form.to_string().len() <= MAX_SERVER_FORM).then(|| tr::ServerAsk {
+                            request_id: p.request_id.clone(),
+                            form,
+                            lasting: self.settings.mobile.session_approvals,
+                        })
+                    }
                     _ => None,
                 })
             }),
@@ -3609,6 +3657,23 @@ fn secret_closed(text: &str) -> Option<String> {
     ))
 }
 
+/// The most of a server's question a row carries.
+const MAX_SERVER_FORM: usize = 48 << 10;
+
+/// What an app that can't show a server's question says of it: who asks, and where to answer.
+fn server_elsewhere(form: &trek_core::server_form::ServerForm) -> String {
+    let (title, here) = (form.title(), crate::words::words().this_computer);
+    format!("{title}. Answer it on {here}.")
+}
+
+/// What that row says once the question is closed.
+fn server_closed(text: &str) -> Option<String> {
+    let here = crate::words::words().this_computer;
+    let title = text.strip_suffix(&format!(". Answer it on {here}."))?;
+    let (from, tool) = title.rsplit_once(" asks before ")?;
+    Some(format!("{from} asked before {tool} on {here}."))
+}
+
 /// What card `p` says on a phone: its detail, and what a yes for longer gives a bot, which the
 /// computer's card says beside its buttons.
 pub fn detail_for_phone(p: &crate::workspace::PendingPermission) -> String {
@@ -3661,6 +3726,10 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                 // Nothing to answer here: a secret is typed on the computer, into its own card.
                 Some(trek_agents::Prompt::Secret { name, .. }) => tr::ItemBody::Notice {
                     text: secret_elsewhere(name),
+                },
+                // Its card comes from the thread's row (`ThreadSummary::server`).
+                Some(trek_agents::Prompt::Server(form)) => tr::ItemBody::Notice {
+                    text: server_elsewhere(form),
                 },
             };
             (p.request_id.clone(), body)
@@ -3875,7 +3944,7 @@ fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::I
         (tr::ItemBody::Plan { state, .. }, _) => *state = tr::PlanState::Resolved,
         // A secret's card (`secret_elsewhere`): it no longer asks for anything.
         (tr::ItemBody::Notice { text }, _) => {
-            if let Some(closed) = secret_closed(text) {
+            if let Some(closed) = secret_closed(text).or_else(|| server_closed(text)) {
                 *text = closed;
             }
         }

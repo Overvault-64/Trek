@@ -107,29 +107,22 @@ struct NoteImageView: View {
 
     var body: some View {
         let source = image.viewer(noteID)
+        let long = loaded.map { source?.isLong($0) == true } ?? false
         Button(action: open) {
-            Group {
-                if let loaded {
-                    Image(uiImage: loaded)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: tallest, alignment: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Trek.border, lineWidth: 0.5))
-                        .transition(.opacity)
-                } else {
-                    placeholder(source == nil ? .onMac : failed ? .failed : .loading)
-                }
+            if let loaded {
+                ShownPicture(image: loaded, long: long, tallest: tallest)
+                    .transition(.opacity)
+            } else {
+                placeholder(source == nil ? .onMac : failed ? .failed : .loading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
         .disabled(source == nil || loaded == nil)
-        .accessibilityLabel(image.alt.isEmpty ? "Picture" : image.alt)
-        .accessibilityHint(loaded == nil ? "" : "Opens it full screen")
+        .pictureAccessibility(image.alt.isEmpty ? "Picture" : image.alt, long: long, opens: loaded != nil)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: source) {
             guard let source, model.serves(.noteImages, on: noteID) || source.isWeb else { return }
-            let got = await source.load(model, maxPx: Self.thumbPx)
+            let got = await source.load(model, maxPx: Self.thumbPx, long: .top)
             withAnimation(.easeOut(duration: 0.2)) {
                 loaded = got
                 failed = got == nil

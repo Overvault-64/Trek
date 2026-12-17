@@ -42,7 +42,7 @@ extension MockHost {
             }
             if gone { return deliver(.error(re: id, code: .conflict, message: "That message isn't queued any more")) }
             deliver(.ack(re: id, threadId: nil, text: nil))
-        case .attachment(let tid, let itemId, let index, let maxPx):
+        case .attachment(let tid, let itemId, let index, let maxPx, _):
             guard let (data, w, h) = DemoMac.attachment(index, maxPx: min(maxPx ?? 2048, 2048)) else { return }
             let a = Attachment(threadId: tid, itemId: itemId, index: index, mime: "image/jpeg", data: data.base64EncodedString(), width: w, height: h)
             deliver(.attachment(re: id, a), after: 0.25)
@@ -68,7 +68,7 @@ extension MockHost {
                 return deliver(.error(re: id, code: .notFound, message: "No icon for that"))
             }
             deliver(.icon(re: id, IconReply(agent: agent, projectId: projectId, hash: hash, png: png.base64EncodedString(), template: template)))
-        case .noteAsset(let noteId, let path, let maxPx):
+        case .noteAsset(let noteId, let path, let maxPx, _):
             guard let (data, w, h) = DemoMac.noteAsset(path, maxPx: min(maxPx ?? 2048, 2048)) else {
                 return deliver(.error(re: id, code: .notFound, message: "That picture isn't on the Mac any more"))
             }

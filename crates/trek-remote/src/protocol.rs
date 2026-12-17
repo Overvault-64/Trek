@@ -813,6 +813,13 @@ pub mod feature {
     /// screen starts one. Its question cards come in answers as `trek-html` pages that send
     /// their answer as the user's next message.
     pub const STUDY: &str = "study";
+    /// `ThreadSummary.server` and a `server` answer: what a remote server asks the person before
+    /// it does something (`from_here.rs`). An app without it shows the words that say to answer
+    /// on the computer.
+    pub const SERVER_ANSWER: &str = "server_answer";
+    /// `attachment`, `note_asset` and `media` take `long`: the part of a long picture to send
+    /// ([`super::LongPicture`]).
+    pub const LONG_PICTURES: &str = "long_pictures";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -854,7 +861,9 @@ pub mod feature {
         CONNECTIONS,
         PHONE_SIGN_IN,
         STUDY,
+        SERVER_ANSWER,
         QUEUE_SEND,
+        LONG_PICTURES,
     ];
 }
 
@@ -1094,6 +1103,12 @@ pub enum AnswerResponse {
     Secret {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<SecretValue>,
+    },
+    /// What the person picked or filled in on a server's card (feature `server_answer`), by the
+    /// server's own names; none closes the card, and nothing is done.
+    Server {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<serde_json::Map<String, serde_json::Value>>,
     },
 }
 
@@ -1521,6 +1536,10 @@ pub struct ThreadSummary {
     /// answer takes. `needs` says so in words too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<SecretAsk>,
+    /// A server its agent called asks the person something first (feature `server_answer`): what
+    /// a `server` answer is for. `needs` says so in words too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerAsk>,
 }
 
 /// Steps of a plan done, of all of them.

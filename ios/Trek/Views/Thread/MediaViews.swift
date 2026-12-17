@@ -150,19 +150,14 @@ nonisolated struct MediaLink: Hashable, Sendable {
 }
 
 extension AppModel {
-    /// A picture a thread names, fitting `maxPx` a side (`media`); kept a while in memory.
-    func mediaImage(_ tid: String, path: String, maxPx: Int) async -> UIImage? {
-        let key = "media:\(tid)/\(path)@\(maxPx)" as NSString
-        if let image = Attachments.cache.object(forKey: key) { return image }
-        guard serves(.media, on: tid) else { return nil }
-        let data: Data? = await withCheckedContinuation { c in
-            request(.media(threadId: tid, path: path, maxPx: maxPx, offset: 0, length: nil)) { reply in
-                if case .media(_, let m) = reply { c.resume(returning: Data(base64Encoded: m.bytesB64)) } else { c.resume(returning: nil) }
-            }
+    /// A picture a thread names, fitting `maxPx` a side (`long`: the part of a long one to have,
+    /// `maxPx` wide); kept a while in memory.
+    func mediaImage(_ tid: String, path: String, maxPx: Int, long: LongPicture.Part) async -> UIImage? {
+        guard serves(.media, on: tid) else { return Attachments.cache.object(forKey: "media:\(tid)/\(path)@\(maxPx)" as NSString) }
+        return await picture("media:\(tid)/\(path)@\(maxPx)",
+                             .media(threadId: tid, path: path, maxPx: maxPx, offset: 0, length: nil, long: long)) { reply in
+            if case .media(_, let m) = reply { (m.bytesB64, m.cut == true) } else { nil }
         }
-        guard let data, let image = await Attachments.decode(data) else { return nil }
-        Attachments.cache.setObject(image, forKey: key, cost: data.count)
-        return image
     }
 }
 
@@ -207,39 +202,28 @@ struct AnswerImage: View {
     private let tallest: CGFloat = 360
 
     private var reachable: Bool { picture.web != nil || model.serves(.media, on: threadID) }
+    private var long: Bool { loaded.map { source?.isLong($0) == true } ?? false }
 
     var body: some View {
         Button(action: open) {
-            Group {
-                if let loaded {
-                    Image(uiImage: loaded)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: tallest, alignment: .leading)
-                        // Its own proportions, whatever height it's offered: measured with no
-                        // limit, the frame alone took all of `tallest` (bars above and below a
-                        // wide shot), and gave it up again to the text beside it when laid out.
-                        .fixedSize(horizontal: false, vertical: true)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Trek.border, lineWidth: 0.5))
-                        .transition(.opacity)
-                } else {
-                    MediaPlaceholder(symbol: failed ? "photo.badge.exclamationmark" : "photo",
-                                     text: failed ? "Couldn't load \(picture.label)" : reachable ? nil : "\(picture.label) · on your Mac")
-                }
+            if let loaded {
+                ShownPicture(image: loaded, long: long, tallest: tallest)
+                    .transition(.opacity)
+            } else {
+                MediaPlaceholder(symbol: failed ? "photo.badge.exclamationmark" : "photo",
+                                 text: failed ? "Couldn't load \(picture.label)" : reachable ? nil : "\(picture.label) · on your Mac")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
         .disabled(loaded == nil)
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
         // Once it's here: there's nothing to keep of a placeholder.
         .pictureMenu(loaded == nil ? nil : source)
-        .accessibilityLabel(picture.label)
-        .accessibilityHint(loaded == nil ? "" : "Opens it full screen")
+        .pictureAccessibility(picture.label, long: long, opens: loaded != nil)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: source) {
             guard let source, reachable else { return }
-            let got = await source.load(model, maxPx: Self.thumbPx)
+            let got = await source.load(model, maxPx: Self.thumbPx, long: .top)
             withAnimation(.easeOut(duration: 0.2)) {
                 loaded = got
                 failed = got == nil

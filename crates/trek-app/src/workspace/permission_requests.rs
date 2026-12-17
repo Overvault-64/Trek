@@ -13,7 +13,6 @@ use crate::ipc::{Call, Reply};
 use gpui_kit::Context;
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use trek_agents::{AgentEvent, Command, Decision, Prompt};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction};
@@ -32,6 +31,13 @@ pub fn card_heading(agent: &str, request_id: &str, title: &str) -> String {
         true => title.to_string(),
         false => format!("{agent} wants to: {title}"),
     }
+}
+
+/// The id of a request that's Trek's own to ask: never one it gave before, in this run or an
+/// earlier one. A card drawn elsewhere (another computer, a phone) may outlive the run that asked,
+/// and its answer mustn't find another question under the same id.
+pub(super) fn new_id(prefix: &str) -> String {
+    format!("{prefix}{}", uuid::Uuid::new_v4().simple())
 }
 
 /// What the composer says when it keeps a message back from a secret's card.
@@ -148,6 +154,8 @@ fn note_for(request: &PendingPermission) -> Option<ReplyNote> {
         None => Some(ReplyNote::Declines),
         Some(Prompt::Questions(_)) => Some(ReplyNote::Answers),
         Some(Prompt::Plan(_)) if !request.after_turn => Some(ReplyNote::KeepsPlanning),
+        // One the agent no longer waits on stays up: the words go to the agent all the same.
+        Some(Prompt::Server(_)) if !request.after_turn => Some(ReplyNote::Declines),
         Some(Prompt::Secret { .. }) => Some(ReplyNote::SecretInCard),
         Some(_) => None,
     }
@@ -394,8 +402,7 @@ impl Workspace {
             )));
             return;
         }
-        static N: AtomicU64 = AtomicU64::new(0);
-        let request_id = format!("{ASK_PREFIX}{}", N.fetch_add(1, Ordering::Relaxed) + 1);
+        let request_id = new_id(ASK_PREFIX);
         // Requests whose turn ended took their cards with them: their replies go too.
         {
             let open: Vec<String> = self
@@ -609,6 +616,41 @@ mod tests {
             )),
             Some(ReplyNote::SecretInCard)
         );
+    }
+
+    /// Trek starts twice (two processes): no id of the first comes again in the second.
+    #[test]
+    fn an_id_never_comes_twice() {
+        const CHILD: &str = "TREK_TEST_GIVES_IDS";
+        let give = || (0..3).map(|_| new_id("trek-test-ask-")).collect::<Vec<_>>();
+        if std::env::var_os(CHILD).is_some() {
+            println!("\nids {}", give().join(" "));
+            return;
+        }
+        let started = || {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("workspace::permission_requests::tests::an_id_never_comes_twice")
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).into_owned();
+            let ids = said.lines().find_map(|l| l.strip_prefix("ids "));
+            let ids: Vec<String> = (ids.unwrap_or_else(|| panic!("no ids: {said}")).split(' '))
+                .map(str::to_string)
+                .collect();
+            ids
+        };
+        let mut all = [started(), started(), give()].concat();
+        assert_eq!(all.len(), 9);
+        for id in &all {
+            // Nor can one be guessed.
+            let own = id.strip_prefix("trek-test-ask-").expect("its prefix");
+            assert_eq!(uuid::Uuid::parse_str(own).unwrap().get_version_num(), 4);
+        }
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), 9, "{all:?}");
     }
 
     #[test]

@@ -79,6 +79,8 @@ struct Books {
     silent: bool,
     /// Say nothing about who signed in with a sign-in either.
     nameless: bool,
+    /// Take a new client from whoever asks, as Google doesn't and others do.
+    registers: bool,
 }
 
 struct Google {
@@ -89,6 +91,7 @@ struct Google {
 impl Drop for Google {
     fn drop(&mut self) {
         stand_in::google(None);
+        stand_in::another(None);
         mcp_catalog::with_trek_clients_for_tests(false);
     }
 }
@@ -229,13 +232,20 @@ fn answer(mut sock: std::net::TcpStream, me: &str, books: &Mutex<Books>) {
                 "oauth-authorization-server",
                 "accounts.google.com",
             ],
-        ) => ok(json!({
-            "issuer": format!("{me}/accounts.google.com"),
-            "authorization_endpoint": format!("{me}/accounts.google.com/o/oauth2/v2/auth"),
-            "token_endpoint": format!("{me}/oauth2.googleapis.com/token"),
-            "code_challenge_methods_supported": ["S256"],
-            "token_endpoint_auth_methods_supported": ["client_secret_post"],
-        })),
+        ) => {
+            let mut said = json!({
+                "issuer": format!("{me}/accounts.google.com"),
+                "authorization_endpoint": format!("{me}/accounts.google.com/o/oauth2/v2/auth"),
+                "token_endpoint": format!("{me}/oauth2.googleapis.com/token"),
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["client_secret_post"],
+            });
+            if books.registers {
+                said["registration_endpoint"] = format!("{me}/register").into();
+            }
+            ok(said)
+        }
+        ("POST", ["register"]) => ok(json!({ "client_id": "registered" })),
         ("POST", ["oauth2.googleapis.com", "token"]) => {
             let form: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
                 .into_owned()
@@ -1870,6 +1880,27 @@ fn a_sign_in_on_the_phone_can_end_early_or_start_over() {
         let old = finish(&trek, cx, first.attempt, answer_as(&first, MAYA, &[])).await;
         assert!(old.is_err(), "the one before is over");
 
+        // That one taken there as well: it keeps off both, and no other sign-in does.
+        let rx = ask(
+            &trek,
+            cx,
+            P::AnotherPort {
+                attempt: second.attempt,
+            },
+        );
+        let third = heard(&trek, cx, rx).await.unwrap().page.unwrap();
+        let port = |page: &tr::PhoneSignInPage| -> u16 {
+            let back = page.redirect.strip_prefix("http://127.0.0.1:").unwrap();
+            back.split('/').next().unwrap().parse().unwrap()
+        };
+        let both = vec![port(&first), port(&second)];
+        assert!(!both.contains(&port(&third)));
+        let kept_off = |trek: &Trek, cx: &TestAppContext, page: &tr::PhoneSignInPage| {
+            trek.read(cx, |ws, _| ws.ports_kept_off(page.attempt))
+        };
+        assert_eq!(kept_off(&trek, cx, &third), (both, vec![]));
+        let second = third;
+
         // Given up here while the phone's page is open and its answer is on its way.
         let key = new_sign_in(&trek, cx);
         trek.update(cx, |ws, cx| ws.cancel_account_sign_in(&key, cx));
@@ -1884,6 +1915,7 @@ fn a_sign_in_on_the_phone_can_end_early_or_start_over() {
         };
         let left = begin(&trek, cx, again()).await.page.unwrap();
         let page = begin(&trek, cx, again()).await.page.unwrap();
+        assert_eq!(kept_off(&trek, cx, &page), (vec![], vec![]));
         assert!(
             finish(&trek, cx, left.attempt, answer_as(&left, MAYA, &[]))
                 .await
@@ -1906,6 +1938,107 @@ fn a_sign_in_on_the_phone_can_end_early_or_start_over() {
         let rx = ask(&trek, cx, P::Begin { ask: remove });
         assert!(heard(&trek, cx, rx).await.is_err());
         assert_eq!(addresses(&trek, cx), [MAYA]);
+    });
+}
+
+/// What happens around a sign-in on a phone, and what doesn't: an app that's only switched on
+/// leaves it be, given up with its code on the way it says so, and a phone that's gone leaves
+/// nothing waiting for it.
+#[test]
+fn a_sign_in_on_the_phone_is_its_own() {
+    let _one = alone();
+    run(async |cx| {
+        let _google = Google::open();
+        let trek = common::open(cx);
+        use tr::ConnectionActionRequest as A;
+        use tr::PhoneSignInRequest as P;
+        add(&trek, cx, MAYA, &[]).await;
+        let again = || A::AccountSignIn {
+            name: "gmail".into(),
+        };
+
+        // Sheets is the account's already, whichever way it's switched on.
+        let page = begin(&trek, cx, again()).await.page.unwrap();
+        let sheets = (servers(&trek, cx).iter())
+            .find(|s| s.name.starts_with("googlesheets"))
+            .unwrap()
+            .name
+            .clone();
+        for on in [
+            A::AppOn {
+                name: "gmail".into(),
+                entry_id: "googlesheets".into(),
+                on: true,
+            },
+            A::SetOn {
+                name: sheets,
+                on: true,
+            },
+        ] {
+            assert_eq!(begin(&trek, cx, on).await.page, None);
+        }
+        let done = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(done.unwrap().why, None, "the one under way goes on");
+
+        // Given up here with the phone's code on its way.
+        let page = begin(&trek, cx, again()).await.page.unwrap();
+        let rx = ask(
+            &trek,
+            cx,
+            P::Finish {
+                attempt: page.attempt,
+                answer: answer_as(&page, MAYA, &[]),
+            },
+        );
+        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("gmail", cx));
+        let said = heard(&trek, cx, rx).await.unwrap();
+        assert_eq!(said.why.as_deref(), Some("The sign-in was cancelled."));
+
+        // The same account added once more is the one there is: signed in, not given up.
+        let page = begin(&trek, cx, add_google()).await.page.unwrap();
+        let done = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
+        assert_eq!(done.unwrap().why, None);
+        assert_eq!(addresses(&trek, cx), [MAYA]);
+
+        // The phone went before its page came: nothing is left waiting for it.
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        drop(rx);
+        let req = P::Begin { ask: again() };
+        trek.update(cx, |ws, cx| {
+            ws.remote_request(tr::HostRequest::PhoneSignIn { req, reply }, cx);
+            assert!(ws.mcp_sign_ins.values().any(McpSignIn::busy));
+        });
+        trek.wait(cx, "the sign-in to be given up", |ws| {
+            !ws.mcp_sign_ins.values().any(McpSignIn::busy)
+        })
+        .await;
+    });
+}
+
+/// A listed server that turns out to want a sign-in is kept back from agents while its page is
+/// open on the phone, as it is while this computer's browser has it.
+#[test]
+fn one_whose_page_is_on_the_phone_is_known_to_want_a_sign_in() {
+    let _one = alone();
+    run(async |cx| {
+        let google = Google::open();
+        google.books.lock().unwrap().registers = true;
+        stand_in::another(Some("mcp.linear.app"));
+        let trek = common::open_with(cx, |s| {
+            s.tools.mcp_servers.push(entry("linear").server());
+        });
+        assert!(!servers(&trek, cx)[0].needs_sign_in(), "not known yet");
+        let sign_in = tr::ConnectionActionRequest::SignIn {
+            name: "linear".into(),
+        };
+        let page = begin(&trek, cx, sign_in).await.page.expect("its page");
+        assert_eq!(asks(&page)["client_id"], "registered");
+        assert!(servers(&trek, cx)[0].needs_sign_in());
+        // Closed there, it still does.
+        let attempt = page.attempt;
+        let rx = ask(&trek, cx, tr::PhoneSignInRequest::Cancel { attempt });
+        assert!(heard(&trek, cx, rx).await.is_ok());
+        assert!(servers(&trek, cx)[0].needs_sign_in());
     });
 }
 

@@ -188,7 +188,8 @@ fn what_nobody_asked_for_needs_a_tap() {
                 thread_id: t(),
                 item_id: "i".into(),
                 index: 0,
-                max_px: None
+                max_px: None,
+                long: None
             }
         }),
         ask!(Media {
@@ -196,6 +197,7 @@ fn what_nobody_asked_for_needs_a_tap() {
                 thread_id: t(),
                 path: ".env".into(),
                 max_px: None,
+                long: None,
                 offset: 0,
                 length: None
             }
@@ -218,7 +220,8 @@ fn what_nobody_asked_for_needs_a_tap() {
             req: NoteAssetRequest {
                 note_id: "n".into(),
                 path: "a.png".into(),
-                max_px: None
+                max_px: None,
+                long: None
             }
         }),
         ask!(AddNoteImage {
@@ -472,6 +475,10 @@ fn what_an_agent_asks_the_person_is_never_answered_without_them() {
     }
     // What's typed only into Trek.
     assert_eq!(of(AnswerResponse::Secret { value: None }), Class::Never);
+    // What a server asks the person themselves.
+    for answer in [None, Some(Default::default())] {
+        assert_eq!(of(AnswerResponse::Server { answer }), Class::Never);
+    }
     let always = AlwaysAllowRequest {
         thread_id: t(),
         request_id: "r".into(),

@@ -29,8 +29,12 @@ pub enum Fit {
     /// A tile it fills: an image on a sent message (120 pt tall, 64 to 220 wide), the composer's
     /// strip, a watched video's frames, the viewer's filmstrip.
     Tile,
-    /// A picture in an answer: whole, within `md::IMAGE_MAX` (480×320 pt).
+    /// A picture in an answer: whole, within `md::IMAGE_MAX` (480×320 pt), or the top of a long
+    /// one.
     Answer,
+    /// The top of a long picture in a note, up to 720 pt across (the others there are drawn from
+    /// the file itself).
+    NoteTop,
 }
 
 /// The box an answer's picture fits in, in pixels: `md::IMAGE_MAX` at 2×, a Retina display's
@@ -42,12 +46,27 @@ const TILE_PX: (u32, u32) = (128, 240);
 /// A tile's copy is no longer than this on its long side (a panorama's would be, to be 240 px
 /// tall).
 const TILE_LONGEST: u32 = 1024;
+/// How wide the copy of a long picture's top is in a note, and as tall.
+const NOTE_PX: u32 = 1440;
+/// The longest side a whole picture keeps: what a GPU's textures go up to. A longer one isn't
+/// drawn at all, so it's scaled down to this.
+const WHOLE_LONGEST: u32 = 16_384;
 
 impl Fit {
     /// The size of the copy to keep of a picture `w`×`h` pixels: never larger than the picture.
+    /// Of a long one it's a copy of its top: as tall as it's wide, or for a tile twice that (the
+    /// narrowest is nearly that tall).
     pub fn pixels(self, (w, h): (u32, u32)) -> (u32, u32) {
+        if crate::long_picture::is_long((w, h)) {
+            return match self {
+                Fit::Answer => (w.min(ANSWER_PX.0), w.min(ANSWER_PX.0)),
+                Fit::NoteTop => (w.min(NOTE_PX), w.min(NOTE_PX)),
+                Fit::Tile => (w.min(TILE_PX.0), w.min(TILE_PX.0) * 2),
+            };
+        }
         let (w, h) = (w.max(1) as f32, h.max(1) as f32);
         let k = match self {
+            Fit::NoteTop => NOTE_PX as f32 / w.max(h),
             Fit::Answer => (ANSWER_PX.0 as f32 / w).min(ANSWER_PX.1 as f32 / h),
             Fit::Tile => (TILE_PX.0 as f32 / w)
                 .max(TILE_PX.1 as f32 / h)
@@ -123,8 +142,37 @@ impl Asset for Whole {
         path: Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
-        ImageAssetLoader::load(Resource::Path(path), cx)
+        let as_it_is = ImageAssetLoader::load(Resource::Path(path.clone()), cx);
+        async move {
+            match scaled_to(&path, WHOLE_LONGEST) {
+                Some(image) => Ok(image),
+                None => as_it_is.await,
+            }
+        }
     }
+}
+
+/// `path` decoded and scaled down to `longest` on its long side, if it's longer.
+fn scaled_to(path: &Path, longest: u32) -> Option<Arc<RenderImage>> {
+    let (w, h) = crate::image_preview::pixels_now(path)?;
+    if w.max(h) <= longest {
+        return None;
+    }
+    let picture = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    Some(as_drawn(picture.thumbnail(longest, longest).into_rgba8()))
+}
+
+/// Pixels as GPUI wants them (BGRA).
+fn as_drawn(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
+    for px in pixels.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
 }
 
 /// `path` decoded and scaled down to what `fit` needs, as GPUI wants its pixels (BGRA). Turned
@@ -137,17 +185,18 @@ fn small_copy(path: &Path, fit: Fit) -> anyhow::Result<Arc<RenderImage>> {
     let orientation = decoder.orientation()?;
     let mut picture = image::DynamicImage::from_decoder(decoder)?;
     picture.apply_orientation(orientation);
+    let (w, h) = fit.pixels((picture.width(), picture.height()));
+    if crate::long_picture::is_long((picture.width(), picture.height())) {
+        let wide = picture.width();
+        picture = picture.crop_imm(0, 0, wide, wide * h / w);
+    }
     let size = (picture.width(), picture.height());
-    let (w, h) = fit.pixels(size);
-    let mut pixels = if (w, h) == size {
+    let pixels = if (w, h) == size {
         picture.into_rgba8()
     } else {
         picture.thumbnail_exact(w, h).into_rgba8()
     };
-    for px in pixels.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+    Ok(as_drawn(pixels))
 }
 
 /// What a decoded picture weighs: its pixels, every frame.
@@ -310,14 +359,14 @@ pub fn whole(path: impl AsRef<Path>) -> Img {
 }
 
 /// The small copy of `path` that's already decoded, if one is: what the viewer draws under the
-/// whole picture while that is read. The answer's, sharper, before a tile's.
-pub fn decoded(path: &Path, cx: &App) -> Option<Img> {
+/// whole picture while that is read, and where it's drawn. The sharper ones before a tile's.
+pub fn decoded(path: &Path, cx: &App) -> Option<(Img, Fit)> {
     let pictures = cx.try_global::<Pictures>()?;
     let path: Arc<Path> = path.into();
-    [Fit::Answer, Fit::Tile]
+    [Fit::NoteTop, Fit::Answer, Fit::Tile]
         .into_iter()
         .find(|fit| pictures.small.contains(&(path.clone(), *fit)))
-        .map(|fit| picture(path, fit))
+        .map(|fit| (picture(path, fit), fit))
 }
 
 /// The viewer closed: its whole pictures go.
@@ -379,7 +428,7 @@ pub fn held(cx: &App) -> String {
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: that would bring GPUI's own `test` attribute in over the standard one.
-    use super::{Fit, Held, IN_USE, SMALL_CAP, idle_pictures, small_copy, used, weight};
+    use super::{Fit, Held, IN_USE, SMALL_CAP, idle_pictures, scaled_to, small_copy, used, weight};
     use crate::budget::ByteLru;
     use gpui_kit::{DevicePixels, RenderImage, size};
     use std::sync::Arc;
@@ -397,7 +446,7 @@ mod tests {
         // A Retina screenshot in an answer: down to the 960×640 box, in its own proportions.
         assert_eq!(Fit::Answer.pixels((3000, 2000)), (960, 640));
         assert_eq!(Fit::Answer.pixels((2880, 1800)), (960, 600));
-        assert_eq!(Fit::Answer.pixels((1000, 4000)), (160, 640));
+        assert_eq!(Fit::Answer.pixels((1179, 2556)), (295, 640));
         // 24 MB decoded becomes 2.4.
         let (w, h) = Fit::Answer.pixels((3000, 2000));
         assert!(w as usize * h as usize * 4 <= SMALL_CAP / 3);
@@ -407,12 +456,61 @@ mod tests {
         // A tile's copy is 240 px tall, which fills the 120 pt tile at 2×...
         assert_eq!(Fit::Tile.pixels((3000, 2000)), (360, 240));
         // ...and, of a tall picture, 128 px wide, which fills the narrowest (64 pt).
-        assert_eq!(Fit::Tile.pixels((1000, 4000)), (128, 512));
+        assert_eq!(Fit::Tile.pixels((1000, 2500)), (128, 320));
         // A panorama's stops at 1024 px long, not 240 px tall whatever its width.
         assert_eq!(Fit::Tile.pixels((20000, 1000)), (1024, 51));
         // Nothing has a side of no pixels.
         assert_eq!(Fit::Answer.pixels((0, 0)), (1, 1));
         assert_eq!(Fit::Tile.pixels((5000, 1)), (1024, 1));
+    }
+
+    #[test]
+    fn a_long_pictures_copy_is_of_its_top_at_the_width_its_drawn() {
+        assert_eq!(Fit::Answer.pixels((1440, 8686)), (960, 960));
+        assert_eq!(Fit::Answer.pixels((390, 11716)), (390, 390));
+        assert_eq!(Fit::Tile.pixels((1440, 8686)), (128, 256));
+        assert_eq!(Fit::NoteTop.pixels((2880, 20000)), (1440, 1440));
+        // Kept, as the others are.
+        assert!(1440 * 1440 * 4 <= SMALL_CAP);
+        let dir = std::env::temp_dir().join(format!("trek-long-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("page.png");
+        // Red down to its width, blue from there on.
+        image::RgbImage::from_fn(300, 1200, |_, y| {
+            image::Rgb(if y < 300 { [255, 0, 0] } else { [0, 0, 255] })
+        })
+        .save(&path)
+        .unwrap();
+        let top = small_copy(&path, Fit::Answer).unwrap();
+        assert_eq!(top.size(0), size(DevicePixels(300), DevicePixels(300)));
+        let bytes = top.as_bytes(0).unwrap();
+        assert!(
+            bytes.chunks(4).all(|px| px == [0, 0, 255, 255]),
+            "its top alone"
+        );
+        let tile = small_copy(&path, Fit::Tile).unwrap();
+        assert_eq!(tile.size(0), size(DevicePixels(128), DevicePixels(256)));
+        let bytes = tile.as_bytes(0).unwrap();
+        assert_eq!(
+            (&bytes[..4], &bytes[bytes.len() - 4..]),
+            (&[0, 0, 255, 255][..], &[255, 0, 0, 255][..])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_whole_picture_too_long_for_a_texture_is_scaled_down_to_one() {
+        let dir = std::env::temp_dir().join(format!("trek-longest-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("page.png");
+        image::RgbImage::from_pixel(40, 800, image::Rgb([255, 0, 0]))
+            .save(&path)
+            .unwrap();
+        assert!(scaled_to(&path, 800).is_none(), "as it is");
+        let small = scaled_to(&path, 400).unwrap();
+        assert_eq!(small.size(0), size(DevicePixels(20), DevicePixels(400)));
+        assert_eq!(&small.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

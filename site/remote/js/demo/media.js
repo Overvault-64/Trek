@@ -38,14 +38,26 @@ function fit(w, h, px) {
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 }
 
-/** A picture drawn at `w` × `h` by `draw(g, w, h)`, as a JPEG: `{ data, width, height, bytes }`. */
-async function picture(w, h, draw) {
+/**
+ * How a `W` × `H` picture is sent for `msg` (`max_px`, `long`), as Trek sends one: `[w, h, tall]`,
+ * `tall` being how high it's drawn, more than `h` where only a long one's top goes (`cut`).
+ */
+export function sent(W, H, msg) {
+  const px = Math.min(msg.max_px || 2048, 2048);
+  if (!msg.long || W < 240 || H <= W * 2.6) return [...fit(W, H, px), null];
+  const k = Math.min(1, px / W, msg.long === 'whole' ? Math.min(16000 / H, Math.sqrt(12e6 / (W * H))) : 1);
+  const [w, tall] = [Math.round(W * k), Math.round(H * k)];
+  return msg.long === 'top' ? [w, w, tall] : [w, tall, null];
+}
+
+/** A picture drawn at `w` × `h` by `draw(g, w, h)`, as a JPEG: `{ data, width, height, bytes }`; of one `tall` pixels high, its top. */
+async function picture(w, h, draw, tall) {
   const canvas = new OffscreenCanvas(w, h);
   const g = canvas.getContext('2d');
-  draw(g, w, h);
+  draw(g, w, tall || h);
   const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.84 });
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  return { data: base64(bytes), width: w, height: h, bytes };
+  return { data: base64(bytes), width: w, height: h, bytes, ...(tall ? { cut: true } : {}) };
 }
 
 function roundRect(g, x, y, w, h, r) {
@@ -216,6 +228,27 @@ function settingsShot(g, w, h) {
   });
 }
 
+/** A whole page, from its heading to its footer: what an agent's full-length screenshot is. */
+function fullPage(g, w, h) {
+  const u = w / 1440;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = '#1a1a1c';
+  g.font = `700 ${64 * u}px system-ui, sans-serif`;
+  g.fillText('Rate limits, per account', 120 * u, 220 * u);
+  for (let y = 320, i = 1; y * u < h - 200 * u; y += 420, i++) {
+    g.fillStyle = '#eff2f7';
+    roundRect(g, 120 * u, y * u, 1200 * u, 340 * u, 20 * u);
+    g.fillStyle = '#1a1a1c';
+    g.font = `650 ${40 * u}px system-ui, sans-serif`;
+    g.fillText(`Section ${i}`, 170 * u, (y + 90) * u);
+    g.fillStyle = '#b9c2d0';
+    for (let l = 0; l < 4; l++) roundRect(g, 170 * u, (y + 140 + l * 44) * u, (1050 - ((l * 211 + i * 97) % 420)) * u, 16 * u, 8 * u);
+  }
+  g.fillStyle = '#1a1a1c';
+  g.fillRect(0, h - 120 * u, w, 120 * u);
+}
+
 /** One frame of the clip: the page, the flash of the light Settings sliding by as it loads. */
 function clipFrame(t) {
   return (g, w, h) => {
@@ -239,18 +272,18 @@ function clipFrame(t) {
 }
 
 /** A photo a message carries, fitting `px`: the one sent (once the demo keeps them), else a drawn one. */
-async function photo(demo, threadId, itemId, index, px) {
-  const sent = demo.images?.get(`${threadId}/${itemId}`)?.[index];
-  if (sent) {
-    const bitmap = await createImageBitmap(new Blob([bytesOf(sent.data)], { type: sent.mime }));
-    const [w, h] = fit(bitmap.width, bitmap.height, px);
-    const shot = await picture(w, h, (g) => g.drawImage(bitmap, 0, 0, w, h));
+async function photo(demo, threadId, itemId, index, msg) {
+  const given = demo.images?.get(`${threadId}/${itemId}`)?.[index];
+  if (given) {
+    const bitmap = await createImageBitmap(new Blob([bytesOf(given.data)], { type: given.mime }));
+    const [w, h, tall] = sent(bitmap.width, bitmap.height, msg);
+    const shot = await picture(w, h, (g, dw, dh) => g.drawImage(bitmap, 0, 0, dw, dh), tall);
     bitmap.close();
     return shot;
   }
   const [W, H, draw] = index === 0 ? [1170, 2532, ciScreenshot] : index === 1 ? [1600, 1200, flakyChart] : [1600, 1067, ridge(index)];
-  const [w, h] = fit(W, H, px);
-  return picture(w, h, draw);
+  const [w, h, tall] = sent(W, H, msg);
+  return picture(w, h, draw, tall);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -353,21 +386,21 @@ function mimeOf(name) {
 export default {
   async attachment(msg, demo) {
     const item = demo.transcripts[msg.thread_id]?.find((i) => i.id === msg.item_id);
-    const sent = demo.images?.get(`${msg.thread_id}/${msg.item_id}`);
+    const given = demo.images?.get(`${msg.thread_id}/${msg.item_id}`);
     // Drawn ones for a message the demo doesn't know as having photos (a page testing it says so).
-    const count = sent?.length ?? (item?.images || 8);
+    const count = given?.length ?? (item?.images || 8);
     if (!(msg.index >= 0 && msg.index < count)) throw fail('not_found', 'That message has no such image');
     await wait(150 + msg.index * 120);
-    const shot = await photo(demo, msg.thread_id, msg.item_id, msg.index, Math.min(msg.max_px || 2048, 2048));
-    return { type: 'attachment', thread_id: msg.thread_id, item_id: msg.item_id, index: msg.index, mime: 'image/jpeg', data: shot.data, width: shot.width, height: shot.height };
+    const shot = await photo(demo, msg.thread_id, msg.item_id, msg.index, msg);
+    return { type: 'attachment', thread_id: msg.thread_id, item_id: msg.item_id, index: msg.index, mime: 'image/jpeg', data: shot.data, width: shot.width, height: shot.height, ...(shot.cut ? { cut: true } : {}) };
   },
 
   async media(msg, demo) {
     const path = msg.path || '';
-    const sent = [...(demo.uploads?.values() || [])].find((u) => u.path === path);
-    if (sent) {
-      if (!sent.bytes) throw fail('not_found', 'The demo kept only its name: it was too big to keep');
-      return piece(msg, sent.bytes, mimeOf(sent.name));
+    const upload = [...(demo.uploads?.values() || [])].find((u) => u.path === path);
+    if (upload) {
+      if (!upload.bytes) throw fail('not_found', 'The demo kept only its name: it was too big to keep');
+      return piece(msg, upload.bytes, mimeOf(upload.name));
     }
     if (/\.(mp4|m4v|mov|webm)$/i.test(path)) {
       const made = await recordClip();
@@ -375,11 +408,11 @@ export default {
     }
     if (/\.(png|jpe?g|gif|webp)$/i.test(path)) {
       const frame = path.match(/f(\d+)\.jpg$/i);
-      const [W, H, draw] = frame ? [640, 400, clipFrame(Number(frame[1]) * 0.6)] : /settings/i.test(path) ? [1600, 1000, settingsShot] : /hit|chart|rate/i.test(path) ? [1600, 1000, hitRate] : [1600, 1067, ridge(path.length)];
-      const [w, h] = fit(W, H, msg.max_px || Math.max(W, H));
+      const [W, H, draw] = /full-page/i.test(path) ? [1440, 8686, fullPage] : frame ? [640, 400, clipFrame(Number(frame[1]) * 0.6)] : /settings/i.test(path) ? [1600, 1000, settingsShot] : /hit|chart|rate/i.test(path) ? [1600, 1000, hitRate] : [1600, 1067, ridge(path.length)];
+      const [w, h, tall] = msg.max_px ? sent(W, H, msg) : [W, H, null];
       await wait(200);
-      const shot = await picture(w, h, draw);
-      if (msg.max_px) return { type: 'media', thread_id: msg.thread_id, path, mime: 'image/jpeg', offset: 0, total: shot.bytes.length, bytes_b64: shot.data, width: w, height: h };
+      const shot = await picture(w, h, draw, tall);
+      if (msg.max_px) return { type: 'media', thread_id: msg.thread_id, path, mime: 'image/jpeg', offset: 0, total: shot.bytes.length, bytes_b64: shot.data, width: w, height: h, ...(shot.cut ? { cut: true } : {}) };
       return piece(msg, shot.bytes, 'image/jpeg');
     }
     throw fail('not_found', 'That file isn’t part of this thread');

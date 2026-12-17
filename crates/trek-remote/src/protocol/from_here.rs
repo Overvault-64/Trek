@@ -21,6 +21,24 @@ pub struct SecretAsk {
     pub why: String,
 }
 
+/// A thread waits for the person's answer to what a remote server asks before it does something
+/// (`ThreadSummary::server`, feature `server_answer`, Trek 0.4.82): the request a `server` answer
+/// goes to. The row's `needs` says it in words, for clients that can't show it, which answer
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerAsk {
+    pub request_id: String,
+    /// What the card shows: `{from, account?, tool, message, fields, again?}`, as
+    /// docs/MOBILE.md has it. All of it: a question too long to send whole isn't offered.
+    pub form: serde_json::Value,
+    /// Whether a choice kept at the server ("Always allow …") may be picked from a paired device.
+    #[serde(default)]
+    pub lasting: bool,
+}
+
+/// The first Trek whose threads' servers are answered from another computer (`server_answer`).
+pub const SERVER_ANSWER_SINCE: &str = "0.4.82";
+
 /// A secret's value on its way to the computer that asked for it. It prints as `…` wherever a
 /// message is formatted (a log line, a test's failure), and is never kept by either end's
 /// protocol code: the host hands it to the thread's private file and lets go.

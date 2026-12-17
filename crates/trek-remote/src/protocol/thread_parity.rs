@@ -139,6 +139,9 @@ pub struct MediaRequest {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_px: Option<u32>,
+    /// With `max_px`: the part of a long picture to have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<super::LongPicture>,
     #[serde(default)]
     pub offset: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -164,6 +167,9 @@ pub struct Media {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// Only the top of it, as asked ([`super::LongPicture::Top`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 impl Media {

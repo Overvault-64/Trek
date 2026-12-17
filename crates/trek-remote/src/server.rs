@@ -1857,10 +1857,13 @@ async fn worker<H: RemoteHost>(
                 let (host, done) = (host.clone(), done.clone());
                 tokio::spawn(async move {
                     let query = msg.is_query();
-                    let _ = done.send(Done::Reply {
-                        envelope: call(&*host, re, msg, &done).await,
-                        query,
-                    });
+                    // A sign-in's page is for who asked: once they're gone the Mac hears so.
+                    let theirs = matches!(msg, ClientMessage::PhoneSignIn(_));
+                    let envelope = tokio::select! {
+                        envelope = call(&*host, re, msg, &done) => envelope,
+                        () = done.closed(), if theirs => return,
+                    };
+                    let _ = done.send(Done::Reply { envelope, query });
                 });
                 continue;
             }

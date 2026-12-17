@@ -336,6 +336,9 @@ impl Workspace {
                         } => {
                             this.mcp_sign_ins.remove(&key);
                             this.mcp_asks.remove(&key);
+                            // Before what it's put into: the connection may go, as one the
+                            // account had already, which isn't the sign-in given up.
+                            this.phone_is_done(&key);
                             let came = SignedIn {
                                 family: ask.family,
                                 key: kept,

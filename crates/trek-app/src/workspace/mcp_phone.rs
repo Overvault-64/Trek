@@ -7,10 +7,11 @@
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 use trek_agents::mcp_oauth::{self, Back, PhoneAnswer, SignIn};
+use trek_core::mcp_catalog::{self, Entry};
 use trek_remote as tr;
 
 use super::Workspace;
-use super::mcp::{McpSignIn, from_phone, next_sign_in};
+use super::mcp::{McpSignIn, from_phone, needs_its_account, next_sign_in};
 
 /// A sign-in's page, for whichever browser it's opened in.
 pub(super) struct SignInPage {
@@ -41,13 +42,18 @@ pub(super) struct PhoneSide {
     attempt: Option<u64>,
     /// The port it comes back to, there.
     port: Option<u16>,
+    /// The ports something else had there, when it was begun at those.
+    taken: Vec<u16>,
     answer: Option<PhoneAnswer>,
-    /// The phone gave the answer, and waits for how it went.
+    /// The phone gave the answer, and waits for how it went. Dropped when it's given up.
     over: Option<oneshot::Sender<()>>,
 }
 
 /// What's said of a sign-in whose page was closed on the phone, where it isn't just put away.
 const CLOSED: &str = "Its page was closed before you signed in.";
+
+/// What a phone that gave its answer hears when the sign-in was given up before that counted.
+const CANCELLED: &str = "The sign-in was cancelled.";
 
 /// What a sign-in that begins leads to, once that's known: what it goes by, none when nothing
 /// needed one, or why it couldn't begin.
@@ -92,10 +98,17 @@ impl Workspace {
         true
     }
 
-    /// The sign-in `key` is over, or is given up: a phone has no more to do with it.
+    /// The sign-in `key` is over, however it went: a phone that waits for that hears so.
     pub(super) fn phone_is_done(&mut self, key: &str) {
+        if let Some(over) = self.phone_lets_go(key).and_then(|side| side.over) {
+            let _ = over.send(());
+        }
+    }
+
+    /// The sign-in `key` is given up: a phone has no more to do with it.
+    pub(super) fn phone_lets_go(&mut self, key: &str) -> Option<PhoneSide> {
         from_phone(key, Some(false));
-        self.mcp_phone.remove(key);
+        self.mcp_phone.remove(key)
     }
 
     fn on_phone(&self, attempt: u64) -> Option<String> {
@@ -104,8 +117,24 @@ impl Workspace {
             .map(|(key, _)| key.clone())
     }
 
+    /// The ports the sign-in `attempt` keeps off, as the phone has them taken, and those any
+    /// sign-in begun now would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ports_kept_off(&self, attempt: u64) -> (Vec<u16>, Vec<u16>) {
+        let side = self.on_phone(attempt).and_then(|k| self.mcp_phone.get(&k));
+        let its = side.map(|s| s.taken.clone()).unwrap_or_default();
+        (its, self.phone_ports_taken.clone())
+    }
+
+    /// Whether switching app `entry` of `name`'s account on asks its vendor for more.
+    fn app_asks(&self, name: &str, entry: &Entry) -> bool {
+        self.account_of(name).is_some_and(|(family, account)| {
+            family.setup().is_some() && account.app(entry).is_some_and(|a| !a.signed_in)
+        })
+    }
+
     /// Make way for a phone's sign-in by `ask`: one a phone has already gives way to it, one open
-    /// here (or with a code out) doesn't.
+    /// here (or with a code out) doesn't. What's only switched on has nothing to make way for.
     fn make_way(
         &mut self,
         ask: &tr::ConnectionActionRequest,
@@ -113,10 +142,21 @@ impl Workspace {
     ) -> tr::HostResult<()> {
         use tr::ConnectionActionRequest as A;
         let name = match ask {
-            A::SignIn { name }
-            | A::SetOn { name, .. }
-            | A::AppOn { name, .. }
-            | A::AccountSignIn { name } => name.clone(),
+            A::SignIn { name } | A::AccountSignIn { name } => name.clone(),
+            A::SetOn { name, .. } => {
+                let servers = &self.settings.tools.mcp_servers;
+                let entry = (servers.iter().find(|s| s.name == *name)).and_then(needs_its_account);
+                match entry.is_some_and(|e| self.app_asks(name, e)) {
+                    true => name.clone(),
+                    false => return Ok(()),
+                }
+            }
+            A::AppOn { name, entry_id, .. } => {
+                match mcp_catalog::by_id(entry_id).is_some_and(|e| self.app_asks(name, e)) {
+                    true => name.clone(),
+                    false => return Ok(()),
+                }
+            }
             // A new one, or one that starts over by itself.
             _ => return Ok(()),
         };
@@ -168,8 +208,10 @@ impl Workspace {
                     let _ = reply.send(Err(over()));
                     return;
                 };
-                let taken = self.mcp_phone.get(&key).and_then(|s| s.port);
-                self.phone_ports_taken.extend(taken);
+                // For this sign-in alone: they're free on this computer, and next time there too.
+                self.phone_ports_taken = (self.mcp_phone.get(&key))
+                    .map(|s| s.taken.iter().copied().chain(s.port).collect())
+                    .unwrap_or_default();
                 let again = self.sign_in_started_by(cx, |this, cx| {
                     if this.mcp_asks.contains_key(&key) {
                         return this.retry_account_sign_in(&key, None, cx);
@@ -177,7 +219,11 @@ impl Workspace {
                     this.cancel_mcp_sign_in(&key, cx);
                     this.sign_in_mcp_server(&key, cx);
                 });
-                self.page_for_phone(Ok(again), reply, cx);
+                let taken = std::mem::take(&mut self.phone_ports_taken);
+                self.page_for_phone(Ok(again.clone()), reply, cx);
+                if let Some(side) = again.and_then(|key| self.mcp_phone.get_mut(&key)) {
+                    side.taken = taken;
+                }
             }
             P::Finish { attempt, answer } => {
                 let Some(key) = self.on_phone(attempt) else {
@@ -198,10 +244,13 @@ impl Workspace {
                 let (tell, over) = oneshot::channel();
                 side.over = Some(tell);
                 let task = cx.spawn(async move |this, cx| {
-                    // Dropped when the sign-in is over, however it went.
-                    let _ = over.await;
+                    let given_up = over.await.is_err();
                     let _ = this.update(cx, |this, cx| {
-                        let _ = reply.send(Ok(this.after_phone_sign_in(Some(&key), cx)));
+                        let mut said = this.after_phone_sign_in(Some(&key), cx);
+                        if given_up {
+                            said.why = Some(CANCELLED.into());
+                        }
+                        let _ = reply.send(Ok(said));
                     });
                 });
                 self.keep(task);
@@ -262,8 +311,14 @@ impl Workspace {
             let page = page.await.ok();
             let _ = this.update(cx, |this, cx| {
                 let mut said = this.after_phone_sign_in(Some(&key), cx);
+                let attempt = page.as_ref().map(|p| p.attempt);
                 said.page = page;
-                let _ = reply.send(Ok(said));
+                // The phone is gone, and nobody else has the page.
+                if reply.send(Ok(said)).is_err()
+                    && let Some(key) = attempt.and_then(|a| this.on_phone(a))
+                {
+                    this.closed_on_phone(&key, cx);
+                }
             });
         });
         self.keep(task);

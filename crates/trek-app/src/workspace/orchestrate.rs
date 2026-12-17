@@ -165,6 +165,7 @@ impl Workspace {
         match crate::ipc::IpcServer::start(&trek_core::paths::data_dir().join("ipc")) {
             Ok((server, calls)) => {
                 self.ipc = Some(server);
+                self.start_server_asks(cx);
                 self._ipc_calls = Some(cx.spawn(async move |this, cx| {
                     while let Ok(call) = calls.recv().await {
                         if this.update(cx, |ws, cx| ws.handle_call(call, cx)).is_err() {
@@ -344,10 +345,6 @@ impl Workspace {
                     .and_then(trek_core::mcp_accounts::whose);
                 env.extend(whose.map(|w| (trek_core::mcp_accounts::WHOSE_ENV.to_string(), w)));
                 *server = super::mcp::remote_server(&server.name, trek_mcp, env);
-                // Time for the owner's card on top of the call.
-                if bot.is_some() {
-                    server.tool_timeout_secs = Some(super::bot_access::TOOL_TIMEOUT_SECS);
-                }
             }
             for server in servers[own..]
                 .iter_mut()
@@ -1849,11 +1846,16 @@ impl Workspace {
         }
         // The quit ended its turn and the user will pick it up: its transcript says what's kept
         // for it, under the turn's "Interrupted" (one parked before says so already).
-        let parked: Vec<(String, usize)> = self
+        let parked: Vec<(String, (usize, usize))> = self
             .parked
             .iter()
             .filter(|(p, _)| cut_off.contains(p) || waiting_parents.contains(*p))
-            .map(|(p, r)| (p.clone(), r.len()))
+            .map(|(p, r)| {
+                let servers = (r.iter())
+                    .filter(|r| r.thread.as_deref() == Some(orch::A_SERVER))
+                    .count();
+                (p.clone(), (r.len() - servers, servers))
+            })
             .collect();
         for parent in &waiting_parents {
             if let Err(e) =
@@ -2196,8 +2198,17 @@ const PARKED_UNTIL: &str = "once your next message here is answered.";
 
 /// Said in a thread whose turn a quit cut off while it waited on `n` sub-agents' reports: its
 /// agent hears them after the user's next message there.
-fn parked_notice(n: usize, agent: &str) -> String {
+/// `servers` are answers to calls that waited for the user (`server_asks`).
+fn parked_notice((n, servers): (usize, usize), agent: &str) -> String {
     match n {
+        0 => format!(
+            "What came of a call that waited for you is kept for this thread: {agent} hears it \
+             {PARKED_UNTIL}"
+        ),
+        _ if servers > 0 => format!(
+            "{} reports are kept for this thread: {agent} hears them {PARKED_UNTIL}",
+            n + servers
+        ),
         1 => {
             format!("A sub-agent's report is kept for this thread: {agent} hears it {PARKED_UNTIL}")
         }
@@ -2377,7 +2388,7 @@ mod tests {
             aside: false,
         };
         let notice = Item::Notice {
-            text: parked_notice(2, "Codex"),
+            text: parked_notice((2, 0), "Codex"),
         };
         assert!(still_parked(&[
             user("go"),

@@ -62,6 +62,8 @@ nonisolated struct MediaChunk: Decodable, Sendable {
     var bytesB64: String
     var width: Int? = nil
     var height: Int? = nil
+    /// It's the top of a long picture.
+    var cut: Bool? = nil
 
     /// The same piece, as the notes' file downloader takes it.
     var asNoteChunk: NoteFileChunk { NoteFileChunk(path: path, offset: offset, total: total, bytesB64: bytesB64, mime: mime) }
@@ -150,10 +152,11 @@ nonisolated extension ClientMessage {
     /// The JSON of the requests above.
     var transcriptParityJSON: [String: Any] {
         switch self {
-        case .media(let threadId, let path, let maxPx, let offset, let length):
+        case .media(let threadId, let path, let maxPx, let offset, let length, let long):
             var o: [String: Any] = ["type": "media", "thread_id": threadId, "path": path, "offset": offset]
             if let maxPx { o["max_px"] = maxPx }
             if let length { o["length"] = length }
+            if let long { o["long"] = long.rawValue }
             return o
         case .contextCard(let threadId):
             return ["type": "context_card", "thread_id": threadId]

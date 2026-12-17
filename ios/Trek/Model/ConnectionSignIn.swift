@@ -196,11 +196,18 @@ extension AppModel {
     func signInHere(_ action: ConnectionAction, on link: HostLink, in browser: @escaping LoopbackSignIn.Browser,
                     limit: Duration = AppModel.signInLimit) async -> ConnectionOutcome {
         var said = await step(.begin(action), on: link)
+        /// The connections as they were last heard, where the next answer hasn't any: what was
+        /// added stays added when the sign-in itself is lost.
+        func next(_ it: PhoneSignInStep) async -> Said {
+            var after = await step(it, on: link)
+            after.list = after.list ?? said.list
+            return after
+        }
         // A port that's taken here is asked for again, at another, a few times.
         for _ in 0..<4 {
             guard let page = said.page else { return said.outcome() }
             guard let opens = page.opens else {
-                return await step(.cancel(page.attempt), on: link)
+                return await next(.cancel(page.attempt))
                     .outcome(why: "\(link.name) sent a sign-in page that can't be opened here. Sign in on \(link.name).")
             }
             let clock = ContinuousClock.now
@@ -215,18 +222,18 @@ extension AppModel {
             do {
                 let back = try await sheet.value
                 let answer = back.query(percentEncoded: true) ?? ""
-                return await step(.finish(page.attempt, answer: answer), on: link).outcome(.done)
+                return await next(.finish(page.attempt, answer: answer)).outcome(.done)
             } catch is LoopbackSignIn.PortTaken {
-                said = await step(.anotherPort(page.attempt), on: link)
+                said = await next(.anotherPort(page.attempt))
             } catch {
-                let after = await step(.cancel(page.attempt), on: link)
+                let after = await next(.cancel(page.attempt))
                 if clock.duration(to: .now) >= limit {
                     return after.outcome(why: "The sign-in wasn't finished within five minutes. Try again.")
                 }
                 return error is CancellationError ? after.outcome(.closed) : after.outcome(why: error.localizedDescription)
             }
         }
-        if let page = said.page { said = await step(.cancel(page.attempt), on: link) }
+        if let page = said.page { said = await next(.cancel(page.attempt)) }
         return said.outcome(why: "Another app on this \(ThisDevice.noun) is in the way of the sign-in. Close it and try again.")
     }
 

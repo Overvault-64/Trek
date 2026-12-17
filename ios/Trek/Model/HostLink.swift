@@ -213,6 +213,8 @@ final class HostLink: Identifiable, Equatable {
         case let m where m.carriesSecret: false
         // Nor is saying no to one: by then the request may be another.
         case .answer(_, _, .secret): false
+        // Nor a yes to a server: it's for the thing as it stood on the card.
+        case .answer(_, _, .server): false
         default: true
         }
     }

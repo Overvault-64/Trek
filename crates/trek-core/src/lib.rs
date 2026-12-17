@@ -56,6 +56,7 @@ pub mod scrub;
 pub mod seal;
 pub mod secrets;
 pub mod sent_drafts;
+pub mod server_form;
 pub mod session_log;
 pub mod session_secrets;
 pub mod settings;

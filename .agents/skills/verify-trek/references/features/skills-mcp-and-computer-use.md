@@ -48,6 +48,17 @@ Isolated, with nothing asked of Google: `control connections google 4` (or 1 to 
 ./.agents/skills/verify-trek/scripts/google-stand-in pick '<page>' maya@example.com --without googledrive
 ```
 
+**What a server asks.** Google's servers ask the person before they archive, bin, send to someone new or share (MCP form elicitation, docs/google-oauth.md). Trek puts the question up as a card (`server-card`, `server_card.rs`) in the thread whose agent called: "Gmail asks before send_message", the account, the server's words as plain text (`server-message`), then its choices as buttons (`server-choice#N`, N as they came; its no first, the once-yes last) or a form (`server-field#N`, `server-pick-N-M`, `server-cancel`, `server-answer`, `server-error`). Closing it (`server-close`) is a no. "Always" choices say they're kept at the server. Only the card and a paired device's card answer it: not Full access, a rule, a bot or another thread; typing in the composer closes it as a no. `workspace/server_asks.rs` holds the call meanwhile. Agents over ACP, which can't be told to wait, hear after 45 s that it waits, and get a `[Trek]` message with what came of it.
+
+```sh
+./.agents/skills/verify-trek/scripts/trek-dev send "ask the huts for two bunks"
+./.agents/skills/verify-trek/scripts/trek-dev control server-ask-demo always   # or form, or nothing for once or not; no server behind it
+./.agents/skills/verify-trek/scripts/trek-dev control click server-choice#0
+# The whole way, against a server that asks (`cargo run -p trek-test-fixtures --bin fixture -- asking 8766`),
+# added in Settings › Connections as "asking" with a tool switched off, so its calls go through Trek:
+./.agents/skills/verify-trek/scripts/trek-dev control server-call asking delete_event '{"id":"1"}'   # its answer: shot/server-call.json
+```
+
 **On the phone** the same sign-in finishes there (feature `phone_sign_in`; `workspace/mcp_phone.rs`, `ios/Trek/Model/ConnectionSignIn.swift`, docs/MOBILE.md "Signing in to a connection on the phone"): Add account, Sign in, or an app turned on opens the page in the phone's browser sheet, and this page's row says "Signing in on your iPhone or iPad" with Cancel. In the simulator, paired with the isolated app as above with `google-at`: the stand-in's page has three accounts to pick, the apps as boxes, and Cancel; `http://127.0.0.1:8765/notes/mcp`, added by its address, is a server that takes any app that registers (as Notion and Linear do). The simulator shares this computer's loopback, so the app lets its own port go once a phone has the page.
 
 To check a sign-in without a vendor's account, point a server at a stand-in: `crates/trek-app/tests/mcp.rs` (`signing_in_server`) is one in a few dozen lines. Against a real one, the browser that opens is the user's own, and only they can approve.

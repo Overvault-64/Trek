@@ -192,16 +192,17 @@ pub(super) fn serve(req: tr::MediaRequest, file: &Path) -> tr::HostResult<tr::Me
     if let Some(max) = req.max_px.filter(|_| is_image(file)) {
         let max = max.clamp(64, tr::MAX_ATTACHMENT_PX);
         // A picture the Mac can't decode (HEIC) goes as it is: the phone can.
-        if let Ok((bytes, width, height)) = super::attachments::jpeg(file, max) {
+        if let Ok(made) = super::attachments::jpeg(file, max, req.long) {
             return Ok(tr::Media {
                 thread_id: req.thread_id,
                 path: req.path,
                 mime: "image/jpeg".into(),
                 offset: 0,
-                total: bytes.len() as u64,
-                bytes_b64: tr::base64(&bytes),
-                width: Some(width),
-                height: Some(height),
+                total: made.bytes.len() as u64,
+                bytes_b64: tr::base64(&made.bytes),
+                width: Some(made.width),
+                height: Some(made.height),
+                cut: made.cut,
             });
         }
     }
@@ -231,6 +232,7 @@ pub(super) fn serve(req: tr::MediaRequest, file: &Path) -> tr::HostResult<tr::Me
         bytes_b64: tr::base64(&bytes),
         width: None,
         height: None,
+        cut: false,
     })
 }
 

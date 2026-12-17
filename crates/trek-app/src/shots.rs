@@ -15,7 +15,7 @@
 //! `send <prompt>`, `attach <path>[|<path>…]` (into the main composer, as a drop: images as thumbnails, other files as tiles), `note text <markdown>|image <path>…|mode write|split|preview` (Notes; see `run`), `project <folder>` (added, and a draft in it), `diff` (the latest turn's changes in the Git tool),
 //! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew, and frames no view drew for, `live`), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `push-to <port>` (every phone note, to a stand-in for ntfy on this computer), `new` (⌘N), `settled [on|off]`,
 //! `glass on|off`, `tint <0.2–0.95>`, `theme night|paper`, `title <text>` (renames the thread on screen), `dress <Agent>|<Fast model>|<Deep model>` or `dress off` (the mock agent under other names, for marketing frames of a whole window; captioned as examples wherever they're shown), `tools on|off|git|explorer|terminal|browser|sidechat|simulator`,
-//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
+//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `server-ask-demo [always|form]` (a remote server's question before it does something), `server-call <connection> <tool> <json>` (an agent's call to a connection of the profile, its answer in `server-call.json`), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
 //! `wait <ms>` or `wait idle|permission|question|plan [cap ms]`, `wait file <path> [cap ms]` (until the app has written it), `wait formatted [cap ms]` (until Format Document's formatter has answered), `record <name> <ms> [fps]` (frames
 //! to `<name>.frames/` plus `<name>.ffconcat` for ffmpeg's concat demuxer; `record stop`, `record wait`),
 //! `editor on|off|root|view|panel|chat|ai|open …` (Trek IDE; see `run`), `terminal feed <text>|link <n>`
@@ -3067,6 +3067,12 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     }
     if verb == "secret-use-demo" {
         return secret_use_demo(ws, cx);
+    }
+    if verb == "server-ask-demo" {
+        return server_ask_demo(ws, arg, cx);
+    }
+    if verb == "server-call" {
+        return server_call(ws, arg, cx);
     }
     if verb == "purchase-demo" {
         return purchase_demo(ws, cx);
@@ -7087,6 +7093,126 @@ fn secret_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
     })
 }
 
+/// `server-ask-demo [always|form]`: what a remote server asks before it does something, on the
+/// thread on screen: Gmail's once or not, with the choices it would keep, or a general form.
+/// Nothing is asked and nothing done: the people and places are made up.
+fn server_ask_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
+    use trek_core::server_form::ServerForm;
+    let (from, account, tool, message, schema) = match arg {
+        "form" => (
+            "Hut bookings",
+            None,
+            "book_bunks",
+            "Two nights at Glacier Hut, 18 to 20 July.",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "contact": { "type": "string", "title": "Contact", "format": "email" },
+                    "bunks": { "type": "integer", "title": "Bunks", "default": 2 },
+                    "room": { "type": "string", "title": "Room", "oneOf": [
+                        { "const": "attic", "title": "The attic" },
+                        { "const": "hall", "title": "The hall" },
+                    ] },
+                    "quiet": { "type": "boolean", "title": "Quiet hours", "default": true },
+                },
+                "required": ["contact", "room"],
+            }),
+        ),
+        "" | "always" => {
+            let mut choices =
+                vec![serde_json::json!({ "const": "ALLOW_ONCE", "title": "Allow once" })];
+            if arg == "always" {
+                choices.extend([
+                    serde_json::json!({ "const": "ALLOW_AUDIENCE_ALWAYS", "title": "Always allow for these recipients" }),
+                    serde_json::json!({ "const": "ALLOW_TOOL_ALWAYS", "title": "Always allow this tool" }),
+                ]);
+            }
+            choices.push(serde_json::json!({ "const": "DENY_ONCE", "title": "Don’t allow" }));
+            (
+                "Gmail",
+                Some("maya@example.com"),
+                "send_message",
+                "To: huts@example.com\nSubject: Two bunks, 18 to 20 July\n\nHello, could we have two \
+                 bunks at Glacier Hut for the nights of 18 and 19 July? We arrive around 4 pm.\n\nMaya",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": { "approval_choice": {
+                        "type": "string", "title": "Allow Trek to send this message?", "oneOf": choices,
+                    } },
+                    "required": ["approval_choice"],
+                }),
+            )
+        }
+        other => anyhow::bail!("server-ask-demo: always or form, not {other}"),
+    };
+    let params =
+        serde_json::json!({ "mode": "form", "message": message, "requestedSchema": schema });
+    let (message, fields) =
+        trek_core::server_form::read(&params).map_err(|why| anyhow::anyhow!("{why}"))?;
+    let form = ServerForm {
+        from: from.into(),
+        account: account.map(Into::into),
+        tool: tool.into(),
+        label: trek_core::server_form::tool_words(tool, None),
+        message,
+        fields,
+        again: false,
+    };
+    ws.update(cx, |ws, cx| {
+        let Route::Thread(id) = ws.route.clone() else {
+            anyhow::bail!("server-ask-demo: no thread on screen");
+        };
+        // As `secret-demo` has it: on a thread of the machine `pair-self` made, the agent is here.
+        let id = match crate::machines::split_id(&id) {
+            Some((_, theirs)) => theirs.to_string(),
+            None => id,
+        };
+        ws.show_server_ask(&id, form, cx)
+    })
+}
+
+/// `server-call <connection> <tool> <arguments as JSON>`: an agent's call to one of the profile's
+/// own connections from the thread on screen (the mock has no MCP tools to call). It goes the
+/// whole way, the server's question included; what the agent would read of it is written to
+/// `server-call.json`, which is taken away as the call begins.
+fn server_call(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
+    let mut parts = arg.splitn(3, ' ');
+    let (Some(server), Some(tool)) = (parts.next().filter(|s| !s.is_empty()), parts.next()) else {
+        anyhow::bail!("server-call: a connection, a tool and its arguments");
+    };
+    let arguments: serde_json::Value = serde_json::from_str(parts.next().unwrap_or("{}"))?;
+    let Route::Thread(thread) = ws.read(cx).route.clone() else {
+        anyhow::bail!("server-call: no thread on screen");
+    };
+    let dir = std::env::var_os("TREK_SHOT_DIR").map(PathBuf::from);
+    let dir = dir.ok_or_else(|| anyhow::anyhow!("server-call: no TREK_SHOT_DIR"))?;
+    let file = dir.join("server-call.json");
+    let _ = std::fs::remove_file(&file);
+    let (reply, answer) = async_channel::unbounded();
+    let call = crate::ipc::Call {
+        thread,
+        method: trek_ipc::remote::CALL.into(),
+        params: serde_json::json!({ "server": server, "name": tool, "arguments": arguments }),
+        reply,
+    };
+    ws.update(cx, |ws, cx| ws.handle_call(call, cx));
+    cx.spawn(async move |_| {
+        while let Ok(reply) = answer.recv().await {
+            let crate::ipc::Reply::Done(said) = reply else {
+                continue;
+            };
+            let said = match said {
+                Ok(said) => said,
+                Err(why) => serde_json::json!({ "error": why }),
+            };
+            let _ = std::fs::write(&file, format!("{said:#}\n"));
+            break;
+        }
+    })
+    .detach();
+    Ok(())
+}
+
 /// `secret-use-demo`: the card an agent's `run_with_secrets` puts up on the thread on screen, for
 /// a secret of Trek's own (`keychain://`, always connected), as the mock has no MCP tools to
 /// call. Nothing is fetched unless it's allowed, and the profile's store is a throwaway one.
@@ -7596,6 +7722,10 @@ fn card(
         // A secret only ever goes in through its card, never a command: there's no yes to give.
         ("approve" | "answer", Some(Prompt::Secret { .. })) => {
             anyhow::bail!("{verb}: it's asking for a secret (type it in the card, or deny)")
+        }
+        // Nor is a server's question answered by anything but its card.
+        ("approve" | "answer", Some(Prompt::Server(_))) => {
+            anyhow::bail!("{verb}: a server asks the person (click its card, or deny)")
         }
         ("deny", _) => ws.respond(&id, &p.request_id, Decision::Deny, cx),
         ("answer", Some(Prompt::Questions(questions))) => {

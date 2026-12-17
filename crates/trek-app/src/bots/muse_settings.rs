@@ -224,7 +224,7 @@ impl BotsView {
         let give = [
             control_row(
                 "Message for Muse",
-                "Send it in Muse's chat. It asks Muse to add Trek.",
+                "Send it in Muse's chat, again after Replace. It asks Muse to add Trek, in place of an older one.",
                 Button::new("muse-copy-message")
                     .small()
                     .outline()
