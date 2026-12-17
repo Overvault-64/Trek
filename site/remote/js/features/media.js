@@ -574,7 +574,7 @@ function pickedSource(photo) {
     name: photo.name || 'photo.jpg',
     thumbPx: 0,
     key: () => `picked:${photo.id}`,
-    load: () => async () => ({ blob: new Blob([toBytes(photo.data)], { type: photo.mime }), width: photo.width, height: photo.height }),
+    load: () => async () => ({ blob: new Blob([toBytes(photo.data)], { type: photo.mime }), width: photo.width, height: photo.height, long: longOne(photo) }),
   };
 }
 
@@ -1557,10 +1557,10 @@ function Viewer({ sources, start }) {
     if (!long || !el) return undefined;
     let from = null;
     const start = (e) => {
-      from = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: el.scrollTop <= 0, ours: null } : null;
+      from = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: el.scrollTop <= 0, ours: gesture.current?.zoom ? false : null } : null;
     };
     const follow = (e) => {
-      if (!from || gesture.current?.zoom) return;
+      if (!from) return;
       if (from.ours == null) {
         const dx = e.touches[0].clientX - from.x;
         const dy = e.touches[0].clientY - from.y;
@@ -1623,6 +1623,7 @@ function Viewer({ sources, start }) {
       const now = Date.now();
       if (now - lastTap.current < 320) {
         lastTap.current = 0;
+        if (long && !scroller.current) return; // Between two pictures.
         if (long) {
           const r = scroller.current.firstElementChild.getBoundingClientRect();
           zoomedAt.current = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, left: e.clientX, top: e.clientY };

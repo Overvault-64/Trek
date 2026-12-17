@@ -193,6 +193,22 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
       await run(`until(() => !document.querySelector('.note-viewer'), 'the note’s closed')`);
     }
 
+    // One attached and not sent yet opens to scroll too.
+    await open(390, 'dark', false);
+    await run(`(app.go({ screen: 'thread', threadId: 't-done' }), until(() => document.querySelector('textarea'), 'the composer'))`);
+    await run(`(async () => {
+      const page = new OffscreenCanvas(900, 5000);
+      page.getContext('2d').fillRect(0, 0, 900, 5000);
+      const files = new DataTransfer();
+      files.items.add(new File([await page.convertToBlob({ type: 'image/png' })], 'page.png', { type: 'image/png' }));
+      const input = [...document.querySelectorAll('input[type=file]')].find((i) => /image/.test(i.accept)) || document.querySelector('input[type=file]');
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      (await until(() => document.querySelector('button.media-tile.photo'), 'the photo')).click();
+      await until(() => document.querySelector('.viewer .long-page img')?.naturalWidth, 'the photo opened');
+    })()`);
+    await key('Escape', 27);
+
     // A computer from before: asked as it was, drawn as it was, opened as it was.
     await open(390, 'dark', true);
     await thread();
