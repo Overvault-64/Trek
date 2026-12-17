@@ -5,9 +5,13 @@ from pathlib import Path
 GLYPHS = Path(__file__).resolve().parents[3] / "ios/Trek/Assets.xcassets/Glyphs"
 NAMES = ["Claude Code", "Codex", "OpenCode", "Cursor", "GitHub Copilot",
          "Kimi", "Qwen Code", "Grok", "Devin", "Goose", "Amp", "Pi"]
+# Trek Plus in US dollars. The support page says the same, and companion.test.mjs holds them together.
+PLUS = {"year": "29.99", "month": "4.99", "once": "79.99"}
 FAQ = [
     ("What does ADE mean?", "ADE is short for agentic development environment, an app where you direct coding agents and review their work. Trek ADE is the app’s full name, Trek for short."),
-    ("What does Trek cost?", "Trek is free and open source under Apache 2.0. Your agents’ subscriptions and API usage are separate."),
+    ("What does Trek cost?", "The desktop app is free and open source under Apache 2.0. On iPhone and iPad, Trek is free with one paired computer. "
+     f"Trek Plus is optional there. In the US it costs ${PLUS['year']} a year or ${PLUS['month']} a month, each with a free week, or ${PLUS['once']} once. "
+     "Your agents’ subscriptions and API usage are separate."),
     ("Can I use my existing logins?", "Yes. Trek runs each agent’s own CLI. Sign in as you would in a terminal. You don’t need a Trek account."),
     ("Where does my code go?", "Threads, keys and settings stay on your computer. Prompts and code go to the agents and providers you choose, just as they do in a terminal."),
     ("Which computers can run Trek?", "Trek runs on macOS 13 or later and Windows 11. Linux is available as a preview."),
@@ -120,12 +124,29 @@ def companion():
         <h2 id="mobile-title">Trek for iPhone and iPad</h2>
         <p>Your agents keep running on your computer. Your phone is your inbox and remote. Read a thread, send a follow-up or answer a question away from your desk.</p>
         <a class="store-badge" href="{APP_STORE}"><img src="/assets/img/ask/app-store.svg" width="120" height="40" alt="Download on the App Store"></a>
-        <p>Free with one paired computer. <a href="/support/#trek-plus">Trek Plus</a> lets you pair more computers and start new threads from your phone.</p>
+        <p>Free with one paired computer. See <a href="#pricing">what Trek Plus adds</a>.</p>
         <p>On Android or another phone, open <a href="/remote/">Trek’s web remote</a> in your browser.</p>
       </div>
       <div class="handsets">
         {screen("threads", "Trek’s iPhone inbox with Migrate the schema under Needs you")}
         {screen("approval", "The Migrate the schema thread on iPhone, with a request from Claude Code")}
+      </div>
+    </section>'''
+
+
+def pricing():
+    return f'''<section class="pricing" id="pricing" aria-labelledby="pricing-title">
+      <div>
+        <h2 id="pricing-title">Pricing</h2>
+        <p>Desktop is free. Trek Plus adds more than one computer and starting threads from your phone.</p>
+      </div>
+      <div>
+        <dl>
+          <div><dt>Trek for Mac, Windows and Linux</dt><dd class="what">Every feature, with the agent plans you already have</dd><dd class="cost">Free</dd></div>
+          <div><dt>Trek for iPhone and iPad</dt><dd class="what">One paired computer. Read, reply and approve</dd><dd class="cost">Free</dd></div>
+          <div><dt>Trek Plus</dt><dd class="what">Also voice, themes and every thread in the Live Activity</dd><dd class="cost"><b>${PLUS["year"]}</b> a year <span>or ${PLUS["month"]} a month</span> <span>or ${PLUS["once"]} once</span></dd></div>
+        </dl>
+        <p class="fine">Yearly and monthly start with a free week. You buy <a href="/support/#trek-plus">Trek Plus</a> in the iPhone or iPad app, at your App Store’s price. Your agents’ own plans are separate.</p>
       </div>
     </section>'''
 
@@ -170,6 +191,7 @@ def home(capture, rows, installer, sponsors_enabled):
       <div id="features"><div id="more">{steps}</div></div>
       {companion()}
       {workspace()}
+      {pricing()}
       <section class="questions" id="private"><h2>Common questions</h2><div>{faq}<details id="compare"><summary>How does Trek compare?</summary><p>Compare agents, platforms and pricing side by side. <a href="/compare/">See the comparison →</a></p></details><details id="every"><summary>What else can Trek do?</summary>{catalog}</details><a href="/support/">Get support →</a></div></section>
 {sponsorship() if sponsors_enabled else ""}
     </div>'''

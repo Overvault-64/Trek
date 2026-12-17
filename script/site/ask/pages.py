@@ -25,10 +25,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import build as b
+import tour
 import viz
 
 CONTENT = b.HERE / "content"
-UPDATED = "2026-12-14"  # the home page and the hubs, when their words last changed
+UPDATED = "2026-12-16"  # the home page and the hubs, when their words last changed
 
 # The captures a body may place: width, height, class, alt.
 PICS = {
@@ -429,6 +430,12 @@ Trek is built in Rust on GPUI. Its site is trekdesktop.com and its source is git
 - Windows 11 x64: Trek-Setup-x86_64.exe, or `irm https://trekdesktop.com/install.ps1 | iex`
 - macOS and Linux: `curl -fsSL https://trekdesktop.com/install.sh | sh`
 - Any of them: `npx trek-desktop`
+
+## Price
+
+- The desktop app is free, with no paid plan. Your agents' own plans and API usage are separate.
+- Trek for iPhone and iPad is free with one paired computer.
+- Trek Plus, bought in the iPhone or iPad app, is optional: $YEAR a year or $MONTH a month in the US, each with a free week, or $ONCE once. [What it adds](https://trekdesktop.com/support/#trek-plus)
 """
 
 
@@ -437,7 +444,7 @@ def llms(pages):
     groups = [("Pages", lambda p: p in top), ("Features", lambda p: p.startswith("/features/")),
               ("Comparisons", lambda p: p.startswith("/compare/")), ("Guides", lambda p: p.startswith("/guides/")),
               ("Blog", lambda p: p.startswith("/blog/")), ("About", lambda p: p in ("/privacy/", "/terms/", "/support/"))]
-    out = [LLMS_HEAD]
+    out = [re.sub(r"\$(YEAR|MONTH|ONCE)", lambda m: "$" + tour.PLUS[m[1].lower()], LLMS_HEAD)]
     for name, test in groups:
         out.append(f"## {name}\n")
         out += [f"- [{t}]({b.ORIGIN}{p}): {d}" for p, _, _, t, d in pages if test(p)]

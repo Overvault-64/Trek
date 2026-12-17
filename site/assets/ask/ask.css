@@ -954,6 +954,24 @@ html:not(.js) .detail button { display: none; }
 .mobile-download:hover { color: var(--ink); text-decoration: underline; }
 .intro + .explorer { margin-top: 6px; }
 #download .mobile-download { margin-top: 6px; }
+.pricing { display: grid; grid-template-columns: 2fr 3fr; gap: 5%; align-items: start; padding: 56px 0; border-top: 1px solid var(--bd); }
+.pricing > div > p { margin-top: 18px; max-width: 34ch; }
+.pricing dl > div { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto 1fr; column-gap: 32px; padding: 20px 0; border-bottom: 1px solid var(--bd); }
+.pricing dl > div:first-child { padding-top: 10px; }
+.pricing dt { color: var(--ink); font-size: 18px; font-weight: 550; line-height: 1.5; }
+.pricing .what { margin-top: 3px; color: var(--ink-2); font-size: 16px; line-height: 1.55; }
+.pricing .cost { grid-area: 1/2/span 2; text-align: right; color: var(--ink); font-size: 18px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.pricing .cost b { font-weight: 550; }
+.pricing .cost span { display: block; color: var(--ink-2); font-size: 16px; }
+.pricing > div > .fine { max-width: 62ch; margin-top: 16px; font-size: 15px; line-height: 1.55; }
+.pricing .fine a { display: inline; padding: 0; color: inherit; font-weight: inherit; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 800px) {
+  .pricing { grid-template-columns: 1fr; gap: 26px; padding: 38px 0; }
+  .pricing dl > div { column-gap: 16px; }
+  .pricing .what { grid-column: 1/-1; }
+  .pricing .cost { grid-area: 1/2; }
+  .pricing dl > div:last-child .cost { grid-area: 3/1/auto/-1; margin-top: 8px; text-align: left; }
+}
 .companion, .sponsorship { border-top: 1px solid var(--bd); padding: 64px 0; }
 .companion { display: grid; grid-template-columns: 42fr 51fr; gap: 7%; align-items: center; }
 .companion h2 { text-wrap: balance; }

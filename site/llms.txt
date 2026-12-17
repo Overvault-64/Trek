@@ -13,6 +13,12 @@ Trek is built in Rust on GPUI. Its site is trekdesktop.com and its source is git
 - macOS and Linux: `curl -fsSL https://trekdesktop.com/install.sh | sh`
 - Any of them: `npx trek-desktop`
 
+## Price
+
+- The desktop app is free, with no paid plan. Your agents' own plans and API usage are separate.
+- Trek for iPhone and iPad is free with one paired computer.
+- Trek Plus, bought in the iPhone or iPad app, is optional: $29.99 a year or $4.99 a month in the US, each with a free week, or $79.99 once. [What it adds](https://trekdesktop.com/support/#trek-plus)
+
 ## Pages
 
 - [Trek ADE: run Claude Code, Codex and more side by side](https://trekdesktop.com/): Trek ADE is a free, open-source desktop app for Mac, Windows and Linux that runs Claude Code, Codex and your other coding agents side by side, with one inbox.

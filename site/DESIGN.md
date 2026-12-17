@@ -316,6 +316,13 @@ drawn in `ink` (its stroke's end rounded 1 px, as the plus's are), and the reaso
 sources folded in "Why, with sources" at its foot. Cards in a reading page's row, as on
 /worktrees/, take the smaller `pick-title-row`.
 
+### The Pricing section
+On the homepage, before the questions: the heading and one line on the left, three rows on `bd`
+hairlines on the right, each a name, a line on what you get and its price. No cards, badges or
+colour. Prices are in tabular figures, right-aligned; on a phone Trek Plus's three prices go under
+its text. The numbers live once, in `PLUS` in `script/site/ask/tour.py`, and a test holds them to
+the support page's.
+
 ### Buttons
 The ember button (56 px, corners 14) is the one main action, and after a yes it turns `ink`.
 Keys are 38 to 40 px with corners 10; copy buttons 30 px with corners 8. Hover only where there

@@ -291,12 +291,23 @@ def capture():
     return tour.window()
 
 
+def phone_ld():
+    """Trek for iPhone and iPad, with the prices the Pricing section shows."""
+    plus = [("Trek Plus, one year", "year"), ("Trek Plus, one month", "month"), ("Trek Plus, once", "once")]
+    return {"@context": "https://schema.org", "@type": "MobileApplication", "@id": ORIGIN + "/#phone", "name": "Trek for iPhone and iPad",
+            "applicationCategory": "DeveloperApplication", "operatingSystem": "iOS 26, iPadOS 26", "url": ORIGIN + "/#mobile",
+            "installUrl": tour.APP_STORE, "publisher": {"@id": ORG_ID},
+            "offers": [{"@type": "Offer", "name": name, "price": price, "priceCurrency": "USD"}
+                       for name, price in [("One paired computer", "0"), *((n, tour.PLUS[k]) for n, k in plus)]]}
+
+
 def home():
     ld = [
         {"@context": "https://schema.org", "@type": "WebSite", "@id": ORIGIN + "/#website", "name": "Trek",
          "alternateName": ["Trek ADE", "Trek for coding agents", "Trek Desktop"], "url": f"{ORIGIN}/", "publisher": {"@id": ORG_ID}},
         {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "Trek", "codeRepository": REPO,
          "programmingLanguage": "Rust", "license": "https://www.apache.org/licenses/LICENSE-2.0", "targetProduct": {"@id": APP_ID}},
+        phone_ld(),
         faq_ld(tour.FAQ),
     ]
     return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(capture(), DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"]))
