@@ -2313,7 +2313,7 @@ pub struct Workspace {
     mcp_sign_in_work: HashMap<String, tokio::task::AbortHandle>,
     /// Those whose page is open on a phone, or will be (`mcp_phone`).
     mcp_phone: HashMap<String, mcp_phone::PhoneSide>,
-    /// Ports a phone said are taken there: no sign-in comes back to one of them.
+    /// Ports the phone said are taken there, while its sign-in starts over at another.
     phone_ports_taken: Vec<u16>,
     /// The servers being added or changed, whose tokens are on their way to the Keychain.
     mcp_saving: Vec<mcp::McpSaving>,

@@ -239,6 +239,18 @@ struct ConnectionSignInTests {
         #expect(mac.steps.count == 2 && mac.others == ["connections"])
     }
 
+    /// What was added when it began stays added, also when the answer is refused or lost.
+    @Test func theConnectionsAreKeptWhenTheEndIsLost() async throws {
+        let (model, link, mac) = setUp()
+        let port = try await Self.free()
+        mac.answers = { step in
+            if case .begin = step { Self.said(Self.page(port, "s")) } else { .error(re: nil, code: .notFound, message: "That sign-in is over. Start it again.") }
+        }
+        let went = await model.signInHere(.add(entryId: "notion", values: []), on: link, in: { _, _ in try await Self.visit(port, "code=c&state=s") })
+        #expect(went.why == "That sign-in is over. Start it again." && went.signIn != .closed)
+        #expect(went.list?.servers.first?.name == "notion")
+    }
+
     @Test func whatNeedsNoPageIsJustDone() async throws {
         let (model, link, mac) = setUp()
         // Turned on with its sign-in still good, or one that gives a code to enter.

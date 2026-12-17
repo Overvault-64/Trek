@@ -19,7 +19,8 @@ pub(crate) fn at(url: &str) -> Cow<'_, str> {
         return Cow::Borrowed(url);
     };
     let host = rest.split(['/', '?']).next().unwrap_or_default();
-    match host.ends_with(".googleapis.com") || host == "accounts.google.com" {
+    let another = || *ANOTHER.lock().unwrap_or_else(|e| e.into_inner()) == Some(host);
+    match host.ends_with(".googleapis.com") || host == "accounts.google.com" || another() {
         true => Cow::Owned(format!("{base}/{rest}")),
         false => Cow::Borrowed(url),
     }
@@ -36,6 +37,16 @@ pub(crate) fn may_ask_google() -> bool {
 
 #[cfg(any(test, feature = "stand-ins"))]
 static BASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+#[cfg(any(test, feature = "stand-ins"))]
+static ANOTHER: std::sync::Mutex<Option<&str>> = std::sync::Mutex::new(None);
+
+/// Have the stand-in answer for `host` too (`mcp.linear.app`), a listed server's that isn't
+/// Google's, or no longer.
+#[cfg(any(test, feature = "stand-ins"))]
+pub fn another(host: Option<&'static str>) {
+    *ANOTHER.lock().unwrap_or_else(|e| e.into_inner()) = host;
+}
 
 /// Have Google's addresses answered by the server at `base` (`http://127.0.0.1:1234`), or by
 /// Google again.

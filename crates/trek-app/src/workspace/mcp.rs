@@ -153,6 +153,16 @@ pub(super) fn is_for_muse(name: &str) -> bool {
     all.len() < before
 }
 
+/// The app to ask `server`'s account for when it's switched on: one its account's sign-in
+/// doesn't give.
+pub(super) fn needs_its_account(
+    server: &McpServerConfig,
+) -> Option<&'static trek_core::mcp_catalog::Entry> {
+    let lacks = !server.signed_in && (server.refused || !server.signed_in_as.is_empty());
+    (trek_core::mcp_catalog::of(server).filter(|_| lacks))
+        .filter(|e| Family::of_entry(e).is_some_and(|f| f.setup().is_some()))
+}
+
 /// A number no other sign-in under way has.
 pub(super) fn next_sign_in() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -1153,6 +1163,7 @@ impl Workspace {
                     cx.notify();
                     match step {
                         Step::Browser(page) => {
+                            this.found_open(&name, false, cx);
                             let url = page.url.clone();
                             if this.hand_to_phone(&name, id, page) {
                                 this.mcp_sign_ins
@@ -1165,7 +1176,6 @@ impl Workspace {
                             }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Waiting { id, url });
-                            this.found_open(&name, false, cx);
                             return false;
                         }
                         Step::Code { url, code } => {
@@ -1268,13 +1278,7 @@ impl Workspace {
         else {
             return;
         };
-        // One its account's sign-in doesn't give asks for it.
-        if on
-            && !server.signed_in
-            && (server.refused || !server.signed_in_as.is_empty())
-            && let Some(entry) = trek_core::mcp_catalog::of(server)
-            && Family::of_entry(entry).is_some_and(|f| f.setup().is_some())
-        {
+        if on && let Some(entry) = needs_its_account(server) {
             return self.set_account_app(name, entry, true, cx);
         }
         (server.enabled, server.resumes) = (on, false);
@@ -1351,7 +1355,7 @@ impl Workspace {
     /// Give up the sign-in to `name` that's under way (the port for the browser closes), or
     /// put away why the last one failed.
     pub fn cancel_mcp_sign_in(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.phone_is_done(name);
+        self.phone_lets_go(name);
         if let Some(work) = self.mcp_sign_in_work.remove(name) {
             work.abort();
         }

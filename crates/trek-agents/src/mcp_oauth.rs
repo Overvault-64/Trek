@@ -700,14 +700,28 @@ impl PhoneAnswer {
     }
 }
 
-/// Whether a phone may open `page`, a sign-in's address: over https, which every one but a
-/// server's on this computer is. (A test's stand-in is one of those, and a simulator is here.)
+/// Whether a phone may open `page`, a sign-in's address: over https, and not on this computer,
+/// which to the phone would be itself. (A test's stand-in is here, as a simulator is.)
 pub fn opens_on_a_phone(page: &str) -> bool {
     let Ok(page) = url::Url::parse(page) else {
         return false;
     };
-    page.scheme() == "https"
-        || (cfg!(any(test, feature = "stand-ins")) && page.host_str() == Some("127.0.0.1"))
+    let here = match page.host() {
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.');
+            d == "localhost" || d.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => {
+            (ip.is_loopback() || ip.is_unspecified())
+                || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+        }
+        None => return false,
+    };
+    (page.scheme() == "https" && !here)
+        || (cfg!(any(test, feature = "stand-ins"))
+            && page.scheme() == "http"
+            && page.host_str() == Some("127.0.0.1"))
 }
 
 /// What starting a sign-in came to.
@@ -1928,6 +1942,21 @@ mod tests {
         ));
         assert!(!opens_on_a_phone("http://auth.example.com/authorize"));
         assert!(!opens_on_a_phone("http://localhost:3000/authorize"));
+        // This computer's own, which on the phone would be the phone.
+        for here in [
+            "localhost:3000",
+            "auth.localhost",
+            "localhost.",
+            "127.0.0.1:3000",
+            "[::1]:3000",
+            "[::ffff:127.0.0.1]",
+            "0.0.0.0",
+        ] {
+            assert!(
+                !opens_on_a_phone(&format!("https://{here}/authorize")),
+                "{here}"
+            );
+        }
         assert!(!opens_on_a_phone("trek://pair"));
         assert!(!opens_on_a_phone("not an address"));
     }
