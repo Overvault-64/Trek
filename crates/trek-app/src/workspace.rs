@@ -6220,7 +6220,12 @@ impl Workspace {
         along: bool,
         cx: &mut Context<Self>,
     ) {
-        let Queued { text, images, from } = message;
+        let Queued {
+            text,
+            images,
+            from,
+            mixed,
+        } = message;
         // The user's own typing, not a message Trek or another agent is sending (`send_typed`).
         let typed = std::mem::take(&mut self.typed_reply);
         // What agents were given in secret stays out of every message, whoever sends it (an
@@ -6279,7 +6284,13 @@ impl Workspace {
                 };
                 self.agent_updates.held.insert(id.clone(), left);
             }
-            self.queue_push(&id, Queued { text, images, from }, cx);
+            let held = Queued {
+                text,
+                images,
+                from,
+                mixed,
+            };
+            self.queue_push(&id, held, cx);
             return;
         }
         if let Some(reply) = self.run_builtin_command(Some(&id), &text, cx) {
@@ -6357,7 +6368,12 @@ impl Workspace {
             .get(&id)
             .is_some_and(|l| l.turn_started.is_some() && l.commands.is_some());
         // Paused at a usage limit: it goes when the limit resets.
-        let message = Queued { text, images, from };
+        let message = Queued {
+            text,
+            images,
+            from,
+            mixed,
+        };
         let message = match running {
             false => match self.send_while_paused(&id, message, cx) {
                 Some(message) => message,
@@ -6379,6 +6395,7 @@ impl Workspace {
             text,
             images,
             from: sender,
+            ..
         } = message;
         let resume = self.resume_point(&id);
         // Where the session stands isn't known yet (an imported thread, or one an older Trek

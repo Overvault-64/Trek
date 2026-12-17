@@ -360,13 +360,15 @@ pub const SERVER: &str = "trek-orchestrate";
 
 /// Whether tool row `title` is Trek's own `tool`, named however the agent names MCP tools:
 /// `mcp__trek-orchestrate__delegate_task` (Claude, and Codex as Trek reports it),
-/// `trek-orchestrate_delegate_task` (OpenCode). Another server's tool of the same name isn't.
+/// `trek-orchestrate_delegate_task` (OpenCode). Another server's tool of the same name isn't,
+/// nor one of a server whose name only ends like Trek's.
 pub(crate) fn is_ours(title: &str, tool: &str) -> bool {
-    title.strip_suffix(tool).is_some_and(|server| {
-        server
-            .trim_end_matches(['_', '.', '/', ':', '-'])
-            .ends_with(SERVER)
-    })
+    title
+        .strip_prefix("mcp__")
+        .unwrap_or(title)
+        .strip_suffix(tool)
+        .and_then(|server| server.strip_prefix(SERVER))
+        .is_some_and(|between| !between.is_empty() && between.chars().all(|c| "_./:-".contains(c)))
 }
 
 /// Whether an agent's tool row is a call to Trek's `delegate_task`.
@@ -856,6 +858,22 @@ mod tests {
     }
     fn said(t: &str) -> Item {
         Item::Assistant { text: t.into() }
+    }
+
+    #[test]
+    fn only_treks_own_server_counts_by_its_whole_name() {
+        for (title, ours) in [
+            ("mcp__trek-orchestrate__send_to_thread", true),
+            ("trek-orchestrate_send_to_thread", true),
+            ("trek-orchestrate.send_to_thread", true),
+            ("mcp__other-trek-orchestrate__send_to_thread", false),
+            ("other_trek-orchestrate_send_to_thread", false),
+            ("mcp__trek-orchestrate-2__send_to_thread", false),
+            ("mcp__trek-orchestrate__dont_send_to_thread", false),
+            ("send_to_thread", false),
+        ] {
+            assert_eq!(is_ours(title, "send_to_thread"), ours, "{title}");
+        }
     }
 
     #[test]
