@@ -261,10 +261,12 @@ impl Telemetry {
 
     /// What a launch has to say (off the UI thread: it reads the crash reports): an update since
     /// the last run, the install the first time, the panics of earlier runs, and the day's open.
-    /// `set_up_before`: Trek was set up in this data folder before this launch.
+    /// `set_up_before`: Trek was set up in this data folder before this launch. The first
+    /// launch's answer is the one the install tells.
     pub fn launched(&mut self, set_up_before: bool, scrubber: &Scrubber, now: DateTime<Local>) {
         let at = now.to_utc();
         let version = self.platform.app_version.clone();
+        self.state.first_set_up_before.get_or_insert(set_up_before);
         if let Some(from) = self.state.last_version.clone().filter(|v| *v != version) {
             self.enqueue(
                 &Event::Updated {
@@ -275,9 +277,7 @@ impl Telemetry {
             );
         }
         self.state.last_version = Some(version);
-        if !self.state.install_sent && self.enqueue(&Event::Install { set_up_before }, at) {
-            self.state.install_sent = true;
-        }
+        self.tell_install(at);
         // Keep crashes until they can be queued. A no explicitly discards them, even keyless.
         if self.state.consent == Consent::No || self.sending() {
             for mut crash in trek_logging::take_crash_reports(&self.data_dir) {
@@ -291,9 +291,24 @@ impl Telemetry {
         self.save();
     }
 
+    /// The install, once: at the first yes, which may come long after the launch.
+    fn tell_install(&mut self, at: DateTime<Utc>) {
+        if self.state.install_sent {
+            return;
+        }
+        let Some(set_up_before) = self.state.first_set_up_before else {
+            return;
+        };
+        if self.enqueue(&Event::Install { set_up_before }, at) {
+            self.state.install_sent = true;
+            self.dirty = true;
+        }
+    }
+
     /// Once a day while Trek runs: the day's open, and what was counted on days gone by.
     pub fn daily(&mut self, now: DateTime<Local>) {
         let at = now.to_utc();
+        self.tell_install(at);
         let today = now.format("%Y-%m-%d").to_string();
         if self.state.opened_day.as_deref() != Some(today.as_str())
             && self.enqueue(&Event::Opened, at)
@@ -670,6 +685,42 @@ mod tests {
         assert!(t.queue.is_empty());
         t.daily(day(6, 8));
         assert_eq!(names(&t), ["app_opened"]);
+    }
+
+    #[test]
+    fn someone_new_is_told_as_new_at_their_yes_which_comes_after_the_setup() {
+        let dir = scratch("new");
+        // The first launch: not set up, not asked. The card comes once the setup is done.
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.82"));
+        t.launched(false, &scrubber(), day(5, 9));
+        assert!(t.queue.is_empty());
+        t.set_consent(true, Utc::now());
+        // The yes wakes the loop, so it goes out in this run, not at some later launch.
+        t.daily(day(5, 10));
+        t.save_if_changed();
+        assert_eq!(names(&t), ["install", "app_opened"]);
+        let install = &t.queue.items[0].event;
+        assert_eq!(install["properties"]["set_up_before"], false);
+        // Once only.
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.82"));
+        t.queue.clear();
+        t.launched(true, &scrubber(), day(6, 9));
+        assert_eq!(names(&t), ["app_opened"]);
+    }
+
+    #[test]
+    fn someone_new_who_says_yes_at_a_later_launch_is_still_new() {
+        let dir = scratch("new-later");
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.82"));
+        t.launched(false, &scrubber(), day(5, 9));
+        // By the next launch Trek is set up, and only then comes the yes.
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.82"));
+        t.launched(true, &scrubber(), day(6, 9));
+        t.set_consent(true, Utc::now());
+        t.daily(day(6, 10));
+        assert_eq!(names(&t), ["install", "app_opened"]);
+        let install = &t.queue.items[0].event;
+        assert_eq!(install["properties"]["set_up_before"], false);
     }
 
     #[test]
