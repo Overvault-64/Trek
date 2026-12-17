@@ -378,6 +378,9 @@ impl RenderOnce for TitleBar {
                         .justify_between()
                         .flex_shrink_0()
                         .flex_1()
+                        // Trek: no wider than the window leaves it, so a long title in the row is
+                        // cut short and the buttons after it stay on screen.
+                        .min_w_0()
                         .when(!is_web, |this| {
                             this.window_control_area(WindowControlArea::Drag)
                                 .when(window.is_fullscreen(), |this| this.pl_3())

@@ -194,6 +194,67 @@ fn thread_on_screen(trek: &Trek, cx: &mut TestAppContext) {
     trek.render(cx);
 }
 
+/// A title as long as a first message makes it.
+const LONG_TITLE: &str = "Guests see $0.00 at checkout on the second visit after a saved cart; find out \
+                          why, fix it, and add a test that would have caught it";
+
+#[test]
+fn a_long_title_is_cut_short_and_the_buttons_after_it_stay_in_the_window() {
+    run(async |cx| {
+        let trek = open(cx);
+        thread_on_screen(&trek, cx);
+        let id = trek
+            .read(cx, |ws, _| ws.current_thread().map(|t| t.id.clone()))
+            .expect("a thread");
+        trek.update(cx, |ws, cx| ws.rename(&id, LONG_TITLE.into(), cx));
+        for width in [1280., 960.] {
+            cx.simulate_window_resize(trek.window, gpui_kit::size(px(width), px(640.)));
+            trek.render(cx);
+            for control in AGENTS_CONTROLS {
+                assert!(
+                    right(&trek, cx, control) <= px(width - RIGHT_RESERVE),
+                    "{control} ends inside a window {width} wide"
+                );
+            }
+            let next = if cfg!(windows) {
+                "settle"
+            } else {
+                "thread-menu"
+            };
+            assert!(
+                right(&trek, cx, "title-text") <= x(&trek, cx, next),
+                "the title ends before the buttons, {width} wide"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_long_title_keeps_a_thread_windows_buttons_in_it_too() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.quiet_thread(cx);
+        trek.update(cx, |ws, cx| ws.rename(&id, LONG_TITLE.into(), cx));
+        let own = trek.open_thread_window(cx, &id);
+        cx.simulate_window_resize(own, gpui_kit::size(px(600.), px(640.)));
+        let (width, edge) = cx
+            .update_window(own, |_, window, cx| {
+                use gpui_kit::test::TestWindowExt as _;
+                window.render_frame(cx);
+                let settle = window
+                    .try_find("settle")
+                    .expect("Settle is in the title bar")
+                    .bounds();
+                (
+                    window.viewport_size().width,
+                    settle.origin.x + settle.size.width,
+                )
+            })
+            .expect("window");
+        near(edge, width - px(8. + RIGHT_RESERVE));
+    });
+}
+
 #[test]
 fn every_control_in_the_agents_title_bar_is_in_a_no_drag_area_that_fits_it() {
     run(async |cx| {
