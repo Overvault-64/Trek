@@ -1572,8 +1572,7 @@ impl Workspace {
         let paused = self.pause(id).map(|p| (p.scope.label(), p.resets_at));
         // Sub-agents of its own still at work (Trek's, or its agent's in the background), or
         // reports from them it hasn't had: it isn't done until the turn after its last wake-up.
-        let awaiting = !self.running_children(id).is_empty()
-            || self.wakes.get(id).is_some_and(|w| !w.is_empty())
+        let awaiting = self.awaits_trek_reports(id)
             || self
                 .live
                 .get(id)
@@ -1648,9 +1647,12 @@ impl Workspace {
         self.keep(check);
     }
 
-    /// Reports from Trek's sub-agents of `id` are still to come (or to be heard).
+    /// Reports from Trek's sub-agents of `id`, or of a call that waits for the person, are still
+    /// to come (or to be heard).
     fn awaits_trek_reports(&self, id: &str) -> bool {
-        !self.running_children(id).is_empty() || self.wakes.get(id).is_some_and(|w| !w.is_empty())
+        !self.running_children(id).is_empty()
+            || self.wakes.get(id).is_some_and(|w| !w.is_empty())
+            || self.server_call_reports(id)
     }
 
     /// Sub-agent `id`, stopped by a usage limit, resumes at the reset (`send_resume`): it takes its

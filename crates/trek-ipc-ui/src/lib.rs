@@ -53,6 +53,46 @@ pub enum Reply {
     /// they've answered. A caller that leaves meanwhile is noticed (the sender sees it closed).
     WaitingOnPerson,
     Done(Result<Value, String>),
+    /// [`Reply::Done`], where it matters that the caller got it: [`Reply::done_for_sure`].
+    DoneForSure(Result<Value, String>, Written),
+}
+
+/// Says that an answer was written to its caller. Dropped without a word, it wasn't.
+#[derive(Debug, Clone)]
+pub struct Written(async_channel::Sender<()>);
+
+impl Written {
+    pub fn yes(&self) {
+        let _ = self.0.try_send(());
+    }
+}
+
+impl PartialEq for Written {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_channel(&other.0)
+    }
+}
+
+impl Reply {
+    /// Answer by `reply`, and whether the caller got it: one may leave after the answer is on its
+    /// way and before it's written.
+    pub async fn done_for_sure(
+        reply: &async_channel::Sender<Reply>,
+        answer: Result<Value, String>,
+    ) -> bool {
+        let (tx, written) = async_channel::bounded(1);
+        if reply
+            .try_send(Reply::DoneForSure(answer, Written(tx)))
+            .is_err()
+        {
+            return false;
+        }
+        tokio::select! {
+            said = written.recv() => said.is_ok(),
+            // Nobody will read it any more, though it may just have been.
+            _ = reply.closed() => written.try_recv().is_ok(),
+        }
+    }
 }
 
 /// Sessions Trek started, by key: the thread each belongs to (`None` for a session warmed up for
@@ -362,12 +402,21 @@ async fn serve(
             .await;
             return;
         }
+        let mut written = None;
         let answer = match replies.recv().await {
             Ok(Reply::Done(result)) => result,
+            Ok(Reply::DoneForSure(result, w)) => {
+                written = Some(w);
+                result
+            }
             Ok(Reply::WaitingOnPerson) => loop {
                 tokio::select! {
                     done = replies.recv() => match done {
                         Ok(Reply::Done(result)) => break result,
+                        Ok(Reply::DoneForSure(result, w)) => {
+                            written = Some(w);
+                            break result;
+                        }
                         // Asked something more.
                         Ok(_) => {}
                         Err(_) => break Err("Trek stopped waiting for the person.".into()),
@@ -385,7 +434,9 @@ async fn serve(
                 let (child, wait, thread) = match waiting {
                     Reply::Waiting(c, w) => (c, w, false),
                     Reply::WaitingOnThread(c, w) => (c, w, true),
-                    Reply::Done(_) | Reply::WaitingOnPerson => unreachable!(),
+                    Reply::Done(_) | Reply::DoneForSure(..) | Reply::WaitingOnPerson => {
+                        unreachable!()
+                    }
                 };
                 // Wait for the sub-agent, for as long as asked, and for as long as the caller
                 // stays (a cancelled call drops its connection).
@@ -424,8 +475,18 @@ async fn serve(
             }
             Err(_) => Err("Trek didn't answer.".into()),
         };
+        // One that hung up is written to all the same (its end may be shut and not yet closed), so
+        // that's looked at first.
+        if written.is_some()
+            && let Ok(Ok([]) | Err(_)) = tokio::time::timeout(Duration::ZERO, r.fill_buf()).await
+        {
+            return;
+        }
         if write(&mut w, &trek_ipc::reply(&id, answer)).await.is_err() {
             return;
+        }
+        if let Some(written) = written {
+            written.yes();
         }
     }
 }
@@ -745,6 +806,42 @@ mod tests {
         while !held.lock().unwrap()[0].is_closed() {
             soon("Trek stops waiting on the caller's behalf");
         }
+    }
+
+    /// An answer that has to arrive says whether it did: written to the caller, or not, as it left
+    /// first.
+    #[test]
+    fn an_answer_says_whether_its_caller_got_it() {
+        let (server, calls) = IpcServer::start(&dir()).unwrap();
+        let key = server.open_session(Some("t"));
+        let answered = |reply| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(Reply::done_for_sure(&reply, Ok(json!("done"))))
+        };
+        for asks in [false, true] {
+            let client = server.client(&key);
+            let caller = std::thread::spawn(move || client.call("remote_call", &json!({})));
+            let call = calls.recv_blocking().unwrap();
+            if asks {
+                call.reply.try_send(Reply::WaitingOnPerson).unwrap();
+            }
+            assert!(answered(call.reply));
+            assert_eq!(caller.join().unwrap().unwrap(), json!("done"));
+        }
+        // Gone before the answer came, though Trek hasn't looked at that yet.
+        let mut conn = server.client(&key).connect().unwrap();
+        let hang_up = conn.handle().unwrap();
+        let caller = std::thread::spawn(move || conn.call("remote_call", &json!({})));
+        let call = calls.recv_blocking().unwrap();
+        hang_up.shutdown().unwrap();
+        assert!(caller.join().unwrap().is_err());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!answered(call.reply), "nobody was there to read it");
+        // Taken, and dropped before it was written.
+        let (reply, rx) = async_channel::unbounded();
+        let taken = std::thread::spawn(move || drop(rx.recv_blocking().unwrap()));
+        assert!(!answered(reply));
+        taken.join().unwrap();
     }
 
     #[test]

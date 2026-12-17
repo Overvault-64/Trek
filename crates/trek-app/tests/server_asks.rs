@@ -14,8 +14,9 @@ use gpui_kit::TestAppContext;
 use serde_json::{Value, json};
 use std::thread::JoinHandle;
 use trek_agents::{AgentEvent, Decision, Prompt};
+use trek_app::ipc::Reply;
 use trek_app::workspace::bots::NewTrekBot;
-use trek_app::workspace::{Route, Scope, Workspace};
+use trek_app::workspace::{Route, Scope, TaskState, Workspace};
 use trek_core::bots::access::Access;
 use trek_core::orchestrate::Outcome;
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
@@ -173,6 +174,31 @@ fn held(trek: &Trek, cx: &TestAppContext) -> Vec<String> {
             })
             .collect()
     })
+}
+
+/// The agent `id` runs with, from now on: one whose own limit can't be lengthened, or the mock.
+fn becomes(trek: &Trek, cx: &mut TestAppContext, id: &str, agent: AgentId) {
+    trek.update(cx, |ws, _| {
+        let t = ws.threads.iter_mut().find(|t| t.id == id).unwrap();
+        t.agent = agent;
+    })
+}
+
+fn impatient() -> AgentId {
+    AgentId::Acp("gemini".into())
+}
+
+/// What a message told `id` of a call, once it has come.
+async fn message(trek: &Trek, cx: &mut TestAppContext, id: &str, words: &str) -> String {
+    let find = |ws: &Workspace| {
+        (ws.live[id].items.iter()).find_map(|i| match i {
+            Item::User { text, .. } if text.contains(words) => Some(text.clone()),
+            _ => None,
+        })
+    };
+    trek.wait(cx, "the agent's message", |ws| find(ws).is_some())
+        .await;
+    trek.read(cx, |ws, _| find(ws)).unwrap()
 }
 
 #[test]
@@ -1086,5 +1112,300 @@ fn a_paired_device_shows_it_and_answers_it() {
                 "send_message sam@example.com"
             ]
         );
+    });
+}
+
+/// The last question a call may ask has an answer like any other; one more is too many.
+#[test]
+fn what_comes_of_the_last_question_is_told() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let mut before: Option<String> = None;
+        for (times, words) in [(5, "Done: ask_often e1"), (6, "kept asking")] {
+            let args = json!({ "id": "e1", "times": times });
+            let call = calling(&client, "ask_often", args);
+            for _ in 0..5 {
+                before = Some(card(&trek, cx, &id, before.as_deref()).await.0);
+                pick(&trek, cx, YES);
+            }
+            let said = told(cx, call).await;
+            assert!(said.contains(words), "{times}: {said}");
+        }
+        assert_eq!(server.done(), ["ask_often e1"]);
+    });
+}
+
+/// Said yes to and done, and then the answer can't be read, can't be passed on, or has nobody
+/// there to take it: the agent never hears that nothing was done, and hears what there is.
+#[test]
+fn what_was_done_is_never_said_to_be_undone() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+
+        let call = calling(&client, "odd_answer", json!({ "id": "e1" }));
+        let (request, _) = card(&trek, cx, &id, None).await;
+        pick(&trek, cx, YES);
+        let said = told(cx, call).await;
+        assert!(said.contains("may have been done or not"), "{said}");
+
+        // Too long for a frame, and no file can be made for it: the folder's name is taken.
+        let dir = common::data_dir().join("ipc-answers");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::write(&dir, "").unwrap();
+        let args = json!({ "id": "e2", "bytes": trek_ipc::MAX_FRAME });
+        let call = calling(&client, "long_answer", args);
+        let (request, _) = card(&trek, cx, &id, Some(&request)).await;
+        pick(&trek, cx, YES);
+        let said = told(cx, call).await;
+        std::fs::remove_file(&dir).unwrap();
+        assert!(
+            said.contains("couldn't pass its answer on") && said.contains("in a message"),
+            "{said}"
+        );
+        let words = message(&trek, cx, &id, "Done: long_answer e2").await;
+        assert!(words.contains("didn't keep the rest"));
+        trek.wait_done(cx, &id, RunState::Idle).await;
+
+        // The caller leaves with its answer on the way to it.
+        let (reply, answers) = async_channel::unbounded();
+        let call = trek_app::ipc::Call {
+            thread: id.clone(),
+            method: trek_ipc::remote::CALL.into(),
+            params: json!({ "server": "agenda", "name": "delete_event", "arguments": { "id": "e3" } }),
+            reply,
+        };
+        trek.update(cx, |ws, cx| ws.handle_call(call, cx));
+        card(&trek, cx, &id, Some(&request)).await;
+        assert_eq!(answers.try_recv(), Ok(Reply::WaitingOnPerson));
+        pick(&trek, cx, YES);
+        trek.wait(cx, "its answer", |_| !answers.is_empty()).await;
+        drop(answers);
+        message(&trek, cx, &id, "Done: delete_event e3").await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+
+        assert_eq!(
+            server.done(),
+            ["odd_answer e1", "long_answer e2", "delete_event e3"]
+        );
+        assert!(held(&trek, cx).is_empty());
+    });
+}
+
+/// That it may be done is written down before the yes goes. When it can't be, the yes doesn't.
+#[test]
+fn a_yes_that_cant_be_written_down_isnt_sent() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let project = common::new_project("full-disk");
+        let path = project.join("trek.db");
+        let store = trek_core::store::Store::open(&path).unwrap();
+        store.ensure_project(&project).unwrap();
+        let mut settings = common::settings();
+        settings.user_projects.push(project.display().to_string());
+        settings.tools.mcp_servers = vec![McpServerConfig::http("agenda", &server.url(), vec![])];
+        let (ws, root, window) = common::launch(cx, store, settings);
+        let trek = Trek {
+            ws,
+            root,
+            window,
+            project,
+        };
+        let id = trek.quiet_thread(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        let client = client(&trek, cx, &id);
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER no_saving BEFORE UPDATE ON wakes
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+        pick(&trek, cx, YES);
+        let said = told(cx, call).await;
+        assert!(
+            said.contains("wasn't sent") && said.contains("Nothing was done"),
+            "{said}"
+        );
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+    });
+}
+
+/// A yes still on its way out when the person stops the turn, or deletes the thread, isn't sent.
+#[test]
+fn a_yes_doesnt_go_after_a_stop() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        trek.update(cx, |ws, _| ws.start_test_remote());
+        let ends: [fn(&mut Workspace, &str, &mut gpui_kit::Context<Workspace>); 3] = [
+            |ws, id, cx| ws.interrupt(id, cx),
+            |ws, id, cx| ws.delete_thread(id, cx),
+            |ws, id, cx| ws.archive(id, cx),
+        ];
+        for end in ends {
+            let (id, client) = thread(&trek, cx).await;
+            let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+            let (request, _) = card(&trek, cx, &id, None).await;
+            let (reply, mut answered) = tokio::sync::oneshot::channel();
+            let yes = json!({ "approval_choice": "ALLOW_ONCE" });
+            let req = tr::AnswerRequest {
+                thread_id: id.clone(),
+                request_id: request,
+                response: tr::AnswerResponse::Server {
+                    answer: yes.as_object().cloned(),
+                },
+            };
+            // At once, so the yes can't have gone in between.
+            trek.update(cx, |ws, cx| {
+                ws.remote_request(tr::HostRequest::Answer { req, reply }, cx);
+                end(ws, &id, cx);
+            });
+            cx.run_until_parked();
+            assert!(answered.try_recv().expect("answered").is_ok());
+            let said = told(cx, call).await;
+            assert!(said.contains("Nothing was done"), "{said}");
+        }
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+    });
+}
+
+/// Stopped while a yes is with the server, a call that outlived its turn asks nothing more.
+#[test]
+fn a_stopped_call_doesnt_ask_again() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        becomes(&trek, cx, &id, impatient());
+        let call = calling(&client, "one_then_another", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        assert!(told(cx, call).await.contains("haven't answered yet"));
+        becomes(&trek, cx, &id, common::mock());
+        server.books().slow = true;
+        pick(&trek, cx, YES);
+        trek.wait(cx, "the yes to go", |_| answers_sent(&server) == 1)
+            .await;
+        trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+        server.books().slow = false;
+        trek.wait(cx, "its end, or another card", |ws| {
+            !ws.live[&id].permissions.is_empty()
+                || (ws.store.held_reports().unwrap().iter())
+                    .any(|(_, _, r)| format!("{r:?}").contains("went before the person"))
+        })
+        .await;
+        assert!(no_card(&trek, cx, &id));
+        assert!(server.done().is_empty());
+    });
+}
+
+/// The connection was pointed somewhere else while the card was up: the yes was for where it was.
+#[test]
+fn a_yes_is_for_the_address_that_asked() {
+    run(async |cx| {
+        let (server, other) = (Asking::open(Speaks::Both), Asking::open(Speaks::Both));
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        trek.update(cx, |ws, _| {
+            ws.settings.tools.mcp_servers[0].url = Some(other.url());
+        });
+        pick(&trek, cx, YES);
+        let said = told(cx, call).await;
+        assert!(
+            said.contains("address was changed") && said.contains("Nothing was done"),
+            "{said}"
+        );
+        assert_eq!((answers_sent(&server), answers_sent(&other)), (0, 0));
+    });
+}
+
+/// The same call twice at once, both with a slow server before it has asked anything: one card,
+/// and it's done once. What asks nothing is as free to be called twice as it was.
+#[test]
+fn the_same_call_twice_at_once_is_asked_about_once() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let both = async |cx: &mut TestAppContext, tool: &str| {
+            let sent = server.books().of("tools/call").len();
+            server.books().slow = true;
+            let calls = [0, 1].map(|_| calling(&client, tool, json!({ "id": "e1" })));
+            trek.wait(cx, "both calls", |_| {
+                server.books().of("tools/call").len() == sent + 2
+            })
+            .await;
+            server.books().slow = false;
+            calls
+        };
+        let [one, two] = both(cx, "delete_event").await;
+        card(&trek, cx, &id, None).await;
+        trek.wait(cx, "one of them to be turned away", |ws| {
+            one.is_finished() || two.is_finished() || ws.live[&id].permissions.len() > 1
+        })
+        .await;
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.live[&id].permissions.len()),
+            1,
+            "one question"
+        );
+        pick(&trek, cx, YES);
+        let mut said = [told(cx, one).await, told(cx, two).await];
+        said.sort();
+        assert_eq!(said[0], "Done: delete_event e1");
+        assert!(said[1].contains("already waits"), "{said:?}");
+        assert_eq!(server.done(), ["delete_event e1"]);
+
+        for call in both(cx, "search").await {
+            assert_eq!(told(cx, call).await, "Done: search e1");
+        }
+    });
+}
+
+/// A sub-agent whose turn ends while a server's question waits isn't done: its parent hears once
+/// it has taken in what came of it.
+#[test]
+fn a_sub_agent_with_a_question_open_isnt_done() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let parent = trek.quiet_thread(cx);
+        let id = trek
+            .update(cx, |ws, cx| {
+                let task =
+                    json!({ "title": "Tidy up", "prompt": "mock:hold", "mode": "implement" });
+                ws.delegate(&parent, &task, cx)
+            })
+            .unwrap();
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.wait(cx, "its turn", |ws| ws.turn_running(&id)).await;
+        let client = client(&trek, cx, &id);
+        becomes(&trek, cx, &id, impatient());
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        assert!(told(cx, call).await.contains("haven't answered yet"));
+        becomes(&trek, cx, &id, common::mock());
+        let ends = |cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| {
+                ws.apply_events(&id, vec![AgentEvent::TurnComplete { error: None }], cx)
+            });
+            cx.run_until_parked();
+        };
+        let state = |cx: &mut TestAppContext| trek.read(cx, |ws, _| ws.task_state(&id));
+        ends(cx);
+        assert_eq!(state(cx), TaskState::NeedsYou);
+
+        trek.render(cx);
+        pick(&trek, cx, YES);
+        message(&trek, cx, &id, "Done: delete_event e1").await;
+        assert_eq!(state(cx), TaskState::Running);
+        ends(cx);
+        assert_eq!(state(cx), TaskState::Done);
     });
 }

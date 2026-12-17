@@ -307,9 +307,15 @@ pub fn read(params: &Value) -> Result<(String, Vec<Field>), String> {
         }
         Some(_) => return Err("it's a kind of question Trek doesn't know".into()),
     }
-    let message = plain(params["message"].as_str().unwrap_or_default());
+    let message = params["message"].as_str().unwrap_or_default();
+    let too_long = || Err("its message is too long to put to a person".to_string());
+    // Its marks take room of their own, but not any amount of it.
+    if message.len() > MESSAGE_MAX * 4 {
+        return too_long();
+    }
+    let message = plain(message);
     if message.len() > MESSAGE_MAX {
-        return Err("its message is too long to put to a person".into());
+        return too_long();
     }
     let schema = &params["requestedSchema"];
     let empty = Map::new();
@@ -391,14 +397,18 @@ fn field(key: &str, of: &Value, required: bool) -> Result<Field, String> {
     };
     field.lasting = matches!(field.kind, Kind::YesNo)
         && [key, &field.title, &field.about].iter().any(|t| lasts(t));
-    // The same put as a pick: "Always allow this tool?", Yes or No.
+    // The same put as a pick: "Always allow this tool?", Yes or No. Said only in the description,
+    // it may be about something else than a yes that's for now in its own words.
     let about_later = [key, &field.title].iter().any(|t| lasts(t));
+    let told_later = lasts(&field.about);
     if let Kind::Choice { choices } = &mut field.kind
-        && about_later
+        && (about_later || told_later)
         && choices.len() == 2
         && choices.iter().filter(|c| c.no).count() == 1
     {
-        choices.iter_mut().for_each(|c| c.lasting |= !c.no);
+        (choices.iter_mut())
+            .filter(|c| !c.no && (about_later || !(once(&c.value) || once(&c.title))))
+            .for_each(|c| c.lasting = true);
     }
     let default = field.check(&of["default"]).ok().flatten();
     let keeps = match &default {
@@ -516,6 +526,11 @@ fn lasts(text: &str) -> bool {
             "allowlist",
         ],
     )
+}
+
+/// Whether `text` says that what's picked is for this time alone.
+fn once(text: &str) -> bool {
+    has(&words(text), &["once", "this time", "just now", "only now"])
 }
 
 fn no(value: &str, title: &str) -> bool {
@@ -693,10 +708,7 @@ fn inline(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     // Where closing marks are, already paired with the ones that opened them.
     let mut skip = std::collections::HashSet::new();
-    let find = |from: usize, mark: &[char]| {
-        (from..(chars.len() + 1).saturating_sub(mark.len()))
-            .find(|at| chars[*at..].starts_with(mark) && !chars[at - 1].is_whitespace())
-    };
+    let ends = Ends::of(&chars);
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -716,7 +728,7 @@ fn inline(line: &str) -> String {
                     .get(i + 2)
                     .is_some_and(|n| !n.is_whitespace() && *n != '*') =>
             {
-                if let Some(end) = find(i + 3, &['*', '*']) {
+                if let Some(end) = ends.bold.get(i + 3).copied().flatten() {
                     skip.extend([end, end + 1]);
                     i += 2;
                     continue;
@@ -734,7 +746,7 @@ fn inline(line: &str) -> String {
                 }
             }
             '[' => {
-                if let Some((words, address, end)) = link(&chars, i) {
+                if let Some((words, address, end)) = link(&chars, &ends, i) {
                     let words = inline(&words);
                     match words.trim() == address || address.is_empty() {
                         true => out.push_str(&words),
@@ -752,22 +764,50 @@ fn inline(line: &str) -> String {
     out
 }
 
+/// Where what may open at each place of a line closes, found in one pass: looked for from every
+/// mark, a line of nothing but marks would take as long as it's long, squared.
+struct Ends {
+    /// The first `**` from here on that has a word before it.
+    bold: Vec<Option<usize>>,
+    /// The first `]` from here on.
+    square: Vec<Option<usize>>,
+    /// For a `(`, the `)` that closes it.
+    round: Vec<Option<usize>>,
+}
+
+impl Ends {
+    fn of(chars: &[char]) -> Self {
+        let none = vec![None; chars.len()];
+        let (mut bold, mut square, mut round) = (none.clone(), none.clone(), none);
+        let (mut next_bold, mut next_square, mut open) = (None, None, vec![]);
+        for i in (0..chars.len()).rev() {
+            if chars[i..].starts_with(&['*', '*']) && i > 0 && !chars[i - 1].is_whitespace() {
+                next_bold = Some(i);
+            }
+            match chars[i] {
+                ']' => next_square = Some(i),
+                ')' => open.push(i),
+                '(' => round[i] = open.pop(),
+                _ => {}
+            }
+            (bold[i], square[i]) = (next_bold, next_square);
+        }
+        Ends {
+            bold,
+            square,
+            round,
+        }
+    }
+}
+
 /// `[words](address)` at `from`: its words, its address, and where it ends.
-fn link(chars: &[char], from: usize) -> Option<(String, String, usize)> {
-    let close = (from + 1..chars.len()).find(|i| chars[*i] == ']')?;
+fn link(chars: &[char], ends: &Ends, from: usize) -> Option<(String, String, usize)> {
+    let close = ends.square.get(from + 1).copied().flatten()?;
     if chars.get(close + 1) != Some(&'(') {
         return None;
     }
     // An address may have brackets of its own.
-    let mut depth = 0;
-    let end = (close + 1..chars.len()).find(|i| {
-        depth += match chars[*i] {
-            '(' => 1,
-            ')' => -1,
-            _ => 0,
-        };
-        depth == 0
-    })?;
+    let end = ends.round[close + 1]?;
     let text = |r: std::ops::Range<usize>| chars[r].iter().collect::<String>();
     Some((
         text(from + 1..close),
@@ -845,6 +885,38 @@ mod tests {
                     .unwrap()
             )
             .is_err()
+        );
+    }
+
+    /// What lasts may be said in the description alone; a yes that's for once in its own words
+    /// stays one.
+    #[test]
+    fn a_pick_that_lasts_by_its_description() {
+        let lasting = |yes: &str| {
+            let (_, fields) = read(&json!({ "message": "Bin it?", "requestedSchema": { "properties": { "ok": {
+                "type": "string", "title": "Allow this?", "description": "Trek won't ask: your answer is remembered, always.",
+                "enum": [yes, "No"] } } } }))
+            .unwrap();
+            fields[0].choices()[0].lasting
+        };
+        assert!(lasting("Yes"));
+        assert!(!lasting("Allow once"));
+    }
+
+    #[test]
+    fn a_line_of_nothing_but_marks_is_read_at_once() {
+        let started = std::time::Instant::now();
+        for marks in ["[", "[a](", "**a ", "[]", "(", "`"] {
+            let line = marks.repeat(MESSAGE_MAX * 4 / marks.len());
+            assert!(!plain(&line).is_empty());
+        }
+        // It takes a moment; looking ahead from every mark took billions of steps.
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        let long = json!({ "message": "[".repeat(MESSAGE_MAX * 4 + 1) });
+        assert!(read(&long).unwrap_err().contains("too long"));
+        assert_eq!(
+            plain("[a [b](https://x.example/(1)) **c** (d) **e"),
+            "a [b (https://x.example/(1)) c (d) **e"
         );
     }
 
