@@ -1130,12 +1130,12 @@ nonisolated enum ClientMessage {
     case useReset(creditId: String)
     /// `text`: the message as shown, so one that went out meanwhile isn't touched.
     case queueAction(threadId: String, index: Int, reset: Bool, text: String, edit: String?)
-    case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?)
+    case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?, long: LongPicture.Part? = nil)
     case backgroundOutput(threadId: String, taskId: String)
     case stopBackground(threadId: String, taskId: String)
     case icon(agent: String?, projectId: String?)
     /// One of a note's pictures (`attachments/…`), fitting `maxPx` a side.
-    case noteAsset(noteId: String, path: String, maxPx: Int?)
+    case noteAsset(noteId: String, path: String, maxPx: Int?, long: LongPicture.Part? = nil)
     /// Keep a photo (a base64 JPEG) with the notes; the Mac answers with its link.
     case addNoteImage(noteId: String, data: String, name: String?)
     /// `length` bytes from `offset` of a file kept with the notes (`attachments/…`), as it is.
@@ -1147,7 +1147,7 @@ nonisolated enum ClientMessage {
     case updatePhone(version: String?)
     /// A file the thread names (`media`): an image fitting `maxPx`, or `length` bytes of a video
     /// from `offset`.
-    case media(threadId: String, path: String, maxPx: Int?, offset: Int64, length: Int?)
+    case media(threadId: String, path: String, maxPx: Int?, offset: Int64, length: Int?, long: LongPicture.Part? = nil)
     /// What fills the thread's context window (`context_card`).
     case contextCard(threadId: String)
     /// Which files undoing, retrying or rewinding would put back (`turn_preview`).

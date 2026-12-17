@@ -43,6 +43,7 @@ pub mod keys;
 pub use trek_languages as languages;
 pub use trek_line_breakdown as line_breakdown;
 pub use trek_logging as logging;
+mod long_picture;
 pub mod lsp_client;
 pub mod machines;
 pub use trek_mascot as mascot;

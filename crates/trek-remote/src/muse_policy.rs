@@ -201,6 +201,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 item_id: _,
                 index: _,
                 max_px: _,
+                long: _,
             } = req;
             thread(Tap, thread_id)
         }
@@ -209,6 +210,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 thread_id,
                 path: _,
                 max_px: _,
+                long: _,
                 offset: _,
                 length: _,
             } = req;

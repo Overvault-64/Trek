@@ -68,6 +68,8 @@ nonisolated struct Attachment: Decodable {
     var data: String
     var width: Int
     var height: Int
+    /// It's the top of a long picture.
+    var cut: Bool? = nil
 }
 
 /// The reply to `background_output`: the end of a task's output.
@@ -182,6 +184,8 @@ nonisolated struct NoteAsset: Decodable {
     var data: String
     var width: Int
     var height: Int
+    /// It's the top of a long picture.
+    var cut: Bool? = nil
 }
 
 /// The reply to `add_note_image`: where the Mac keeps the photo, and the line that shows it.
@@ -214,9 +218,10 @@ nonisolated extension ClientMessage {
                                     "action": edit.map { ["kind": "edit", "text": $0] } ?? ["kind": "remove"]]
             if reset { o["reset"] = true }
             return o
-        case .attachment(let threadId, let itemId, let index, let maxPx):
+        case .attachment(let threadId, let itemId, let index, let maxPx, let long):
             var o: [String: Any] = ["type": "attachment", "thread_id": threadId, "item_id": itemId, "index": index]
             if let maxPx { o["max_px"] = maxPx }
+            if let long { o["long"] = long.rawValue }
             return o
         case .backgroundOutput(let threadId, let taskId):
             return ["type": "background_output", "thread_id": threadId, "task_id": taskId]
@@ -227,9 +232,10 @@ nonisolated extension ClientMessage {
             if let agent { o["agent"] = agent }
             if let projectId { o["project_id"] = projectId }
             return o
-        case .noteAsset(let noteId, let path, let maxPx):
+        case .noteAsset(let noteId, let path, let maxPx, let long):
             var o: [String: Any] = ["type": "note_asset", "note_id": noteId, "path": path]
             if let maxPx { o["max_px"] = maxPx }
+            if let long { o["long"] = long.rawValue }
             return o
         case .addNoteImage(let noteId, let data, let name):
             var o: [String: Any] = ["type": "add_note_image", "note_id": noteId, "data": data]
@@ -276,34 +282,34 @@ extension AppModel {
         }
     }
 
-    /// Image `index` of a message, fitting `maxPx` a side; kept a while in memory.
-    func attachment(_ tid: String, item: String, index: Int, maxPx: Int) async -> UIImage? {
-        let key = "\(tid)/\(item)/\(index)@\(maxPx)" as NSString
-        if let image = Attachments.cache.object(forKey: key) { return image }
-        let data: Data? = await withCheckedContinuation { c in
-            request(.attachment(threadId: tid, itemId: item, index: index, maxPx: maxPx)) { reply in
-                if case .attachment(_, let a) = reply { c.resume(returning: Data(base64Encoded: a.data)) } else { c.resume(returning: nil) }
-            }
+    /// Image `index` of a message, fitting `maxPx` a side (`long`: the part of a long one to
+    /// have, `maxPx` wide); kept a while in memory.
+    func attachment(_ tid: String, item: String, index: Int, maxPx: Int, long: LongPicture.Part) async -> UIImage? {
+        await picture("\(tid)/\(item)/\(index)@\(maxPx)", .attachment(threadId: tid, itemId: item, index: index, maxPx: maxPx, long: long)) { reply in
+            if case .attachment(_, let a) = reply { (a.data, a.cut == true) } else { nil }
         }
-        guard let data, let image = await Attachments.decode(data) else { return nil }
-        Attachments.cache.setObject(image, forKey: key, cost: data.count)
-        return image
     }
 
-    /// A note's picture (`attachments/…`), fitting `maxPx` a side; kept a while in memory.
-    /// `noteID` is qualified, so the ask goes to the note's own host.
-    func noteAsset(_ noteID: String, path: String, maxPx: Int) async -> UIImage? {
-        let key = "note:\(noteID)/\(path)@\(maxPx)" as NSString
-        if let image = Attachments.cache.object(forKey: key) ?? Attachments.cache.object(forKey: "note:\(noteID)/\(path)@full" as NSString) {
-            return image
+    /// A note's picture (`attachments/…`), as `attachment`. `noteID` is qualified, so the ask goes
+    /// to the note's own host.
+    func noteAsset(_ noteID: String, path: String, maxPx: Int, long: LongPicture.Part) async -> UIImage? {
+        let name = "note:\(noteID)/\(path)"
+        if let image = Attachments.cache.object(forKey: "\(name)@full" as NSString) { return image }
+        return await picture("\(name)@\(maxPx)", .noteAsset(noteId: noteID, path: path, maxPx: maxPx, long: long)) { reply in
+            if case .noteAsset(_, let a) = reply { (a.data, a.cut == true) } else { nil }
         }
-        let data: Data? = await withCheckedContinuation { c in
-            request(.noteAsset(noteId: noteID, path: path, maxPx: maxPx)) { reply in
-                if case .noteAsset(_, let a) = reply { c.resume(returning: Data(base64Encoded: a.data)) } else { c.resume(returning: nil) }
-            }
+    }
+
+    /// The picture `message` asks a Mac for, kept as `key`; `read` finds its bytes in the reply,
+    /// and whether they're only the top of a long one.
+    func picture(_ key: String, _ message: ClientMessage, read: @escaping (ServerMessage) -> (data: String, cut: Bool)?) async -> UIImage? {
+        if let image = Attachments.cache.object(forKey: key as NSString) { return image }
+        let got: (data: String, cut: Bool)? = await withCheckedContinuation { c in
+            request(message) { c.resume(returning: read($0)) }
         }
-        guard let data, let image = await Attachments.decode(data) else { return nil }
-        Attachments.cache.setObject(image, forKey: key, cost: data.count)
+        guard let got, let data = Data(base64Encoded: got.data), let image = await Attachments.decode(data) else { return nil }
+        if got.cut { Attachments.cut.insert(key) } else { Attachments.cut.remove(key) }
+        Attachments.cache.setObject(image, forKey: key as NSString)
         return image
     }
 
@@ -384,18 +390,23 @@ enum Attachments {
     nonisolated static let entryCap = 24 << 20
 
     static let cache = DecodedImageCache(budget: budget, entryCap: entryCap)
+    /// The pictures, by their key in `cache`, that are only the top of a long one.
+    static var cut: Set<String> = []
 
     /// Decoded off the main actor, ready to draw.
     @concurrent nonisolated static func decode(_ data: Data) async -> UIImage? {
         await UIImage(data: data)?.byPreparingForDisplay()
     }
 
-    /// `image` no longer than `maxPx` on its long side, in pixels: itself when it's within that.
+    /// `image` no longer than `maxPx` on its long side, in pixels: itself when it's within that. A
+    /// long one no wider than that, and small enough to be kept.
     static func fitted(_ image: UIImage, maxPx: CGFloat) -> UIImage {
         let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let longest = max(pixels.width, pixels.height)
-        guard longest > maxPx, longest > 0 else { return image }
-        let k = maxPx / longest
+        let k = LongPicture.isLong(pixels)
+            ? min(maxPx / pixels.width, (CGFloat(entryCap) / 4 / (pixels.width * pixels.height)).squareRoot() * 0.98)
+            : maxPx / max(longest, 1)
+        guard k < 1, longest > 0 else { return image }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let size = CGSize(width: (pixels.width * k).rounded(), height: (pixels.height * k).rounded())

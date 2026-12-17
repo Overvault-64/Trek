@@ -785,7 +785,7 @@ each model it used, so they may add up to more than `totals.threads`.
 
 A note's pictures are files in `notes/attachments/`, linked as `![alt](attachments/<name>)`
 (`trek_core::notes::add_image`). With `note_images`, `note_asset` sends one as a JPEG fitting
-`max_px` (2048 at most), as `attachment` does a message's; only `attachments/<name>` (or
+`max_px` (2048 at most), as `attachment` does a message's (and, with `long`, a long one); only `attachments/<name>` (or
 `./attachments/<name>`) is served: an absolute path, `..`, a subfolder or a symlink out of the
 folder is `bad_request`. `add_note_image` keeps a photo (JPEG or PNG, base64, 10 MB at most) there
 and answers with its link and the line to put in the note; the note itself is the phone's to save.
@@ -941,9 +941,20 @@ JPEG that fits in `max_px` a side (2048 at most, the default) and ~3 MB (a bigge
 smaller); transparency goes on white. The phone asks for thumbnails at 480 and for its full-screen
 view at 2048, and keeps them in memory.
 
+A **long picture** (over 2.6 times as tall as it's wide, and 240 pixels across or more: a page's
+full-length screenshot, not a phone's screen) fitted in a square is too narrow to read. `long` beside
+`max_px`, here and in `note_asset` and `media`, says which part of one to send, and `max_px` is then
+the most it may be **wide**: `top` is its top, as tall as it's wide, with `cut: true` in the reply
+(what a thread and a note show); `whole` is all of it, at most 16,000 pixels tall, 12 million in all
+and ~3 MB (what the full-screen view scrolls through), compressed harder before it's made narrower.
+Any other picture comes as without it. A Mac from before `long` ignores it and sends the picture
+fitted, and a phone from before it doesn't ask.
+
 ```json
 {"type":"attachment","id":"4","thread_id":"t","item_id":"i12","index":0,"max_px":480}
 {"type":"attachment","re":"4","thread_id":"t","item_id":"i12","index":0,"mime":"image/jpeg","data":"/9j/…","width":480,"height":160}
+{"type":"attachment","id":"5","thread_id":"t","item_id":"i12","index":1,"max_px":480,"long":"top"}
+{"type":"attachment","re":"5","thread_id":"t","item_id":"i12","index":1,"mime":"image/jpeg","data":"/9j/…","width":480,"height":480,"cut":true}
 ```
 
 **`background`**: what a thread's agent runs in the background, in full in its row
@@ -1010,7 +1021,7 @@ or relative to the thread's folder, as the link writes it (`file://` and `%20` a
 links). Any other file is refused, however it's spelled (`..`, a symlink, `/etc/hosts`): `not_found`
 "That file isn't part of this thread". An image (png, jpeg, gif, webp, heic, tiff, bmp, by
 extension or bytes) asked for with `max_px` comes back whole in one reply as a JPEG that fits in
-`max_px` a side (64 to 2048) and ~3 MB, with `width`/`height`, `offset` 0 and `total` the bytes
+`max_px` a side (64 to 2048; a long one's part with `long`, as `attachment`) and ~3 MB, with `width`/`height`, `offset` 0 and `total` the bytes
 sent; one the Mac can't decode (HEIC) comes as it is, in pieces. Anything else comes in raw
 pieces, as `note_file`: `length` from `offset` (1 MiB at most, and when missing), `total` the
 file's size, `mime` from the extension (`video/mp4`, `video/quicktime`, `image/png`, …); the phone

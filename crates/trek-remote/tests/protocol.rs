@@ -1167,6 +1167,37 @@ fn links_between_threads() {
     assert_eq!(back, row);
 }
 
+/// The part of a long picture: asked for by name, said back when it was cut, and nothing on the
+/// wire for a Trek from before it.
+#[test]
+fn the_part_of_a_long_picture() {
+    for line in [
+        r#"{"type":"attachment","id":"1","thread_id":"t","item_id":"i12","index":0,"max_px":960,"long":"top"}"#,
+        r#"{"type":"note_asset","id":"2","note_id":"n","path":"attachments/a.png","max_px":2048,"long":"whole"}"#,
+        r#"{"type":"media","id":"3","thread_id":"t","path":"a.png","max_px":960,"long":"top","offset":0}"#,
+    ] {
+        client_round_trip(line);
+    }
+    let shown = |cut| NoteAsset {
+        note_id: "n".into(),
+        path: "attachments/a.png".into(),
+        mime: "image/jpeg".into(),
+        data: "AAAA".into(),
+        width: 960,
+        height: 960,
+        cut,
+    };
+    let v = serde_json::to_value(shown(false)).unwrap();
+    assert!(v.get("cut").is_none(), "{v}");
+    assert_eq!(
+        serde_json::from_value::<NoteAsset>(v).unwrap(),
+        shown(false)
+    );
+    let v = serde_json::to_value(shown(true)).unwrap();
+    assert_eq!(v["cut"], true);
+    assert_eq!(serde_json::from_value::<NoteAsset>(v).unwrap(), shown(true));
+}
+
 #[test]
 fn notes_pictures() {
     for line in [
@@ -1963,6 +1994,7 @@ fn a_thread_s_files_the_limit_bar_the_context_card_and_the_confirm_card() {
             thread_id: "t".into(),
             path: "a.png".into(),
             max_px: None,
+            long: None,
             offset: 0,
             length: None,
         })

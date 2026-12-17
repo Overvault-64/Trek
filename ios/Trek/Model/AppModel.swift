@@ -859,8 +859,8 @@ final class AppModel {
              .send(let tid, _, _, _, _), .threadAction(let tid, _), .answer(let tid, _, _),
              .interrupt(let tid), .markSeen(let tid), .worktreeMerge(let tid),
              .commands(let tid), .turnAction(let tid, _, _, _, _), .queueAction(let tid, _, _, _, _),
-             .attachment(let tid, _, _, _), .backgroundOutput(let tid, _), .stopBackground(let tid, _),
-             .cardAction(let tid, _, _), .media(let tid, _, _, _, _), .contextCard(let tid), .turnPreview(let tid, _, _),
+             .attachment(let tid, _, _, _, _), .backgroundOutput(let tid, _), .stopBackground(let tid, _),
+             .cardAction(let tid, _, _), .media(let tid, _, _, _, _, _), .contextCard(let tid), .turnPreview(let tid, _, _),
              .sendConsult(let tid, _, _, _, _, _), .sideChat(let tid, _, _), .subAgent(let tid, _),
              .subAgentAction(let tid, _, _, _):
             return t(tid)
@@ -879,7 +879,7 @@ final class AppModel {
             switch g {
             case .thread(let qid), .project(let qid): return t(qid)
             }
-        case .noteAsset(let nid, _, _), .addNoteImage(let nid, _, _):
+        case .noteAsset(let nid, _, _, _), .addNoteImage(let nid, _, _):
             return t(nid)
         case .icon(_, let pid):
             return pid.flatMap(t) ?? selected
@@ -918,19 +918,20 @@ final class AppModel {
         case .commands(let tid): return .commands(threadId: b(tid))
         case .queueAction(let tid, let ix, let reset, let text, let edit):
             return .queueAction(threadId: b(tid), index: ix, reset: reset, text: text, edit: edit)
-        case .attachment(let tid, let iid, let ix, let px): return .attachment(threadId: b(tid), itemId: iid, index: ix, maxPx: px)
+        case .attachment(let tid, let iid, let ix, let px, let long):
+            return .attachment(threadId: b(tid), itemId: iid, index: ix, maxPx: px, long: long)
         case .backgroundOutput(let tid, let task): return .backgroundOutput(threadId: b(tid), taskId: task)
         case .stopBackground(let tid, let task): return .stopBackground(threadId: b(tid), taskId: task)
         case .cardAction(let tid, let key, let action): return .cardAction(threadId: b(tid), key: key, action: action)
-        case .media(let tid, let path, let px, let offset, let length):
-            return .media(threadId: b(tid), path: path, maxPx: px, offset: offset, length: length)
+        case .media(let tid, let path, let px, let offset, let length, let long):
+            return .media(threadId: b(tid), path: path, maxPx: px, offset: offset, length: length, long: long)
         case .contextCard(let tid): return .contextCard(threadId: b(tid))
         case .turnPreview(let tid, let iid, let a): return .turnPreview(threadId: b(tid), itemId: iid, action: a)
         case .sendConsult(let tid, let text, let mode, let images, let consult, let files):
             return .sendConsult(threadId: b(tid), text: text, mode: mode, images: images, consult: consult, files: files)
         case .turnAction(let tid, let iid, let a, let mo, let rf):
             return .turnAction(threadId: b(tid), itemId: iid, action: a, model: mo, restoreFiles: rf)
-        case .noteAsset(let nid, let path, let px): return .noteAsset(noteId: b(nid), path: path, maxPx: px)
+        case .noteAsset(let nid, let path, let px, let long): return .noteAsset(noteId: b(nid), path: path, maxPx: px, long: long)
         case .addNoteImage(let nid, let data, let name): return .addNoteImage(noteId: b(nid), data: data, name: name)
         case .icon(let a, let pid): return .icon(agent: a, projectId: pid.map(b))
         case .sideChat(let tid, let text, let images): return .sideChat(threadId: b(tid), text: text, images: images)

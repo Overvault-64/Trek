@@ -2760,6 +2760,7 @@ async fn a_thread_s_files_context_card_and_confirm_card_go_over_the_wire() {
                     bytes_b64: "AAAA".into(),
                     width: None,
                     height: None,
+                    cut: false,
                 }))),
                 HostRequest::ContextCard { thread_id, reply } => {
                     drop(reply.send(Ok(ContextCard {

@@ -995,6 +995,8 @@ impl MarkdownPlugin for PathChips {
 /// An image an answer shows from disk (`![shot](out/shot.png)`), with its size in pixels.
 struct LocalImage {
     path: PathBuf,
+    /// The alt text, as written (empty when there's none).
+    alt: String,
     pixels: (u32, u32),
 }
 
@@ -1086,16 +1088,20 @@ struct LocalImages {
     within: Option<Pixels>,
 }
 
-/// The widest and tallest an answer's image is drawn; the preview shows it whole.
+/// The widest and tallest an answer's image is drawn; the preview shows it whole. A long one
+/// shows its top at this height (`long_picture`).
 const IMAGE_MAX: (f32, f32) = (480., 320.);
 
 /// An image `pixels` big drawn in an answer: a point a pixel, down to fit `IMAGE_MAX`, and no
 /// wider than `within` when the column is narrower than that.
-fn image_size((w, h): (u32, u32), within: Option<f32>) -> Size<Pixels> {
-    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+fn image_size(pixels: (u32, u32), within: Option<f32>) -> Size<Pixels> {
     let widest = within
         .filter(|c| *c > 0.)
         .map_or(IMAGE_MAX.0, |c| c.min(IMAGE_MAX.0));
+    if crate::long_picture::is_long(pixels) {
+        return crate::long_picture::shown(pixels, widest, IMAGE_MAX.1);
+    }
+    let (w, h) = (pixels.0.max(1) as f32, pixels.1.max(1) as f32);
     let k = (widest / w).min(IMAGE_MAX.1 / h).min(1.);
     size(px(w * k), px(h * k))
 }
@@ -1132,8 +1138,15 @@ impl MarkdownPlugin for LocalImages {
             AnswerImage::Unshown(why) => unshown(why),
             AnswerImage::Local(path) => match crate::image_preview::pixels(&path) {
                 Some(pixels) => Some(
-                    MarkdownNode::new("trek-image", LocalImage { path, pixels })
-                        .text(image.alt.clone()),
+                    MarkdownNode::new(
+                        "trek-image",
+                        LocalImage {
+                            path,
+                            alt: image.alt.to_string(),
+                            pixels,
+                        },
+                    )
+                    .text(image.alt.clone()),
                 ),
                 None => unshown(Unshown::Unreadable),
             },
@@ -1154,6 +1167,8 @@ impl MarkdownPlugin for LocalImages {
         let theme = cx.theme();
         let path = data.path.clone();
         let shown = image_size(data.pixels, self.within.map(f32::from));
+        let long = crate::long_picture::is_long(data.pixels);
+        let picture = crate::pictures::picture(&path, crate::pictures::Fit::Answer);
         let el = div()
             .id(SharedString::from(format!("md-image-{}", path.display())))
             .test_support()
@@ -1167,7 +1182,14 @@ impl MarkdownPlugin for LocalImages {
             .border_color(theme.border)
             .cursor_pointer()
             .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
-            .child(crate::pictures::picture(&path, crate::pictures::Fit::Answer).size_full())
+            .aria_label(crate::long_picture::label(&data.alt, long))
+            .child(if long {
+                // The copy is its top, as tall as it's wide.
+                crate::long_picture::top(picture, 1., shown, theme.background, cx)
+                    .into_any_element()
+            } else {
+                (picture.size_full().rounded(crate::long_picture::CORNER)).into_any_element()
+            })
             .child(crate::image_preview::thumb(path.clone()))
             .on_click(move |_, window, cx| {
                 crate::image_preview::open(vec![path.clone()], 0, window, cx)
@@ -1968,10 +1990,22 @@ mod tests {
         assert!(
             (shot.width.as_f32() - IMAGE_MAX.0).abs() < 0.01 && shot.height.as_f32() <= IMAGE_MAX.1
         );
-        let tall = image_size((400, 4000), None);
+        // A phone's screen is whole, however tall...
+        let phone = image_size((1179, 2556), None);
         assert!(
-            (tall.height.as_f32() - IMAGE_MAX.1).abs() < 0.01
-                && (tall.width.as_f32() - 32.).abs() < 0.01
+            (phone.height.as_f32() - IMAGE_MAX.1).abs() < 0.01
+                && (phone.width.as_f32() - 147.6).abs() < 0.1
+        );
+        // ...and a page's full-length screenshot is its top, as wide as may be, not a strip.
+        let page = image_size((1440, 8686), None);
+        assert_eq!(page, gpui_kit::size(px(IMAGE_MAX.0), px(IMAGE_MAX.1)));
+        assert_eq!(
+            image_size((390, 11716), None),
+            gpui_kit::size(px(390.), px(IMAGE_MAX.1))
+        );
+        assert_eq!(
+            image_size((1440, 8686), Some(300.)),
+            gpui_kit::size(px(300.), px(300.))
         );
         // A narrow column (a note's preview beside its text) bounds the width; a wide one, or
         // none known yet, changes nothing.

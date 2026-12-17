@@ -577,6 +577,7 @@ fn a_phone_cant_download_a_secrets_file_an_answer_links() {
                 thread_id: id.clone(),
                 path: path.clone(),
                 max_px: None,
+                long: None,
                 offset: 0,
                 length: None,
             };

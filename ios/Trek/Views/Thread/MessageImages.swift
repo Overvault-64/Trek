@@ -68,7 +68,9 @@ private struct Thumbnail: View {
         ZStack {
             Trek.foreground.opacity(0.06)
             if let image {
+                // A long one's top: its middle says nothing.
                 Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: side, height: side, alignment: LongPicture.isLong(image.size) ? .top : .center)
                     .transition(.opacity)
             } else if failed {
                 Image(systemName: "photo").foregroundStyle(Trek.muted)
@@ -79,7 +81,7 @@ private struct Thumbnail: View {
         .frame(width: side, height: side)
         .clipped()
         .task(id: "\(threadID)/\(itemID)/\(index)") {
-            let loaded = await model.attachment(threadID, item: itemID, index: index, maxPx: 480)
+            let loaded = await model.attachment(threadID, item: itemID, index: index, maxPx: 480, long: .top)
             withAnimation(.easeOut(duration: 0.2)) {
                 image = loaded
                 failed = loaded == nil
@@ -101,23 +103,32 @@ enum ViewerImage: Hashable {
 
     /// Its thumbnail, if it's been drawn already: shown blurred while the full image comes.
     var thumbnail: UIImage? {
+        if case .picked(let image) = self { return image }
+        return thumbnailKeys.lazy.compactMap { Attachments.cache.object(forKey: $0 as NSString) }.first
+    }
+
+    private var thumbnailKeys: [String] {
         switch self {
-        case .message(let t, let i, let n): Attachments.cache.object(forKey: "\(t)/\(i)/\(n)@480" as NSString)
-        case .note(let n, let p): Attachments.cache.object(forKey: "note:\(n)/\(p)@\(NoteImageView.thumbPx)" as NSString)
-        case .web(let url): Attachments.cache.object(forKey: url.absoluteString as NSString)
-        case .media(let t, let p):
-            Attachments.cache.object(forKey: "media:\(t)/\(p)@\(AnswerImage.thumbPx)" as NSString)
-                ?? Attachments.cache.object(forKey: "media:\(t)/\(p)@\(WatchedVideoView.framePx)" as NSString)
-        case .picked(let image): image
+        case .message(let t, let i, let n): ["\(t)/\(i)/\(n)@480"]
+        case .note(let n, let p): ["note:\(n)/\(p)@\(NoteImageView.thumbPx)"]
+        case .web(let url): [url.absoluteString]
+        case .media(let t, let p): [AnswerImage.thumbPx, WatchedVideoView.framePx].map { "media:\(t)/\(p)@\($0)" }
+        case .picked: []
         }
     }
 
-    /// The image itself, as big as the Mac sends; nil when it couldn't be had.
-    @MainActor func load(_ model: AppModel, maxPx: Int = 2048) async -> UIImage? {
+    /// Whether it's a long picture, `shown` being what's here of it: its thumbnail may be its top.
+    @MainActor func isLong(_ shown: UIImage) -> Bool {
+        LongPicture.isLong(shown.size) || thumbnailKeys.contains { Attachments.cut.contains($0) }
+    }
+
+    /// The image itself, as big as the Mac sends; nil when it couldn't be had. Of a long one, all
+    /// of it or (`long`) its top, `maxPx` wide.
+    @MainActor func load(_ model: AppModel, maxPx: Int = 2048, long: LongPicture.Part = .whole) async -> UIImage? {
         switch self {
-        case .message(let t, let i, let n): return await model.attachment(t, item: i, index: n, maxPx: maxPx)
-        case .note(let n, let p): return await model.noteAsset(n, path: p, maxPx: maxPx)
-        case .media(let t, let p): return await model.mediaImage(t, path: p, maxPx: maxPx)
+        case .message(let t, let i, let n): return await model.attachment(t, item: i, index: n, maxPx: maxPx, long: long)
+        case .note(let n, let p): return await model.noteAsset(n, path: p, maxPx: maxPx, long: long)
+        case .media(let t, let p): return await model.mediaImage(t, path: p, maxPx: maxPx, long: long)
         case .picked(let image): return image
         case .web(let url):
             let key = url.absoluteString as NSString
@@ -162,6 +173,9 @@ struct ImageViewer: View {
 
     private var count: Int { images.count }
 
+    /// The buttons' glass, dark of its own: a long picture can scroll white under it.
+    private static let glass = Glass.regular.tint(.black.opacity(0.55))
+
     var body: some View {
         ZStack(alignment: .top) {
             Backdrop(drag: drag)
@@ -178,7 +192,7 @@ struct ImageViewer: View {
                         .font(.system(size: 15, weight: .semibold))
                         .frame(width: 40, height: 40)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffect(Self.glass.interactive(), in: .circle)
                 .accessibilityLabel("Close")
                 Spacer()
                 if count > 1 {
@@ -186,7 +200,7 @@ struct ImageViewer: View {
                         .font(.ui(.subheadline).monospacedDigit().weight(.medium))
                         .padding(.horizontal, 12)
                         .frame(height: 32)
-                        .glassEffect(.regular, in: .capsule)
+                        .glassEffect(Self.glass, in: .capsule)
                 }
             }
             // "Saved to Photos", "Copied": the app's own toast is under this cover. Below the
@@ -234,6 +248,10 @@ private struct FullImage: View {
     @State private var loaded: UIImage?
     @State private var failed = false
 
+    private var long: Bool {
+        if let loaded { LongPicture.isLong(loaded.size) } else { image.thumbnail.map(image.isLong) ?? false }
+    }
+
     var body: some View {
         Group {
             if let loaded {
@@ -253,13 +271,26 @@ private struct FullImage: View {
                 // The thumbnail, if it's here, while the full image comes.
                 ZStack {
                     if let small = image.thumbnail {
-                        Image(uiImage: small).resizable().scaledToFit().blur(radius: 6)
+                        if image.isLong(small) {
+                            // Where the whole one's top will be.
+                            GeometryReader { screen in
+                                let top = LongPicture.open(small.size, in: screen.size)
+                                Image(uiImage: small).resizable().blur(radius: 6)
+                                    .frame(width: top.width, height: top.height)
+                                    .frame(width: screen.size.width)
+                                    .offset(y: ZoomableImage.Coordinator.above(in: .front))
+                            }
+                        } else {
+                            Image(uiImage: small).resizable().scaledToFit().blur(radius: 6)
+                        }
                     }
                     ProgressView().tint(.white)
                 }
                 .transition(.opacity)
             }
         }
+        // A long one scrolls under the status bar and off the foot of the screen, as a page does.
+        .ignoresSafeArea(edges: long ? .all : [])
         .task {
             let got = await image.load(model)
             // The sharp image over the blurred one, not in its place at once.
@@ -291,7 +322,7 @@ struct ZoomableImage: UIViewRepresentable {
     /// puts its transform back as it lays out, which a pull now makes it do every frame), so the
     /// pull moves the one inside.
     func makeUIView(context: Context) -> UIView {
-        let box = UIView()
+        let box = Box()
         box.backgroundColor = .clear
         let scroll = UIScrollView(frame: box.bounds)
         scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -307,7 +338,7 @@ struct ZoomableImage: UIViewRepresentable {
         let view = UIImageView(image: image)
         view.contentMode = .scaleAspectFit
         view.isAccessibilityElement = true
-        view.accessibilityLabel = "Image"
+        view.accessibilityLabel = LongPicture.isLong(image.size) ? "Long image" : "Image"
         // The long press's menu, on the scroll view beside its other gestures: the image stays
         // out of touch handling, as it was, so the pinch, the pan and the pull are found as before.
         // The same three are VoiceOver's actions on the image.
@@ -329,7 +360,21 @@ struct ZoomableImage: UIViewRepresentable {
         swipe.maximumNumberOfTouches = 1
         swipe.delegate = context.coordinator
         scroll.addGestureRecognizer(swipe)
+        box.onLayout = { [weak coordinator] in
+            guard let coordinator, let scroll = coordinator.scroll else { return }
+            coordinator.layout(scroll)
+        }
         return box
+    }
+
+    /// Says when it's been given its size: turned, the image is fitted afresh.
+    private final class Box: UIView {
+        var onLayout: () -> Void = {}
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout()
+        }
     }
 
     func updateUIView(_ box: UIView, context: Context) {
@@ -362,14 +407,14 @@ struct ZoomableImage: UIViewRepresentable {
         /// Gone: the pull let go of it past the point of no return.
         private var leaving = false
 
-        /// Only straight down, and only with nothing to pan: sideways is the next photo, and a
-        /// zoomed image pans.
+        /// Only straight down, and only with nothing to pan: sideways is the next photo, a zoomed
+        /// image pans, and a long one scrolls until it's back at its top.
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard let pan = gesture as? UIPanGestureRecognizer,
                   let scroll = pan.view as? UIScrollView else { return true }
             let moved = pan.velocity(in: scroll)
             // Not with the long press's menu up: the finger that brought it up picks from it.
-            return !menuUp && scroll.zoomScale == 1 && moved.y > 0 && moved.y > abs(moved.x)
+            return !menuUp && scroll.zoomScale == 1 && atTop(scroll) && moved.y > 0 && moved.y > abs(moved.x)
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -395,6 +440,12 @@ struct ZoomableImage: UIViewRepresentable {
             let space = scroll.superview ?? scroll
             let height = max(1, scroll.bounds.height)
             if pan.state == .began {
+                // A long image's own scrolling lets go: the pull has it now.
+                if long {
+                    scroll.panGestureRecognizer.isEnabled = false
+                    scroll.panGestureRecognizer.isEnabled = true
+                    scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.contentInset.top), animated: false)
+                }
                 base = scroll.layer.presentation()?.affineTransform().ty ?? 0
                 scroll.layer.removeAllAnimations()
                 hold(.pull, true)
@@ -447,11 +498,45 @@ struct ZoomableImage: UIViewRepresentable {
             })
         }
 
-        func layout(_ scroll: UIScrollView) {
-            guard let view, scroll.zoomScale == 1 else { return }
-            view.frame = scroll.bounds
-            scroll.contentSize = scroll.bounds.size
+        private var long: Bool { view?.image.map { LongPicture.isLong($0.size) } ?? false }
+        /// Room over a long image, which fills the screen, so its top isn't under the buttons.
+        static func above(in window: UIWindow?) -> CGFloat { (window?.safeAreaInsets.top ?? 0) + 60 }
+        /// What it was last fitted to: fitted again only when that changes, as a long image stays
+        /// where it was scrolled to.
+        private var fittedTo: (image: UIImage, size: CGSize)?
+
+        private func atTop(_ scroll: UIScrollView) -> Bool {
+            !long || scroll.contentOffset.y <= 1 - scroll.contentInset.top
         }
+
+        func layout(_ scroll: UIScrollView) {
+            guard let view, let image = view.image, scroll.zoomScale == 1 else { return }
+            let size = scroll.bounds.size
+            guard fittedTo?.image !== image || fittedTo?.size != size else { return }
+            fittedTo = (image, size)
+            scroll.showsVerticalScrollIndicator = long
+            guard long else {
+                view.frame = CGRect(origin: .zero, size: size)
+                scroll.contentSize = size
+                scroll.contentInset = .zero
+                return
+            }
+            view.frame = CGRect(origin: .zero, size: LongPicture.open(image.size, in: size))
+            scroll.contentSize = view.frame.size
+            let window = scroll.window ?? UIWindow.front
+            scroll.contentInset = UIEdgeInsets(top: Self.above(in: window), left: 0, bottom: max(window?.safeAreaInsets.bottom ?? 0, 16), right: 0)
+            centre(scroll)
+            scroll.contentOffset = CGPoint(x: -scroll.contentInset.left, y: -scroll.contentInset.top)
+        }
+
+        /// A long image narrower than the screen keeps to its middle, zoomed or not.
+        private func centre(_ scroll: UIScrollView) {
+            guard long else { return }
+            let side = max(0, (scroll.bounds.width - scroll.contentSize.width) / 2)
+            if scroll.contentInset.left != side { (scroll.contentInset.left, scroll.contentInset.right) = (side, side) }
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { centre(scrollView) }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { view }
 
@@ -595,7 +680,10 @@ struct ZoomableImage: UIViewRepresentable {
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             if let size = view.image?.size {
-                parameters.visiblePath = UIBezierPath(roundedRect: Self.fitted(size, in: view.bounds), cornerRadius: 14)
+                var shown = Self.fitted(size, in: view.bounds)
+                // Of a long one, what's on screen.
+                if long, let scroll { shown = shown.intersection(scroll.convert(scroll.bounds, to: view)) }
+                parameters.visiblePath = UIBezierPath(roundedRect: shown, cornerRadius: 14)
             }
             return UITargetedPreview(view: view, parameters: parameters)
         }

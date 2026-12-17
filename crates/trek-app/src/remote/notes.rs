@@ -107,22 +107,24 @@ pub(super) fn asset(
         .max_px
         .unwrap_or(tr::MAX_ATTACHMENT_PX)
         .clamp(64, tr::MAX_ATTACHMENT_PX);
+    let long = req.long;
     cx.spawn(async move |_, cx| {
         let made = match file {
             Ok(file) => {
                 cx.background_executor()
-                    .spawn(async move { super::attachments::jpeg(&file, max) })
+                    .spawn(async move { super::attachments::jpeg(&file, max, long) })
                     .await
             }
             Err(e) => Err(e),
         };
-        let _ = reply.send(made.map(|(data, width, height)| tr::NoteAsset {
+        let _ = reply.send(made.map(|made| tr::NoteAsset {
             note_id: req.note_id,
             path: req.path,
             mime: "image/jpeg".into(),
-            data: tr::base64(&data),
-            width,
-            height,
+            data: tr::base64(&made.bytes),
+            width: made.width,
+            height: made.height,
+            cut: made.cut,
         }));
     })
     .detach();
