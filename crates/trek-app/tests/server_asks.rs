@@ -572,6 +572,80 @@ fn a_general_form_is_filled_in_and_checked() {
     });
 }
 
+/// In the smallest window the card gives way, not its buttons: they stay over the composer, and
+/// the rest is scrolled to.
+#[test]
+fn a_small_window_keeps_the_buttons_in_reach() {
+    run(async |cx| {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{ScrollDelta, point, px, size};
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let in_reach = |cx: &mut TestAppContext, what: gpui_kit::ElementId| {
+            let composer = trek.bounds(cx, "composer-card").expect("the composer");
+            let at = (trek.bounds(cx, what.clone())).unwrap_or_else(|| panic!("no {what:?}"));
+            assert!(
+                at.bottom() <= composer.top() && at.top() >= px(0.),
+                "{what:?} at {at:?}, the composer at {composer:?}"
+            );
+        };
+        let mut before: Option<String> = None;
+        for (wide, high) in [(760., 480.), (1000., 600.), (1440., 900.)] {
+            cx.simulate_window_resize(trek.window, size(px(wide), px(high)));
+            trek.render(cx);
+
+            let form = calling(&client, "book_room", json!({ "id": "r1" }));
+            before = Some(card(&trek, cx, &id, before.as_deref()).await.0);
+            trek.render(cx);
+            for what in [
+                "server-close",
+                "server-field#0",
+                "server-cancel",
+                "server-answer",
+            ] {
+                let what = match what.split_once('#') {
+                    Some((name, _)) => {
+                        (gpui_kit::SharedString::from(name.to_string()), 0usize).into()
+                    }
+                    None => gpui_kit::SharedString::from(what).into(),
+                };
+                in_reach(cx, what);
+            }
+            // Fields cut off are said to be there.
+            if high == 600. {
+                trek.render(cx);
+                in_reach(cx, "server-more-fields".into());
+            }
+            trek.window(cx, |window, cx| {
+                let down = ScrollDelta::Pixels(point(px(0.), px(-2000.)));
+                // All of it scrolls as one where there's least room.
+                let tight = window.try_find("server-body").is_some();
+                window.scroll(if tight { "server-body" } else { "server-form" }, down, cx)
+            });
+            trek.render(cx);
+            in_reach(cx, "server-pick-3-0".into());
+            in_reach(cx, "server-answer".into());
+            trek.click(cx, "server-cancel");
+            assert!(told(cx, form).await.contains("Nothing was done"));
+
+            let body = "One more line of a long mail.\n".repeat(40);
+            let args = json!({ "to": "huts@example.com", "body": body });
+            let mail = calling(&client, "send_message", args);
+            before = Some(card(&trek, cx, &id, before.as_deref()).await.0);
+            trek.render(cx);
+            // What's under the fold of a long message is said.
+            assert!(trek.bounds(cx, "server-message").is_some());
+            for choice in 0..4usize {
+                in_reach(cx, ("server-choice", choice).into());
+            }
+            trek.click(cx, "server-close");
+            assert!(told(cx, mail).await.contains("Nothing was done"));
+        }
+        assert!(server.done().is_empty());
+    });
+}
+
 #[test]
 fn what_trek_wont_put_to_a_person_is_refused_in_words() {
     run(async |cx| {

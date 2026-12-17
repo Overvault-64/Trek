@@ -1552,7 +1552,7 @@ impl AiTranscript {
                 &id,
                 &p.request_id,
                 form.clone(),
-                true,
+                None,
                 self.server_focus.clone(),
                 window,
                 cx,

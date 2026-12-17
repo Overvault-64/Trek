@@ -26,6 +26,12 @@ use trek_core::server_form::{Choice, Field, Kind, ServerForm};
 const MESSAGE_MAX: f32 = 220.;
 /// The tallest its fields do.
 const FIELDS_MAX: f32 = 320.;
+/// A line of the message: what's left of it when the fields need the room.
+const MESSAGE_MIN: f32 = 34.;
+/// With less than this for the whole card, all but its name, its question and its buttons
+/// scrolls as one; and the least it's ever given.
+const TIGHT: f32 = 300.;
+const TALL_MIN: f32 = 180.;
 /// A card that has only just come up takes no click yet: it may have come up under one meant for
 /// what was there before, such as the first of two questions.
 const CLICK_GUARD: Duration = Duration::from_millis(if cfg!(any(test, feature = "test-support")) {
@@ -34,19 +40,24 @@ const CLICK_GUARD: Duration = Duration::from_millis(if cfg!(any(test, feature = 
     400
 });
 
+/// A view's height, as last laid out (zero before the first).
+pub type Room = std::rc::Rc<std::cell::Cell<Pixels>>;
+
 pub struct ServerCard {
     workspace: Entity<Workspace>,
     thread: String,
     request_id: String,
     form: ServerForm,
-    /// The editor's side bar: narrower.
-    compact: bool,
+    /// The height of the view it's in, as last laid out (`ThreadView::room`). None in the
+    /// editor's side bar, which is narrower too.
+    room: Option<Room>,
     /// The text and number fields, by their place in the form.
     inputs: Vec<(usize, Entity<InputState>, Subscription)>,
     /// What's picked in the others, by the server's names.
     picked: Map<String, Value>,
     error: Option<String>,
     read: Option<CardRead>,
+    read_fields: Option<CardRead>,
     up: Instant,
     /// On the buttons: Tab from the composer lands on the first.
     focus: FocusHandle,
@@ -61,7 +72,7 @@ impl ServerCard {
         thread: &str,
         request_id: &str,
         form: ServerForm,
-        compact: bool,
+        room: Option<Room>,
         focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<T>,
@@ -79,11 +90,12 @@ impl ServerCard {
                 thread: thread.to_string(),
                 request_id: request_id.to_string(),
                 form,
-                compact,
+                room,
                 inputs: vec![],
                 picked: Map::new(),
                 error: None,
                 read: None,
+                read_fields: None,
                 up: Instant::now(),
                 focus,
             };
@@ -91,6 +103,22 @@ impl ServerCard {
             card
         });
         kept.insert(card).clone()
+    }
+
+    fn compact(&self) -> bool {
+        self.room.is_none()
+    }
+
+    /// The tallest it may be: its message and fields give way and scroll, so what answers it is
+    /// always on screen, over the composer.
+    fn tall(&self, window: &Window) -> Pixels {
+        let guess = window.viewport_size().height;
+        match &self.room {
+            Some(room) if room.get() > px(0.) => room.get() - px(20.),
+            Some(_) => guess * 0.6,
+            None => (guess * 0.5).min(px(420.)),
+        }
+        .max(px(TALL_MIN))
     }
 
     /// What the server suggests is filled in, in a form: never a choice it would keep, which is
@@ -242,7 +270,7 @@ impl ServerCard {
     }
 
     fn sized(&self, button: Button) -> Button {
-        match self.compact {
+        match self.compact() {
             true => button.xsmall(),
             false => button.small(),
         }
@@ -432,10 +460,13 @@ impl Render for ServerCard {
         let seen = CardRead::look(
             &mut self.read,
             &self.request_id,
-            !form.message.is_empty(),
+            !form.message.is_empty() || !form.fields.is_empty(),
             window,
             cx,
         );
+        let boxes = form.buttons().is_none() && !form.fields.is_empty();
+        let seen_fields =
+            CardRead::look(&mut self.read_fields, &self.request_id, boxes, window, cx);
         let ws = self.workspace.read(cx);
         let waiting = (ws.live.get(&self.thread)).map_or(0, |l| l.permissions.len());
         let lasting = ws.takes_lasting(&self.thread);
@@ -448,6 +479,8 @@ impl Render for ServerCard {
                 .child(words)
         };
         let tone = palette::needs_you(cx);
+        let tall = self.tall(window);
+        let tight = tall < px(TIGHT);
         let buttons = self.buttons(lasting, cx);
         // One pick's own name goes over its buttons, where the question is read before them.
         let asked = form.buttons().map(|(field, _)| {
@@ -467,9 +500,13 @@ impl Render for ServerCard {
             .then(|| self.fields(lasting, cx))
             .map(|fields| {
                 div()
-                    .id("server-fields")
-                    .max_h(px(FIELDS_MAX))
-                    .overflow_y_scroll()
+                    .id("server-form")
+                    .test_support()
+                    .when(!tight, |el| {
+                        el.max_h(px(FIELDS_MAX))
+                            .overflow_y_scroll()
+                            .track_scroll(&seen_fields.scroll)
+                    })
                     .child(fields)
             });
         let kept = form.lasts().then(|| match lasting {
@@ -507,13 +544,77 @@ impl Render for ServerCard {
                 .track_focus(&self.focus)
                 .into_any_element()
         });
+        let more = seen
+            .more
+            .then(|| quiet("There's more: scroll to read it all".into()));
+        let again = form.again.then(|| {
+            quiet(format!(
+                "{} asks again: what it asked before ran out, or it has more to ask.",
+                form.from
+            ))
+        });
+        let message = (!form.message.is_empty()).then(|| {
+            div()
+                .id("server-message")
+                .test_support()
+                .when(!tight, |el| {
+                    el.min_h(px(MESSAGE_MIN))
+                        .max_h(px(MESSAGE_MAX))
+                        .overflow_y_scroll()
+                        .track_scroll(&seen.scroll)
+                })
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(fluent::control(theme.radius.as_f32())))
+                .bg(theme.muted)
+                .text_size(to_rems(text::LABEL))
+                .line_height(relative(1.5))
+                .child(form.message.clone())
+        });
+        let mut kept = kept.map(quiet);
+        let gap = px(if tight { 6. } else { 10. });
+        let body: Vec<AnyElement> = match tight {
+            true => vec![
+                div()
+                    .id("server-body")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&seen.scroll)
+                    .child(
+                        v_flex()
+                            .gap(gap)
+                            .children(again)
+                            .children(message)
+                            .children(fields)
+                            .children(kept.take()),
+                    )
+                    .into_any_element(),
+            ]
+            .into_iter()
+            .chain(more.map(|m| m.into_any_element()))
+            .collect(),
+            false => (again.map(|e| e.into_any_element()).into_iter())
+                .chain(message.map(|e| e.into_any_element()))
+                .chain(more.map(|e| e.into_any_element()))
+                .chain(fields.map(|e| e.into_any_element()))
+                .chain((boxes && seen_fields.more).then(|| {
+                    quiet("There's more to fill in: scroll to see it all".into())
+                        .id("server-more-fields")
+                        .test_support()
+                        .into_any_element()
+                }))
+                .collect(),
+        };
         v_flex()
             .id("server-card")
             .test_support()
             .w_full()
-            .when(!self.compact, |el| el.max_w(width))
-            .gap(px(10.))
-            .p(px(if self.compact { 10. } else { 12. }))
+            .when(!self.compact(), |el| el.max_w(width))
+            .max_h(tall)
+            .gap(gap)
+            .p(px(if self.compact() { 10. } else { 12. }))
             .rounded(px(fluent::surface(theme.radius_lg.as_f32())))
             .border_1()
             .border_color(fluent::stroke(tone.opacity(0.6), cx))
@@ -573,33 +674,7 @@ impl Render for ServerCard {
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ),
             )
-            .when(form.again, |el| {
-                el.child(quiet(format!(
-                    "{} asks again: what it asked before ran out, or it has more to ask.",
-                    form.from
-                )))
-            })
-            .when(!form.message.is_empty(), |el| {
-                el.child(
-                    div()
-                        .id("server-message")
-                        .test_support()
-                        .max_h(px(MESSAGE_MAX))
-                        .overflow_y_scroll()
-                        .track_scroll(&seen.scroll)
-                        .px(px(10.))
-                        .py(px(8.))
-                        .rounded(px(fluent::control(theme.radius.as_f32())))
-                        .bg(theme.muted)
-                        .text_size(to_rems(text::LABEL))
-                        .line_height(relative(1.5))
-                        .child(form.message.clone()),
-                )
-                .when(seen.more, |el| {
-                    el.child(quiet("There's more: scroll to read it all".into()))
-                })
-            })
-            .children(fields)
+            .children(body)
             .children(asked)
             .children(self.error.clone().map(|why| {
                 div()
@@ -610,7 +685,7 @@ impl Render for ServerCard {
                     .child(why)
             }))
             .child(buttons)
-            .children(kept.map(quiet))
+            .children(kept)
     }
 }
 

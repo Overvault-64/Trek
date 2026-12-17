@@ -4944,7 +4944,7 @@ impl ThreadView {
                         &id,
                         &request_id,
                         form,
-                        false,
+                        Some(self.room.clone()),
                         self.card_focus.clone(),
                         window,
                         cx,
