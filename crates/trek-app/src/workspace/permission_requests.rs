@@ -148,6 +148,8 @@ fn note_for(request: &PendingPermission) -> Option<ReplyNote> {
         None => Some(ReplyNote::Declines),
         Some(Prompt::Questions(_)) => Some(ReplyNote::Answers),
         Some(Prompt::Plan(_)) if !request.after_turn => Some(ReplyNote::KeepsPlanning),
+        // One the agent no longer waits on stays up: the words go to the agent all the same.
+        Some(Prompt::Server(_)) if !request.after_turn => Some(ReplyNote::Declines),
         Some(Prompt::Secret { .. }) => Some(ReplyNote::SecretInCard),
         Some(_) => None,
     }

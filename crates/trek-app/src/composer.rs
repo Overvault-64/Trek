@@ -6394,6 +6394,11 @@ fn awaiting_glyph(
         Some(trek_agents::Prompt::Secret { .. }) => {
             (Lucide::KeyRound, "Secret asked for", "Waiting for a secret")
         }
+        Some(trek_agents::Prompt::Server(_)) => (
+            Lucide::ShieldCheck,
+            "Question for you",
+            "Waiting for your answer",
+        ),
         None => (Lucide::Hand, "Needs your yes", "Waiting for your approval"),
     }
 }

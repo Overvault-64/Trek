@@ -8,6 +8,8 @@ import { html, Icon, IconButton, Menu, Sheet, Spinner, Segmented, ProjectBadge, 
 import { Item, Approval, Questions, Plan } from './items.js';
 import { SecretCard } from './secret.js';
 import { held, shown, waiting } from './secret-words.js';
+import { ServerCard } from './server-ask.js';
+import { asking, shown as drawnWith } from './server-words.js';
 import * as app from './model.js';
 import { composerPreviews, composerTools, parts, threadParts } from './routes.js';
 
@@ -67,7 +69,9 @@ export function ThreadScreen({ threadId }) {
   const secret = waiting(row);
   const subSecret = waiting(subRow);
   const working = row?.run_state === 'working';
-  const drawn = shown(items, secret);
+  const server = asking(row);
+  const subServer = asking(subRow);
+  const drawn = drawnWith(shown(items, secret), server);
   const lastIndex = drawn.length - 1;
 
   return html`<div class="screen">
@@ -95,10 +99,16 @@ export function ThreadScreen({ threadId }) {
       </div>
     </div>
     <footer class="composer">
-      ${(pending.length > 0 || subPending.length > 0 || secret || subSecret) &&
+      ${(pending.length > 0 || subPending.length > 0 || secret || subSecret || server || subServer) &&
       html`<div class="pinned-ask">
         ${pending.map((item) => html`<${Request} key=${item.id} item=${item} threadId=${threadId} />`)}
         ${secret && html`<${SecretCard} key=${`secret-${secret.request_id}`} row=${row} ask=${secret} />`}
+        ${server && html`<${ServerCard} key=${`server-${server.request_id}`} row=${row} ask=${server} />`}
+        ${subServer &&
+        html`<div key=${`server-${subServer.request_id}`}>
+          <${SubAsking} row=${subRow} threadId=${needsThread} />
+          <${ServerCard} row=${subRow} ask=${subServer} />
+        </div>`}
         ${subSecret &&
         html`<div key=${`secret-${subSecret.request_id}`}>
           <${SubAsking} row=${subRow} threadId=${needsThread} />

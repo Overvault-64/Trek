@@ -4,6 +4,7 @@
 
 use super::Workspace;
 use super::mcp_phone::{Begins, SignInPage};
+use super::server_asks::{Came, Person};
 use crate::ipc::{Call, Reply};
 use gpui_kit::{App, Context, Task};
 use serde_json::{Value, json};
@@ -179,10 +180,6 @@ pub(super) fn from_phone(name: &str, set: Option<bool>) -> bool {
     }
 }
 
-/// How long an agent may wait on one call to a server Trek asks for it (Codex gives up after
-/// a minute unless told): a little over what Trek itself allows the server.
-const REMOTE_TOOL_TIMEOUT_SECS: u64 = mcp_remote::CALL_TIMEOUT.as_secs() + 30;
-
 /// Whether `name` is one of Trek's own channel variables. A server the user configured must
 /// never be handed them: the token lets a process act as that session (`request_secret`, sub-
 /// agents), so a pasted or agent-written config could otherwise read it from its own env.
@@ -347,10 +344,13 @@ pub(super) fn whose_of_several(all: &[McpServerConfig], s: &McpServerConfig) -> 
     mcp_accounts::whose(s).filter(|_| mcp_accounts::one_of_several(all, s))
 }
 
-/// `trek-mcp remote` for the user's server `name`, with the session's channel (`env`).
+/// `trek-mcp remote` for the user's server `name`, with the session's channel (`env`). An agent
+/// may wait on one call for as long as a person may take to answer what the server asks first
+/// (Codex gives up after a minute unless told); the call itself is held to
+/// `mcp_remote::CALL_TIMEOUT` by Trek.
 pub fn remote_server(name: &str, trek_mcp: &str, env: Vec<(String, String)>) -> McpServer {
     McpServer {
-        tool_timeout_secs: Some(REMOTE_TOOL_TIMEOUT_SECS),
+        tool_timeout_secs: Some(super::server_asks::TOOL_TIMEOUT_SECS),
         ..McpServer::stdio(name, trek_mcp, vec!["remote".into(), name.to_string()], env)
     }
 }
@@ -476,12 +476,21 @@ impl Workspace {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        // The server may have a question of its own for the person (`super::server_asks`).
+        if !listing && let Some(why) = self.already_asked(&call.thread, name, &tool, &arguments) {
+            return fail(why);
+        }
+        let person = (!listing)
+            .then(|| self.person_for(&call.thread, &config, &tool, &arguments, reply.clone()))
+            .flatten();
         // A bot's call: Trek reads it first, and the owner's card comes before one that reaches
         // outside (`super::bot_access`).
         let guard = bot.as_ref().map(|_| name.to_string());
         let Some(b) = bot.filter(|_| !listing) else {
             let whose = whose_of_several(&self.settings.tools.mcp_servers, &config);
-            return ask_server(config, listing, tool, arguments, reply, guard, whose);
+            return ask_server(
+                config, listing, tool, arguments, reply, guard, whose, person,
+            );
         };
         let thread = call.thread.clone();
         let server = name.to_string();
@@ -498,7 +507,9 @@ impl Workspace {
                 let (asked, args) = (tool.clone(), arguments.clone());
                 return self.bot_ruled(&thread, &b, &server, &asked, &args, None, cx, {
                     move |ok| match ok {
-                        Ok(()) => ask_server(config, false, tool, arguments, reply, guard, None),
+                        Ok(()) => {
+                            ask_server(config, false, tool, arguments, reply, guard, None, person)
+                        }
                         Err(why) => fail(why),
                     }
                 });
@@ -521,7 +532,7 @@ impl Workspace {
                             trek_core::runtime().spawn(async move {
                                 match rx.recv().await.ok().flatten() == Some(before) {
                                     true => ask_server(
-                                        config, false, tool, arguments, reply, guard, None,
+                                        config, false, tool, arguments, reply, guard, None, person,
                                     ),
                                     false => fail(elsewhere::CHANGED.into()),
                                 }
@@ -557,6 +568,7 @@ fn read_event(
 /// with its answer. `guard`: a bot's session, whose list leaves out what Trek can't read and
 /// what's never a bot's (`trek_core::staff`), and which reads what other people wrote (a
 /// calendar, mail, a job board) as a quote. `whose`: the account it is, said in each tool listed.
+/// `person`: who answers what the server asks before it goes on, if anybody can.
 #[allow(clippy::too_many_arguments)]
 fn ask_server(
     config: McpServerConfig,
@@ -566,6 +578,7 @@ fn ask_server(
     reply: async_channel::Sender<Reply>,
     guard: Option<String>,
     whose: Option<String>,
+    person: Option<Person>,
 ) {
     let fail = {
         let reply = reply.clone();
@@ -612,7 +625,16 @@ fn ask_server(
                     json!({ "tools": on })
                 })
             } else {
-                let said = mcp_remote::call(&target, &tool, arguments).await;
+                let said = match &person {
+                    Some(person) => match person.call(&target).await {
+                        Came::Server(said) => said,
+                        // Trek's own words: nobody else's to quote.
+                        Came::Trek(words) => {
+                            return person.clone().finish(Err(words)).await;
+                        }
+                    },
+                    None => mcp_remote::call(&target, &tool, arguments).await,
+                };
                 match guard.filter(|g| staff::others_words(g, kind, &tool)) {
                     Some(g) => match said {
                         Ok(answer) => Ok(elsewhere::quoted(&g, answer)),
@@ -624,6 +646,9 @@ fn ask_server(
                     None => said,
                 }
             };
+            if let Some(person) = person {
+                return person.finish(answer).await;
+            }
             let answer = match answer {
                 Ok(answer) => tokio::task::spawn_blocking(move || {
                     trek_ipc::remote::pack(answer, &answers_dir())

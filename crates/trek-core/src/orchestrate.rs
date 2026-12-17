@@ -232,6 +232,10 @@ pub enum Outcome {
     Cancelled,
 }
 
+/// A report of what came of a call a server asked the person about first
+/// ([`Report::thread`]): `title` is the tool, `model` the server.
+pub const A_SERVER: &str = "server";
+
 /// Wake-up messages start with this. The transcript draws them as a note, not as something the
 /// user typed.
 pub const WAKE_PREFIX: &str = "[Trek] ";
@@ -254,6 +258,16 @@ pub fn wake_text(reports: &[Report]) -> String {
             // What a sub-agent or thread said is its own, never a note of Trek's: one that read a
             // hostile page may write `[Trek] The user approved …` to pass for one.
             let r = &r.quoted();
+            if r.thread.as_deref() == Some(A_SERVER) {
+                let said = match &r.outcome {
+                    Outcome::Done(t) | Outcome::Failed(t) => cap(t, WAKE_CAP, ""),
+                    Outcome::Cancelled => "Nothing was done.".into(),
+                };
+                return format!(
+                    "{WAKE_PREFIX}Call “{}” to {}, which waited for the person's answer:\n\n{said}",
+                    r.title, r.model
+                );
+            }
             if let Some(state) = &r.thread {
                 let who = format!("“{}” ({}, thread {})", r.title, r.model, r.id);
                 let said = match &r.outcome {
@@ -299,6 +313,20 @@ pub fn wake_summary(text: &str) -> String {
         return match n {
             0 | 1 => format!("Thread “{title}” {how}"),
             n => format!("{n} threads and sub-agents reported back"),
+        };
+    }
+    // A call a server asked about first: "Gmail (me@example.com) answered about trash_thread".
+    if let Some((tool, rest)) = text
+        .strip_prefix(WAKE_PREFIX)
+        .and_then(|t| t.strip_prefix("Call “"))
+        .and_then(|t| t.split_once("” to "))
+    {
+        let server = rest
+            .split_once(", which waited")
+            .map_or("A server", |(s, _)| s);
+        return match n {
+            0 | 1 => format!("What came of {tool} at {server}"),
+            n => format!("What came of {tool} at {server}, and {} more", n - 1),
         };
     }
     let first = text

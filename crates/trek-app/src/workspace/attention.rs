@@ -58,6 +58,8 @@ impl Why {
             // The name alone, after "Waiting:": this can reach a banner and the phone, and a row
             // has room for little more.
             Some(Prompt::Secret { name, .. }) => Why::Question(clip(name)),
+            // Who asks, and before what: the server's own words wait for the card.
+            Some(Prompt::Server(form)) => Why::Question(clip(&form.title())),
             None => Why::Approval(approval_words(title, detail)),
         }
     }

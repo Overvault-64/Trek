@@ -121,7 +121,8 @@ has one from earlier, or `-TrekOpen t-worktree -TrekSideAsk "What does the job p
 one as `/side …` does; `image`: a message's first picture full screen, e.g. `-TrekOpen t-offline`),
 `t-weather` (its agent asks for a secret, under an invented name; with `-TrekDemoWithout secret_answer` its
 Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on T-Book is over an unencrypted link),
-`-TrekDemoSubAsk risky|question|plan|secret` (what the sub-agent of `t-profile` asks, pinned in its
+`t-huts` (a connection asks before it sends a mail; `-TrekDemoServerAsk always|form|off` for choices it keeps,
+a general form, or a Mac that takes no "always" from a phone), `-TrekDemoSubAsk risky|question|plan|secret` (what the sub-agent of `t-profile` asks, pinned in its
 parent's thread: an approval unless said), `-TrekAppearance light|dark`, `-TrekTextSize small|large|xxLarge`,
 `-TrekDemoOldMac YES` (the demo Mac is one from before rows carried `busy_in_background` and left
 out a chat folder's branch: `t-chat`, `t-waiting`; `t-quiz` asks five questions at once),

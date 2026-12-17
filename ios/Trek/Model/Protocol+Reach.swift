@@ -11,6 +11,8 @@ nonisolated let protocolLog = Logger(subsystem: "dev.trek.TrekMobile", category:
 nonisolated enum MacFeature: String, CaseIterable {
     /// A secret an agent asked for, given from here (`ThreadSummary.secret`, 0.4.68).
     case secretAnswer = "secret_answer"
+    /// What a remote server asks before it does something, answered here (`ThreadSummary.server`, 0.4.82).
+    case serverAnswer = "server_answer"
     case search
     /// Sub-agents' threads open from their parent.
     case subAgents = "sub_agents"

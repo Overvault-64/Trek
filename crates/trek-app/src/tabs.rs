@@ -90,7 +90,9 @@ impl Kind {
         if let Some(p) = ws.live.get(&t.id).and_then(|l| l.permissions.first()) {
             return Kind::Asking(p.prompt.as_ref().map(|p| match p {
                 trek_agents::Prompt::Plan(_) => AskKind::Plan,
-                trek_agents::Prompt::Questions(_) => AskKind::Questions,
+                trek_agents::Prompt::Questions(_) | trek_agents::Prompt::Server(_) => {
+                    AskKind::Questions
+                }
                 trek_agents::Prompt::Secret { .. } => AskKind::Secret,
             }));
         }

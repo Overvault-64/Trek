@@ -591,6 +591,13 @@ impl Machines {
             return Some(ask.name.as_str());
         }
         let text = row.needs.as_ref()?.text.as_str();
+        // Likewise what a server asks: without where to answer it.
+        if row.server.is_some() && self.serves(id, tr::feature::SERVER_ANSWER) {
+            return Some(
+                text.split_once(". Answer it on ")
+                    .map_or(text, |(asks, _)| asks),
+            );
+        }
         (!text.is_empty()).then_some(text)
     }
 
@@ -1157,6 +1164,47 @@ fn secret_card(mapped: &mut Mapped, row: Option<&tr::ThreadSummary>, serves: boo
             name: ask.name.clone(),
             why: ask.why.clone(),
         }),
+        after_turn: false,
+        call: None,
+    });
+}
+
+/// What a server asks in a machine's thread (`row.server`): its card, in place of the machine's
+/// notice that says to answer it there.
+fn server_card(mapped: &mut Mapped, row: Option<&tr::ThreadSummary>, serves: bool, name: &str) {
+    if !serves {
+        for (_, item) in &mut mapped.rows {
+            if let Item::Notice { text } = item
+                && text.contains(" asks before ")
+                && text.contains(". Answer it on ")
+            {
+                text.push_str(&format!(
+                    " {name} needs Trek {} or later to take it from here.",
+                    tr::SERVER_ANSWER_SINCE
+                ));
+            }
+        }
+        return;
+    }
+    // The notice of one that's closed: the transcript's own line says what came of it.
+    mapped.rows.retain(|(id, item)| {
+        !(id.starts_with('r')
+            && matches!(item, Item::Notice { text } if text.contains(" asked before ")))
+    });
+    let Some(ask) = row.and_then(|r| r.server.as_ref()) else {
+        return;
+    };
+    let Ok(form) = serde_json::from_value::<trek_core::server_form::ServerForm>(ask.form.clone())
+    else {
+        return;
+    };
+    let notice = format!("r{}", ask.request_id);
+    mapped.rows.retain(|(id, _)| *id != notice);
+    mapped.requests.push(PendingPermission {
+        request_id: ask.request_id.clone(),
+        title: form.title(),
+        detail: String::new(),
+        prompt: Some(trek_agents::Prompt::Server(form)),
         after_turn: false,
         call: None,
     });
@@ -1771,6 +1819,12 @@ impl Workspace {
             m.entry.paired.serves(tr::feature::SECRET_ANSWER),
             &m.entry.name,
         );
+        server_card(
+            &mut mapped,
+            row.filter(|_| !offline),
+            m.entry.paired.serves(tr::feature::SERVER_ANSWER),
+            &m.entry.name,
+        );
         let loaded = f.loaded;
         // What its agent runs in the background, as the strip above its composer lists it there.
         let background: Vec<tr::BackgroundTask> = row
@@ -2080,6 +2134,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether a choice kept at the server may be picked on the card in machine thread `id`.
+    pub fn machine_takes_lasting(&self, id: &str) -> bool {
+        (self.machines.reachable_row(id))
+            .and_then(|r| r.server.as_ref())
+            .is_some_and(|ask| ask.lasting)
+    }
+
     /// `respond` in a machine's thread: an approval's decision, or a plan kept planning, or
     /// questions skipped.
     pub fn machine_respond(
@@ -2104,6 +2165,11 @@ impl Workspace {
             }
             // Declined: the machine tells its agent to carry on without it.
             Some(trek_agents::Prompt::Secret { .. }) => tr::AnswerResponse::Secret { value: None },
+            // Closed, which is the one thing a plain decision does to a server's question.
+            Some(trek_agents::Prompt::Server(_)) => match decision {
+                trek_agents::Decision::Deny => tr::AnswerResponse::Server { answer: None },
+                _ => return,
+            },
             None => tr::AnswerResponse::Approval {
                 decision: match decision {
                     trek_agents::Decision::Allow => tr::Decision::Allow,

@@ -113,6 +113,9 @@ Now A asks, B does the work on its own thread, and A shows what B answers:
 - **A secret** B's agent asks for is given in A's card (`secret_answer`, new in 0.4.68: see
   `docs/MOBILE.md`). It goes to B's private file for the thread over the paired, pinned
   connection, and nowhere on A.
+- **What a remote server asks** in B's thread (`server_answer`, new in 0.4.82: see
+  `docs/MOBILE.md`) is answered in A's card, and B makes the call. An "always" that the server
+  would keep can be picked on A only if B lets paired devices allow for a whole session.
 - **A folder** attached on A goes as one zip of its files (what git ignores, and `.git`, stay
   behind), named `<folder> folder.zip`, over the same route as any file; A's transcript still
   shows the folder. B needs nothing new (0.4.61 takes files). What in it can't be read is left
@@ -145,7 +148,8 @@ T-Book. Only T-Book can unlock it…") and offers the most that can be chosen fr
 0.4.68 A does them with a 0.4.67 B. The secret needs B on 0.4.68: until then B's notice stays,
 with "T-Book needs Trek 0.4.68 or later to take it from here." A request B doesn't know at all is
 answered `bad_request` "Unknown message type", which A words as "T-Book needs a newer Trek to …
-from here", never "do it there". A 0.4.67 A paired with a 0.4.68 B ignores the row's `secret`.
+from here", never "do it there". A 0.4.67 A paired with a 0.4.68 B ignores the row's `secret`. A server's
+question needs both on 0.4.82: with an older A, B's notice says to answer it there.
 
 **Still on B only.** A doesn't draw these yet: B's git panel and changes diffs, its terminal,
 file explorer and editor, the side chat, B's queue of follow-ups, the limit bar's buttons, PR

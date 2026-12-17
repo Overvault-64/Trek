@@ -665,7 +665,7 @@ final class AppModel {
     /// links to (sub-agents, parents, forks) and rows that open one. All become `link.qualified`
     /// the moment they enter shared state, and `bare` again on the way out (`stripped`).
     func qualify(_ t: ThreadSummary, on link: HostLink) -> ThreadSummary {
-        var t = SecretWords.tidied(t)
+        var t = ServerAskWords.tidied(SecretWords.tidied(t))
         t.id = link.qualified(t.id)
         if let pid = t.project?.id { t.project?.id = link.qualified(pid) }
         t.parentId = t.parentId.map { link.qualified($0) }

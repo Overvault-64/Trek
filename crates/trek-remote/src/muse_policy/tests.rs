@@ -475,6 +475,10 @@ fn what_an_agent_asks_the_person_is_never_answered_without_them() {
     }
     // What's typed only into Trek.
     assert_eq!(of(AnswerResponse::Secret { value: None }), Class::Never);
+    // What a server asks the person themselves.
+    for answer in [None, Some(Default::default())] {
+        assert_eq!(of(AnswerResponse::Server { answer }), Class::Never);
+    }
     let always = AlwaysAllowRequest {
         thread_id: t(),
         request_id: "r".into(),

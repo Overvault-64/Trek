@@ -65,7 +65,9 @@ pub(super) const MUSE_HOUR_PREFIX: &str =
 
 /// Whether approval `request_id` may be answered only on the Mac or the phone.
 pub(crate) fn mac_and_phone_only(request_id: &str) -> bool {
-    request_id.starts_with(BOT_SEND_PREFIX) || super::secret_use::is_card(request_id)
+    request_id.starts_with(BOT_SEND_PREFIX)
+        || super::secret_use::is_card(request_id)
+        || super::server_asks::is_ask(request_id)
 }
 
 /// Whether approval `request_id` is a bot's call to send, submit, delete, spend or share.
