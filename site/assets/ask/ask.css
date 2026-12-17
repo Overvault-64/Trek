@@ -220,7 +220,17 @@ figure[data-rise], .sub[data-rise] { transform-origin: 50% 0; }
 .get:has([value="mac"]:checked) [data-os="mac"],
 .get:has([value="win"]:checked) [data-os="win"],
 .get:has([value="linux"]:checked) [data-os="linux"],
-.get:has([value="cli"]:checked) [data-os="cli"] { position: relative; visibility: visible; opacity: 1; transform: none; filter: none; transition-delay: 60ms, 60ms, 60ms, 0s; }
+.get:has([value="cli"]:checked) [data-os="cli"] { display: grid; position: relative; visibility: visible; opacity: 1; transform: none; filter: none; transition-delay: 60ms, 60ms, 60ms, 0s, 0s; }
+/* In the card a pane that isn't picked leaves the page: nothing is laid out, read out or reached.
+   (The opening's panes stay laid out, unseen: the tallest holds the row, so the window under it
+   doesn't move.) A pane still fades out, and the next one in, but not the first as the page opens: the
+   script marks the card live once that one is drawn, and without script a pointer or the keyboard
+   stands for it. A browser without these swaps them at once. */
+.ask-card .get-pane { display: none; transition: opacity 260ms var(--out), transform 420ms var(--out), filter 260ms var(--out), visibility 0s 260ms, display 260ms; transition-behavior: allow-discrete; }
+@starting-style {
+  .ask-card .get:is(.is-live, :hover, :focus-within) .get-pane { opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) { .ask-card .get:is(.is-live, :hover, :focus-within) .get-pane { transform: translateY(6px); filter: blur(4px); } }
+}
 .get-main { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
 .btn-get { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 24px 0 20px; border-radius: 14px; background: var(--ember); color: var(--on-ember); font: 650 17px/1 var(--text); white-space: nowrap; transition: transform 160ms var(--out); }
 .btn-get svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }

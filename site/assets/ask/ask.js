@@ -167,6 +167,7 @@
   }
 
   for (const set of sets) {
+    void set.offsetWidth; // Draws the first pane before the card is live, so only a later pick fades in.
     set.classList.add("is-live");
     set.addEventListener("change", (e) => { if (e.target.matches(".get-os input")) choose(e.target.value); });
     const said = set.querySelector("[data-copied]");
