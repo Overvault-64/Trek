@@ -96,6 +96,7 @@ unclaimed = [
 "crates/trek-app/src/remote/phone_update.rs" = 2
 "crates/trek-app/src/remote/uploads.rs" = 3
 "crates/trek-app/src/root.rs" = 11
+"crates/trek-app/src/server_card.rs" = 3
 "crates/trek-app/src/settings_view.rs" = 13
 "crates/trek-app/src/settings_view/connections.rs" = 2
 "crates/trek-app/src/settings_view/link.rs" = 1

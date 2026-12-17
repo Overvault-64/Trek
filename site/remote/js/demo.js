@@ -75,6 +75,35 @@ const threads = [
     secret: { request_id: 'r4', name: 'SUMMIT_WEATHER_KEY', why: 'To fetch tomorrow’s forecast for the standup note. It stays out of the code.' },
     updated_at: now - 3 * min,
   }),
+  thread('t-huts', 'Book the huts for July', 2, 1, {
+    run_state: 'needs-you',
+    needs: { kind: 'question', text: 'Gmail asks before “send message”. Answer it on this Mac.' },
+    server: {
+      request_id: 'r5',
+      lasting: true,
+      form: {
+        from: 'Gmail',
+        account: 'maya@example.com',
+        tool: 'send_message',
+        label: 'send message',
+        message: 'To: huts@example.com\nSubject: Two bunks, 18 to 20 July\n\nHello, could we have two bunks at Glacier Hut for the nights of 18 and 19 July? We arrive around 4 pm.\n\nMaya',
+        fields: [
+          {
+            key: 'approval_choice',
+            title: 'Allow Trek to send this message?',
+            required: true,
+            kind: 'choice',
+            choices: [
+              { value: 'ALLOW_ONCE', title: 'Allow once' },
+              { value: 'ALLOW_AUDIENCE_ALWAYS', title: 'Always allow for these recipients', lasting: true },
+              { value: 'DENY_ONCE', title: 'Don’t allow', no: true },
+            ],
+          },
+        ],
+      },
+    },
+    updated_at: now - 4 * min,
+  }),
   thread('t-work', 'Move the build to Vite 7', 1, 1, { run_state: 'working', section: 'working', activity: 'Running pnpm build', working_since: now - 4 * min, updated_at: now - 20000 }),
   thread('t-pin', 'Release checklist', 2, 0, { pinned: true, section: 'pinned', updated_at: now - 3 * 3600_000 }),
   thread('t-done', 'Why is the cache cold after deploys?', 0, 0, { updated_at: now - 26 * 3600_000, additions: 12, deletions: 3 }),
@@ -104,6 +133,11 @@ const transcripts = {
     item('i1', 'user', { at: now - 20 * min, text: 'Settings should follow dark mode like the rest of the app. @/Users/demo/web/settings-flash.mp4', images: 0, videos: ['/Users/demo/web/settings-flash.mp4'] }),
     item('i2', 'tool', { call_id: 'c0', tool: 'other', title: 'Watch video', detail: 'settings-flash.mp4', status: 'done', output: '', added: null, removed: null, watch: { source: 'settings-flash.mp4', video: '/Users/demo/web/settings-flash.mp4', duration: 2.4, frames: [0, 0.6, 1.2, 1.8].map((t, i) => ({ t, path: `/Users/demo/.trek/videos/settings-flash/f${i}.jpg` })) } }),
     item('i3', 'plan', { request_id: 'r3', markdown: '1. Replace the hard-coded colours in `settings.css` with the theme tokens.\n2. Add the two missing tokens (`--field`, `--field-border`) to both themes.\n3. Check every Settings page in both themes, and the contrast of the hint text.\n4. Screenshots for the pull request.', state: 'pending' }),
+  ],
+  't-huts': [
+    item('i1', 'user', { at: now - 6 * min, text: 'Ask Glacier Hut for two bunks, 18 to 20 July.', images: 0 }),
+    item('i2', 'assistant', { text: 'I’ve written to them from your Gmail. It asks you before it sends.', streaming: false }),
+    item('i3', 'notice', { text: 'Gmail asks before “send message”. Answer it on this Mac.' }),
   ],
   't-weather': [
     item('i1', 'user', { at: now - 5 * min, text: 'Put tomorrow’s weather at the top of the standup note, every morning at 8.', images: 0 }),
@@ -136,7 +170,7 @@ export class DemoClient {
     this.hooks = hooks;
     this.status = 'idle';
     this.host = { id: 'demo', name: 'Demo computer', version: 'demo' };
-    this.features = new Set(['search', 'snooze', 'mark_unread', 'delete', 'regenerate_title', 'use_reset', 'basecamp_v2', 'rules', 'machines', 'note_images', 'note_files', 'diff_viewed', 'attachment', 'media', 'uploads', 'icon', 'secret_answer']);
+    this.features = new Set(['search', 'snooze', 'mark_unread', 'delete', 'regenerate_title', 'use_reset', 'basecamp_v2', 'rules', 'machines', 'note_images', 'note_files', 'diff_viewed', 'attachment', 'media', 'uploads', 'icon', 'secret_answer', 'server_answer']);
     this.threads = new Map(threads.map((t) => [t.id, { ...t }]));
     this.transcripts = Object.fromEntries(Object.entries(transcripts).map(([k, v]) => [k, v.map((i) => ({ ...i }))]));
     this.subscribed = new Set();
@@ -274,12 +308,28 @@ export class DemoClient {
     return { type: 'ack' };
   }
 
+  /** What was picked for a server's question, and the turn goes on. */
+  answerServer(t, msg) {
+    const { form } = t.server;
+    const list = this.transcripts[t.id];
+    const choice = form.fields[0].choices.find((c) => c.value === msg.response.answer?.[form.fields[0].key]);
+    const asked = list.find((i) => i.kind === 'notice' && i.text.startsWith(`${form.from} asks before `));
+    if (asked) this.upsert(t.id, { ...asked, text: `${form.from} asked before “${form.label}”: ${choice?.title || 'not answered, nothing done'}` });
+    this.update(t.id, { server: null, needs: null, run_state: 'working', section: 'working', activity: 'Carrying on', working_since: Date.now() });
+    this.reply(t.id, list.length + 1, !choice || choice.no);
+    return { type: 'ack' };
+  }
+
   answer(msg) {
     const list = this.transcripts[msg.thread_id] || [];
     const t = this.threads.get(msg.thread_id);
     if (msg.response.kind === 'secret') {
       if (t?.secret?.request_id !== msg.request_id) throw error('conflict', 'That was answered already');
       return this.answerSecret(t, msg);
+    }
+    if (msg.response.kind === 'server') {
+      if (t?.server?.request_id !== msg.request_id) throw error('conflict', 'That was answered already');
+      return this.answerServer(t, msg);
     }
     const req = list.find((i) => i.request_id === msg.request_id);
     if (!req || req.state !== 'pending') throw error('conflict', 'That was answered already');

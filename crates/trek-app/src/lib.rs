@@ -73,6 +73,7 @@ pub mod remote;
 pub mod root;
 pub use trek_screenclip as screenclip;
 pub mod seal_review;
+pub mod server_card;
 pub mod settings_view;
 pub mod setup;
 pub mod share;

@@ -1560,7 +1560,7 @@ fn parity_requests_and_replies() {
         r#"{"type":"background_output","re":"5","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"icon","re":"7","agent":"acp:mistral-vibe","hash":"0f3a","png":"iVBORw0K","template":true}"#,
         r#"{"type":"ack","re":"2","text":"and open a PR"}"#,
-        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","study"]}"#,
+        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","study","server_answer"]}"#,
         r#"{"type":"usage","re":"9","providers":[{"agent":{"key":"codex","name":"Codex","logo":"codex"},"plan":"ChatGPT Pro","limits":[],
             "resets":[{"id":"rc-1","title":"Full reset (Weekly + 5 hr)","expires_at":1791030000000}]},
             {"agent":{"key":"acp:devin","name":"Devin"},"limits":[],"no_limits":true,"as_of":1791020000000,"today":"Today in Trek: 12K tokens"}],"picked":true}"#,
@@ -2651,4 +2651,46 @@ fn a_secret_is_asked_for_on_the_row_and_answered_without_being_printed() {
     assert_eq!(req.response, AnswerResponse::Secret { value: None });
     assert!(feature::ALL.contains(&feature::SECRET_ANSWER));
     assert_eq!(FROM_HERE_SINCE, "0.4.68");
+}
+
+/// What a server asks the person (feature `server_answer`, Trek 0.4.82), as docs/MOBILE.md shows
+/// it: the row carries the question, the answer what was picked, or nothing, which closes it.
+#[test]
+fn a_servers_question_is_on_the_row_and_answered_by_its_own_names() {
+    let t = row_with(
+        r#","needs":{"kind":"question","text":"Gmail asks before “trash thread”. Answer it on this Mac."},"server":{"request_id":"trek-server-ask-3","form":{"from":"Gmail","account":"me@example.com","tool":"trash_thread","label":"trash thread","message":"Move it to the bin?","fields":[{"key":"confirm","title":"Allow?","required":true,"kind":"choice","choices":[{"value":"ALLOW_ONCE","title":"Allow once"},{"value":"DENY_ONCE","title":"Don't allow","no":true}]}]},"lasting":true}"#,
+    );
+    let ask = t.server.clone().expect("the question");
+    assert_eq!(ask.request_id, "trek-server-ask-3");
+    assert!(ask.lasting);
+    assert_eq!(
+        ask.form["fields"][0]["choices"][1]["title"],
+        json!("Don't allow")
+    );
+    // An older machine's row, and what an older phone is sent of one with nothing to ask.
+    assert_eq!(row_with("").server, None);
+    let plain = serde_json::to_value(row_with("")).unwrap();
+    assert!(plain.get("server").is_none());
+
+    let pick = client_round_trip(
+        r#"{"type":"answer","id":"23","thread_id":"t","request_id":"trek-server-ask-3","response":{"kind":"server","answer":{"confirm":"ALLOW_ONCE"}}}"#,
+    );
+    let ClientMessage::Answer(req) = pick.msg else {
+        panic!()
+    };
+    let AnswerResponse::Server {
+        answer: Some(answer),
+    } = &req.response
+    else {
+        panic!("{:?}", req.response)
+    };
+    assert_eq!(answer["confirm"], json!("ALLOW_ONCE"));
+    let close = client_round_trip(
+        r#"{"type":"answer","id":"24","thread_id":"t","request_id":"trek-server-ask-3","response":{"kind":"server"}}"#,
+    );
+    let ClientMessage::Answer(req) = close.msg else {
+        panic!()
+    };
+    assert_eq!(req.response, AnswerResponse::Server { answer: None });
+    assert!(feature::ALL.contains(&feature::SERVER_ANSWER));
 }

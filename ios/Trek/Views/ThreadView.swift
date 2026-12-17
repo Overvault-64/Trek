@@ -542,7 +542,7 @@ private struct TranscriptList: View, nonisolated Equatable {
     /// The list's rows: what's above the transcript, its blocks, and what's under it.
     private var rows: [TranscriptRow] {
         // A secret's request is its card; what a computer says of it is in this app's words.
-        let blocks = SecretWords.shown(store.blocks, waiting: store.summary?.secret)
+        let blocks = ServerAskWords.shown(SecretWords.shown(store.blocks, waiting: store.summary?.secret), waiting: store.summary?.server)
         // The latest group, turn and message: open, and with their actions out.
         let lastGroup = blocks.last(where: \.isGroup)?.id
         let ends = Set(Block.turnEnds(blocks, open: working))
@@ -1174,10 +1174,12 @@ private struct ComposerArea: View {
         let ask = SubAgentAsk.of(kid: needsKid, own: store.pending, kidPending: kidStore?.pending ?? [], answered: answered,
                                  kidLoaded: kidStore?.loaded ?? false, waited: kidWaited,
                                  settling: needsKid.map(settling.contains) ?? false,
-                                 secret: needsKid.flatMap { model.thread($0)?.secret }, ownSecret: thread?.secret != nil)
+                                 secret: needsKid.flatMap { model.thread($0)?.secret }, ownSecret: thread?.secret != nil || thread?.server != nil,
+                                 server: needsKid.flatMap { model.thread($0)?.server })
         let secret = secretCard(thread, ask)
+        let server = serverCard(thread, ask)
         VStack(spacing: 10) {
-            if ask.pins || !pending.isEmpty || secret != nil {
+            if ask.pins || !pending.isEmpty || secret != nil || server != nil {
                 // Requests can be taller than the screen (many questions, each with its options):
                 // they scroll on their own, under the strip and over the composer, and the field
                 // being typed in comes into view over the keyboard.
@@ -1196,7 +1198,7 @@ private struct ComposerArea: View {
                                         }
                                         .transition(requestTransition)
                                     }
-                                case .secret:
+                                case .secret, .server:
                                     SubAgentAskLine(threadID: kid)
                                         .transition(requestTransition)
                                 case .open:
@@ -1211,6 +1213,11 @@ private struct ComposerArea: View {
                                     if let rid = Self.requestId(item) { answer(item.id, requestId: rid, response) }
                                 }
                                 .transition(requestTransition)
+                            }
+                            if let server {
+                                ServerAskCard(ask: server.ask, threadID: server.threadID)
+                                    .id(server)
+                                    .transition(requestTransition)
                             }
                             // After the requests answered with a tap, as it's typed.
                             if let secret {
@@ -1251,12 +1258,12 @@ private struct ComposerArea: View {
                 }
                 // The newest card's chip, as the Mac's composer has it; it waits while a request
                 // is pinned here.
-                if needsKid == nil, pending.isEmpty, secret == nil {
+                if needsKid == nil, pending.isEmpty, secret == nil, server == nil {
                     CardChipRow(store: store)
                 }
                 // A large idle thread whose prompt cache has gone: the Mac's Compact chip.
                 if let offer = thread?.compactOffer, model.serves(.compactOffer, on: threadID),
-                   model.serves(.contextCard, on: threadID), pending.isEmpty, secret == nil, !working {
+                   model.serves(.contextCard, on: threadID), pending.isEmpty, secret == nil, server == nil, !working {
                     TimelineView(.periodic(from: .now, by: 15)) { ctx in
                         if offer.shows(at: ctx.date, dismissed: compactDismissed[threadID]) {
                             HStack {
@@ -1358,6 +1365,7 @@ private struct ComposerArea: View {
         .animation(.smooth(duration: 0.3), value: thread?.needsThread)
         .animation(.smooth(duration: 0.3), value: ask)
         .animation(.smooth(duration: 0.3), value: secret?.key)
+        .animation(.smooth(duration: 0.3), value: server)
         .animation(.smooth(duration: 0.3), value: secretEntry.phase)
         // Another request, or none: what was typed for the last one goes with its card.
         .onChange(of: secret?.key, initial: true) { old, new in
@@ -1418,6 +1426,18 @@ private struct ComposerArea: View {
         return nil
     }
 
+    /// What a server asks, pinned here: in the thread, or in its sub-agent's.
+    private struct PinnedServer: Hashable {
+        var threadID: String
+        var ask: ServerAsk
+    }
+
+    private func serverCard(_ thread: ThreadSummary?, _ ask: SubAgentAsk) -> PinnedServer? {
+        if let own = thread?.server { return PinnedServer(threadID: threadID, ask: own) }
+        if case .server(let kids) = ask, let kid = thread?.needsThread { return PinnedServer(threadID: kid, ask: kids) }
+        return nil
+    }
+
     private static func requestId(_ item: TItem) -> String? {
         switch item.body {
         case .approval(let a): a.requestId
@@ -1465,6 +1485,7 @@ private struct ComposerArea: View {
         case .plan(let approve, _): approve
         case .questions: true
         case .secret(let value): value != nil
+        case .server(let answer): answer != nil
         }
     }
 

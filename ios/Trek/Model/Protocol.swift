@@ -312,6 +312,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     /// It waits for a secret (`secret_answer`): the request, to give it from here. From a Trek
     /// that can't take one, what its `needs` says (`SecretWords.tidied`).
     var secret: SecretAsk? = nil
+    /// A server its agent called asks the person something first (`server_answer`).
+    var server: ServerAsk? = nil
 }
 
 /// The approval behind a row's `needs`.
@@ -1064,6 +1066,8 @@ nonisolated enum AnswerResponse {
     /// A secret the agent asked for; nil declines. It goes only over an encrypted link
     /// (`HostLink.request`), and is never held for later.
     case secret(SecretValue?)
+    /// What was picked or filled in on a server's card, by the server's names; nil closes it.
+    case server([String: ServerValue]?)
 
     var json: [String: Any] {
         switch self {
@@ -1074,6 +1078,8 @@ nonisolated enum AnswerResponse {
             ["kind": "plan", "approve": approve, "feedback": feedback ?? NSNull()]
         case .secret(let value):
             value.map { ["kind": "secret", "value": $0.reveal()] } ?? ["kind": "secret"]
+        case .server(let answer):
+            answer.map { ["kind": "server", "answer": $0.mapValues(\.json)] } ?? ["kind": "server"]
         }
     }
 }

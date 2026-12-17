@@ -553,6 +553,8 @@ pub struct ThreadView {
     card_seen: Option<(String, std::time::Instant)>,
     /// How much of its text has been in view.
     card_read: Option<CardRead>,
+    /// What a server asks, as last drawn: its fields, filled in so far.
+    server_card: Option<Entity<crate::server_card::ServerCard>>,
     /// On the approval card's buttons: Tab from the composer lands there (`card_reach`), and it
     /// says whether the card is in the frame on screen.
     card_focus: FocusHandle,
@@ -893,6 +895,7 @@ impl ThreadView {
             card_keys: None,
             card_seen: None,
             card_read: None,
+            server_card: None,
             card_focus: cx.focus_handle(),
             card_up: Default::default(),
             _subscriptions: subscriptions,
@@ -4832,13 +4835,17 @@ impl ThreadView {
     fn live_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The approval card drawn below says what the keyboard answers; none drawn, none.
         self.card_keys = None;
-        let footer = self.live_footer_card(window, cx);
-        self.card_up.set(self.card_keys.is_some());
+        let server = self.server_card.take();
+        let footer = self.live_footer_card(server, window, cx);
+        self.card_up
+            .set(self.card_keys.is_some() || self.server_card.is_some());
         footer
     }
 
+    /// `server`: the server's card as last drawn, kept when it's still the one to draw.
     fn live_footer_card(
         &mut self,
+        server: Option<Entity<crate::server_card::ServerCard>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -4849,9 +4856,9 @@ impl ThreadView {
             (!mine).then(|| ws.sub_agent_asking(&own)).flatten()
         };
         let Some(kid) = kid else {
-            return self.request_footer(own, window, cx);
+            return self.request_footer(own, server, window, cx);
         };
-        let card = self.request_footer(kid.clone(), window, cx)?;
+        let card = self.request_footer(kid.clone(), server, window, cx)?;
         let ws = self.workspace.read(cx);
         let name = ws.thread(&kid).map(|t| t.title.clone()).unwrap_or_default();
         let theme = cx.theme().clone();
@@ -4904,6 +4911,7 @@ impl ThreadView {
     fn request_footer(
         &mut self,
         id: String,
+        mut server: Option<Entity<crate::server_card::ServerCard>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -4928,6 +4936,24 @@ impl ThreadView {
                 }
                 trek_agents::Prompt::Secret { name, why } => {
                     self.secret_card(id.clone(), request_id, name, why, agent, window, cx)
+                }
+                trek_agents::Prompt::Server(form) => {
+                    let card = crate::server_card::ServerCard::of(
+                        &mut server,
+                        &self.workspace,
+                        &id,
+                        &request_id,
+                        form,
+                        false,
+                        self.card_focus.clone(),
+                        window,
+                        cx,
+                    );
+                    self.server_card = server;
+                    let ws = self.workspace.read(cx);
+                    let (rise, width) = (ws.motion(cx), ws.column());
+                    let held = div().w_full().max_w(width).child(card);
+                    crate::server_card::coming_in(&request_id, rise, held)
                 }
             };
             return Some(

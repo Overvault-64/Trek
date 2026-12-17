@@ -16,6 +16,8 @@ nonisolated enum SubAgentAsk: Equatable {
     case cards([TItem])
     /// The secret it asks for, given from here.
     case secret(SecretAsk)
+    /// What a server it called asks, answered from here.
+    case server(ServerAsk)
     /// It waits on something that isn't answered from here (a Mac that says no more than that it
     /// waits): the card that opens its thread.
     case open
@@ -24,18 +26,20 @@ nonisolated enum SubAgentAsk: Equatable {
     ///   - kid: the sub-agent the row says is waiting (`needsThread`).
     ///   - own: the thread's own requests, answered here or not.
     ///   - secret: the secret the sub-agent's row says it waits for.
-    ///   - ownSecret: the thread itself waits for one.
+    ///   - ownSecret: the thread itself waits for one, or a server asks in it.
+    ///   - server: what a server asks in the sub-agent's thread.
     ///   - kidPending: the sub-agent's requests, as its transcript has them.
     ///   - answered: requests answered here and not yet closed by the Mac (`key`).
     ///   - kidLoaded: its transcript is in.
     ///   - waited: it has been long enough that "nothing yet" won't do.
     ///   - settling: one of its requests was answered here a moment ago, and the row hasn't caught up.
     static func of(kid: String?, own: [TItem], kidPending: [TItem], answered: Set<String>, kidLoaded: Bool, waited: Bool,
-                   settling: Bool, secret: SecretAsk? = nil, ownSecret: Bool = false) -> SubAgentAsk {
+                   settling: Bool, secret: SecretAsk? = nil, ownSecret: Bool = false, server: ServerAsk? = nil) -> SubAgentAsk {
         guard let kid, own.isEmpty, !ownSecret else { return .none }
         let open = kidPending.filter { !answered.contains(key($0.id, in: kid)) }
         if !open.isEmpty { return .cards(open) }
         if let secret { return .secret(secret) }
+        if let server { return .server(server) }
         // Answered here, every one: the row follows once the Mac has them.
         if !kidPending.isEmpty || settling { return .waiting }
         return kidLoaded || waited ? .open : .waiting
@@ -44,7 +48,7 @@ nonisolated enum SubAgentAsk: Equatable {
     /// Something of the sub-agent's is pinned.
     var pins: Bool {
         switch self {
-        case .cards, .secret, .open: true
+        case .cards, .secret, .server, .open: true
         case .none, .waiting: false
         }
     }

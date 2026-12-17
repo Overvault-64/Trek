@@ -398,6 +398,8 @@ pub struct AiTranscript {
     secrets: (Option<String>, Vec<(Entity<InputState>, Subscription)>),
     /// How much of the approval card's text has been in view.
     card_read: Option<crate::thread_view::CardRead>,
+    server_card: Option<Entity<crate::server_card::ServerCard>>,
+    server_focus: FocusHandle,
     /// The plan card's document: (request, markdown).
     plan_md: Option<(String, Entity<TextViewState>, Subscription)>,
     /// Redraws once a second while a turn runs (its time ticks).
@@ -442,6 +444,8 @@ impl AiTranscript {
             shown: SHOWN,
             secrets: (None, vec![]),
             card_read: None,
+            server_card: None,
+            server_focus: cx.focus_handle(),
             plan_md: None,
             _ticker: None,
             _subscriptions: subscriptions,
@@ -1542,6 +1546,18 @@ impl AiTranscript {
                     cx,
                 )
             }
+            Some(trek_agents::Prompt::Server(form)) => crate::server_card::ServerCard::of(
+                &mut self.server_card,
+                &self.workspace,
+                &id,
+                &p.request_id,
+                form.clone(),
+                true,
+                self.server_focus.clone(),
+                window,
+                cx,
+            )
+            .into_any_element(),
             Some(trek_agents::Prompt::Plan(plan)) => {
                 if self
                     .plan_md

@@ -49,6 +49,9 @@ pub enum Reply {
     /// The same, for a thread an agent started (`read_thread` with `wait`): it finishes, or
     /// needs the user, or the wait runs out.
     WaitingOnThread(String, Duration),
+    /// A person is being asked, who takes as long as they take: another reply follows when
+    /// they've answered. A caller that leaves meanwhile is noticed (the sender sees it closed).
+    WaitingOnPerson,
     Done(Result<Value, String>),
 }
 
@@ -361,11 +364,28 @@ async fn serve(
         }
         let answer = match replies.recv().await {
             Ok(Reply::Done(result)) => result,
+            Ok(Reply::WaitingOnPerson) => loop {
+                tokio::select! {
+                    done = replies.recv() => match done {
+                        Ok(Reply::Done(result)) => break result,
+                        // Asked something more.
+                        Ok(_) => {}
+                        Err(_) => break Err("Trek stopped waiting for the person.".into()),
+                    },
+                    gone = r.fill_buf() => match gone {
+                        Ok([]) | Err(_) => return,
+                        Ok(buf) => {
+                            let n = buf.len();
+                            r.consume(n);
+                        }
+                    },
+                }
+            },
             Ok(waiting @ (Reply::Waiting(..) | Reply::WaitingOnThread(..))) => {
                 let (child, wait, thread) = match waiting {
                     Reply::Waiting(c, w) => (c, w, false),
                     Reply::WaitingOnThread(c, w) => (c, w, true),
-                    Reply::Done(_) => unreachable!(),
+                    Reply::Done(_) | Reply::WaitingOnPerson => unreachable!(),
                 };
                 // Wait for the sub-agent, for as long as asked, and for as long as the caller
                 // stays (a cancelled call drops its connection).

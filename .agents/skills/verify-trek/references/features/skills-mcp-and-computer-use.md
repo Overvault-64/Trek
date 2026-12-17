@@ -48,6 +48,17 @@ Isolated, with nothing asked of Google: `control connections google 4` (or 1 to 
 ./.agents/skills/verify-trek/scripts/google-stand-in pick '<page>' maya@example.com --without googledrive
 ```
 
+**What a server asks.** Google's servers ask the person before they archive, bin, send to someone new or share (MCP form elicitation, docs/google-oauth.md). Trek puts the question up as a card (`server-card`, `server_card.rs`) in the thread whose agent called: "Gmail asks before send_message", the account, the server's words as plain text (`server-message`), then its choices as buttons (`server-choice#N`, N as they came; its no first, the once-yes last) or a form (`server-field#N`, `server-pick-N-M`, `server-cancel`, `server-answer`, `server-error`). Closing it (`server-close`) is a no. "Always" choices say they're kept at the server. Only the card and a paired device's card answer it: not Full access, a rule, a bot or another thread; typing in the composer closes it as a no. `workspace/server_asks.rs` holds the call meanwhile. Agents over ACP, which can't be told to wait, hear after 45 s that it waits, and get a `[Trek]` message with what came of it.
+
+```sh
+./.agents/skills/verify-trek/scripts/trek-dev send "ask the huts for two bunks"
+./.agents/skills/verify-trek/scripts/trek-dev control server-ask-demo always   # or form, or nothing for once or not; no server behind it
+./.agents/skills/verify-trek/scripts/trek-dev control click server-choice#0
+# The whole way, against a server that asks (`cargo run -p trek-test-fixtures --bin fixture -- asking 8766`),
+# added in Settings › Connections as "asking" with a tool switched off, so its calls go through Trek:
+./.agents/skills/verify-trek/scripts/trek-dev control server-call asking delete_event '{"id":"1"}'   # its answer: shot/server-call.json
+```
+
 To check a sign-in without a vendor's account, point a server at a stand-in: `crates/trek-app/tests/mcp.rs` (`signing_in_server`) is one in a few dozen lines. Against a real one, the browser that opens is the user's own, and only they can approve.
 
 **Paper.** Paper Desktop (paper.design) runs an MCP server of its own at `http://127.0.0.1:29979/mcp` while it's open. Trek finds it by its app (bundle id `com.todesktop.2601167vjw8xe` in /Applications or ~/Applications; its install folder on Windows and Linux) and by its server, which counts only when it answers an MCP `initialize` as `paper-desktop` (`trek_core::paper`): something else on the port is `Foreign` and never handed to a session. Every session Trek starts is handed it as `paper`, whichever agent runs it (Claude Code as an `http` entry of `--mcp-config`, Codex as `mcp_servers.paper.url`, an ACP agent when it takes HTTP servers, Trek's own loop through its MCP client), when its switch is on (it is unless turned off) and Paper answers as the session starts. Closed or not installed, the session simply doesn't get it: no failed server in the agent. A server of the user's own named `paper` is the one they get, and Paper's row says "Replaced by your own server".

@@ -1,0 +1,769 @@
+//! What a remote server asks the person before it does something (Google's do, before they bin,
+//! send or share), end to end through the workspace and Trek's channel, against a stand-in that
+//! speaks both protocols (`trek_test_fixtures::asking`): the card and its choices, who may answer
+//! it, what a no, a closed card, Stop, a deleted thread and a quit leave behind, what happens
+//! when the agent can't wait, and that nothing is ever done twice.
+//!
+//! The card is only ever answered here by a click on it or by a device of the person's: there's
+//! no other way in.
+
+mod common;
+
+use common::{Trek, open_with, run};
+use gpui_kit::TestAppContext;
+use serde_json::{Value, json};
+use std::thread::JoinHandle;
+use trek_agents::{Decision, Prompt};
+use trek_app::workspace::bots::NewTrekBot;
+use trek_app::workspace::{Route, Scope};
+use trek_core::bots::access::Access;
+use trek_core::orchestrate::Outcome;
+use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
+use trek_core::server_form::ServerForm;
+use trek_core::settings::McpServerConfig;
+use trek_core::store::Item;
+use trek_core::{AgentId, HandHolding, RunState};
+use trek_remote as tr;
+use trek_test_fixtures::asking::{Asking, Speaks};
+
+type Answer = Result<Value, String>;
+
+const YES: usize = 0;
+const NO: usize = 1;
+
+fn trek_with(cx: &mut TestAppContext, server: &Asking) -> Trek {
+    let url = server.url();
+    open_with(cx, |s| {
+        s.permissions.full_access_unlocked = true;
+        let mut agenda = McpServerConfig::http("agenda", &url, vec![]);
+        agenda.signed_in_as = "maya@example.com".into();
+        s.tools.mcp_servers = vec![agenda];
+    })
+}
+
+/// A thread whose turn is over, with its agent's way to Trek.
+async fn thread(trek: &Trek, cx: &mut TestAppContext) -> (String, trek_ipc::Client) {
+    let id = trek.send(cx, "say hello");
+    trek.wait_done(cx, &id, RunState::Idle).await;
+    let client = client(trek, cx, &id);
+    (id, client)
+}
+
+/// A thread at work, until it's stopped.
+async fn busy_thread(trek: &Trek, cx: &mut TestAppContext) -> (String, trek_ipc::Client) {
+    let id = trek.send(cx, "mock:hold");
+    trek.wait(cx, "its turn", |ws| {
+        ws.live.get(&id).is_some_and(|l| l.turn_started.is_some())
+    })
+    .await;
+    let client = client(trek, cx, &id);
+    (id, client)
+}
+
+fn client(trek: &Trek, cx: &mut TestAppContext, id: &str) -> trek_ipc::Client {
+    let mock = common::mock();
+    let (_, key) = trek.update(cx, |ws, _| ws.session_mcp(&mock, Some(id)));
+    trek.read(cx, |ws, _| {
+        ws.ipc.as_ref().unwrap().client(&key.expect("a channel"))
+    })
+}
+
+/// The agent calls `tool`, as `trek-mcp` passes it on.
+fn calling(client: &trek_ipc::Client, tool: &str, arguments: Value) -> JoinHandle<Answer> {
+    let client = client.clone();
+    let params = json!({ "server": "agenda", "name": tool, "arguments": arguments });
+    std::thread::spawn(move || {
+        client
+            .call(trek_ipc::remote::CALL, &params)
+            .and_then(trek_ipc::remote::answer)
+    })
+}
+
+/// What the agent was told, in words, whichever way it came.
+async fn told(cx: &mut TestAppContext, call: JoinHandle<Answer>) -> String {
+    loop {
+        cx.run_until_parked();
+        if call.is_finished() {
+            return match call.join().unwrap() {
+                Ok(v) => v["content"][0]["text"].as_str().unwrap_or("?").to_string(),
+                Err(words) => words,
+            };
+        }
+        cx.background_executor
+            .timer(std::time::Duration::from_millis(5))
+            .await;
+    }
+}
+
+/// The server's card on `id`, once it's up and it isn't `before`.
+async fn card(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    id: &str,
+    before: Option<&str>,
+) -> (String, ServerForm) {
+    trek.wait(cx, "the server's card", |ws| {
+        ws.live.get(id).is_some_and(|l| {
+            (l.permissions.first()).is_some_and(|p| Some(p.request_id.as_str()) != before)
+        })
+    })
+    .await;
+    trek.render(cx);
+    trek.read(cx, |ws, _| {
+        let p = &ws.live[id].permissions[0];
+        let Some(Prompt::Server(form)) = &p.prompt else {
+            panic!("another card: {}", p.title);
+        };
+        (p.request_id.clone(), form.clone())
+    })
+}
+
+fn no_card(trek: &Trek, cx: &TestAppContext, id: &str) -> bool {
+    trek.read(cx, |ws, _| {
+        ws.live.get(id).is_none_or(|l| l.permissions.is_empty())
+    })
+}
+
+fn pick(trek: &Trek, cx: &mut TestAppContext, choice: usize) {
+    trek.click(cx, ("server-choice", choice));
+}
+
+fn device<T>(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    make: impl FnOnce(tr::Reply<T>) -> tr::HostRequest,
+) -> tr::HostResult<T> {
+    let (reply, mut rx) = tokio::sync::oneshot::channel();
+    trek.update(cx, |ws, cx| ws.remote_request(make(reply), cx));
+    cx.run_until_parked();
+    rx.try_recv().expect("answered")
+}
+
+fn from_phone(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    id: &str,
+    request: &str,
+    response: tr::AnswerResponse,
+) -> Result<(), String> {
+    device(trek, cx, |reply| tr::HostRequest::Answer {
+        req: tr::AnswerRequest {
+            thread_id: id.to_string(),
+            request_id: request.to_string(),
+            response,
+        },
+        reply,
+    })
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// How often a call went to the server with an answer in it.
+fn answers_sent(server: &Asking) -> usize {
+    (server.books().of("tools/call").iter())
+        .filter(|m| !m["params"]["inputResponses"].is_null())
+        .count()
+}
+
+fn held(trek: &Trek, cx: &TestAppContext) -> Vec<String> {
+    trek.read(cx, |ws, _| {
+        (ws.store.held_reports().unwrap().into_iter())
+            .filter_map(|(_, _, report)| match report?.outcome {
+                Outcome::Done(words) => Some(words),
+                other => Some(format!("{other:?}")),
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_yes_does_it_once_and_a_no_leaves_it() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+
+        // What the card says: who asks, before what, in the server's words, with its choices.
+        let args = json!({ "id": "e1", "title": "Dentist" });
+        let call = calling(&client, "delete_event", args.clone());
+        let (request, form) = card(&trek, cx, &id, None).await;
+        assert_eq!(form.title(), "agenda asks before “delete event”");
+        assert_eq!(form.account.as_deref(), Some("maya@example.com"));
+        assert_eq!(
+            form.message,
+            "Dentist\nTue, Dec 22 · 10:00 - 10:30 AM\n🟢 No calendar conflicts"
+        );
+        let (_, choices) = form.buttons().expect("one pick");
+        let titles: Vec<&str> = choices.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Allow once", "Don't allow"]);
+        assert_eq!(trek.run_state(cx, &id), RunState::NeedsYou);
+        assert!(server.done().is_empty(), "it waits");
+
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, call).await, "Done: delete_event e1");
+        assert_eq!(server.done(), ["delete_event e1"]);
+        assert!(no_card(&trek, cx, &id));
+        assert_eq!(trek.run_state(cx, &id), RunState::Idle);
+
+        // The same call to the letter, with the server's own note and the person's pick.
+        let calls = server.books().of("tools/call");
+        let (first, again) = (&calls[calls.len() - 2], &calls[calls.len() - 1]);
+        assert_eq!(again["params"]["name"], "delete_event");
+        assert_eq!(again["params"]["arguments"], args);
+        assert_eq!(first["params"]["arguments"], args);
+        assert_eq!(
+            again["params"]["requestState"],
+            "note-1==+/+/+/+/+/+/+/+/+/+/+/+/"
+        );
+        assert_eq!(
+            again["params"]["inputResponses"]["approval_choice"],
+            json!({ "action": "accept", "content": { "approval_choice": "ALLOW_ONCE" } })
+        );
+
+        // The server's own no, which it answers itself.
+        let call = calling(&client, "delete_event", json!({ "id": "e2" }));
+        let (request, _) = card(&trek, cx, &id, Some(&request)).await;
+        pick(&trek, cx, NO);
+        let said = told(cx, call).await;
+        assert!(said.contains("declined"), "{said}");
+        assert_eq!(server.done(), ["delete_event e1"]);
+
+        // Closed: nothing goes to the server at all.
+        let sent = answers_sent(&server);
+        let call = calling(&client, "delete_event", json!({ "id": "e3" }));
+        card(&trek, cx, &id, Some(&request)).await;
+        trek.click(cx, "server-close");
+        let said = told(cx, call).await;
+        assert!(
+            said.contains("didn't allow it") && said.contains("Nothing was done"),
+            "{said}"
+        );
+        assert_eq!(answers_sent(&server), sent);
+        assert_eq!(server.done(), ["delete_event e1"]);
+        // The transcript says what was asked and picked; nothing is left to tell anybody.
+        let notices: Vec<String> = (trek.items(cx, &id).into_iter())
+            .filter_map(|i| match i {
+                Item::Notice { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            notices.contains(&"agenda asked before “delete event”: Allow once".to_string()),
+            "{notices:?}"
+        );
+        assert!(held(&trek, cx).is_empty());
+    });
+}
+
+#[test]
+fn nothing_but_the_card_answers_it() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        // Every way Trek has of saying yes on its own.
+        trek.update(cx, |ws, cx| {
+            ws.set_hand_holding(None, HandHolding::FullAccess, cx)
+                .unwrap()
+        });
+        let (id, client) = thread(&trek, cx).await;
+        trek.update(cx, |ws, cx| {
+            ws.set_hand_holding(Some(&id), HandHolding::FullAccess, cx)
+                .unwrap();
+            ws.settings.permissions.rules = vec![PermissionRule {
+                kind: RuleKind::Tool,
+                pattern: "*".into(),
+                action: RuleAction::Allow,
+            }];
+        });
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        let (request, _) = card(&trek, cx, &id, None).await;
+
+        // A plain yes, an answer in words, and a device's yes to an approval: none is one.
+        for yes in [Decision::Allow, Decision::AllowForSession] {
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, yes, cx));
+        }
+        trek.update(cx, |ws, cx| {
+            let words = vec![("approval_choice".to_string(), "ALLOW_ONCE".to_string())];
+            ws.answer(&id, &request, words, cx);
+        });
+        trek.update(cx, |ws, _| ws.start_test_remote());
+        for response in [
+            tr::AnswerResponse::Approval {
+                decision: tr::Decision::Allow,
+                read: true,
+            },
+            tr::AnswerResponse::Questions {
+                answers: vec![tr::QA {
+                    question: "approval_choice".into(),
+                    answer: "ALLOW_ONCE".into(),
+                }],
+            },
+            tr::AnswerResponse::Plan {
+                approve: true,
+                feedback: None,
+            },
+            // Nor a choice it didn't offer, or a field it didn't ask for.
+            tr::AnswerResponse::Server {
+                answer: Some(
+                    json!({ "approval_choice": "ALLOW_TOOL_ALWAYS" })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            },
+            tr::AnswerResponse::Server {
+                answer: Some(
+                    json!({ "approval_choice": "ALLOW_ONCE", "more": true })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            },
+        ] {
+            let said = from_phone(&trek, cx, &id, &request, response);
+            assert!(said.is_err(), "{said:?}");
+        }
+        assert_eq!(trek.request(cx, &id), request, "still up");
+        assert_eq!(answers_sent(&server), 0);
+        assert!(server.done().is_empty());
+
+        // Writing something else instead is a no, as it is for an approval.
+        trek.update(cx, |ws, cx| {
+            let scope = Scope::Thread(id.clone());
+            ws.send_in(&scope, "wait, which one is it?".into(), vec![], cx);
+        });
+        let said = told(cx, call).await;
+        assert!(said.contains("Nothing was done"), "{said}");
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+    });
+}
+
+#[test]
+fn stopping_deleting_and_hanging_up_all_leave_it_undone() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+
+        let (id, client) = busy_thread(&trek, cx).await;
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+        let said = told(cx, call).await;
+        assert!(said.contains("Nothing was done"), "{said}");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(no_card(&trek, cx, &id));
+
+        // The agent gives the call up: the card goes with it.
+        let (id, client) = thread(&trek, cx).await;
+        let mut conn = client.connect().unwrap();
+        let hang_up = conn.handle().unwrap();
+        let params =
+            json!({ "server": "agenda", "name": "delete_event", "arguments": { "id": "e2" } });
+        let call = std::thread::spawn(move || conn.call(trek_ipc::remote::CALL, &params));
+        card(&trek, cx, &id, None).await;
+        hang_up.shutdown().unwrap();
+        trek.wait(cx, "the card to go", |ws| {
+            ws.live[&id].permissions.is_empty()
+        })
+        .await;
+        told(cx, call).await;
+
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "delete_event", json!({ "id": "e3" }));
+        card(&trek, cx, &id, None).await;
+        trek.update(cx, |ws, cx| ws.delete_thread(&id, cx));
+        let said = told(cx, call).await;
+        assert!(said.contains("Nothing was done"), "{said}");
+
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+    });
+}
+
+/// Trek may close at any moment: what the agent has to hear is in the store before then.
+#[test]
+fn a_quit_leaves_word_for_the_agent() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        assert_eq!(
+            held(&trek, cx),
+            ["Trek closed before the person answered. Nothing was done."]
+        );
+        pick(&trek, cx, YES);
+        told(cx, call).await;
+        // It heard by the call itself, and isn't told twice.
+        trek.wait(cx, "nothing left to say", |ws| {
+            ws.store.held_reports().unwrap().is_empty()
+        })
+        .await;
+    });
+}
+
+/// An agent whose own limit can't be lengthened: it's told that it waits, and hears the rest in a
+/// message. The call is made once.
+#[test]
+fn one_that_cant_wait_is_told_and_hears_later() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let becomes = |trek: &Trek, cx: &mut TestAppContext, agent: AgentId| {
+            trek.update(cx, |ws, _| {
+                let t = ws.threads.iter_mut().find(|t| t.id == id).unwrap();
+                t.agent = agent;
+            })
+        };
+        becomes(&trek, cx, AgentId::Acp("gemini".into()));
+        let args = json!({ "id": "e1" });
+        let call = calling(&client, "delete_event", args.clone());
+        let (request, _) = card(&trek, cx, &id, None).await;
+        let said = told(cx, call).await;
+        assert!(
+            said.contains("haven't answered yet") && said.contains("tells you in a message"),
+            "{said}"
+        );
+        // Calling again asks nobody anything, and does nothing.
+        let said = told(cx, calling(&client, "delete_event", args)).await;
+        assert!(said.contains("already waits"), "{said}");
+        assert_eq!(trek.request(cx, &id), request);
+        assert_eq!(
+            server.books().of("tools/call").len(),
+            2,
+            "refused, then asked"
+        );
+
+        becomes(&trek, cx, common::mock());
+        trek.render(cx);
+        pick(&trek, cx, YES);
+        trek.wait(cx, "the agent's message", |ws| {
+            ws.live[&id].items.iter().any(
+                |i| matches!(i, Item::User { text, .. } if text.contains("Done: delete_event e1")),
+            )
+        })
+        .await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let words = trek
+            .items(cx, &id)
+            .into_iter()
+            .find_map(|i| match i {
+                Item::User { text, .. } if text.contains("Done: delete_event") => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            words.starts_with("[Trek] Call “delete_event” to agenda (maya@example.com)"),
+            "{words}"
+        );
+        assert_eq!(server.done(), ["delete_event e1"]);
+        assert!(held(&trek, cx).is_empty());
+    });
+}
+
+/// A question that has run out, and a call with another argument, are asked anew.
+#[test]
+fn a_yes_is_for_the_question_it_was_given_to() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        let (request, form) = card(&trek, cx, &id, None).await;
+        assert!(!form.again);
+        server.books().expire();
+        pick(&trek, cx, YES);
+        let (request, form) = card(&trek, cx, &id, Some(&request)).await;
+        assert!(form.again && server.done().is_empty());
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, call).await, "Done: delete_event e1");
+
+        let call = calling(&client, "delete_event", json!({ "id": "e2" }));
+        let (_, form) = card(&trek, cx, &id, Some(&request)).await;
+        assert!(!form.again);
+        assert_eq!(
+            server.done(),
+            ["delete_event e1"],
+            "the first yes was for e1"
+        );
+        trek.click(cx, "server-close");
+        told(cx, call).await;
+        assert_eq!(server.done(), ["delete_event e1"]);
+    });
+}
+
+#[test]
+fn several_questions_are_answered_one_by_one() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+
+        // Two calls at once, each with its own card and its own answer.
+        let one = calling(&client, "delete_event", json!({ "id": "e1" }));
+        let (first, _) = card(&trek, cx, &id, None).await;
+        let two = calling(&client, "delete_event", json!({ "id": "e2" }));
+        trek.wait(cx, "both cards", |ws| ws.live[&id].permissions.len() == 2)
+            .await;
+        trek.render(cx);
+        pick(&trek, cx, NO);
+        let said = told(cx, one).await;
+        assert!(said.contains("declined"), "{said}");
+        let (second, _) = card(&trek, cx, &id, Some(&first)).await;
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, two).await, "Done: delete_event e2");
+        assert_eq!(server.done(), ["delete_event e2"]);
+
+        // Two questions about one call: nothing goes out until both are answered.
+        let sent = answers_sent(&server);
+        let call = calling(&client, "two_things", json!({ "id": "e3" }));
+        let (first, _) = card(&trek, cx, &id, Some(&second)).await;
+        pick(&trek, cx, YES);
+        let (second, _) = card(&trek, cx, &id, Some(&first)).await;
+        assert_eq!(answers_sent(&server), sent);
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, call).await, "Done: two_things e3");
+
+        // And one after another.
+        let call = calling(&client, "one_then_another", json!({ "id": "e4" }));
+        let (first, _) = card(&trek, cx, &id, Some(&second)).await;
+        pick(&trek, cx, YES);
+        let (_, form) = card(&trek, cx, &id, Some(&first)).await;
+        assert_eq!(form.message, "And the series?");
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, call).await, "Done: one_then_another e4");
+    });
+}
+
+#[test]
+fn a_general_form_is_filled_in_and_checked() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "book_room", json!({ "id": "r1" }));
+        card(&trek, cx, &id, None).await;
+
+        // Something's missing: said in the card, which stays.
+        trek.click(cx, "server-answer");
+        trek.render(cx);
+        assert!(trek.visible(cx, "server-error"));
+        assert_eq!(answers_sent(&server), 0);
+
+        trek.click(cx, ("server-field", 0usize));
+        trek.type_text(cx, "maya@example.com");
+        trek.click(cx, "server-pick-2-1");
+        trek.render(cx);
+        // Yes is the server's own suggestion; it's no here.
+        trek.click(cx, "server-pick-3-0");
+        trek.render(cx);
+        trek.click(cx, "server-answer");
+        assert_eq!(told(cx, call).await, "Booked");
+        let done = server.done();
+        let given: Value =
+            serde_json::from_str(done[0].strip_prefix("book_room ").unwrap()).unwrap();
+        assert_eq!(
+            given,
+            json!({ "contact": "maya@example.com", "seats": 2, "room": "hall", "quiet": false })
+        );
+        // What was typed isn't in the thread.
+        let items = format!("{:?}", trek.items(cx, &id));
+        assert!(!items.contains("\"hall\""), "{items}");
+    });
+}
+
+#[test]
+fn what_trek_wont_put_to_a_person_is_refused_in_words() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        for (tool, why) in [("sign_in", "password"), ("open_page", "web page")] {
+            let said = told(cx, calling(&client, tool, json!({}))).await;
+            assert!(
+                said.contains(why) && said.contains("Nothing was done"),
+                "{tool}: {said}"
+            );
+        }
+        assert!(no_card(&trek, cx, &id));
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+
+        // Said yes to, and the line went dead: it may have been done, and isn't tried again.
+        let call = calling(&client, "drop_line", json!({ "id": "e1" }));
+        card(&trek, cx, &id, None).await;
+        pick(&trek, cx, YES);
+        let said = told(cx, call).await;
+        assert!(said.contains("may have been done or not"), "{said}");
+        assert_eq!(server.done(), ["drop_line e1"]);
+    });
+}
+
+/// A server that has never heard of any of this is spoken to as it always was.
+#[test]
+fn a_server_that_never_asks_sees_no_difference() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Old);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let said = told(cx, calling(&client, "delete_event", json!({ "id": "e1" }))).await;
+        assert_eq!(said, "Done: delete_event e1");
+        assert!(no_card(&trek, cx, &id));
+        let books = server.books();
+        assert!(
+            books
+                .heard
+                .iter()
+                .all(|(head, _)| !head.contains("mcp-method"))
+        );
+        let hello = &books.of("initialize")[0];
+        assert_eq!(hello["params"]["capabilities"], json!({}));
+        assert!(books.of("tools/call")[0]["params"].get("_meta").is_none());
+    });
+}
+
+#[test]
+fn a_bot_waits_like_any_approval_and_gets_nothing_more() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let bot = trek.update(cx, |ws, cx| {
+            let new = NewTrekBot {
+                name: "Quill".into(),
+                agent: Some(common::mock()),
+                ..Default::default()
+            };
+            ws.bot_add_trek(new, cx).expect("a bot")
+        });
+        let mut access = Access::safe();
+        access.set("agenda", true);
+        access.level = HandHolding::FullAccess;
+        trek.update(cx, |ws, cx| {
+            ws.bot_set_access(&bot, access.clone(), cx);
+            ws.bot_send(&bot, None, "mock:say hello".into(), vec![], cx);
+        });
+        trek.wait(cx, "its thread", |ws| {
+            (ws.bot(&bot).and_then(|b| b.trek.as_ref())).is_some_and(|t| !t.threads.is_empty())
+        })
+        .await;
+        let id = trek.read(cx, |ws, _| {
+            ws.bot(&bot).unwrap().trek.as_ref().unwrap().threads[0].clone()
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let client = client(&trek, cx, &id);
+
+        // Trek's own card first, as before, and only then the server's.
+        let ours = async |trek: &Trek, cx: &mut TestAppContext| {
+            trek.wait(cx, "Trek's card", |ws| !ws.live[&id].permissions.is_empty())
+                .await;
+            let (request, prompt) = trek.read(cx, |ws, _| {
+                let p = &ws.live[&id].permissions[0];
+                (p.request_id.clone(), p.prompt.clone())
+            });
+            assert!(prompt.is_none(), "Trek's own approval");
+            trek.update(cx, |ws, cx| ws.respond(&id, &request, Decision::Allow, cx));
+            request
+        };
+        let call = calling(&client, "delete_event", json!({ "eventId": "e1" }));
+        let request = ours(&trek, cx).await;
+        let (request, _) = card(&trek, cx, &id, Some(&request)).await;
+        trek.update(cx, |ws, cx| {
+            ws.respond(&id, &request, Decision::AllowForSession, cx)
+        });
+        assert_eq!(answers_sent(&server), 0);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.render(cx);
+        pick(&trek, cx, YES);
+        // Quoted, as everything a connection tells a bot.
+        let said = told(cx, call).await;
+        assert!(said.contains("Done: delete_event e1"), "{said}");
+
+        // What it was given went while the card was up: the yes isn't sent.
+        let call = calling(&client, "delete_event", json!({ "eventId": "e2" }));
+        let request = ours(&trek, cx).await;
+        card(&trek, cx, &id, Some(&request)).await;
+        access.set("agenda", false);
+        trek.update(cx, |ws, cx| ws.bot_set_access(&bot, access, cx));
+        trek.render(cx);
+        if !no_card(&trek, cx, &id) {
+            pick(&trek, cx, YES);
+        }
+        let said = told(cx, call).await;
+        assert!(said.contains("Nothing was done"), "{said}");
+        assert_eq!(server.done(), ["delete_event e1"]);
+    });
+}
+
+#[test]
+fn a_paired_device_shows_it_and_answers_it() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        trek.update(cx, |ws, _| {
+            ws.start_test_remote();
+            ws.settings.mobile.session_approvals = false;
+        });
+        let args = json!({ "to": "sam@example.com", "body": "Running late" });
+        let call = calling(&client, "send_message", args.clone());
+        let (request, _) = card(&trek, cx, &id, None).await;
+
+        // The row has all of it, and words for an app that can't show it.
+        let rows = device(&trek, cx, |reply| tr::HostRequest::Snapshot { reply }).unwrap();
+        let row = rows.threads.into_iter().find(|t| t.id == id).unwrap();
+        let needs = row.needs.clone().unwrap();
+        assert_eq!(needs.kind, tr::NeedsKind::Question);
+        assert!(
+            needs
+                .text
+                .starts_with("agenda asks before “send message”. Answer it on "),
+            "{}",
+            needs.text
+        );
+        let ask = row.server.expect("the question");
+        assert_eq!(
+            (ask.request_id.as_str(), ask.lasting),
+            (request.as_str(), false)
+        );
+        let form: ServerForm = serde_json::from_value(ask.form).unwrap();
+        assert_eq!(form.message, "To: sam@example.com\nRunning late");
+        assert_eq!(form.buttons().unwrap().1.len(), 4);
+        assert!(form.lasts());
+
+        // "Always" from a phone needs the same setting a session's yes does.
+        let choose = |choice: &str| tr::AnswerResponse::Server {
+            answer: Some(
+                json!({ "approval_choice": choice })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        };
+        let said = from_phone(&trek, cx, &id, &request, choose("ALLOW_TOOL_ALWAYS"));
+        assert!(said.unwrap_err().contains("Settings › Phone"));
+        from_phone(&trek, cx, &id, &request, choose("ALLOW_ONCE")).unwrap();
+        assert_eq!(told(cx, call).await, "Done: send_message sam@example.com");
+        // Answered once: a second tap finds nothing.
+        assert!(from_phone(&trek, cx, &id, &request, choose("ALLOW_ONCE")).is_err());
+
+        let call = calling(&client, "send_message", args.clone());
+        let (request, _) = card(&trek, cx, &id, Some(&request)).await;
+        let close = tr::AnswerResponse::Server { answer: None };
+        from_phone(&trek, cx, &id, &request, close).unwrap();
+        let said = told(cx, call).await;
+        assert!(said.contains("didn't allow it"), "{said}");
+
+        trek.update(cx, |ws, _| ws.settings.mobile.session_approvals = true);
+        let call = calling(&client, "send_message", args);
+        let (request, _) = card(&trek, cx, &id, Some(&request)).await;
+        from_phone(&trek, cx, &id, &request, choose("ALLOW_TOOL_ALWAYS")).unwrap();
+        told(cx, call).await;
+        assert_eq!(
+            server.done(),
+            [
+                "send_message sam@example.com",
+                "always",
+                "send_message sam@example.com"
+            ]
+        );
+    });
+}

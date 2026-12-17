@@ -35,6 +35,7 @@ pub mod permission_requests;
 pub mod phone_use;
 pub mod pr_checks;
 mod secret_queue;
+pub(crate) mod server_asks;
 mod setup;
 mod sign_in;
 mod tabs;
@@ -1590,7 +1591,7 @@ impl LiveThread {
                 Some(trek_agents::Prompt::Questions(_)) => WaitKind::Question,
                 Some(trek_agents::Prompt::Plan(_)) => WaitKind::Plan,
                 Some(trek_agents::Prompt::Secret { .. }) => WaitKind::Secret,
-                None => WaitKind::Approval,
+                Some(trek_agents::Prompt::Server(_)) | None => WaitKind::Approval,
             });
         let asked = self.asked.remove(request_id);
         self.permissions.retain(|p| p.request_id != request_id);
@@ -1603,7 +1604,8 @@ impl LiveThread {
         let stale: Vec<String> = self
             .permissions
             .iter()
-            .filter(|p| p.after_turn)
+            // What a server asks isn't the agent's to take back.
+            .filter(|p| p.after_turn && !server_asks::is_ask(&p.request_id))
             .map(|p| p.request_id.clone())
             .collect();
         for rid in stale {
@@ -2622,6 +2624,10 @@ pub struct Workspace {
     /// Trek's end of its agents' orchestration tools, when its socket could be opened.
     pub ipc: Option<crate::ipc::IpcServer>,
     _ipc_calls: Option<Task<()>>,
+    /// Where calls to remote servers on their way ask something of this (`server_asks`), and
+    /// those that have asked the person something, by their number.
+    server_then: Option<async_channel::Sender<server_asks::Then>>,
+    server_calls: HashMap<u64, server_asks::ServerCall>,
     /// Sub-agents started this run, by thread id (`workspace::orchestrate`).
     pub delegations: HashMap<String, orchestrate::Delegation>,
     /// Sub-agents' reports for parents that haven't heard them yet (kept in the store too).
@@ -3121,6 +3127,8 @@ impl Workspace {
             reset_consumer: None,
             ipc: None,
             _ipc_calls: None,
+            server_then: None,
+            server_calls: HashMap::new(),
             delegations: HashMap::new(),
             wakes: HashMap::new(),
             parked: HashMap::new(),
@@ -7533,7 +7541,9 @@ impl Workspace {
                         );
                         live.streaming = None;
                         live.reasoning = None;
-                        live.permissions.clear();
+                        // What a server asks outlives the turn, once its agent was told it waits.
+                        (live.permissions)
+                            .retain(|p| p.after_turn && server_asks::is_ask(&p.request_id));
                         // The turn is over, whatever it left running in the background: its answer
                         // is in. What it waits on (its sub-agents) keeps it among the working
                         // (`Workspace::waiting`); a shell, a monitor or a browser left running doesn't.
@@ -7776,6 +7786,16 @@ impl Workspace {
         }
         if !windows.is_empty() {
             self.windows_used(id, windows, cx);
+        }
+        // What a server asks goes on needing the user when the turn is over.
+        if run_state == Some(RunState::Idle)
+            && (self.live.get(id)).is_some_and(|l| {
+                l.permissions
+                    .iter()
+                    .any(|p| server_asks::is_ask(&p.request_id))
+            })
+        {
+            run_state = Some(RunState::NeedsYou);
         }
         let viewing = self.on_screen(id);
         // Its turn over, it's read if the user is looking, or if its own handoff took them off it.
@@ -8797,6 +8817,14 @@ impl Workspace {
         if crate::machines::is_remote(id) {
             return self.machine_respond(id, request_id, decision, cx);
         }
+        // A server's question takes no plain yes, whoever gives it: its own choices are in the
+        // card (`server_answer`). A no closes it.
+        if server_asks::is_ask(request_id) {
+            if decision == Decision::Deny {
+                self.close_server_ask(request_id, cx);
+            }
+            return;
+        }
         // What a rule asks about every time is allowed once, however it was answered (the editor's
         // card, a phone): for the session, the agent would never ask again.
         let decision = match decision {
@@ -8893,6 +8921,10 @@ impl Workspace {
                 trek_remote::AnswerResponse::Questions { answers },
                 cx,
             );
+        }
+        // What a server asks is answered in its own card (`server_answer`), never in words.
+        if server_asks::is_ask(request_id) {
+            return;
         }
         let is_secret = self
             .live
@@ -9041,6 +9073,8 @@ impl Workspace {
         if crate::machines::is_remote(id) {
             return self.machine_interrupt(id, cx);
         }
+        // What a server asks in it goes first: the agent hears that nothing was done.
+        self.stop_server_asks(id, cx);
         // A sub-agent the user stops between turns, while it waits on sub-agents of its own, has
         // no turn whose end would report that: it reports now, stopped. (Stopped from above, it
         // ends silently, `stop_task`.)

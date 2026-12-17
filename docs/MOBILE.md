@@ -278,6 +278,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `side_chat` | `side_chat`: a thread's side chat found, or one started beside it (the phone's `/side`) |
 | `sub_agent_view` | tool items' `sub_agent`, at-work rows' `call_id`, and `sub_agent` / `sub_agent_action`: a sub-agent opened from its row, stopped and sent a message |
 | `secret_answer` | a row's `secret` while its thread waits for a secret, and `answer` with a `secret` response: another computer's Trek gives it (0.4.68; see "A secret from another computer") |
+| `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
@@ -618,6 +619,9 @@ All are acknowledged with `{"type":"ack","re":"<id>"}` or answered with an `erro
 - `answer` with `{"kind":"secret","value":"…"}` (feature `secret_answer`, Trek 0.4.68) gives a
   secret the thread's agent asked for; without `value` it declines. See "A secret from another
   computer" below.
+- `answer` with `{"kind":"server","answer":{…}}` (feature `server_answer`, Trek 0.4.82) answers what
+  a remote server asks; without `answer` the card is closed and nothing is done. See "What a server
+  asks" below.
 - `send.mode`: `steer` (inject into the running turn) · `queue` (deliver after it). On an idle thread
   both just start a turn. The Mac's own follow-up setting applies when omitted.
 - Trek's own commands work in `send` as typed on the Mac (`/permissions edits`, `/usage`, `/context`,
@@ -1124,6 +1128,32 @@ The web remote has the same card (`js/secret.js`, `js/secret-words.js`). Its con
 protected: WebTransport over TLS, pinned to the computer's certificate, never unencrypted. A page
 isn't stopped half a minute after it's left, so there what was typed is cleared after two minutes.
 
+**What a server asks** (feature `server_answer`, Trek 0.4.82). A remote MCP server may ask the
+person before it does what an agent called it for: Google's do, before they bin, send or share
+([google-oauth.md](google-oauth.md#googles-own-question)). While one waits, the thread's row has
+`server`: the request and the form as it came, read once by the computer (`trek_core::server_form`).
+
+```json
+{"id":"01J…","title":"Tidy the inbox","needs":{"kind":"question","text":"Gmail asks before “trash thread”. Answer it on this Mac."},"server":{"request_id":"trek-server-ask-3","lasting":false,"form":{"from":"Gmail","account":"maya@example.com","tool":"trash_thread","label":"trash thread","message":"Move “Hut newsletter” to the bin?","fields":[{"key":"approval_choice","title":"Allow Trek to use trash_thread?","required":true,"kind":"choice","choices":[{"value":"ALLOW_ONCE","title":"Allow once"},{"value":"DENY_ONCE","title":"Don't allow","no":true}]}]}}}
+{"type":"answer","id":"23","thread_id":"01J…","request_id":"trek-server-ask-3","response":{"kind":"server","answer":{"approval_choice":"ALLOW_ONCE"}}}
+{"type":"answer","id":"24","thread_id":"01J…","request_id":"trek-server-ask-3","response":{"kind":"server"}}
+```
+
+- A field's `kind` is `text` (with a `format`: `email`, `uri`, `date`, `date-time`), `number`
+  (`whole`), `yes_no`, `choice` or `several`; `choices` have `lasting` where the server would keep
+  it for later and `no` where it says no. A form with one choice alone is a row of buttons.
+- `message` is someone else's words: shown plain, never as Markdown, with nothing in it that acts.
+- `lasting` on the request says whether an "always" may be picked from here: the same setting that
+  lets a phone allow for a whole session (Settings › Phone). On the iPhone it also wants Face ID.
+- The computer checks every answer against the form again: `bad_request` says which field is wrong,
+  and the card stays; `conflict` once it's answered. No other kind of `answer` is taken for it.
+- A client that doesn't know `server`, or one of its fields, has the request's notice, which says
+  to answer on the computer. So does every client when the form is too big for a row (48 KB).
+- An answer goes now or not at all; none is queued for when the computer is back.
+
+On the iPhone: `Model/ServerAsk.swift`, `Model/AppModel+ServerAsks.swift`, `Views/ServerAskCard.swift`.
+In the web remote: `js/server-ask.js`, `js/server-words.js`.
+
 **`turn_preview`**: what the Mac's confirmation before an `undo`, `retry` or `rewind` says, for the
 same `item_id` `turn_action` would take (a turn's end, or for `rewind` one of the user's
 messages): `recap` (the agent can't take its own session back there, so it carries on in a new one
@@ -1606,7 +1636,7 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   | The connection | `client.js` (dial every address at once, hello or pair, requests and replies, reconnecting) |
   | Storage | `store.js` (IndexedDB: the paired machines and their tokens) |
   | State | `model.js` (the app's state and what the computer says) |
-  | Screens | `screens.js`, `thread.js` and `items.js` (the screens), `secret.js` (a secret's card) |
+  | Screens | `screens.js`, `thread.js` and `items.js` (the screens), `secret.js` (a secret's card), `server-ask.js` (a server's question) |
   | Feature areas | `features/*.js`, each registered through `routes.js` |
 
 - **The demo.** `?demo` (or "Explore the demo") plays a pretend computer in the page
@@ -1755,6 +1785,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Approval card (`live_footer`) | same | `RequestCards.swift` | |
 | A sub-agent's approval, question or plan on its parent (`live_footer`, `sub_agent_asking`) | same | `Thread/SubAgents.swift` SubAgentAskLine, `Model/SubAgentAsk.swift` | The sub-agent's own card over the parent's composer, under "Sub-agent “…” is asking" and Open it; the answer goes to the sub-agent's thread. The same card as the thread's own: the destructive-command warning, Face ID before Allow for this session. A secret's card too. |
 | A secret's card (`secret_card`) | same | `SecretCard.swift`, `Model/SecretEntry.swift` | In the notice's place, the thread's own or its sub-agent's. See "A secret from another computer". |
+| What a remote server asks (`server_card.rs`) | same | `ServerAskCard.swift`, `Model/ServerAsk.swift` | Its words and its own choices, in the notice's place. See "What a server asks". |
 | Question card (`question_card`) | same | RequestCards QuestionCard, `AnswerField.swift` | A secret answer is masked as it's typed (an eye to check it) and in the transcript after. |
 | Plan card (`plan_card`) | same | RequestCards PlanCard | |
 | Working bar and live group (`working_bar.rs`, `activity.rs`) | reduced | WorkingLine, WorkingFooter | One "doing now" line. |

@@ -368,6 +368,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 } => Tap,
                 // It's typed only into Trek.
                 AnswerResponse::Secret { value: _ } => Never,
+                // A server asks the person, by name: nobody answers it for them.
+                AnswerResponse::Server { answer: _ } => Never,
             };
             thread(class, thread_id)
         }
