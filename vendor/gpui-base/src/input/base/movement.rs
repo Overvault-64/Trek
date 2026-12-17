@@ -174,10 +174,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         (new_offset, new_affinity)
     }
 
-    /// Extend to the document edge when there is no further visual row. Plain
-    /// movement retains its column there, but selection must still reach the
-    /// remaining text on the first or last row.
-    pub(super) fn vertical_selection_target(
+    /// Like [`Self::vertical_target`], but reaches the document edge when there is
+    /// no further visual row, so what's left of the first or last row is in reach.
+    pub(super) fn vertical_target_or_edge(
         &self,
         offset: usize,
         column_anchor: Option<(Pixels, usize)>,
@@ -281,7 +280,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                 };
                 let anchor =
                     anchor.or_else(|| s.preferred_column_for_with_affinity(effective, affinity));
-                let (offset, affinity) = s.vertical_target(effective, anchor, affinity, move_lines);
+                let (offset, affinity) =
+                    s.vertical_target_or_edge(effective, anchor, affinity, move_lines);
                 (offset, anchor, affinity)
             },
             Some(direction),
@@ -367,7 +367,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         };
 
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
+        let display_lines = self.page_lines(last_layout.line_height);
         self.move_vertical(-display_lines, false, window, cx);
     }
 
@@ -385,8 +385,14 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         };
 
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
+        let display_lines = self.page_lines(last_layout.line_height);
         self.move_vertical(display_lines, false, window, cx);
+    }
+
+    /// The rows a page moves by: at least one, as zero has no direction and a field can be
+    /// shorter than its line.
+    fn page_lines(&self, line_height: Pixels) -> isize {
+        ((self.input_bounds.size.height / line_height) as isize).max(1)
     }
 
     pub(super) fn home(&mut self, _: &MoveHome, window: &mut Window, cx: &mut Context<Self>) {

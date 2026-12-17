@@ -1531,6 +1531,39 @@ fn slash_enter_picks_highlight_but_tab_accepts_first_ghost() {
     });
 }
 
+/// With no row above or below the caret, Up and Page Up go to the start of the text, Down and
+/// Page Down to its end; with one, they go to it.
+#[test]
+fn arrows_reach_the_ends_of_the_text() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.type_text(cx, "alpha\nbravo\ncharlie");
+        for (toward, back) in [("down", "up"), ("pagedown", "pageup")] {
+            let text = trek.composer_text(cx);
+            trek.press(cx, "left");
+            trek.press(cx, "left");
+            trek.press(cx, toward);
+            trek.type_text(cx, ">");
+            assert_eq!(trek.composer_text(cx), format!("{text}>"), "{toward}");
+
+            trek.press(cx, "up");
+            trek.type_text(cx, "-");
+            let middle = trek.composer_text(cx);
+            let row = middle.lines().nth(1).expect("the middle row");
+            assert!(row.contains('-'), "up goes one row: {middle:?}");
+
+            trek.press(cx, "up");
+            trek.press(cx, back);
+            trek.type_text(cx, "<");
+            assert_eq!(trek.composer_text(cx), format!("<{middle}"), "{back}");
+            // Back on the last row for the next pair.
+            trek.press(cx, "down");
+            trek.press(cx, "down");
+            trek.press(cx, "down");
+        }
+    });
+}
+
 /// The Photos picker's side of "Photos & videos…" (Mac), played by hand: what it says arrives on
 /// `take_photos`'s channel as the picker sends it.
 fn take_photos(
