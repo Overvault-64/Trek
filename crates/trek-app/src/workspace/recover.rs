@@ -12,7 +12,7 @@
 //! Not for a side chat, a thread on another machine, a Google agent on a personal plan (only
 //! the user may drive one), or a turn of Muse's that failed as Muse was turned off.
 
-use super::{Workspace, WorkspaceEvent};
+use super::{Workspace, WorkspaceEvent, follow_ups};
 use gpui_kit::{Context, Task};
 use std::rc::Rc;
 use trek_core::limit::{CONTINUE, Pause, Queued};
@@ -209,7 +209,7 @@ impl Workspace {
                 l.resuming = None;
                 (
                     l.recovery.as_mut().and_then(|r| r.sent.take()),
-                    std::mem::take(&mut l.queued),
+                    follow_ups::take_to_wait(l),
                 )
             }
             None => (None, vec![]),
@@ -219,15 +219,12 @@ impl Workspace {
             pause.queued = old.queued.clone();
         }
         pause.queued.extend(sent);
-        pause.queued.extend(
-            queued
-                .into_iter()
-                .map(|(text, images)| Queued { text, images }),
-        );
+        pause.queued.extend(queued);
         self.mutate_thread(id, cx, |t| {
             t.paused = Some(pause);
             t.run_state = RunState::Idle;
         });
+        self.keep_agents_queue();
         if let Some(l) = self.live.get_mut(id) {
             l.revision += 1;
         }
@@ -308,14 +305,13 @@ impl Workspace {
         rec.tries = pause.tries;
         rec.sent = (!pause.queued.is_empty()).then(|| first.clone());
         if running {
-            live.queued.insert(0, (first.text, first.images));
+            live.queued.insert(0, first);
         } else {
-            self.send_to(id, first.text, first.images, cx);
+            self.deliver(id, first, None, true, cx);
         }
-        let live = self.live.entry(id.to_string()).or_default();
-        live.queued.extend(messages.map(|q| (q.text, q.images)));
-        live.revision += 1;
-        cx.notify();
+        (self.live.entry(id.to_string()).or_default().queued).extend(messages);
+        self.keep_agents_queue();
+        self.queue_changed(id, cx);
     }
 
     /// Recovery gave up on `id`: half an hour without the connection. The turn failed after
@@ -338,7 +334,7 @@ impl Workspace {
             tracing::warn!("record failed turn of {id}: {e:#}");
         }
         crate::privacy::count_action("turn-failed");
-        self.hand_back_offline(id, pause.queued, cx);
+        self.hand_back(id, pause.queued, cx);
         self.persist_items(id, cx);
         // A sub-agent's parent hears it failed; the user hears of their own threads.
         self.task_turn_ended(id, false, cx);
@@ -350,24 +346,6 @@ impl Workspace {
             });
         }
         cx.notify();
-    }
-
-    fn hand_back_offline(&mut self, id: &str, queued: Vec<Queued>, cx: &mut Context<Self>) {
-        if queued.is_empty() {
-            return;
-        }
-        let text = queued
-            .iter()
-            .map(|q| trek_core::bots::muse_control::to_compose(&q.text))
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let images = queued.into_iter().flat_map(|q| q.images).collect();
-        cx.emit(WorkspaceEvent::RestoreQueued {
-            thread: id.to_string(),
-            text,
-            images,
-        });
     }
 }
 

@@ -1789,13 +1789,31 @@ async fn session(
                                         break;
                                     }
                                     // The user declined this call and said something: what they said
-                                    // reaches the model before anything else of this answer runs.
-                                    // The app sends the "no" and then the words: they may still be on
-                                    // their way.
+                                    // reaches the model before anything else of this answer runs,
+                                    // and before another card could hold it up. The app sends the
+                                    // "no" and then the words: they may still be on their way.
                                     let mut stop_now = false;
                                     if declined {
-                                        while let Ok(cmd) = commands.try_recv() {
-                                            match cmd {
+                                        loop {
+                                            let next = if reply_on_its_way(&kept) {
+                                                let words = commands.recv();
+                                                match tokio::time::timeout(REPLY_WAIT, words).await
+                                                {
+                                                    Ok(Ok(cmd)) => cmd,
+                                                    // They never came: on with the answer.
+                                                    _ => {
+                                                        kept.retain(|c| {
+                                                            !matches!(c, Command::Replying)
+                                                        });
+                                                        break;
+                                                    }
+                                                }
+                                            } else if let Ok(cmd) = commands.try_recv() {
+                                                cmd
+                                            } else {
+                                                break;
+                                            };
+                                            match next {
                                                 Command::Interrupt => {
                                                     stop_now = true;
                                                     break;
@@ -1913,6 +1931,7 @@ async fn session(
                                     let exec = options.executor.as_ref();
                                     asked = asked::Request::of(&text, exec, &config.cwd).await;
                                 }
+                                kept.retain(|c| !matches!(c, Command::Replying));
                             }
                             Err(e) => {
                                 let interrupted = e.downcast_ref::<RequestFailure>().is_none();
@@ -2089,8 +2108,28 @@ async fn session(
                         error.get_or_insert(err);
                     }
 
+                    let stopped = why == Stop::Error("Interrupted".into());
                     while let Some(cmd) = kept.pop_front() {
                         match cmd {
+                            // Sent before the Stop and not read yet: it doesn't start the turn up
+                            // again. The model has it once the next message comes.
+                            Command::Prompt { text, images } if stopped => {
+                                if text.trim() != "/compact" || !images.is_empty() {
+                                    let (_, caps) =
+                                        facts.of(provider.id, options.context_window, &model);
+                                    let (message, skipped) =
+                                        user_message(provider.wire, &text, &images, caps.as_ref());
+                                    for e in skipped {
+                                        events
+                                            .send(AgentEvent::Notice(format!(
+                                                "Image left out: {e}"
+                                            )))
+                                            .await?;
+                                    }
+                                    history.push(message);
+                                    trail.steer(&text);
+                                }
+                            }
                             Command::Prompt { text, images } => {
                                 next = Some((text, images));
                                 break;
@@ -2118,6 +2157,7 @@ async fn session(
                             }
                             Command::Answer { .. }
                             | Command::Interrupt
+                            | Command::Replying
                             | Command::Respond { .. }
                             | Command::ReadTask { .. }
                             | Command::StopTask { .. }
@@ -2153,6 +2193,7 @@ async fn session(
             Command::Answer { .. } => {}
             Command::Shutdown => break,
             Command::Interrupt
+            | Command::Replying
             | Command::Respond { .. }
             | Command::ReadTask { .. }
             | Command::StopTask { .. }
@@ -2278,6 +2319,22 @@ fn changes_the_request(kept: &VecDeque<Command>) -> bool {
             Command::Prompt { .. } | Command::SetModes { plan: true, .. }
         )
     })
+}
+
+/// The longest the loop waits for the words of a reply whose "no" it has (`Command::Replying`):
+/// they're sent in the same breath.
+const REPLY_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether the user's typed reply has been announced and its words aren't in `kept` yet.
+fn reply_on_its_way(kept: &VecDeque<Command>) -> bool {
+    kept.iter()
+        .rposition(|c| matches!(c, Command::Replying))
+        .is_some_and(|at| {
+            !kept
+                .iter()
+                .skip(at)
+                .any(|c| matches!(c, Command::Prompt { .. }))
+        })
 }
 
 /// Whether `e` is a Stop (or shutdown) rather than a failure.
@@ -3358,7 +3415,10 @@ async fn ask_permission(
 
     // What arrives while the card is open (a steering message, a mode change) waits in `later`
     // and goes behind what was already kept once this is answered. Commands already in `kept`
-    // can't answer this request, so only the channel is read here.
+    // can't answer this request, so only the channel is read here. Nor does a message answer it:
+    // it may be another agent's, or sent before the card was on screen. The user's typed reply
+    // declines the card itself (`Workspace::decline_for_reply`), ahead of its words, and says they
+    // follow (`Command::Replying`).
     let mut later = Vec::new();
     let answer = loop {
         let cmd = match commands.recv().await {
@@ -3378,12 +3438,6 @@ async fn ask_permission(
             Command::Shutdown => {
                 *shutdown = true;
                 break Err("Shutdown");
-            }
-            // A message while the card is up is the user's answer to it: no, and why. (Trek's
-            // queue key holds a message back in the app, so one that arrives here was sent.)
-            prompt @ Command::Prompt { .. } => {
-                later.push(prompt);
-                break Ok(Decision::Deny);
             }
             other => later.push(other),
         }
@@ -8060,6 +8114,54 @@ mod tests {
         s.finish().await;
     }
 
+    /// A message that joins the turn just as its card goes up leaves the answer to the user: what
+    /// they allow runs, and the model reads the message after it. A reply the user types declines
+    /// the card in its own right, ahead of the words.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_message_at_a_card_is_read_after_the_users_answer() {
+        for decision in [Decision::Allow, Decision::Deny] {
+            let s = TestSession::start(
+                "ollama",
+                HandHolding::Supervised,
+                vec![
+                    openai_tool_call("call_1", "bash", json!({ "command": "touch made" })),
+                    openai_text("a"),
+                ],
+            )
+            .await;
+            s.prompt("one").await;
+            let request_id = s
+                .until(|e| match e {
+                    AgentEvent::PermissionRequest { request_id, .. } => Some(request_id.clone()),
+                    _ => None,
+                })
+                .await;
+            let allowed = decision == Decision::Allow;
+            let respond = Command::Respond {
+                request_id,
+                decision,
+            };
+            if allowed {
+                s.prompt("steer").await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(requests(&s), 1, "the card still waits");
+                s.send(respond).await;
+            } else {
+                s.send(respond).await;
+                s.prompt("steer").await;
+            }
+            assert_eq!(s.tool_finished().await.1, allowed);
+            assert_eq!(s.turn_complete().await, None);
+            assert_eq!(s.cwd.join("made").exists(), allowed);
+            let messages = s.body(1)["messages"].as_array().unwrap().clone();
+            assert_tool_calls_answered(&messages);
+            assert_eq!(user_texts(&messages), ["one", "steer"]);
+            assert_eq!(requests(&s), 2);
+            s.finish().await;
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_secret_a_tool_printed_never_reaches_the_model() {
@@ -8699,11 +8801,18 @@ mod tests {
         s.finish().await;
     }
 
-    /// A message sent while a card is up is the answer to it.
+    /// Only the user's answer closes a card: a message that comes as it's going up (another
+    /// agent's, or one sent before the card was on screen) waits for it.
     #[tokio::test]
-    async fn a_message_while_a_card_is_up_declines_it_and_is_kept() {
+    async fn a_message_never_answers_a_card_and_is_kept() {
         let (tx, commands) = async_channel::unbounded();
         let (events, rx) = async_channel::unbounded();
+        let prompt = |text: &str| Command::Prompt {
+            text: text.into(),
+            images: vec![],
+        };
+        // One there before the card, one after it.
+        tx.send(prompt("skip the docs")).await.unwrap();
         let task = tokio::spawn(async move {
             let (mut kept, mut shutdown) = (VecDeque::new(), false);
             let decision = ask_permission(
@@ -8718,12 +8827,13 @@ mod tests {
             .await;
             (decision, kept)
         });
-        let Ok(AgentEvent::PermissionRequest { .. }) = rx.recv().await else {
+        let Ok(AgentEvent::PermissionRequest { request_id, .. }) = rx.recv().await else {
             panic!("no permission request")
         };
-        tx.send(Command::Prompt {
-            text: "no, use git status".into(),
-            images: vec![],
+        tx.send(prompt("then the tests")).await.unwrap();
+        tx.send(Command::Respond {
+            request_id,
+            decision: Decision::Allow,
         })
         .await
         .unwrap();
@@ -8731,10 +8841,15 @@ mod tests {
             .await
             .expect("the card never closed")
             .unwrap();
-        assert_eq!(decision.unwrap(), Decision::Deny);
-        assert!(
-            matches!(kept.front(), Some(Command::Prompt { text, .. }) if text == "no, use git status")
-        );
+        assert_eq!(decision.unwrap(), Decision::Allow);
+        let kept: Vec<_> = kept
+            .iter()
+            .filter_map(|c| match c {
+                Command::Prompt { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept, ["skip the docs", "then the tests"]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -12088,8 +12203,9 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert!(tokens(&tools) <= 900, "{}", tokens(&tools));
     }
 
-    /// Two calls in one answer; the first is declined with a reply, the way the app sends it: the
-    /// "no", then the words. The second doesn't run, and the words reach the model next.
+    /// Two calls in one answer; the first is declined with a reply, the way the app sends it: that
+    /// one's coming, the "no", then the words. The second doesn't run, nor does its card go up
+    /// when the words are late; they reach the model next.
     #[tokio::test]
     async fn a_reply_that_declines_a_call_stops_the_rest_of_the_answer() {
         let two = {
@@ -12118,11 +12234,14 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
                 _ => None,
             })
             .await;
+        s.send(Command::Replying).await;
         s.send(Command::Respond {
             request_id,
             decision: Decision::Deny,
         })
         .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(requests(&s), 1, "it waits for the words");
         s.prompt("no, don't make files").await;
         let (first, _) = s.tool_finished().await;
         assert!(first.contains("denied"), "{first}");
@@ -12130,17 +12249,12 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert!(!s.cwd.join("second").exists());
         let messages = s.body(1)["messages"].as_array().unwrap().clone();
         assert_tool_calls_answered(&messages);
-        // Not run either way: skipped when the words were already there, declined by them when
-        // they came while its own card was up.
         let second = messages
             .iter()
             .find(|m| m["tool_call_id"] == "c2")
             .and_then(|m| m["content"].as_str())
             .unwrap();
-        assert!(
-            second.contains("declined the call before it") || second.contains("denied"),
-            "{second}"
-        );
+        assert!(second.contains("declined the call before it"), "{second}");
         assert_eq!(messages.last().unwrap()["content"], "no, don't make files");
         s.finish().await;
     }
@@ -12575,6 +12689,78 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert_eq!(s.turn_complete().await, None);
         assert_eq!(requests(&s), 4);
         assert!(asked_note(&s, 2).is_some());
+        s.finish().await;
+    }
+
+    /// A Stop ends the work, whatever had been sent into the turn before it; the next message
+    /// brings that along.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stop_wins_over_a_message_sent_into_the_turn() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call("c1", "bash", json!({ "command": "sleep 30" })),
+                openai_text("Done."),
+            ],
+        )
+        .await;
+        s.prompt("Wait a while").await;
+        s.until(|e| matches!(e, AgentEvent::ToolStarted { .. }).then_some(()))
+            .await;
+        s.prompt("Also the docs").await;
+        s.send(Command::Interrupt).await;
+        assert_eq!(s.turn_complete().await.as_deref(), Some("Interrupted"));
+        assert_eq!(requests(&s), 1);
+        s.prompt("Carry on").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(requests(&s), 2);
+        let body = s.bodies.lock().unwrap()[1].to_string();
+        let at = |t: &str| body.find(t).unwrap_or_else(|| panic!("{t} in {body}"));
+        assert!(at("Also the docs") < at("Carry on"));
+        s.finish().await;
+    }
+
+    /// What was sent before a Stop is kept whole for the next message: one that only looks like a
+    /// command too, with a word about a picture that couldn't come along.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stop_keeps_a_message_with_a_picture_and_says_what_was_left_out() {
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call("c1", "bash", json!({ "command": "sleep 30" })),
+                openai_text("Done."),
+            ],
+        )
+        .await;
+        s.prompt("Wait a while").await;
+        s.until(|e| matches!(e, AgentEvent::ToolStarted { .. }).then_some(()))
+            .await;
+        s.send(Command::Prompt {
+            text: "/compact".into(),
+            images: vec![s.cwd.join("gone.png")],
+        })
+        .await;
+        s.send(Command::Interrupt).await;
+        let left_out = s
+            .until(|e| match e {
+                AgentEvent::Notice(n) if n.starts_with("Image left out") => Some(true),
+                AgentEvent::TurnComplete { .. } => Some(false),
+                _ => None,
+            })
+            .await;
+        assert!(left_out, "it says the picture didn't come along");
+        assert_eq!(s.turn_complete().await.as_deref(), Some("Interrupted"));
+        s.prompt("Carry on").await;
+        assert_eq!(s.turn_complete().await, None);
+        let messages = s.body(1)["messages"].as_array().unwrap().clone();
+        assert_eq!(
+            user_texts(&messages),
+            ["Wait a while", "/compact\n\nCarry on"]
+        );
         s.finish().await;
     }
 

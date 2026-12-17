@@ -3,7 +3,6 @@
 //! quitting Trek.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// Which of an agent's limits was reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -116,13 +115,7 @@ pub fn wrapped_message(scope: &LimitScope, percent: f32) -> String {
     )
 }
 
-/// A message waiting for a limit to reset.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Queued {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub images: Vec<PathBuf>,
-}
+pub use crate::queue::Queued;
 
 /// A thread its agent's usage limit stopped, until the limit resets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,7 +132,7 @@ pub struct Pause {
     /// Send `queued` (or `CONTINUE`) once the limit has reset.
     #[serde(default)]
     pub resume: bool,
-    /// Messages the user sent while the thread was paused, oldest first.
+    /// Messages sent while the thread was paused, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<Queued>,
     /// How many resumes in a row met the limit again: the first resume is news, the later ones
@@ -207,15 +200,13 @@ impl Pause {
         self.ends_at().is_some_and(|at| at <= now)
     }
 
-    /// What goes out at the resume, in order: what the user queued, or a plain "continue".
+    /// What goes out at the resume, in order: what was queued (what agents sent as one message,
+    /// `crate::queue::together`), or a plain "continue".
     pub fn messages(&self) -> Vec<Queued> {
         if self.queued.is_empty() {
-            vec![Queued {
-                text: CONTINUE.into(),
-                images: vec![],
-            }]
+            vec![Queued::new(CONTINUE, vec![])]
         } else {
-            self.queued.clone()
+            crate::queue::together(self.queued.clone())
         }
     }
 
@@ -283,21 +274,10 @@ mod tests {
     #[test]
     fn a_resume_sends_what_was_queued_in_order_or_continue() {
         let mut p = pause(Some(1), true);
-        assert_eq!(
-            p.messages(),
-            vec![Queued {
-                text: CONTINUE.into(),
-                images: vec![]
-            }]
-        );
-        p.queued.push(Queued {
-            text: "first".into(),
-            images: vec![],
-        });
-        p.queued.push(Queued {
-            text: "second".into(),
-            images: vec!["/tmp/a.png".into()],
-        });
+        assert_eq!(p.messages(), vec![Queued::new(CONTINUE, vec![])]);
+        p.queued.push(Queued::new("first", vec![]));
+        p.queued
+            .push(Queued::new("second", vec!["/tmp/a.png".into()]));
         let texts: Vec<String> = p.messages().into_iter().map(|q| q.text).collect();
         assert_eq!(texts, ["first", "second"]);
     }
@@ -305,10 +285,7 @@ mod tests {
     #[test]
     fn hitting_the_limit_again_keeps_the_users_choices() {
         let mut p = pause(Some(1_000), true);
-        p.queued.push(Queued {
-            text: "go on".into(),
-            images: vec![],
-        });
+        p.queued.push(Queued::new("go on", vec![]));
         let again = p.clone().renewed(Pause::new(
             "still limited".into(),
             Some(9_000),
@@ -372,10 +349,7 @@ mod tests {
     fn pauses_round_trip_and_read_older_shapes() {
         let mut p = pause(Some(42), true);
         p.scope = LimitScope::Model("Opus".into());
-        p.queued.push(Queued {
-            text: "hi".into(),
-            images: vec![],
-        });
+        p.queued.push(Queued::new("hi", vec![]));
         let json = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<Pause>(&json).unwrap(), p);
         let minimal: Pause = serde_json::from_str(r#"{"message":"limit","since":3}"#).unwrap();

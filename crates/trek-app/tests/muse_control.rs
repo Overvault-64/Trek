@@ -1465,7 +1465,7 @@ fn a_turn_that_fails_as_its_turned_off_isnt_gone_on_with() {
             let told = |i: &Item| matches!(i, Item::User { text, .. } if text == CONTINUE);
             ws.pause(id).is_some_and(|p| p.resume)
                 || l.items.iter().any(told)
-                || l.queued.iter().any(|q| q.0 == CONTINUE)
+                || l.queued.iter().any(|q| q.text == CONTINUE)
         };
         for (n, (what, events)) in ends.into_iter().enumerate() {
             if what == "other account" {

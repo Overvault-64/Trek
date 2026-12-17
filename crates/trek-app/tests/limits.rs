@@ -451,10 +451,9 @@ fn overdue_resumes_go_after_a_relaunch() {
                 0,
                 true,
             );
-            pause.queued.push(trek_core::limit::Queued {
-                text: "recall".into(),
-                images: vec![],
-            });
+            pause
+                .queued
+                .push(trek_core::limit::Queued::new("recall", vec![]));
             store
                 .update_thread(&t.id, |t| t.paused = Some(pause))
                 .unwrap();

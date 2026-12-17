@@ -9,6 +9,7 @@
 //! thread runs with its starter's access level at most, and chains of them are capped
 //! (`lineage::MAX_DEPTH`, `MAX_RUNNING`, `MAX_PER_REQUEST`, `MAX_HANDOFFS_IN_A_ROW`).
 
+use super::follow_ups::When;
 use super::{Prefs, Route, UndoAction, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
 use gpui_kit::Context;
@@ -18,7 +19,7 @@ use trek_core::lineage::{
     self, Link, MAX_DEPTH, MAX_HANDOFFS_IN_A_ROW, MAX_PER_REQUEST, MAX_RUNNING,
 };
 use trek_core::orchestrate::{self as orch, Outcome, Report};
-use trek_core::settings::FollowUp;
+use trek_core::queue::{Queued, Sender};
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{RunState, ThreadSource};
 
@@ -113,9 +114,22 @@ impl Workspace {
                 }
                 read
             }
-            "send_to_thread" => self.send_to_thread(caller, &id, text("prompt"), cx),
+            "send_to_thread" => {
+                self.send_to_thread(caller, &id, text("prompt"), text("when"), cx)
+            }
             other => Err(format!("Trek has no tool called {other}.")),
         })
+    }
+
+    /// `caller` as the sender of a message, by its title now.
+    pub(super) fn sender(&self, caller: &str) -> Sender {
+        Sender {
+            thread: caller.to_string(),
+            name: self
+                .thread(caller)
+                .map(|t| t.title.clone())
+                .unwrap_or_default(),
+        }
     }
 
     /// How many levels of agent-started threads (or sub-agents) `id` sits under.
@@ -344,7 +358,8 @@ impl Workspace {
         if notify {
             self.awaited.insert(id.clone());
         }
-        self.send_to(&id, prompt.to_string(), vec![], cx);
+        let first = Queued::sent_by(self.sender(caller), prompt);
+        self.deliver(&id, first, None, false, cx);
         Ok(id)
     }
 
@@ -508,7 +523,8 @@ impl Workspace {
         let from = log
             .as_ref()
             .map(|(path, lines)| (caller, path.as_path(), *lines));
-        self.send_to(&id, lineage::handoff_prompt(brief, from), vec![], cx);
+        let first = Queued::sent_by(self.sender(caller), lineage::handoff_prompt(brief, from));
+        self.deliver(&id, first, None, false, cx);
         // The user looking at the old thread follows the work to the new one; anywhere else, a
         // toast says where it went.
         if self.in_main(caller) {
@@ -572,7 +588,11 @@ impl Workspace {
         // Messages waiting to go are work on its way (behind a turn, or once its history is read
         // or its agent updated). Not ones held because its worktree's folder is gone: those wait
         // on the user, for as long as it takes, with no turn and no process behind them.
-        let queued = live.is_some_and(|l| !l.queued.is_empty()) && !super::worktree_missing(t);
+        // Nor ones agents sent that a stop or a failure left here: they wait on the user too.
+        let queued = live.is_some_and(|l| {
+            l.queued.iter().any(|q| !q.from_agent())
+                || (!l.queued.is_empty() && self.holds_queue(id))
+        }) && !super::worktree_missing(t);
         if busy || queued || t.run_state == RunState::Working || self.waiting(id) {
             return ThreadState::Working;
         }
@@ -642,6 +662,15 @@ impl Workspace {
         if state != ThreadState::Working && super::worktree_missing(t) {
             v["note"] = json!(WORKTREE_GONE);
         }
+        let waiting = self.messages_waiting(id);
+        if waiting > 0 {
+            v["messages_waiting"] = json!(waiting);
+        }
+        if self.left_from_agents(id) > 0 && v.get("note").is_none() {
+            v["note"] = json!(
+                "Messages from agents wait there with no turn to go into: they go with the user's next message, when the user sends them, or with your next one."
+            );
+        }
         v
     }
 
@@ -693,6 +722,10 @@ impl Workspace {
     pub fn thread_status(&self, caller: &str, id: &str) -> Result<Value, String> {
         self.follows(caller, id)?;
         let mut v = self.thread_json(id, false);
+        v["messages_waiting"] = json!(self.messages_waiting(id));
+        if self.user_stopped(id) {
+            v["stopped_by_user"] = json!(true);
+        }
         match self.thread_state(id) {
             ThreadState::Working => {
                 // What it's doing right now: its latest step.
@@ -731,12 +764,15 @@ impl Workspace {
 
     /// Send `prompt` to thread `id` for `caller`'s agent, as if the user typed it there: only to
     /// a thread it started, never to one Trek imported, and not over a request the user hasn't
-    /// answered (the message would answer it).
+    /// answered (the message would answer it). At work, the thread gets it as `when` says
+    /// (`follow_ups::When`: into the running turn, unless it asks otherwise), and the result says
+    /// what became of it.
     pub fn send_to_thread(
         &mut self,
         caller: &str,
         id: &str,
         prompt: Option<&str>,
+        when: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
         let t = self.follows(caller, id)?.clone();
@@ -747,7 +783,14 @@ impl Workspace {
             return Err("You can only message threads you started with start_thread.".into());
         }
         google::check(&t.agent, t.cwd.as_deref(), Driver::SendToThread)?;
-        let prompt = prompt.ok_or("send_to_thread needs a prompt: the message.")?;
+        let prompt = (prompt.map(str::trim).filter(|p| !p.is_empty()))
+            .ok_or("send_to_thread needs a prompt: the message.")?;
+        let when = match when {
+            Some(w) => When::parse(w).ok_or_else(|| {
+                format!("“{w}” isn't a way to send it. when is now, after_turn or stop_first.")
+            })?,
+            None => When::default(),
+        };
         // Held, it would wait for good: no turn can start in a folder that isn't there.
         if super::worktree_missing(&t) {
             return Err(format!(
@@ -757,18 +800,15 @@ impl Workspace {
         if self.thread_state(id) == ThreadState::NeedsApproval {
             return Err("It's waiting on the user (an approval or a question): only they can answer that. Try again once they have.".into());
         }
-        let working = self.thread_state(id) == ThreadState::Working;
         // The agent that sent it hears how this goes, as it heard of the thread's first work.
         if t.notify_starter {
             self.awaited.insert(id.to_string());
         }
-        self.send_as(id, prompt.to_string(), vec![], Some(FollowUp::Queue), cx);
+        let message = Queued::sent_by(self.sender(caller), prompt);
+        let delivery = self.send_from_agent(id, message, when, cx);
         let mut v = self.thread_json(id, false);
-        v["note"] = json!(if working {
-            "It's working: your message waits for its turn to end."
-        } else {
-            "Sent."
-        });
+        v["delivery"] = json!(delivery.key());
+        v["note"] = json!(delivery.note());
         Ok(v)
     }
 

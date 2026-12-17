@@ -870,7 +870,7 @@ fn a_session_that_dies_mid_turn_fails_the_turn_and_hands_back_queued_messages() 
                 .get_mut(&id)
                 .unwrap()
                 .queued
-                .push(("then deploy".into(), vec![]))
+                .push(trek_core::queue::Queued::new("then deploy", vec![]))
         });
         trek.update(cx, |ws, cx| {
             ws.apply_events(&id, vec![trek_agents::AgentEvent::Exited], cx)
@@ -1070,7 +1070,7 @@ fn an_error_that_ends_nothing_leaves_the_turn_running() {
                 .get_mut(&id)
                 .unwrap()
                 .queued
-                .push(("then the tests".into(), vec![]))
+                .push(trek_core::queue::Queued::new("then the tests", vec![]))
         });
         // An image the agent couldn't read: said, and the turn goes on.
         trek.update(cx, |ws, cx| {
@@ -1247,7 +1247,7 @@ fn follow_ups_left_by_a_turn_that_failed_off_screen_come_back_with_the_thread() 
                 .get_mut(&id)
                 .unwrap()
                 .queued
-                .push(("stale follow-up".into(), vec![]))
+                .push(trek_core::queue::Queued::new("stale follow-up", vec![]))
         });
         // The turn fails while another thread is on screen: nowhere to hand them back yet.
         let project = trek.project.clone();

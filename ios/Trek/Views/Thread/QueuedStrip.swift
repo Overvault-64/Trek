@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Above the composer: the follow-ups the Mac holds for this thread, after the running turn or
-/// for its usage limit's reset. Each can be changed in place, or taken back to the composer.
+/// for its usage limit's reset. Each can be sent now, changed in place, or taken back to the
+/// composer; one another thread's agent sent says whose it is, and isn't theirs to change.
 struct QueuedStrip: View {
     var threadID: String
     var queued: [QueuedMessage]
@@ -53,13 +54,19 @@ struct QueuedStrip: View {
                     .font(.ui(.subheadline))
                     .foregroundStyle(Trek.foreground.opacity(0.9))
                     .lineLimit(1)
-                Text(q.reset == true ? "Sends when your limit resets" : "Sends after this turn")
+                Text(Self.caption(q))
                     .font(.ui(.caption))
                     .foregroundStyle(Trek.muted)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             Menu {
-                Button("Edit", systemImage: "pencil") { editing = Editing(index: index, message: q, text: q.text) }
+                if q.reset != true, model.serves(.queueSend, on: threadID) {
+                    Button("Send now", systemImage: "paperplane") { model.queueSend(threadID, index: index, q) }
+                }
+                if q.from == nil {
+                    Button("Edit", systemImage: "pencil") { editing = Editing(index: index, message: q, text: q.text) }
+                }
                 Button("Don't send", systemImage: "arrow.uturn.backward") {
                     model.queueAction(threadID, index: index, q) { takeBack($0) }
                 }
@@ -76,6 +83,13 @@ struct QueuedStrip: View {
         .padding(.trailing, 4)
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+
+    /// When it goes, or whose it is when another thread's agent sent it.
+    static func caption(_ q: QueuedMessage) -> String {
+        let when = q.reset == true ? "Sends when your limit resets" : "Sends after this turn"
+        guard let from = q.from else { return when }
+        return q.reset == true ? "From \(from) · \(when)" : "From \(from)"
     }
 
     /// Its first line, or its photos when it has no words.

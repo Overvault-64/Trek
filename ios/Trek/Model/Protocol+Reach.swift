@@ -22,6 +22,8 @@ nonisolated enum MacFeature: String, CaseIterable {
     case useReset = "use_reset"
     /// Change or drop a queued follow-up.
     case queueAction = "queue_action"
+    /// Send one now, and who sent one (`QueuedMessage.from`).
+    case queueSend = "queue_send"
     /// A message's images.
     case attachment
     /// Background tasks' output, and Stop.

@@ -252,9 +252,8 @@ impl Workspace {
     /// Muse's words that wait in `thread` to go don't. What it asked for wasn't done then.
     fn muse_unqueue(&mut self, thread: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live.get_mut(thread) {
-            live.queued.retain(|(text, _)| said_by_muse(text).is_none());
-            live.left_over
-                .retain(|(text, _)| said_by_muse(text).is_none());
+            live.queued.retain(|q| said_by_muse(&q.text).is_none());
+            live.left_over.retain(|q| said_by_muse(&q.text).is_none());
         }
         let Some((request, _)) = self.bots.muse.held.remove(thread) else {
             return;
@@ -266,7 +265,8 @@ impl Workspace {
     /// Muse's words just went to `thread`, as the person allowed on `on`. If they wait there,
     /// that's kept, to be looked at again when they go.
     pub(super) fn muse_hold(&mut self, thread: &str, request: &str, on: RunsOn) {
-        let waits = |l: &super::LiveThread| l.queued.iter().any(|q| said_by_muse(&q.0).is_some());
+        let waits =
+            |l: &super::LiveThread| l.queued.iter().any(|q| said_by_muse(&q.text).is_some());
         if self.live.get(thread).is_some_and(waits) {
             (self.bots.muse.held).insert(thread.into(), (request.into(), on));
         }
@@ -419,7 +419,7 @@ impl Workspace {
                 continue;
             };
             // Trek's own word to go on, held until the agent can take it.
-            (live.queued).retain(|(text, _)| !goes_on(text) && *text != resume);
+            (live.queued).retain(|q| !goes_on(&q.text) && q.text != resume);
         }
         for id in told {
             let began = self.muse_began(&id);

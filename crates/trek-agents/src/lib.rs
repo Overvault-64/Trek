@@ -676,6 +676,10 @@ pub enum Command {
         request_id: String,
         decision: Decision,
     },
+    /// The user typed a reply at a card: the `Respond`s that decline what's up come next, then
+    /// their words, as a `Prompt`. Trek's own loop waits for those before it goes on; a CLI has
+    /// its own way to take them.
+    Replying,
     SetHandHolding(HandHolding),
     SetModel {
         model: String,
@@ -1005,6 +1009,19 @@ impl Reopens {
             // Settled by the agent's `initialize` answer (`acp::run`).
             AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => false,
         }
+    }
+}
+
+/// Whether a message sent to `agent` while it's in a turn always reaches it: Claude Code reads it
+/// from its stdin at the next step (or as a turn of its own), Codex steers the turn with it (or
+/// starts the next one with it), and Trek's own loop gives it to the model after the tools it's
+/// running. Over the Agent Client Protocol it's a second `session/prompt` while one is open, which
+/// each agent may join to the turn, queue or turn down: turned down, it's lost. The user, who sees
+/// that happen, may still steer one; another agent's message waits for the turn's end.
+pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
+    match agent {
+        AgentId::ClaudeCode | AgentId::Codex | AgentId::Direct(_) => true,
+        AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => false,
     }
 }
 
@@ -3728,6 +3745,25 @@ IF EXIST "%NPM_PREFIX_NPX_CLI_JS%" (
 
 "%NODE_EXE%" "%NPX_CLI_JS%" %*
 "#;
+
+    /// Another agent's message is sent into a turn only where it can't be turned down.
+    #[test]
+    fn only_agents_that_never_turn_a_message_down_take_one_mid_turn() {
+        for agent in [
+            AgentId::ClaudeCode,
+            AgentId::Codex,
+            AgentId::Direct("mock".into()),
+        ] {
+            assert!(takes_messages_mid_turn(&agent), "{agent:?}");
+        }
+        for agent in [
+            AgentId::OpenCode,
+            AgentId::Droid,
+            AgentId::Acp("cursor".into()),
+        ] {
+            assert!(!takes_messages_mid_turn(&agent), "{agent:?}");
+        }
+    }
 
     #[test]
     fn npms_own_shim_is_read_for_its_script_and_a_global_npm() {
