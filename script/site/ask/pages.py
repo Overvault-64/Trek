@@ -222,7 +222,7 @@ def hub(kind, reg):
                     'Agents can use a secret from 1Password, Bitwarden or Trek’s own store once you allow it, and Trek puts it in place rather than handing it to them. '
                     'On a Mac in the US or Canada, an agent can ask to pay with your Link wallet, within limits you set and with your Touch ID each time. '
                     'A bot, which you can also reach from Telegram, gets only the tools and accounts you give it, and asks every time before it sends, deletes or spends.</p>'
-                    '<p class="hub-note"><a href="/guides/best-apps-to-run-coding-agents/">Trek’s maker ranked 15 apps that run several agents</a> on 4 December 2026. '
+                    '<p class="hub-note"><a href="/guides/best-apps-to-run-coding-agents/">Trek’s maker ranked 15 apps that run several agents</a> on 4 December 2026, and checked three of them again on 16 December. '
                     'Orca scored 14 of 14. Trek scored 13, level with Emdash Classic, Pane and T3 Code.</p>')
     other = ("features", "/features/") if kind == "guides" else ("guides", "/guides/")
     listing += (f'<p class="doc-hub"><a class="text-link" href="{other[1]}">{HUBS[other[0]][0]}</a> · '

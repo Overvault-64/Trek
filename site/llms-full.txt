@@ -623,7 +623,7 @@ Each turn’s changes show in the thread, and line comments on them go back to t
 
 Settings › Connections gives your agents other services, more than 180 of them listed to add, such as Gmail, Google Calendar, Outlook, Notion and GitHub. Agents can use a secret from 1Password, Bitwarden or Trek’s own store once you allow it, and Trek puts it in place rather than handing it to them. On a Mac in the US or Canada, an agent can ask to pay with your Link wallet, within limits you set and with your Touch ID each time. A bot, which you can also reach from Telegram, gets only the tools and accounts you give it, and asks every time before it sends, deletes or spends.
 
-[Trek’s maker ranked 15 apps that run several agents](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) on 4 December 2026. Orca scored 14 of 14. Trek scored 13, level with Emdash Classic, Pane and T3 Code.
+[Trek’s maker ranked 15 apps that run several agents](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) on 4 December 2026, and checked three of them again on 16 December. Orca scored 14 of 14. Trek scored 13, level with Emdash Classic, Pane and T3 Code.
 
 [Guides](https://trekdesktop.com/guides/) · [Trek compared](https://trekdesktop.com/compare/) · [Blog](https://trekdesktop.com/blog/)
 
@@ -3362,15 +3362,15 @@ Updated 16 December 2026, for Trek 0.4.81
 ---
 
 URL: https://trekdesktop.com/guides/best-apps-to-run-coding-agents/
-Updated: 2026-12-04
+Updated: 2026-12-16
 
 What are the best apps to run several coding agents at once?
 
 # The best apps to run several coding agents at once (2026)
 
-Orca scores highest, 14 of 14. Emdash Classic, Pane, T3 Code and Trek follow with 13. Trek’s maker scored 15 apps on seven criteria from each app’s own pages, on 4 December 2026.
+Orca scores highest, 14 of 14. Emdash Classic, Pane, T3 Code and Trek follow with 13. Trek’s maker scored 15 apps on seven criteria from each app’s own pages, on 4 December 2026. Orca, Paradev and cmux were checked again on 16 December.
 
-Updated 4 December 2026
+Updated 16 December 2026
 
 ## How the apps were ranked
 
@@ -3424,13 +3424,13 @@ App | Agents | Platforms | Isolation | Waiting on you | Review | Cost and licenc
 
 [Warp](https://trekdesktop.com#warp) | 2 | 2 | 0 | 1 | 2 | 2 | 2 | 11
 
+[cmux](https://trekdesktop.com#cmux) | 2 | 0 | 1 | 1 | 1 | 2 | 2 | 9
+
 [Codex in the ChatGPT app](https://trekdesktop.com#codex) | 1 | 2 | 1 | 1 | 2 | 1 | 1 | 9
 
 [Conductor](https://trekdesktop.com#conductor) | 2 | 0 | 2 | 1 | 2 | 1 | 1 | 9
 
 [Claude desktop app and agent view](https://trekdesktop.com#claude) | 0 | 2 | 1 | 2 | 2 | 0 | 1 | 8
-
-[cmux](https://trekdesktop.com#cmux) | 2 | 0 | 0 | 1 | 1 | 2 | 2 | 8
 
 Each score is explained below, with links to the app’s own pages.
 
@@ -3440,7 +3440,7 @@ Each score is explained below, with links to the app’s own pages.
 
 [Orca is a free, open-source agent IDE from Stably AI](https://orca.dev), with a git worktree, terminal and browser for each task.
 
-It scores 2 on every criterion. [Its supported agents page lists 41](https://orca.dev/docs/agents/supported). [Each worktree can get ignored files such as .env](https://orca.dev/docs/model/worktrees), and [commands can run on create](https://orca.dev/docs/settings). [An experimental board of agents across worktrees, filtered by project, has Needs You cards that can show the pending question](https://orca.dev/docs/model/agents-sessions). [Line comments go back to the agent](https://orca.dev/docs/review/annotate-ai-diff), and [a diff can be discarded](https://orca.dev/docs/agents/supported). It runs on [macOS, Windows and Linux](https://orca.dev/download), under [MIT](https://github.com/stablyai/orca/blob/main/LICENSE), and its docs say [sign-in is required for its relay only](https://orca.dev/docs/mobile).
+It scores 2 on every criterion. [Its supported agents page lists 41](https://orca.dev/docs/agents/supported). [Each worktree can get ignored files such as .env](https://orca.dev/docs/model/worktrees), and [commands can run on create](https://orca.dev/docs/settings). [An Agents feed lists blocking questions across every worktree, with a preview of each agent’s last reply](https://orca.dev/docs/activity). A newer inbox, the Activity Center, is [on by default for new users since 16 December](https://github.com/stablyai/orca/releases/tag/v1.4.312). [Line comments go back to the agent](https://orca.dev/docs/review/annotate-ai-diff), [files can be discarded](https://orca.dev/docs/review/commit-push), and [rewinding a chat can put the workspace’s files back when Orca has a snapshot](https://orca.dev/docs/agents/native-chat). It runs on [macOS, Windows and Linux](https://orca.dev/download), under [MIT](https://github.com/stablyai/orca/blob/main/LICENSE), and its docs say [sign-in is required for its relay only](https://orca.dev/docs/mobile).
 
 Best for many agents, with worktree setup done for you.
 
@@ -3504,7 +3504,7 @@ Best for planning in documents and mockups beside the agents.
 
 Paradev, [called Superset until 26 October](https://paradev.com/blog/a-new-name), is a desktop app where [every task gets its own git worktree and branch](https://docs.paradev.com/overview), with [setup scripts](https://docs.paradev.com/setup-teardown-scripts). It has been [MIT since 4 November](https://paradev.com/blog/paradev-is-now-mit) and [is free for one user](https://paradev.com/pricing).
 
-[Its agents page lists 22, among them Claude Code, Codex, Gemini CLI, Copilot and Cursor Agent](https://docs.paradev.com/agent-integration). [It runs on macOS, with an experimental Linux AppImage and no Windows build yet](https://docs.paradev.com/install) (1). That page doesn’t say whether a Paradev account is needed (1). [A board’s Needs attention column](https://docs.paradev.com/workspaces) doesn’t say why (1). [Its changes tab can discard](https://paradev.com/changelog), and [pull request line comments go to the agent](https://docs.paradev.com/pull-requests).
+[Its agents page lists 22, among them Claude Code, Codex, Gemini CLI, Copilot and Cursor Agent](https://docs.paradev.com/agent-integration). [It runs on macOS, with an experimental Linux AppImage and no Windows build yet](https://docs.paradev.com/install) (1). That page doesn’t say whether a Paradev account is needed (1). [A board’s Needs attention column](https://docs.paradev.com/workspaces) doesn’t say why (1). [Its changes tab can discard, and its chat has undo per turn](https://paradev.com/changelog), and [pull request line comments go to the agent](https://docs.paradev.com/pull-requests).
 
 Best for a board of worktree tasks on a Mac.
 
@@ -3524,7 +3524,15 @@ It scores 0 on isolation. [Warp detects worktrees](https://docs.warp.dev/code/gi
 
 Best for a full terminal on any system, with code review built in.
 
-### 12. Codex in the ChatGPT app, 9 points
+### 12. cmux, 9 points
+
+[cmux is a native macOS terminal built on Ghostty, with notifications for coding agents](https://github.com/manaflow-ai/cmux). [Any agent that runs in a terminal runs in it](https://cmux.com). Its main download is now cmux NEXT, a rewrite with agent chats that [its docs call a preview](https://cmux.com/docs/nightly/next). The older app is still offered as [cmux classic](https://cmux.com/classic).
+
+It scores 0 on platforms, as [it runs only on a Mac](https://cmux.com/docs/getting-started). [A setting in NEXT gives local chats a worktree, off by default](https://cmux.com/docs/nightly/next/settings), with no setup step stated (1), and [its docs show a custom command that adds one in a terminal](https://cmux.com/docs/custom-commands). Waiting scores 1, from [rings, badges and a notification panel](https://cmux.com). Review scores 1. [NEXT’s chats can undo a turn’s edited files](https://cmux.com/docs/nightly/next/settings), and [the classic app’s diff viewer takes line comments for an agent](https://cmux.com/docs/changelog), but no one version is stated to do both. [It is free, with paid cloud machines](https://cmux.com/pricing). It is [GPL-3.0-or-later](https://github.com/manaflow-ai/cmux/blob/main/LICENSE), with [no required account to use the terminal](https://cmux.com/llms.txt).
+
+Best for a terminal on a Mac, with agent chats beside it.
+
+### 13. Codex in the ChatGPT app, 9 points
 
 Codex is one view of [OpenAI’s ChatGPT desktop app](https://learn.chatgpt.com/docs/app), running chats locally or in [OpenAI’s cloud](https://learn.chatgpt.com/docs/cloud).
 
@@ -3532,7 +3540,7 @@ Codex is one view of [OpenAI’s ChatGPT desktop app](https://learn.chatgpt.com/
 
 Best if you only use Codex.
 
-### 13. Conductor, 9 points
+### 14. Conductor, 9 points
 
 [Conductor runs each task on its own worktree](https://www.conductor.build/). [It runs six agents](https://www.conductor.build/docs/reference/harnesses), Claude Code and Codex among them.
 
@@ -3542,21 +3550,13 @@ Best if you only use Codex.
 
 Best for worktree setup on a Mac.
 
-### 14. Claude desktop app and agent view, 8 points
+### 15. Claude desktop app and agent view, 8 points
 
 [Claude’s desktop app runs several Claude Code sessions in its Code tab](https://code.claude.com/docs/en/desktop). [Agent view](https://code.claude.com/docs/en/agent-view), opened with `claude agents`, is a research-preview terminal screen for background sessions.
 
 [It runs Claude only](https://code.claude.com/docs/en/agents), as [routing to non-Claude models isn’t supported](https://code.claude.com/docs/en/llm-gateway) (0). It [needs a paid Claude plan](https://code.claude.com/docs/en/desktop-quickstart), and [Claude Code is all rights reserved](https://github.com/anthropics/claude-code/blob/main/LICENSE.md). [Agent view lists sessions across projects, those needing input first](https://code.claude.com/docs/en/agent-view), each in its own worktree. [.worktreeinclude copies files such as .env, but setup is left to you or Claude](https://code.claude.com/docs/en/worktrees) (1). [The desktop app sends diff comments to Claude](https://code.claude.com/docs/en/desktop), and [/rewind in the CLI restores code](https://code.claude.com/docs/en/checkpointing). It runs on [macOS, Windows and Linux (beta)](https://support.claude.com/en/articles/10065433-install-claude-desktop).
 
 Best if you only use Claude.
-
-### 15. cmux, 8 points
-
-[cmux is a native macOS terminal built on Ghostty, with notifications for coding agents](https://github.com/manaflow-ai/cmux). [Any agent that runs in a terminal runs in it](https://cmux.com).
-
-It scores 0 on platforms, as [it needs macOS 14 or later](https://cmux.com/docs/getting-started), and 0 on isolation, since it makes no worktrees itself, though [its docs show a custom command that adds one](https://cmux.com/docs/custom-commands). Waiting scores 1, from [rings, badges and a notification panel](https://cmux.com). [Its diff viewer takes line comments for an agent](https://cmux.com/docs/changelog), with no undo stated. [It is free, with paid cloud machines](https://cmux.com/pricing). It is [GPL-3.0-or-later](https://github.com/manaflow-ai/cmux/blob/main/LICENSE), with [no required account to use the terminal](https://cmux.com/llms.txt).
-
-Best for a terminal on a Mac, if you set up worktrees yourself.
 
 ## Which one to pick
 
@@ -3570,11 +3570,11 @@ Best for a terminal on a Mac, if you set up worktrees yourself.
 
 - Terminal-first, [cmux](https://trekdesktop.com#cmux) on a Mac, [Warp](https://trekdesktop.com#warp) on any system, or [Pane](https://trekdesktop.com#pane).
 
-- For cloud runs that keep going without your computer, [Codex](https://trekdesktop.com#codex), [Claude’s cloud sessions](https://code.claude.com/docs/en/desktop#run-long-running-tasks-in-the-cloud) or [Paradev’s cloud workspaces on its Team and Ultra plans](https://docs.paradev.com/cloud-workspaces). [Orca runs a VM per workspace on your own cloud account](https://orca.dev/docs/ways-to-run). For Conductor’s cloud, see [its section](https://trekdesktop.com#conductor).
+- For cloud runs that keep going without your computer, [Codex](https://trekdesktop.com#codex), [Claude’s cloud sessions](https://code.claude.com/docs/en/desktop#run-long-running-tasks-in-the-cloud) or [Paradev’s cloud workspaces, on every paid plan](https://docs.paradev.com/cloud-workspaces). [Orca runs a VM per workspace on your own cloud account](https://orca.dev/docs/ways-to-run). For Conductor’s cloud, see [its section](https://trekdesktop.com#conductor).
 
 - For the most agents, [Orca](https://trekdesktop.com#orca), whose list has 41, [Emdash Classic](https://trekdesktop.com#emdash), with 35, or [AgentsRoom](https://trekdesktop.com#agentsroom), with 26.
 
-- For undo of a whole turn, [AgentsRoom](https://trekdesktop.com#agentsroom), [T3 Code](https://trekdesktop.com#t3-code) in worktree threads, [Trek](https://trekdesktop.com#trek), [Claude Code’s /rewind in the CLI](https://code.claude.com/docs/en/checkpointing), or [Conductor, whose checkpoints revert a chat to an earlier turn](https://www.conductor.build/changelog/0.19.0-checkpoints).
+- For undo of a whole turn, [Orca](https://trekdesktop.com#orca) when it has a snapshot, [cmux NEXT](https://trekdesktop.com#cmux) in its chats, [AgentsRoom](https://trekdesktop.com#agentsroom), [T3 Code](https://trekdesktop.com#t3-code) in worktree threads, [Trek](https://trekdesktop.com#trek), [Claude Code’s /rewind in the CLI](https://code.claude.com/docs/en/checkpointing), or [Conductor, whose checkpoints revert a chat to an earlier turn](https://www.conductor.build/changelog/0.19.0-checkpoints).
 
 - For planning in documents and mockups, [Nimbalyst](https://trekdesktop.com#nimbalyst).
 
@@ -3588,7 +3588,7 @@ What that leaves you without is a view of the whole. Nothing tells you which age
 
 ## When these scores were checked
 
-Every score was checked on 4 December 2026 against each app’s own pages, linked above. These apps ship changes every week, so parts of this table will be wrong as they change. Check the linked pages before you choose. [Trek compared](https://trekdesktop.com/compare/) has side-by-side pages for nine of these apps.
+Every score was checked on 4 December 2026 against each app’s own pages, linked above. Orca, Paradev and cmux were checked again on 16 December, and cmux gained a point. These apps ship changes every week, so parts of this table will be wrong as they change. Check the linked pages before you choose. [Trek compared](https://trekdesktop.com/compare/) has side-by-side pages for nine of these apps.
 
 ## Questions
 
@@ -3625,8 +3625,6 @@ Orca, Emdash Classic, Pane, T3 Code, Trek, AgentsRoom, Vibe Kanban, Nimbalyst, W
 - [Worktrees, Orca docs](https://orca.dev/docs/model/worktrees)
 
 - [Settings, Orca docs](https://orca.dev/docs/settings)
-
-- [Agents and sessions, Orca docs](https://orca.dev/docs/model/agents-sessions)
 
 - [Annotate an AI diff, Orca docs](https://orca.dev/docs/review/annotate-ai-diff)
 
@@ -3871,6 +3869,20 @@ Orca, Emdash Classic, Pane, T3 Code, Trek, AgentsRoom, Vibe Kanban, Nimbalyst, W
 - [Cloud workspaces, Paradev docs](https://docs.paradev.com/cloud-workspaces)
 
 - [Ways to run, Orca docs](https://orca.dev/docs/ways-to-run)
+
+- [Agents feed, Orca docs](https://orca.dev/docs/activity)
+
+- [Orca 1.4.312](https://github.com/stablyai/orca/releases/tag/v1.4.312)
+
+- [Commit and push, Orca docs](https://orca.dev/docs/review/commit-push)
+
+- [Native chat, Orca docs](https://orca.dev/docs/agents/native-chat)
+
+- [cmux NEXT, cmux docs](https://cmux.com/docs/nightly/next)
+
+- [cmux classic](https://cmux.com/classic)
+
+- [NEXT settings, cmux docs](https://cmux.com/docs/nightly/next/settings)
 
 - [Conductor 0.19.0 checkpoints](https://www.conductor.build/changelog/0.19.0-checkpoints)
 
@@ -5001,7 +5013,7 @@ No. The flag belongs to Claude Code and starts Claude Code. Codex has its own `c
 ---
 
 URL: https://trekdesktop.com/guides/coding-agent-waiting-for-approval/
-Updated: 2026-12-04
+Updated: 2026-12-16
 
 I lost half an hour because an agent was waiting for approval in a terminal pane I wasn’t watching. Is there a desktop app that shows pending approvals across sessions?
 
@@ -5009,13 +5021,13 @@ I lost half an hour because an agent was waiting for approval in a terminal pane
 
 Yes. Pane and Agent Session Manager Desktop list waiting sessions and let you answer from the list. Orca, Nimbalyst and Trek list them and open the session you pick, and Paradev gathers them in a Needs attention column. If you use only Claude Code, its agent view lists them in a terminal. Without a new app, have each agent send a notification when it waits, because in most terminals nothing outside that pane tells you.
 
-Updated 4 December 2026
+Updated 16 December 2026
 
 ## Desktop apps that show pending approvals across sessions
 
 An agent session manager runs several coding agents in one window and marks the sessions waiting on you, so a prompt in a pane you aren’t watching still shows up. Most of the apps below run agents from several makers. cmux and Warp are terminals that flag the pane that needs you. Claude Code’s agent view, the Claude desktop app and Codex in the ChatGPT app come from the agent’s own maker and run only that agent, and agent view runs inside a terminal.
 
-Each fact about another app links to that app’s own pages, checked on 4 December 2026. Not stated means its pages don’t say. The rows go by whether you can answer without opening the session, yes first, then by name.
+Each fact about another app links to that app’s own pages, checked on 4 December 2026, and again on 16 December for Orca, Paradev and cmux. Not stated means its pages don’t say. The rows go by whether you can answer without opening the session, yes first, then by name.
 
 App | Agents | How it shows waiting sessions | Answer without opening the session | How it knows | Platforms | Licence
 
@@ -5027,7 +5039,7 @@ App | Agents | How it shows waiting sessions | Answer without opening the sessio
 
 [Nimbalyst](https://trekdesktop.com#nimbalyst) | [Claude and Codex, more in alpha](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/) | An Awaiting input group and a badge | [Selecting a session opens it](https://nimbalyst.com/docs/session-management/agent-window-and-session-management/) | Not stated | [macOS, Windows, Linux](https://nimbalyst.com/download/) | [MIT](https://github.com/Nimbalyst/nimbalyst)
 
-[Orca](https://trekdesktop.com#orca) | [Any CLI agent, with Claude Code and Codex started with approvals bypassed by default](https://orca.dev/docs/agents/supported) | A question mark on each waiting agent and a Needs You count | [Selecting an entry opens it](https://orca.dev/docs/activity) | [The terminal title and agent hooks](https://orca.dev/docs/model/agents-sessions) | [macOS 13.4 or later, Windows, Linux](https://orca.dev/docs/install) | [MIT](https://github.com/stablyai/orca/blob/main/LICENSE)
+[Orca](https://trekdesktop.com#orca) | [Any CLI agent, with Claude Code and Codex started with approvals bypassed by default](https://orca.dev/docs/agents/supported) | A question mark on each waiting agent, a Needs You count, and an inbox | [Selecting an entry opens it](https://orca.dev/docs/activity) | [The terminal title and agent hooks](https://orca.dev/docs/model/agents-sessions) | [macOS 13.4 or later, Windows, Linux](https://orca.dev/docs/install) | [MIT](https://github.com/stablyai/orca/blob/main/LICENSE)
 
 [Trek](https://trekdesktop.com/features/inbox/) | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot, ACP Registry agents, API and local models | An Inbox above the projects in the sidebar, with the reason in words | No, the row opens the thread, and ⌘⇧I, or Ctrl+Shift+I on Windows and Linux, goes to the next one | From the agent’s own protocol (Claude Code’s stream-json, Codex’s app-server, ACP), or Trek’s own loop for API and local models | macOS 13 or later, Windows 11 x64, Linux (preview) | Apache-2.0
 
@@ -5067,7 +5079,7 @@ App | Agents | How it shows waiting sessions | Answer without opening the sessio
 
 ### Orca
 
-[Orca marks an agent waiting on a permission or a question with an amber question mark](https://orca.dev/docs/model/agents-sessions), and the sidebar counts them under Needs You. It reads that state from the terminal title and from agent hooks. [An Agents feed shows blocking questions across every worktree, and selecting an entry opens it](https://orca.dev/docs/activity). [By default Orca starts Claude Code with `--dangerously-skip-permissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`](https://orca.dev/docs/agents/supported). Settings › Agents › Agent Permissions switches new launches to Manual.
+[Orca marks an agent waiting on a permission or a question with an amber question mark](https://orca.dev/docs/model/agents-sessions), and the sidebar counts them under Needs You. It reads that state from the terminal title and from agent hooks. [An Agents feed shows blocking questions across every worktree, and selecting an entry opens it](https://orca.dev/docs/activity). A single inbox, the Activity Center, is [on by default for new users since 16 December 2026](https://github.com/stablyai/orca/releases/tag/v1.4.312). [By default Orca starts Claude Code with `--dangerously-skip-permissions` and Codex with `--dangerously-bypass-approvals-and-sandbox`](https://orca.dev/docs/agents/supported). [Settings › Agents › Agent Permissions switches new launches to Manual, or to Auto for Claude and Codex](https://orca.dev/docs/settings).
 
 ### Warp
 
@@ -5083,7 +5095,7 @@ App | Agents | How it shows waiting sessions | Answer without opening the sessio
 
 ### cmux
 
-[cmux is a macOS terminal. When a program in a pane needs attention, it draws a ring around the pane, adds an unread badge in the sidebar and sends a macOS notification](https://cmux.com), set off by standard terminal escape sequences or by agent hooks. [⌘⇧U jumps to the workspace with the newest unread notification](https://cmux.com/docs/notifications).
+[cmux is a macOS terminal. When a program in a pane needs attention, it draws a ring around the pane, adds an unread badge in the sidebar and sends a macOS notification](https://cmux.com), set off by standard terminal escape sequences or by agent hooks. [⇧⌘U jumps to the newest unread one](https://cmux.com/docs/nightly/next/notifications). Its main download is now cmux NEXT, a rewrite that [its docs call a preview](https://cmux.com/docs/nightly/next), and the older app is still offered as [cmux classic](https://cmux.com/classic). NEXT also runs agents as chats, and [new chats start with full access unless you change the permission mode](https://cmux.com/docs/nightly/next/settings).
 
 ### CodeAgentSwarm
 
@@ -5099,7 +5111,7 @@ App | Agents | How it shows waiting sessions | Answer without opening the sessio
 
 ### Paradev
 
-[Paradev, formerly Superset](https://paradev.com/blog/a-new-name), [installs hooks into each agent’s config](https://docs.paradev.com/agent-status) to learn when it starts, finishes or waits for input. A waiting workspace is flagged as needing attention, [lands in the Needs attention column of its board](https://docs.paradev.com/workspaces) and counts toward a badge on the Dock icon. Status works only for agents launched from Paradev, and some agents report finishing but not waiting.
+[Paradev, formerly Superset](https://paradev.com/blog/a-new-name), [installs hooks into each agent’s config](https://docs.paradev.com/agent-status) to learn when it starts, finishes or waits for input. A waiting workspace is flagged as needing attention, [lands in the Needs attention column of its board](https://docs.paradev.com/workspaces) and counts toward a badge on the Dock icon. [In its chat view, for Claude Code, Codex, OpenCode, Antigravity and Pi, you approve or decline with a click](https://docs.paradev.com/chat). Status works only for agents launched from Paradev, and some agents report finishing but not waiting.
 
 ### T3 Code
 
@@ -5297,6 +5309,20 @@ Pane and Agent Session Manager Desktop. Pane shows each request as a card with t
 
 - [Install, Orca docs](https://orca.dev/docs/install)
 
+- [Settings, Orca docs](https://orca.dev/docs/settings)
+
+- [Orca 1.4.312](https://github.com/stablyai/orca/releases/tag/v1.4.312)
+
+- [Chat interface, Paradev docs](https://docs.paradev.com/chat)
+
+- [cmux NEXT, cmux docs](https://cmux.com/docs/nightly/next)
+
+- [cmux classic](https://cmux.com/classic)
+
+- [Notification rings, cmux NEXT docs](https://cmux.com/docs/nightly/next/notifications)
+
+- [NEXT settings, cmux docs](https://cmux.com/docs/nightly/next/settings)
+
 - [Orca licence](https://github.com/stablyai/orca/blob/main/LICENSE)
 
 - [Agent window and session management, Nimbalyst docs](https://nimbalyst.com/docs/session-management/agent-window-and-session-management/)
@@ -5348,8 +5374,6 @@ Pane and Agent Session Manager Desktop. Pane shows each request as a card with t
 - [Claude Code dashboard guide, CodeAgentSwarm’s published source](https://github.com/arturogj92/codeagentswarm-landing/blob/master/content/guides/en/claude-code-dashboard.ts)
 
 - [cmux](https://cmux.com)
-
-- [Notifications, cmux docs](https://cmux.com/docs/notifications)
 
 - [Getting started, cmux docs](https://cmux.com/docs/getting-started)
 
@@ -6207,7 +6231,7 @@ Every usage event carries the app version, the update channel (stable, beta or n
 
 Event | When, and what it adds
 
-Install | The first launch after a yes, once. It says whether Trek was already set up on this computer.
+Install | Once, after a yes. It says whether Trek was already set up on this computer.
 
 App opened | Once on each day Trek runs.
 

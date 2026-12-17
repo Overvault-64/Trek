@@ -49,7 +49,7 @@ Trek is built in Rust on GPUI. Its site is trekdesktop.com and its source is git
 ## Guides
 
 - [Guides](https://trekdesktop.com/guides/): How to run several coding agents at once, by hand and with Trek.
-- [The best apps to run several coding agents at once (2026)](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/): Orca, Emdash, Pane, T3 Code, Trek and 10 more apps that run coding agents at once, scored on seven stated criteria by Trek’s maker. Checked 4 December 2026.
+- [The best apps to run several coding agents at once (2026)](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/): Orca, Emdash, Pane, T3 Code, Trek and 10 more apps that run coding agents at once, scored on seven stated criteria by Trek’s maker. Checked 4 to 16 December 2026.
 - [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/): Who should stay with T3 Code, and which app fits if you leave. Orca, Pane, Paseo, Trek and others, from their own docs on 14 December 2026.
 - [Conductor alternatives with a phone app](https://trekdesktop.com/guides/conductor-alternatives/): Pane, Paseo, T3 Code, Orca and Trek let you follow coding agents from a phone. Who should stay with Conductor, from each app’s own pages on 16 December 2026.
 - [Run Claude Code and Codex side by side](https://trekdesktop.com/guides/claude-code-and-codex-side-by-side/): Run Claude Code and Codex on one project, with two terminals, one AGENTS.md for both and a worktree each, and let one review the other’s plan. Then do it in Trek.
