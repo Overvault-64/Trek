@@ -420,14 +420,25 @@ pub fn deployed_to(dir: &Path) -> Option<String> {
         .next()
 }
 
-/// What to send Muse in its chat. It holds no key: Muse asks for that in its own secure prompt.
+/// What Muse calls itself in its requests, as `message_for_muse` asks.
+const MUSE_USER_AGENT: &str = "Muse-Trek-connector/1.0";
+
+/// What to send Muse in its chat, the first time and after the address or the key changed: Muse
+/// goes on calling a connector it has, at an address or with a key that's dead, until it's told
+/// otherwise. It holds no key: Muse asks for that in its own secure prompt. And it has Muse say
+/// who's calling: Muse's connectors are Python, whose default name Cloudflare turns away before
+/// the Worker runs (a 403, "error code: 1010"), which Muse took for a wrong token.
 pub fn message_for_muse(worker: &str) -> String {
     format!(
-        "Please create a custom connector called Trek.\n\n\
+        "Please create a custom connector called Trek. If you already have one called Trek, \
+         delete it first: its address or its token is old.\n\n\
          - Type: MCP server (Streamable HTTP)\n\
          - URL: {worker}/mcp\n\
-         - Authentication: a bearer token, sent as “Authorization: Bearer <token>”\n\n\
-         Ask me for the token with your secure credentials prompt and keep it in your Secure \
+         - Authentication: a bearer token, sent as “Authorization: Bearer <token>”\n\
+         - Header on every request: “User-Agent: {MUSE_USER_AGENT}”. Cloudflare refuses Python's \
+         default one with a 403 (error code: 1010), whatever the token.\n\n\
+         Ask me for the token afresh with your secure credentials prompt, and don't reuse one you \
+         saved earlier: an old one is refused with a 401. Keep the new one in your Secure \
          Credentials Store. I won't paste it in this chat. Then list the connector's tools."
     )
 }
@@ -1147,6 +1158,20 @@ mod tests {
         let message = message_for_muse("https://trek-muse.example.workers.dev");
         assert!(message.contains("https://trek-muse.example.workers.dev/mcp"));
         assert!(!message.contains(&keys.muse));
+        // Named as Python names itself, every call is turned away before the Worker sees it.
+        assert!(
+            message.contains(
+                "\n- Header on every request: “User-Agent: Muse-Trek-connector/1.0”. Cloudflare refuses"
+            ),
+            "{message}"
+        );
+        // One Muse has from before has a dead address or key: it goes, its token with it.
+        assert!(message.contains("already have one called Trek, delete it first"));
+        assert!(
+            message.contains("don't reuse one you saved earlier"),
+            "{message}"
+        );
+        assert!(!message.contains("  "), "{message}");
     }
 
     /// What wrangler 4.173 wrote of a deploy, of one that failed, and of one it stopped in.
