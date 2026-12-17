@@ -30,15 +30,15 @@ Trek is built in Rust on GPUI. Its site is trekdesktop.com and its source is git
 ## Comparisons
 
 - [Trek compared](https://trekdesktop.com/compare/): Trek beside the apps and terminals people run coding agents in, in one table.
-- [Trek vs the Claude desktop app and agent view](https://trekdesktop.com/compare/claude-code/): Trek, the Claude desktop app and agent view compared on agents, price, worktrees and review. Facts from each product’s own pages, checked 4 December 2026.
-- [Trek vs the Codex app](https://trekdesktop.com/compare/codex-app/): Trek and Codex in the ChatGPT desktop app compared on agents, price, worktrees and review. Facts from each product’s own pages, checked 4 December 2026.
+- [Trek vs the Claude desktop app and agent view](https://trekdesktop.com/compare/claude-code/): Trek, the Claude desktop app and agent view compared on agents, price, worktrees and review. Facts from each product’s own pages, checked 16 December 2026.
+- [Trek vs the Codex app](https://trekdesktop.com/compare/codex-app/): Trek and Codex in the ChatGPT desktop app compared on agents, price, worktrees and review. Facts from each product’s own pages, checked 16 December 2026.
 - [Trek vs Conductor](https://trekdesktop.com/compare/conductor/): How Trek and Conductor differ in agents, platforms, licence, price, worktrees and review. Facts from each product’s own pages, checked 16 December 2026.
-- [Trek vs Paradev (formerly Superset)](https://trekdesktop.com/compare/superset/): Trek and Paradev, formerly Superset, compared on agents, platforms, price, worktrees and review. Facts from each product’s own pages, checked 4 December 2026.
-- [Trek vs Nimbalyst](https://trekdesktop.com/compare/nimbalyst/): Trek and Nimbalyst compared on agents, platforms, price, worktrees and review. Facts from each product’s own pages, checked 4 December 2026.
-- [Trek vs T3 Code](https://trekdesktop.com/compare/t3-code/): How Trek and T3 Code differ in agents, platforms, accounts, worktrees, review and undo. Facts from each product’s own pages, checked 4 December 2026.
-- [Trek vs Orca](https://trekdesktop.com/compare/orca/): How Trek and Orca differ in agents, platforms, permissions, worktrees, review and undo. Facts from each product’s own pages, checked 4 December 2026.
-- [Trek vs cmux and tmux](https://trekdesktop.com/compare/cmux-tmux/): How Trek differs from cmux and tmux, two terminals people run coding agents in. Facts from each product’s own pages, checked 4 December 2026.
-- [Trek vs Vibe Kanban](https://trekdesktop.com/compare/vibe-kanban/): How Trek and Vibe Kanban differ, and where Vibe Kanban stands since its company closed. Facts from each product’s own pages, checked 4 December 2026.
+- [Trek vs Paradev (formerly Superset)](https://trekdesktop.com/compare/superset/): Trek and Paradev, formerly Superset, compared on agents, platforms, price, worktrees and review. Facts from each product’s own pages, checked 16 December 2026.
+- [Trek vs Nimbalyst](https://trekdesktop.com/compare/nimbalyst/): Trek and Nimbalyst compared on agents, platforms, price, worktrees and review. Facts from each product’s own pages, checked 16 December 2026.
+- [Trek vs T3 Code](https://trekdesktop.com/compare/t3-code/): How Trek and T3 Code differ in agents, platforms, accounts, worktrees, review and undo. Facts from each product’s own pages, checked 16 December 2026.
+- [Trek vs Orca](https://trekdesktop.com/compare/orca/): How Trek and Orca differ in agents, platforms, permissions, worktrees, review and undo. Facts from each product’s own pages, checked 16 December 2026.
+- [Trek vs cmux and tmux](https://trekdesktop.com/compare/cmux-tmux/): How Trek differs from cmux and tmux, two terminals people run coding agents in. Facts from each product’s own pages, checked 16 December 2026.
+- [Trek vs Vibe Kanban](https://trekdesktop.com/compare/vibe-kanban/): How Trek and Vibe Kanban differ, and where Vibe Kanban stands since its company closed. Facts from each product’s own pages, checked 16 December 2026.
 
 ## Guides
 
