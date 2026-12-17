@@ -107,21 +107,18 @@ impl Composer {
         {
             return;
         }
-        let Some(Queued { text, images, from }) = self
+        let Some(original) = self
             .workspace
             .update(cx, |ws, cx| ws.queue_take(thread, ix, cx))
         else {
             return;
         };
+        let (text, images) = (original.text.clone(), original.images.clone());
         let draft = self.take_written(cx);
         self.queue_edit = Some(QueueEdit {
             thread: thread.to_string(),
             ix,
-            original: Queued {
-                text: text.clone(),
-                images: images.clone(),
-                from,
-            },
+            original,
             draft,
             asks: (self.consult.clone(), self.restate),
         });
