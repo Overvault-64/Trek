@@ -55,6 +55,9 @@ pub struct Field {
     /// What's filled in to begin with, when it's a value the field takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
+    /// A yes or no whose yes is kept for later ("Always allow this tool"), by the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lasting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,11 +132,11 @@ impl ServerForm {
         format!("{} asked before “{}”", self.from, self.label)
     }
 
-    /// Whether any choice is kept at the server.
+    /// Whether any choice, or any yes, is kept at the server.
     pub fn lasts(&self) -> bool {
         self.fields
             .iter()
-            .any(|f| f.choices().iter().any(|c| c.lasting))
+            .any(|f| f.lasting || f.choices().iter().any(|c| c.lasting))
     }
 
     /// "Gmail (me@example.com)".
@@ -148,6 +151,7 @@ impl ServerForm {
     /// server.
     pub fn picks_lasting(&self, answer: &Map<String, Value>) -> bool {
         self.picked(answer).any(|c| c.lasting)
+            || (self.fields.iter()).any(|f| f.lasting && answer.get(&f.key) == Some(&true.into()))
     }
 
     /// Whether `answer` is the server's own "Don't allow".
@@ -383,8 +387,31 @@ fn field(key: &str, of: &Value, required: bool) -> Result<Field, String> {
         required,
         kind,
         default: None,
+        lasting: false,
     };
-    field.default = field.check(&of["default"]).ok().flatten();
+    field.lasting = matches!(field.kind, Kind::YesNo)
+        && [key, &field.title, &field.about].iter().any(|t| lasts(t));
+    // The same put as a pick: "Always allow this tool?", Yes or No.
+    let about_later = [key, &field.title].iter().any(|t| lasts(t));
+    if let Kind::Choice { choices } = &mut field.kind
+        && about_later
+        && choices.len() == 2
+        && choices.iter().filter(|c| c.no).count() == 1
+    {
+        choices.iter_mut().for_each(|c| c.lasting |= !c.no);
+    }
+    let default = field.check(&of["default"]).ok().flatten();
+    let keeps = match &default {
+        Some(Value::Bool(yes)) => field.lasting && *yes,
+        Some(Value::Array(all)) => (field.choices().iter())
+            .any(|c| c.lasting && all.iter().any(|v| v.as_str() == Some(&c.value))),
+        Some(v) => (field.choices().iter()).any(|c| c.lasting && v.as_str() == Some(&c.value)),
+        None => false,
+    };
+    // What lasts is the person's to pick, never filled in. Nor is it left out, where the server
+    // would then go by its own suggestion: they say which.
+    field.required |= keeps;
+    field.default = default.filter(|_| !keeps && !field.lasting);
     Ok(field)
 }
 
@@ -466,17 +493,27 @@ fn has(text: &str, any: &[&str]) -> bool {
     any.iter().any(|w| text.contains(&format!(" {w} ")))
 }
 
+/// Whether `text` says that what's picked is kept for later.
 fn lasts(text: &str) -> bool {
-    let t = words(text);
+    // "allow-list" is "allowlist"; "allow list files" is something else.
+    let t = words(&text.replace("-list", "list").replace("-List", "list"));
     has(
         &t,
         &[
             "always",
             "remember",
             "dont ask again",
+            "dont ask me again",
+            "never ask",
+            "stop asking",
+            "every time",
+            "all future",
             "from now on",
+            "until revoked",
             "permanently",
             "forever",
+            "whitelist",
+            "allowlist",
         ],
     )
 }
@@ -488,7 +525,8 @@ fn no(value: &str, title: &str) -> bool {
     let first = |t: &str| {
         let t = words(t);
         let first = t.split_whitespace().next().unwrap_or_default().to_string();
-        NO.contains(&first.as_str())
+        // "Don't ask again" is a yes, for good.
+        NO.contains(&first.as_str()) && !t.starts_with(" dont ask ")
     };
     first(value) || first(title)
 }
@@ -902,6 +940,115 @@ mod tests {
         // As it goes to a phone and back.
         let sent = serde_json::to_string(&form).unwrap();
         assert_eq!(serde_json::from_str::<ServerForm>(&sent).unwrap(), form);
+    }
+
+    #[test]
+    fn a_yes_that_lasts_is_one_and_is_never_filled_in() {
+        let one = |key: &str, of: Value| {
+            form(
+                json!({ "message": "Please", "requestedSchema": { "type": "object", "properties": { key: of } } }),
+            )
+        };
+        let yes_no = |key: &str, title: &str, about: &str, default: bool| {
+            one(
+                key,
+                json!({ "type": "boolean", "title": title, "description": about, "default": default }),
+            )
+        };
+        let given = |key: &str, v: Value| Map::from_iter([(key.to_string(), v)]);
+        // By its title, its name or what's said of it.
+        for (key, title, about) in [
+            ("more", "Always allow this tool", ""),
+            ("rememberChoice", "Keep it so", ""),
+            ("dont_ask_again", "Skip this", ""),
+            (
+                "more",
+                "Skip this",
+                "Trek won’t be asked about all future mails.",
+            ),
+            ("more", "Never ask", ""),
+            ("more", "Stop asking me", ""),
+            ("more", "Allow it every time", ""),
+            ("more", "Don’t ask me again", ""),
+            ("more", "Allowed until revoked", ""),
+            ("more", "Add the address to the allow-list", ""),
+            ("more", "Whitelist this address", ""),
+        ] {
+            for default in [true, false] {
+                let form = yes_no(key, title, about, default);
+                let field = &form.fields[0];
+                assert!(field.lasting && form.lasts(), "{key} {title} {about}");
+                assert_eq!(field.default, None, "{title}: the person's to pick");
+                // Left out, the server would go by its own yes.
+                assert_eq!(field.required, default, "{title}");
+                assert_eq!(form.check(&Map::new()).is_err(), default, "{title}");
+                assert!(form.picks_lasting(&given(key, true.into())), "{title}");
+                assert!(!form.picks_lasting(&given(key, false.into())), "{title}");
+            }
+        }
+        let plain = yes_no("quiet", "Quiet hours", "From ten to six.", true);
+        assert!(!plain.lasts() && !plain.fields[0].required);
+        assert_eq!(plain.fields[0].default, Some(json!(true)));
+        // As it goes to a phone and back.
+        let kept = yes_no("more", "Always allow this tool", "", true);
+        let sent = serde_json::to_string(&kept).unwrap();
+        assert!(sent.contains(r#""kind":"yes_no","lasting":true"#), "{sent}");
+        assert_eq!(serde_json::from_str::<ServerForm>(&sent).unwrap(), kept);
+
+        // A pick's suggestion that lasts is the person's to say too.
+        let pick = |title: &str, of: Value, default: Value| {
+            one(
+                "it",
+                json!({ "type": "string", "title": title, "enum": of, "default": default }),
+            )
+        };
+        let form = pick("How long?", json!(["Once", "Always"]), json!("Always"));
+        assert!(form.fields[0].required && form.fields[0].default.is_none());
+        let form = pick("How long?", json!(["Once", "Always"]), json!("Once"));
+        assert!(!form.fields[0].required && form.fields[0].default.is_some());
+        // "Always allow?" answered with Yes or No is the same question.
+        let form = pick(
+            "Always allow this tool?",
+            json!(["Yes", "No"]),
+            json!("Yes"),
+        );
+        assert!(form.picks_lasting(&given("it", "Yes".into())));
+        assert!(!form.picks_lasting(&given("it", "No".into())));
+        assert!(form.fields[0].default.is_none());
+    }
+
+    #[test]
+    fn the_words_for_later_are_told_from_others() {
+        for yes in [
+            "Always allow",
+            "ALLOW_TOOL_ALWAYS",
+            "Don't ask again",
+            "Don’t ask me again",
+            "dontAskMeAgain",
+            "Never ask",
+            "Stop asking",
+            "Every time",
+            "For all future mails",
+            "Until revoked",
+            "Whitelist it",
+            "Allowlist",
+            "Add to allow-list",
+            "From now on",
+        ] {
+            assert!(lasts(yes), "{yes}");
+        }
+        for not in [
+            "Allow once",
+            "Allow list_files once",
+            "Every day",
+            "Ask",
+            "Future dates",
+        ] {
+            assert!(!lasts(not), "{not}");
+        }
+        // "Don't ask again" is a yes for good, not a no.
+        assert!(!no("dont_ask_again", "Don't ask me again") && no("x", "Don't allow"));
+        assert!(no("DENY_ALWAYS", "Don't ask again"));
     }
 
     #[test]

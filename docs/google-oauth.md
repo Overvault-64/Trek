@@ -81,7 +81,10 @@ HTTP 400 and -32021, which is all Trek got until 0.4.82.
   ([MOBILE.md](MOBILE.md), "What a server asks"). Full access, rules, bots, other threads and tools
   have no way to it. Trek's own approval comes first, as before; both can come for one call.
 - **Always allow** is kept at Google, not in Trek. Trek's setting for what a phone may allow holds
-  for it too.
+  for it too. A yes-or-no field that lasts counts as one, and is never filled in.
+- **A yes is for what was read.** Every question has a random id, never used again, so a card left
+  up on another device can't answer a later one. It's for the account the card named, too: signed
+  in to another while it waited, nothing is sent and the agent is told why.
 - **A yes** sends the same call again, to the letter, with Google's `requestState` untouched, once.
   A line that drops after that is told as unsure, never tried again. A question that ran out (Google
   keeps one for 7 days) or a changed call is asked anew.

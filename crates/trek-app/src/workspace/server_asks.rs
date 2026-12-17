@@ -25,6 +25,7 @@ use trek_agents::Prompt;
 use trek_agents::mcp_remote::{self, Answer, Asks, Failed, Target};
 use trek_core::orchestrate::{Outcome, Report};
 use trek_core::server_form::{self, ServerForm};
+use trek_core::settings::McpServerConfig;
 use trek_core::store::{WaitKind, WaitOutcome};
 use trek_core::{AgentId, RunState};
 
@@ -57,6 +58,11 @@ fn waits_out(agent: &AgentId) -> bool {
         agent,
         AgentId::ClaudeCode | AgentId::Codex | AgentId::Direct(_)
     )
+}
+
+/// The account a connection is signed in to, as its card names it.
+fn account_of(config: &McpServerConfig) -> Option<String> {
+    Some(config.signed_in_as.trim().to_string()).filter(|a| !a.is_empty())
 }
 
 /// Something for the workspace to do, from a call on its way.
@@ -318,7 +324,7 @@ impl Workspace {
     pub(super) fn person_for(
         &self,
         thread: &str,
-        config: &trek_core::settings::McpServerConfig,
+        config: &McpServerConfig,
         tool: &str,
         arguments: &Value,
         reply: async_channel::Sender<Reply>,
@@ -326,7 +332,7 @@ impl Workspace {
         static N: AtomicU64 = AtomicU64::new(1);
         let agent = &self.thread(thread)?.agent;
         let listed = trek_core::mcp_catalog::of(config).map(|e| e.name.to_string());
-        let account = Some(config.signed_in_as.trim().to_string()).filter(|a| !a.is_empty());
+        let account = account_of(config);
         Some(Person {
             call: N.fetch_add(1, Ordering::Relaxed),
             thread: thread.to_string(),
@@ -394,8 +400,7 @@ impl Workspace {
             let _ = told.try_send(Told::Gone);
             return;
         }
-        static N: AtomicU64 = AtomicU64::new(0);
-        let request_id = format!("{ASK_PREFIX}{}", N.fetch_add(1, Ordering::Relaxed) + 1);
+        let request_id = super::permission_requests::new_id(ASK_PREFIX);
         let first = !person.asked.swap(true, Ordering::Relaxed);
         // What the agent hears if Trek closes now.
         self.hold_word(
@@ -705,8 +710,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The person's yes is about to be sent. `Err`: it isn't, as the connection or what it may
-    /// be used for went while the card was up.
+    /// The person's yes is about to be sent. `Err`: it isn't, as the connection, its account or
+    /// what it may be used for went while the card was up.
     fn server_call_goes(&mut self, call: u64) -> Result<(), String> {
         let Some(person) = self.server_calls.get(&call).map(|c| c.person.clone()) else {
             return Err("Nothing was done.".into());
@@ -716,14 +721,26 @@ impl Workspace {
             server,
             tool,
             from,
+            account,
             ..
         } = &person;
         let on = (self.settings.tools.mcp_servers.iter())
             .find(|s| s.name == *server)
-            .is_some_and(|s| self.for_agents(s) && s.tool_on(tool));
-        if !on {
+            .filter(|s| self.for_agents(s) && s.tool_on(tool));
+        let Some(on) = on else {
             return Err(format!(
                 "{from}, or its {tool}, was switched off while the question waited. Nothing was done."
+            ));
+        };
+        // Its token is looked up as it's sent: the yes was for the account the card named.
+        let now = account_of(on);
+        let same = |a: &Option<String>| a.as_deref().map(str::to_lowercase);
+        if same(&now) != same(account) {
+            let named = |a: &Option<String>, none: &str| a.clone().unwrap_or_else(|| none.into());
+            return Err(format!(
+                "The person said yes for {}, and {from} is now signed in to {}. Nothing was done.",
+                named(account, "an account Trek couldn't name"),
+                named(&now, "one Trek can't name"),
             ));
         }
         if let Some(b) = self.thread_bot(thread)

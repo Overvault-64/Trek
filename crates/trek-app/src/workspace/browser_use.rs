@@ -8,7 +8,6 @@ use crate::ipc::{Call, Reply};
 use crate::panels::browser::AgentCall;
 use gpui_kit::Context;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use trek_agents::{Decision, McpServer};
 use trek_core::RunState;
@@ -232,8 +231,7 @@ impl Workspace {
         after_turn: bool,
         cx: &mut Context<Self>,
     ) -> (String, async_channel::Receiver<Decision>) {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let id = format!("{prefix}{}", N.fetch_add(1, Ordering::Relaxed) + 1);
+        let id = super::permission_requests::new_id(prefix);
         let (tx, rx) = async_channel::bounded(1);
         let Some(live) = self.live.get_mut(thread) else {
             let _ = tx.try_send(Decision::Deny);

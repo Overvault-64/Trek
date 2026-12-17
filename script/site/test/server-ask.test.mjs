@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answer, asking, buttons, complete, picksLasting, shown, suggested, tidied } from '../../../site/remote/js/server-words.js';
+import { CLICK_GUARD, answer, asking, buttons, complete, lasts, picksLasting, shown, suggested, takesClicks, tidied } from '../../../site/remote/js/server-words.js';
 import { serve } from '../serve.mjs';
 import { findChrome, openChrome } from './browser.mjs';
 
@@ -51,6 +51,25 @@ test('a choice the server keeps is never filled in, and only what was asked for 
   assert.equal(picksLasting(form, { ok: 'once' }), false);
 });
 
+test('a yes that lasts is never filled in and is told apart', () => {
+  const form = ask([
+    { key: 'always', title: 'Always allow this tool', required: true, kind: 'yes_no', default: true, lasting: true },
+    { key: 'quiet', title: 'Quiet', kind: 'yes_no', default: true },
+  ]).form;
+  assert.ok(lasts(form) && lasts(ask([choice]).form) && !lasts(ask([form.fields[1]]).form));
+  assert.deepEqual(suggested(form), { quiet: true });
+  assert.equal(complete(form, suggested(form)), false);
+  assert.equal(complete(form, { always: false }), true);
+  assert.equal(picksLasting(form, { always: true }), true);
+  assert.equal(picksLasting(form, { always: false, quiet: true }), false);
+});
+
+test('a card that has just come up takes no click', () => {
+  assert.equal(CLICK_GUARD, 400, 'as the computer has it');
+  assert.equal(takesClicks(1000, 1399), false);
+  assert.equal(takesClicks(1000, 1400), true);
+});
+
 const chrome = findChrome();
 
 test('the card has the choices that came and sends one', { skip: !chrome && 'no Chrome here', timeout: 120_000 }, async (t) => {
@@ -72,8 +91,24 @@ test('the card has the choices that came and sends one', { skip: !chrome && 'no 
   await page.run(`location.assign('/remote/?demo')`);
   await until('the thread is listed', `document.body.innerText.includes('Gmail asks before “send message”')`);
   assert.ok(!(await page.run(`document.body.innerText.includes('this Mac')`)));
+  // The second click of two lands on the card as it comes up, and answers nothing.
+  await page.run(`new MutationObserver((_, watch) => {
+    const yes = [...document.querySelectorAll('.card.server button')].find((b) => b.textContent.trim() === 'Allow once');
+    if (yes) { watch.disconnect(); window.early = true; yes.click(); }
+  }).observe(document.body, { childList: true, subtree: true })`);
   await page.run(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Book the huts')).click()`);
-  await until('the card', `!!document.querySelector('.card.server')`);
+  await until('the card', `!!document.querySelector('.card.server') && window.early`);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(await page.run(`!!document.querySelector('.card.server')`), true, 'still asking');
+  assert.ok(!(await page.run(`document.body.innerText.includes('Gmail asked before')`)));
+
+  // What the box doesn't show at once is said to be there.
+  const hint = `document.querySelector('.card.server').innerText.includes('There’s more: scroll to read it all')`;
+  const tall = (height) => page.run(`document.querySelector('.card.server pre.detail').style.maxHeight = '${height}px'`);
+  await tall(2000);
+  await until('all of it in view', `!${hint}`);
+  await tall(40);
+  await until('more to read', hint);
   assert.deepEqual(await page.run(`[...document.querySelectorAll('.card.server button')].map((b) => b.textContent.trim())`), ['Don’t allow', 'Always allow for these recipients', 'Allow once']);
   const words = await page.run(`document.querySelector('.card.server').innerText`);
   for (const said of ['maya@example.com', 'To: huts@example.com', 'is kept at Gmail, not in Trek']) assert.ok(words.includes(said), said);

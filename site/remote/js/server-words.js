@@ -32,16 +32,24 @@ export function buttons(form) {
   return only?.kind === 'choice' && !more.length && only.choices.length <= 8 ? only : null;
 }
 
+/** Whether any choice, or any yes, is kept at the server. */
+export const lasts = (form) => (form.fields || []).some((f) => f.lasting || (f.choices || []).some((c) => c.lasting));
+
 /** Whether `given` picks anything the server would keep for later. */
 export function picksLasting(form, given) {
-  return (form.fields || []).some((f) => (f.choices || []).some((c) => c.lasting && [given?.[f.key]].flat().includes(c.value)));
+  return (form.fields || []).some((f) => (f.lasting && given?.[f.key] === true) || (f.choices || []).some((c) => c.lasting && [given?.[f.key]].flat().includes(c.value)));
 }
+
+/** A card that has only just come up takes no click yet: it may have come up under one meant for
+ * what was there before, such as the first of two questions. (The computer's `CLICK_GUARD`.) */
+export const CLICK_GUARD = 400;
+export const takesClicks = (up, now) => now - up >= CLICK_GUARD;
 
 /** What's filled in to begin with: the server's suggestions, but never a choice it would keep. */
 export function suggested(form) {
   const out = {};
   for (const f of buttons(form) ? [] : form.fields || []) {
-    if (f.default != null && !picksLasting(form, { [f.key]: f.default })) out[f.key] = f.default;
+    if (f.default != null && !f.lasting && !picksLasting(form, { [f.key]: f.default })) out[f.key] = f.default;
   }
   return out;
 }

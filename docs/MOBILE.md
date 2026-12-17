@@ -1154,14 +1154,19 @@ person before it does what an agent called it for: Google's do, before they bin,
 `server`: the request and the form as it came, read once by the computer (`trek_core::server_form`).
 
 ```json
-{"id":"01J…","title":"Tidy the inbox","needs":{"kind":"question","text":"Gmail asks before “trash thread”. Answer it on this Mac."},"server":{"request_id":"trek-server-ask-3","lasting":false,"form":{"from":"Gmail","account":"maya@example.com","tool":"trash_thread","label":"trash thread","message":"Move “Hut newsletter” to the bin?","fields":[{"key":"approval_choice","title":"Allow Trek to use trash_thread?","required":true,"kind":"choice","choices":[{"value":"ALLOW_ONCE","title":"Allow once"},{"value":"DENY_ONCE","title":"Don't allow","no":true}]}]}}}
-{"type":"answer","id":"23","thread_id":"01J…","request_id":"trek-server-ask-3","response":{"kind":"server","answer":{"approval_choice":"ALLOW_ONCE"}}}
-{"type":"answer","id":"24","thread_id":"01J…","request_id":"trek-server-ask-3","response":{"kind":"server"}}
+{"id":"01J…","title":"Tidy the inbox","needs":{"kind":"question","text":"Gmail asks before “trash thread”. Answer it on this Mac."},"server":{"request_id":"trek-server-ask-5b0c…","lasting":false,"form":{"from":"Gmail","account":"maya@example.com","tool":"trash_thread","label":"trash thread","message":"Move “Hut newsletter” to the bin?","fields":[{"key":"approval_choice","title":"Allow Trek to use trash_thread?","required":true,"kind":"choice","choices":[{"value":"ALLOW_ONCE","title":"Allow once"},{"value":"DENY_ONCE","title":"Don't allow","no":true}]}]}}}
+{"type":"answer","id":"23","thread_id":"01J…","request_id":"trek-server-ask-5b0c…","response":{"kind":"server","answer":{"approval_choice":"ALLOW_ONCE"}}}
+{"type":"answer","id":"24","thread_id":"01J…","request_id":"trek-server-ask-5b0c…","response":{"kind":"server"}}
 ```
 
+- A `request_id` is random and never used again, not even after the computer's Trek starts anew: a
+  card that was left up can't answer another question.
 - A field's `kind` is `text` (with a `format`: `email`, `uri`, `date`, `date-time`), `number`
   (`whole`), `yes_no`, `choice` or `several`; `choices` have `lasting` where the server would keep
   it for later and `no` where it says no. A form with one choice alone is a row of buttons.
+- A `yes_no` with `lasting` is kept when it's yes ("Always allow this tool"). What lasts has no
+  `default`: the person picks it, and where the server suggested it, they have to say which.
+- A card that has been up for less than 0.4 s takes no tap: it may be meant for the one before.
 - `message` is someone else's words: shown plain, never as Markdown, with nothing in it that acts.
 - `lasting` on the request says whether an "always" may be picked from here: the same setting that
   lets a phone allow for a whole session (Settings › Phone). On the iPhone it also wants Face ID.

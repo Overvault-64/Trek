@@ -10,6 +10,15 @@ nonisolated struct ServerAsk: Codable, Hashable {
     var form: ServerForm = ServerForm()
     /// Whether a choice the server keeps may be picked from here (the Mac's Settings › Phone).
     var lasting: Bool = false
+
+    /// A card that has only just come up takes no tap yet: it may have come up under one meant for
+    /// what was there before, such as the first of two questions. (The Mac's `CLICK_GUARD`.)
+    static let tapGuard: Duration = .milliseconds(400)
+
+    /// Whether a card up since `up` takes a tap.
+    static func takesTaps(up: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Bool {
+        up.map { $0.duration(to: now) >= tapGuard } ?? false
+    }
 }
 
 /// `trek_core::server_form::ServerForm`.
@@ -35,14 +44,22 @@ nonisolated struct ServerForm: Codable, Hashable {
         return (fields[0], fields[0].choices)
     }
 
-    /// Whether any choice is kept at the server.
-    var lasts: Bool { fields.contains { $0.choices.contains(where: \.lasting) } }
+    /// Whether any choice, or any yes, is kept at the server.
+    var lasts: Bool { fields.contains { $0.lasting || $0.choices.contains(where: \.lasting) } }
+
+    /// Whether `given` picks anything the server would keep for later.
+    func picksLasting(_ given: [String: ServerValue]) -> Bool {
+        fields.contains { f in
+            guard let v = given[f.key] else { return false }
+            return (f.lasting && v == .yes(true)) || f.choices.contains { $0.lasting && v.has($0.value) }
+        }
+    }
 
     /// What's filled in to begin with: the server's suggestions, but never a choice it would keep.
     var suggested: [String: ServerValue] {
         guard buttons == nil else { return [:] }
         return fields.reduce(into: [:]) { out, f in
-            guard let d = f.default, !f.choices.contains(where: { $0.lasting && d.has($0.value) }) else { return }
+            guard let d = f.default, !f.lasting, !picksLasting([f.key: d]) else { return }
             out[f.key] = d
         }
     }
@@ -77,6 +94,8 @@ nonisolated struct ServerField: Codable, Hashable {
     var whole: Bool = false
     var format: String? = nil
     var `default`: ServerValue? = nil
+    /// A yes or no whose yes is kept for later, by the server.
+    var lasting: Bool = false
 }
 
 nonisolated struct ServerChoice: Codable, Hashable {
@@ -189,6 +208,7 @@ nonisolated extension ServerField {
         whole = try c.decodeIfPresent(Bool.self, forKey: .whole) ?? false
         format = try c.decodeIfPresent(String.self, forKey: .format)
         `default` = try? c.decodeIfPresent(ServerValue.self, forKey: .default)
+        lasting = try c.decodeIfPresent(Bool.self, forKey: .lasting) ?? false
     }
 }
 
