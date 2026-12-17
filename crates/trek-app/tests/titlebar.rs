@@ -216,13 +216,10 @@ fn a_long_title_is_cut_short_and_the_buttons_after_it_stay_in_the_window() {
                     "{control} ends inside a window {width} wide"
                 );
             }
-            let next = if cfg!(windows) {
-                "settle"
-            } else {
-                "thread-menu"
-            };
+            // Settle is the first of them on Windows, the last elsewhere.
+            let next = x(&trek, cx, "thread-menu").min(x(&trek, cx, "settle"));
             assert!(
-                right(&trek, cx, "title-text") <= x(&trek, cx, next),
+                right(&trek, cx, "title-text") <= next,
                 "the title ends before the buttons, {width} wide"
             );
         }
