@@ -124,6 +124,33 @@ struct ServerAskTests {
         #expect(form.answer(["bunks": .text("three")]) == ["bunks": .text("three")], "the Mac says what's wrong with it")
     }
 
+    /// "Always allow this tool", Yes or No: its yes is as lasting as a choice that says so.
+    @Test func aYesThatLastsIsNeverFilledInAndIsToldApart() throws {
+        let ask = try read("""
+        {"request_id":"trek-server-ask-a","lasting":false,"form":{"from":"Huts","tool":"book","label":"book","message":"Book it?","fields":[
+          {"key":"always","title":"Always allow this tool","required":true,"kind":"yes_no","default":true,"lasting":true},
+          {"key":"quiet","title":"Quiet","kind":"yes_no","default":true}]}}
+        """)
+        #expect(ask.form.lasts)
+        #expect(ask.form.suggested == ["quiet": .yes(true)])
+        #expect(!ask.form.complete(ask.form.suggested))
+        #expect(ask.form.complete(["always": .yes(false)]))
+        #expect(ask.form.picksLasting(["always": .yes(true)]))
+        #expect(!ask.form.picksLasting(["always": .yes(false), "quiet": .yes(true)]))
+        let one = try read().form
+        #expect(one.picksLasting(["approval_choice": .text("ALLOW_TOOL_ALWAYS")]))
+        #expect(!one.picksLasting(["approval_choice": .text("ALLOW_ONCE")]))
+    }
+
+    /// The second tap of two doesn't answer the question that took the first one's place.
+    @Test func aCardThatHasJustComeUpTakesNoTap() {
+        let up = ContinuousClock.now
+        #expect(!ServerAsk.takesTaps(up: nil))
+        #expect(!ServerAsk.takesTaps(up: up, now: up))
+        #expect(!ServerAsk.takesTaps(up: up, now: up + .milliseconds(399)))
+        #expect(ServerAsk.takesTaps(up: up, now: up + .milliseconds(400)))
+    }
+
     private func notice(_ id: String, _ text: String) -> Block {
         Block(id: id, itemID: id, kind: .notice(text), version: 0, count: 1)
     }

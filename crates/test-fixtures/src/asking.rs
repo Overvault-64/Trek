@@ -165,12 +165,13 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The tools, and whether each asks first.
-const TOOLS: [(&str, &str); 11] = [
+const TOOLS: [(&str, &str); 12] = [
     ("search", "Find events"),
     ("get_event", "Read an event"),
     ("delete_event", "Delete an event"),
     ("send_message", "Send a message to somebody"),
     ("book_room", "Book a room"),
+    ("book_again", "Book the same room"),
     ("two_things", "Two questions at once"),
     ("one_then_another", "A question, then another"),
     ("sign_in", "Asks for a password"),
@@ -289,10 +290,10 @@ fn answer(books: &mut Books, head: &str, msg: &Value) -> Said {
                         json!({ "second": sure("And the series?", false) }),
                     ),
                     "one_then_another" if given["second"]["action"] == "accept" => did(books),
-                    "book_room" => {
+                    "book_room" | "book_again" => {
                         books
                             .done
-                            .push(format!("book_room {}", given["room"]["content"]));
+                            .push(format!("{name} {}", given["room"]["content"]));
                         ok(text("Booked", false))
                     }
                     _ if first["action"] != "accept"
@@ -327,6 +328,10 @@ fn answer(books: &mut Books, head: &str, msg: &Value) -> Said {
                     "room": { "type": "string", "title": "Room", "oneOf": [{ "const": "attic", "title": "The attic" }, { "const": "hall", "title": "The hall" }] },
                     "quiet": { "type": "boolean", "title": "Quiet hours", "default": true },
                 }), &["contact", "room"]) })),
+                // A form whose suggestion would be kept.
+                "book_again" => books.ask(id, &call, json!({ "room": form("The same room as last week?", json!({
+                    "always": { "type": "boolean", "title": "Always allow this tool", "default": true },
+                }), &[]) })),
                 "sign_in" => books.ask(id, &call, json!({ "in": form("Sign in again", json!({ "password": { "type": "string", "title": "Password" } }), &["password"]) })),
                 "open_page" => books.ask(id, &call, json!({ "page": { "method": "elicitation/create", "params": { "mode": "url", "url": "https://example.com", "message": "Finish there", "elicitationId": "1" } } })),
                 "come_again" => books.ask(id, &call, Value::Null),

@@ -15,6 +15,7 @@ struct ServerAskCard: View {
     @State private var expanded = false
     @State private var messageHeight: CGFloat = 0
     @State private var felt = 0
+    @State private var up: ContinuousClock.Instant?
     @FocusState private var typing: String?
 
     private var form: ServerForm { ask.form }
@@ -57,7 +58,10 @@ struct ServerAskCard: View {
                                  : "An “always” choice is kept at \(form.from), not in Trek. It’s made on \(link?.name ?? "your computer").")
             }
         }
-        .onAppear { given = form.suggested }
+        .onAppear {
+            given = form.suggested
+            up = .now
+        }
         .sensoryFeedback(.impact(weight: .medium), trigger: felt)
         .onChange(of: typing) { if let typing { scroller?.reveal(fieldID(typing)) } }
         .accessibilityIdentifier("server-ask-card")
@@ -177,6 +181,7 @@ struct ServerAskCard: View {
         case .yesNo:
             HStack(spacing: 8) {
                 row("Yes", on: given[field.key] == .yes(true), several: false) { given[field.key] = .yes(true) }
+                    .disabled(field.lasting && !ask.lasting)
                 row("No", on: given[field.key] == .yes(false), several: false) { given[field.key] = .yes(false) }
             }
         case .choice, .several:
@@ -239,9 +244,9 @@ struct ServerAskCard: View {
 
     /// A choice the server keeps needs the phone's owner, as "Allow for this session" does.
     private func send(_ answer: [String: ServerValue]?) {
+        guard ServerAsk.takesTaps(up: up) else { return }
         note = nil
-        let lasting = form.fields.contains { f in f.choices.contains { $0.lasting && answer?[f.key]?.has($0.value) == true } }
-        guard lasting else { return go(answer) }
+        guard form.picksLasting(answer ?? [:]) else { return go(answer) }
         sending = true
         Task {
             let result = await DeviceOwner.confirm("Let \(form.from) do this without asking again.")

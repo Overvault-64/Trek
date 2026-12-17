@@ -2,11 +2,11 @@
 // message as its own plain words, and exactly the choices or fields that came. The answer is the
 // person's, sent once to the computer, which checks it.
 
-import { useState } from '../vendor/hooks.mjs';
+import { useLayoutEffect, useRef, useState } from '../vendor/hooks.mjs';
 import { html, Icon } from './ui.js';
 import * as app from './model.js';
 import { refusal } from './secret-words.js';
-import { answer, buttons, complete, picksLasting, suggested, title } from './server-words.js';
+import { answer, buttons, complete, lasts, picksLasting, suggested, takesClicks, title } from './server-words.js';
 
 const INPUTS = { email: 'email', uri: 'url', date: 'date' };
 
@@ -16,12 +16,13 @@ export function ServerCard({ row, ask }) {
   const [given, setGiven] = useState(() => suggested(form));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [up] = useState(() => performance.now());
   const machine = state.machine?.name || 'your computer';
   const off = busy || state.status !== 'online';
   const pick = buttons(form);
-  const lasts = (form.fields || []).some((f) => (f.choices || []).some((c) => c.lasting));
 
   const send = async (values) => {
+    if (!takesClicks(up, performance.now())) return;
     if (values && picksLasting(form, values) && !confirm(`Let ${form.from} do this without asking again? It keeps that itself.`)) return;
     setBusy(true);
     setNote('');
@@ -48,7 +49,7 @@ export function ServerCard({ row, ask }) {
     <div class="card-head"><${Icon} name="shield" size="s" /><span class="grow" title=${form.tool}>${title(form)}</span></div>
     ${form.account && html`<p class="muted">${form.account}</p>`}
     ${form.again && html`<p class="muted">${form.from} asks again: what it asked before ran out, or it has more to ask.</p>`}
-    ${form.message && html`<pre class="detail">${form.message}</pre>`}
+    ${form.message && html`<${Message} text=${form.message} />`}
     ${(form.fields || []).map(
       (f) => html`<div class="server-field" key=${f.key}>
         <div class="server-name" id=${`${ask.request_id}-${f.key}`}>${f.title}${!f.required && !pick ? ' (optional)' : ''}</div>
@@ -62,8 +63,23 @@ export function ServerCard({ row, ask }) {
         ? html`${noes.length ? noes.map((c) => button(c)) : cancel} ${pick.choices.filter((c) => !c.no && c !== main).map((c) => button(c))} ${main && button(main, true)}`
         : html`${cancel}<button class="btn primary" type="button" disabled=${off || !complete(form, given)} onClick=${() => send(answer(form, given))}>${form.fields?.length ? 'Answer' : 'Continue'}</button>`}
     </div>
-    ${lasts && html`<p class="muted server-kept">An “always” choice is kept at ${form.from}, not in Trek.${ask.lasting ? '' : ` It’s made on ${machine}.`}</p>`}
+    ${lasts(form) && html`<p class="muted server-kept">An “always” choice is kept at ${form.from}, not in Trek.${ask.lasting ? '' : ` It’s made on ${machine}.`}</p>`}
   </div>`;
+}
+
+/** The server's words, and that there's more of them than the box shows. */
+function Message({ text }) {
+  const box = useRef(null);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const look = () => setMore(box.current.scrollHeight > box.current.clientHeight + 1);
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(box.current);
+    return () => watch.disconnect();
+  }, [text]);
+  return html`<pre class="detail" ref=${box}>${text}</pre>
+    ${more && html`<p class="muted server-more">There’s more: scroll to read it all</p>`}`;
 }
 
 function Takes({ field: f, id, value, lasting, disabled, set }) {
@@ -71,7 +87,7 @@ function Takes({ field: f, id, value, lasting, disabled, set }) {
     return html`<input class="input" type=${INPUTS[f.format] || 'text'} inputmode=${f.kind === 'number' ? 'decimal' : undefined} autocomplete="off" aria-labelledby=${id} value=${value ?? ''} disabled=${disabled} onInput=${(e) => set(e.target.value)} />`;
   }
   const several = f.kind === 'several';
-  const choices = f.kind === 'yes_no' ? [{ value: true, title: 'Yes' }, { value: false, title: 'No' }] : f.choices;
+  const choices = f.kind === 'yes_no' ? [{ value: true, title: 'Yes', lasting: f.lasting }, { value: false, title: 'No' }] : f.choices;
   const has = (v) => (several ? (value || []).includes(v) : value === v);
   const toggle = (v) => set(!several ? v : has(v) ? value.filter((x) => x !== v) : [...(value || []), v]);
   return html`<div role="group" aria-labelledby=${id}>

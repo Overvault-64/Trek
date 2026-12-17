@@ -682,6 +682,143 @@ fn a_general_form_is_filled_in_and_checked() {
     });
 }
 
+/// A yes that the server would keep is never filled in, and one left out isn't a yes by the
+/// server's own suggestion: the person says which, and from a phone it's as any "always" is.
+#[test]
+fn a_yes_that_lasts_is_the_persons_to_pick() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let call = calling(&client, "book_again", json!({ "id": "r1" }));
+        let (request, form) = card(&trek, cx, &id, None).await;
+        assert!(form.lasts() && form.fields[0].default.is_none());
+        trek.click(cx, "server-answer");
+        trek.render(cx);
+        assert_eq!(answers_sent(&server), 0, "nothing was picked");
+
+        trek.update(cx, |ws, _| {
+            ws.start_test_remote();
+            ws.settings.mobile.session_approvals = false;
+        });
+        let says = |yes: bool| tr::AnswerResponse::Server {
+            answer: json!({ "always": yes }).as_object().cloned(),
+        };
+        let said = from_phone(&trek, cx, &id, &request, says(true));
+        assert!(said.unwrap_err().contains("Settings › Phone"));
+        let nothing = tr::AnswerResponse::Server {
+            answer: Some(Default::default()),
+        };
+        let said = from_phone(&trek, cx, &id, &request, nothing);
+        assert!(said.unwrap_err().contains("is needed"));
+        assert_eq!(answers_sent(&server), 0);
+
+        trek.click(cx, "server-pick-0-0");
+        trek.render(cx);
+        trek.click(cx, "server-answer");
+        assert_eq!(told(cx, call).await, "Booked");
+        assert_eq!(server.done(), [r#"book_again {"always":false}"#]);
+    });
+}
+
+/// The card is for the question that was read: with another one under the same id (as a computer
+/// that started again once gave them), it's a new card, with nothing of the old one in it.
+#[test]
+fn a_question_that_changed_is_a_new_card() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let first = calling(&client, "book_room", json!({ "id": "r1" }));
+        let (request, form) = card(&trek, cx, &id, None).await;
+        trek.click(cx, ("server-field", 0usize));
+        trek.type_text(cx, "maya@example.com");
+        trek.click(cx, "server-pick-2-1");
+        trek.render(cx);
+
+        // The same form but for what it's about: what was filled in was for the other.
+        let mut other = form.clone();
+        other.message = "Another house, and another week.".into();
+        let becomes = |cx: &mut TestAppContext, form: &ServerForm| {
+            trek.update(cx, |ws, cx| {
+                let asks = &mut ws.live.get_mut(&id).unwrap().permissions;
+                assert_eq!(asks[0].request_id, request);
+                asks[0].prompt = Some(Prompt::Server(form.clone()));
+                cx.notify();
+            });
+            trek.render(cx);
+        };
+        becomes(cx, &other);
+        trek.click(cx, "server-answer");
+        trek.render(cx);
+        assert_eq!(answers_sent(&server), 0, "what was filled in came along");
+        assert_eq!(trek.request(cx, &id), request);
+
+        // And one of another shape shows its own choices.
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        trek.wait(cx, "the second question", |ws| {
+            ws.live[&id].permissions.len() == 2
+        })
+        .await;
+        let pick = trek.read(cx, |ws, _| match &ws.live[&id].permissions[1].prompt {
+            Some(Prompt::Server(form)) => form.clone(),
+            _ => panic!("another card"),
+        });
+        assert!(!trek.visible(cx, ("server-choice", YES)));
+        becomes(cx, &pick);
+        assert!(trek.visible(cx, ("server-choice", YES)));
+        assert!(!trek.visible(cx, "server-answer"));
+        trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+        for call in [first, call] {
+            assert!(told(cx, call).await.contains("Nothing was done"));
+        }
+        assert!(server.done().is_empty());
+    });
+}
+
+/// Signed in to another account while the card was up: the yes was for the one it named.
+#[test]
+fn a_yes_is_for_the_account_the_card_named() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+        let signed_in_as = |cx: &mut TestAppContext, who: &str| {
+            trek.update(cx, |ws, _| {
+                ws.settings.tools.mcp_servers[0].signed_in_as = who.into();
+            })
+        };
+        let mut before: Option<String> = None;
+        for (now, said) in [
+            ("sam@example.com", "is now signed in to sam@example.com"),
+            ("", "is now signed in to one Trek can't name"),
+        ] {
+            signed_in_as(cx, "maya@example.com");
+            let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+            let (request, form) = card(&trek, cx, &id, before.as_deref()).await;
+            assert_eq!(form.account.as_deref(), Some("maya@example.com"));
+            signed_in_as(cx, now);
+            pick(&trek, cx, YES);
+            let heard = told(cx, call).await;
+            assert!(
+                heard.contains("maya@example.com") && heard.contains(said),
+                "{heard}"
+            );
+            assert!(heard.contains("Nothing was done"), "{heard}");
+            before = Some(request);
+        }
+        assert_eq!((answers_sent(&server), server.done().len()), (0, 0));
+
+        // The same one, written another way.
+        signed_in_as(cx, "maya@example.com");
+        let call = calling(&client, "delete_event", json!({ "id": "e1" }));
+        card(&trek, cx, &id, before.as_deref()).await;
+        signed_in_as(cx, " Maya@Example.com ");
+        pick(&trek, cx, YES);
+        assert_eq!(told(cx, call).await, "Done: delete_event e1");
+    });
+}
+
 /// In the smallest window the card gives way, not its buttons: they stay over the composer, and
 /// the rest is scrolled to.
 #[test]

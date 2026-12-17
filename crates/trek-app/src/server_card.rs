@@ -64,7 +64,8 @@ pub struct ServerCard {
 }
 
 impl ServerCard {
-    /// The card for `request_id` of `thread`: the one in `kept`, or a new one put there.
+    /// The card for `request_id` of `thread`: the one in `kept`, or a new one put there. What's
+    /// asked is part of which card it is: an answer is for the question that was read.
     #[allow(clippy::too_many_arguments)]
     pub fn of<T: 'static>(
         kept: &mut Option<Entity<ServerCard>>,
@@ -79,7 +80,7 @@ impl ServerCard {
     ) -> Entity<ServerCard> {
         if let Some(card) = kept {
             let is = card.read(cx);
-            if is.thread == thread && is.request_id == request_id {
+            if is.thread == thread && is.request_id == request_id && is.form == form {
                 return card.clone();
             }
         }
@@ -147,7 +148,7 @@ impl ServerCard {
                 Kind::YesNo | Kind::Choice { .. } | Kind::Several { .. } => {
                     let mut given = Map::new();
                     given.extend(field.default.clone().map(|v| (field.key.clone(), v)));
-                    if !self.form.picks_lasting(&given) {
+                    if !field.lasting && !self.form.picks_lasting(&given) {
                         self.picked.extend(given);
                     }
                 }
@@ -298,7 +299,8 @@ impl ServerCard {
                 Kind::YesNo => h_flex()
                     .gap(px(6.))
                     .children([("Yes", true), ("No", false)].map(|(label, value)| {
-                        self.pick(n, field, value as usize, label, value.into(), true, cx)
+                        let open = lasting || !field.lasting || !value;
+                        self.pick(n, field, value as usize, label, value.into(), open, cx)
                             .flex_1()
                     }))
                     .into_any_element(),
