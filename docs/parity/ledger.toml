@@ -2175,6 +2175,17 @@ code = ["crates/trek-app/src/panels/browser/frames.rs", "crates/trek-app/src/pan
 tests = ["crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-app/src/panels/browser/frames.rs", "crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-agents/src/mock/browser.rs", "crates/trek-app/src/panels/browser/fixtures/hostile/frames.html"]
 
 [[feature]]
+id = "browser-frames-unread"
+area = "Browser"
+what = "A frame the Browser tools don't read is said to be one: browser_snapshot names it by its address and says its insides can't be read, and nothing in it passes for the page's own, in the outline or in browser_text. On Linux that's every frame from another site (browser-frames)"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live_linux = ["route project:{project}", "tools browser", "wait 600", "browser only", "pace 0", "send mock:browser frames {web}/frames.html?signin={web2}&thief={web3}&passing=150", "wait idle 120000", "count error-text* 0", "browser new-tab", "wait 400", "browser only"]
+live_skip = "macOS and Windows: the frames check there reads its page's frames from other sites (browser-frames), so the page has none left unread. The line for one that isn't read (a handed-over checkout shown in a frame, a frame more than three deep) is written by the same code on every system, and agent_core.rs tests it."
+tests = ["crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-ipc/src/browser.rs", "crates/trek-agents/src/mock/browser.rs", "crates/trek-app/src/panels/browser/fixtures/hostile/frames.html"]
+
+[[feature]]
 id = "shop"
 area = "Agents"
 what = "Shop in Settings › Connections › Payments (off until turned on, no sign-in): agents search products at shops on Shopify, ask shops questions and put together a cart or a checkout; after the user's OK on a card with Shop's own figures, the shop's checkout opens in Trek's Browser, where the user pays and no agent can read or act"

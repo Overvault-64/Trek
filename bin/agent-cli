@@ -1183,7 +1183,7 @@ def run_and_digest(cmd, a, cwd=None, env=None):
         return {"dry_run": True, "command": shlex.join(cmd)}
     t0 = time.time()
     rc, out = run(cmd, cwd=cwd or str(ROOT), timeout=a.timeout, env=env)
-    log = Path(tempfile.gettempdir()) / f"agent-cli-{cmd[0]}-{int(t0)}.log"
+    log = Path(tempfile.gettempdir()) / f"agent-cli-{Path(cmd[0]).name}-{int(t0)}.log"
     try:
         log.write_text(out)
     except OSError:
@@ -1191,12 +1191,26 @@ def run_and_digest(cmd, a, cwd=None, env=None):
     d = {"command": shlex.join(cmd), "exit": rc, "seconds": round(time.time() - t0, 1), "log": str(log) if log else None}
     d.update(digest_text(out, a.max))
     d["ok"] = d["ok"] and rc == 0
+    if rc == LOCK_BUSY and Path(cmd[0]).name == "cargo-locked":
+        d["lock_busy"] = True  # no build ran: another one kept the lock for the whole wait
+        d["hint"] = "another build holds this machine's build lock; run the same command again"
     return d
+
+
+LOCK_BUSY = 75  # script/cargo-locked's exit when another build kept the machine's build lock
+
+
+def cargo_command():
+    """How this checkout runs cargo: through script/cargo-locked, which lets one build run at a time
+    on a machine several agents share (and sets the jobs, and refuses on a full disk). Windows has
+    no such machine and can't start a shell script by its path, so it runs cargo as it is."""
+    locked = "script/cargo-locked"  # as the checkout's root sees it: where test and check run
+    return [locked] if os.name != "nt" and os.access(ROOT / locked, os.X_OK) else ["cargo"]
 
 
 def cmd_test(a):
     """cargo test -p <crate> [filter], digested (errors, failed tests, test result lines)."""
-    cmd = ["cargo", "test", "-p", a.crate] + (["--lib"] if a.lib else []) + (["--features", a.features] if a.features else [])
+    cmd = cargo_command() + ["test", "-p", a.crate] + (["--lib"] if a.lib else []) + (["--features", a.features] if a.features else [])
     if a.filter:
         cmd += ["--", a.filter]
     return run_and_digest(cmd, a)
@@ -1204,7 +1218,7 @@ def cmd_test(a):
 
 def cmd_check(a):
     """cargo check -p <crate> (or clippy with --clippy), digested to errors and warning count."""
-    cmd = ["cargo", "clippy" if a.clippy else "check", "-p", a.crate, "--message-format", "short"]
+    cmd = cargo_command() + ["clippy" if a.clippy else "check", "-p", a.crate, "--message-format", "short"]
     if a.features:
         cmd += ["--features", a.features]
     if a.tests:
