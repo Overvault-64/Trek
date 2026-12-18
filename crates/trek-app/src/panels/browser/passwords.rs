@@ -150,13 +150,16 @@ pub fn install(wv: &wry::WebView, tab: u64, tx: async_channel::Sender<super::Msg
             &world,
             &name,
         );
+        // In every frame: a sign-in box is often a frame from another site, and an agent's fill
+        // goes into that frame (`fill_ref`). In a frame the script only waits to be called: it
+        // reads nothing and says nothing (and this handler takes the top frame's word alone).
         for source in [keep.as_str(), JS] {
             controller.addUserScript(
                 &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                     WKUserScript::alloc(mtm),
                     &NSString::from_str(source),
                     WKUserScriptInjectionTime::AtDocumentStart,
-                    true,
+                    false,
                     &world,
                 ),
             );
@@ -183,29 +186,60 @@ fn fill(
 
 /// Fill the field `r` names for an agent with `value` (and where else the form may be sent, as the
 /// user was told), or (with none) ask whether Trek could: the script's answer (`passwords.js`,
-/// `__trekFillRef`).
+/// `__trekFillRef`). `frame`: the frame from another site the field is in, where the script then
+/// runs, held to that frame's own `origin` and `document`.
 fn fill_ref(
     wv: &wry::WebView,
+    frame: Option<&super::frames::Frame>,
     origin: &str,
     r: &str,
     field: &str,
     value: Option<(&str, &str)>,
-    document: u64,
+    document: &str,
 ) -> async_channel::Receiver<String> {
     let (value, sends) = value.unzip();
-    in_world(
-        wv,
-        "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null, s, d) : 'none';",
-        &[
-            ("s", sends.unwrap_or_default()),
-            ("d", &document.to_string()),
-            ("o", origin),
-            ("r", r),
-            ("k", field),
-            ("go", if value.is_some() { "yes" } else { "no" }),
-            ("v", value.unwrap_or_default()),
-        ],
-    )
+    let script = "return globalThis.__trekFillRef ? globalThis.__trekFillRef(o, r, k, go === 'yes' ? v : null, s, d, f) : 'none';";
+    let args = [
+        ("s", sends.unwrap_or_default()),
+        ("d", document),
+        ("o", origin),
+        ("r", r),
+        ("k", field),
+        ("go", if value.is_some() { "yes" } else { "no" }),
+        ("v", value.unwrap_or_default()),
+        ("f", if frame.is_some() { "yes" } else { "no" }),
+    ];
+    match (frame, MainThreadMarker::new()) {
+        (None, _) => in_world(wv, script, &args),
+        (Some(frame), Some(mtm)) => {
+            // SAFETY: on the main thread, which `mtm` says this is.
+            let world = unsafe { WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm) };
+            super::frames::in_passwords_world(wv, frame, &world, script, &args)
+        }
+        (Some(_), None) => {
+            let (tx, rx) = async_channel::bounded(1);
+            let _ = tx.try_send(String::new());
+            rx
+        }
+    }
+}
+
+/// Where an agent's fill goes: the front tab's page (its tab, origin and document), and the frame
+/// from another site in it that holds the field, if one does, with the document that frame had
+/// when Trek asked whether it could fill there.
+pub(super) struct FillAt {
+    pub page: (u64, String, u64),
+    pub frame: Option<super::frames::Frame>,
+    pub born: String,
+}
+
+impl FillAt {
+    /// The origin the value goes to: the frame's, or the page's.
+    pub fn origin(&self) -> &str {
+        self.frame
+            .as_ref()
+            .map_or(self.page.1.as_str(), |f| f.origin.as_str())
+    }
 }
 
 /// Tell tab `wv`'s page script that an agent ran a script in this document. Its answer is `filled`
@@ -293,6 +327,14 @@ pub(super) struct TabPasswords {
     born: u64,
     /// The fields Trek filled for an agent: each one's ref, and the reference it came from.
     agent_fields: Vec<(String, String)>,
+    /// Pages in other tabs an agent ran a script in while this page was there, whose records
+    /// went since (`MAX_SCRIPTS`): the tab and origin of each ("": any site). A frame of that
+    /// site in this page is one such a script could have reached (`scripted_beside_frame`).
+    beside: Vec<(u64, String)>,
+    /// The origins of the frames from other sites in this page that Trek filled a sign-in into:
+    /// a page of such a frame's site in another tab can reach into the frame, as it could into
+    /// a page of its own site (`filled_within_reach`).
+    filled_frames: Vec<String>,
 }
 
 /// A page an agent ran a script in.
@@ -305,14 +347,21 @@ struct Script {
 }
 
 impl Script {
+    /// Whether it was in another tab while tab `tab`'s page `t` was there.
+    fn beside(&self, tab: u64, t: &TabPasswords) -> bool {
+        self.tab != tab && self.until.is_none_or(|u| t.born <= u)
+    }
+
     /// Whether it could have left something in tab `tab`'s page `t`: a page of the same site that
     /// was there while this one was.
     fn reached(&self, tab: u64, t: &TabPasswords) -> bool {
-        self.tab != tab
-            && self.until.is_none_or(|u| t.born <= u)
-            && (self.origin.is_empty() || same_site(&self.origin, &t.origin))
+        self.beside(tab, t) && (self.origin.is_empty() || same_site(&self.origin, &t.origin))
     }
 }
+
+/// The most origins a page keeps of scripts that ran beside it and were forgotten since: past
+/// that, one counts for every site.
+const MAX_BESIDE: usize = 32;
 
 /// A script ran in a window of `group`: a window that opened another can reach into it whatever
 /// either loads since, if they're of the same site by then. So what it left may be in any of them.
@@ -471,10 +520,20 @@ impl State {
         if self.scripts.len() > MAX_SCRIPTS
             && let Some(i) = self.scripts.iter().position(|s| s.until.is_some())
         {
-            // The pages it could have reached that are still open keep what it meant for them.
+            // The pages it could have reached that are still open keep what it meant for them:
+            // the page itself, and a frame of the script's site in it.
             let gone = self.scripts.remove(i);
             for (tab, t) in &mut self.tabs {
                 t.scripted |= gone.reached(*tab, t);
+                if !gone.beside(*tab, t) || t.beside.iter().any(|(_, o)| *o == gone.origin) {
+                    continue;
+                }
+                if t.beside.len() >= MAX_BESIDE {
+                    t.beside.clear();
+                    t.beside.push((gone.tab, String::new()));
+                } else {
+                    t.beside.push((gone.tab, gone.origin.clone()));
+                }
             }
         }
     }
@@ -560,6 +619,27 @@ impl State {
         t.scripted || self.tainted(tab, t) || self.scripts.iter().any(|s| s.reached(tab, t))
     }
 
+    /// The other tabs where an agent ran a script at the site of `origin` while tab `tab`'s page
+    /// was there: what `reached_by_script` says of a page, for a frame of that site in it. A
+    /// sign-in box framed by a shop is the same sign-in site a script next door could reach.
+    fn scripted_beside_frame(&self, tab: u64, origin: &str) -> Vec<u64> {
+        let Some(t) = self.tabs.get(&tab) else {
+            return vec![];
+        };
+        let reaches = |o: &str| o.is_empty() || same_site(o, origin);
+        let live = self.scripts.iter().filter(|s| s.beside(tab, t));
+        let mut out: Vec<u64> = live
+            .map(|s| (s.tab, s.origin.as_str()))
+            // And those whose records went while this page stayed.
+            .chain(t.beside.iter().map(|(tab, o)| (*tab, o.as_str())))
+            .filter(|(_, o)| reaches(o))
+            .map(|(tab, _)| tab)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// The other tabs whose open page could reach into tab `tab`'s.
     fn scripted_beside(&self, tab: u64) -> Vec<u64> {
         let Some(t) = self.tabs.get(&tab) else {
@@ -581,16 +661,27 @@ impl State {
 
     /// Whether a tab other than `tab`, whose page is at `origin` (empty: one that has none of its
     /// own, such as a blank popup with its opener's), holds something Trek filled and is of the
-    /// same site.
+    /// same site: the page itself, or a frame in it that Trek filled (a sign-in box from
+    /// `origin`'s site framed by a shop is as much within that site's reach as its own page).
     fn filled_within_reach(&self, tab: u64, origin: &str) -> bool {
         self.tabs.iter().any(|(id, t)| {
             *id != tab
                 && t.filled
                 && (origin.is_empty()
                     || t.origin.is_empty()
-                    || t.origin == origin
-                    || trek_passkeys::vault::fills(&t.origin, origin).is_some())
+                    || same_site(&t.origin, origin)
+                    || t.filled_frames.iter().any(|f| same_site(f, origin)))
         })
+    }
+
+    /// Trek filled a sign-in into a frame at `origin` in tab `tab`'s page.
+    fn filled_in_frame(&mut self, tab: u64, origin: &str) {
+        if let Some(t) = self.tabs.get_mut(&tab)
+            && !t.filled_frames.iter().any(|f| f == origin)
+        {
+            t.filled = true;
+            t.filled_frames.push(origin.to_string());
+        }
     }
 
     /// Keep `value` to take it out of every agent tool's answer (`password_redact`).
@@ -704,11 +795,18 @@ impl BrowserPanel {
             Some("fields") => {
                 let entry = self.passwords.tabs.entry(tab).or_default();
                 if entry.origin != origin {
-                    // An agent's script marked before the page's first word still counts.
-                    let scripted = entry.scripted && entry.origin.is_empty();
+                    // An agent's script marked before the page's first word still counts, and
+                    // so does one that ran beside it by then.
+                    let early = entry.origin.is_empty();
+                    let scripted = entry.scripted && early;
+                    let beside = match early {
+                        true => std::mem::take(&mut entry.beside),
+                        false => vec![],
+                    };
                     *entry = TabPasswords {
                         origin: origin.clone(),
                         scripted,
+                        beside,
                         ..TabPasswords::default()
                     };
                 }
@@ -971,12 +1069,13 @@ impl BrowserPanel {
     /// again each time, and once more by the script in it.
     pub(super) fn agent_fill(
         &mut self,
-        page: &(u64, String, u64),
+        into: &FillAt,
         r: &str,
         field: &str,
         value: Option<(&Zeroizing<String>, &str)>,
         cx: &mut Context<Self>,
     ) -> Result<async_channel::Receiver<String>, String> {
+        let page = &into.page;
         let (tab, origin) = (page.0, page.1.as_str());
         if let Some(why) = self.password_script_refusal(tab, "a sign-in") {
             return Err(why);
@@ -985,6 +1084,21 @@ impl BrowserPanel {
             return Err(format!(
                 "The page in front isn't the one at {origin} any more, so nothing was filled."
             ));
+        }
+        // A frame from another site: a script an agent ran at that site in another tab counts
+        // against it as it would against a page of that site.
+        if let Some(frame) = &into.frame {
+            let beside = self.passwords.scripted_beside_frame(tab, &frame.origin);
+            if !beside.is_empty() {
+                return Err(format!(
+                    "An agent ran a script in another tab at the frame's site (tab {}), which could reach into this frame, so Trek won't fill a sign-in there yet. Close that tab, then reload this page (browser_reload) and ask again.",
+                    beside
+                        .iter()
+                        .map(u64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", tab ")
+                ));
+            }
         }
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
             return Err("The tab was closed, so nothing was filled.".into());
@@ -1001,14 +1115,36 @@ impl BrowserPanel {
                 }
             }
         }
+        // In a frame: the frame's own origin, and the document it had when the user was asked.
+        let document = match &into.frame {
+            Some(_) => into.born.clone(),
+            None => page.2.to_string(),
+        };
         Ok(fill_ref(
             t.view.read(cx).raw(),
-            origin,
+            into.frame.as_ref(),
+            into.origin(),
             r,
             field,
             value.map(|(v, sends)| (v.as_str(), sends)),
-            page.2,
+            &document,
         ))
+    }
+
+    /// Trek filled a field in a frame at `origin` of tab `tab`'s page. The frame's site is kept:
+    /// a script in another tab at that site could reach into the frame. And the page's own
+    /// script world is told too, as after a purchase, since it's the page that says it holds a
+    /// fill when the panel has forgotten (the back/forward cache brought it back, a load began
+    /// and never came).
+    pub(super) fn agent_filled_in_frame(&mut self, tab: u64, origin: &str, cx: &mut Context<Self>) {
+        self.passwords.filled_in_frame(tab, origin);
+        if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
+            let _ = in_world(
+                t.view.read(cx).raw(),
+                "return globalThis.__trekMarkFilled ? globalThis.__trekMarkFilled() : 'none';",
+                &[],
+            );
+        }
     }
 
     /// The page said no before anything went in: `page`'s tab counts as filled only if it already
@@ -1668,6 +1804,63 @@ mod tests {
         assert!(s.reached_by_script(1) && !s.reached_by_script(2));
     }
 
+    /// A sign-in box framed by another site's page is the same sign-in site a script in another
+    /// tab could reach: a fill into the frame waits for a reload, however many scripts ran
+    /// since, and a page that came after the script's went is clear of it.
+    #[test]
+    fn a_frame_a_script_could_reach_waits_for_a_reload_however_many_came_since() {
+        let mut s = State::default();
+        let site = |s: &mut State, tab: u64, origin: &str, born: u64| {
+            let t = s.tabs.entry(tab).or_default();
+            t.origin = origin.into();
+            t.born = born;
+        };
+        // A shop's page frames the sign-in box of idbox.example; an agent ran a script at
+        // that site in tab 3 while the shop's page was there.
+        let (shop, id, pay) = (
+            "https://frameshop.example",
+            "https://idbox.example",
+            "https://paybox.example",
+        );
+        site(&mut s, 1, shop, 1);
+        site(&mut s, 3, "https://login.idbox.example", 1);
+        s.script_ran(3);
+        assert_eq!(s.scripted_beside_frame(1, id), [3]);
+        assert!(s.scripted_beside_frame(1, pay).is_empty());
+        assert!(
+            !s.reached_by_script(1),
+            "the shop's own page isn't that site"
+        );
+        s.page_went(3, 5);
+        assert_eq!(s.scripted_beside_frame(1, id), [3]);
+        for tab in 10..(10 + super::MAX_SCRIPTS as u64 + 5) {
+            site(&mut s, tab, "https://elsewhere-frames.example", 1);
+            s.script_ran(tab);
+            s.page_went(tab, 6);
+        }
+        assert!(!s.scripts.iter().any(|r| r.tab == 3), "its record is gone");
+        assert_eq!(s.scripted_beside_frame(1, id), [3]);
+        assert!(s.scripted_beside_frame(1, pay).is_empty());
+        assert!(!s.reached_by_script(1));
+        // The page reloaded since: what the script left in the frame went with it.
+        s.page_went(1, 7);
+        site(&mut s, 1, shop, 20);
+        assert!(s.scripted_beside_frame(1, id).is_empty());
+        // Scripts at more sites than a page keeps count of, forgotten while it stayed: then a
+        // frame of any site waits.
+        site(&mut s, 2, shop, 1);
+        for n in 0..(super::MAX_SCRIPTS + super::MAX_BESIDE + 2) as u64 {
+            site(&mut s, 1000 + n, &format!("https://s{n}.beside.example"), 1);
+            s.script_ran(1000 + n);
+            s.page_went(1000 + n, 9);
+        }
+        assert!(!s.scripted_beside_frame(2, pay).is_empty());
+        assert!(
+            s.scripted_beside_frame(1, pay).is_empty(),
+            "begun after they went"
+        );
+    }
+
     #[test]
     fn another_tab_of_the_site_can_reach_what_trek_filled() {
         let mut s = State::default();
@@ -1687,6 +1880,37 @@ mod tests {
         assert!(!s.filled_within_reach(1, "https://login.example.com"));
         s.tabs.get_mut(&1).unwrap().filled = false;
         assert!(!s.filled_within_reach(2, "https://login.example.com"));
+    }
+
+    /// A sign-in box Trek filled in a frame is within reach of its own site's pages in other
+    /// tabs (a popup of that site reads `opener[0].document`), whatever site the page around
+    /// the frame is: a script there is asked about as one beside a filled page.
+    #[test]
+    fn another_tab_of_a_filled_frames_site_can_reach_what_trek_filled() {
+        let mut s = State::default();
+        let tab = |origin: &str| TabPasswords {
+            origin: origin.into(),
+            ..Default::default()
+        };
+        s.tabs.insert(1, tab("https://shop.example.net"));
+        let id = "https://id.example.com";
+        assert!(!s.filled_within_reach(2, id));
+        s.filled_in_frame(1, id);
+        assert!(s.tabs[&1].filled, "the page around it holds a fill");
+        assert!(s.filled_within_reach(2, id));
+        assert!(s.filled_within_reach(2, "https://login.example.com"));
+        assert!(
+            s.filled_within_reach(2, "https://www.example.net"),
+            "and the shop's own"
+        );
+        assert!(!s.filled_within_reach(2, "https://example.org"));
+        assert!(
+            !s.filled_within_reach(1, id),
+            "the tab itself is asked about as such"
+        );
+        // The page went: so did the frame, and what was in it.
+        s.page_went(1, 5);
+        assert!(!s.filled_within_reach(2, id));
     }
     /// Run `script` in a page at `address` (`fixtures/fill_page.js`); `None` without node.
     fn in_a_sign_in(script: &str, address: &str, markup: Value, steps: &str) -> Option<Value> {
@@ -1726,6 +1950,42 @@ mod tests {
         ];
         out.extend(more.iter().cloned());
         Value::Array(out)
+    }
+
+    /// In a frame the script tells Trek nothing, and fills only when Trek means that frame: for
+    /// the frame's own origin, in the document it had when the user was asked. The page's own
+    /// frame doesn't take a fill meant for a frame, nor a frame one meant for the page.
+    #[test]
+    fn a_frame_fills_only_when_trek_means_that_frame() {
+        let fill = format!(
+            "const fill = (v, born, framed, at) => __trekFillRef(at || '{SITE}', 'e2', 'password', v, '', born, framed); "
+        );
+        let Some(v) = in_a_sign_in(
+            JS,
+            &format!("{SITE}/box#in-a-frame"),
+            sign_in("/session", &[]),
+            &format!(
+                "{fill} const ok = fill(null, '', 'yes'); const born = ok.slice(3); [/^ok#\\d+$/.test(ok), fill(null, '', 'no'), fill('made-up', born, 'no'), fill('made-up', 'x', 'yes'), fill('made-up', born, 'yes', 'https://shop.example'), el('pw').value, fill('made-up', born, 'yes'), el('pw').value, sent.length]"
+            ),
+        ) else {
+            return; // no node here (CI on Windows)
+        };
+        assert_eq!(
+            v,
+            serde_json::json!([
+                true, "moved", "moved", "moved", "moved", "", "filled", "made-up", 0
+            ])
+        );
+        let v = in_a_sign_in(
+            JS,
+            &format!("{SITE}/signin"),
+            sign_in("/session", &[]),
+            &format!(
+                "{fill} {HERE} [fill(null, '', 'yes'), fill('made-up', here, 'yes'), el('pw').value, fill(null, '', 'no')]"
+            ),
+        )
+        .unwrap();
+        assert_eq!(v, serde_json::json!(["moved", "moved", "", "ok"]));
     }
 
     #[test]

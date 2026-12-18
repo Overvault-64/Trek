@@ -22,7 +22,7 @@
 //   `window` is used, since the page may have put it there. The commands are made afresh each
 //   call, and refs come from the elements' own attributes.
 ((isolated) => {
-  const VERSION = 3;
+  const VERSION = 4;
   const KEY = '__trekAgent';
   if (isolated) {
     const kept = Object.getOwnPropertyDescriptor(globalThis, KEY);
@@ -192,9 +192,13 @@
 
   // ---- refs --------------------------------------------------------------------------------
 
+  // A ref of Trek's own making. A page can write the attribute itself: one that reads as another
+  // frame's ref (`f1e2`), or as more than a ref, isn't taken, and the element gets a new one.
+  const OWN = /^e\d{1,9}$/;
+
   const refOf = (el) => {
     let r = el.getAttribute('data-trek-ref');
-    if (r) {
+    if (r && OWN.test(r)) {
       const known = A.refs.get(r);
       const other = known && known.deref();
       // A copy of an element carries its ref along (cloneNode): it gets one of its own.
@@ -205,10 +209,12 @@
     }
     if (!A.counted) {
       // Refs given before these commands were made (or by a page playing along): start past them.
+      // Not past one so large that the next would be longer than a ref is (`OWN`): a page that
+      // writes e999999999 has that element called so, and moves nothing else.
       A.counted = true;
       for (const root of roots()) {
         for (const had of root.querySelectorAll('[data-trek-ref]')) {
-          const m = /^e(\d{1,9})$/.exec(had.getAttribute('data-trek-ref') || '');
+          const m = /^e(\d{1,7})$/.exec(had.getAttribute('data-trek-ref') || '');
           if (m) A.n = Math.max(A.n, Number(m[1]));
         }
       }
@@ -241,6 +247,7 @@
 
   const find = (ref) => {
     ref = String(ref || '').trim().replace(/^\[?ref=/, '').replace(/\]$/, '');
+    if (!OWN.test(ref)) return null;
     const known = A.refs.get(ref);
     const el = known && known.deref();
     if (el && el.isConnected) return el;
@@ -354,6 +361,51 @@
     return { buttons: Array.from(out), more: false };
   };
 
+  // ---- frames from other sites ----------------------------------------------------------------
+
+  // A frame from another site keeps its document to itself: Trek runs these commands in that
+  // frame too (`frames.rs`) and puts what it reads there under the frame's element in the
+  // outline. The two are matched by place: which of its parent's frames a window is, asked of
+  // the windows themselves (counting a window's frames and comparing two windows is allowed
+  // across sites, and in this world the page can't change what `parent` and `top` are).
+  const isFrame = (el) => tag(el) === 'IFRAME' || tag(el) === 'FRAME';
+  const docIn = (el) => { let doc = null; try { doc = el.contentDocument; } catch (_) {} return doc; };
+  const placeIn = (win, child) => {
+    try { for (let i = 0; i < win.length && i < 1000; i++) if (win[i] === child) return i; } catch (_) {}
+    return -1;
+  };
+  // `win`'s place under the top page: '' for the top itself, '2' its third frame, '2/0' that
+  // one's first. Null when it can't be told.
+  const pathOf = (win) => {
+    const parts = [];
+    try {
+      for (let w = win; w !== w.top; w = w.parent) {
+        const i = placeIn(w.parent, w);
+        if (i < 0 || parts.length > 16) return null;
+        parts.unshift(i);
+      }
+    } catch (_) { return null; }
+    return parts.join('/');
+  };
+  // The place of the window frame element `el` holds, whose document can't be reached from here.
+  const framePath = (el) => {
+    let child = null;
+    try { child = el.contentWindow; } catch (_) {}
+    const win = el.ownerDocument.defaultView;
+    const at = child && win ? placeIn(win, child) : -1;
+    const base = at < 0 ? null : pathOf(win);
+    return base === null ? null : (base ? base + '/' : '') + at;
+  };
+  // Where this document is: its place, and whether the document around it reads it itself (a
+  // frame of its own site, which that document's commands walk).
+  A.where = () => {
+    let reach = window === window.top;
+    if (!reach) { try { reach = !!window.parent.document; } catch (_) {} }
+    // A frame nobody sees (a tracker's, one kept hidden) is drawn with no size.
+    const seen = innerWidth > 4 && innerHeight > 4;
+    return { path: pathOf(window), reach, seen, origin: location.origin, url: location.href, title: document.title };
+  };
+
   const deepActive = () => {
     let a = document.activeElement;
     for (;;) {
@@ -365,6 +417,13 @@
       }
       return a;
     }
+  };
+
+  // The frame from another site the keyboard is in, by its place, if it's in one: a key pressed
+  // "where the focus is" is that frame's to take.
+  A.focusFrame = () => {
+    const a = deepActive();
+    return { frame: a && isFrame(a) && !docIn(a) ? framePath(a) : null };
   };
 
   // ---- the snapshot ------------------------------------------------------------------------
@@ -526,7 +585,11 @@
             o.children = [];
             walk(doc.body, o.children, depth + 1);
           } else {
-            o.name = (o.name ? o.name + ' — ' : '') + 'another site\'s frame (' + clip(el.src, 80) + '): its insides can\'t be read';
+            // Another site's frame: Trek reads it in the frame itself and puts it here, by its
+            // place (`agent_core.rs`, `stitch`).
+            const at = framePath(el);
+            if (at !== null) o.frame = at;
+            o.src = clip(el.src, 80);
           }
           return;
         }
@@ -560,11 +623,41 @@
 
   // ---- reading -----------------------------------------------------------------------------
 
+  // The readable text of `doc`'s main content; and into `frames`, as the page has them, that of
+  // each frame of its own site drawn in it, with the frame's address: a frame's text is no part
+  // of its element's. (A frame from another site is read in the frame itself: `agent.rs`,
+  // `frames_text`.) The lines that say which text is a frame's are Trek's to write, in Rust
+  // (`agent_core::page_text`), so no page's text can pass for one.
+  const tidy = (t) => String(t || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const textIn = (doc, depth, frames) => {
+    const main = doc.querySelector('main, [role=main], article') || doc.body;
+    const t = main ? tidy(textOf(main)) : '';
+    if (!main || depth >= 3 || !main.querySelectorAll) return t;
+    for (const f of main.querySelectorAll('iframe, frame')) {
+      const inner = docIn(f);
+      if (!inner || !shown(f, styleOf(f)) || frames.length >= 40) continue;
+      const own = { url: '', text: '' };
+      frames.push(own);
+      try { own.url = String(inner.location.href); } catch (_) {}
+      own.text = textIn(inner, depth + 1, frames);
+    }
+    return t;
+  };
+
   A.text = () => {
-    const main = document.querySelector('main, [role=main], article') || document.body;
-    let t = main ? textOf(main) : '';
-    t = String(t || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    return { title: document.title, url: location.href, text: t.length > 60000 ? t.slice(0, 60000) + '\n… (cut at 60,000 characters)' : t };
+    const CUT = '\n… (cut at 60,000 characters)';
+    const inner = [];
+    const t = textIn(document, 0, inner);
+    const text = t.length > 60000 ? t.slice(0, 60000) + CUT : t;
+    // All of it together is no longer than the page's own text may be.
+    let room = 60000 - Math.min(t.length, 60000);
+    const frames = [];
+    for (const f of inner) {
+      if (!f.text || room <= 0) continue;
+      frames.push({ url: f.url, text: f.text.length > room ? f.text.slice(0, room) + CUT : f.text });
+      room -= Math.min(f.text.length, room);
+    }
+    return { title: document.title, url: location.href, text, frames };
   };
 
   A.state = () => {

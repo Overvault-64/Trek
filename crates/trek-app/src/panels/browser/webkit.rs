@@ -220,6 +220,26 @@ fn foreign_to_page(webview: &WKWebView, url: &str) -> bool {
     }
 }
 
+/// Whether `url` is on another site than the document whose form `action` sends there: the
+/// frame the form is in, by WebKit's word for its origin (a sign-in box in a frame from another
+/// site sends its form home, which isn't "away" for it), or the page when WebKit names no frame.
+/// It's the document `agent.js` probed: an agent's action in a frame is checked in that frame.
+fn foreign_to_form(action: &WKNavigationAction, webview: &WKWebView, url: &str) -> bool {
+    // WebKit's header says there's always a source frame; a navigation without one has been seen.
+    let from: Option<Retained<objc2_web_kit::WKFrameInfo>> =
+        unsafe { msg_send![action, sourceFrame] };
+    let Some(from) = from.filter(|f| !unsafe { f.isMainFrame() }) else {
+        return foreign_to_page(webview, url);
+    };
+    // A frame with an origin all its own (sandboxed, or made from a `data:` address) names no
+    // site: as the page around it.
+    let origin = super::frames::origin_of(&from);
+    match (super::origin_of(url), super::origin_of(&origin)) {
+        (Some(a), Some(b)) if !origin.is_empty() => !a.eq_ignore_ascii_case(b),
+        _ => foreign_to_page(webview, url),
+    }
+}
+
 pub struct Ivars {
     tab: u64,
     tx: async_channel::Sender<Msg>,
@@ -523,7 +543,7 @@ define_class!(
                     objc2_web_kit::WKNavigationType::FormSubmitted
                         | objc2_web_kit::WKNavigationType::FormResubmitted
                 )
-                && foreign_to_page(webview, &url)
+                && foreign_to_form(action, webview, &url)
             {
                 decide.call((POLICY_CANCEL,));
                 let _ = v.tx.try_send(Msg::SubmitBlocked {

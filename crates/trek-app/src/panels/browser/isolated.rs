@@ -15,7 +15,7 @@
 //!   marked and every click, type and press in it asks the user (`agent.rs`).
 
 /// The world's name: one for every page, kept for the life of each document.
-const WORLD: &str = "trek-agent";
+pub(super) const WORLD: &str = "trek-agent";
 
 // WebKit keeps a world by name only while something holds it: one made by name for a single
 // evaluation goes with it, and the next evaluation by that name gets a new world with nothing of
@@ -48,11 +48,38 @@ pub fn eval(
     _untrusted: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     done: Done,
 ) -> Result<(), String> {
+    eval_in(wv, None, isolated, done)
+}
+
+/// Trek's world, held for as long as Trek runs (see `KEPT`).
+#[cfg(target_os = "macos")]
+pub(super) fn world(
+    mtm: objc2::MainThreadMarker,
+) -> objc2::rc::Retained<objc2_web_kit::WKContentWorld> {
+    use objc2_foundation::NSString;
+    use objc2_web_kit::WKContentWorld;
+    // SAFETY: on the main thread, which `mtm` says this is.
+    KEPT.with(|kept| {
+        kept.get_or_init(|| unsafe {
+            WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm)
+        })
+        .clone()
+    })
+}
+
+/// `eval`, in `frame` of the page (`frames.rs`), or in the page's own frame (none). A frame that
+/// has gone hands `done` nothing.
+#[cfg(target_os = "macos")]
+pub(super) fn eval_in(
+    wv: &wry::WebView,
+    frame: Option<&objc2_web_kit::WKFrameInfo>,
+    isolated: &str,
+    done: Done,
+) -> Result<(), String> {
     use block2::RcBlock;
     use objc2::MainThreadMarker;
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSError, NSString};
-    use objc2_web_kit::WKContentWorld;
     use wry::WebViewExtMacOS as _;
     let mtm = MainThreadMarker::new().ok_or("The page can't run scripts off the main thread.")?;
     let view = wv.webview();
@@ -67,17 +94,12 @@ pub fn eval(
             done(text);
         }
     });
+    let world = world(mtm);
     // SAFETY: on the main thread, with a live view; WebKit copies the block.
-    let world = KEPT.with(|kept| {
-        kept.get_or_init(|| unsafe {
-            WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm)
-        })
-        .clone()
-    });
     unsafe {
         view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
             &NSString::from_str(isolated),
-            None,
+            frame,
             &world,
             Some(&handler),
         );
@@ -240,7 +262,7 @@ pub fn eval(
 
 /// One DevTools protocol call on `webview`: `then` gets its answer, or `None` if it failed.
 #[cfg(windows)]
-fn cdp(
+pub(super) fn cdp(
     webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
     method: &str,
     params: String,

@@ -70,7 +70,8 @@ const sandbox = {
   } },
   el: (id) => all.find((e) => e.id === id),
 };
-sandbox.window = sandbox; sandbox.top = sandbox;
+// An address that ends in `#in-a-frame` is a frame's: the page around it is another window.
+sandbox.window = sandbox; sandbox.top = url.hash === '#in-a-frame' ? {} : sandbox;
 const ctx = vm.createContext(sandbox);
 vm.runInContext(script, ctx);
 const out = vm.runInContext(steps, ctx);
