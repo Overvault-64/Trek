@@ -42,18 +42,30 @@ const FROM_THE_START: &[&str] = &[
 /// module is missing, for the language server); `{data}`, the app's data
 /// folder; `{repo}`, the checkout this driver was built from, and `{repo-url}` the same as a
 /// `file:` address (for a page of the checkout's to open in the Browser); `{web}`, the address
-/// of the Browser's hostile pages served from a web origin (`serve_pages`); `{/}`, this
-/// platform's path separator (an Explorer row's id is its path).
-fn fill(step: &str, project: &Path, web: &str) -> String {
+/// of the Browser's hostile pages served from a web origin (`serve_pages`), `{web2}` the same
+/// pages from a second origin (another port) and `{web3}` from a third (that port by its other
+/// name, `localhost`), for a page that frames another site's; `{/}`, this platform's path
+/// separator (an Explorer row's id is its path).
+fn fill(step: &str, project: &Path, web: &Pages) -> String {
     // The app's data folder is beside the project, in the driver's runtime folder.
     let data = project.parent().unwrap_or(project).join("data");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     step.replace("{project}", &project.to_string_lossy())
         .replace("{data}", &data.to_string_lossy())
         .replace("{repo-url}", &file_url(&repo))
-        .replace("{web}", web)
+        .replace("{web}", &web.first)
+        .replace("{web2}", &web.second)
+        .replace("{web3}", &web.second.replace("127.0.0.1", "localhost"))
         .replace("{repo}", &repo.to_string_lossy())
         .replace("{/}", std::path::MAIN_SEPARATOR_STR)
+}
+
+/// Where the hostile pages are served for this run: `{web}` and `{web2}` (empty when no step
+/// names them).
+#[derive(Default)]
+struct Pages {
+    first: String,
+    second: String,
 }
 
 /// Where the hostile pages are: harmless pages that try what a page shouldn't (open the user's
@@ -385,20 +397,27 @@ fn run() -> i32 {
         .collect();
     features.sort_by(|a, b| a.area.cmp(&b.area).then(a.id.cmp(&b.id)));
     // The hostile pages' server, only for a run whose steps open them.
-    let web = if features
-        .iter()
-        .any(|f| f.live_on(platform).iter().any(|s| s.contains("{web}")))
-    {
+    let mut web = Pages::default();
+    for (name, address) in [
+        (&["{web}"][..], &mut web.first),
+        (&["{web2}", "{web3}"][..], &mut web.second),
+    ] {
+        let named = features.iter().any(|f| {
+            f.live_on(platform)
+                .iter()
+                .any(|s| name.iter().any(|n| s.contains(n)))
+        });
+        if !named {
+            continue;
+        }
         match serve_pages(root.join(HOSTILE)) {
-            Ok(web) => web,
+            Ok(at) => *address = at,
             Err(e) => {
                 eprintln!("parity-live: couldn't serve the hostile pages on the loopback: {e}");
                 return 2;
             }
         }
-    } else {
-        String::new()
-    };
+    }
 
     let started = Instant::now();
     let app = App::beside(&shot_dir);
@@ -508,7 +527,7 @@ fn run() -> i32 {
 fn send(
     dir: &Path,
     project: &Path,
-    web: &str,
+    web: &Pages,
     f: &Feature,
     platform: Platform,
     timeout: Duration,
@@ -715,11 +734,25 @@ mod tests {
         let step = super::fill(
             "browser go {repo-url}/crates/x.html",
             std::path::Path::new("p"),
-            "",
+            &super::Pages::default(),
         );
         assert!(
             step.starts_with("browser go file:///") && step.ends_with("/crates/x.html"),
             "{step}"
+        );
+        // A page that frames another site's names three origins: two ports, and the second by
+        // its other name.
+        let pages = super::Pages {
+            first: "http://127.0.0.1:1".into(),
+            second: "http://127.0.0.1:2".into(),
+        };
+        assert_eq!(
+            super::fill(
+                "go {web}/a.html?b={web2}&c={web3}",
+                std::path::Path::new("p"),
+                &pages
+            ),
+            "go http://127.0.0.1:1/a.html?b=http://127.0.0.1:2&c=http://localhost:2"
         );
     }
 

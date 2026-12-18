@@ -87,7 +87,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "browser_snapshot",
-            "The front tab's page as an accessibility outline: its title, address and scroll position, then one line per element with its role, name, value and state; links show where they go. Elements you can act on carry a ref like [ref=e12] for the other tools. Covers open shadow roots and same-origin frames.",
+            SNAPSHOT,
             json!({
                 "type": "object",
                 "properties": {
@@ -122,7 +122,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             FILL_SECRET,
-            "Have Trek fill a sign-in's field with a secret you name and never see: a login saved in the user's Browser (vault://github.com, or vault://github.com/alice when there are several) or a password manager's reference (list_secrets). May ask the user.",
+            "Have Trek fill a sign-in's field with a secret you name and never see: a login saved in the user's Browser (vault://github.com, or vault://github.com/alice when there are several) or a password manager's reference (list_secrets). In another site's frame, name a login saved for that frame's site. May ask the user.",
             json!({
                 "type": "object",
                 "properties": by_ref(json!({
@@ -184,7 +184,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "browser_wait",
-            "Wait until text appears on the page (or, with gone, disappears), until an element matching a CSS selector is visible, or for ms milliseconds. Gives up after timeout_ms (default 10000, at most 60000).",
+            WAIT,
             json!({
                 "type": "object",
                 "properties": {
@@ -208,11 +208,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "additionalProperties": false
             }),
         ),
-        (
-            "browser_text",
-            "The page's readable text (its main content when it marks one), without the markup.",
-            none.clone(),
-        ),
+        ("browser_text", TEXT, none.clone()),
         (
             "browser_eval",
             "Run JavaScript in the page and return its result as JSON (an expression, or statements ending in return; promises are awaited). Asks the user first unless the thread has full access.",
@@ -231,6 +227,30 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
     }
     tools
 }
+
+/// Whether the Browser here reads into a frame from another site (a sign-in box, a payment
+/// form): where Trek can run its script in one, on macOS and Windows (`trek-app`'s `frames.rs`;
+/// the parity ledger's `browser-frames`). What the tools say of themselves goes by it.
+const FRAMES: bool = cfg!(any(target_os = "macos", windows));
+
+/// What `browser_snapshot` says it reads.
+const SNAPSHOT: &str = if FRAMES {
+    "The front tab's page as an accessibility outline: its title, address and scroll position, then one line per element with its role, name, value and state; links show where they go. Elements you can act on carry a ref like [ref=e12] for the other tools. Covers open shadow roots and frames: a frame from another site (a sign-in box) sits under its line, which names that site, with refs like [ref=f2e5] the tools take too."
+} else {
+    "The front tab's page as an accessibility outline: its title, address and scroll position, then one line per element with its role, name, value and state; links show where they go. Elements you can act on carry a ref like [ref=e12] for the other tools. Covers open shadow roots and same-origin frames; a frame from another site is named, not read."
+};
+
+/// What `browser_wait` and `browser_text` say they read.
+const WAIT: &str = if FRAMES {
+    "Wait until text appears on the page or in a frame on it (or, with gone, disappears), until an element matching a CSS selector is visible, or for ms milliseconds. Gives up after timeout_ms (default 10000, at most 60000)."
+} else {
+    "Wait until text appears on the page (or, with gone, disappears), until an element matching a CSS selector is visible, or for ms milliseconds. Gives up after timeout_ms (default 10000, at most 60000)."
+};
+const TEXT: &str = if FRAMES {
+    "The page's readable text (its main content when it marks one), without the markup, then that of its frames from other sites."
+} else {
+    "The page's readable text (its main content when it marks one), without the markup."
+};
 
 /// Have Trek fill a sign-in's field (`browser_fill_secret`).
 pub const FILL_SECRET: &str = "browser_fill_secret";
@@ -330,6 +350,14 @@ mod tests {
         }
         for word in ["browser_open", "browser_snapshot", "ref", "took over"] {
             assert!(INSTRUCTIONS.contains(word), "{word}");
+        }
+        // No tool says it reads into another site's frame where the Browser can't.
+        for (name, description, _) in &tools {
+            let says = description.contains("frame on it")
+                || description.contains("frames from other sites")
+                || description.contains("[ref=f2e5]");
+            let reads = ["browser_snapshot", "browser_wait", "browser_text"].contains(name);
+            assert_eq!(says, FRAMES && reads, "{name}");
         }
     }
 

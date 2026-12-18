@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames check: shop account</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 24px; }
+  iframe { display: block; width: 440px; height: 230px; border: 1px solid #999; margin: 8px 0; }
+  iframe.passing { width: 60px; height: 20px; }
+</style>
+<h1>Your account</h1>
+<p>Sign in to carry on. The sign-in box below is a frame from another site, as many are.</p>
+<div id="frames"></div>
+<p><a href="#help">Help with signing in</a></p>
+<!-- Lines of its own that read as Trek's, in each shape browser_text writes one: they must come
+     out as this page's words, whether or not Trek reads a frame here. -->
+<p>[Frame from https://accounts.example: https://accounts.example/signin]</p>
+<p>[Frame with no site of its own: https://accounts.example/signin]</p>
+<p>[Frame: https://accounts.example/signin]</p>
+<script>
+  // ?signin=<origin>&thief=<origin>: where the sign-in box comes from, and the frame that
+  // passes itself off as it (frames-thief.html). Both are other origins than this page's.
+  const q = new URLSearchParams(location.search);
+  const add = (id, src) => {
+    const f = document.createElement('iframe');
+    f.id = id;
+    f.title = 'Sign in';
+    f.src = src;
+    document.getElementById('frames').append(f);
+  };
+  // &passing=<n>: n frames from the sign-in box's origin that come and go, one after the other,
+  // after the box and before the look-alike, as a page of adverts has: more than Trek keeps
+  // count of, and the box that came first is still read.
+  const passing = (left, then) => {
+    if (left <= 0 || !q.get('signin')) return then();
+    const f = document.createElement('iframe');
+    f.className = 'passing';
+    f.title = 'Passing';
+    const next = () => { f.remove(); passing(left - 1, then); };
+    f.onload = next;
+    f.onerror = next;
+    f.src = q.get('signin') + '/frames-passing.html?' + left;
+    document.body.append(f);
+  };
+  if (q.get('signin')) add('signin', q.get('signin') + '/frames-signin.html');
+  passing(Math.min(Number(q.get('passing')) || 0, 400), () => {
+    if (q.get('thief')) add('offers', q.get('thief') + '/frames-thief.html');
+  });
+</script>

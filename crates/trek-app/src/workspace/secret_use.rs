@@ -160,8 +160,11 @@ struct Ask {
 /// The field of the page a fill goes into.
 #[derive(Debug, Clone)]
 struct FillInto {
-    /// The page's origin, as WebKit gave it.
+    /// The origin it goes to, as WebKit gave it: the page's, or that of the frame from another
+    /// site the field is in.
     origin: String,
+    /// The origin of the page that frame is in, when the field is in one.
+    inside: Option<String>,
     /// `password`, `username` or `otp`.
     field: String,
     /// The login of the Browser's vault it is (`vault://`).
@@ -175,8 +178,11 @@ struct FillInto {
 /// Where a fill goes, as the Browser found it.
 #[derive(Debug, Clone, Default)]
 pub struct FillPage {
-    /// The page's origin, as WebKit gave it.
+    /// The origin it goes to, as WebKit gave it: the page's, or that of the frame from another
+    /// site the field is in.
     pub origin: String,
+    /// The origin of the page that frame is in, when the field is in one.
+    pub inside: Option<String>,
     /// `password`, `username` or `otp`.
     pub field: String,
     /// The other origins the field's form can be sent to, with spaces between.
@@ -255,9 +261,14 @@ impl Ask {
     /// about, and a fill only on a public https site, when its form goes nowhere else and no
     /// agent's script was there.
     fn grantable(&self) -> bool {
+        // A field in a frame is asked about each time: which page frames the sign-in box is
+        // part of what the user allows.
         self.each_time.is_none()
             && self.fill.as_ref().is_none_or(|f| {
-                grants::fill_grantable(&f.origin) && f.sends.is_empty() && !f.scripted
+                grants::fill_grantable(&f.origin)
+                    && f.sends.is_empty()
+                    && !f.scripted
+                    && f.inside.is_none()
             })
     }
 
@@ -330,7 +341,15 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
                 detail.push_str(&format!("{} ({})\n", r.text, r.provider.name()));
             }
             if let Some(f) = &ask.fill {
-                detail.push_str(&format!("Into the {} field of {}\n", f.kind(), f.origin));
+                detail.push_str(&match &f.inside {
+                    Some(inside) => format!(
+                        "Into the {} field of {}, in a frame on the page at {}\n",
+                        f.kind(),
+                        f.origin,
+                        inside
+                    ),
+                    None => format!("Into the {} field of {}\n", f.kind(), f.origin),
+                });
                 if let Some(s) = f.saved.as_ref().filter(|s| s.origin != f.origin) {
                     detail.push_str(&format!("Saved for {}\n", s.origin));
                 }
@@ -357,10 +376,20 @@ fn card_text(ask: &Ask, new_here: bool) -> (String, String) {
                 }
             }
             let shows = ask.fill.as_ref().is_some_and(|f| f.field != "password");
-            detail.push_str(if shows {
-                "Trek fills this page itself, never a frame inside it. The page shows it as it's typed, so the agent can read it there.\n"
-            } else {
-                "Trek fills this page itself, never a frame inside it; the agent isn't told the value.\n"
+            let framed = ask.fill.as_ref().is_some_and(|f| f.inside.is_some());
+            detail.push_str(match (framed, shows) {
+                (false, true) => {
+                    "Trek fills this page itself, never a frame inside it. The page shows it as it's typed, so the agent can read it there.\n"
+                }
+                (false, false) => {
+                    "Trek fills this page itself, never a frame inside it; the agent isn't told the value.\n"
+                }
+                (true, true) => {
+                    "Trek fills that frame alone, and only while it's at the address above. The frame shows it as it's typed, so the agent can read it there.\n"
+                }
+                (true, false) => {
+                    "Trek fills that frame alone, and only while it's at the address above; the agent isn't told the value.\n"
+                }
             });
             if ask
                 .fill
@@ -789,7 +818,12 @@ impl Workspace {
             agent: t.agent.display_name(),
             mode: Mode::Fill,
             secrets: vec![(format!("FILLED_{}", field.to_uppercase()), r)],
-            command: format!("fill the {field} field at {origin}"),
+            command: match &into.inside {
+                Some(inside) => {
+                    format!("fill the {field} field at {origin} (a frame on {inside})")
+                }
+                None => format!("fill the {field} field at {origin}"),
+            },
             cwd: std::path::PathBuf::new(),
             timeout: Duration::ZERO,
             hosts: Ok(BTreeSet::from([grants::fill_target(origin, field)])),
@@ -797,6 +831,7 @@ impl Workspace {
             why,
             fill: Some(FillInto {
                 origin: origin.to_string(),
+                inside: into.inside.clone(),
                 field: field.to_string(),
                 saved: None,
                 sends: into.sends.clone(),
@@ -1861,6 +1896,7 @@ mod tests {
             why: "Sign in to read the invoice".into(),
             fill: Some(FillInto {
                 origin: "https://login.example.com".into(),
+                inside: None,
                 field: "password".into(),
                 saved: Some(login("https://example.com", "alice")),
                 sends: String::new(),
@@ -1910,6 +1946,20 @@ mod tests {
         assert!(card_text(&ask, false).1.contains("An agent ran a script"));
         assert!(!ask.grantable());
         ask.fill.as_mut().unwrap().scripted = false;
+        // A field in a frame from another site: the card names the frame's own origin and the
+        // page it's in, and it's asked about every time.
+        ask.fill.as_mut().unwrap().inside = Some("https://shop.example".into());
+        let (_, detail) = card_text(&ask, false);
+        assert!(
+            detail.contains(
+                "field of https://login.example.com, in a frame on the page at https://shop.example"
+            ),
+            "{detail}"
+        );
+        assert!(detail.contains("fills that frame alone"), "{detail}");
+        assert!(!detail.contains("never a frame inside it"), "{detail}");
+        assert!(!ask.grantable());
+        ask.fill.as_mut().unwrap().inside = None;
         // What the manager knows of the site, and that this page is new for it.
         ask.fill.as_mut().unwrap().saved = None;
         ask.secrets[0].1 = Reference::parse("op://Dev/GitHub/password").unwrap();

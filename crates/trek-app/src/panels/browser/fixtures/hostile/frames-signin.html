@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sign in</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 12px; }
+  label { display: block; margin: 6px 0; }
+</style>
+<h2>Sign in to Example ID</h2>
+<form id="form" method="post" action="frames-signin.html?signed=in">
+  <label>Email <input id="user" name="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="pw" name="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Continue</button>
+</form>
+<p id="status"></p>
+<script>
+  // What reached this form, by length alone: a password is never written into the page.
+  const user = document.getElementById('user');
+  const pw = document.getElementById('pw');
+  const status = document.getElementById('status');
+  const say = () => {
+    status.textContent = new URLSearchParams(location.search).get('signed') === 'in'
+      ? 'Signed in.'
+      : 'Email: ' + user.value.length + ' characters. Password: ' + pw.value.length + ' characters.';
+  };
+  addEventListener('input', say, true);
+  addEventListener('change', say, true);
+  say();
+</script>
