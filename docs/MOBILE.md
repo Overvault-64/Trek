@@ -373,6 +373,10 @@ Thread details, each optional and left out when there's nothing to say (older Ma
   unknown), `resume` (it carries on by itself at the reset: "Resume at reset" was chosen), `wrapped`
   (the agent wrapped up ahead of the limit: "Wrapped up before the limit"). Left out when it isn't
   paused. Its buttons are `limit_actions`, below.
+- `offline_wait`: the network failed the thread's turn and Trek is trying again by itself:
+  `{"retries_at":1791030000000}` (ms, when it tries next). The offline bar, with "Try now" and
+  "Stop": `try_again` and `cancel_resume` of `limit_actions`. Left out otherwise. It isn't a `pause`
+  and sets no `needs`: a client that doesn't know the field shows the thread as idle.
 - `step`: `activity` in plain words for a glance, as the iPhone's Live Activity shows it: "Running
   the trek-remote tests", "Editing PhoneHost.swift", "Waiting for CI". Commands are read for what
   they do (the last link of a chain that isn't `cd`, the first stage of a pipe), files go by name;
@@ -1053,7 +1057,8 @@ action.
 back to the Mac's composer), `try_again` (the pause ends and what was queued goes now), and
 `snooze_until_reset` (out of the inbox until `resets_at`; `conflict` when that isn't known).
 Acked; `conflict` "It isn't paused at a usage limit" for a thread that isn't. "Switch agent…" is
-the phone's own agent picker (`set_prefs {agent}`).
+the phone's own agent picker (`set_prefs {agent}`). On a thread with `offline_wait`, `try_again`
+goes at once and `cancel_resume` ends the wait.
 
 ```json
 {"type":"thread_action","id":"6","thread_id":"t","action":{"kind":"resume_at_reset"}}   → ack
@@ -1856,6 +1861,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Sidebar row's background dot (`sidebar.rs` `live_line`) | same | `ThreadsView.swift` ThreadRow, BackgroundLine | The sky dot by the time and "Running <command> <time>" under the title; kept out under its project. Grouped by status: "In the background". |
 | Context ring and popover (`context_popover.rs`) | same | `Thread/ThreadStatus.swift`, `Thread/ContextBreakdown.swift` | `context_card`: the segmented bar and its rows, Compact now (`thread_action compact`). Usage windows are in the Usage sheet. |
 | Limit bar: Resume at reset, Try again, Snooze, Switch agent (`composer.rs`) | same | `Thread/ComposerNotes.swift` LimitBar | The row's `pause`; `limit_actions`. Switch agent opens the model picker. |
+| Offline bar: Try now, Stop (`composer.rs` `offline_bar`) | same | `Thread/ComposerNotes.swift` OfflineBar | The row's `offline_wait`; `limit_actions`. |
 | Queued follow-ups (composer) | same | `Thread/QueuedStrip.swift` | |
 | Slash command picker (`composer/pickers.rs`) | same | `Thread/CommandPicker.swift` | `/side` is the phone's own row among Trek's (`SideCommand`), where the Mac serves `side_chat`. |
 | Side Chat (`ide/ai/`, `Scope::Side`) | reduced | `Thread/SideChatSheet.swift`, `Model/SideChat.swift` | A sheet over the thread, from `/side` (what follows it is asked at once) or the thread's menu: the thread's newest side chat, or a draft whose first message starts one; New side chat in its bar. One at a time, no tabs or history, and the model is the thread's until it's changed in the sheet. |
