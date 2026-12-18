@@ -139,7 +139,9 @@ jobs:
   # the install block exactly once. The end of a release (script/lib/release-finish.sh: the atomic
   # push, resuming a failed run, the gate's bump check) against throwaway repositories, and the
   # release gate's judgement (script/ci-gate.py) and this workflow's plan (script/ci-plan.py). The
-  # phone updater's words, against stand-ins. The capture manifests against the commands this
+  # phone updater's words, against stand-ins. The build lock, the pre-push hook and Claude Code's Stop
+  # hook (script/tests/hooks.sh), on all three: the lock is lockf's on a Mac, flock's on Linux, and
+  # not taken on Windows. The capture manifests against the commands this
   # driver knows, so a suite can't use one it would refuse (media/README.md). The web remote's
   # plain code (its framing, pairing link and headers) and the site's headers, in Node.
   # (On a full run these run in Test (macOS) instead: one macOS runner fewer.)
@@ -160,6 +162,7 @@ jobs:
           bash script/tests/release-manifests.sh
           bash script/tests/release-finish.sh
           bash script/tests/built.sh
+          bash script/tests/hooks.sh
           python3 script/tests/merge-pr.py
           python3 script/tests/ci-gate.py
           python3 script/tests/release-flow.py
@@ -194,6 +197,10 @@ jobs:
           script\tests\uninstall-keys.Tests.ps1
           script\capture.ps1 check
           node script/site/test/run.mjs
+      # Git's own bash, which is what runs the pre-push hook here.
+      - name: The build lock and the hooks
+        shell: bash
+        run: bash script/tests/hooks.sh
 
   # The Linux scripts (the Mac's job parses the zsh ones), the manifest merge the Linux release runs
   # (and the whole chain of them, dry and real), and the web remote's plain code.
@@ -217,6 +224,7 @@ jobs:
         run: |
           bash script/tests/merge-manifest.sh
           bash script/tests/release-manifests.sh
+          bash script/tests/hooks.sh
           python3 script/tests/ci-plan.py
           python3 script/tests/ci-cache.py
           node script/site/test/run.mjs
@@ -244,6 +252,7 @@ jobs:
           bash script/tests/release-manifests.sh
           bash script/tests/release-finish.sh
           bash script/tests/built.sh
+          bash script/tests/hooks.sh
           python3 script/tests/ci-gate.py
           python3 script/tests/release-flow.py
           python3 script/tests/release-notes-draft.py

@@ -8,28 +8,55 @@
 # and its test builds enforce (bug lints, warnings as errors): a few minutes when cold. Windows-only
 # cfg mistakes (dead code behind `cfg(target_os = "macos")`) can't be caught on a Mac: CI's
 # Windows jobs still own those.
+#
+# Everything that compiles goes through script/cargo-locked: one build at a time on a machine
+# several agents share. When another build keeps the lock for a minute the push stops with exit 75
+# and says who has it: push again.
+#
+# A push that only deletes branches or tags has nothing to check, and returns at once.
 set -e
+
+# git writes one line per ref on stdin: <local ref> <local sha> <remote ref> <remote sha>, and a
+# deleted ref's local sha is all zeros. Run by hand from a terminal there are no lines to read.
+if [ ! -t 0 ]; then
+  refs=0
+  kept=0
+  while read -r local_ref local_sha rest || [ -n "$local_ref" ]; do
+    refs=$((refs + 1))
+    case "$local_sha" in '' | *[!0]*) kept=$((kept + 1)) ;; esac
+  done
+  if [ "$refs" -gt 0 ] && [ "$kept" -eq 0 ]; then
+    exit 0
+  fi
+fi
+
+# The lock script beside this hook: core.hooksPath can point every worktree at one checkout's
+# hooks, and a branch being pushed from there may be older than the script.
+locker="$(cd "$(dirname "$0")" && pwd)/../cargo-locked"
+[ -x "$locker" ] || locker=script/cargo-locked
+[ -x "$locker" ] || locker=cargo
 cd "$(git rev-parse --show-toplevel)"
 say() { printf '• %s\n' "$*"; }
+locked() { "$locker" "$@"; }
 
-say "rustfmt"
+say "rustfmt" # compiles nothing, so it needs no lock and answers at once
 cargo fmt --all -- --check
 
 say "the site's links carry the hash of what they point to"
 python3 script/site/stamp.py site --check
 
 say "no Mac wording outside the word table (trek-words)"
-cargo test -q -p trek-words >/dev/null
+locked test -q -p trek-words >/dev/null
 
 say "prompt budgets (what Trek adds to every request)"
-cargo test -q -p trek-app --lib -- prompt_budget >/dev/null
-cargo test -q -p trek-mcp --bin trek-mcp -- prompt_budget >/dev/null
+locked test -q -p trek-app --lib -- prompt_budget >/dev/null
+locked test -q -p trek-mcp --bin trek-mcp -- prompt_budget >/dev/null
 
 if [ -n "${TREK_PRE_PUSH_FULL:-}" ]; then
   say "clippy, as CI runs it (bug lints only)"
-  cargo clippy -q -p trek-app --all-targets --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
-  cargo clippy -q --workspace --lib --bins --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+  locked clippy -q -p trek-app --all-targets --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+  locked clippy -q --workspace --lib --bins --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
   say "warnings as errors, as CI's test builds have them (RUSTFLAGS=-D warnings)"
-  RUSTFLAGS="-D warnings" cargo check -q --workspace --all-targets --locked
+  RUSTFLAGS="-D warnings" locked check -q --workspace --all-targets --locked
 fi
 say "ready to push"
