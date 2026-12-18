@@ -292,11 +292,12 @@ impl SettingsView {
         let here = crate::words::words().this_computer;
         let source = ws.prediction_source();
         let on = ws.predictions_on();
-        // The textarea's own next-word key takes a word.
+        // The textarea's own next-word key takes a word: ⌥→ on a Mac, Ctrl+→ elsewhere (not the
+        // Alt that a Mac's ⌥ is written as there).
         let word = if crate::keys::is_mac() {
-            "⌥→"
+            crate::keys::localize("⌥→").into_owned()
         } else {
-            "Ctrl+→"
+            "Ctrl+→".to_string()
         };
         let what = format!(
             "Grey text in the prompt guesses what you'll write next, from the thread's last few messages. Tab takes it, {word} takes a word, Esc puts it away."
