@@ -284,6 +284,87 @@ impl SettingsView {
         Some(Self::row("Dictation", description, control, cx))
     }
 
+    /// General › Composer: the predicted next message. What it does, which model on this
+    /// computer writes it, and with none that can, why it's off.
+    fn prediction_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::workspace::predicting::Source;
+        let ws = self.workspace.read(cx);
+        let here = crate::words::words().this_computer;
+        let source = ws.prediction_source();
+        let on = ws.predictions_on();
+        // The textarea's own next-word key takes a word.
+        let word = if crate::keys::is_mac() {
+            "⌥→"
+        } else {
+            "Ctrl+→"
+        };
+        let what = format!(
+            "Grey text in the prompt guesses what you'll write next, from the thread's last few messages. Tab takes it, {word} takes a word, Esc puts it away."
+        );
+        let whose = match &source {
+            Some(Source::OnDevice) => format!(
+                "Apple's on-device model writes it, so nothing leaves {here} and it costs nothing."
+            ),
+            Some(Source::Local {
+                name,
+                model,
+                here: true,
+                ..
+            }) => format!("{model} writes it, served by {name} on {here}, so nothing leaves it."),
+            Some(Source::Local { name, model, .. }) => format!(
+                "{model} writes it, served by {name} at the address it's set to, which isn't {here}: those messages go there."
+            ),
+            None => format!(
+                "Only a model on {here} writes it, and none can yet. {}",
+                ws.predictions_off_because().unwrap_or_default()
+            ),
+        };
+        // Several models to write it: which one, beside the switch.
+        let models = match &source {
+            Some(Source::Local { .. }) => ws.prediction_models(),
+            _ => Vec::new(),
+        };
+        let chosen = source.as_ref().and_then(Source::key);
+        let w = self.workspace.clone();
+        let model_picker = (models.len() > 1).then(|| {
+            picker(
+                "predict-model",
+                None,
+                match &source {
+                    Some(Source::Local { model, .. }) => model.clone(),
+                    _ => String::new(),
+                },
+                models
+                    .iter()
+                    .filter_map(|m| match m {
+                        Source::Local { model, name, .. } => {
+                            Some((m.key()?, format!("{model} · {name}")))
+                        }
+                        Source::OnDevice => None,
+                    })
+                    .collect(),
+                Some(chosen.clone().unwrap_or_default()),
+                move |key: String, cx| {
+                    w.update(cx, |ws, cx| {
+                        ws.settings.general.predict_model = Some(key);
+                        ws.forget_predictor();
+                        ws.save_settings(cx);
+                    })
+                },
+                cx,
+            )
+        });
+        let switch = self
+            .switch("predict-next", on, |s, v| s.general.predict_next = Some(v))
+            .disabled(source.is_none());
+        Self::row(
+            "Predict my next message",
+            format!("{what} {whose}"),
+            h_flex().gap_2().children(model_picker).child(switch),
+            cx,
+        )
+    }
+
     pub(super) fn general_page(&mut self, s: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ws = self.workspace.read(cx);
         let agents = ws.ready_agents();
@@ -472,6 +553,7 @@ impl SettingsView {
                         ),
                         cx,
                     ),
+                    self.prediction_row(cx),
                     Self::row(
                         "Compact Claude's context at",
                         "Claude models summarize the conversation when it nears this many tokens, on 1M-context models too. Off leaves it to the agent, and a window you set in Claude Code yourself wins. New sessions use it.",

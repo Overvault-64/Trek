@@ -1610,9 +1610,15 @@ async fn artifacts(
             .root::<gpui_kit::component::Root>()
             .flatten()
             .and_then(|r| r.read(cx).view().clone().downcast::<crate::root::TrekWindow>().ok())
-            .map(|t| t.read(cx).composer.read(cx).text(cx));
+            .map(|t| {
+                let composer = t.read(cx).composer.read(cx);
+                (composer.text(cx), composer.prediction(cx))
+            });
+        // And the grey prediction after it, which is no part of that text.
+        let (composer, prediction) = composer.unzip();
+        let prediction = prediction.flatten();
         let (opened, asking) = crate::artifact::outbound(cx);
-        serde_json::json!({ "window": rect(window.bounds()), "scale": window.scale_factor(), "artifacts": cards, "views_made": crate::artifact::views_made(cx), "keys": crate::artifact::keys_holder(window), "composer": composer, "opened": opened, "asking": asking })
+        serde_json::json!({ "window": rect(window.bounds()), "scale": window.scale_factor(), "artifacts": cards, "views_made": crate::artifact::views_made(cx), "keys": crate::artifact::keys_holder(window), "composer": composer, "prediction": prediction, "opened": opened, "asking": asking })
     })?;
     std::fs::write(
         dir.join("artifacts.json"),
@@ -3679,6 +3685,78 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             }
             Ok(())
         })??;
+        cx.refresh_windows();
+        return Ok(());
+    }
+    if verb == "predict" {
+        // The composer's predicted next message. This app looks for no model until asked:
+        // `predict stand-in [text]` answers with `text` as the next message (and finishes a
+        // sentence being typed with " and show me the result"), `predict device` asks Apple's
+        // on-device model as an installed Trek does, `predict off` neither. `predict shows
+        // <text>` and `predict wrote <text>` check the grey text and the prompt's own.
+        let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
+        let rest = rest.trim();
+        match sub {
+            "stand-in" => {
+                let next = if rest.is_empty() {
+                    "can you show me two more options like the first one?".to_string()
+                } else {
+                    rest.to_string()
+                };
+                let model = trek_predict::Scripted::new(move |asked| {
+                    Some(
+                        match asked
+                            .prompt
+                            .rsplit_once("Unfinished message: ")
+                            .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))
+                        {
+                            Some(typed) => format!("{typed} and show me the result"),
+                            None => next.clone(),
+                        },
+                    )
+                });
+                ws.update(cx, |ws, cx| {
+                    ws.predicting.stand_in = Some(std::sync::Arc::new(model));
+                    cx.notify();
+                });
+            }
+            "device" => ws.update(cx, |ws, cx| {
+                ws.predicting.stand_in = None;
+                ws.look_for_on_device_model(true, cx);
+                cx.notify();
+            }),
+            "off" => ws.update(cx, |ws, cx| {
+                ws.predicting.stand_in = None;
+                ws.forget_on_device_model();
+                cx.notify();
+            }),
+            "shows" | "wrote" => {
+                let main = ws
+                    .read(cx)
+                    .main_window
+                    .ok_or_else(|| anyhow::anyhow!("no main window"))?;
+                main.update(cx, |root, _, cx| -> anyhow::Result<()> {
+                    let view = root
+                        .downcast::<gpui_kit::component::Root>()
+                        .ok()
+                        .map(|r| r.read(cx).view().clone());
+                    let Some(trek) =
+                        view.and_then(|v| v.downcast::<crate::root::TrekWindow>().ok())
+                    else {
+                        anyhow::bail!("predict: no Trek window");
+                    };
+                    let composer = trek.read(cx).composer.read(cx);
+                    let is = if sub == "shows" {
+                        composer.prediction(cx).unwrap_or_default()
+                    } else {
+                        composer.text(cx)
+                    };
+                    anyhow::ensure!(is == rest, "predict {sub} {rest:?}: it's {is:?}");
+                    Ok(())
+                })??;
+            }
+            _ => anyhow::bail!("predict stand-in [text]|device|off|shows <text>|wrote <text>"),
+        }
         cx.refresh_windows();
         return Ok(());
     }

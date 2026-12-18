@@ -586,6 +586,19 @@ code = ["crates/trek-app/src/image_preview.rs"]
 tests = ["crates/trek-app/src/image_preview.rs"]
 
 [[feature]]
+id = "predicted-next-message"
+area = "Composer"
+what = "Grey text in the prompt predicts the next message, and Tab takes it"
+macos = "yes"
+windows = "partial"
+linux = "partial"
+live = ["predict stand-in then run the tests", "route project:{project}", "pace 0", "send Show a short answer", "wait idle 30000", "wait 1500", "count prediction 1", "predict shows then run the tests", "key tab", "wait 300", "count prediction 0", "predict wrote then run the tests", "key cmd-a backspace", "wait 300", "predict off"]
+how = { macos = "Apple's on-device model (FoundationModels: macOS 26 or later with Apple Intelligence on) writes it, asked through a small helper in the app bundle (crates/trek-predict/helper/main.swift), so nothing leaves the Mac and it's on by default. Without it, a model that Ollama, LM Studio or llama.cpp serves on the Mac, once turned on in Settings › General.", windows = "A model that Ollama, LM Studio or llama.cpp serves on the PC, once turned on in Settings › General; the next-word key that takes a word is Ctrl+→." }
+note = "With nothing typed and the agent's turn over, a whole next message; after a pause in typing, the rest of the sentence. Tab takes it, the next-word key a word, Esc puts it away, typing what it says keeps it. It's written from the thread's last six messages, with secrets cut as everywhere else, and a message with a secret typed in it isn't sent to the model at all. Never a hosted service: a model server's models that run elsewhere (Ollama's -cloud ones) are left out, and Settings says where a server answers when that isn't this computer. Windows and Linux: no model comes with the system that Trek can ask, so it's off until a model server runs and the user turns it on, and Settings › General says so; Windows' own on-device model (Phi Silica, on Copilot+ PCs) would make it on by default there. The iPhone app and the web remote don't have it: a phone has no Tab key, so there it would be a suggestion to tap above the keyboard (the phone has Apple's model already, PhoneProviders.swift), and the web remote would need the computer to write predictions and send them over the phone protocol as the user types."
+code = ["crates/trek-predict/src/lib.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs", "crates/trek-predict/helper/main.swift", "crates/trek-app/src/composer/predict.rs", "crates/trek-app/src/workspace/predicting.rs", "crates/trek-app/src/settings_view/pages.rs"]
+tests = ["crates/trek-app/tests/composer.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs"]
+
+[[feature]]
 id = "sub-agents-in-thread"
 area = "Threads"
 what = "Every sub-agent at work shows in its thread with its state, as the sidebar counts it, and its row stops it (and sends one of the agent's own a message where its agent takes one)"

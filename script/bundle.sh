@@ -102,6 +102,17 @@ cp "$BIN_DIR/trek-mcp" "$APP/Contents/MacOS/trek-mcp"
 if ! "$BIN_DIR/trek-mcp" phone-device build-helper "$APP/Contents/MacOS/trek-phone-helper"; then
   echo "• (no iPhone helper bundled: Trek builds it on first use)"
 fi
+# The helper that asks Apple's on-device model for the composer's predicted next message
+# (crates/trek-predict), built here for the same reason. It needs a macOS 26 SDK: with an older
+# Xcode selected, the newest one in /Applications that has it is used. A release must carry it
+# (most Macs have no Swift compiler to build it with), so a release build stops here without it.
+if ! "$BIN_DIR/trek-mcp" predict-helper "$APP/Contents/MacOS/trek-predict-helper"; then
+  if [[ ${TREK_RELEASE_BUILD:-} == 1 ]]; then
+    echo "✗ no prediction helper: a release needs an Xcode with the macOS 26 SDK on this machine" >&2
+    exit 1
+  fi
+  echo "• (no prediction helper bundled: Trek builds it on first use)"
+fi
 # What a bot uses of the owner's Contacts, Calendar, Reminders and Messages goes through an app of
 # its own inside Trek's, which macOS gives the permissions to: Trek's own go to every agent's shell
 # (docs/ground-worker.md). trek_codesign_bundle signs it, with its own entitlements.

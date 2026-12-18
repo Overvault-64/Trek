@@ -48,6 +48,8 @@ USAGE:
                           an MCP server of the user's, without the tools switched off in Trek;
                           --late: its other tools come once TOOL has been called
     trek-mcp phone-device the iPhone's apps and files over USB, no Xcode (run alone for help)
+    trek-mcp predict-helper <out>
+                          build the helper for Apple's on-device model (macOS; needs swiftc)
     trek-mcp mac-update [--status] [--app PATH]
                           update the installed Trek while it's closed (macOS)
     trek-mcp win-update [--status]
@@ -102,6 +104,27 @@ fn main() {
         "phone" | "phone-device" => {
             eprintln!("trek-mcp: the {arg} tools run only on macOS and Windows");
             std::process::exit(2);
+        }
+        // For script/bundle.sh: the helper that asks Apple's on-device model for the composer's
+        // predicted next message, compiled into the app bundle (needs swiftc and a macOS 26 SDK).
+        #[cfg(target_os = "macos")]
+        "predict-helper" => {
+            let Some(out) = std::env::args().nth(2) else {
+                eprintln!("trek-mcp predict-helper <out>");
+                std::process::exit(2);
+            };
+            std::process::exit(
+                match trek_predict::apple::build_with_model(std::path::Path::new(&out)) {
+                    Ok(()) => {
+                        println!("Built {out}.");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("trek-mcp predict-helper: {e}");
+                        1
+                    }
+                },
+            );
         }
         #[cfg(target_os = "macos")]
         "mac-update" => {

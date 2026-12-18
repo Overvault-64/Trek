@@ -1426,6 +1426,15 @@ pub struct General {
     pub send_with_cmd_enter: bool,
     /// Give new threads a short title with a small, fast model after the first message.
     pub auto_title: bool,
+    /// The composer predicts the next message: grey text after the caret that Tab takes. Unset
+    /// until the user chooses: then it's on only where a model on the device itself writes the
+    /// predictions (Apple's, on a Mac), and off where a model server would.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predict_next: Option<bool>,
+    /// The local server's model that writes predictions where the device has none of its own, as
+    /// `provider/model` (`ollama/qwen2.5:3b`). Unset: the first the servers list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predict_model: Option<String>,
     pub prevent_sleep_while_running: bool,
     /// Where closing the main window would end Trek (Windows, with no Dock to keep it up): keep it
     /// running in the tray instead, as a Mac's stays in the Dock (`root::close_main`). Its tray
@@ -1492,6 +1501,8 @@ impl Default for General {
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,
             auto_title: true,
+            predict_next: None,
+            predict_model: None,
             prevent_sleep_while_running: true,
             stay_in_tray: true,
             favorite_models: vec![],

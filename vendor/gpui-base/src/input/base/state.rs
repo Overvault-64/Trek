@@ -10024,6 +10024,27 @@ impl InputBaseState<crate::input::TextareaMode> {
         cx.notify();
     }
 
+    /// Change the fewest rows an auto-growing textarea shows, keeping the rows its content has
+    /// grown it to (`set_auto_grow` starts again from the minimum). For what's drawn below the
+    /// text without being part of it, such as a suggestion after the caret.
+    pub fn set_min_rows(&mut self, min_rows: usize, cx: &mut Context<Self>) {
+        if let LayoutMode::AutoGrow {
+            min_rows: min,
+            max_rows,
+            ..
+        } = &mut self.mode
+        {
+            *min = min_rows.clamp(1, *max_rows);
+            self.mode.update_auto_grow(&self.display_map);
+            cx.notify();
+        }
+    }
+
+    /// Whether an input method is composing: marked text that isn't typed yet.
+    pub fn ime_composing(&self) -> bool {
+        self.ime_marked_range.is_some()
+    }
+
     /// Set the number of rows for the multi-line Textarea.
     ///
     /// This is only used when `multi_line` is set to true.
