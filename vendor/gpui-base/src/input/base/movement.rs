@@ -118,17 +118,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
 
         // Convert wrap row → display row (skips folded rows), move, then convert back
-        let current_display_row = self
-            .display_map
-            .wrap_row_to_display_row(display_point.row)
-            .unwrap_or_else(|| {
-                self.display_map
-                    .nearest_visible_display_row(display_point.row)
-            });
-        let max_display_row = self.display_map.display_row_count().saturating_sub(1);
-        let target_display_row = current_display_row
-            .saturating_add_signed(move_lines)
-            .min(max_display_row);
+        let (_, target_display_row) = self.display_rows_of_move(display_point.row, move_lines);
         let target_wrap_row = self
             .display_map
             .display_row_to_wrap_row(target_display_row)
@@ -174,28 +164,38 @@ impl<M: InputModeKind> InputBaseState<M> {
         (new_offset, new_affinity)
     }
 
-    /// Extend to the document edge when there is no further visual row. Plain
-    /// movement retains its column there, but selection must still reach the
-    /// remaining text on the first or last row.
-    pub(super) fn vertical_selection_target(
+    /// Like [`Self::vertical_target`], but reaches the document edge when there is
+    /// no further visual row, so what's left of the first or last row is in reach.
+    pub(super) fn vertical_target_or_edge(
         &self,
         offset: usize,
         column_anchor: Option<(Pixels, usize)>,
         line_end_affinity: bool,
         move_lines: isize,
     ) -> (usize, bool) {
-        let target = self.vertical_target(offset, column_anchor, line_end_affinity, move_lines);
         if self.last_layout.is_some() {
-            let row = |offset, affinity| {
-                self.display_map
-                    .offset_to_wrap_display_point_with_affinity(offset, affinity)
-                    .row
-            };
-            if row(offset, line_end_affinity) == row(target.0, target.1) {
+            let wrap_row = self
+                .display_map
+                .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity)
+                .row;
+            // The rows, not the offsets: in a line out of view the target can be the offset itself.
+            let (current, target) = self.display_rows_of_move(wrap_row, move_lines);
+            if current == target {
                 return (if move_lines < 0 { 0 } else { self.text.len() }, false);
             }
         }
-        target
+        self.vertical_target(offset, column_anchor, line_end_affinity, move_lines)
+    }
+
+    /// The display row `wrap_row` is on, and the one `move_lines` away, kept within the text.
+    fn display_rows_of_move(&self, wrap_row: usize, move_lines: isize) -> (usize, usize) {
+        let current = self
+            .display_map
+            .wrap_row_to_display_row(wrap_row)
+            .unwrap_or_else(|| self.display_map.nearest_visible_display_row(wrap_row));
+        let last = self.display_map.display_row_count().saturating_sub(1);
+        let target = current.saturating_add_signed(move_lines).min(last);
+        (current, target)
     }
 
     /// Move every cursor through `f`, which maps each selection to a
@@ -281,7 +281,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                 };
                 let anchor =
                     anchor.or_else(|| s.preferred_column_for_with_affinity(effective, affinity));
-                let (offset, affinity) = s.vertical_target(effective, anchor, affinity, move_lines);
+                let (offset, affinity) =
+                    s.vertical_target_or_edge(effective, anchor, affinity, move_lines);
                 (offset, anchor, affinity)
             },
             Some(direction),
@@ -367,7 +368,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         };
 
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
+        let display_lines = self.page_lines(last_layout.line_height);
         self.move_vertical(-display_lines, false, window, cx);
     }
 
@@ -385,8 +386,14 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         };
 
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
+        let display_lines = self.page_lines(last_layout.line_height);
         self.move_vertical(display_lines, false, window, cx);
+    }
+
+    /// The rows a page moves by: at least one, as zero has no direction and a field can be
+    /// shorter than its line.
+    fn page_lines(&self, line_height: Pixels) -> isize {
+        ((self.input_bounds.size.height / line_height) as isize).max(1)
     }
 
     pub(super) fn home(&mut self, _: &MoveHome, window: &mut Window, cx: &mut Context<Self>) {
