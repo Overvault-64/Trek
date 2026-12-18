@@ -94,6 +94,30 @@ fn a_message_is_read_while_the_command_it_waited_behind_goes_on() {
     });
 }
 
+/// The agent is changed under a message that waits: its turn is cut, and with it goes the row
+/// (nothing reads the message now, and a later turn isn't told the user has written).
+#[test]
+fn a_waiting_message_s_row_goes_when_its_agent_is_changed() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        trek.send(cx, "use the staging key instead");
+        pass(cx, STEER_GRACE);
+        assert_eq!(says(&trek, cx, &id).len(), 1);
+        trek.update(cx, |ws, cx| {
+            let prefs = trek_app::workspace::Prefs {
+                agent: AgentId::Acp("cursor".into()),
+                model: None,
+                ..ws.prefs_in(&trek_app::workspace::Scope::Main)
+            };
+            ws.set_prefs_in(&trek_app::workspace::Scope::Main, prefs, cx);
+        });
+        pass(cx, Duration::from_secs(2));
+        assert!(says(&trek, cx, &id).is_empty());
+        assert!(!trek.visible(cx, ("steer-row", 0usize)));
+    });
+}
+
 #[test]
 fn what_cant_be_left_running_is_named_and_send_now_stops_it() {
     run(async |cx| {

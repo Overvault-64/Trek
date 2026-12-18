@@ -348,6 +348,9 @@ pub struct UserWrote {
 impl UserWrote {
     /// How often a wait asks at the most.
     const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+    /// How long Trek has to answer. It answers at once; a Trek that took the connection and says
+    /// nothing mustn't hold a wait past its own end.
+    const ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
 
     pub fn new(trek: Option<Client>) -> Self {
         Self { trek, conn: None }
@@ -358,20 +361,27 @@ impl UserWrote {
     }
 
     pub fn wrote(&mut self) -> bool {
-        let Some(trek) = &self.trek else {
+        let Some(trek) = self.trek.take() else {
             return false;
         };
-        if self.conn.is_none() {
-            self.conn = trek.connect().ok();
-        }
-        let said = (self.conn.as_mut()).map(|c| c.call(USER_WROTE, &serde_json::json!({})));
-        match said {
-            Some(Ok(v)) => v["wrote"] == Value::Bool(true),
-            // It's asked once: a wait mustn't spend its time on a Trek that isn't there.
-            _ => {
-                (self.trek, self.conn) = (None, None);
-                false
+        let conn = self.conn.take();
+        // Asked on a thread of its own, so that an answer that never comes can be given up on.
+        let (said, hears) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Some(mut conn) = conn.or_else(|| trek.connect().ok()) else {
+                return;
+            };
+            let wrote = conn.call(USER_WROTE, &serde_json::json!({}));
+            let _ = said.send((trek, conn, wrote));
+        });
+        match hears.recv_timeout(Self::ANSWER) {
+            Ok((trek, conn, Ok(v))) => {
+                (self.trek, self.conn) = (Some(trek), Some(conn));
+                v["wrote"] == Value::Bool(true)
             }
+            // It's asked once: a wait mustn't spend its time on a Trek that isn't there, or that
+            // doesn't answer.
+            _ => false,
         }
     }
 

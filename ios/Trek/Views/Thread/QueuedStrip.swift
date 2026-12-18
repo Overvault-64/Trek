@@ -112,13 +112,22 @@ struct SteersStrip: View {
     var steers: [Steer]
     @Environment(AppModel.self) private var model
 
+    /// The tallest it gets: about three rows. However many pile up behind one long step, the
+    /// prompt and the conversation keep their room, and the rest scroll.
+    static let tallest: CGFloat = 156
+
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(steers.enumerated()), id: \.offset) { n, s in
-                if n > 0 { Rectangle().fill(Trek.border).frame(height: 0.5).padding(.leading, 38) }
-                line(s)
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(steers.enumerated()), id: \.offset) { n, s in
+                    if n > 0 { Rectangle().fill(Trek.border).frame(height: 0.5).padding(.leading, 38) }
+                    line(s)
+                }
             }
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: Self.tallest)
+        .fixedSize(horizontal: false, vertical: true)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 

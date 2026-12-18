@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import Trek
 
 /// The rows of messages waiting to go: when each goes, and whose it is when the user didn't write it.
@@ -14,6 +16,20 @@ struct QueuedStripTests {
         #expect(QueuedStrip.caption(theirs) == "From Plan the release")
         let both = QueuedMessage(text: "Skip the docs.", reset: true, from: "Plan the release")
         #expect(QueuedStrip.caption(both) == "From Plan the release · Sends when your limit resets")
+    }
+
+    /// One waiting message takes a row's height; a dozen behind one long step take three rows'
+    /// worth and scroll, so the prompt and the conversation keep their room.
+    @Test func waitingMessagesNeverTakeMoreThanAFewRows() {
+        func height(_ count: Int) -> CGFloat {
+            let steers = (0..<count).map { Steer(text: "message \($0)", says: "Waiting for gh run watch 4711 to finish", sendNow: true) }
+            let host = UIHostingController(rootView: SteersStrip(threadID: "t", steers: steers).environment(AppModel()))
+            return host.sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
+        }
+        let (one, two, many) = (height(1), height(2), height(12))
+        #expect(one >= 44 && one < 70, "\(one)")
+        #expect(two > one && two <= SteersStrip.tallest, "\(two)")
+        #expect(many == SteersStrip.tallest, "\(many)")
     }
 
     @Test func aMessageInTheTurnSaysWhatItWaitsOnAndIsReadNowByItsWords() throws {

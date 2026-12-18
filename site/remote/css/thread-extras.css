@@ -141,6 +141,13 @@
   overflow: hidden;
 }
 
+/* Messages waiting to be read: however many pile up behind one long step, the prompt stays in
+   view, and the rest scroll. */
+.te-list.te-waiting {
+  max-height: min(184px, 34vh);
+  overflow-y: auto;
+}
+
 .te-row {
   display: flex;
   align-items: center;

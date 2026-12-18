@@ -24,11 +24,22 @@ const DRAW = `(async () => {
   const { SteersStrip } = await import('/remote/js/features/thread-extras.js');
   const { html } = await import('/remote/js/ui.js');
   const { render } = await import('/remote/vendor/preact.mjs');
+  const sheet = document.createElement('link');
+  sheet.rel = 'stylesheet';
+  sheet.href = '/remote/css/thread-extras.css';
+  await new Promise((done) => {
+    sheet.onload = sheet.onerror = done;
+    document.head.append(sheet);
+  });
   const host = document.getElementById('host');
+  const dozen = Array.from({ length: 12 }, (_, n) => ({ text: 'message ' + n, says: 'Waiting for gh run watch 4711 to finish', send_now: true }));
+  render(html\`<\${SteersStrip} row=\${{ steers: dozen }} threadId="t" />\`, host);
+  const list = host.querySelector('.te-list');
+  const many = { rows: list.querySelectorAll('.te-row').length, shown: list.clientHeight, all: list.scrollHeight, scrolls: getComputedStyle(list).overflowY };
   render(html\`<\${SteersStrip} row=\${{ steers: ${JSON.stringify(STEERS)} }} threadId="t" />\`, host);
   const rows = [...host.querySelectorAll('.te-row')].map((r) => ['.te-row-title', '.te-row-sub', 'button'].map((s) => r.querySelector(s)?.textContent ?? null));
   render(html\`<\${SteersStrip} row=\${{}} threadId="t" />\`, host);
-  return JSON.stringify({ rows, left: host.textContent });
+  return JSON.stringify({ rows, many, left: host.textContent });
 })()`;
 
 test('a message in the turn says what it waits on, and goes with its row', { timeout: 120_000 }, async (t) => {
@@ -47,6 +58,10 @@ test('a message in the turn says what it waits on, and goes with its row', { tim
       ['2 images', 'Read', null],
     ]);
     assert.equal(drawn.left, '');
+    // A dozen behind one long step: all there, in a strip that stays a few rows tall and scrolls.
+    assert.equal(drawn.many.rows, 12);
+    assert.equal(drawn.many.scrolls, 'auto');
+    assert.ok(drawn.many.shown <= 184 && drawn.many.all >= 12 * 44, JSON.stringify(drawn.many));
   } finally {
     await browser?.close();
     server.close();

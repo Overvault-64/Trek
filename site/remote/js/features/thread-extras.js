@@ -513,7 +513,7 @@ export function SteersStrip({ row, threadId }) {
       app.toast(err.message, 'negative');
     }
   };
-  return html`<section class="te-list" aria-label="Messages waiting to be read">
+  return html`<section class="te-list te-waiting" aria-label="Messages waiting to be read">
     ${steers.map(
       (s, n) => html`<div class="te-row" key=${`${n}:${s.text}`}>
         <div class="te-row-main">

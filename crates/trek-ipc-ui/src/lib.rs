@@ -468,7 +468,7 @@ async fn serve(
                 // stays (a cancelled call drops its connection).
                 let deadline = tokio::time::sleep(wait);
                 tokio::pin!(deadline);
-                loop {
+                let answer = loop {
                     tokio::select! {
                         done = replies.recv() => break match done {
                             Ok(Reply::Done(result)) => result,
@@ -511,6 +511,13 @@ async fn serve(
                             }
                         },
                     }
+                };
+                // It may end just as the wait does. From here its answer finds nobody listening
+                // and comes in a message, as promised; one that got in first is the answer.
+                replies.close();
+                match replies.try_recv() {
+                    Ok(Reply::Done(result)) => result,
+                    _ => answer,
                 }
             }
             Err(_) => Err("Trek didn't answer.".into()),

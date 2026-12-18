@@ -690,7 +690,14 @@ impl Android {
         loop {
             let (roots, ids) = match Self::describe(&sdk, &serial) {
                 Ok(read) => read,
-                Err(_) if started.elapsed() < within && !self.user.wrote() => {
+                // The user wrote meanwhile: the wait ends for the message, with no screen to show.
+                Err(_) if started.elapsed() < within && self.user.wrote() => {
+                    return Ok(vec![text(format!(
+                        "{}\n\nThe screen couldn't be read just now.",
+                        trek_ipc::WAIT_CUT
+                    ))]);
+                }
+                Err(_) if started.elapsed() < within => {
                     std::thread::sleep(WAIT_POLL);
                     continue;
                 }

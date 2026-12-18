@@ -951,7 +951,17 @@ impl Turn {
     fn cut_short(&mut self) -> Vec<AgentEvent> {
         let mut out = vec![];
         self.flush_text(&mut out);
-        for (id, _) in self.tools.drain() {
+        for (id, tool) in self.tools.drain() {
+            // A sub-agent's call ending is the sub-agent's end: its row doesn't stay running.
+            if tool.agent {
+                out.push(AgentEvent::Task {
+                    id: id.clone(),
+                    description: None,
+                    activity: None,
+                    tool_uses: None,
+                    done: Some(false),
+                });
+            }
             out.push(AgentEvent::ToolFinished {
                 id,
                 output: crate::STOPPED_TO_READ.into(),
@@ -1967,9 +1977,10 @@ impl Live {
                         add_usage(&mut self.turn.tokens, None, &used, None);
                     }
                     // Cancelled along with the step that was stopped for it.
-                    let dropped = sent.wanted && !matches!(stop, Ok(s) if s != "cancelled");
-                    let read =
-                        (sent.mid_turn && !dropped).then(|| AgentEvent::Read(sent.text.clone()));
+                    let took = matches!(stop, Ok(s) if s != "cancelled");
+                    let dropped = sent.wanted && !took;
+                    // One the agent turned down, or that went with a Stop, wasn't read.
+                    let read = (sent.mid_turn && took).then(|| AgentEvent::Read(sent.text.clone()));
                     if dropped {
                         self.again.push(sent);
                     }

@@ -1022,6 +1022,7 @@ async fn session(
     let mut background = BackgroundGroups {
         groups: Vec::new(),
         held: Vec::new(),
+        left: false,
         unnamed: false,
         declined: false,
         local,
@@ -1777,6 +1778,9 @@ async fn session(
                                         // permission: it ends this turn, not the session.
                                         Err(e) => (format!("{e:#}"), false, None, Some(e)),
                                     };
+                                    // Its command was left running for the message: that comes
+                                    // before the calls after it, which don't run.
+                                    read_first |= std::mem::take(&mut background.left);
                                     // A value Trek fetched for a secret's reference (or one
                                     // the user handed over) never reaches the model, whichever
                                     // tool printed it: a file read, a grep, a web page.
@@ -2278,6 +2282,9 @@ async fn session(
 struct BackgroundGroups {
     groups: Vec<i32>,
     held: Vec<executor::Held>,
+    /// A command was just left running for the user's message: the message comes before
+    /// whatever else the model asked for with it.
+    left: bool,
     /// One was started that gave no group to ask after.
     unnamed: bool,
     /// The user declined something a script asked for, which its output may not say.
@@ -4278,7 +4285,12 @@ async fn run_or_make_way(
     shutdown: &mut bool,
 ) -> Result<Result<Ran>> {
     let (leave, told) = tokio::sync::oneshot::channel();
-    let mut leave = Some(leave).filter(|_| exec.is_local());
+    // Nowhere to write what it goes on to say: it can't be left, and Send now stops it.
+    let can_log = || {
+        log.parent()
+            .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+    };
+    let mut leave = Some(leave).filter(|_| exec.is_local() && can_log());
     let run = exec.exec_or_leave(command, cwd, timeout, log, told);
     tokio::pin!(run);
     let began = Instant::now();
@@ -4326,6 +4338,7 @@ async fn run_bash_command(
                 held,
             }) => {
                 background.held.push(held);
+                background.left = true;
                 return Ok((left_running(group, &so_far, &log), true));
             }
             Err(e) if e.downcast_ref::<ExecutorGone>().is_some() => return Err(e),
@@ -7941,12 +7954,17 @@ mod tests {
     }
 
     fn openai_tool_call(id: &str, name: &str, arguments: Value) -> (u16, String) {
-        let call = json!({ "index": 0, "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        openai_tool_calls(&[(id, name, arguments)])
+    }
+
+    /// One answer that asks for several calls.
+    fn openai_tool_calls(calls: &[(&str, &str, Value)]) -> (u16, String) {
+        let calls: Vec<Value> = calls.iter().enumerate().map(|(index, (id, name, arguments))| json!({ "index": index, "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } })).collect();
         (
             200,
             format!(
                 "data: {}\n\ndata: [DONE]\n\n",
-                json!({ "choices": [{ "delta": { "tool_calls": [call] }, "finish_reason": "tool_calls" }] })
+                json!({ "choices": [{ "delta": { "tool_calls": calls }, "finish_reason": "tool_calls" }] })
             ),
         )
     }
@@ -8286,11 +8304,14 @@ mod tests {
                 "ollama",
                 HandHolding::FullAccess,
                 vec![
-                    openai_tool_call(
-                        "call_1",
-                        "bash",
-                        json!({ "command": "echo early; sleep 2; echo late; touch went-on" }),
-                    ),
+                    openai_tool_calls(&[
+                        (
+                            "call_1",
+                            "bash",
+                            json!({ "command": "echo early; sleep 2; echo late; touch went-on" }),
+                        ),
+                        ("call_2", "bash", json!({ "command": "touch second-ran" })),
+                    ]),
                     openai_text("5"),
                 ],
             )
@@ -8319,6 +8340,15 @@ mod tests {
             let messages = s.body(1)["messages"].as_array().unwrap().clone();
             assert_tool_calls_answered(&messages);
             assert_eq!(messages.last().unwrap()["content"], "steer");
+            // What the model asked for after it waits for the message: it isn't run.
+            let second = (messages.iter())
+                .find(|m| m["tool_call_id"] == "call_2")
+                .unwrap();
+            assert!(
+                second["content"].as_str().unwrap().starts_with("Not run"),
+                "{second}"
+            );
+            assert!(!s.cwd.join("second-ran").exists());
 
             let log = output
                 .split("All its output goes to ")
@@ -8359,6 +8389,51 @@ mod tests {
         drop(held);
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert!(!dir.join("went-on").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A value Trek fetched for a secret's reference isn't in the file a command left running
+    /// writes on to: not what it had said by then, nor what comes after, in one read or two.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_secret_isnt_in_what_a_command_left_running_writes() {
+        // Made here, so no token-shaped literal is in the source.
+        let value = format!("v{}x{}q", std::process::id(), next_id());
+        trek_core::session_secrets::remember("TREK_LEFT_TEST_VALUE", &value);
+        let dir = std::env::temp_dir().join(format!("trek_test_left_secret_{}", next_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (leave, told) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let _ = leave.send(());
+        });
+        let log = dir.join("logs/left.log");
+        let (half, rest) = value.split_at(3);
+        let command = format!(
+            "echo before {value}; sleep 1; printf 'after %s' {half}; sleep 0.3; echo {rest}; echo end"
+        );
+        let ran = LocalExecutor
+            .exec_or_leave(&command, &dir, None, &log, told)
+            .await
+            .unwrap();
+        let Ran::Left { held, so_far, .. } = ran else {
+            panic!("it ran to its end")
+        };
+        assert!(
+            so_far.contains("before") && !so_far.contains(&value),
+            "{so_far}"
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        let said = loop {
+            let said = std::fs::read_to_string(&log).unwrap();
+            if said.contains("[ended") || Instant::now() > until {
+                break said;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert!(said.contains("before") && said.contains("after") && said.contains("end\n"));
+        assert!(!said.contains(&value) && !said.contains(rest), "{said}");
+        drop(held);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -11623,6 +11698,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         let mut background = BackgroundGroups {
             groups: Vec::new(),
             held: Vec::new(),
+            left: false,
             unnamed: false,
             declined: false,
             local: true,

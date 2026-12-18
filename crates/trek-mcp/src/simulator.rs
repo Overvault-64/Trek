@@ -834,7 +834,14 @@ impl Simulator {
                 Ok(roots) => roots,
                 // A reading AXe couldn't make (it times out now and then) has shown nothing
                 // either way: it's asked again until the time is up.
-                Err(_) if started.elapsed() < within && !self.user.wrote() => {
+                // The user wrote meanwhile: the wait ends for the message, with no screen to show.
+                Err(_) if started.elapsed() < within && self.user.wrote() => {
+                    return Ok(vec![text(format!(
+                        "{}\n\nThe screen couldn't be read just now.",
+                        trek_ipc::WAIT_CUT
+                    ))]);
+                }
+                Err(_) if started.elapsed() < within => {
                     std::thread::sleep(WAIT_POLL);
                     continue;
                 }

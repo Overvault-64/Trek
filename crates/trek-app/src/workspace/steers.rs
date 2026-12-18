@@ -199,6 +199,18 @@ impl Workspace {
     fn steers_wait(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Duration> {
         let now = cx.background_executor().now();
         let live = self.live.get_mut(id)?;
+        // Its turn went some other way than by ending (the agent was changed under it, the
+        // thread archived): nothing reads them now, and nothing waits on them.
+        if live.turn_started.is_none() || live.commands.is_none() {
+            live._steers = None;
+            if !std::mem::take(&mut live.steers).is_empty() {
+                if let Some(ipc) = &self.ipc {
+                    ipc.user_wrote(id, false);
+                }
+                self.queue_changed(id, cx);
+            }
+            return None;
+        }
         let before = live.steers.len();
         let mut changed = false;
         live.steers

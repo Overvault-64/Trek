@@ -498,6 +498,33 @@ fn whole_text(input: &Value) -> String {
     message_text(&json!({ "content": input }))
 }
 
+/// The messages in `steers` that Codex's `userMessage` of `text` holds, taken out of it. It's one
+/// of them, word for word; or two sent together, which may come as one: each is found once, in
+/// the order sent, so one message's words inside another's ("status" in "show status") don't
+/// count for both. One of images alone is the message without words.
+fn take_read(steers: &mut Vec<Value>, text: &str) -> Vec<Value> {
+    if let Some(at) = steers
+        .iter()
+        .position(|s| whole_text(s).trim() == text.trim())
+    {
+        return vec![steers.remove(at)];
+    }
+    let mut rest = text.to_string();
+    let mut read = vec![];
+    steers.retain(|s| {
+        let words = whole_text(s);
+        let found = (!words.trim().is_empty())
+            .then(|| rest.find(&words))
+            .flatten();
+        if let Some(at) = found {
+            rest.replace_range(at..at + words.len(), "");
+            read.push(s.clone());
+        }
+        found.is_none()
+    });
+    read
+}
+
 /// A message's text, to name it ("an image" when it's only images).
 fn input_text(input: &Value) -> String {
     let text: Vec<&str> = input
@@ -1429,8 +1456,10 @@ impl Session {
             _ => {
                 // A step ending badly in a turn cut short for the user's message was stopped
                 // for it: it didn't fail.
+                // (Not a command an earlier turn left running, which ends as it ends.)
                 let cut = method == "item/completed"
-                    && matches!(&self.turn, Turn::Running(id) if self.cut_short.as_ref() == Some(id));
+                    && matches!(&self.turn, Turn::Running(id) if self.cut_short.as_ref() == Some(id)
+                        && p["turnId"].as_str().is_none_or(|t| t == id));
                 self.notification(method, p, &mut out);
                 for ev in out.events.iter_mut().filter(|_| cut) {
                     if let AgentEvent::ToolFinished {
@@ -1941,10 +1970,16 @@ impl Session {
         let steers = std::mem::take(&mut self.steers);
         // Cut short for messages the user wanted read now: the next turn starts with them, and to
         // the user it's the same one going on.
-        let goes_on = self.cut_short.is_some()
+        // One that ended by itself just as it was cut short hands them on all the same: those
+        // sent since were never given to Codex, and it turns the others down with the turn over.
+        let cut = self.cut_short.is_some()
             && self.cut_short.as_deref() == turn["id"].as_str()
-            && !steers.is_empty()
-            && error.as_deref() == Some("Interrupted");
+            && !steers.is_empty();
+        let goes_on = cut && matches!(error.as_deref(), None | Some("Interrupted"));
+        // It failed, rather: they aren't sent into the failure, and the user is told.
+        if cut && !goes_on {
+            out.events.push(AgentEvent::Notice(unread(&steers)));
+        }
         let limited = std::mem::take(&mut self.limited) || is_limit_error(&turn["error"]);
         if let Some(message) = error
             .as_ref()
@@ -2029,15 +2064,9 @@ impl Session {
     fn item_started(&mut self, item: &Value, out: &mut Out) {
         let id = item["id"].as_str().unwrap_or_default().to_string();
         if item["type"] == "userMessage" {
-            let text = message_text(item);
-            // Two sent together may come as one.
-            self.steers.retain(|s| {
-                let read = text.contains(&whole_text(s));
-                if read {
-                    out.events.push(AgentEvent::Read(whole_text(s)));
-                }
-                !read
-            });
+            for read in take_read(&mut self.steers, &message_text(item)) {
+                out.events.push(AgentEvent::Read(whole_text(&read)));
+            }
             return;
         }
         let (title, detail) = match item["type"].as_str() {
@@ -4363,13 +4392,17 @@ mod tests {
             "it goes along"
         );
         // The call it was in ends as stopped for the message, not as failed.
-        s.incoming(&json!({"method":"item/started","params":{"threadId":"t","turnId":"turn-1","item":{"id":"mcp-1","type":"mcpToolCall","server":"linear","tool":"wait_for_issue","status":"inProgress","arguments":{}}}}));
-        let out = s.incoming(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"turn-1","item":{"id":"mcp-1","type":"mcpToolCall","server":"linear","tool":"wait_for_issue","status":"failed","arguments":{},"error":{"message":"cancelled"}}}}));
-        assert!(
-            out.events.iter().any(|e| matches!(e, AgentEvent::ToolFinished { ok: false, output, .. } if output == crate::STOPPED_TO_READ)),
-            "{:?}",
-            out.events
-        );
+        let call = |turn: &str, id: &str, status: &str| json!({"method":format!("item/{}", if status == "inProgress" { "started" } else { "completed" }),"params":{"threadId":"t","turnId":turn,"item":{"id":id,"type":"mcpToolCall","server":"linear","tool":"wait_for_issue","status":status,"arguments":{},"error":{"message":"cancelled"}}}});
+        let stopped = |out: &Out| {
+            out.events.iter().any(|e| matches!(e, AgentEvent::ToolFinished { ok: false, output, .. } if output == crate::STOPPED_TO_READ))
+        };
+        s.incoming(&call("one", "mcp-1", "inProgress"));
+        let out = s.incoming(&call("one", "mcp-1", "failed"));
+        assert!(stopped(&out), "{:?}", out.events);
+        // One an earlier turn left going fails as it fails.
+        s.incoming(&call("zero", "mcp-0", "inProgress"));
+        let out = s.incoming(&call("zero", "mcp-0", "failed"));
+        assert!(!stopped(&out) && !out.events.is_empty(), "{:?}", out.events);
         let out = s.incoming(&ended("interrupted"));
         assert_eq!(turn_completes(&out.events), 0, "{:?}", out.events);
         assert!(
@@ -4393,6 +4426,59 @@ mod tests {
         let out = s.incoming(&ended("interrupted"));
         assert_eq!(turn_completes(&out.events), 1);
         assert!(out.send.is_empty());
+
+        // The turn ended by itself just as it was cut short: what it never read, and what was
+        // sent since (never given to Codex), start the next one all the same.
+        let mut s = running();
+        s.command(prompt("what is 2+3?"));
+        s.command(Command::ReadNow);
+        s.command(prompt("and 3+4?"));
+        let out = s.incoming(&ended("completed"));
+        assert_eq!(turn_completes(&out.events), 0, "{:?}", out.events);
+        assert_eq!(out.send[0]["method"], "turn/start");
+        assert_eq!(out.send[0]["params"]["input"][0]["text"], "what is 2+3?");
+        assert_eq!(s.held.len(), 1, "{:?}", s.held);
+        // It failed: they aren't sent into the failure, and the user is told which.
+        let mut s = running();
+        s.command(prompt("what is 2+3?"));
+        s.command(Command::ReadNow);
+        let out = s.incoming(&ended("failed"));
+        assert_eq!(turn_completes(&out.events), 1);
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Notice(n) if n.contains("what is 2+3?"))),
+            "{:?}",
+            out.events
+        );
+    }
+
+    #[test]
+    fn a_message_codex_took_in_is_the_one_it_names() {
+        let input = |text: &str| json!([{ "type": "text", "text": text }]);
+        let texts = |v: &[Value]| v.iter().map(whole_text).collect::<Vec<_>>();
+        // One message's words inside another's don't count for both, whichever came first.
+        for sent in [["status", "show status"], ["show status", "status"]] {
+            let mut steers: Vec<Value> = sent.iter().map(|t| input(t)).collect();
+            assert_eq!(
+                texts(&take_read(&mut steers, "show status")),
+                ["show status"]
+            );
+            assert_eq!(texts(&steers), ["status"]);
+        }
+        // Two sent together come as one.
+        let mut steers = vec![input("first"), input("second"), input("third")];
+        assert_eq!(
+            texts(&take_read(&mut steers, "first\nsecond")),
+            ["first", "second"]
+        );
+        assert_eq!(texts(&steers), ["third"]);
+        // One of images alone isn't in every message: it's the one without words.
+        let image = json!([{ "type": "localImage", "path": "/tmp/a.png" }]);
+        let mut steers = vec![image.clone(), input("words")];
+        assert_eq!(texts(&take_read(&mut steers, "words")), ["words"]);
+        assert_eq!(take_read(&mut steers, ""), [image]);
+        assert!(steers.is_empty());
     }
 
     /// A message Codex refused because its turn was ending would start the next one: not after a

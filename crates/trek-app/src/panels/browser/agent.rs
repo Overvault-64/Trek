@@ -105,6 +105,12 @@ impl AgentCall {
         }
     }
 
+    /// Nobody waits for its answer any more: the one who asked has gone on (its wait ended for
+    /// a message of the user's).
+    fn unheard(&self) -> bool {
+        self.reply.as_ref().is_none_or(|tx| tx.is_closed())
+    }
+
     pub fn answer(mut self, result: Result<Value, String>) {
         if let Some(tx) = self.reply.take() {
             let _ = tx.try_send(Reply::Done(result));
@@ -741,6 +747,14 @@ impl Run<'_> {
             Err(super::checkout::AT_CHECKOUT.into())
         } else {
             Ok(())
+        }
+    }
+
+    /// A wait nobody waits for ends, so the agent's next call isn't held up behind it.
+    fn heard(&self) -> Result<(), String> {
+        match self.call.unheard() {
+            true => Err("The wait was ended.".into()),
+            false => Ok(()),
         }
     }
 
@@ -1731,6 +1745,7 @@ impl Run<'_> {
         if let Wait::For(d) = wait {
             while started.elapsed() < d {
                 self.check()?;
+                self.heard()?;
                 let left = d.saturating_sub(started.elapsed());
                 self.sleep(left.min(Duration::from_millis(250))).await;
             }
@@ -1770,6 +1785,7 @@ impl Run<'_> {
             Wait::For(_) => unreachable!(),
         };
         loop {
+            self.heard()?;
             let v = self.page_js("check", &args).await?;
             if v["met"].as_bool() == Some(true) {
                 return Self::text(format!(

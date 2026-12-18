@@ -3174,7 +3174,14 @@ impl Computer {
                 Ok(read) => read,
                 // An app too busy to answer has said nothing either way: it's asked again
                 // until the time is up.
-                Err(_) if started.elapsed() < within && !self.user.wrote() => {
+                // The user wrote meanwhile: the wait ends for the message, with no window to show.
+                Err(_) if started.elapsed() < within && self.user.wrote() => {
+                    return Ok(vec![text(format!(
+                        "{}\n\nThe window couldn't be read just now.",
+                        trek_ipc::WAIT_CUT
+                    ))]);
+                }
+                Err(_) if started.elapsed() < within => {
                     self.pause(WAIT_POLL);
                     continue;
                 }

@@ -124,13 +124,53 @@ struct Capped {
     bytes: Vec<u8>,
     dropped: u64,
     /// Where it goes from now on instead: the command was left running.
-    to: Option<std::fs::File>,
+    to: Option<Log>,
+}
+
+/// The file a command left running writes on to. A value Trek fetched for a secret's reference
+/// doesn't lie there any more than it reaches the model: it's taken out line by line, so one that
+/// arrives in two reads is still found.
+struct Log {
+    file: std::fs::File,
+    /// The line it's in the middle of.
+    part: Vec<u8>,
+}
+
+/// The most of an unfinished line that's held back.
+const LOG_LINE: usize = 64 * 1024;
+
+impl Log {
+    fn push(&mut self, chunk: &[u8]) {
+        self.part.extend_from_slice(chunk);
+        let whole = match self.part.iter().rposition(|b| *b == b'\n') {
+            Some(end) => end + 1,
+            None if self.part.len() > LOG_LINE => self.part.len(),
+            None => return,
+        };
+        let rest = self.part.split_off(whole);
+        let whole = std::mem::replace(&mut self.part, rest);
+        self.write(&whole);
+    }
+
+    /// What's left of a line with no end: the pipe closed.
+    fn flush(&mut self) {
+        let part = std::mem::take(&mut self.part);
+        if !part.is_empty() {
+            self.write(&part);
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let text = String::from_utf8_lossy(bytes);
+        let text = trek_core::session_secrets::scrub(&text, &trek_core::session_secrets::known());
+        let _ = std::io::Write::write_all(&mut self.file, text.as_bytes());
+    }
 }
 
 impl Capped {
     fn push(&mut self, chunk: &[u8]) {
-        if let Some(file) = &mut self.to {
-            let _ = std::io::Write::write_all(file, chunk);
+        if let Some(log) = &mut self.to {
+            log.push(chunk);
             return;
         }
         self.bytes.extend_from_slice(chunk);
@@ -162,7 +202,12 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Capped>>) {
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         match tokio::io::AsyncReadExt::read(&mut pipe, &mut chunk).await {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => {
+                if let Some(log) = &mut into.lock().expect("output").to {
+                    log.flush();
+                }
+                return;
+            }
             Ok(n) => into.lock().expect("output").push(&chunk[..n]),
         }
     }
@@ -181,9 +226,13 @@ fn write_to_log(log: &Path, out: &Mutex<Capped>, err: &Mutex<Capped>) -> std::io
     for pipe in &pipes {
         so_far.push_str(&pipe.text());
     }
+    trek_core::session_secrets::scrub_string(&mut so_far, &trek_core::session_secrets::known());
     std::io::Write::write_all(&mut file, so_far.as_bytes())?;
     for pipe in &mut pipes {
-        pipe.to = Some(file.try_clone()?);
+        pipe.to = Some(Log {
+            file: file.try_clone()?,
+            part: Vec::new(),
+        });
         pipe.bytes = Vec::new();
     }
     Ok(so_far)
