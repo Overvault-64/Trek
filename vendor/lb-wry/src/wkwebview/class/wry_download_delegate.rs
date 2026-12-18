@@ -43,9 +43,16 @@ define_class!(
       download_did_finish(self, download);
     }
 
+    // Trek: WebKit passes nil for resumeData when there's nothing to resume (upstream took a
+    // reference to it, which nil isn't). Nothing here reads it.
     #[unsafe(method(download:didFailWithError:resumeData:))]
-    fn download_did_fail(&self, download: &WKDownload, error: &NSError, resume_data: &NSData) {
-      download_did_fail(self, download, error, resume_data);
+    fn download_did_fail(
+      &self,
+      download: &WKDownload,
+      error: &NSError,
+      _resume_data: Option<&NSData>,
+    ) {
+      download_did_fail(self, download, error);
     }
   }
 );
