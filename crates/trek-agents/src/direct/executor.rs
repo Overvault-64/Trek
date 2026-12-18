@@ -1201,6 +1201,41 @@ pub(crate) mod tests {
         assert_eq!(find_id(br#"{"stdout":"\"id\":7"}"#), None);
     }
 
+    /// The file a command left running writes on to gets whole lines, each without a value Trek
+    /// fetched for a secret's reference, however the pipe cut them up. No shell in it, so it holds
+    /// on every system.
+    #[test]
+    fn a_left_command_s_log_gets_whole_lines_without_secrets() {
+        // Made here, so no token-shaped literal is in the source.
+        let value = format!(
+            "left-{}-{}-value",
+            std::process::id(),
+            super::super::next_id()
+        );
+        trek_core::session_secrets::remember("TREK_LOG_TEST_VALUE", &value);
+        let hidden = "[TREK_LOG_TEST_VALUE hidden]";
+        let path =
+            std::env::temp_dir().join(format!("trek_left_log_{}.log", super::super::next_id()));
+        let mut log = Log {
+            file: std::fs::File::create(&path).unwrap(),
+            part: Vec::new(),
+        };
+        let (half, rest) = value.split_at(3);
+        log.push(format!("before {value}\nafter {half}").as_bytes());
+        // The second line isn't over, so it's held back.
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("before {hidden}\n")
+        );
+        log.push(format!("{rest}\nno end {value}").as_bytes());
+        log.flush();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("before {hidden}\nafter {hidden}\nno end {hidden}")
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[tokio::test]
     async fn the_local_executor_round_trips_and_times_out() {
         let dir = std::env::temp_dir().join(format!("trek_local_exec_{}", super::super::next_id()));
