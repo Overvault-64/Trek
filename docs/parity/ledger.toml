@@ -550,7 +550,7 @@ what = "A poster frame on an attached video's tile"
 macos = "yes"
 windows = "yes"
 linux = "partial"
-live = ["route project:{project}", "pace 0", "send mock:video", "wait idle 60000", "attach {data}{/}mock-video{/}clip.mp4", "wait 3000", "count attachment-poster* 1+"]
+live = ["route project:{project}", "pace 0", "send mock:video", "wait idle 60000", "attach {data}{/}mock-video{/}clip.mp4", "wait shown attachment-poster* 30000", "count attachment-poster* 1+"]
 how = { macos = "qlmanage's thumbnail.", windows = "Explorer's thumbnail (IShellItemImageFactory), 256 px, from whatever thumbnailer Windows has for the video.", linux = "A frame a second in (the first frame of a shorter clip), by ffmpeg: the one on the PATH, or Trek's own once the video watcher has downloaded it (video-tools-download), whose folder is on the PATH Trek looks along." }
 note = "Linux has no thumbnailer every desktop shares, so the frame is ffmpeg's, and a tile has no poster until ffmpeg is there: installed, or downloaded by Trek (the first watch_video, or Settings › Tools › Video's Install ffmpeg). Trek doesn't download 70 MB to draw a tile. The live run's poster is made by the runner's own ffmpeg (apt's); that Trek's folder of downloads is looked in too is detect.rs's test of the PATH. What would close it: the desktop's own thumbnailers where it has them (GNOME's and KDE's, through the freedesktop thumbnail cache)."
 code = ["crates/trek-app/src/attachments.rs"]
