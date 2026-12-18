@@ -13,6 +13,8 @@
 //! ← {"ok":true}                      or {"error":"…"} and the connection closes
 //! → {"id":1,"method":"delegate_task","params":{…}}
 //! ← {"id":1,"result":{…}}            or {"id":1,"error":"…"}
+//! ← {"id":2,"result":{…},"ack":true}  an answer Trek has to know arrived
+//! → {"ack":2}                        it has: said once it's read
 //! ```
 //!
 //! Prompts and results travel only over this socket: nothing here logs them.
@@ -175,6 +177,19 @@ pub fn reply(id: &Value, result: Result<Value, String>) -> Value {
         Ok(result) => json!({ "id": id, "result": result }),
         Err(error) => json!({ "id": id, "error": error }),
     }
+}
+
+/// [`reply`], for an answer Trek has to know arrived: its caller says so with [`ack`]. That it
+/// was written says nothing, as a socket or a pipe takes what nobody reads.
+pub fn reply_to_acknowledge(id: &Value, result: Result<Value, String>) -> Value {
+    let mut frame = reply(id, result);
+    frame["ack"] = true.into();
+    frame
+}
+
+/// The caller has the answer to its request `id`.
+pub fn ack(id: &Value) -> Value {
+    json!({ "ack": id })
 }
 
 /// A fresh random token: 32 bytes from the system's generator, as hex.
@@ -360,6 +375,11 @@ impl Connection {
         let mut answer = self.receive()?;
         if answer.get("id").and_then(Value::as_u64) != Some(id) {
             return Err("Trek answered another request".into());
+        }
+        // Trek wants to hear that this one arrived. Where it can't be told, it tells the agent
+        // again in a message, which is the better of the two mistakes.
+        if answer.get("ack") == Some(&Value::Bool(true)) {
+            let _ = self.send(&ack(&id.into()));
         }
         if let Some(e) = answer.get("error") {
             return Err(e
