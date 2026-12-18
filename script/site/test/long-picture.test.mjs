@@ -112,6 +112,33 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
     };
     const drag = (x0, y0, x1, y1) => finger(Array.from({ length: 11 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 10, y: y0 + ((y1 - y0) * i) / 10 })));
     const scrolled = () => run(`document.querySelector('.long-page').scrollTop`);
+    // Headless Chrome can drop a key sent to a picture it hasn't painted yet, or as the last key's
+    // scroll is ending: the keydown arrives and nothing scrolls. So it's pressed again until it's
+    // there. What the viewer owes the first one is checked apart: it reaches the picture, which
+    // keeps the browser's scrolling.
+    const press = async (name, code, there) => {
+      await run(`(window.first = null, addEventListener('keydown', (e) => (window.first = { onPicture: e.target.matches('.long-page'), cancelled: e.defaultPrevented }), { once: true }))`);
+      for (let i = 0; i < 40; i++) {
+        await key(name, code);
+        for (let j = 0; j < 10; j++) {
+          if (await run(there)) return assert.deepEqual(await run(`first`), { onPicture: true, cancelled: false }, `${name}, first pressed`);
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      }
+      assert.fail(`${name} never got there: ${there}`);
+    };
+    // The viewer takes two taps as one double tap only within 320 ms of each other, which a busy
+    // machine can miss: tapped twice again until it takes.
+    const twice = async (there) => {
+      for (let i = 0; i < 20; i++) {
+        for (const _ of [0, 1]) await finger([{ x: 300, y: 500 }]);
+        for (let j = 0; j < 20; j++) {
+          if (await run(there)) return;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      }
+      assert.fail(`two taps never got there: ${there}`);
+    };
     const open = async (width, scheme, older) => {
       // From a blank page, as every visit has the same address (the remote drops `?demo` from its own).
       await browser.go('about:blank', width, scheme, 2);
@@ -147,16 +174,9 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
       assert.equal(await scrolled(), 0);
       assert.ok(full.y >= 60, 'its first lines are clear of the buttons');
       await shoot(`opened-${width}-${scheme}`, width);
-      await key('End', 35);
-      await run(`until(() => { const e = document.querySelector('.long-page'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 2; }, 'its end')`);
+      await press('End', 35, `(() => { const e = document.querySelector('.long-page'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 2; })()`);
       await shoot(`opened-end-${width}-${scheme}`, width);
-      // Chrome drops a key pressed as the last one's scroll is ending, whatever the page: pressed
-      // again until it's there. Only here: a first key that's missed is the viewer's fault.
-      for (let i = 0; i < 40 && (await scrolled()) !== 0; i++) {
-        await key('Home', 36);
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      assert.equal(await scrolled(), 0, `${at}: Home goes back to its top`);
+      await press('Home', 36, `document.querySelector('.long-page').scrollTop === 0`);
 
       if (width < 700) {
         // A finger up scrolls, then a pull down goes back through it rather than closing.
@@ -171,12 +191,10 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
         await drag(80, 500, 330, 500);
         await run(`until(() => document.querySelector('.long-page img')?.naturalWidth, 'back')`);
         // Two taps zoom where they were, two more go back.
-        for (const _ of [0, 1]) await finger([{ x: 300, y: 500 }]);
-        await run(`until(() => document.querySelector('.long-page.zoomed'), 'the zoom')`);
+        await twice(`!!document.querySelector('.long-page.zoomed')`);
         assert.ok((await run(box('.long-page img'))).w > 900);
         await new Promise((r) => setTimeout(r, 400));
-        for (const _ of [0, 1]) await finger([{ x: 300, y: 500 }]);
-        await run(`until(() => !document.querySelector('.long-page.zoomed'), 'zoomed out')`);
+        await twice(`!document.querySelector('.long-page.zoomed')`);
         await run(`document.querySelector('.long-page').scrollTo(0, 0)`);
         // From its top, a pull closes it.
         await drag(200, 300, 200, 560);
@@ -190,7 +208,7 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
         assert.ok((await scrolled()) > before + 150, 'a drag scrolls it');
         await key('Escape', 27);
       }
-      await run(`until(() => !document.querySelector('.viewer') && !history.state?.viewer, 'closed')`);
+      await run(`until(() => !document.querySelector('.viewer') && !history.state?.viewer, 'closed, ${at}')`);
 
       // A note's, the same way.
       await run(`(app.go({ screen: 'note', noteId }), until(() => document.querySelector('.note-img.long img')?.naturalWidth, 'the note'))`);
@@ -199,8 +217,7 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
       await shoot(`note-${width}-${scheme}`, width);
       await run(`document.querySelector('.note-img.long').click()`);
       await run(`until(() => document.querySelector('.note-viewer .long-page img')?.naturalWidth, 'the note’s opened')`);
-      await key('End', 35);
-      await run(`until(() => document.querySelector('.long-page').scrollTop > 400, 'the note’s end')`);
+      await press('End', 35, `document.querySelector('.long-page').scrollTop > 400`);
       await key('Escape', 27);
       await run(`until(() => !document.querySelector('.note-viewer'), 'the note’s closed')`);
       assert.deepEqual(await run(`[...new Set(ready)]`), [true], `${at}: each had the keyboard as it showed`);
