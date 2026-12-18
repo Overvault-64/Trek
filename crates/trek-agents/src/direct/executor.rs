@@ -131,7 +131,8 @@ struct Capped {
 /// doesn't lie there any more than it reaches the model: it's taken out line by line, so one that
 /// arrives in two reads is still found.
 struct Log {
-    file: std::fs::File,
+    /// Shared by a command's two pipes.
+    file: Arc<std::fs::File>,
     /// The line it's in the middle of.
     part: Vec<u8>,
 }
@@ -144,12 +145,30 @@ impl Log {
         self.part.extend_from_slice(chunk);
         let whole = match self.part.iter().rposition(|b| *b == b'\n') {
             Some(end) => end + 1,
-            None if self.part.len() > LOG_LINE => self.part.len(),
+            None if self.part.len() > LOG_LINE => self.cut_in_a_line(),
             None => return,
         };
+        if whole == 0 {
+            return;
+        }
         let rest = self.part.split_off(whole);
         let whole = std::mem::replace(&mut self.part, rest);
         self.write(&whole);
+    }
+
+    /// Where a line too long to hold is cut: its end stays, as much as the longest value that's
+    /// hidden, so one cut in two there is still found. Never inside a character.
+    fn cut_in_a_line(&self) -> usize {
+        let longest = (trek_core::session_secrets::known().iter())
+            .map(|(_, value)| value.len())
+            .max()
+            .unwrap_or(0);
+        let end = self.part.len() - longest.min(LOG_LINE / 2);
+        let mut cut = end;
+        while cut + 3 > end && cut < self.part.len() && self.part[cut] & 0xC0 == 0x80 {
+            cut -= 1;
+        }
+        cut
     }
 
     /// What's left of a line with no end: the pipe closed.
@@ -163,7 +182,7 @@ impl Log {
     fn write(&mut self, bytes: &[u8]) {
         let text = String::from_utf8_lossy(bytes);
         let text = trek_core::session_secrets::scrub(&text, &trek_core::session_secrets::known());
-        let _ = std::io::Write::write_all(&mut self.file, text.as_bytes());
+        let _ = std::io::Write::write_all(&mut &*self.file, text.as_bytes());
     }
 }
 
@@ -214,27 +233,41 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Capped>>) {
 }
 
 /// `out` and `err`, the output of a command that's being left running, go to `log` from here on,
-/// after what they held. That much is the answer.
+/// after what they held. That much is the answer. Only making the file can fail: what can't be
+/// written to it later is lost, and the command goes on.
 fn write_to_log(log: &Path, out: &Mutex<Capped>, err: &Mutex<Capped>) -> std::io::Result<String> {
     if let Some(folder) = log.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let mut file = std::fs::File::create(log)?;
-    let mut so_far = String::new();
+    let file = Arc::new(std::fs::File::create(log)?);
+    let (mut so_far, mut lines) = (String::new(), String::new());
     // Both held at once, so nothing that comes meanwhile is lost or out of its place.
     let mut pipes = [out, err].map(|p| p.lock().expect("output"));
-    for pipe in &pipes {
-        so_far.push_str(&pipe.text());
-    }
-    trek_core::session_secrets::scrub_string(&mut so_far, &trek_core::session_secrets::known());
-    std::io::Write::write_all(&mut file, so_far.as_bytes())?;
     for pipe in &mut pipes {
-        pipe.to = Some(Log {
-            file: file.try_clone()?,
-            part: Vec::new(),
-        });
+        let text = pipe.text();
+        // The line a pipe is in the middle of is written with its end, when that comes: a value
+        // cut in two by this moment is still found.
+        let kept = match pipe.dropped {
+            0 => 0,
+            _ => KEEP_HEAD,
+        };
+        let from = (pipe.bytes[kept..].iter())
+            .rposition(|b| *b == b'\n')
+            .map_or(kept, |end| kept + end + 1);
+        let part = pipe.bytes.split_off(from);
+        let whole = text.len() - String::from_utf8_lossy(&part).len();
+        lines.push_str(&text[..whole]);
+        so_far.push_str(&text);
         pipe.bytes = Vec::new();
+        pipe.to = Some(Log {
+            file: file.clone(),
+            part,
+        });
     }
+    let known = trek_core::session_secrets::known();
+    trek_core::session_secrets::scrub_string(&mut so_far, &known);
+    trek_core::session_secrets::scrub_string(&mut lines, &known);
+    let _ = std::io::Write::write_all(&mut &*file, lines.as_bytes());
     Ok(so_far)
 }
 
@@ -1217,7 +1250,7 @@ pub(crate) mod tests {
         let path =
             std::env::temp_dir().join(format!("trek_left_log_{}.log", super::super::next_id()));
         let mut log = Log {
-            file: std::fs::File::create(&path).unwrap(),
+            file: Arc::new(std::fs::File::create(&path).unwrap()),
             part: Vec::new(),
         };
         let (half, rest) = value.split_at(3);
@@ -1232,6 +1265,39 @@ pub(crate) mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             format!("before {hidden}\nafter {hidden}\nno end {hidden}")
+        );
+
+        // A line too long to hold is written in pieces: a value that lies across the cut is
+        // still whole in one of them.
+        let mut log = Log {
+            file: Arc::new(std::fs::File::create(&path).unwrap()),
+            part: Vec::new(),
+        };
+        log.push("é".repeat(LOG_LINE / 2).as_bytes());
+        log.push(half.as_bytes());
+        log.push(rest.as_bytes());
+        log.push(b" and on");
+        log.flush();
+        let said = std::fs::read_to_string(&path).unwrap();
+        assert!(said.ends_with(&format!("é{hidden} and on")));
+        assert!(!said.contains('\u{FFFD}'), "cut inside a character");
+        assert_eq!(said.matches('é').count(), LOG_LINE / 2);
+
+        // The moment a command is left: what a pipe held of a line goes to the file with the
+        // line's end, so a value cut in two by that moment isn't in it either.
+        let (out, err) = (Mutex::<Capped>::default(), Mutex::<Capped>::default());
+        out.lock()
+            .unwrap()
+            .push(format!("one\nand {half}").as_bytes());
+        err.lock().unwrap().push(b"warned\nhalf a");
+        let so_far = write_to_log(&path, &out, &err).unwrap();
+        assert_eq!(so_far, format!("one\nand {half}warned\nhalf a"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\nwarned\n");
+        out.lock().unwrap().push(format!("{rest}\n").as_bytes());
+        err.lock().unwrap().push(b" line\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            format!("one\nwarned\nand {hidden}\nhalf a line\n")
         );
         let _ = std::fs::remove_file(&path);
     }

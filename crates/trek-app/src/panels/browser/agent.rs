@@ -261,6 +261,7 @@ impl BrowserPanel {
                     paid: None,
                     asked: false,
                     refound: vec![],
+                    ends_unheard: false,
                 }
                 .go()
                 .await;
@@ -561,6 +562,9 @@ struct Run<'a> {
     /// What the reply says of refs whose elements the page had replaced, found again by their
     /// role and name (`agent.js`, `refind`).
     refound: Vec<String>,
+    /// It's a wait: once nobody waits for its answer (`AgentCall::unheard`) it ends, whatever it's
+    /// in the middle of (a page that's loading, a script slow to answer).
+    ends_unheard: bool,
 }
 
 /// Lowers a tab's form-submission guard on drop, so a `?` in the guarded section can't leave it
@@ -771,6 +775,22 @@ impl Run<'_> {
         let (tx, out) = async_channel::bounded::<Option<T>>(1);
         let timer = self.cx.background_executor().timer(within);
         let t2 = tx.clone();
+        if let Some(reply) = self.call.reply.clone().filter(|_| self.ends_unheard) {
+            let t3 = tx.clone();
+            self.cx
+                .background_executor()
+                .spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = reply.closed() => {
+                            let _ = t3.try_send(None);
+                        }
+                        // Answered, or out of time.
+                        _ = t3.closed() => {}
+                    }
+                })
+                .detach();
+        }
         self.cx
             .background_executor()
             .spawn(async move {
@@ -924,6 +944,9 @@ impl Run<'_> {
         }
         loop {
             self.check()?;
+            if self.ends_unheard {
+                self.heard()?;
+            }
             let page = self.page()?;
             if !page.loading && page.ready || started.elapsed() > max {
                 return Ok(());
@@ -1784,9 +1807,17 @@ impl Run<'_> {
             ),
             Wait::For(_) => unreachable!(),
         };
+        self.ends_unheard = true;
         loop {
             self.heard()?;
-            let v = self.page_js("check", &args).await?;
+            let v = match self.page_js("check", &args).await {
+                Ok(v) => v,
+                // Cut short because nobody listens: that, not what the page seemed to do.
+                Err(e) => {
+                    self.heard()?;
+                    return Err(e);
+                }
+            };
             if v["met"].as_bool() == Some(true) {
                 return Self::text(format!(
                     "{} after {:.1} s.",

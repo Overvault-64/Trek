@@ -118,6 +118,33 @@ fn a_waiting_message_s_row_goes_when_its_agent_is_changed() {
     });
 }
 
+/// Its turn gone and another begun before Trek has looked again: the message isn't shown in the
+/// new one, and that one isn't asked to make way for it.
+#[test]
+fn a_message_isnt_carried_into_a_turn_that_begins_at_once() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        trek.send(cx, "use the staging key instead");
+        pass(cx, STEER_GRACE);
+        assert_eq!(says(&trek, cx, &id).len(), 1);
+        let (tx, asked) = async_channel::unbounded();
+        trek.update(cx, |ws, _| {
+            let live = ws.live.get_mut(&id).unwrap();
+            live.turn_started = Some(std::time::Instant::now());
+            live.commands = Some(tx);
+        });
+        assert!(says(&trek, cx, &id).is_empty());
+        pass(cx, Duration::from_secs(3));
+        assert!(says(&trek, cx, &id).is_empty());
+        assert!(!trek.visible(cx, ("steer-row", 0usize)));
+        assert!(
+            !std::iter::from_fn(|| asked.try_recv().ok()).any(|c| matches!(c, Command::MakeWay)),
+            "the new turn was asked to make way"
+        );
+    });
+}
+
 #[test]
 fn what_cant_be_left_running_is_named_and_send_now_stops_it() {
     run(async |cx| {

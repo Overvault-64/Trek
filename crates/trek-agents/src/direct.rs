@@ -4285,12 +4285,14 @@ async fn run_or_make_way(
     shutdown: &mut bool,
 ) -> Result<Result<Ran>> {
     let (leave, told) = tokio::sync::oneshot::channel();
-    // Nowhere to write what it goes on to say: it can't be left, and Send now stops it.
+    // Its file is made the moment it's to be left. With nowhere to write what it goes on to say
+    // it can't be left: Send now then stops it in the same press.
     let can_log = || {
         log.parent()
             .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            && std::fs::File::create(log).is_ok()
     };
-    let mut leave = Some(leave).filter(|_| exec.is_local() && can_log());
+    let mut leave = Some(leave).filter(|_| exec.is_local());
     let run = exec.exec_or_leave(command, cwd, timeout, log, told);
     tokio::pin!(run);
     let began = Instant::now();
@@ -4305,7 +4307,7 @@ async fn run_or_make_way(
                     _ => false,
                 };
                 // Asked again after that, it's as if it couldn't be left.
-                match leave.take_if(|_| make_way) {
+                match leave.take_if(|_| make_way && can_log()) {
                     Some(leave) => _ = leave.send(()),
                     None => keep_command(cmd, kept, shutdown)?,
                 }
@@ -8472,6 +8474,37 @@ mod tests {
         .unwrap_err();
         assert!(stopped.is::<ReadFirst>() && !is_stop(&stopped) && !shutdown);
         assert!(stopped.to_string().contains("run it again"), "{stopped}");
+
+        // A command of Trek's own whose output would have nowhere to go (its file can't be made)
+        // can't be left either: the same press stops it, not a second one.
+        let dir = std::env::temp_dir().join(format!("trek_test_no_log_{}", next_id()));
+        let log = dir.join("logs/left.log");
+        std::fs::create_dir_all(&log).unwrap();
+        let (tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown) = (VecDeque::new(), false);
+        tx.send(Command::Prompt {
+            text: "steer".into(),
+            images: vec![],
+        })
+        .await
+        .unwrap();
+        tx.send(Command::ReadNow).await.unwrap();
+        let ran = run_or_make_way(
+            &LocalExecutor,
+            "sleep 5",
+            &dir,
+            None,
+            &log,
+            &commands,
+            &mut kept,
+            &mut shutdown,
+        )
+        .await;
+        let Err(stopped) = ran else {
+            panic!("it ran to its end")
+        };
+        assert!(stopped.is::<ReadFirst>() && kept.len() == 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message that joins the turn just as its card goes up leaves the answer to the user: what

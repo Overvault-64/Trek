@@ -44,6 +44,8 @@ pub struct Steer {
     text: String,
     images: usize,
     sent: Instant,
+    /// The turn it was sent into (`LiveThread::turn_started`): it's read there or not at all.
+    turn: Option<Instant>,
     /// The calls it waits behind, for an agent that doesn't say what it has read.
     behind: Option<Vec<String>>,
     /// It has waited past the grace: it has a row.
@@ -99,6 +101,16 @@ impl LiveThread {
     /// A message of the user's the agent hasn't read yet.
     fn steer_unread(&self) -> bool {
         self.steers.iter().any(|s| s.read.is_none())
+    }
+
+    /// Forgets the messages sent into a turn that isn't the one running: theirs went some other
+    /// way than by ending (the agent was changed under it, the thread archived), and another may
+    /// have begun since. Nothing reads them now, and nothing waits on them. Whether any went.
+    fn steers_of_this_turn(&mut self) -> bool {
+        let turn = self.turn_started.filter(|_| self.commands.is_some());
+        let before = self.steers.len();
+        self.steers.retain(|s| turn.is_some() && s.turn == turn);
+        self.steers.len() != before
     }
 }
 
@@ -165,10 +177,12 @@ impl Workspace {
         if behind.as_ref().is_some_and(Vec::is_empty) {
             return;
         }
+        live.steers_of_this_turn();
         live.steers.push(Steer {
             text: text.trim().to_string(),
             images: images.len(),
             sent: cx.background_executor().now(),
+            turn: live.turn_started,
             behind,
             shown: false,
             now: None,
@@ -199,20 +213,14 @@ impl Workspace {
     fn steers_wait(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Duration> {
         let now = cx.background_executor().now();
         let live = self.live.get_mut(id)?;
-        // Its turn went some other way than by ending (the agent was changed under it, the
-        // thread archived): nothing reads them now, and nothing waits on them.
-        if live.turn_started.is_none() || live.commands.is_none() {
-            live._steers = None;
-            if !std::mem::take(&mut live.steers).is_empty() {
-                if let Some(ipc) = &self.ipc {
-                    ipc.user_wrote(id, false);
-                }
-                self.queue_changed(id, cx);
-            }
-            return None;
+        let mut changed = live.steers_of_this_turn();
+        if changed
+            && !live.steer_unread()
+            && let Some(ipc) = &self.ipc
+        {
+            ipc.user_wrote(id, false);
         }
         let before = live.steers.len();
-        let mut changed = false;
         live.steers
             .retain(|s| s.read.is_none_or(|at| now.duration_since(at) < READ_SHOWN));
         changed |= live.steers.len() != before;
@@ -253,9 +261,8 @@ impl Workspace {
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
-        if live.turn_started.is_none() || live.commands.is_none() {
-            live.steers.clear();
-        } else {
+        live.steers_of_this_turn();
+        if !live.steers.is_empty() {
             let running: Vec<String> = (live.running_calls().iter())
                 .map(|(call, ..)| call.to_string())
                 .collect();
@@ -280,7 +287,9 @@ impl Workspace {
         if crate::machines::is_remote(id) {
             return live.machine_steers.clone();
         }
-        if !live.steers.iter().any(|s| s.shown) {
+        // One of a turn that's gone is forgotten at the next look, and not shown until then.
+        let shown = |s: &&Steer| s.shown && s.turn == live.turn_started;
+        if !live.steers.iter().any(|s| shown(&s)) {
             return vec![];
         }
         let calls = live.running_calls();
@@ -294,7 +303,7 @@ impl Workspace {
         let asks = !live.permissions.is_empty();
         let stopping = live.stop_asked.is_some() && live.stop_asked == live.turn_started;
         (live.steers.iter())
-            .filter(|s| s.shown)
+            .filter(shown)
             .map(|s| {
                 let read = s.read.is_some();
                 let says = match &step {
@@ -375,5 +384,40 @@ mod tests {
         let long = step_name("Run command", &"x".repeat(200));
         assert_eq!(long.chars().count(), STEP_CHARS);
         assert!(long.ends_with('…'));
+    }
+
+    /// A message belongs to the turn it was sent into. When that one has gone and another has
+    /// begun before Trek looked again, it isn't kept for the new one.
+    #[test]
+    fn a_message_of_a_turn_that_went_isnt_kept_for_the_next() {
+        let began = Instant::now();
+        let steer = |text: &str, turn| Steer {
+            text: text.into(),
+            images: 0,
+            sent: began,
+            turn,
+            behind: None,
+            shown: true,
+            now: None,
+            read: None,
+        };
+        let (tx, _commands) = async_channel::unbounded();
+        let mut live = LiveThread {
+            commands: Some(tx),
+            turn_started: Some(began),
+            ..Default::default()
+        };
+        live.steers.push(steer("one", live.turn_started));
+        assert!(!live.steers_of_this_turn());
+
+        live.turn_started = Some(began + Duration::from_millis(1));
+        live.steers.push(steer("two", live.turn_started));
+        assert!(live.steers_of_this_turn());
+        let left: Vec<_> = live.steers.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(left, ["two"]);
+
+        // And with no session, or no turn, none is.
+        live.commands = None;
+        assert!(live.steers_of_this_turn() && live.steers.is_empty());
     }
 }

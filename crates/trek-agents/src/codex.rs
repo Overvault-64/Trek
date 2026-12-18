@@ -499,9 +499,9 @@ fn whole_text(input: &Value) -> String {
 }
 
 /// The messages in `steers` that Codex's `userMessage` of `text` holds, taken out of it. It's one
-/// of them, word for word; or two sent together, which may come as one: each is found once, in
-/// the order sent, so one message's words inside another's ("status" in "show status") don't
-/// count for both. One of images alone is the message without words.
+/// of them, word for word; or some sent together, which may come as one: then it's made of them
+/// whole, in the order sent, so one message's words inside another's ("status" in "show status")
+/// never count for it. One of images alone is the message without words.
 fn take_read(steers: &mut Vec<Value>, text: &str) -> Vec<Value> {
     if let Some(at) = steers
         .iter()
@@ -509,20 +509,57 @@ fn take_read(steers: &mut Vec<Value>, text: &str) -> Vec<Value> {
     {
         return vec![steers.remove(at)];
     }
-    let mut rest = text.to_string();
-    let mut read = vec![];
-    steers.retain(|s| {
-        let words = whole_text(s);
-        let found = (!words.trim().is_empty())
-            .then(|| rest.find(&words))
-            .flatten();
-        if let Some(at) = found {
-            rest.replace_range(at..at + words.len(), "");
-            read.push(s.clone());
+    let words: Vec<String> = (steers.iter())
+        .map(|s| whole_text(s).trim().to_string())
+        .collect();
+    let mut took = vec![];
+    if !made_of(text, &words, 0, &mut took) {
+        // Not of those alone (something came with them): the ones on lines of their own.
+        let mut from = 0;
+        for (i, words) in words.iter().enumerate().filter(|(_, w)| !w.is_empty()) {
+            if let Some(at) = on_its_own_lines(&text[from..], words) {
+                from += at + words.len();
+                took.push(i);
+            }
         }
-        found.is_none()
-    });
+    }
+    let mut read: Vec<Value> = (took.iter().rev()).map(|i| steers.remove(*i)).collect();
+    read.reverse();
     read
+}
+
+/// Whether `text` is some of `words`, whole and in their order from `from` on, with only white
+/// space between them: which ones, into `took`.
+fn made_of(text: &str, words: &[String], from: usize, took: &mut Vec<usize>) -> bool {
+    let text = text.trim_start();
+    if text.is_empty() {
+        return !took.is_empty();
+    }
+    for (i, word) in words.iter().enumerate().skip(from) {
+        let Some(rest) = text
+            .strip_prefix(word.as_str())
+            .filter(|_| !word.is_empty())
+        else {
+            continue;
+        };
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            took.push(i);
+            if made_of(rest, words, i + 1, took) {
+                return true;
+            }
+            took.pop();
+        }
+    }
+    false
+}
+
+/// Where `words` stand in `text` with nothing else on their lines.
+fn on_its_own_lines(text: &str, words: &str) -> Option<usize> {
+    text.match_indices(words).map(|(at, _)| at).find(|at| {
+        let (before, after) = (&text[..*at], &text[at + words.len()..]);
+        (before.is_empty() || before.ends_with('\n'))
+            && (after.is_empty() || after.starts_with('\n'))
+    })
 }
 
 /// A message's text, to name it ("an image" when it's only images).
@@ -4473,6 +4510,23 @@ mod tests {
             ["first", "second"]
         );
         assert_eq!(texts(&steers), ["third"]);
+        // And then too it's made of whole messages: "status" isn't the end of "show status".
+        let mut steers = vec![input("status"), input("show status"), input("more")];
+        assert_eq!(
+            texts(&take_read(&mut steers, "show status\nmore")),
+            ["show status", "more"]
+        );
+        assert_eq!(texts(&steers), ["status"]);
+        // With something of Codex's own around them, the ones on lines of their own.
+        let mut steers = vec![input("status"), input("show status"), input("more")];
+        assert_eq!(
+            texts(&take_read(
+                &mut steers,
+                "The user added:\nshow status\nmore"
+            )),
+            ["show status", "more"]
+        );
+        assert_eq!(texts(&steers), ["status"]);
         // One of images alone isn't in every message: it's the one without words.
         let image = json!([{ "type": "localImage", "path": "/tmp/a.png" }]);
         let mut steers = vec![image.clone(), input("words")];
