@@ -1722,6 +1722,9 @@ pub struct Inbox {
     pub auto_settle_on_merge: bool,
     pub project_grouping: ProjectGrouping,
     pub show_working_shelf: bool,
+    /// A folder the user added keeps its header in the sidebar with no live thread in it; off, it
+    /// shows once it has one.
+    pub show_empty_projects: bool,
 }
 
 impl Default for Inbox {
@@ -1732,6 +1735,7 @@ impl Default for Inbox {
             auto_settle_on_merge: true,
             project_grouping: ProjectGrouping::Repository,
             show_working_shelf: true,
+            show_empty_projects: true,
         }
     }
 }

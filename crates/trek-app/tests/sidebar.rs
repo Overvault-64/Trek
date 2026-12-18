@@ -788,6 +788,18 @@ fn a_folder_just_added_has_its_header_before_it_has_a_thread() {
         });
         trek.render(cx);
         assert!(!trek.visible(cx, format!("live-proj-head-{known_only}")));
+        // Turned off in Settings, an added folder waits for one too.
+        trek.update(cx, |ws, _| ws.settings.inbox.show_empty_projects = false);
+        trek.render(cx);
+        assert!(!trek.visible(cx, format!("live-proj-head-{pid}")));
+        let id = quiet(&trek, cx, "A first thread", 60_000);
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-proj-head-{pid}")));
+        assert!(trek.visible(cx, format!("live-line-{id}")));
+        trek.update(cx, |ws, cx| {
+            ws.archive(&id, cx);
+            ws.settings.inbox.show_empty_projects = true;
+        });
         // Removing it takes its header away.
         trek.update(cx, |ws, cx| ws.remove_project(&pid, cx));
         trek.render(cx);
