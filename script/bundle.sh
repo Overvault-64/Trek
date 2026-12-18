@@ -106,8 +106,9 @@ fi
 # (crates/trek-predict), built here for the same reason. It needs a macOS 26 SDK: with an older
 # Xcode selected, the newest one in /Applications that has it is used. A release must carry it
 # (most Macs have no Swift compiler to build it with), so a release build stops here without it.
+# Not the Intel build: no Intel Mac runs that model, and its helper only says so.
 if ! "$BIN_DIR/trek-mcp" predict-helper "$APP/Contents/MacOS/trek-predict-helper"; then
-  if [[ ${TREK_RELEASE_BUILD:-} == 1 ]]; then
+  if [[ ${TREK_RELEASE_BUILD:-} == 1 && ${TREK_TARGET:-} != x86_64-* ]]; then
     echo "✗ no prediction helper: a release needs an Xcode with the macOS 26 SDK on this machine" >&2
     exit 1
   fi
