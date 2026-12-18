@@ -338,6 +338,9 @@
 //! [`winit`]: https://docs.rs/winit
 //! [`tracing`]: https://docs.rs/tracing
 
+// Trek: from the registry, cargo caps this crate's lints; as a path dependency it would fail CI's
+// RUSTFLAGS=-D warnings on upstream's own code (an elided lifetime in wkwebview, for one).
+#![allow(warnings)]
 #![allow(clippy::new_without_default)]
 #![allow(clippy::default_constructed_unit_structs)]
 #![allow(clippy::type_complexity)]
