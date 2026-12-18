@@ -168,6 +168,10 @@ fn a_failing_check_shows_on_the_row_and_the_thread_and_nothing_goes_by_itself() 
             trek.visible(cx, format!("inbox-send-checks-{id}")),
             "the row offers it too"
         );
+        // With the Inbox off, its row in its project is marked.
+        trek.update(cx, |ws, _| ws.settings.inbox.show = false);
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-line-failed-{id}")));
 
         // A choice by default: it's offered, and nothing's sent.
         assert!(users(&trek, &id, cx).is_empty());

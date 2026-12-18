@@ -2,13 +2,13 @@
 //! needs the user (an approval, a question, a plan, a failure, a sub-agent asking, failing checks,
 //! a turn cut short when Trek closed), each saying why in its alert's words, then the threads that
 //! finished unread; opening one reads it, "Mark all read" reads every finished one, and with
-//! nothing in it the Inbox isn't there. A thread in the Inbox leaves its project's list while it's
-//! there. Then each project under its badge with the rest of its threads, one line each (pinned,
-//! then at work with its clock, then the quiet ones capped behind "Show N more"), Study's
-//! sessions, the other machines and the phone (Devices), and settled history folded at the end,
-//! grouped by project. Every row starts with the same state column and ends on the same
-//! right-hand column (`look`), so state, badges and glyphs line up at the left and counts and
-//! times at the right.
+//! nothing in it, or turned off in Settings, the Inbox isn't there. A thread in the Inbox leaves
+//! its project's list while it's there. Then each project under its badge with the rest of its
+//! threads, one line each (pinned, then at work with its clock, then the quiet ones capped behind
+//! "Show N more"), Study's sessions, the other machines and the phone (Devices), and settled
+//! history folded at the end, grouped by project. Every row starts with the same state column and
+//! ends on the same right-hand column (`look`), so state, badges and glyphs line up at the left
+//! and counts and times at the right.
 
 pub(crate) mod look;
 
@@ -960,16 +960,16 @@ impl Sidebar {
     /// its run state's colour (its mark is in the state column); emerald for what only finished.
     /// Words too long for the row end in an ellipsis; the tooltip has them in full.
     fn why_line(t: &Thread, why: &Why, cx: &App) -> (Mark, Option<AnyElement>) {
-        let (key, color, mark) = match why {
-            Why::Failed(_) | Why::Checks(_) => ("failed", palette::failed(cx), Mark::Failed),
-            Why::SubAgent => ("sub-needs", palette::needs_you_text(cx), Mark::NeedsYou),
-            Why::Finished => ("finished", palette::emerald(cx), Mark::Unread),
-            Why::CutShort => ("cut-short", palette::needs_you_text(cx), Mark::NeedsYou),
-            Why::Offline => ("offline", palette::caution(cx), Mark::None),
-            _ => ("needs", palette::needs_you_text(cx), Mark::NeedsYou),
+        let (key, color) = match why {
+            Why::Failed(_) | Why::Checks(_) => ("failed", palette::failed(cx)),
+            Why::SubAgent => ("sub-needs", palette::needs_you_text(cx)),
+            Why::Finished => ("finished", palette::emerald(cx)),
+            Why::CutShort => ("cut-short", palette::needs_you_text(cx)),
+            Why::Offline => ("offline", palette::caution(cx)),
+            _ => ("needs", palette::needs_you_text(cx)),
         };
         (
-            mark,
+            Self::why_mark(why),
             Some(
                 div()
                     .id(SharedString::from(format!("inbox-{key}-{}", t.id)))
@@ -981,6 +981,16 @@ impl Sidebar {
                     .into_any_element(),
             ),
         )
+    }
+
+    /// The mark that goes with why a thread needs the user.
+    fn why_mark(why: &Why) -> Mark {
+        match why {
+            Why::Failed(_) | Why::Checks(_) => Mark::Failed,
+            Why::Finished => Mark::Unread,
+            Why::Offline => Mark::None,
+            _ => Mark::NeedsYou,
+        }
     }
 
     /// While searching, the message that put a thread in the list when its title didn't match.
@@ -1299,10 +1309,24 @@ impl Sidebar {
             });
         let working =
             t.run_state == RunState::Working || waiting || matches!(offer, Some(Offer::Resuming));
-        // One column for how it stands: what's running first, then what's asked of the user, then
-        // news, then what it is.
+        // What it calls the user for, its sub-agents' and its checks' included (the way back after
+        // a quit, below, says its own).
+        let called = self
+            .why
+            .get(&t.id)
+            .filter(|why| why.calls_for_you() && offer.is_none())
+            .map(Self::why_mark);
+        // One column for how it stands: what it calls the user for, what's running, then what's
+        // asked of the user, then news, then what it is.
         let at_work_id = || Some(format!("live-line-at-work-{}", t.id));
-        let (mark, mark_id) = if working {
+        let (mark, mark_id) = if let Some(mark) = called {
+            let key = if mark == Mark::Failed {
+                "failed"
+            } else {
+                "needs"
+            };
+            (mark, Some(format!("live-line-{key}-{}", t.id)))
+        } else if working {
             (Mark::Working, None)
         } else if !kids.is_empty() {
             (Mark::Working, at_work_id())
@@ -1412,7 +1436,7 @@ impl Sidebar {
                 look::secondary(cx),
             ),
         };
-        let strong = selected || unseen || busy;
+        let strong = selected || unseen || busy || called.is_some();
         let title = h_flex()
             .h(px(look::LINE_H))
             .gap(px(look::MARK_GAP))
@@ -1474,9 +1498,9 @@ impl Sidebar {
                 )
             })
             .child(end);
-        // At work: who runs it and what it has out; otherwise only what still runs in the
-        // background has anything to name.
-        let tip = if busy || offer.is_some() {
+        // At work or calling the user: why, who runs it and what it has out; otherwise only what
+        // still runs in the background has anything to name.
+        let tip = if busy || offer.is_some() || called.is_some() {
             Some(self.runs_tip(t, &kids, &background, cx))
         } else {
             card_tip(&kids, &background).map(SharedString::from)
@@ -3099,6 +3123,18 @@ impl Render for Sidebar {
             .into_iter()
             .map(|(t, why)| (t.clone(), why))
             .collect();
+        let inbox_on = ws.settings.inbox.show;
+        // With no Inbox to list it, what just finished unread unfolds its project, whose header
+        // doesn't say it's there.
+        if !inbox_on {
+            let finished = |why: Option<&Why>| matches!(why, Some(Why::Finished));
+            for (t, why) in &needing {
+                if finished(Some(why)) && !finished(self.why.get(&t.id)) {
+                    self.collapsed_live
+                        .remove(t.project_id.as_deref().unwrap_or_default());
+                }
+            }
+        }
         self.why = needing
             .iter()
             .map(|(t, why)| (t.id.clone(), why.clone()))
@@ -3132,8 +3168,9 @@ impl Render for Sidebar {
         }
         // The Inbox: what needs the user (whichever project it's in) and what finished unread, out
         // of a search, which is a list of its own. A finished thread in a project the filter
-        // leaves out stays out, as it would in its project.
-        let inbox: Vec<(Thread, Why)> = if searching {
+        // leaves out stays out, as it would in its project. Turned off, they stay in their
+        // projects.
+        let inbox: Vec<(Thread, Why)> = if searching || !inbox_on {
             vec![]
         } else {
             let in_view: HashSet<&str> = live.iter().map(|t| t.id.as_str()).collect();
@@ -3191,10 +3228,13 @@ impl Render for Sidebar {
             )
         };
         let cut_off: HashSet<String> = ws.interrupted.keys().cloned().collect();
-        // Something to say: it needs the user, it's at work, a quit cut it off. At work, it stays
-        // in its project, on show whatever the project's cap.
+        // Something to say: it needs the user, it's at work, a quit cut it off. At work, or calling
+        // the user with no Inbox to list it, it stays in its project, on show whatever the
+        // project's cap.
         let attention = |t: &Thread| {
-            t.needs_you()
+            let called = self.why.get(&t.id).is_some_and(Why::calls_for_you);
+            (called && !in_inbox.contains(&t.id))
+                || t.needs_you()
                 || t.run_state == RunState::Working
                 || cut_off.contains(&t.id)
                 || self.graph.needs.contains(&t.id)
@@ -3646,8 +3686,10 @@ impl Render for Sidebar {
                     "inbox-zero",
                     if importing {
                         "Finding your threads…"
-                    } else {
+                    } else if inbox_on {
                         "Inbox zero"
+                    } else {
+                        "Nothing here yet"
                     },
                     "Running agents and anything that needs you will show up here.",
                     cx,

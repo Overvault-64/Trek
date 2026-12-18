@@ -1714,6 +1714,9 @@ impl Default for Appearance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Inbox {
+    /// The sidebar lists what needs the user and what finished unread in an Inbox of its own; off,
+    /// they stay in their projects.
+    pub show: bool,
     /// Settle finished threads after this many idle days (0 = never).
     pub auto_settle_days: u32,
     pub auto_settle_on_merge: bool,
@@ -1724,6 +1727,7 @@ pub struct Inbox {
 impl Default for Inbox {
     fn default() -> Self {
         Self {
+            show: true,
             auto_settle_days: 3,
             auto_settle_on_merge: true,
             project_grouping: ProjectGrouping::Repository,

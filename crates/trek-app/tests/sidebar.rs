@@ -1101,6 +1101,71 @@ fn the_inbox_lists_what_needs_you_then_what_finished_and_is_gone_when_empty() {
 }
 
 #[test]
+fn with_the_inbox_off_every_thread_stays_in_its_project_with_its_mark() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.inbox.show = false);
+        trek.render(cx);
+        assert!(trek.visible(cx, "inbox-zero"), "nothing in the list yet");
+        let ids: Vec<String> = (0..5)
+            .map(|i| quiet(&trek, cx, &format!("Quiet {i}"), i as i64 * 60_000))
+            .collect();
+        let [_, _, finished, failed, asking] = &ids[..] else {
+            unreachable!()
+        };
+        set_state(&trek, cx, finished, RunState::Idle, true);
+        set_state(&trek, cx, failed, RunState::Failed, false);
+        set_state(&trek, cx, asking, RunState::NeedsYou, false);
+        trek.render(cx);
+        assert!(!trek.visible(cx, "inbox"));
+        for id in &ids {
+            assert!(
+                trek.visible(cx, format!("live-line-{id}")),
+                "its project lists every thread it counts"
+            );
+        }
+        assert!(trek.visible(cx, format!("live-line-unseen-{finished}")));
+        assert!(trek.visible(cx, format!("live-line-failed-{failed}")));
+        assert!(trek.visible(cx, format!("live-line-needs-{asking}")));
+    });
+}
+
+#[test]
+fn with_the_inbox_off_a_folded_project_unfolds_for_a_thread_just_finished() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.inbox.show = false);
+        let first = quiet(&trek, cx, "First", 10_000);
+        let second = quiet(&trek, cx, "Second", 20_000);
+        let pid = project_of(&trek, cx, &first);
+        // Off the sidebar, so its rows don't hold their places under the pointer.
+        let fold = |cx: &mut TestAppContext| {
+            trek.click(cx, format!("live-fold-{pid}"));
+            move_pointer(
+                &trek,
+                cx,
+                gpui_kit::point(gpui_kit::px(900.), gpui_kit::px(400.)),
+            );
+            trek.render(cx);
+        };
+        trek.render(cx);
+        fold(cx);
+        assert!(!trek.visible(cx, format!("live-line-{first}")));
+
+        set_state(&trek, cx, &first, RunState::Idle, true);
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-line-unseen-{first}")));
+        assert!(trek.visible(cx, format!("live-line-{second}")));
+
+        // Folded again by the user, it stays so till another one finishes.
+        fold(cx);
+        trek.render(cx);
+        assert!(!trek.visible(cx, format!("live-line-{first}")));
+        set_state(&trek, cx, &second, RunState::Idle, true);
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-line-unseen-{second}")));
+    });
+}
+
+#[test]
 fn mark_all_read_reads_what_finished_and_leaves_what_needs_you() {
     run(async |cx| {
         let trek = open(cx);
