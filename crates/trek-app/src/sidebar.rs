@@ -3226,8 +3226,8 @@ impl Render for Sidebar {
             // A folder the user added has its header from the start, with or without threads: one
             // just added, or whose threads are all settled, is still in the list, with its menu
             // and "New thread here". (Folders only found in the agents' histories wait for a
-            // live thread.)
-            if !searching {
+            // live thread, as every folder does with that turned off in Settings.)
+            if !searching && ws.settings.inbox.show_empty_projects {
                 for p in ws.workspace_projects() {
                     let added = ws
                         .settings

@@ -585,6 +585,14 @@ impl SettingsView {
                         }),
                         cx,
                     ),
+                    Self::row(
+                        "Show projects without threads",
+                        "A folder you added stays in the sidebar when none of its threads is live. Off, it shows once one is.",
+                        self.switch("show-empty-projects", s.inbox.show_empty_projects, |s, v| {
+                            s.inbox.show_empty_projects = v
+                        }),
+                        cx,
+                    ),
                 ],
                 cx,
             ),
