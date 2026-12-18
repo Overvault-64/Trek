@@ -1211,6 +1211,35 @@ fn what_was_done_is_never_said_to_be_undone() {
     });
 }
 
+/// The caller is there and never reads its answer, short enough for the socket or the pipe to
+/// take whole: that isn't having heard it, and the agent gets what was done in a message.
+#[test]
+fn an_answer_nobody_read_is_told_in_a_message() {
+    run(async |cx| {
+        let server = Asking::open(Speaks::Both);
+        let trek = trek_with(cx, &server);
+        let (id, client) = thread(&trek, cx).await;
+
+        // As `trek-mcp` begins: the hello and the call. And then nothing.
+        use std::io::Write as _;
+        let mut caller = trek_ipc::Stream::connect(&client.socket).unwrap();
+        let hello = trek_ipc::hello(&client.token, &client.session);
+        let params =
+            json!({ "server": "agenda", "name": "delete_event", "arguments": { "id": "e1" } });
+        let call = trek_ipc::request(1, trek_ipc::remote::CALL, &params);
+        let frames = trek_ipc::encode(&hello) + &trek_ipc::encode(&call);
+        caller.write_all(frames.as_bytes()).unwrap();
+
+        card(&trek, cx, &id, None).await;
+        pick(&trek, cx, YES);
+        message(&trek, cx, &id, "Done: delete_event e1").await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert_eq!(server.done(), ["delete_event e1"]);
+        none_held(&trek, cx).await;
+        drop(caller);
+    });
+}
+
 /// That it may be done is written down before the yes goes. When it can't be, the yes doesn't.
 #[test]
 fn a_yes_that_cant_be_written_down_isnt_sent() {
