@@ -1373,6 +1373,10 @@ fn a_sub_agent_waiting_on_an_approval_shows_on_its_parent_everywhere() {
             !trek.visible(cx, format!("inbox-{child}")),
             "the sub-agent has no row of its own"
         );
+        // With the Inbox off, the parent's row in its project says it, not that it's at work.
+        trek.update(cx, |ws, _| ws.settings.inbox.show = false);
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-line-needs-{id}")));
         trek.update(cx, |ws, cx| ws.navigate(Route::Basecamp, cx));
         trek.render(cx);
         assert!(trek.visible(cx, format!("review-needs-{id}")));

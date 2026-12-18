@@ -558,6 +558,12 @@ impl SettingsView {
             ui::group(
                 vec![
                     Self::row(
+                        "Show the Inbox",
+                        "Threads that need you or finished unread, gathered above your projects. Off, each stays in its project.",
+                        self.switch("show-inbox", s.inbox.show, |s, v| s.inbox.show = v),
+                        cx,
+                    ),
+                    Self::row(
                         "Name threads automatically",
                         "After the first answer, a small fast model writes a short title through your Claude Code login. Off, the title is the start of your first message.",
                         self.switch("auto-title", s.general.auto_title, |s, v| {
