@@ -120,8 +120,10 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
       await run(`(window.first = null, addEventListener('keydown', (e) => (window.first = { onPicture: e.target.matches('.long-page'), cancelled: e.defaultPrevented }), { once: true }))`);
       for (let i = 0; i < 40; i++) {
         await key(name, code);
+        // Read before any second press, which would fill it in if the first never got this far.
+        if (i === 0) assert.deepEqual(await run(`first`), { onPicture: true, cancelled: false }, `${name}, first pressed`);
         for (let j = 0; j < 10; j++) {
-          if (await run(there)) return assert.deepEqual(await run(`first`), { onPicture: true, cancelled: false }, `${name}, first pressed`);
+          if (await run(there)) return;
           await new Promise((r) => setTimeout(r, 25));
         }
       }
