@@ -15,24 +15,46 @@ export function findChrome() {
   return named.find((p) => p && existsSync(p)) || null;
 }
 
+/** Chrome started with a profile of its own: its process, the profile's folder and the address of its
+ * DevTools socket. On a busy machine it may quit as it starts, so it's started up to three times. */
+export async function start(path) {
+  for (let tries = 1; ; tries++) {
+    const profile = mkdtempSync(join(tmpdir(), 'trek-site-test-'));
+    const child = spawn(path, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
+      '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    let timer;
+    try {
+      const address = await new Promise((ok, fail) => {
+        timer = setTimeout(() => fail(new Error('Chrome did not start in 30 s')), 30000);
+        child.stderr.on('data', (d) => {
+          err += d;
+          const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
+          if (m) ok(m[1]);
+        });
+        child.on('error', fail);
+        // Once it has nothing more to say, or soon after: what it started may keep that open.
+        child.on('exit', (code, signal) => {
+          const left = () => fail(new Error(`Chrome left before it could be reached (${signal || code})`));
+          child.stderr.once('close', left);
+          setTimeout(left, 500).unref();
+        });
+      });
+      return { child, profile, address };
+    } catch (e) {
+      await quit(child, profile);
+      if (tries === 3) throw new Error(`${e.message}, the third time too. Its last words: ${err.trim().slice(-2000) || 'none'}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
 /** Headless Chrome over its DevTools socket, for one page at a time: `go` there, `run` an expression
  * in it, `shoot` a picture of it, `close`. Nothing appears on screen. */
 export async function openChrome(path) {
-  const profile = mkdtempSync(join(tmpdir(), 'trek-site-test-'));
-  const child = spawn(path, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
-    '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const { child, profile, address } = await start(path);
   try {
-    const address = await new Promise((ok, fail) => {
-      let err = '';
-      const timer = setTimeout(() => fail(new Error('Chrome did not start in 30 s')), 30000);
-      child.stderr.on('data', (d) => {
-        err += d;
-        const m = /DevTools listening on (ws:\/\/\S+)/.exec(err);
-        if (m) { clearTimeout(timer); ok(m[1]); }
-      });
-      child.on('error', fail);
-      child.on('exit', () => fail(new Error('Chrome left before it could be reached')));
-    });
     const ws = new WebSocket(address);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error("Chrome's DevTools socket did not open")); });
     let id = 0;

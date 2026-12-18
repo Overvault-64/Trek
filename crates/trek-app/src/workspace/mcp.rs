@@ -477,7 +477,10 @@ impl Workspace {
             .cloned()
             .unwrap_or_else(|| json!({}));
         // The server may have a question of its own for the person (`super::server_asks`).
-        if !listing && let Some(why) = self.already_asked(&call.thread, name, &tool, &arguments) {
+        if !listing
+            && let Some(why) =
+                self.already_asked(&call.thread, name, &config.url, &tool, &arguments)
+        {
             return fail(why);
         }
         let person = (!listing)
