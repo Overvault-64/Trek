@@ -1,0 +1,101 @@
+#!/bin/sh
+# Usage: script/cargo-locked <cargo arguments>
+#
+# Runs one cargo command while holding this machine's build lock, so only one build runs at a time
+# when several agents share the Mac (three at once hung it on 2026-12-03). The lock is taken for
+# this one command and let go when it ends: never hold it for a sitting.
+#
+# Waits about a minute for the lock (TREK_CARGO_LOCK_WAIT, in seconds), then exits 75 saying who
+# holds it, so an agent can read its messages and run the same command again in the same turn
+# instead of blocking for half an hour. A command that already runs under the lock (started by
+# `lockf -k /tmp/trek-cargo.lock ...`, or by this script) gets cargo at once.
+#
+# Throttled as the shared Mac needs it: CARGO_INCREMENTAL=0, and outside CI CARGO_BUILD_JOBS=6
+# (each unless already set) and a refusal under 20 GB free where the build writes
+# (TREK_CARGO_MIN_FREE_GB; 0 turns it off; `./bin/agent-cli disk` says what to trim).
+#
+# macOS locks with lockf and Linux with flock. With neither (Git Bash on Windows) cargo runs as it
+# is, with none of the above: nothing is shared there.
+set -u
+LOCK="${TREK_CARGO_LOCK:-/tmp/trek-cargo.lock}"
+WAIT="${TREK_CARGO_LOCK_WAIT:-60}"
+
+if [ $# -eq 0 ]; then
+  echo "usage: script/cargo-locked <cargo arguments>" >&2
+  exit 64
+fi
+
+# hold <seconds> <command...>: the command under the lock, or 75 when the lock isn't free in time.
+if command -v lockf >/dev/null 2>&1; then
+  hold() { secs=$1; shift; lockf -k -s -t "$secs" "$LOCK" "$@"; }
+elif command -v flock >/dev/null 2>&1; then
+  hold() { secs=$1; shift; flock -o -E 75 -w "$secs" "$LOCK" "$@"; }
+else
+  exec cargo "$@"
+fi
+
+: "${CARGO_INCREMENTAL:=0}"
+export CARGO_INCREMENTAL
+if [ -z "${CI:-}" ]; then
+  : "${CARGO_BUILD_JOBS:=6}"
+  export CARGO_BUILD_JOBS
+  min="${TREK_CARGO_MIN_FREE_GB:-20}"
+  dir="${CARGO_TARGET_DIR:-.}"
+  [ -d "$dir" ] || dir=.
+  free_kb=$(df -Pk "$dir" 2>/dev/null | awk 'NR==2 {print $4}')
+  case "$min$free_kb" in
+    '' | *[!0-9]*) ;; # no number to compare: don't guess
+    *)
+      if [ -n "$free_kb" ] && [ $((free_kb / 1048576)) -lt "$min" ]; then
+        echo "cargo-locked: only $((free_kb / 1048576)) GB free, and a build wants $min; trim first (./bin/agent-cli disk)" >&2
+        exit 1
+      fi
+      ;;
+  esac
+fi
+
+# True when this script runs inside a command that holds the lock: one of the processes above it is
+# the lockf or flock that took it (they start their command only once they have it).
+under_lock() {
+  pid=$$
+  while [ "${pid:-0}" -gt 1 ]; do
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    [ "${pid:-0}" -gt 1 ] || return 1
+    cmd=$(ps -o command= -p "$pid" 2>/dev/null)
+    program=${cmd%% *}
+    case "${program##*/}" in
+      lockf | flock)
+        case "$cmd" in *" $LOCK "*) return 0 ;; esac
+        ;;
+    esac
+  done
+  return 1
+}
+
+# "<pid>: <its command>" of the lockf or flock that has the lock: of those that name it, the one
+# whose command runs (the others still wait).
+holder() {
+  ps -A -o pid=,ppid=,command= 2>/dev/null | awk -v lock="$LOCK" '
+    {
+      parent[$2] = 1
+      count = split($3, path, "/")
+      line = $0
+      sub(/^ *[0-9]+ +[0-9]+ +/, "", line)
+      at = index(line, " " lock " ")
+      if ((path[count] == "lockf" || path[count] == "flock") && at)
+        runs[$1] = substr(line, at + length(lock) + 2, 160)
+    }
+    END { for (pid in runs) if (pid in parent) { print "pid " pid ": " runs[pid]; exit } }'
+}
+
+if ! hold 0 true 2>/dev/null && under_lock; then
+  exec cargo "$@"
+fi
+
+hold "$WAIT" cargo "$@"
+status=$?
+if [ "$status" -eq 75 ]; then
+  who=$(holder)
+  echo "cargo-locked: another build held the lock for $WAIT s${who:+ ($who)}; run this again" >&2
+fi
+exit "$status"
