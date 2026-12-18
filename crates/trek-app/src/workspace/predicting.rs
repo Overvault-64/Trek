@@ -51,6 +51,7 @@ pub struct Predicting {
     #[cfg(target_os = "macos")]
     on_device: Option<(std::path::PathBuf, trek_predict::apple::State)>,
     /// The helper is being found (or built) and asked.
+    #[cfg(target_os = "macos")]
     looking: bool,
     /// The model made for the source in use, kept so the helper it started stays up.
     made: Mutex<Option<(Source, Arc<dyn Predict>)>>,
