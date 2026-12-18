@@ -21,6 +21,13 @@ const HELLO_WITHIN: Duration = Duration::from_secs(if cfg!(any(test, feature = "
 } else {
     5
 });
+/// How long a caller has to take an answer that matters ([`Reply::DoneForSure`]): one that stays and
+/// doesn't read is as good as gone.
+const TAKEN_WITHIN: Duration = Duration::from_secs(if cfg!(any(test, feature = "test-support")) {
+    3
+} else {
+    30
+});
 /// How long `delegate_task` with `wait` waits unless asked otherwise, and the bounds it may ask for.
 pub const WAIT_DEFAULT: Duration = Duration::from_secs(600);
 /// Shorter in tests, so a wait that runs out doesn't hold them up.
@@ -53,6 +60,46 @@ pub enum Reply {
     /// they've answered. A caller that leaves meanwhile is noticed (the sender sees it closed).
     WaitingOnPerson,
     Done(Result<Value, String>),
+    /// [`Reply::Done`], where it matters that the caller got it: [`Reply::done_for_sure`].
+    DoneForSure(Result<Value, String>, Written),
+}
+
+/// Says that an answer was written to its caller. Dropped without a word, it wasn't.
+#[derive(Debug, Clone)]
+pub struct Written(async_channel::Sender<()>);
+
+impl Written {
+    pub fn yes(&self) {
+        let _ = self.0.try_send(());
+    }
+}
+
+impl PartialEq for Written {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same_channel(&other.0)
+    }
+}
+
+impl Reply {
+    /// Answer by `reply`, and whether the caller got it: one may leave after the answer is on its
+    /// way and before it's written.
+    pub async fn done_for_sure(
+        reply: &async_channel::Sender<Reply>,
+        answer: Result<Value, String>,
+    ) -> bool {
+        let (tx, written) = async_channel::bounded(1);
+        if reply
+            .try_send(Reply::DoneForSure(answer, Written(tx)))
+            .is_err()
+        {
+            return false;
+        }
+        tokio::select! {
+            said = written.recv() => said.is_ok(),
+            // Nobody will read it any more, though it may just have been.
+            _ = reply.closed() => written.try_recv().is_ok(),
+        }
+    }
 }
 
 /// Sessions Trek started, by key: the thread each belongs to (`None` for a session warmed up for
@@ -242,11 +289,17 @@ async fn read_frame<R: tokio::io::AsyncBufRead + Unpin>(
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "frame isn't UTF-8"))
 }
 
-async fn write(
-    w: &mut tokio::io::WriteHalf<trek_ipc::server::Stream>,
-    v: &Value,
-) -> std::io::Result<()> {
+async fn write<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, v: &Value) -> std::io::Result<()> {
     w.write_all(trek_ipc::encode(v).as_bytes()).await
+}
+
+/// Writes an answer that has to arrive: whether its caller took all of it within
+/// [`TAKEN_WITHIN`]. One that's there and doesn't read isn't waited for any longer.
+async fn hand_over<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, frame: &Value) -> bool {
+    matches!(
+        tokio::time::timeout(TAKEN_WITHIN, write(w, frame)).await,
+        Ok(Ok(()))
+    )
 }
 
 /// One connection: the hello, then requests one at a time.
@@ -362,12 +415,21 @@ async fn serve(
             .await;
             return;
         }
+        let mut written = None;
         let answer = match replies.recv().await {
             Ok(Reply::Done(result)) => result,
+            Ok(Reply::DoneForSure(result, w)) => {
+                written = Some(w);
+                result
+            }
             Ok(Reply::WaitingOnPerson) => loop {
                 tokio::select! {
                     done = replies.recv() => match done {
                         Ok(Reply::Done(result)) => break result,
+                        Ok(Reply::DoneForSure(result, w)) => {
+                            written = Some(w);
+                            break result;
+                        }
                         // Asked something more.
                         Ok(_) => {}
                         Err(_) => break Err("Trek stopped waiting for the person.".into()),
@@ -385,7 +447,9 @@ async fn serve(
                 let (child, wait, thread) = match waiting {
                     Reply::Waiting(c, w) => (c, w, false),
                     Reply::WaitingOnThread(c, w) => (c, w, true),
-                    Reply::Done(_) | Reply::WaitingOnPerson => unreachable!(),
+                    Reply::Done(_) | Reply::DoneForSure(..) | Reply::WaitingOnPerson => {
+                        unreachable!()
+                    }
                 };
                 // Wait for the sub-agent, for as long as asked, and for as long as the caller
                 // stays (a cancelled call drops its connection).
@@ -424,9 +488,24 @@ async fn serve(
             }
             Err(_) => Err("Trek didn't answer.".into()),
         };
-        if write(&mut w, &trek_ipc::reply(&id, answer)).await.is_err() {
+        // One that hung up is written to all the same (its end may be shut and not yet closed), so
+        // that's looked at first.
+        if written.is_some()
+            && let Ok(Ok([]) | Err(_)) = tokio::time::timeout(Duration::ZERO, r.fill_buf()).await
+        {
             return;
         }
+        let frame = trek_ipc::reply(&id, answer);
+        let Some(written) = written else {
+            if write(&mut w, &frame).await.is_err() {
+                return;
+            }
+            continue;
+        };
+        if !hand_over(&mut w, &frame).await {
+            return;
+        }
+        written.yes();
     }
 }
 
@@ -745,6 +824,87 @@ mod tests {
         while !held.lock().unwrap()[0].is_closed() {
             soon("Trek stops waiting on the caller's behalf");
         }
+    }
+
+    /// An answer that has to arrive says whether it did: written to the caller, or not, as it left
+    /// first.
+    #[test]
+    fn an_answer_says_whether_its_caller_got_it() {
+        let (server, calls) = IpcServer::start(&dir()).unwrap();
+        let key = server.open_session(Some("t"));
+        let answered = |reply| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(Reply::done_for_sure(&reply, Ok(json!("done"))))
+        };
+        for asks in [false, true] {
+            let client = server.client(&key);
+            let caller = std::thread::spawn(move || client.call("remote_call", &json!({})));
+            let call = calls.recv_blocking().unwrap();
+            if asks {
+                call.reply.try_send(Reply::WaitingOnPerson).unwrap();
+            }
+            assert!(answered(call.reply));
+            assert_eq!(caller.join().unwrap().unwrap(), json!("done"));
+        }
+        // Gone before the answer came, though Trek hasn't looked at that yet.
+        let mut conn = server.client(&key).connect().unwrap();
+        let hang_up = conn.handle().unwrap();
+        let caller = std::thread::spawn(move || conn.call("remote_call", &json!({})));
+        let call = calls.recv_blocking().unwrap();
+        hang_up.shutdown().unwrap();
+        assert!(caller.join().unwrap().is_err());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!answered(call.reply), "nobody was there to read it");
+        // There, and not reading: an answer longer than the socket holds. A Windows pipe takes any
+        // one write whole, read or not, so this is for sockets; what's the same on every system is
+        // in `a_caller_that_doesnt_read_isnt_waited_for`.
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            let mut s = trek_ipc::Stream::connect(&server.path).unwrap();
+            s.write_all(trek_ipc::encode(&trek_ipc::hello(&server.token, &key)).as_bytes())
+                .unwrap();
+            s.write_all(b"{\"id\":1,\"method\":\"remote_call\"}\n")
+                .unwrap();
+            let call = calls.recv_blocking().unwrap();
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let long = json!("x".repeat(trek_ipc::MAX_FRAME - 100));
+            assert!(!rt.block_on(Reply::done_for_sure(&call.reply, Ok(long))));
+            drop(s);
+        }
+        // Taken, and dropped before it was written.
+        let (reply, rx) = async_channel::unbounded();
+        let taken = std::thread::spawn(move || drop(rx.recv_blocking().unwrap()));
+        assert!(!answered(reply));
+        taken.join().unwrap();
+    }
+
+    /// An answer that has to arrive waits for a caller that reads slowly, and not for one that
+    /// doesn't read at all: that one is given up at the deadline, and the answer counts as not
+    /// delivered.
+    #[test]
+    fn a_caller_that_doesnt_read_isnt_waited_for() {
+        use tokio::io::AsyncReadExt as _;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let answer = trek_ipc::reply(&json!(1), Ok(json!("x".repeat(4096))));
+        rt.block_on(async {
+            // It holds 64 bytes, as a socket or a pipe holds only so much unread.
+            let (mut trek, mut caller) = tokio::io::duplex(64);
+            let reads = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let mut all = Vec::new();
+                caller.read_to_end(&mut all).await.unwrap();
+                all.len()
+            });
+            assert!(hand_over(&mut trek, &answer).await, "read late, and read");
+            drop(trek);
+            assert_eq!(reads.await.unwrap(), trek_ipc::encode(&answer).len());
+
+            let (mut trek, _there_and_not_reading) = tokio::io::duplex(64);
+            let started = std::time::Instant::now();
+            assert!(!hand_over(&mut trek, &answer).await);
+            assert!(started.elapsed() >= TAKEN_WITHIN, "not before the deadline");
+        });
     }
 
     #[test]

@@ -723,6 +723,22 @@ impl Workspace {
         })
     }
 
+    /// The thread sub-agent `id` works for in the end; `None` for one that isn't a sub-agent.
+    fn top_parent(&self, id: &str) -> Option<String> {
+        let parent = |id: &str| {
+            let kept = || self.store.thread(id).ok().flatten();
+            self.thread(id).cloned().or_else(kept)?.parent_id
+        };
+        let mut top = parent(id)?;
+        for _ in 0..MAX_DEPTH {
+            match parent(&top) {
+                Some(above) => top = above,
+                None => break,
+            }
+        }
+        Some(top)
+    }
+
     /// Start a sub-agent of `caller` as `params` ask. Returns its thread id.
     pub fn delegate(
         &mut self,
@@ -1572,8 +1588,7 @@ impl Workspace {
         let paused = self.pause(id).map(|p| (p.scope.label(), p.resets_at));
         // Sub-agents of its own still at work (Trek's, or its agent's in the background), or
         // reports from them it hasn't had: it isn't done until the turn after its last wake-up.
-        let awaiting = !self.running_children(id).is_empty()
-            || self.wakes.get(id).is_some_and(|w| !w.is_empty())
+        let awaiting = self.awaits_trek_reports(id)
             || self
                 .live
                 .get(id)
@@ -1648,9 +1663,12 @@ impl Workspace {
         self.keep(check);
     }
 
-    /// Reports from Trek's sub-agents of `id` are still to come (or to be heard).
+    /// Reports from Trek's sub-agents of `id`, or of a call that waits for the person, are still
+    /// to come (or to be heard).
     fn awaits_trek_reports(&self, id: &str) -> bool {
-        !self.running_children(id).is_empty() || self.wakes.get(id).is_some_and(|w| !w.is_empty())
+        !self.running_children(id).is_empty()
+            || self.wakes.get(id).is_some_and(|w| !w.is_empty())
+            || self.server_call_reports(id)
     }
 
     /// Sub-agent `id`, stopped by a usage limit, resumes at the reset (`send_resume`): it takes its
@@ -1784,7 +1802,8 @@ impl Workspace {
     /// and its reports go out once that turn is over (`parked`). So with one an earlier launch
     /// parked that the user hasn't picked up since: its transcript promised them for after their
     /// next message. Nor is a parent that's a sub-agent itself: its own answer would have nobody
-    /// to go to (its parent hears it was cut off).
+    /// to go to (its parent hears it was cut off). What came of a server's call it made goes to the
+    /// thread it worked for, which might have the same thing done again.
     pub(super) fn restore_wakes(&mut self, cut_off: &[String], cx: &mut Context<Self>) {
         let held = self.store.held_reports().unwrap_or_else(|e| {
             tracing::warn!("read held reports: {e:#}");
@@ -1793,7 +1812,14 @@ impl Workspace {
         let mut parked_before: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
         let mut waiting_parents: HashSet<String> = HashSet::new();
-        for (parent, child, report) in held {
+        for (mut parent, child, report) in held {
+            if let Some(r) =
+                (report.as_ref()).filter(|r| r.thread.as_deref() == Some(orch::A_SERVER))
+                && let Some(above) = self.top_parent(&parent)
+                && self.store.hold_report(&above, r).is_ok()
+            {
+                parent = above;
+            }
             let alive = self
                 .thread(&parent)
                 .is_some_and(|t| t.archived_at.is_none() && t.parent_id.is_none());

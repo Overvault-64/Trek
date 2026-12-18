@@ -637,6 +637,14 @@ pub(crate) async fn post_within(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        // Its body has nothing to add, and may never end.
+        return Err(Failure {
+            words: NEEDS_SIGN_IN.into(),
+            status: Some(401),
+            ..Default::default()
+        });
+    }
     if !status.is_success() {
         let mut body = vec![];
         while body.len() < BODY_MAX
@@ -655,15 +663,6 @@ pub(crate) async fn post_within(
         );
         let status = status.as_u16();
         let words = match status {
-            401 => {
-                return Err(Failure {
-                    words: NEEDS_SIGN_IN.into(),
-                    status: Some(401),
-                    code,
-                    data,
-                    unsure: false,
-                });
-            }
             403 if message.is_some() => "Turned away (403).".to_string(),
             403 => "Turned away (403). Check its token.".to_string(),
             404 => NOT_FOUND.to_string(),
@@ -774,6 +773,30 @@ mod tests {
             vec![mode.into()],
             env,
         )
+    }
+
+    /// A server may leave the body of its 401 open; there's nothing in it to wait for.
+    #[tokio::test]
+    async fn a_401_is_heard_before_its_body_ends() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let _server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let _ = sock.read(&mut [0u8; 4096]).await;
+            let head = "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nNot";
+            sock.write_all(head.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let (client, limit) = (client().build().unwrap(), Duration::from_secs(30));
+        let asked = post_within(&client, &url, &[], None, Speaks::Session, msg, limit);
+        let failed = (tokio::time::timeout(Duration::from_secs(10), asked).await)
+            .expect("it didn't wait for the rest")
+            .unwrap_err();
+        assert_eq!(
+            (failed.status, failed.words.as_str()),
+            (Some(401), NEEDS_SIGN_IN)
+        );
     }
 
     #[tokio::test]

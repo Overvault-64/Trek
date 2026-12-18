@@ -36,6 +36,8 @@ pub struct Books {
     notes: usize,
     /// The newer protocol's calls are turned away, as by a server that mixes the two up.
     pub trips_over_modern: bool,
+    /// It's slow: calls of a tool are heard, and answered once this is off again.
+    pub slow: bool,
 }
 
 impl Books {
@@ -144,11 +146,12 @@ fn hear(mut sock: TcpStream, books: &Mutex<Books>) {
         }
     };
     let msg: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let said = {
-        let mut books = books.lock().unwrap_or_else(|e| e.into_inner());
-        books.heard.push((head.clone(), msg.clone()));
-        answer(&mut books, &head, &msg)
-    };
+    let open = || books.lock().unwrap_or_else(|e| e.into_inner());
+    open().heard.push((head.clone(), msg.clone()));
+    while msg["method"] == "tools/call" && open().slow {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let said = answer(&mut open(), &head, &msg);
     // `None`: it did what it was asked, and the line went dead before it could say so.
     if let Some((status, body)) = said {
         let _ = write!(
@@ -165,7 +168,7 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The tools, and whether each asks first.
-const TOOLS: [(&str, &str); 12] = [
+const TOOLS: [(&str, &str); 15] = [
     ("search", "Find events"),
     ("get_event", "Read an event"),
     ("delete_event", "Delete an event"),
@@ -178,6 +181,9 @@ const TOOLS: [(&str, &str); 12] = [
     ("open_page", "Asks to open a web page"),
     ("drop_line", "Does it, and the line goes dead"),
     ("come_again", "Only asks to be called again"),
+    ("ask_often", "Asks as many times as it's told to"),
+    ("odd_answer", "Does it, and answers in a way nobody knows"),
+    ("long_answer", "Does it, and has a lot to say"),
 ];
 
 type Said = Option<(&'static str, String)>;
@@ -275,6 +281,9 @@ fn answer(books: &mut Books, head: &str, msg: &Value) -> Said {
             }
             let call = (name.to_string(), args.clone());
             let given = &params["inputResponses"];
+            let asked = (params["requestState"].as_str())
+                .and_then(|note| note.rsplit_once('#')?.1.parse::<u64>().ok())
+                .unwrap_or(1);
             let open = (params["requestState"].as_str())
                 .and_then(|note| books.open.remove(note))
                 .filter(|asked| *asked == call)
@@ -289,6 +298,11 @@ fn answer(books: &mut Books, head: &str, msg: &Value) -> Said {
                         &call,
                         json!({ "second": sure("And the series?", false) }),
                     ),
+                    // How often it has asked goes along in its own note.
+                    "ask_often" if asked < args["times"].as_u64().unwrap_or(1) => {
+                        let question = json!({ "approval_choice": sure("And again?", false) });
+                        books.ask_again(id, &call, question, asked + 1)
+                    }
                     "one_then_another" if given["second"]["action"] == "accept" => did(books),
                     "book_room" | "book_again" => {
                         books
@@ -307,6 +321,18 @@ fn answer(books: &mut Books, head: &str, msg: &Value) -> Said {
                     "drop_line" => {
                         books.done.push(what.clone());
                         None
+                    }
+                    "odd_answer" => {
+                        books.done.push(what.clone());
+                        ok(json!({ "resultType": "half" }))
+                    }
+                    "long_answer" => {
+                        books.done.push(what.clone());
+                        let bytes = args["bytes"].as_u64().unwrap_or(0) as usize;
+                        ok(text(
+                            &format!("Done: {what} {}", "word ".repeat(bytes / 5)),
+                            false,
+                        ))
                     }
                     "send_message" if choice == Some("ALLOW_TOOL_ALWAYS") => {
                         books.done.push("always".into());
@@ -350,8 +376,22 @@ fn answer(books: &mut Books, head: &str, msg: &Value) -> Said {
 
 impl Books {
     fn ask(&mut self, id: &Value, call: &(String, Value), questions: Value) -> Said {
+        self.ask_again(id, call, questions, 1)
+    }
+
+    /// `ask`, for the `time`th time.
+    fn ask_again(
+        &mut self,
+        id: &Value,
+        call: &(String, Value),
+        questions: Value,
+        time: u64,
+    ) -> Said {
         self.notes += 1;
-        let note = format!("note-{}=={}", self.notes, "+/".repeat(12));
+        let mut note = format!("note-{}=={}", self.notes, "+/".repeat(12));
+        if time > 1 {
+            note.push_str(&format!("#{time}"));
+        }
         self.open.insert(note.clone(), call.clone());
         let mut result = json!({ "resultType": "input_required", "requestState": note });
         if !questions.is_null() {
