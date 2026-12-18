@@ -317,8 +317,12 @@ fn catches(
         RuleKind::Command => {
             let line = line?;
             let pattern = command_pattern(&rule.pattern);
-            if let Some(part) = line.parts.iter().find(|p| part_could_match(&pattern, p)) {
-                return Some((Some(part.display()), None));
+            let fits: Vec<Fit> = line.parts.iter().map(|p| part_fit(&pattern, p)).collect();
+            // A part known to fit names what was caught; one that only might says why.
+            for (want, why) in [(Fit::Yes, None), (Fit::Maybe, Some(UNKNOWN_WORDS))] {
+                if let Some(at) = fits.iter().position(|f| *f == want) {
+                    return Some((Some(line.parts[at].display()), why));
+                }
             }
             if let Some(why) = line.opaque {
                 return Some((None, Some(why)));
@@ -418,16 +422,30 @@ fn command_pattern(pattern: &str) -> Vec<String> {
     pattern.split_whitespace().map(str::to_string).collect()
 }
 
+/// Why a command counts for a deny when a word of it isn't known until it runs.
+const UNKNOWN_WORDS: &str = "Some of its words are only known when it runs.";
+
+/// How a command fits a deny's or ask's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    No,
+    /// Only because a word isn't known until it runs (`$X`, `g[h]`): it could be anything.
+    Maybe,
+    /// Its words, as written, are the pattern's.
+    Yes,
+}
+
 /// Whether a deny or ask for `pattern` catches this command: it's that program whatever its path
 /// or case, and it has the pattern's other words in order and its flags anywhere, with room for
 /// what can't be known. `rm -rf` catches `/bin/RM -f -r x`; `git push` catches `git -C y push`.
-fn part_could_match(pattern: &[String], part: &Part) -> bool {
+fn part_fit(pattern: &[String], part: &Part) -> Fit {
     let Some(program) = pattern.first() else {
-        return false;
+        return Fit::No;
     };
     if part.words.is_empty() {
-        return false;
+        return Fit::No;
     }
+    let mut best = Fit::No;
     let starts = 0..part.wraps_from.map_or(1, |_| part.words.len());
     for start in starts {
         let words = &part.words[start..];
@@ -437,8 +455,14 @@ fn part_could_match(pattern: &[String], part: &Part) -> bool {
         }
         if program_could_be(program, &words[0]) {
             // Not known yet, it could be the whole command at once: `$X` may hold `git push`.
-            if words[0].kind != WordKind::Fixed || rest_could_match(&pattern[1..], &words[1..]) {
-                return true;
+            let fit = if words[0].kind == WordKind::Fixed {
+                rest_fit(&pattern[1..], &words[1..])
+            } else {
+                Fit::Maybe
+            };
+            best = best.max(fit);
+            if best == Fit::Yes {
+                return best;
             }
         }
     }
@@ -451,13 +475,13 @@ fn part_could_match(pattern: &[String], part: &Part) -> bool {
             .collect();
         for start in 0..words.len() {
             if program_could_be(program, &words[start])
-                && rest_could_match(&pattern[1..], &words[start + 1..])
+                && rest_fit(&pattern[1..], &words[start + 1..]) == Fit::Yes
             {
-                return true;
+                return Fit::Yes;
             }
         }
     }
-    false
+    best
 }
 
 fn program_could_be(pattern: &str, word: &Word) -> bool {
@@ -473,11 +497,24 @@ fn program_could_be(pattern: &str, word: &Word) -> bool {
 }
 
 /// The rest of a deny's words against the rest of a command's: plain words in order, flags
-/// anywhere. A word that isn't known yet could be any of them.
-fn rest_could_match(pattern: &[String], words: &[Word]) -> bool {
-    if words.iter().any(|w| w.kind != WordKind::Fixed) {
-        return true;
+/// anywhere. A word that isn't known yet could be any of them: then it's `Maybe`, unless the
+/// known words fit by themselves.
+fn rest_fit(pattern: &[String], words: &[Word]) -> Fit {
+    let known: Vec<Word> = words
+        .iter()
+        .filter(|w| w.kind == WordKind::Fixed)
+        .cloned()
+        .collect();
+    if known_words_fit(pattern, &known) {
+        Fit::Yes
+    } else if known.len() < words.len() {
+        Fit::Maybe
+    } else {
+        Fit::No
     }
+}
+
+fn known_words_fit(pattern: &[String], words: &[Word]) -> bool {
     let (flags, plain): (Vec<&String>, Vec<&String>) =
         pattern.iter().partition(|p| p.starts_with('-'));
     let mut rest = words.iter().filter(|w| !w.text.starts_with('-'));
@@ -817,6 +854,22 @@ pub fn refusal(rule: &PermissionRule) -> String {
         rule.describe()
     )
 }
+
+/// What a refused agent is told about `verdict`: when the user's rule only might apply, because
+/// Trek can't read a word of the line, it says so, so the agent can write the line plainly.
+/// Otherwise as [`refusal`].
+pub fn refusal_for(rule: &PermissionRule, verdict: &Verdict) -> String {
+    if rule.is_built_in() || rule.kind != RuleKind::Command || verdict.unreadable.is_none() {
+        return refusal(rule);
+    }
+    format!(
+        "{UNSURE} so the rule the user set in Trek ({}) might apply. Write each program plainly, not in a variable, a pattern or a string another program runs, and try again. If the line does run what the rule names, don't try another way: say what you wanted to do, and let the user decide.",
+        rule.describe()
+    )
+}
+
+/// How [`refusal_for`] starts when a rule only might apply.
+pub const UNSURE: &str = "Trek can't tell what this line runs,";
 
 /// What the user sees in the transcript when a rule stops something.
 pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
