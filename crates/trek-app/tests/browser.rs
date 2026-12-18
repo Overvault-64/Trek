@@ -126,3 +126,35 @@ fn a_finished_download_offers_to_show_the_file() {
         );
     });
 }
+
+/// Trek's pages are built from the copy of lb-wry in vendor/, whose web views no longer bring the
+/// app to the front when they're made inside a window that's already there (upstream activated
+/// Trek for every one, so a page an agent opened took the keys from the app the user was in).
+/// A version bump that left the patch unused would bring that back without a word from Cargo
+/// beyond a warning: the lock must name the vendored copy, which has no registry source.
+#[test]
+fn pages_are_built_by_the_copy_of_wry_that_leaves_the_front_app_alone() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lock =
+        std::fs::read_to_string(root.join("Cargo.lock")).expect("the workspace's Cargo.lock");
+    let entry = lock
+        .split("[[package]]")
+        .find(|p| p.contains("\nname = \"lb-wry\"\n"))
+        .expect("lb-wry in the lock");
+    assert!(
+        !entry.contains("source ="),
+        "lb-wry comes from the registry, not vendor/lb-wry:{entry}"
+    );
+    let wkwebview = std::fs::read_to_string(root.join("vendor/lb-wry/src/wkwebview/mod.rs"))
+        .expect("the vendored web view");
+    let activate = wkwebview
+        .find("NSApplication::activate(&app)")
+        .expect("the activation, kept for a web view that is its window's content");
+    let guard = wkwebview[..activate]
+        .rfind("if !is_child {")
+        .expect("the activation behind `if !is_child`");
+    assert!(
+        activate - guard < 400,
+        "the nearest `if !is_child` is far from the activation; is it still the one around it?"
+    );
+}
