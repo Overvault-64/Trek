@@ -12,6 +12,7 @@
 
 use super::BrowserPanel;
 use super::agent_core::{self as core, Wait};
+use super::frames::{self, Frame};
 use crate::assets::Lucide;
 use crate::ipc::Reply;
 use crate::scale::{text, to_rems};
@@ -255,6 +256,7 @@ impl BrowserPanel {
                     paid: None,
                     asked: false,
                     refound: vec![],
+                    frame: None,
                 }
                 .go()
                 .await;
@@ -555,7 +557,18 @@ struct Run<'a> {
     /// What the reply says of refs whose elements the page had replaced, found again by their
     /// role and name (`agent.js`, `refind`).
     refound: Vec<String>,
+    /// The frame from another site this call's commands run in (`aim`); none: the page itself.
+    frame: Option<Frame>,
 }
+
+/// The most frames from other sites read into one outline, and how deep a frame within a frame
+/// is followed.
+const FRAMES_READ: usize = 12;
+const FRAMES_DEEP: usize = 3;
+/// The most frames asked for their text, or whether they hold what a wait is for.
+const FRAMES_ASKED: usize = 24;
+/// How `browser_text` begins the line over a frame's text, lower case (`core::unmarked`).
+const FRAME_MARK: &str = "[frame from ";
 
 /// Lowers a tab's form-submission guard on drop, so a `?` in the guarded section can't leave it
 /// up for the next navigation.
@@ -655,6 +668,18 @@ impl Run<'_> {
                         })],
                     )
                     .await?;
+                let mut snap = snap;
+                // Refs of Trek's own making only, before any frame's are put beside them.
+                core::page_refs(&mut snap);
+                self.read_frames(
+                    &mut snap,
+                    &json!({
+                        "interactive_only": p["interactive_only"].as_bool() == Some(true),
+                        "hide_values": filled,
+                        "max_nodes": 600,
+                    }),
+                )
+                .await?;
                 // What Trek filled in goes before the outline is made: it cuts long text short,
                 // and half of a secret isn't found afterwards.
                 let mut snap = Ok(snap);
@@ -671,11 +696,19 @@ impl Run<'_> {
             }
             "browser_text" => {
                 let t = self.page_js("text", &[]).await?;
+                let framed = self.frames_text().await?;
+                // The line that says which site a frame's text is from is Trek's to write: a
+                // page that writes one in its own text has it shown as its own words.
+                let text = t["text"].as_str().unwrap_or_default();
+                let text = if framed.is_empty() {
+                    text.to_string()
+                } else {
+                    core::unmarked(text, &[FRAME_MARK])
+                };
                 Self::text(format!(
-                    "Page: {}\nURL: {}\n\n{}",
+                    "Page: {}\nURL: {}\n\n{text}{framed}",
                     t["title"].as_str().unwrap_or_default(),
                     t["url"].as_str().unwrap_or_default(),
-                    t["text"].as_str().unwrap_or_default()
                 ))
             }
             "browser_click" => self.click(&r).await,
@@ -695,17 +728,23 @@ impl Run<'_> {
             "browser_press" => self.press(&s("key"), p["ref"].as_str()).await,
             "browser_select" => self.select(&r, &s("option")).await,
             "browser_hover" => {
+                let r = self.aim(&r).await?;
                 let v = self.page_js("hover", &[json!(r)]).await?;
                 Self::text(did(&v))
             }
             "browser_scroll" => {
+                // An element in a frame from another site scrolls in that frame.
+                let within = match p["ref"].as_str() {
+                    Some(r) => Some(self.aim(r).await?),
+                    None => None,
+                };
                 let v = self
                     .page_js(
                         "scroll",
                         &[
                             json!(p["direction"].as_str()),
                             json!(p["amount"].as_f64()),
-                            json!(p["ref"].as_str()),
+                            json!(within),
                         ],
                     )
                     .await?;
@@ -815,6 +854,9 @@ impl Run<'_> {
     /// own where the page can't reach it (`isolated`), and read its answer.
     async fn run_command(&mut self, command: &str, args: &[Value]) -> Result<Value, String> {
         self.check()?;
+        if let Some(frame) = self.frame.clone() {
+            return self.run_framed(&frame, command, args).await;
+        }
         let (tx, rx) = async_channel::bounded::<String>(1);
         let (ours, pages) = (
             core::script(command, args, true),
@@ -853,6 +895,369 @@ impl Run<'_> {
             });
         }
         out
+    }
+
+    /// The frames of the page in front that Trek can run its script in (`frames.rs`): none where
+    /// it can't.
+    async fn frames(&mut self) -> Result<Vec<Frame>, String> {
+        if !frames::READS {
+            return Ok(vec![]);
+        }
+        let (tx, rx) = async_channel::bounded::<Vec<Frame>>(1);
+        self.this
+            .update(self.cx, |p, cx| -> Result<(), String> {
+                let tab = p.agent_tab()?;
+                frames::live(
+                    tab.view.read(cx).raw(),
+                    tab.id,
+                    Box::new(move |found| {
+                        let _ = tx.try_send(found);
+                    }),
+                );
+                Ok(())
+            })
+            .map_err(gone)??;
+        // A frame's handle stays on this thread, so the answer is looked for, not sent for.
+        let started = Instant::now();
+        loop {
+            match rx.try_recv() {
+                Ok(found) => return Ok(found),
+                Err(async_channel::TryRecvError::Closed) => return Ok(vec![]),
+                Err(async_channel::TryRecvError::Empty) => {}
+            }
+            if started.elapsed() > EVAL_WAIT {
+                return Ok(vec![]);
+            }
+            self.sleep(Duration::from_millis(15)).await;
+        }
+    }
+
+    /// Run `command` in each of `frames` at once, in Trek's own script world there, and read
+    /// what each said: where its document is, and the command's answer with its refs named for
+    /// the frame. None for a frame that said nothing; one whose document has gone is forgotten.
+    async fn run_in_frames(
+        &mut self,
+        frames: &[Frame],
+        command: &str,
+        args: &[Value],
+    ) -> Result<Vec<Option<core::FrameSaid>>, String> {
+        self.check()?;
+        if frames.is_empty() {
+            return Ok(vec![]);
+        }
+        let (tab, waiting) = self
+            .this
+            .update(self.cx, |p, cx| -> Result<_, String> {
+                let tab = p.agent_tab()?;
+                let view = tab.view.read(cx);
+                let waiting: Vec<_> = frames
+                    .iter()
+                    .map(|frame| {
+                        let (tx, rx) = async_channel::bounded::<String>(1);
+                        let script = core::frame_script(command, args, &frame.still());
+                        frames::eval(
+                            view.raw(),
+                            frame,
+                            &script,
+                            Box::new(move |s| {
+                                let _ = tx.try_send(s);
+                            }),
+                        )
+                        .ok()
+                        .map(|()| rx)
+                    })
+                    .collect();
+                Ok((tab.id, waiting))
+            })
+            .map_err(gone)??;
+        let started = Instant::now();
+        let mut out = Vec::with_capacity(frames.len());
+        for (frame, rx) in frames.iter().zip(waiting) {
+            let left = EVAL_WAIT
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(50));
+            let raw = match rx {
+                Some(rx) => self.recv(rx, left).await,
+                None => Some(String::new()),
+            };
+            let said = raw.as_deref().and_then(core::frame_answer).map(|mut said| {
+                if let Ok(v) = said.out.as_mut() {
+                    core::frame_refs(v, frame.n);
+                }
+                said
+            });
+            // It answered, and not as the document Trek meant (or the frame isn't there): its
+            // refs name nothing now. One that's only slow keeps its number.
+            if raw.is_some() && said.is_none() {
+                frames::gone(tab, frame.n);
+            }
+            out.push(said);
+        }
+        Ok(out)
+    }
+
+    /// `run_command`, in a frame from another site. A probe says which page the frame is in
+    /// (`inside`), for the approval card.
+    async fn run_framed(
+        &mut self,
+        frame: &Frame,
+        command: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        let said = self
+            .run_in_frames(std::slice::from_ref(frame), command, args)
+            .await?
+            .pop()
+            .flatten();
+        let Some(said) = said else {
+            self.frame = None;
+            return Err(format!(
+                "Frame f{} isn't on the page any more, or didn't answer (its page may have changed). Take a new browser_snapshot.",
+                frame.n
+            ));
+        };
+        // A ref in what the frame says is the frame's own (`e12`), which as the agent writes it
+        // would be the page's: the error says which frame it's about.
+        let mut out = said.out.map_err(|e| {
+            format!(
+                "In frame f{n}: {e} (A ref there is written f{n}e…, as the snapshot gives it.)",
+                n = frame.n
+            )
+        })?;
+        if command == "probe"
+            && let Some(o) = out.as_object_mut()
+        {
+            o.insert("inside".into(), json!(self.page()?.url));
+        }
+        Ok(out)
+    }
+
+    /// Aim the commands that follow at the document `r` is in: a frame from another site
+    /// (`f3e12`) or the page itself (`e12`). The ref as that document has it.
+    async fn aim(&mut self, r: &str) -> Result<String, String> {
+        let (n, local) = core::split_ref(r);
+        self.frame = None;
+        let Some(n) = n else {
+            return Ok(local);
+        };
+        let no_frame = || {
+            format!(
+                "No frame f{n} on the page any more (its page may have changed, or the frame gone). Take a new browser_snapshot."
+            )
+        };
+        let frame = self
+            .frames()
+            .await?
+            .into_iter()
+            .find(|f| f.n == n)
+            .ok_or_else(no_frame)?;
+        // The frame says what it holds now, before anything is done in it: a page of the user's
+        // checkout is no more an agent's in a frame than in a tab.
+        let said = self
+            .run_in_frames(std::slice::from_ref(&frame), "where", &[])
+            .await?
+            .pop()
+            .flatten()
+            .ok_or_else(no_frame)?;
+        let tab = self
+            .this
+            .update(self.cx, |p, _| -> Result<u64, String> {
+                if p.checkouts.covers(&said.url) {
+                    return Err(super::checkout::THEIRS.into());
+                }
+                Ok(p.agent_tab()?.id)
+            })
+            .map_err(gone)??;
+        frames::acted(tab, n);
+        self.frame = Some(frame);
+        Ok(local)
+    }
+
+    /// A line for the end of this call's answer, once.
+    fn note(&mut self, note: String) {
+        if !self.refound.contains(&note) {
+            self.refound.push(note);
+        }
+    }
+
+    /// The frames from other sites on the page now that someone could see, each with its place
+    /// under the top page: those a wait or `browser_text` reads besides the page itself.
+    async fn frames_seen(&mut self) -> Result<Vec<(String, Frame)>, String> {
+        let mut frames = self.frames().await?;
+        // The newest first, should there be more than are asked.
+        frames.reverse();
+        frames.truncate(FRAMES_ASKED * 2);
+        let said = self.run_in_frames(&frames, "where", &[]).await?;
+        // A page of the user's checkout stays theirs in a frame too: it's left unread.
+        let theirs: Vec<bool> = self
+            .this
+            .update(self.cx, |p, _| {
+                said.iter()
+                    .map(|s| s.as_ref().is_some_and(|s| p.checkouts.covers(&s.url)))
+                    .collect()
+            })
+            .map_err(gone)?;
+        let mut seen: Vec<(String, Frame)> = frames
+            .into_iter()
+            .zip(said)
+            .zip(theirs)
+            .filter_map(|((frame, said), theirs)| {
+                let said = said?;
+                (!said.reach && said.seen && !theirs).then_some((said.place?, frame))
+            })
+            .collect();
+        seen.truncate(FRAMES_ASKED);
+        // As the page has them, top to bottom.
+        seen.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(seen)
+    }
+
+    /// Aim at the frame from another site the keyboard is in, when that's the frame the agent
+    /// last worked in by a ref: a key with no ref goes where the focus is, as Enter after typing
+    /// into a sign-in box does. A frame can take the keyboard by itself, though, so the key
+    /// doesn't follow it into one the agent never chose: it goes to the page around, as it
+    /// always did, and the answer says so.
+    async fn aim_at_focus(&mut self) -> Result<(), String> {
+        self.frame = None;
+        if !frames::READS {
+            return Ok(());
+        }
+        let worked = match self
+            .this
+            .update(self.cx, |p, _| p.agent_tab().map(|t| t.id))
+        {
+            Ok(Ok(tab)) => frames::last_acted(tab),
+            _ => None,
+        };
+        let mut first: Option<Frame> = None;
+        for _ in 0..FRAMES_DEEP {
+            let at = self.page_js("focusFrame", &[]).await?;
+            let Some(place) = at["frame"].as_str().map(str::to_string) else {
+                break;
+            };
+            let frame = self
+                .frames_seen()
+                .await?
+                .into_iter()
+                .find(|(p, _)| *p == place);
+            let Some((_, frame)) = frame else {
+                break;
+            };
+            first.get_or_insert_with(|| frame.clone());
+            let chosen = worked == Some(frame.n);
+            let from = frame_from(&frame);
+            self.frame = Some(frame);
+            if chosen {
+                self.note(format!(
+                    "(The keyboard was in the frame {from}, where you last worked: the key went there.)"
+                ));
+                return Ok(());
+            }
+        }
+        // The keyboard is in a frame the agent didn't choose.
+        self.frame = None;
+        if let Some(first) = first {
+            let from = frame_from(&first);
+            self.note(format!(
+                "(The keyboard is in a frame {from} that you haven't worked in, so the key went to the page around it. To press a key in that frame, give the ref of an element there.)"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read the frames from other sites that the page in `snap` shows, and put each one's outline
+    /// under its element (`agent.js` left each frame's place there; `core::stitch`). A frame in
+    /// such a frame is read too, a few deep. What isn't read stays said as unread.
+    async fn read_frames(&mut self, snap: &mut Value, opts: &Value) -> Result<(), String> {
+        let mut places = vec![];
+        core::frame_places(&snap["nodes"], &mut places);
+        if places.is_empty() {
+            return Ok(());
+        }
+        let at = self.frames_seen().await?;
+        let mut read = 0;
+        for _ in 0..FRAMES_DEEP {
+            let wanted: Vec<(String, Frame)> = places
+                .iter()
+                .filter_map(|place| at.iter().find(|(p, _)| p == place).cloned())
+                .take(FRAMES_READ.saturating_sub(read))
+                .collect();
+            if wanted.is_empty() {
+                break;
+            }
+            read += wanted.len();
+            let asked: Vec<Frame> = wanted.iter().map(|(_, f)| f.clone()).collect();
+            let snaps = self
+                .run_in_frames(&asked, "snapshot", &[opts.clone()])
+                .await?;
+            places.clear();
+            for ((place, frame), said) in wanted.into_iter().zip(snaps) {
+                let Some(Ok(inner)) = said.map(|s| s.out) else {
+                    continue;
+                };
+                core::frame_places(&inner["nodes"], &mut places);
+                core::stitch(&mut snap["nodes"], &place, &frame.origin, &inner);
+            }
+        }
+        Ok(())
+    }
+
+    /// What the frames from other sites on the page say, for `browser_text`: each under a line
+    /// that names the site it's from.
+    async fn frames_text(&mut self) -> Result<String, String> {
+        let seen = self.frames_seen().await?;
+        let asked: Vec<Frame> = seen.iter().map(|(_, f)| f.clone()).collect();
+        let said = self.run_in_frames(&asked, "text", &[]).await?;
+        let mut out = String::new();
+        for (frame, said) in asked.iter().zip(said) {
+            let Some(Ok(t)) = said.map(|s| s.out) else {
+                continue;
+            };
+            let text = t["text"].as_str().unwrap_or_default().trim();
+            if text.is_empty() || out.len() > 60_000 {
+                continue;
+            }
+            // Cut with the mark of a cut: what takes a filled value out of an answer looks for
+            // the start of one before it (`passwords.rs`, `redact_text`).
+            let cut = clip_at(text, 20_000);
+            let more = if cut.len() < text.len() {
+                "\n… (cut: the frame has more)"
+            } else {
+                ""
+            };
+            let from = match frame.origin.as_str() {
+                "" => "[Frame with no site of its own".to_string(),
+                origin => format!("[Frame from {origin}"),
+            };
+            out.push_str(&format!(
+                "\n\n{from}: {}]\n{}{more}",
+                core::unmarked(t["url"].as_str().unwrap_or_default(), &[FRAME_MARK]),
+                core::unmarked(cut, &[FRAME_MARK]),
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Whether what a wait is for is met in the frames from other sites too: `gone` wants it in
+    /// none of them, else any one will do. `top`: what the page itself said.
+    async fn met_in_frames(
+        &mut self,
+        args: &[Value],
+        gone: bool,
+        top: bool,
+    ) -> Result<bool, String> {
+        // The page alone settles it: found there, or still there.
+        if top != gone {
+            return Ok(top);
+        }
+        let seen = self.frames_seen().await?;
+        let asked: Vec<Frame> = seen.into_iter().map(|(_, f)| f).collect();
+        let said = self.run_in_frames(&asked, "check", args).await?;
+        let mut met = said
+            .into_iter()
+            .filter_map(|s| s?.out.ok())
+            .map(|v| v["met"].as_bool() == Some(true));
+        Ok(if gone { met.all(|m| m) } else { met.any(|m| m) })
     }
 
     /// Run `js` in the tab in front, in the page's own world (the agent's own script, which is
@@ -1215,8 +1620,12 @@ impl Run<'_> {
         self.asked = false;
         // A bot (its own browser profile) never hands anything in on LinkedIn, a job board or a
         // school's system, whatever its level (`trek_core::staff`).
+        // An action in a frame from another site is on the page around it too: what a bot may
+        // hand in there, and buying, are asked of both.
+        let around = core::around(probe);
         if self.call.profile.is_some()
             && let Some(why) = core::bot_refusal(tool, args, probe)
+                .or_else(|| core::bot_refusal(tool, args, around.as_ref()))
         {
             return Err(why);
         }
@@ -1262,6 +1671,7 @@ impl Run<'_> {
             None
         } else {
             core::purchase_ask(tool, args, probe)
+                .or_else(|| core::purchase_ask(tool, args, around.as_ref()))
         };
         let buying = buys.is_some();
         if let Some(b) = buys {
@@ -1325,6 +1735,7 @@ impl Run<'_> {
         let Some(ask) = ask else {
             return Ok(());
         };
+        let ask = core::in_frame(ask, probe);
         let always = untrusted || filled || buying || held;
         if !always && !core::needs_asking(&ask.kind, self.call.access) {
             return Ok(());
@@ -1442,6 +1853,7 @@ impl Run<'_> {
     }
 
     async fn click(&mut self, r: &str) -> Result<Value, String> {
+        let r = &self.aim(r).await?;
         let probe = self.page_js("probe", &[json!(r), Value::Null]).await?;
         self.approve("browser_click", &self.call.params.clone(), Some(&probe))
             .await?;
@@ -1459,7 +1871,8 @@ impl Run<'_> {
     }
 
     /// A click on `r` that's part of another tool's work: probed, asked about if it's the user's
-    /// to allow, and held to what was probed, as `browser_click` itself is.
+    /// to allow, and held to what was probed, as `browser_click` itself is. `r` is in the
+    /// document the tool is aimed at already (`aim`).
     async fn checked_click(&mut self, r: &str) -> Result<Value, String> {
         let probe = self.page_js("probe", &[json!(r), Value::Null]).await?;
         self.approve("browser_click", &json!({ "ref": r }), Some(&probe))
@@ -1475,6 +1888,7 @@ impl Run<'_> {
         submit: bool,
         clear: bool,
     ) -> Result<Value, String> {
+        let r = &self.aim(r).await?;
         let probe = self
             .page_js(
                 "probe",
@@ -1559,14 +1973,37 @@ impl Run<'_> {
             return Err("field is the kind of field the ref is: password, username or otp.".into());
         }
         self.settle(Duration::from_secs(10), false).await?;
+        // A field in a frame from another site is filled in that frame, for that frame's origin
+        // (WebKit's word for it, as the page's is): the card names it and the page it's in, and a
+        // saved login is one saved for the frame's site, never the page's around it.
+        let full = r;
+        let r = &self.aim(r).await?;
+        let frame = self.frame.clone();
         let page = self
             .this
             .update(self.cx, |p, _| p.agent_fill_page())
             .map_err(gone)??;
-        let origin = page.1.clone();
+        let origin = match &frame {
+            Some(f)
+                if trek_passkeys::text::web_origin(&f.origin).as_deref()
+                    == Some(f.origin.as_str()) =>
+            {
+                f.origin.clone()
+            }
+            Some(_) => {
+                return Err("That frame isn't a site Trek can fill a sign-in on.".into());
+            }
+            None => page.1.clone(),
+        };
+        let inside = frame.as_ref().map(|_| page.1.clone());
+        let mut into = super::passwords::FillAt {
+            page: page.clone(),
+            frame,
+            born: String::new(),
+        };
         // Whether the page could take it, before the user is asked about it, and where its form
         // goes if not to the page's own site: the card says so.
-        let sends = self.fill_field(&page, r, field, None).await?;
+        let sends = self.fill_field(&mut into, r, field, None).await?;
         let thread = self.call.thread.clone();
         let (workspace, scripted) = self
             .this
@@ -1582,6 +2019,7 @@ impl Run<'_> {
         let rx = workspace.update(self.cx, |ws, cx| {
             let into = crate::workspace::FillPage {
                 origin: origin.clone(),
+                inside: inside.clone(),
                 field: field.to_string(),
                 sends: sends.clone(),
                 scripted,
@@ -1602,41 +2040,52 @@ impl Run<'_> {
         };
         let filled = match self.check() {
             Ok(()) => self
-                .fill_field(&page, r, field, Some((&ready.value, &sends)))
+                .fill_field(&mut into, r, field, Some((&ready.value, &sends)))
                 .await
                 .map(|_| ()),
             stopped => stopped,
         };
         let named = ready.reference().to_string();
         if filled.is_ok() {
-            let _ = self
-                .this
-                .update(self.cx, |p, _| p.agent_filled(page.0, r, &named));
+            let framed = inside.is_some();
+            let _ = self.this.update(self.cx, |p, cx| {
+                p.agent_filled(page.0, full, &named);
+                if framed {
+                    p.agent_filled_in_frame(page.0, cx);
+                }
+            });
         }
         let said = filled.clone();
         workspace.update(self.cx, |ws, cx| ws.secret_filled(ready, said, cx));
         filled?;
-        Self::text(format!(
-            "Trek filled the {field} field at {origin} from {named}. You can't read it back; carry on with the sign-in."
-        ))
+        Self::text(match inside {
+            Some(inside) => format!(
+                "Trek filled the {field} field in the frame from {origin} (inside the page at {inside}) from {named}. You can't read it back; carry on with the sign-in."
+            ),
+            None => format!(
+                "Trek filled the {field} field at {origin} from {named}. You can't read it back; carry on with the sign-in."
+            ),
+        })
     }
 
-    /// Fill field `r` of `page` (`value`, and where else its form is sent, as the card said), or ask
-    /// whether Trek could (none): the answer is then where else its form is sent.
+    /// Fill field `r` of `into` (`value`, and where else its form is sent, as the card said), or ask
+    /// whether Trek could (none): the answer is then where else its form is sent, and `into`
+    /// learns which document a frame holds, for the fill that follows.
     #[cfg(target_os = "macos")]
     async fn fill_field(
         &mut self,
-        page: &(u64, String, u64),
+        into: &mut super::passwords::FillAt,
         r: &str,
         field: &str,
         value: Option<(&zeroize::Zeroizing<String>, &str)>,
     ) -> Result<String, String> {
-        let origin = &page.1;
+        let page = &into.page.clone();
+        let origin = &into.origin().to_string();
         let (before, rx) = self
             .this
             .update(self.cx, |p, cx| {
                 let before = p.filled_password_in_front();
-                (before, p.agent_fill(page, r, field, value, cx))
+                (before, p.agent_fill(into, r, field, value, cx))
             })
             .map_err(gone)?;
         let said = self.recv(rx?, EVAL_WAIT).await.unwrap_or_default();
@@ -1649,27 +2098,54 @@ impl Run<'_> {
                 .this
                 .update(self.cx, |p, _| p.agent_fill_refused(page, before));
         }
-        if let Some(sends) = said.strip_prefix("ok") {
+        if let Some(rest) = said.strip_prefix("ok") {
+            // A frame says which document it is (`ok#<born>`): the fill is held to it.
+            let sends = match rest.strip_prefix('#') {
+                Some(rest) => {
+                    let (born, sends) = rest.split_once(' ').unwrap_or((rest, ""));
+                    into.born = born.to_string();
+                    sends
+                }
+                None => rest,
+            };
             return Ok(sends.trim().to_string());
         }
+        // The field as the agent wrote it: a frame's ref, not that frame's own word for it.
+        let shown = match &into.frame {
+            Some(f) => format!("f{}{r}", f.n),
+            None => r.to_string(),
+        };
         match (said.as_str(), field) {
             ("filled", _) => Ok(String::new()),
-            ("sends", _) => Err(format!("The form {r} is in goes to another site than it did when the user was asked, so nothing was filled.")),
-            ("cleared", _) => Err(format!("Trek put it in {r}, and the page emptied the field. Take a browser_snapshot to see what the page wants, or ask the user to sign in themselves.")),
+            ("sends", _) => Err(format!("The form {shown} is in goes to another site than it did when the user was asked, so nothing was filled.")),
+            ("cleared", _) => Err(format!("Trek put it in {shown}, and the page emptied the field. Take a browser_snapshot to see what the page wants, or ask the user to sign in themselves.")),
+            ("moved", _) if into.frame.is_some() => Err(format!("The frame isn't at {origin} any more, so nothing was filled. Take a browser_snapshot for what is there now.")),
             ("moved", _) => Err(format!("The page isn't at {origin} any more, so nothing was filled.")),
             ("scripted", _) => Err("An agent ran a script in this page, so Trek won't fill a sign-in into it until it reloads. Reload it (browser_reload), then ask again.".into()),
-            ("copied", _) => Err(format!("More than one element on the page is {r} now. Take a browser_snapshot and use the field's new ref.")),
-            ("kind", "password") => Err(format!("{r} isn't a password field, and Trek fills a password into nothing else.")),
-            ("kind", "otp") => Err(format!("{r} doesn't say it takes a one-time code, so Trek won't fill one there.")),
-            ("kind", _) => Err(format!("{r} isn't a sign-in's user name field, so Trek won't fill one there.")),
-            ("hidden", _) => Err(format!("{r} can't be seen or typed in, so Trek won't fill it.")),
-            ("none", _) => Err(format!("Trek found no field {r} in the page itself. Take a browser_snapshot for the latest refs; a sign-in inside a frame can't be filled.")),
+            ("copied", _) => Err(format!("More than one element on the page is {shown} now. Take a browser_snapshot and use the field's new ref.")),
+            ("kind", "password") => Err(format!("{shown} isn't a password field, and Trek fills a password into nothing else.")),
+            ("kind", "otp") => Err(format!("{shown} doesn't say it takes a one-time code, so Trek won't fill one there.")),
+            ("kind", _) => Err(format!("{shown} isn't a sign-in's user name field, so Trek won't fill one there.")),
+            ("hidden", _) => Err(format!("{shown} can't be seen or typed in, so Trek won't fill it.")),
+            ("none", _) if into.frame.is_some() => Err(format!("Trek found no field {shown} in that frame. Take a browser_snapshot for the latest refs.")),
+            ("none", _) => Err(format!("Trek found no field {shown} in the page itself. Take a browser_snapshot for the latest refs; a field in a frame of the page's own site can't be filled (one in another site's frame can, by its ref).")),
             _ => Err("The page didn't answer, so Trek can't say whether the field was filled. Take a browser_snapshot.".into()),
         }
     }
 
     async fn press(&mut self, key: &str, r: Option<&str>) -> Result<Value, String> {
         let key = core::parse_key(key)?;
+        let aimed;
+        let r = match r {
+            Some(r) => {
+                aimed = self.aim(r).await?;
+                Some(aimed.as_str())
+            }
+            None => {
+                self.aim_at_focus().await?;
+                None
+            }
+        };
         // Enter can submit a form, and a key that types is typing: a password spelled out a key
         // at a time is still one typed into a password field.
         // (Space is a key that types, and the one that clicks a button.)
@@ -1693,6 +2169,7 @@ impl Run<'_> {
         if option.is_empty() {
             return Err("Choose which option? Give its label or value.".into());
         }
+        let r = &self.aim(r).await?;
         let v = self.page_js("select", &[json!(r), json!(option)]).await?;
         if v["custom"].as_bool() != Some(true) {
             return Self::text(format!("{}.", did(&v)));
@@ -1708,7 +2185,8 @@ impl Run<'_> {
         let option_ref = loop {
             let found = self.page_js("option", &[json!(option)]).await?;
             if let Some(o) = found["ref"].as_str() {
-                break o.to_string();
+                // As its own document has it: the click is aimed there already.
+                break core::split_ref(o).1;
             }
             if started.elapsed() > Duration::from_secs(3) {
                 return Err(format!(
@@ -1771,7 +2249,8 @@ impl Run<'_> {
         };
         loop {
             let v = self.page_js("check", &args).await?;
-            if v["met"].as_bool() == Some(true) {
+            let met = v["met"].as_bool() == Some(true);
+            if self.met_in_frames(&args, gone, met).await? {
                 return Self::text(format!(
                     "{} after {:.1} s.",
                     if gone {
@@ -2123,6 +2602,14 @@ fn fit(image: image::RgbaImage, full: bool) -> image::RgbaImage {
 /// The page side's "did" line, or a stand-in.
 fn did(v: &Value) -> String {
     v["did"].as_str().unwrap_or("Done").to_string()
+}
+
+/// Which site `frame` is from, for a sentence: "from https://id.example".
+fn frame_from(frame: &Frame) -> String {
+    match frame.origin.as_str() {
+        "" => "with no site of its own".to_string(),
+        origin => format!("from {origin}"),
+    }
 }
 
 /// `s` up to `n` bytes, cut on a character.

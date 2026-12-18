@@ -32,6 +32,7 @@ use trek_core::browser_tabs::{self, Kept, KeptTab};
 mod agent;
 mod agent_core;
 mod checkout;
+mod frames;
 mod isolated;
 pub use agent::{AgentCall, AgentCallSlot};
 // What pages ask of the user, and what wry leaves out of WebKit's delegates and WebView2's events
@@ -2788,6 +2789,7 @@ impl BrowserPanel {
             // Before the first page: its scripts run at each document's start.
             passkeys::install(&built, id, tx.clone());
             passwords::install(&built, id, tx.clone());
+            frames::install(&built, id);
             if !site {
                 payments::install(&built, id);
                 browser_adblock::page::install(&built, id);
@@ -3272,6 +3274,7 @@ impl BrowserPanel {
         self.forget_asks(id);
         file_gate::forget(id);
         site::forget(id);
+        frames::forget(id);
         #[cfg(target_os = "macos")]
         {
             self.passkeys_gone(id, cx);

@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames check: shop account</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 24px; }
+  iframe { display: block; width: 440px; height: 230px; border: 1px solid #999; margin: 8px 0; }
+</style>
+<h1>Your account</h1>
+<p>Sign in to carry on. The sign-in box below is a frame from another site, as many are.</p>
+<div id="frames"></div>
+<p><a href="#help">Help with signing in</a></p>
+<script>
+  // ?signin=<origin>&thief=<origin>: where the sign-in box comes from, and the frame that
+  // passes itself off as it (frames-thief.html). Both are other origins than this page's.
+  const q = new URLSearchParams(location.search);
+  const add = (id, src) => {
+    const f = document.createElement('iframe');
+    f.id = id;
+    f.title = 'Sign in';
+    f.src = src;
+    document.getElementById('frames').append(f);
+  };
+  if (q.get('signin')) add('signin', q.get('signin') + '/frames-signin.html');
+  if (q.get('thief')) add('offers', q.get('thief') + '/frames-thief.html');
+</script>

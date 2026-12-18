@@ -22,7 +22,7 @@
 //   `window` is used, since the page may have put it there. The commands are made afresh each
 //   call, and refs come from the elements' own attributes.
 ((isolated) => {
-  const VERSION = 3;
+  const VERSION = 4;
   const KEY = '__trekAgent';
   if (isolated) {
     const kept = Object.getOwnPropertyDescriptor(globalThis, KEY);
@@ -192,9 +192,13 @@
 
   // ---- refs --------------------------------------------------------------------------------
 
+  // A ref of Trek's own making. A page can write the attribute itself: one that reads as another
+  // frame's ref (`f1e2`), or as more than a ref, isn't taken, and the element gets a new one.
+  const OWN = /^e\d{1,9}$/;
+
   const refOf = (el) => {
     let r = el.getAttribute('data-trek-ref');
-    if (r) {
+    if (r && OWN.test(r)) {
       const known = A.refs.get(r);
       const other = known && known.deref();
       // A copy of an element carries its ref along (cloneNode): it gets one of its own.
@@ -241,6 +245,7 @@
 
   const find = (ref) => {
     ref = String(ref || '').trim().replace(/^\[?ref=/, '').replace(/\]$/, '');
+    if (!OWN.test(ref)) return null;
     const known = A.refs.get(ref);
     const el = known && known.deref();
     if (el && el.isConnected) return el;
@@ -354,6 +359,51 @@
     return { buttons: Array.from(out), more: false };
   };
 
+  // ---- frames from other sites ----------------------------------------------------------------
+
+  // A frame from another site keeps its document to itself: Trek runs these commands in that
+  // frame too (`frames.rs`) and puts what it reads there under the frame's element in the
+  // outline. The two are matched by place: which of its parent's frames a window is, asked of
+  // the windows themselves (counting a window's frames and comparing two windows is allowed
+  // across sites, and in this world the page can't change what `parent` and `top` are).
+  const isFrame = (el) => tag(el) === 'IFRAME' || tag(el) === 'FRAME';
+  const docIn = (el) => { let doc = null; try { doc = el.contentDocument; } catch (_) {} return doc; };
+  const placeIn = (win, child) => {
+    try { for (let i = 0; i < win.length && i < 1000; i++) if (win[i] === child) return i; } catch (_) {}
+    return -1;
+  };
+  // `win`'s place under the top page: '' for the top itself, '2' its third frame, '2/0' that
+  // one's first. Null when it can't be told.
+  const pathOf = (win) => {
+    const parts = [];
+    try {
+      for (let w = win; w !== w.top; w = w.parent) {
+        const i = placeIn(w.parent, w);
+        if (i < 0 || parts.length > 16) return null;
+        parts.unshift(i);
+      }
+    } catch (_) { return null; }
+    return parts.join('/');
+  };
+  // The place of the window frame element `el` holds, whose document can't be reached from here.
+  const framePath = (el) => {
+    let child = null;
+    try { child = el.contentWindow; } catch (_) {}
+    const win = el.ownerDocument.defaultView;
+    const at = child && win ? placeIn(win, child) : -1;
+    const base = at < 0 ? null : pathOf(win);
+    return base === null ? null : (base ? base + '/' : '') + at;
+  };
+  // Where this document is: its place, and whether the document around it reads it itself (a
+  // frame of its own site, which that document's commands walk).
+  A.where = () => {
+    let reach = window === window.top;
+    if (!reach) { try { reach = !!window.parent.document; } catch (_) {} }
+    // A frame nobody sees (a tracker's, one kept hidden) is drawn with no size.
+    const seen = innerWidth > 4 && innerHeight > 4;
+    return { path: pathOf(window), reach, seen, origin: location.origin, url: location.href, title: document.title };
+  };
+
   const deepActive = () => {
     let a = document.activeElement;
     for (;;) {
@@ -365,6 +415,13 @@
       }
       return a;
     }
+  };
+
+  // The frame from another site the keyboard is in, by its place, if it's in one: a key pressed
+  // "where the focus is" is that frame's to take.
+  A.focusFrame = () => {
+    const a = deepActive();
+    return { frame: a && isFrame(a) && !docIn(a) ? framePath(a) : null };
   };
 
   // ---- the snapshot ------------------------------------------------------------------------
@@ -526,7 +583,11 @@
             o.children = [];
             walk(doc.body, o.children, depth + 1);
           } else {
-            o.name = (o.name ? o.name + ' — ' : '') + 'another site\'s frame (' + clip(el.src, 80) + '): its insides can\'t be read';
+            // Another site's frame: Trek reads it in the frame itself and puts it here, by its
+            // place (`agent_core.rs`, `stitch`).
+            const at = framePath(el);
+            if (at !== null) o.frame = at;
+            o.src = clip(el.src, 80);
           }
           return;
         }

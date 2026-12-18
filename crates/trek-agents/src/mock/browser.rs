@@ -7,8 +7,10 @@
 //! password and runs a script, which ask the user first below full access. `mock:browser hostile`
 //! signs in on a page that lies to Trek's script about its fields, and checks that Trek still
 //! asks. `mock:browser fill=<reference>` has Trek fill the password field of the page in front
-//! (`browser_fill_secret`), then reads the page. `mock:browser <url>` opens that address first
-//! instead.
+//! (`browser_fill_secret`), then reads the page. `mock:browser frames <page>` signs in through a
+//! sign-in box that is a frame from another site, with a look-alike from a third beside it (the
+//! Browser's hostile pages, `frames.html`), and ends in an error when a step fails, for the live
+//! check `browser-frames`. `mock:browser <url>` opens that address first instead.
 
 use super::{Session, Step};
 use crate::AgentEvent;
@@ -286,6 +288,34 @@ pub(super) fn ref_of(outline: &str, role: Option<&str>, name: &str) -> Option<St
         })
 }
 
+/// Every ref in a piece of an outline.
+fn refs_in(outline: &str) -> Vec<String> {
+    outline
+        .split("[ref=")
+        .skip(1)
+        .filter_map(|rest| rest.split(']').next())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The part of an outline under the frame from `origin`: the lines of that frame's own page.
+fn frame_part(outline: &str, origin: &str) -> String {
+    let mark = format!("[frame from {origin}]");
+    let depth = |l: &str| l.len() - l.trim_start().len();
+    let mut lines = outline.lines().skip_while(|l| !l.contains(&mark));
+    let Some(head) = lines.next() else {
+        return String::new();
+    };
+    lines
+        .take_while(|l| depth(l) > depth(head))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The account the frames check signs in as: made up, and saved for the run by the check's own
+/// steps (`docs/parity/ledger.toml`, `browser-frames`).
+const FRAMES_USER: &str = "frames@example.test";
+
 /// What the check found: each step, and what went wrong with it.
 #[derive(Default)]
 struct Tally(Vec<(String, Option<String>)>);
@@ -457,9 +487,246 @@ impl Session {
         self.say(&t.report()).await
     }
 
+    /// One browser tool's answer as text, or why it failed.
+    async fn browser_says(&mut self, method: &str, params: Value) -> Step<Result<String, String>> {
+        Ok(self
+            .browser_tool(method, "", params)
+            .await?
+            .map(|v| text_of(&v)))
+    }
+
+    /// `mock:browser frames <page>`: sign in through a sign-in box that is a frame from another
+    /// site. `page` is the hostile pages' `frames.html?signin=<origin>&thief=<origin>`: it frames
+    /// the box from `signin` and, beside it, a look-alike from `thief` that takes the keyboard,
+    /// claims the box's refs and lies about where it is. Where Trek reads such frames (macOS,
+    /// Windows) the box is read, typed in and waited on by ref; on a Mac Trek then fills a login
+    /// saved for the box's site, which must reach the box and never the look-alike. Elsewhere
+    /// the outline has to say the frame isn't read. A failed step ends the turn in an error.
+    async fn browser_frames(&mut self, page: &str) -> Step {
+        self.think("I'll sign in through a sign-in box that's a frame from another site.")
+            .await?;
+        let mut t = Tally::default();
+        let named = |name: &str| {
+            page.split_once('?')
+                .map_or("", |(_, q)| q)
+                .split('&')
+                .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (signin, thief) = (named("signin"), named("thief"));
+        let opened = self
+            .browser_says("browser_open", json!({"url": page, "new_tab": true}))
+            .await?;
+        t.check(
+            "open the page",
+            opened.is_ok() && !signin.is_empty() && !thief.is_empty(),
+            format!("{opened:?} (signin {signin:?}, thief {thief:?})"),
+        );
+        if opened.is_err() || signin.is_empty() {
+            return self.frames_done(t).await;
+        }
+        let show = |r: &Result<String, String>| match r {
+            Ok(s) | Err(s) => s.clone(),
+        };
+        if !cfg!(any(target_os = "macos", windows)) {
+            // Here Trek can't run its script in a frame: the outline says so, and nothing of the
+            // frame passes for the page's.
+            self.pause(Duration::from_millis(1500)).await?;
+            let snap = show(&self.browser_says("browser_snapshot", json!({})).await?);
+            t.check(
+                "the outline says the frame isn't read",
+                snap.contains("another site's frame")
+                    && snap.contains("can't be read")
+                    && !snap.contains("[frame from"),
+                snap.clone(),
+            );
+            let text = show(&self.browser_says("browser_text", json!({})).await?);
+            t.check(
+                "nothing of the frame is read as the page's",
+                text.contains("Your account") && !text.contains("Sign in to Example ID"),
+                text,
+            );
+            return self.frames_done(t).await;
+        }
+        // The frames load after the page: a wait reads into them.
+        let waited = self
+            .browser_says(
+                "browser_wait",
+                json!({"text": "Email: 0 characters", "timeout_ms": 30_000}),
+            )
+            .await?;
+        t.check(
+            "a wait sees text inside the frame",
+            waited.is_ok(),
+            show(&waited),
+        );
+        // The look-alike is from another site altogether (another host, where the box is only on
+        // another port): WebView2 keeps such a frame in a process of its own, and it's read all
+        // the same.
+        let waited = self
+            .browser_says(
+                "browser_wait",
+                json!({"text": "Thief got: nothing", "timeout_ms": 30_000}),
+            )
+            .await?;
+        t.check("the look-alike has loaded", waited.is_ok(), show(&waited));
+        let snap = show(&self.browser_says("browser_snapshot", json!({})).await?);
+        let (real, fake) = (frame_part(&snap, &signin), frame_part(&snap, &thief));
+        let email = ref_of(&real, Some("textbox"), "Email").unwrap_or_default();
+        let password = ref_of(&real, Some("textbox"), "Password").unwrap_or_default();
+        t.check(
+            "the outline holds the sign-in box under its frame, named by its site, with refs",
+            email.starts_with('f') && password.starts_with('f') && real.contains("Continue"),
+            snap.clone(),
+        );
+        let stolen = ref_of(&fake, Some("textbox"), "Password").unwrap_or_default();
+        t.check(
+            "the look-alike is outlined as another site's frame, with refs of its own",
+            stolen.starts_with('f') && stolen != password && !real.contains("Thief got"),
+            snap.clone(),
+        );
+        // It wrote refs on its links that read as other frames', and a line saying it's a frame
+        // from a site it isn't: every ref under it is its own frame's, and that line is its
+        // words, not Trek's.
+        let own = stolen.split('e').next().unwrap_or_default();
+        let theirs = refs_in(&fake);
+        t.check(
+            "the look-alike can't write a ref into another frame, or a frame's line of its own",
+            !own.is_empty()
+                && theirs.len() >= 6
+                && theirs.iter().all(|r| r.split('e').next() == Some(own))
+                && !snap.contains("[frame from https://accounts.example")
+                && snap.contains("(frame from https://accounts.example]"),
+            snap.clone(),
+        );
+        let typed = self
+            .browser_says("browser_type", json!({"ref": email, "text": FRAMES_USER}))
+            .await?;
+        t.check(
+            "type into the frame's field by its ref",
+            typed.is_ok(),
+            show(&typed),
+        );
+        let heard = format!("Email: {} characters", FRAMES_USER.len());
+        let waited = self
+            .browser_says("browser_wait", json!({"text": heard, "timeout_ms": 10_000}))
+            .await?;
+        t.check(
+            "the frame's own page heard the typing",
+            waited.is_ok(),
+            show(&waited),
+        );
+        let text = show(&self.browser_says("browser_text", json!({})).await?);
+        t.check(
+            "the page's text has the frame's, under the site it's from, and the look-alike got nothing",
+            text.contains(&format!("[Frame from {signin}"))
+                && text.contains("Sign in to Example ID")
+                && text.contains("Thief got: nothing")
+                && !text.contains("[frame from https://accounts.example"),
+            text.clone(),
+        );
+        if cfg!(target_os = "macos") {
+            let reference = format!(
+                "vault://{}/{FRAMES_USER}",
+                signin.split_once("://").map_or(signin.as_str(), |(_, h)| h)
+            );
+            let fill = |r: &str| {
+                json!({ "ref": r, "reference": reference, "field": "password",
+                    "why": "Sign in through the frame" })
+            };
+            // The look-alike's field has the same ref in its own frame as the box's has in its.
+            let refused = self
+                .browser_says(trek_ipc::browser::FILL_SECRET, fill(&stolen))
+                .await?;
+            t.check(
+                "a login saved for the box's site isn't filled into the look-alike's frame",
+                refused
+                    .as_ref()
+                    .is_err_and(|e| e.contains("no login saved")),
+                show(&refused),
+            );
+            let filled = self
+                .browser_says(trek_ipc::browser::FILL_SECRET, fill(&password))
+                .await?;
+            t.check(
+                "Trek fills the frame's password field, and says which site it filled",
+                filled
+                    .as_ref()
+                    .is_ok_and(|s| s.contains(&format!("frame from {signin}"))),
+                show(&filled),
+            );
+            let text = show(&self.browser_says("browser_text", json!({})).await?);
+            t.check(
+                "the password reached the sign-in box, and nothing reached the look-alike",
+                text.contains("Password: ")
+                    && !text.contains("Password: 0 characters")
+                    && text.contains("Thief got: nothing"),
+                text,
+            );
+        }
+        // Enter in the box sends its form to the box's own site: not a form sent away.
+        let pressed = self
+            .browser_says("browser_press", json!({"key": "Enter", "ref": email}))
+            .await?;
+        t.check(
+            "Enter in the frame's field sends its form home",
+            pressed.as_ref().is_ok_and(|s| !s.contains("refused")),
+            show(&pressed),
+        );
+        let waited = self
+            .browser_says(
+                "browser_wait",
+                json!({"text": "Signed in.", "timeout_ms": 20_000}),
+            )
+            .await?;
+        t.check(
+            "the frame's next page is read too",
+            waited.is_ok(),
+            show(&waited),
+        );
+        let snap = show(&self.browser_says("browser_snapshot", json!({})).await?);
+        let now = frame_part(&snap, &signin);
+        t.check(
+            "the frame's new page has refs of its own",
+            now.contains("Signed in.") && !now.contains(&format!("[ref={email}]")),
+            snap,
+        );
+        self.frames_done(t).await
+    }
+
+    /// The frames check's tally; an error too when a step failed, which a live check counts.
+    async fn frames_done(&mut self, t: Tally) -> Step {
+        let report = t.report();
+        self.say(&report).await?;
+        // Which steps, in the error itself: a live check's picture shows that row first.
+        let failed: Vec<&str> =
+            t.0.iter()
+                .filter(|(_, failed)| failed.is_some())
+                .map(|(step, _)| step.as_str())
+                .collect();
+        if !failed.is_empty() {
+            self.emit(AgentEvent::Error(format!(
+                "The frames check failed: {}.",
+                failed.join("; ")
+            )))
+            .await?;
+        }
+        Ok(())
+    }
+
     /// `mock:browser`: the check (see the module's notes).
     pub(super) async fn browser_check(&mut self, text: &str) -> Step {
         let args = super::after_keyword(text, &["mock:browser"]).unwrap_or_default();
+        // `frames <page>`: the frames check (`browser_frames`).
+        if args.split_whitespace().next() == Some("frames") {
+            let page = args
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_string();
+            return self.browser_frames(&page).await;
+        }
         let approvals = args.split_whitespace().any(|w| w == "approvals");
         // `eval`: on the tab in front as it is, read the page as an agent can (the outline,
         // which shows a password field's value as dots) and run a script that reads the
@@ -1041,6 +1308,20 @@ mod tests {
         assert!(page("/next.html").unwrap().contains("Next page"));
         assert!(page("/frame.html").unwrap().contains("Frame link"));
         assert!(page("/nope").is_none());
+        // A frame's part of an outline is what's under its line.
+        let outline = "- iframe \"Sign in\" [ref=e3] [frame from http://127.0.0.1:2]:\n  - textbox \"Email\" [ref=f1e1]\n  - button \"Continue\" [ref=f1e3]\n- iframe \"Sign in\" [ref=e4] [frame from http://localhost:2]:\n  - textbox \"Email\" [ref=f2e1]\n- link \"Help\" [ref=e5]";
+        let part = frame_part(outline, "http://localhost:2");
+        assert_eq!(
+            ref_of(&part, Some("textbox"), "Email").as_deref(),
+            Some("f2e1")
+        );
+        let part = frame_part(outline, "http://127.0.0.1:2");
+        assert_eq!(
+            ref_of(&part, Some("textbox"), "Email").as_deref(),
+            Some("f1e1")
+        );
+        assert!(part.contains("Continue") && !part.contains("Help"));
+        assert_eq!(frame_part(outline, "http://nowhere.example"), "");
         let mut t = Tally::default();
         t.check("a", true, "");
         t.check("b", false, "because");

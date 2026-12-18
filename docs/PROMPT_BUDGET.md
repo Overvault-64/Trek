@@ -443,6 +443,17 @@ tool schemas 7,355, instructions 630 (unchanged). The tool schemas' budget goes 
 about 10% over. trek-shop's 13 tools go only to a thread of a user who turned Shop on (Settings ›
 Connections), so they aren't counted here.
 
+## 2026-12-18: frames from other sites
+
+trek-browser's tools read and act in a frame from another site (a sign-in box, a payment form) on
+macOS and Windows. Four descriptions say so, in as few words as do it: `browser_snapshot` (the
+frame sits under its line, which names its site, with refs like `f2e5`), `browser_wait`,
+`browser_text` and `browser_fill_secret` (a login saved for the frame's own site). No tool is
+added, and the per-tool `ref` description stays as it was: the snapshot's says what a frame's ref
+looks like once. In characters, as the budget test counts them on a Mac: tool schemas 7,355 →
+7,604 (+249), instructions 630 (unchanged), inside the budget of 8,000. Linux's snapshot says such
+a frame is named, not read.
+
 ## The budget tests
 
 - `crates/trek-app/src/workspace/prompt_budget.rs` builds the notes with `agent_notes`, the function

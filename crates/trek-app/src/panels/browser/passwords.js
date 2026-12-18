@@ -1,6 +1,7 @@
 // Saved passwords in Trek's Browser (macOS): this script runs in a content world of Trek's own
-// (`TrekPasswords`), in the top frame only, so the page's scripts can't see it, call it, or
-// replace what it uses. The page's DOM is shared; nothing else is.
+// (`TrekPasswords`), so the page's scripts can't see it, call it, or replace what it uses. The
+// page's DOM is shared; nothing else is. It is in every frame, and in a frame it only waits to be
+// called for an agent's fill there (`__trekFillRef`): it reads nothing and tells Trek nothing.
 //
 // It tells Trek three things, as text, through the one handler that exists in this world
 // (`trekPasswords`; WebKit says which frame and origin each message came from, so nothing here
@@ -29,7 +30,9 @@
   const born = Date.now();
   const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.trekPasswords;
   if (!handler) return;
-  const post = (m) => { try { handler.postMessage(JSON.stringify(m)); } catch (_) {} };
+  // Only the page itself offers, saves and reports; a frame fills when Trek names it.
+  const top = window.top === window;
+  const post = (m) => { if (!top) return; try { handler.postMessage(JSON.stringify(m)); } catch (_) {} };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   // A page of the site itself: a `blob:` page a script made has the site's origin too, and is
@@ -82,6 +85,7 @@
   globalThis.__trekHolds = () => (filledHere ? 'filled' : 'ok');
   let said = '';
   function report() {
+    if (!top) return;
     const pw = passwordFields();
     const user = pw.length ? userFieldFor(pw[0]) : loneUserField();
     const now = JSON.stringify({ kind: 'fields', password: pw.length > 0, username: !!user, scripted, filled: filledHere, born });
@@ -89,10 +93,12 @@
   }
   let timer = 0;
   const soon = () => { clearTimeout(timer); timer = setTimeout(report, 250); };
-  new MutationObserver(soon).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] });
-  addEventListener('DOMContentLoaded', report);
-  addEventListener('load', report);
-  addEventListener('pageshow', () => { said = ''; report(); });
+  if (top) {
+    new MutationObserver(soon).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] });
+    addEventListener('DOMContentLoaded', report);
+    addEventListener('load', report);
+    addEventListener('pageshow', () => { said = ''; report(); });
+  }
 
   // What the user sent. Once per value: a click on Sign In and the submit it causes are one.
   let sent = '';
@@ -104,7 +110,7 @@
     ? navigator.userActivation.isActive
     : Date.now() - gesture < 5000);
   function capture(e) {
-    if (!keep || !e.isTrusted) return;
+    if (!top || !keep || !e.isTrusted) return;
     if (e.type === 'submit' && !activated()) return;
     const pw = passwordFields().find((f) => f.value);
     if (pw) {
@@ -204,9 +210,15 @@
   }
   // `value` null: say whether Trek could (`ok`, with where else the form is sent), before the user
   // is asked. `asked`: what that was then, which the user said yes to, in `page`, this one's
-  // `born`: another page of the site may have come since.
-  globalThis.__trekFillRef = (expected, ref, kind, value, asked, page) => {
-    if (!web || location.origin !== expected || window.top !== window) return 'moved';
+  // `born`: another page of the site may have come since. `framed` ('yes'): Trek means this
+  // frame, which WebKit ran this in, and `expected` is the frame's own origin (the user was shown
+  // it); the answer to the first question then says which document this is (`ok#<born>`). The
+  // page's own frame fills only when Trek means the page, and a frame only when it means a frame.
+  globalThis.__trekFillRef = (expected, ref, kind, value, asked, page, framed) => {
+    // The page itself, unless Trek says it means this frame; and whichever this document was when
+    // it began, it still is.
+    const inFrame = window.top !== window;
+    if (!web || location.origin !== expected || inFrame === top || inFrame !== (framed === 'yes')) return 'moved';
     if (value !== null && page !== String(born)) return 'moved';
     if (scripted) return 'scripted';
     const hits = named(ref);
@@ -216,7 +228,7 @@
     if (!(el instanceof HTMLInputElement) || !isKind(el, kind)) return 'kind';
     if (!visible(el)) return 'hidden';
     const to = sends(el);
-    if (value === null) return to ? `ok ${to}` : 'ok';
+    if (value === null) return (top ? 'ok' : `ok#${born}`) + (to ? ` ${to}` : '');
     if (to !== asked) return 'sends';
     // The page hears the focus before anything is in the field, and may change the form then.
     el.focus();

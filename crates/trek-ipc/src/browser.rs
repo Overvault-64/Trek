@@ -87,7 +87,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "browser_snapshot",
-            "The front tab's page as an accessibility outline: its title, address and scroll position, then one line per element with its role, name, value and state; links show where they go. Elements you can act on carry a ref like [ref=e12] for the other tools. Covers open shadow roots and same-origin frames.",
+            SNAPSHOT,
             json!({
                 "type": "object",
                 "properties": {
@@ -122,7 +122,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             FILL_SECRET,
-            "Have Trek fill a sign-in's field with a secret you name and never see: a login saved in the user's Browser (vault://github.com, or vault://github.com/alice when there are several) or a password manager's reference (list_secrets). May ask the user.",
+            "Have Trek fill a sign-in's field with a secret you name and never see: a login saved in the user's Browser (vault://github.com, or vault://github.com/alice when there are several) or a password manager's reference (list_secrets). In another site's frame, name a login saved for that frame's site. May ask the user.",
             json!({
                 "type": "object",
                 "properties": by_ref(json!({
@@ -184,7 +184,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "browser_wait",
-            "Wait until text appears on the page (or, with gone, disappears), until an element matching a CSS selector is visible, or for ms milliseconds. Gives up after timeout_ms (default 10000, at most 60000).",
+            "Wait until text appears on the page or in a frame on it (or, with gone, disappears), until an element matching a CSS selector is visible, or for ms milliseconds. Gives up after timeout_ms (default 10000, at most 60000).",
             json!({
                 "type": "object",
                 "properties": {
@@ -210,7 +210,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "browser_text",
-            "The page's readable text (its main content when it marks one), without the markup.",
+            "The page's readable text (its main content when it marks one), without the markup, then that of its frames from other sites.",
             none.clone(),
         ),
         (
@@ -231,6 +231,15 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
     }
     tools
 }
+
+/// What `browser_snapshot` says it reads. A frame from another site (a sign-in box, a payment
+/// form) is read where Trek can run its script in one: on macOS and Windows (`trek-app`'s
+/// `frames.rs`; the parity ledger's `browser-frames`).
+const SNAPSHOT: &str = if cfg!(any(target_os = "macos", windows)) {
+    "The front tab's page as an accessibility outline: its title, address and scroll position, then one line per element with its role, name, value and state; links show where they go. Elements you can act on carry a ref like [ref=e12] for the other tools. Covers open shadow roots and frames: a frame from another site (a sign-in box) sits under its line, which names that site, with refs like [ref=f2e5] the tools take too."
+} else {
+    "The front tab's page as an accessibility outline: its title, address and scroll position, then one line per element with its role, name, value and state; links show where they go. Elements you can act on carry a ref like [ref=e12] for the other tools. Covers open shadow roots and same-origin frames; a frame from another site is named, not read."
+};
 
 /// Have Trek fill a sign-in's field (`browser_fill_secret`).
 pub const FILL_SECRET: &str = "browser_fill_secret";
