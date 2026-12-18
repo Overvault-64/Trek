@@ -338,7 +338,7 @@ pre { background: var(--code); border: 1px solid var(--line); border-radius: 10p
 code { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 :not(pre) > code { background: var(--code); border-radius: 5px; padding: 1px 5px; }
 table { border-collapse: collapse; } th, td { border: 1px solid var(--line); padding: 4px 8px; }
-blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
+blockquote { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--card); color: var(--muted); }
 details { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; padding: 6px 12px; font-size: 13px; }
 details summary { cursor: pointer; color: var(--muted); }
 details[open] summary { margin-bottom: 6px; }
