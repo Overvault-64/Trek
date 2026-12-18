@@ -85,16 +85,15 @@ pub trait ToolExecutor: Send + Sync {
     ) -> BoxFuture<'a, Result<(ExecOutput, Held)>> {
         Box::pin(async move { Ok((self.exec(command, cwd, timeout).await?, Held::default())) })
     }
-    /// `exec` for a command that's left running if `leave` is told to: the answer comes then, and
-    /// the command goes on by itself, writing to `log` ([`Ran::Left`]). One that can't be left
-    /// takes no notice, and answers when it ends.
+    /// `exec` for a command that's left running once `leave` brings the file it writes on to: the
+    /// answer comes then, and the command goes on by itself ([`Ran::Left`]). One that can't be
+    /// left takes no notice, and answers when it ends.
     fn exec_or_leave<'a>(
         &'a self,
         command: &'a str,
         cwd: &'a Path,
         timeout: Option<Duration>,
-        _log: &'a Path,
-        _leave: oneshot::Receiver<()>,
+        _leave: oneshot::Receiver<std::fs::File>,
     ) -> BoxFuture<'a, Result<Ran>> {
         Box::pin(async move { Ok(Ran::Done(self.exec(command, cwd, timeout).await?)) })
     }
@@ -128,62 +127,76 @@ struct Capped {
 }
 
 /// The file a command left running writes on to. A value Trek fetched for a secret's reference
-/// doesn't lie there any more than it reaches the model: it's taken out line by line, so one that
-/// arrives in two reads is still found.
+/// doesn't lie there any more than it reaches the model: it's taken out of all that has come
+/// before any of it is written, and an end that may be the start of one waits for the rest. So
+/// one that arrives in two reads is still found, wherever it's cut.
 struct Log {
     /// Shared by a command's two pipes.
     file: Arc<std::fs::File>,
-    /// The line it's in the middle of.
+    /// What waits for more: the start of what may be a value, or of a character.
     part: Vec<u8>,
 }
-
-/// The most of an unfinished line that's held back.
-const LOG_LINE: usize = 64 * 1024;
 
 impl Log {
     fn push(&mut self, chunk: &[u8]) {
         self.part.extend_from_slice(chunk);
-        let whole = match self.part.iter().rposition(|b| *b == b'\n') {
-            Some(end) => end + 1,
-            None if self.part.len() > LOG_LINE => self.cut_in_a_line(),
-            None => return,
-        };
-        if whole == 0 {
-            return;
-        }
-        let rest = self.part.split_off(whole);
-        let whole = std::mem::replace(&mut self.part, rest);
-        self.write(&whole);
+        self.write(false);
     }
 
-    /// Where a line too long to hold is cut: its end stays, as much as the longest value that's
-    /// hidden, so one cut in two there is still found. Never inside a character.
-    fn cut_in_a_line(&self) -> usize {
-        let longest = (trek_core::session_secrets::known().iter())
-            .map(|(_, value)| value.len())
-            .max()
-            .unwrap_or(0);
-        let end = self.part.len() - longest.min(LOG_LINE / 2);
-        let mut cut = end;
-        while cut + 3 > end && cut < self.part.len() && self.part[cut] & 0xC0 == 0x80 {
-            cut -= 1;
-        }
-        cut
-    }
-
-    /// What's left of a line with no end: the pipe closed.
+    /// Nothing more comes (the pipe closed): what waited is written as it is.
     fn flush(&mut self) {
-        let part = std::mem::take(&mut self.part);
-        if !part.is_empty() {
-            self.write(&part);
-        }
+        self.write(true);
     }
 
-    fn write(&mut self, bytes: &[u8]) {
-        let text = String::from_utf8_lossy(bytes);
-        let text = trek_core::session_secrets::scrub(&text, &trek_core::session_secrets::known());
+    fn write(&mut self, all: bool) {
+        let known = trek_core::session_secrets::known();
+        let whole = match all {
+            true => self.part.len(),
+            false => unfinished(&self.part),
+        };
+        let rest = self.part.split_off(whole);
+        let text = String::from_utf8_lossy(&self.part);
+        let mut text = trek_core::session_secrets::scrub(&text, &known).into_owned();
+        let waits = match all {
+            true => String::new(),
+            false => text.split_off(text.len() - begun(&text, &known)),
+        };
         let _ = std::io::Write::write_all(&mut &*self.file, text.as_bytes());
+        self.part = waits.into_bytes();
+        self.part.extend(rest);
     }
+}
+
+/// Where a character cut off at the end of `bytes` begins: their length, if none is.
+fn unfinished(bytes: &[u8]) -> usize {
+    let n = bytes.len();
+    for back in 1..=n.min(3) {
+        let needs = match bytes[n - back] {
+            0x80..=0xBF => continue,
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        return if needs > back { n - back } else { n };
+    }
+    n
+}
+
+/// How much of `text`'s end may be the start of one of `known`'s values, its rest yet to come.
+fn begun(text: &str, known: &[(String, String)]) -> usize {
+    let text = text.as_bytes();
+    let Some(last) = text.last() else { return 0 };
+    (known.iter())
+        .map(|(_, value)| value.as_bytes())
+        .filter(|value| value.len() >= trek_core::session_secrets::MIN_SCRUBBED)
+        .filter_map(|value| {
+            (1..value.len().min(text.len() + 1))
+                .rev()
+                .find(|n| value[n - 1] == *last && text.ends_with(&value[..*n]))
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 impl Capped {
@@ -232,43 +245,31 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Capped>>) {
     }
 }
 
-/// `out` and `err`, the output of a command that's being left running, go to `log` from here on,
-/// after what they held. That much is the answer. Only making the file can fail: what can't be
-/// written to it later is lost, and the command goes on.
-fn write_to_log(log: &Path, out: &Mutex<Capped>, err: &Mutex<Capped>) -> std::io::Result<String> {
-    if let Some(folder) = log.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let file = Arc::new(std::fs::File::create(log)?);
-    let (mut so_far, mut lines) = (String::new(), String::new());
+/// `out` and `err`, the output of a command that's being left running, go to `file` from here
+/// on, after what they held. That much is the answer.
+fn write_to_log(file: std::fs::File, out: &Mutex<Capped>, err: &Mutex<Capped>) -> String {
+    let file = Arc::new(file);
+    let mut so_far = String::new();
     // Both held at once, so nothing that comes meanwhile is lost or out of its place.
     let mut pipes = [out, err].map(|p| p.lock().expect("output"));
     for pipe in &mut pipes {
         let text = pipe.text();
-        // The line a pipe is in the middle of is written with its end, when that comes: a value
-        // cut in two by this moment is still found.
-        let kept = match pipe.dropped {
-            0 => 0,
-            _ => KEEP_HEAD,
+        let mut log = Log {
+            file: file.clone(),
+            part: Vec::new(),
         };
-        let from = (pipe.bytes[kept..].iter())
-            .rposition(|b| *b == b'\n')
-            .map_or(kept, |end| kept + end + 1);
-        let part = pipe.bytes.split_off(from);
-        let whole = text.len() - String::from_utf8_lossy(&part).len();
-        lines.push_str(&text[..whole]);
+        // As it came where all of it is here, so a character cut in two by this moment is whole
+        // in the file.
+        match pipe.dropped {
+            0 => log.push(&std::mem::take(&mut pipe.bytes)),
+            _ => log.push(text.as_bytes()),
+        }
         so_far.push_str(&text);
         pipe.bytes = Vec::new();
-        pipe.to = Some(Log {
-            file: file.clone(),
-            part,
-        });
+        pipe.to = Some(log);
     }
-    let known = trek_core::session_secrets::known();
-    trek_core::session_secrets::scrub_string(&mut so_far, &known);
-    trek_core::session_secrets::scrub_string(&mut lines, &known);
-    let _ = std::io::Write::write_all(&mut &*file, lines.as_bytes());
-    Ok(so_far)
+    trek_core::session_secrets::scrub_string(&mut so_far, &trek_core::session_secrets::known());
+    so_far
 }
 
 /// The shell commands run in: bash where there is one (the tool is called `bash`, and models write
@@ -485,14 +486,14 @@ async fn run_local(
     }
 }
 
-/// `run_local`, and told by `leave` the command is left running with its output in the log there
+/// `run_local`, and given a file by `leave` the command is left running with its output going there
 /// ([`Ran::Left`]). Nothing limits its time from then on, as with one started in the background.
 async fn run_or_leave(
     mut shell: tokio::process::Command,
     cwd: &Path,
     timeout: Option<Duration>,
     keep: bool,
-    leave: Option<(oneshot::Receiver<()>, &Path)>,
+    leave: Option<oneshot::Receiver<std::fs::File>>,
 ) -> Result<(Ran, Held)> {
     shell
         .current_dir(cwd)
@@ -527,10 +528,6 @@ async fn run_or_leave(
         tokio::spawn(drain(stdout, out.clone())),
         tokio::spawn(drain(stderr, err.clone())),
     );
-    let (asked, log) = match leave {
-        Some((asked, log)) => (Some(asked), Some(log)),
-        None => (None, None),
-    };
     let ended = {
         let run = async {
             let status = child.wait().await?;
@@ -543,18 +540,15 @@ async fn run_or_leave(
                 Some(limit) => tokio::time::timeout(limit, run).await.ok().transpose(),
             }
         };
-        // What it wrote until then, once it's to be left. Never, if nobody asks (or can: its log
-        // can't be written).
+        // What it wrote until then, once it's to be left. Never, if nobody asks.
         let left = async {
-            if let (Some(asked), Some(log)) = (asked, log)
-                && asked.await.is_ok()
-            {
-                match write_to_log(log, &out, &err) {
-                    Ok(so_far) => return so_far,
-                    Err(e) => tracing::warn!("a command can't be left running: {e}"),
-                }
+            match leave {
+                Some(asked) => match asked.await {
+                    Ok(file) => write_to_log(file, &out, &err),
+                    Err(_) => std::future::pending().await,
+                },
+                None => std::future::pending().await,
             }
-            std::future::pending().await
         };
         tokio::select! {
             status = run => Ok(status?),
@@ -641,15 +635,14 @@ impl ToolExecutor for LocalExecutor {
         command: &'a str,
         cwd: &'a Path,
         timeout: Option<Duration>,
-        log: &'a Path,
-        leave: oneshot::Receiver<()>,
+        leave: oneshot::Receiver<std::fs::File>,
     ) -> BoxFuture<'a, Result<Ran>> {
         Box::pin(async move {
             #[cfg(unix)]
             let shell = shell_command(command);
             #[cfg(windows)]
             let shell = shell_command(windows_shell(), command);
-            Ok(run_or_leave(shell, cwd, timeout, false, Some((leave, log)))
+            Ok(run_or_leave(shell, cwd, timeout, false, Some(leave))
                 .await?
                 .0)
         })
@@ -1234,11 +1227,11 @@ pub(crate) mod tests {
         assert_eq!(find_id(br#"{"stdout":"\"id\":7"}"#), None);
     }
 
-    /// The file a command left running writes on to gets whole lines, each without a value Trek
-    /// fetched for a secret's reference, however the pipe cut them up. No shell in it, so it holds
-    /// on every system.
+    /// The file a command left running writes on to never holds a value Trek fetched for a
+    /// secret's reference, however the pipe or the moment it was left cut it up. No shell in it,
+    /// so it holds on every system.
     #[test]
-    fn a_left_command_s_log_gets_whole_lines_without_secrets() {
+    fn a_left_command_s_log_has_no_secret_however_its_output_is_cut() {
         // Made here, so no token-shaped literal is in the source.
         let value = format!(
             "left-{}-{}-value",
@@ -1249,56 +1242,54 @@ pub(crate) mod tests {
         let hidden = "[TREK_LOG_TEST_VALUE hidden]";
         let path =
             std::env::temp_dir().join(format!("trek_left_log_{}.log", super::super::next_id()));
-        let mut log = Log {
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let new = || Log {
             file: Arc::new(std::fs::File::create(&path).unwrap()),
             part: Vec::new(),
         };
         let (half, rest) = value.split_at(3);
-        log.push(format!("before {value}\nafter {half}").as_bytes());
-        // The second line isn't over, so it's held back.
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            format!("before {hidden}\n")
-        );
-        log.push(format!("{rest}\nno end {value}").as_bytes());
-        log.flush();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            format!("before {hidden}\nafter {hidden}\nno end {hidden}")
-        );
 
-        // A line too long to hold is written in pieces: a value that lies across the cut is
-        // still whole in one of them.
-        let mut log = Log {
-            file: Arc::new(std::fs::File::create(&path).unwrap()),
-            part: Vec::new(),
-        };
-        log.push("é".repeat(LOG_LINE / 2).as_bytes());
+        // What comes is written as it comes. What may be the start of a value waits for the
+        // rest, and is hidden with it.
+        let mut log = new();
+        log.push(format!("before {value}.\nafter:{half}").as_bytes());
+        assert_eq!(read(), format!("before {hidden}.\nafter:"));
+        log.push(format!("{rest}.\n").as_bytes());
+        assert_eq!(read(), format!("before {hidden}.\nafter:{hidden}.\n"));
+        // Not one after all: it's written with what follows. At the end, as it is.
         log.push(half.as_bytes());
-        log.push(rest.as_bytes());
-        log.push(b" and on");
+        log.push(b"t over.\n");
+        log.push(half.as_bytes());
+        assert!(read().ends_with("left over.\n"));
         log.flush();
-        let said = std::fs::read_to_string(&path).unwrap();
-        assert!(said.ends_with(&format!("é{hidden} and on")));
-        assert!(!said.contains('\u{FFFD}'), "cut inside a character");
-        assert_eq!(said.matches('é').count(), LOG_LINE / 2);
+        assert!(read().ends_with(&format!("left over.\n{half}")));
 
-        // The moment a command is left: what a pipe held of a line goes to the file with the
-        // line's end, so a value cut in two by that moment isn't in it either.
+        // A long line with no end, the value anywhere in it.
+        let mut log = new();
+        let long = ".".repeat(65_525);
+        log.push(format!("{long}{value}....").as_bytes());
+        assert_eq!(read(), format!("{long}{hidden}...."));
+
+        // A character that comes in two reads is whole.
+        let mut log = new();
+        log.push(&[b'a', 0xC3]);
+        assert_eq!(read(), "a");
+        log.push(&[0xA9, b'.']);
+        assert_eq!(read(), "aé.");
+
+        // The moment a command is left: what a pipe held goes to the file the same way, so a
+        // value cut in two by that moment isn't in it either.
         let (out, err) = (Mutex::<Capped>::default(), Mutex::<Capped>::default());
         out.lock()
             .unwrap()
-            .push(format!("one\nand {half}").as_bytes());
-        err.lock().unwrap().push(b"warned\nhalf a");
-        let so_far = write_to_log(&path, &out, &err).unwrap();
-        assert_eq!(so_far, format!("one\nand {half}warned\nhalf a"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\nwarned\n");
-        out.lock().unwrap().push(format!("{rest}\n").as_bytes());
-        err.lock().unwrap().push(b" line\n");
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            format!("one\nwarned\nand {hidden}\nhalf a line\n")
-        );
+            .push(format!("one.\nand:{half}").as_bytes());
+        err.lock().unwrap().push(b"warned.");
+        let file = std::fs::File::create(&path).unwrap();
+        let so_far = write_to_log(file, &out, &err);
+        assert_eq!(so_far, format!("one.\nand:{half}warned."));
+        assert_eq!(read(), "one.\nand:warned.");
+        out.lock().unwrap().push(format!("{rest}.\n").as_bytes());
+        assert_eq!(read(), format!("one.\nand:warned.{hidden}.\n"));
         let _ = std::fs::remove_file(&path);
     }
 

@@ -6468,6 +6468,11 @@ impl Workspace {
         let mut was_stopped = false;
         if !running {
             live.turn_started = Some(Instant::now());
+            if live.steers_turn_begins()
+                && let Some(ipc) = &self.ipc
+            {
+                ipc.user_wrote(&id, false);
+            }
             live.turn_error = false;
             live.wrap_up = None;
             live.stopped_out = None;
@@ -7212,6 +7217,11 @@ impl Workspace {
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     live.self_started = true;
                     live.turn_started = Some(Instant::now());
+                    if live.steers_turn_begins()
+                        && let Some(ipc) = &self.ipc
+                    {
+                        ipc.user_wrote(id, false);
+                    }
                     muse_again = live
                         .muse_stopped
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
@@ -9178,6 +9188,11 @@ impl Workspace {
             if let Some(live) = self.live.get_mut(id).filter(|l| l.commands.is_some()) {
                 live.turn_started = Some(Instant::now());
                 live.tasks.retain(|t| t.done.is_none());
+                if live.steers_turn_begins()
+                    && let Some(ipc) = &self.ipc
+                {
+                    ipc.user_wrote(id, false);
+                }
             }
         }
         self.respond(id, request_id, Decision::Allow, cx);

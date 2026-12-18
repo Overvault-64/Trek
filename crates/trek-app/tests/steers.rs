@@ -104,6 +104,9 @@ fn a_waiting_message_s_row_goes_when_its_agent_is_changed() {
         trek.send(cx, "use the staging key instead");
         pass(cx, STEER_GRACE);
         assert_eq!(says(&trek, cx, &id).len(), 1);
+        trek.read(cx, |ws, _| {
+            assert!(ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
         trek.update(cx, |ws, cx| {
             let prefs = trek_app::workspace::Prefs {
                 agent: AgentId::Acp("cursor".into()),
@@ -115,6 +118,10 @@ fn a_waiting_message_s_row_goes_when_its_agent_is_changed() {
         pass(cx, Duration::from_secs(2));
         assert!(says(&trek, cx, &id).is_empty());
         assert!(!trek.visible(cx, ("steer-row", 0usize)));
+        trek.read(cx, |ws, _| {
+            let ipc = ws.ipc.as_ref().expect("Trek's own tools");
+            assert!(!ipc.user_has_written(&id), "a wait would still end for it");
+        });
     });
 }
 

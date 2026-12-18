@@ -562,8 +562,9 @@ struct Run<'a> {
     /// What the reply says of refs whose elements the page had replaced, found again by their
     /// role and name (`agent.js`, `refind`).
     refound: Vec<String>,
-    /// It's a wait: once nobody waits for its answer (`AgentCall::unheard`) it ends, whatever it's
-    /// in the middle of (a page that's loading, a script slow to answer).
+    /// It's a wait: once nobody waits for its answer (`AgentCall::unheard`) it ends, also while
+    /// it lets a page finish loading. A script it has sent the page is waited for all the same:
+    /// what follows its answer (`run_command`) has to be done.
     ends_unheard: bool,
 }
 
@@ -775,22 +776,6 @@ impl Run<'_> {
         let (tx, out) = async_channel::bounded::<Option<T>>(1);
         let timer = self.cx.background_executor().timer(within);
         let t2 = tx.clone();
-        if let Some(reply) = self.call.reply.clone().filter(|_| self.ends_unheard) {
-            let t3 = tx.clone();
-            self.cx
-                .background_executor()
-                .spawn(async move {
-                    tokio::select! {
-                        biased;
-                        _ = reply.closed() => {
-                            let _ = t3.try_send(None);
-                        }
-                        // Answered, or out of time.
-                        _ = t3.closed() => {}
-                    }
-                })
-                .detach();
-        }
         self.cx
             .background_executor()
             .spawn(async move {

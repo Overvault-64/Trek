@@ -220,6 +220,11 @@ impl IpcServer {
         self.sessions.lock().unwrap().remove(key);
     }
 
+    /// Whether what `thread`'s agent waits for through Trek ends for a message of the user's.
+    pub fn user_has_written(&self, thread: &str) -> bool {
+        (self.steered.borrow().get(thread)).is_some_and(|left| *left > 0)
+    }
+
     /// The user sent `thread` a message while its agent works, or (`false`) the agent has read all
     /// they sent: until then, what the agent waits for through Trek doesn't keep it.
     pub fn user_wrote(&self, thread: &str, unread: bool) {

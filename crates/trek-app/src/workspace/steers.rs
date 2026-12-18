@@ -103,6 +103,15 @@ impl LiveThread {
         self.steers.iter().any(|s| s.read.is_none())
     }
 
+    /// A turn begins: what was sent into the one before isn't waited for in this one. Whether
+    /// any of it was unread, which Trek's waits were told and now aren't to go by.
+    pub(super) fn steers_turn_begins(&mut self) -> bool {
+        self._steers = None;
+        let unread = self.steer_unread();
+        self.steers.clear();
+        unread
+    }
+
     /// Forgets the messages sent into a turn that isn't the one running: theirs went some other
     /// way than by ending (the agent was changed under it, the thread archived), and another may
     /// have begun since. Nothing reads them now, and nothing waits on them. Whether any went.
@@ -419,5 +428,10 @@ mod tests {
         // And with no session, or no turn, none is.
         live.commands = None;
         assert!(live.steers_of_this_turn() && live.steers.is_empty());
+
+        // A turn that begins takes none along, and says whether Trek's waits had been told.
+        assert!(!live.steers_turn_begins());
+        live.steers.push(steer("three", live.turn_started));
+        assert!(live.steers_turn_begins() && live.steers.is_empty());
     }
 }

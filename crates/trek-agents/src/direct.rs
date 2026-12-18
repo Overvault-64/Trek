@@ -4285,15 +4285,14 @@ async fn run_or_make_way(
     shutdown: &mut bool,
 ) -> Result<Result<Ran>> {
     let (leave, told) = tokio::sync::oneshot::channel();
-    // Its file is made the moment it's to be left. With nowhere to write what it goes on to say
-    // it can't be left: Send now then stops it in the same press.
-    let can_log = || {
-        log.parent()
-            .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-            && std::fs::File::create(log).is_ok()
+    // Its file is made the moment it's to be left, and handed over. With nowhere to write what
+    // it goes on to say it can't be left: Send now then stops it in the same press.
+    let open = || {
+        std::fs::create_dir_all(log.parent()?).ok()?;
+        std::fs::File::create(log).ok()
     };
     let mut leave = Some(leave).filter(|_| exec.is_local());
-    let run = exec.exec_or_leave(command, cwd, timeout, log, told);
+    let run = exec.exec_or_leave(command, cwd, timeout, told);
     tokio::pin!(run);
     let began = Instant::now();
     loop {
@@ -4307,9 +4306,10 @@ async fn run_or_make_way(
                     _ => false,
                 };
                 // Asked again after that, it's as if it couldn't be left.
-                match leave.take_if(|_| make_way && can_log()) {
-                    Some(leave) => _ = leave.send(()),
-                    None => keep_command(cmd, kept, shutdown)?,
+                let file = (make_way && leave.is_some()).then(open).flatten();
+                match (file, &mut leave) {
+                    (Some(file), leave) => _ = leave.take().map(|tx| tx.send(file)),
+                    (None, _) => keep_command(cmd, kept, shutdown)?,
                 }
             }
         }
@@ -8378,10 +8378,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("trek_test_left_{}", next_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (leave, told) = tokio::sync::oneshot::channel();
-        leave.send(()).unwrap();
-        let log = dir.join("logs/left.log");
+        leave
+            .send(std::fs::File::create(dir.join("left.log")).unwrap())
+            .unwrap();
         let ran = LocalExecutor
-            .exec_or_leave("sleep 1; touch went-on", &dir, None, &log, told)
+            .exec_or_leave("sleep 1; touch went-on", &dir, None, told)
             .await
             .unwrap();
         let Ran::Left { held, .. } = ran else {
@@ -8405,17 +8406,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("trek_test_left_secret_{}", next_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (leave, told) = tokio::sync::oneshot::channel();
+        let log = dir.join("left.log");
+        let file = std::fs::File::create(&log).unwrap();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(400)).await;
-            let _ = leave.send(());
+            let _ = leave.send(file);
         });
-        let log = dir.join("logs/left.log");
         let (half, rest) = value.split_at(3);
         let command = format!(
             "echo before {value}; sleep 1; printf 'after %s' {half}; sleep 0.3; echo {rest}; echo end"
         );
         let ran = LocalExecutor
-            .exec_or_leave(&command, &dir, None, &log, told)
+            .exec_or_leave(&command, &dir, None, told)
             .await
             .unwrap();
         let Ran::Left { held, so_far, .. } = ran else {
