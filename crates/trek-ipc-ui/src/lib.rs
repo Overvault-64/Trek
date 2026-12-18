@@ -64,7 +64,7 @@ pub enum Reply {
     DoneForSure(Result<Value, String>, Written),
 }
 
-/// Says that an answer was written to its caller. Dropped without a word, it wasn't.
+/// Says that an answer reached its caller, which said so. Dropped without a word, it didn't.
 #[derive(Debug, Clone)]
 pub struct Written(async_channel::Sender<()>);
 
@@ -82,7 +82,7 @@ impl PartialEq for Written {
 
 impl Reply {
     /// Answer by `reply`, and whether the caller got it: one may leave after the answer is on its
-    /// way and before it's written.
+    /// way, or be there and never read it.
     pub async fn done_for_sure(
         reply: &async_channel::Sender<Reply>,
         answer: Result<Value, String>,
@@ -350,12 +350,23 @@ async fn write<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, v: &Value) -> std::i
     w.write_all(trek_ipc::encode(v).as_bytes()).await
 }
 
-/// Writes an answer that has to arrive: whether its caller took all of it within
-/// [`TAKEN_WITHIN`]. One that's there and doesn't read isn't waited for any longer.
-async fn hand_over<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, frame: &Value) -> bool {
+/// Hands over an answer that has to arrive: whether its caller said it has it ([`trek_ipc::ack`])
+/// within [`TAKEN_WITHIN`]. That it was written doesn't count: a socket takes a short answer
+/// nobody reads, and a Windows pipe any.
+async fn hand_over<R, W>(r: &mut R, w: &mut W, id: &Value, answer: Result<Value, String>) -> bool
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let taken = async {
+        let frame = trek_ipc::reply_to_acknowledge(id, answer);
+        write(w, &frame).await.ok()?;
+        let said: Value = serde_json::from_str(&read_frame(r).await.ok()??).ok()?;
+        (said.get("ack") == Some(id)).then_some(())
+    };
     matches!(
-        tokio::time::timeout(TAKEN_WITHIN, write(w, frame)).await,
-        Ok(Ok(()))
+        tokio::time::timeout(TAKEN_WITHIN, taken).await,
+        Ok(Some(()))
     )
 }
 
@@ -593,14 +604,13 @@ async fn serve(
         {
             return;
         }
-        let frame = trek_ipc::reply(&id, answer);
         let Some(written) = written else {
-            if write(&mut w, &frame).await.is_err() {
+            if write(&mut w, &trek_ipc::reply(&id, answer)).await.is_err() {
                 return;
             }
             continue;
         };
-        if !hand_over(&mut w, &frame).await {
+        if !hand_over(&mut r, &mut w, &id, answer).await {
             return;
         }
         written.yes();
@@ -1009,10 +1019,11 @@ mod tests {
     fn an_answer_says_whether_its_caller_got_it() {
         let (server, calls) = IpcServer::start(&dir()).unwrap();
         let key = server.open_session(Some("t"));
-        let answered = |reply| {
+        let answer = |reply, with: Value| {
             let rt = tokio::runtime::Runtime::new().unwrap();
-            rt.block_on(Reply::done_for_sure(&reply, Ok(json!("done"))))
+            rt.block_on(Reply::done_for_sure(&reply, Ok(with)))
         };
+        let answered = |reply| answer(reply, json!("done"));
         for asks in [false, true] {
             let client = server.client(&key);
             let caller = std::thread::spawn(move || client.call("remote_call", &json!({})));
@@ -1032,23 +1043,36 @@ mod tests {
         assert!(caller.join().unwrap().is_err());
         std::thread::sleep(Duration::from_millis(200));
         assert!(!answered(call.reply), "nobody was there to read it");
-        // There, and not reading: an answer longer than the socket holds. A Windows pipe takes any
-        // one write whole, read or not, so this is for sockets; what's the same on every system is
-        // in `a_caller_that_doesnt_read_isnt_waited_for`.
-        #[cfg(unix)]
-        {
-            use std::io::Write as _;
+        // There, and never reading: not an answer it has, whether the system took all of it (a
+        // short one, and on Windows any) or not.
+        use std::io::Write as _;
+        let there = || {
             let mut s = trek_ipc::Stream::connect(&server.path).unwrap();
-            s.write_all(trek_ipc::encode(&trek_ipc::hello(&server.token, &key)).as_bytes())
+            let hello = trek_ipc::encode(&trek_ipc::hello(&server.token, &key));
+            s.write_all((hello + "{\"id\":1,\"method\":\"remote_call\"}\n").as_bytes())
                 .unwrap();
-            s.write_all(b"{\"id\":1,\"method\":\"remote_call\"}\n")
-                .unwrap();
-            let call = calls.recv_blocking().unwrap();
-            let rt = tokio::runtime::Runtime::new().unwrap();
-            let long = json!("x".repeat(trek_ipc::MAX_FRAME - 100));
-            assert!(!rt.block_on(Reply::done_for_sure(&call.reply, Ok(long))));
-            drop(s);
+            (s, calls.recv_blocking().unwrap())
+        };
+        for long in [json!("done"), json!("x".repeat(trek_ipc::MAX_FRAME - 100))] {
+            let (caller, call) = there();
+            assert!(!answer(call.reply, long), "nobody read it");
+            drop(caller);
         }
+        // It read the answer, which asked to be acknowledged, and said nothing.
+        let (caller, call) = there();
+        let mut reads = std::io::BufReader::new(caller.try_clone().unwrap());
+        let read = std::thread::spawn(move || {
+            let mut frame = || trek_ipc::read_frame(&mut reads, trek_ipc::MAX_FRAME);
+            (frame().unwrap(), frame().unwrap())
+        });
+        assert!(!answered(call.reply));
+        let (_hello, got) = read.join().unwrap();
+        let got: Value = serde_json::from_str(&got.unwrap()).unwrap();
+        assert_eq!(
+            (&got["result"], &got["ack"]),
+            (&json!("done"), &json!(true))
+        );
+        drop(caller);
         // Taken, and dropped before it was written.
         let (reply, rx) = async_channel::unbounded();
         let taken = std::thread::spawn(move || drop(rx.recv_blocking().unwrap()));
@@ -1056,30 +1080,38 @@ mod tests {
         taken.join().unwrap();
     }
 
-    /// An answer that has to arrive waits for a caller that reads slowly, and not for one that
-    /// doesn't read at all: that one is given up at the deadline, and the answer counts as not
-    /// delivered.
+    /// An answer that has to arrive waits for a caller that is slow to read it and to say so, and
+    /// not past the deadline for one that never does. Another call's word isn't this one's.
     #[test]
-    fn a_caller_that_doesnt_read_isnt_waited_for() {
-        use tokio::io::AsyncReadExt as _;
+    fn an_answer_waits_for_its_caller_to_say_it_has_it() {
+        use tokio::io::BufReader;
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let answer = trek_ipc::reply(&json!(1), Ok(json!("x".repeat(4096))));
+        let answer = || Ok(json!("x".repeat(4096)));
+        // It holds 64 bytes, as a socket or a pipe holds only so much unread.
+        let ends = || {
+            let (trek, caller) = tokio::io::duplex(64);
+            let (r, w) = tokio::io::split(trek);
+            (BufReader::new(r), w, BufReader::new(caller))
+        };
         rt.block_on(async {
-            // It holds 64 bytes, as a socket or a pipe holds only so much unread.
-            let (mut trek, mut caller) = tokio::io::duplex(64);
-            let reads = tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                let mut all = Vec::new();
-                caller.read_to_end(&mut all).await.unwrap();
-                all.len()
-            });
-            assert!(hand_over(&mut trek, &answer).await, "read late, and read");
-            drop(trek);
-            assert_eq!(reads.await.unwrap(), trek_ipc::encode(&answer).len());
+            for (says, taken) in [(1, true), (2, false)] {
+                let (mut r, mut w, mut caller) = ends();
+                let reads = tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    let mut line = String::new();
+                    caller.read_line(&mut line).await.unwrap();
+                    let ack = trek_ipc::encode(&trek_ipc::ack(&json!(says)));
+                    caller.get_mut().write_all(ack.as_bytes()).await.unwrap();
+                    (line.len(), caller)
+                });
+                let got = hand_over(&mut r, &mut w, &json!(1), answer()).await;
+                assert_eq!(got, taken, "it said it has the answer to {says}");
+                assert!(reads.await.unwrap().0 > 4096);
+            }
 
-            let (mut trek, _there_and_not_reading) = tokio::io::duplex(64);
+            let (mut r, mut w, _there_and_not_reading) = ends();
             let started = std::time::Instant::now();
-            assert!(!hand_over(&mut trek, &answer).await);
+            assert!(!hand_over(&mut r, &mut w, &json!(1), answer()).await);
             assert!(started.elapsed() >= TAKEN_WITHIN, "not before the deadline");
         });
     }
