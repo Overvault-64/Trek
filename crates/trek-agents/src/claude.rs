@@ -2405,6 +2405,17 @@ fn result_text(content: &Value) -> String {
     }
 }
 
+/// An `assistant` message that only reports a network failure: flagged with an error, by no
+/// model, saying so.
+fn network_failure(v: &Value) -> bool {
+    use trek_core::recover::{Failure, classify};
+    v["error"].is_string()
+        && v["message"]["model"] == "<synthetic>"
+        && (v["message"]["content"].as_array().into_iter().flatten())
+            .filter_map(|b| b["text"].as_str())
+            .any(|t| classify(t) == Failure::Network)
+}
+
 /// A message of the conversation is a point `--resume-session-at` can cut it back to.
 fn mark(v: &Value) -> Option<AgentEvent> {
     v["uuid"]
@@ -2482,6 +2493,11 @@ fn translate(
                 message: text,
             });
             out.push(limit.event());
+            out.extend(mark(v));
+        }
+        // Claude Code's own words for a network failure (no model behind them), sent as if the
+        // model said them: not an answer. The turn's error says it.
+        Some("assistant") if v["parent_tool_use_id"].is_null() && network_failure(v) => {
             out.extend(mark(v));
         }
         Some("assistant") if v["parent_tool_use_id"].is_null() => {
@@ -3978,6 +3994,34 @@ mod tests {
                 scope: crate::LimitScope::Session
             }),
             "{ev:?}"
+        );
+    }
+
+    #[test]
+    fn a_network_failure_is_not_something_the_model_said() {
+        let said = |error: Option<&str>, model: &str, text: &str| {
+            json!({"type":"assistant","parent_tool_use_id":null,"error":error,
+                "message":{"model":model,"content":[{"type":"text","text":text}]}})
+        };
+        let offline =
+            "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+        let texts = |v: Value| {
+            let (mut pending, mut streamed) = (HashMap::new(), false);
+            translate(&v, &mut pending, &mut streamed)
+                .into_iter()
+                .filter(|e| matches!(e, AgentEvent::TextDone(_)))
+                .count()
+        };
+        assert_eq!(texts(said(Some("server_error"), "<synthetic>", offline)), 0);
+        // The model quoting it, and another error's words, are still said.
+        assert_eq!(texts(said(None, "claude-opus", offline)), 1);
+        assert_eq!(
+            texts(said(
+                Some("authentication_failed"),
+                "<synthetic>",
+                "Please run /login"
+            )),
+            1
         );
     }
 

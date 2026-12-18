@@ -1,8 +1,9 @@
 //! Turns that fail for a reason that passes are taken up again by Trek itself: the network
-//! (the thread waits offline and goes on once the connection is back), a crashed agent
+//! (the thread waits offline, trying again for two hours), a crashed agent
 //! (restarted once on its session) and the output limit (told to continue, once). A turn only
 //! counts as failed once recovery gives up. The mock plays each: `mock:offline` fails every
-//! turn of its session until `reconnect`, `mock:crash` and `mock:overflow` fail once.
+//! turn of its session until `reconnect` (`mock:offline:4` the next four), `mock:drops` loses
+//! the network twice with a step between, `mock:crash` and `mock:overflow` fail once.
 
 mod common;
 
@@ -89,7 +90,7 @@ async fn skip_until(
     what: &str,
     until: impl Fn(&trek_app::workspace::Workspace) -> bool,
 ) {
-    for _ in 0..1_000 {
+    for _ in 0..3_000 {
         if trek.read(cx, |ws, _| until(ws)) {
             return;
         }
@@ -134,7 +135,7 @@ fn a_turn_the_network_failed_goes_on_once_the_connection_is_back() {
         let p = pause(&trek, cx, &id).unwrap();
         assert!(p.offline && p.resume && p.tries == 0, "{p:?}");
         trek.render(cx);
-        assert!(trek.visible(cx, "offline-retry") && trek.visible(cx, "offline-cancel"));
+        assert!(trek.visible(cx, "offline-retry") && trek.visible(cx, "offline-stop"));
         assert!(!trek.visible(cx, "limit-switch"));
         assert_eq!(stops(&trek, cx, &id), [false]);
 
@@ -210,8 +211,204 @@ fn a_thread_waiting_for_the_connection_says_offline_in_the_sidebar_and_the_inbox
     });
 }
 
+/// How many tries one outage gets before recovery gives up.
+fn all_tries() -> usize {
+    (0..)
+        .take_while(|n| trek_core::recover::next_try(0, *n).is_some())
+        .count()
+}
+
+/// The turn went again and ended well.
+fn finished(ws: &trek_app::workspace::Workspace, id: &str) -> bool {
+    ws.pause(id).is_none()
+        && !ws.turn_running(id)
+        && (ws.live.get(id)).is_some_and(|l| matches!(l.items.last(), Some(Item::TurnEnd { .. })))
+}
+
 #[test]
-fn resends_that_fail_again_give_up_after_five_tries_as_one_failure() {
+fn a_network_that_fails_again_and_again_is_one_resume_a_try_and_then_a_success() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let id = trek.send(cx, "mock:offline:4 fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "a try to get through", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        assert_eq!(trek.run_state(cx, &id), RunState::Idle);
+        // The message once, then one "continue" for each try: the last got through.
+        assert_eq!(
+            said(&trek, cx, &id),
+            [
+                "mock:offline:4 fix the parser",
+                CONTINUE,
+                CONTINUE,
+                CONTINUE,
+                CONTINUE
+            ]
+        );
+        let items = trek.items(cx, &id);
+        assert!(
+            !items.iter().any(|i| matches!(i, Item::Error { .. })),
+            "{items:?}"
+        );
+        let notes = items
+            .iter()
+            .filter(|i| matches!(i, Item::Notice { text } if text.contains("ENOTFOUND")))
+            .count();
+        assert_eq!(notes, 1, "said once, not for every try");
+        assert_eq!(stops(&trek, cx, &id), [false; 4]);
+    });
+}
+
+#[test]
+fn an_outage_after_work_was_done_starts_afresh() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        // The network goes; Trek carries on; a step is done; the network goes again.
+        let id = trek.send(cx, "mock:drops open the pull request");
+        wait_offline(&trek, cx, &id).await;
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "the second drop", |ws| {
+            ws.live
+                .get(&thread)
+                .is_some_and(|l| l.items.iter().any(|i| matches!(i, Item::Tool { .. })))
+                && ws.pause(&thread).is_some_and(|p| p.offline)
+        })
+        .await;
+        // A new outage, not the first one's second try: short waits, two more hours.
+        assert_eq!(pause(&trek, cx, &id).unwrap().tries, 0);
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "the turn to finish", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        assert_eq!(
+            said(&trek, cx, &id),
+            ["mock:drops open the pull request", CONTINUE, CONTINUE]
+        );
+    });
+}
+
+#[test]
+fn a_message_queued_behind_the_failed_turn_goes_once() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let id = trek.send(cx, "mock:offline:2 fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        trek.update(cx, |ws, cx| {
+            ws.store
+                .update_thread(&id, |t| {
+                    let queued = trek_core::limit::Queued::new("and add docs", vec![]);
+                    t.paused.as_mut().unwrap().queued.push(queued);
+                })
+                .unwrap();
+            ws.reload(cx);
+        });
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "a try to get through", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        // It reached the agent's session with the try that failed: "continue" after that.
+        assert_eq!(
+            said(&trek, cx, &id),
+            ["mock:offline:2 fix the parser", "and add docs", CONTINUE]
+        );
+    });
+}
+
+#[test]
+fn the_connection_coming_back_between_tries_goes_at_once() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        let up = connection(&trek, cx, false);
+        let id = trek.send(cx, "mock:offline fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        // Long enough down that the tries are five minutes apart.
+        skip(cx, 20 * 60);
+        let p = pause(&trek, cx, &id).unwrap();
+        assert!(p.tries >= 5, "{p:?}");
+        // Just after a try, so the next is nearly five minutes off.
+        for _ in 0..60 {
+            let now = trek.read(cx, |ws, _| ws.now());
+            if pause(&trek, cx, &id).unwrap().resets_at.unwrap() > now + 4 * 60_000 {
+                break;
+            }
+            skip(cx, 5);
+        }
+        trek_agents::mock::reconnect(&session(&trek, cx, &id));
+        up.set(true);
+        skip(cx, 20);
+        let thread = id.clone();
+        trek.wait(cx, "the turn to go again and finish", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        assert_eq!(
+            said(&trek, cx, &id),
+            ["mock:offline fix the parser", CONTINUE]
+        );
+    });
+}
+
+#[test]
+fn stop_ends_the_wait_for_the_connection() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        let up = connection(&trek, cx, false);
+        let id = trek.send(cx, "mock:offline fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        trek.render(cx);
+        trek.click(cx, "offline-stop");
+        assert!(pause(&trek, cx, &id).is_none());
+        assert!(
+            matches!(trek.items(cx, &id).last(), Some(Item::Notice { text })
+                if text.starts_with("Stopped waiting"))
+        );
+        // The network comes back to nothing: it isn't tried again.
+        trek_agents::mock::reconnect(&session(&trek, cx, &id));
+        up.set(true);
+        skip(cx, 20 * 60);
+        assert_eq!(said(&trek, cx, &id), ["mock:offline fix the parser"]);
+        assert_eq!(trek.run_state(cx, &id), RunState::Idle);
+    });
+}
+
+#[test]
+fn a_new_message_ends_the_wait_and_goes() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, false);
+        let id = trek.send(cx, "mock:offline fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        trek_agents::mock::reconnect(&session(&trek, cx, &id));
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "try the docs instead".into(), vec![], cx)
+        });
+        let thread = id.clone();
+        trek.wait(cx, "the new message's turn", |ws| finished(ws, &thread))
+            .await;
+        skip(cx, 20 * 60);
+        assert_eq!(
+            said(&trek, cx, &id),
+            ["mock:offline fix the parser", "try the docs instead"]
+        );
+    });
+}
+
+#[test]
+fn two_hours_of_resends_that_fail_give_up_as_one_failure() {
     run(async |cx| {
         let trek = open(cx);
         test_clock(&trek, cx);
@@ -237,16 +434,16 @@ fn resends_that_fail_again_give_up_after_five_tries_as_one_failure() {
             .iter()
             .filter(|t| *t == CONTINUE)
             .count();
-        assert_eq!(continues, trek_core::recover::MAX_TRIES as usize);
+        assert_eq!(continues, all_tries());
         let items = trek.items(cx, &id);
         assert!(
             matches!(items.last(), Some(Item::Error { text })
-                if text.contains("ENOTFOUND") && text.contains("Trek tried again 5 times and gave up")),
+                if text.contains("ENOTFOUND") && text.contains("kept trying for 2 hours and gave up")),
             "{items:?}"
         );
-        // Six stops, the last of them the one failure.
+        // A stop for each try and the first, the last of them the one failure.
         let stops = stops(&trek, cx, &id);
-        assert_eq!(stops.len(), 6);
+        assert_eq!(stops.len(), all_tries() + 1);
         assert_eq!(stops.iter().filter(|f| **f).count(), 1);
         assert_eq!(stops.last(), Some(&true));
         let failed = trek
@@ -263,20 +460,23 @@ fn resends_that_fail_again_give_up_after_five_tries_as_one_failure() {
 }
 
 #[test]
-fn half_an_hour_without_the_connection_fails_the_turn() {
+fn two_hours_without_the_connection_fails_the_turn() {
     run(async |cx| {
         let trek = open(cx);
         test_clock(&trek, cx);
         connection(&trek, cx, false);
         let id = trek.send(cx, "mock:offline write the docs");
         wait_offline(&trek, cx, &id).await;
+        // An hour and a half in, still waiting.
+        skip(cx, 90 * 60);
+        assert!(pause(&trek, cx, &id).is_some_and(|p| p.offline));
         skip(cx, 31 * 60);
         trek.wait_done(cx, &id, RunState::Failed).await;
         assert!(pause(&trek, cx, &id).is_none());
         assert_eq!(said(&trek, cx, &id), ["mock:offline write the docs"]);
         let items = trek.items(cx, &id);
         assert!(
-            matches!(items.last(), Some(Item::Error { text }) if text.contains("waited 30 minutes")),
+            matches!(items.last(), Some(Item::Error { text }) if text.contains("kept trying for 2 hours")),
             "{items:?}"
         );
         // Its one stop failed after all: nothing was added for it.

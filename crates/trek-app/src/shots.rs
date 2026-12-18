@@ -6456,7 +6456,7 @@ fn basecamp_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
                 // Failures say why, as Basecamp's failures list shows them.
                 const WHY: [&str; 3] = [
                     "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access",
-                    "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND). Trek tried again 5 times and gave up; send a message to try again.",
+                    "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND). Trek kept trying for 2 hours and gave up; send a message to try again.",
                     "This API key has expired. Create a new API key in OpenCode Console and replace it in your client or secret store.",
                 ];
                 let why = if failed {

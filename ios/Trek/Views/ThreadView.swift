@@ -1286,6 +1286,11 @@ private struct ComposerArea: View {
                     LimitBar(thread: thread, pause: pause) { composer.pickModelRequest += 1 }
                         .transition(.rise(motion))
                 }
+                // The network failed its turn: when the Mac tries again.
+                if let thread, let wait = thread.offlineWait, thread.runState != .working {
+                    OfflineBar(thread: thread, wait: wait)
+                        .transition(.rise(motion))
+                }
                 // Cut off when Trek closed on the Mac: its offer to carry on.
                 if let thread, let cut = thread.cutShort, thread.runState != .working, model.serves(.resumeInterrupted, on: threadID) {
                     CutShortBar(thread: thread, cut: cut)

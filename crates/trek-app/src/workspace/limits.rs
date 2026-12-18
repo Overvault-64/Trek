@@ -589,6 +589,10 @@ impl Workspace {
     /// Call the scheduled resume off. What was queued for it goes back to the composer (what
     /// agents sent waits above it, as after any stop).
     pub fn cancel_resume(&mut self, id: &str, cx: &mut Context<Self>) {
+        // Waiting for the connection, calling it off is the end of the wait.
+        if self.pause(id).is_some_and(|p| p.offline) {
+            return self.stop_waiting(id, cx);
+        }
         let queued = self.pause(id).map(|p| p.queued.clone()).unwrap_or_default();
         self.update_pause(id, cx, |p| {
             p.resume = false;
@@ -707,6 +711,7 @@ impl Workspace {
     /// Set the timer for the next pause to end (one timer for all threads), or none. A thread whose
     /// agent is being asked about its limit waits for the answer (`resume_when_clear`).
     pub fn schedule_limits(&mut self, cx: &mut Context<Self>) {
+        self.watch_network(cx);
         let checking = &self.limit_checks;
         let next = trek_core::limit::next_end(
             self.threads

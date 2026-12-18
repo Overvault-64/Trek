@@ -93,8 +93,11 @@ impl Workspace {
                 self.cancel_resume(id, cx);
             }
             tr::ThreadAction::TryAgain => {
-                self.pause(id).ok_or_else(not_paused)?;
-                self.end_pause(id, true, cx);
+                match self.pause(id).ok_or_else(not_paused)?.offline {
+                    // Waiting for the connection: the offline bar's "Try now".
+                    true => self.retry_offline_now(id, cx),
+                    false => self.end_pause(id, true, cx),
+                }
             }
             tr::ThreadAction::SnoozeUntilReset => {
                 let pause = self.pause(id).ok_or_else(not_paused)?;

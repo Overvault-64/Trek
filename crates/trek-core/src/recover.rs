@@ -65,7 +65,16 @@ const NETWORK: &[&str] = &[
     "status 502",
     "status 503",
     "status 504",
+    "status 529",
+    "api error: 502",
+    "api error: 503",
+    "api error: 504",
+    "api error: 529",
+    "529 overloaded",
+    "overloaded errors",
     "overloaded_error",
+    "request timed out",
+    "check your internet",
     "an internal error occurred",
 ];
 
@@ -171,30 +180,46 @@ fn provider_status(e: &str) -> Option<String> {
     Some(rest[..end].trim().to_string())
 }
 
-/// Resends after the network failed before recovery gives up.
-pub const MAX_TRIES: u32 = 5;
+/// The first waits after the network failed, each longer than the last.
+const WAITS_MS: [i64; 4] = [15_000, 30_000, 60_000, 2 * 60_000];
 
-/// How long after the first failure recovery gives up, connection or not.
-pub const GIVE_UP_AFTER_MS: i64 = 30 * 60_000;
+/// Every wait after those.
+const LONG_WAIT_MS: i64 = 5 * 60_000;
 
-/// The first wait before the connection is looked at again.
-pub const FIRST_WAIT_MS: i64 = 5_000;
+/// How much waiting Trek does for one outage before it gives up. Counted as the waits
+/// themselves, not the clock: a Mac asleep, or Trek closed, uses none of it up.
+pub const RETRY_FOR_MS: i64 = 2 * 60 * 60_000;
 
-/// The longest wait between looks.
-pub const MAX_WAIT_MS: i64 = 2 * 60_000;
+/// The wait ahead of the try after `tries` that failed.
+fn wait_after(tries: u32) -> i64 {
+    WAITS_MS
+        .get(tries as usize)
+        .copied()
+        .unwrap_or(LONG_WAIT_MS)
+}
 
-/// When to look at the connection next, for a turn whose network failed first at `since`,
-/// after `tries` resends that failed again: soon at first, less often the longer it's down
-/// and the more resends failed, never past the give-up time. `None`: recovery gives up.
-pub fn next_try(since: i64, now: i64, tries: u32) -> Option<i64> {
-    let deadline = since + GIVE_UP_AFTER_MS;
-    if tries >= MAX_TRIES || now >= deadline {
-        return None;
+/// When to try again, `tries` tries into an outage (a look that found no connection, or a
+/// resend that failed again). `None`: the waits have added up to `RETRY_FOR_MS`, and recovery
+/// gives up.
+pub fn next_try(now: i64, tries: u32) -> Option<i64> {
+    let mut waited = 0;
+    for n in 0..tries {
+        waited += wait_after(n);
+        if waited >= RETRY_FOR_MS {
+            return None;
+        }
     }
-    let wait = ((now - since) / 4)
-        .max(FIRST_WAIT_MS << tries.min(8))
-        .min(MAX_WAIT_MS);
-    Some((now + wait).min(deadline))
+    Some(now + wait_after(tries).min(RETRY_FOR_MS - waited))
+}
+
+/// When the next try is, as the thread says it: "Trying again in 2 min".
+pub fn trying_again(next: Option<i64>, now: i64) -> String {
+    let secs = next.map_or(0, |at| (at - now + 999) / 1000);
+    match secs {
+        ..=0 => "Trying again now".to_string(),
+        1..60 => format!("Trying again in {secs} s"),
+        _ => format!("Trying again in {} min", (secs + 59) / 60),
+    }
 }
 
 /// What the thread says while it waits for the connection.
@@ -209,17 +234,9 @@ pub fn offline_note(error: &str) -> String {
 }
 
 /// What a turn that recovery gave up on says.
-pub fn gave_up(error: &str, tries: u32) -> String {
+pub fn gave_up(error: &str) -> String {
     let error = error.trim().trim_end_matches('.');
-    match tries {
-        0 => format!(
-            "{error}. Trek waited 30 minutes for the connection; send a message to try again."
-        ),
-        n => format!(
-            "{error}. Trek tried again {n} {} and gave up; send a message to try again.",
-            if n == 1 { "time" } else { "times" }
-        ),
-    }
+    format!("{error}. Trek kept trying for 2 hours and gave up; send a message to try again.")
 }
 
 /// The hosts that say whether `agent` can reach its provider: any of them answering is enough.
@@ -268,6 +285,10 @@ mod tests {
             "an internal error occurred (error ID: b0798c535b2c4305b52582cb59175ad5)",
             "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
             "fetch failed",
+            "API Error: Request timed out. Check your internet connection and proxy settings",
+            "API Error: Repeated 529 Overloaded errors. The API is at capacity",
+            "API Error: 502 Bad Gateway",
+            "API Error: 503 Service Unavailable",
         ] {
             assert_eq!(classify(e), Failure::Network, "{e}");
         }
@@ -324,6 +345,8 @@ mod tests {
             "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again",
             // A gateway error about the key is the account's, whatever else it says.
             "unexpected status 503 Service Unavailable: invalid API key",
+            "API Error: 400 duplicate tool_use ID in conversation history.",
+            "Invalid API key · Please run /login",
             "Client error: Protocol error (invalid_argument): There is an issue with this request, please try a different model.",
         ] {
             assert_eq!(classify(e), Failure::Other, "{e}");
@@ -359,30 +382,37 @@ mod tests {
     }
 
     #[test]
-    fn retries_back_off_and_give_up_after_five_tries_or_half_an_hour() {
-        let since = 1_000_000;
-        // At first: five seconds, then more the longer it's down.
-        assert_eq!(next_try(since, since, 0), Some(since + 5_000));
-        assert_eq!(
-            next_try(since, since + 60_000, 0),
-            Some(since + 60_000 + 15_000)
-        );
-        assert_eq!(
-            next_try(since, since + 20 * 60_000, 0),
-            Some(since + 22 * 60_000)
-        );
-        // Each resend that failed again doubles the least wait.
-        let waits: Vec<i64> = (0..=MAX_TRIES)
-            .map(|tries| next_try(since, since, tries).map_or(-1, |at| at - since))
+    fn the_wait_grows_to_five_minutes_and_stops_at_two_hours() {
+        let waits: Vec<i64> = (0..)
+            .map_while(|tries| next_try(1_000, tries).map(|at| at - 1_000))
             .collect();
-        assert_eq!(waits, [5_000, 10_000, 20_000, 40_000, 80_000, -1]);
-        // Never past the half hour, and nothing after it.
         assert_eq!(
-            next_try(since, since + GIVE_UP_AFTER_MS - 1_000, 0),
-            Some(since + GIVE_UP_AFTER_MS)
+            waits[..6],
+            [15_000, 30_000, 60_000, 120_000, 300_000, 300_000]
         );
-        assert_eq!(next_try(since, since + GIVE_UP_AFTER_MS, 0), None);
-        assert_eq!(next_try(since, since, MAX_TRIES), None);
+        assert!(
+            waits[4..waits.len() - 1].iter().all(|w| *w == 5 * 60_000),
+            "{waits:?}"
+        );
+        // Two hours of waiting in all, the last wait cut to fit.
+        assert_eq!(waits.iter().sum::<i64>(), RETRY_FOR_MS);
+        assert_eq!(waits.len(), 28);
+        assert_eq!(next_try(0, waits.len() as u32), None);
+        assert_eq!(next_try(0, u32::MAX), None);
+        // Counted in waits: how late it is makes no difference (a Mac that slept all night).
+        assert_eq!(
+            next_try(12 * 60 * 60_000, 3),
+            Some(12 * 60 * 60_000 + 120_000)
+        );
+    }
+
+    #[test]
+    fn the_wait_is_said_plainly() {
+        assert_eq!(trying_again(Some(15_000), 0), "Trying again in 15 s");
+        assert_eq!(trying_again(Some(60_000), 0), "Trying again in 1 min");
+        assert_eq!(trying_again(Some(120_000), 500), "Trying again in 2 min");
+        assert_eq!(trying_again(Some(5_000), 5_000), "Trying again now");
+        assert_eq!(trying_again(None, 0), "Trying again now");
     }
 
     #[test]
@@ -392,10 +422,9 @@ mod tests {
             "API Error: Connection refused (ECONNREFUSED) · Trek carries on when the connection is back."
         );
         assert_eq!(
-            gave_up("Connection error.", 5),
-            "Connection error. Trek tried again 5 times and gave up; send a message to try again."
+            gave_up("Connection error."),
+            "Connection error. Trek kept trying for 2 hours and gave up; send a message to try again."
         );
-        assert!(gave_up("ENOTFOUND", 0).contains("waited 30 minutes"));
         assert_eq!(probe_hosts(&AgentId::ClaudeCode)[0], "api.anthropic.com");
     }
 }

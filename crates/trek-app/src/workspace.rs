@@ -2629,6 +2629,10 @@ pub struct Workspace {
     resumes_from: i64,
     /// Threads whose agent is being asked whether its limit really reset.
     limit_checks: HashSet<String>,
+    /// Looks for the connection coming back while a thread waits for it (`watch_network`).
+    network_watch: Option<Task<()>>,
+    /// The waiting threads whose last look found no connection.
+    network_down: HashSet<String>,
     /// Asks agents for their usage windows before a resume; Claude Code's and Codex's own report
     /// when unset (tests set their own).
     pub usage_probe: Option<limits::UsageProbe>,
@@ -3143,6 +3147,8 @@ impl Workspace {
             limit_timer: None,
             resumes_from: 0,
             limit_checks: HashSet::new(),
+            network_watch: None,
+            network_down: HashSet::new(),
             usage_probe: None,
             online_probe: None,
             reset_consumer: None,
@@ -7547,6 +7553,10 @@ impl Workspace {
                         output,
                         ok,
                     } => {
+                        // A step done: whatever outage the turn was carried on after is over.
+                        if let Some(r) = live.recovery.as_mut() {
+                            r.reached();
+                        }
                         if output.contains("Operation not permitted") {
                             refused.push(output.clone());
                         }
@@ -9164,6 +9174,8 @@ impl Workspace {
             live.stopped = true;
             live.stop_first = false;
         }
+        // Waiting for the connection there's no turn to stop: the wait ends.
+        self.stop_waiting(id, cx);
         self.stop_turn(id, cx);
         // Kept at once: a crash mustn't undo the Stop.
         self.leave_behind(id);

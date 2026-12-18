@@ -640,6 +640,36 @@ windows = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_s
 linux = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_started_since_still_finds_its_earlier_row"
 
 [[feature]]
+id = "network-recovery"
+area = "Threads"
+what = "When the network drops, a working thread waits, says when it tries again (Try now, Stop) and carries on by itself, for up to two hours"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route project:{project}", "send mock:offline:1 check the parser", "wait 2000", "count offline-retry 1", "count offline-stop 1", "click offline-retry", "wait 3000", "count offline-retry 0", "send mock:offline write the docs", "wait 2000", "click offline-stop", "wait 500", "count offline-retry 0"]
+how = { macos = "Shared code: what counts as the network's failure and the waits in `trek_core::recover`, the wait itself in workspace/recover.rs. The connection is looked at with a name lookup and port 443, between tries too, so no system network notification is needed.", windows = "The same on both." }
+code = ["crates/trek-core/src/recover.rs", "crates/trek-app/src/workspace/recover.rs"]
+tests = ["crates/trek-app/tests/recover.rs", "crates/trek-core/src/recover.rs"]
+
+[[feature.promise]]
+what = "A drop after work was done gets short waits and the full two hours again, not what the last drop had left"
+macos = "crates/trek-app/tests/recover.rs::an_outage_after_work_was_done_starts_afresh"
+windows = "crates/trek-app/tests/recover.rs::an_outage_after_work_was_done_starts_afresh"
+linux = "crates/trek-app/tests/recover.rs::an_outage_after_work_was_done_starts_afresh"
+
+[[feature.promise]]
+what = "One \"continue\" for each try, and no message of the user's sent twice"
+macos = "crates/trek-app/tests/recover.rs::a_message_queued_behind_the_failed_turn_goes_once"
+windows = "crates/trek-app/tests/recover.rs::a_message_queued_behind_the_failed_turn_goes_once"
+linux = "crates/trek-app/tests/recover.rs::a_message_queued_behind_the_failed_turn_goes_once"
+
+[[feature.promise]]
+what = "Stop ends the wait: nothing is sent after it"
+macos = "crates/trek-app/tests/recover.rs::stop_ends_the_wait_for_the_connection"
+windows = "crates/trek-app/tests/recover.rs::stop_ends_the_wait_for_the_connection"
+linux = "crates/trek-app/tests/recover.rs::stop_ends_the_wait_for_the_connection"
+
+[[feature]]
 id = "agent-messages"
 area = "Threads"
 what = "What one thread's agent sends another joins its running turn; one that has to wait is a row with the sender's name, which the user can send now or remove, never a draft in their message box"

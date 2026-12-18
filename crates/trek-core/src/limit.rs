@@ -144,8 +144,8 @@ pub struct Pause {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrapped: bool,
     /// Not a usage limit: the network failed the turn (`crate::recover`). `resets_at` is when
-    /// the connection is looked at next, `since` when it first failed, and `tries` the resends
-    /// that failed again.
+    /// Trek tries next, `since` when it first failed, and `tries` how many tries have failed
+    /// since (a look that found no connection, or a resend that failed again).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offline: bool,
 }

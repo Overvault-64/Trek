@@ -5417,6 +5417,56 @@ fn the_limit_bar_the_context_card_and_the_confirm_card_from_the_phone() {
 }
 
 #[test]
+fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
+    run(async |cx| {
+        let trek = common::open(cx);
+        trek.update(cx, |ws, _| {
+            ws.online_probe = Some(std::rc::Rc::new(|_| {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(false);
+                rx
+            }))
+        });
+        let id = trek.send(cx, "mock:offline fix the parser");
+        let waiting = |cx: &mut gpui_kit::TestAppContext| {
+            let thread = id.clone();
+            let trek = &trek;
+            async move {
+                trek.wait(cx, "the thread to wait offline", move |ws| {
+                    ws.pause(&thread).is_some_and(|p| p.offline) && !ws.turn_running(&thread)
+                })
+                .await;
+            }
+        };
+        waiting(cx).await;
+        // Its own words: not a usage limit, and nothing needed of the user.
+        let r = row(&trek, cx, &id);
+        assert!(r.offline_wait.is_some_and(|w| w.retries_at.is_some()));
+        assert!(r.pause.is_none() && r.needs.is_none(), "{:?}", r.needs);
+
+        // "Try now" goes at once (and fails: still no network).
+        ask(&trek, cx, thread_action(&id, tr::ThreadAction::TryAgain)).unwrap();
+        waiting(cx).await;
+        let sent = trek
+            .items(cx, &id)
+            .iter()
+            .filter(|i| matches!(i, trek_core::store::Item::User { .. }))
+            .count();
+        assert_eq!(sent, 2);
+
+        // "Stop" ends the wait.
+        ask(
+            &trek,
+            cx,
+            thread_action(&id, tr::ThreadAction::CancelResume),
+        )
+        .unwrap();
+        assert!(row(&trek, cx, &id).offline_wait.is_none());
+        assert!(trek.read(cx, |ws, _| ws.pause(&id).is_none()));
+    });
+}
+
+#[test]
 fn a_message_goes_with_consultants_as_the_composer_sends_it() {
     use trek_core::store::Item;
     run(async |cx| {

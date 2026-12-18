@@ -18,6 +18,7 @@ import { registerMenuItems, registerStrip } from '../routes.js';
 // Lucide (ISC licence), 24 × 24, stroked, as the rest of the remote's icons.
 addIcons({
   'te-clock-alert': '<path d="M12 6v6l4 2"/><path d="M16 21.16a10 10 0 1 1 5-13.52"/><path d="M20 11.5v4"/><path d="M20 19.5h.01"/>',
+  'te-wifi': '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
   'te-pause': '<circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/>',
   'te-x-circle': '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
   'te-switch': '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
@@ -51,6 +52,13 @@ export function limitLine(pause, now = Date.now(), at = clock) {
 }
 
 /** The interrupted bar's words: its title, what it says under it, and its button. */
+/** "Trying again in 2 min", as the computer's offline bar says it (`trek_core::recover`). */
+export function offlineLine(wait, now = Date.now()) {
+  const secs = wait?.retries_at == null ? 0 : Math.ceil((wait.retries_at - now) / 1000);
+  if (secs <= 0) return 'Trying again now';
+  return secs < 60 ? `Trying again in ${secs} s` : `Trying again in ${Math.ceil(secs / 60)} min`;
+}
+
 export function cutWords(cut) {
   switch (cut?.state) {
     case 'resuming':
@@ -319,6 +327,23 @@ function SwitchTo({ row, threadId, onClose }) {
     }
   }
   return html`<${Menu} title="Switch to" items=${items} onClose=${onClose} />`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The offline bar (`offline_wait`; its buttons with `limit_actions`)
+
+function OfflineBar({ row, threadId }) {
+  const wait = row.offline_wait;
+  const shows = !!wait && row.run_state !== 'working';
+  useTick(shows ? 1000 : 0);
+  if (!shows) return null;
+  const buttons = app.has('limit_actions')
+    ? [
+        html`<${Btn} strong label="Try now" onClick=${() => act(threadId, { kind: 'try_again' })} />`,
+        html`<${Btn} label="Stop" onClick=${() => act(threadId, { kind: 'cancel_resume' })} />`,
+      ]
+    : [];
+  return html`<${Bar} tone="caution" icon="te-wifi" title="Offline" detail=${offlineLine(wait)} buttons=${buttons} />`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1114,6 +1139,7 @@ function SideChatSheet({ threadId, onClose }) {
 
 // Over the composer, top to bottom.
 registerStrip(LimitBar);
+registerStrip(OfflineBar);
 registerStrip(CutShortBar);
 registerStrip(ChecksBar);
 registerStrip(BackgroundStrip);

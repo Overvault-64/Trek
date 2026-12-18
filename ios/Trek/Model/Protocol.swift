@@ -290,6 +290,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     var sharesFolder: Bool? = nil
     /// Paused at a usage limit: when it resets, whether it resumes then by itself.
     var pause: LimitPause? = nil
+    /// The network failed its turn and the Mac is trying again by itself.
+    var offlineWait: OfflineWait? = nil
     /// `needs` is an approval of its own: the request, to answer it from outside the thread (the
     /// Live Activity). Nil from older Macs, and for anything else it may need.
     var ask: RowAsk? = nil

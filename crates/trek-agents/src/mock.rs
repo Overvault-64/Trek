@@ -13,6 +13,9 @@
 //! |                              | prompt's end words the first one)                             |
 //! | `plan` (or plan mode)        | a plan to approve before any change                          |
 //! | `mock:long` [dur]            | a long build that runs `dur` (default 30s)                   |
+//! | `mock:offline[:N]`           | the network is gone: every turn fails (with `:N`, the next N |
+//! |                              | turns, then it answers)                                      |
+//! | `mock:drops`                 | it goes, comes back for a step, goes again, then answers     |
 //! | `mock:stream` [dur]          | one long answer streamed for `dur` (default 30s)             |
 //! | `mock:prose`                 | a long answer using all of markdown: headings, bold, lists,  |
 //! |                              | a table, code, paths and a link (for reviewing typography)   |
@@ -194,6 +197,24 @@ pub fn release_wake(id: &str) {
 /// `reconnect`. `mock:offline` puts its session here.
 static OFFLINE: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
+
+/// The turns still to fail for each session that said `mock:offline:N` or `mock:drops`, oldest
+/// first: true, it finishes a step before the network goes.
+static DROPS: LazyLock<Mutex<HashMap<String, std::collections::VecDeque<bool>>>> =
+    LazyLock::new(Default::default);
+
+/// What `text` asks of the network: `mock:offline:3` loses three turns and then answers;
+/// `mock:drops` loses one, then another after a step is done, and then answers.
+fn drops(text: &str) -> Option<std::collections::VecDeque<bool>> {
+    if text.contains("mock:drops") {
+        return Some([false, true].into());
+    }
+    let n = text.split_once("mock:offline:")?.1;
+    let n: usize = n[..n.find(|c: char| !c.is_ascii_digit()).unwrap_or(n.len())]
+        .parse()
+        .ok()?;
+    Some(std::iter::repeat_n(false, n).collect())
+}
 
 /// Sessions that crashed once (`mock:crash`) or ran into the output limit once
 /// (`mock:overflow`): the next time they answer.
@@ -1435,8 +1456,39 @@ impl Session {
             window: WINDOW,
         })
         .await?;
+        // The network goes for a few turns: each fails as Claude Code's do.
+        if let Some(plan) = drops(text) {
+            DROPS.lock().unwrap().insert(self.native_id.clone(), plan);
+        }
+        let dropped = DROPS
+            .lock()
+            .unwrap()
+            .get_mut(&self.native_id)
+            .and_then(|d| d.pop_front());
+        if let Some(after_a_step) = dropped {
+            if after_a_step {
+                let id = "mock-step".to_string();
+                self.emit(AgentEvent::ToolStarted {
+                    id: id.clone(),
+                    title: "Run command".into(),
+                    detail: "cargo test".into(),
+                })
+                .await?;
+                self.emit(AgentEvent::ToolFinished {
+                    id,
+                    output: "test result: ok".into(),
+                    ok: true,
+                })
+                .await?;
+            }
+            return self
+                .emit(AgentEvent::TurnComplete {
+                    error: Some(OFFLINE_ERROR.into()),
+                })
+                .await;
+        }
         // Off the network: every prompt fails, as Claude Code's do, until `reconnect`.
-        if text.contains("mock:offline") {
+        if text.contains("mock:offline") && drops(text).is_none() {
             OFFLINE.lock().unwrap().insert(self.native_id.clone());
         }
         if OFFLINE.lock().unwrap().contains(&self.native_id) {
