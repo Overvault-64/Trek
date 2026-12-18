@@ -50,16 +50,14 @@ impl State {
         match self {
             State::Ready => None,
             State::Off => Some(
-                "Apple Intelligence is off on this Mac. Turn it on in System Settings › Apple Intelligence & Siri.",
+                "Apple Intelligence is off: turn it on in System Settings › Apple Intelligence & Siri.",
             ),
             State::Downloading => Some(
-                "Apple's on-device model is still downloading. Predictions start once it's on this Mac.",
+                "Apple's on-device model is still downloading, and predictions start when it's done.",
             ),
             State::Ineligible => Some("This Mac can't run Apple's on-device model."),
             State::Old => Some("Apple's on-device model needs macOS 26 or later."),
-            State::Missing | State::Unavailable => {
-                Some("Apple's on-device model isn't available on this Mac.")
-            }
+            State::Missing | State::Unavailable => Some("Apple's on-device model isn't available."),
         }
     }
 }
