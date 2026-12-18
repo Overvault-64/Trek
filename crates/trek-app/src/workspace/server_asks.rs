@@ -46,6 +46,14 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(if cfg!(any(test, feature = 
 /// How often one call may come back with more to ask.
 const ROUNDS: usize = 5;
 
+/// What the agent hears of a call that goes no further: nothing had gone to the server.
+const UNDONE: &str = "Nothing was done.";
+
+/// The same, once the person had said yes to an earlier question of it: that the server asks more
+/// doesn't say what it has done so far.
+const PERHAPS: &str = "They had said yes to an earlier question about it, so some of it may have \
+                       been done: look before you say which.";
+
 /// Whether `request_id` is a server's question, which only the person answers.
 pub(crate) fn is_ask(request_id: &str) -> bool {
     request_id.starts_with(ASK_PREFIX)
@@ -83,12 +91,18 @@ pub(super) struct Person {
     /// As the card names it: what it is, and the account.
     from: String,
     account: Option<String>,
+    /// The connection's address, which the call goes to.
+    url: Option<String>,
+    /// How often the thread had been stopped when the call came in.
+    stops: u64,
     began: Instant,
     waits_out: bool,
     reply: async_channel::Sender<Reply>,
     then: async_channel::Sender<Then>,
     /// A card went up for it.
     asked: std::sync::Arc<AtomicBool>,
+    /// A yes of the person's went to the server.
+    said_yes: std::sync::Arc<AtomicBool>,
 }
 
 /// How a question ended.
@@ -108,12 +122,8 @@ pub(super) struct ServerCall {
     card: Option<(String, async_channel::Sender<Told>)>,
     /// The agent has been told that it waits: what comes of it goes in a message.
     late: bool,
-    /// The person's yes is on its way to the server, or was.
-    sent: bool,
     /// Its answer is on its way back by the call.
     over: bool,
-    /// It ended because the thread was stopped: nothing wakes the agent for it.
-    stopped: bool,
 }
 
 /// What a call came to, by whose words say it.
@@ -144,21 +154,26 @@ impl Person {
             Ok(answer) => answer,
             Err(failed) => return Came::Server(Err(failed.words)),
         };
-        for round in 0..ROUNDS {
+        for round in 0.. {
             let asks = match answer {
                 Answer::Done(result) => return Came::Server(Ok(result)),
+                Answer::Asks(_) if round == ROUNDS => break,
                 Answer::Asks(asks) => asks,
+            };
+            let earlier = |words: String| match round {
+                0 => words,
+                _ => words.replace(UNDONE, PERHAPS),
             };
             let said = match self.ask(&asks, round > 0).await {
                 Ok(said) => said,
-                Err(words) => return Came::Trek(words),
+                Err(words) => return Came::Trek(earlier(words)),
             };
             // From here on it may be done: that's written down before it's sent.
             let call = self.call;
             match self.main(move |ws, _| ws.server_call_goes(call)).await {
                 Some(Ok(())) => {}
-                Some(Err(why)) => return Came::Trek(why),
-                None => return Came::Trek(self.undone("Trek is closing")),
+                Some(Err(why)) => return Came::Trek(earlier(why)),
+                None => return Came::Trek(earlier(self.undone("Trek is closing"))),
             }
             let again =
                 mcp_remote::resume(target, &self.tool, self.arguments.clone(), &asks, said).await;
@@ -169,9 +184,9 @@ impl Person {
                     unsure: true,
                 }) => {
                     return Came::Trek(format!(
-                        "The person said yes, and then {}'s answer didn't arrive ({}). It may have \
-                         been done or not: look before you say which, and don't call {} again for \
-                         it unless it's clear that it wasn't.",
+                        "The person said yes, and then no answer Trek could read came from {} \
+                         ({}). It may have been done or not: look before you say which, and don't \
+                         call {} again for it unless it's clear that it wasn't.",
                         self.from,
                         words.trim_end_matches('.'),
                         self.tool
@@ -180,7 +195,7 @@ impl Person {
                 Err(failed) => return Came::Server(Err(failed.words)),
             };
         }
-        Came::Trek(self.undone(&format!("{} kept asking", self.from)))
+        Came::Trek(format!("{} kept asking. {PERHAPS}", self.from))
     }
 
     /// Put each of `asks` to the person: what they said to all of them, or the words for the
@@ -215,8 +230,10 @@ impl Person {
         for (name, form) in forms {
             let (tx, rx) = async_channel::bounded(1);
             let person = self.clone();
-            self.main(move |ws, cx| ws.server_asks(person, form, tx, cx))
-                .await;
+            let up = self.main(move |ws, cx| ws.server_asks(person, form, tx, cx));
+            if let Some(Err(why)) = up.await {
+                return Err(why);
+            }
             match rx.recv().await {
                 Ok(Told::Answer(answer)) => said.push((name, answer)),
                 Ok(Told::No) => {
@@ -238,14 +255,15 @@ impl Person {
     }
 
     fn undone(&self, why: &str) -> String {
-        format!("{why}. Nothing was done.")
+        format!("{why}. {UNDONE}")
     }
 
     /// The call is over: its answer goes back by the call if that's still open, else in a
     /// message. With no question asked, it's an answer like any other.
     pub(super) async fn finish(self, answer: Result<Value, String>) {
         let Person { call, reply, .. } = &self;
-        let open = match self.asked.load(Ordering::Relaxed) {
+        let asked = self.asked.load(Ordering::Relaxed);
+        let open = match asked {
             false => true,
             true => {
                 let call = *call;
@@ -261,17 +279,33 @@ impl Person {
         };
         let mut heard = false;
         if open && !reply.is_closed() {
+            let mut whole = true;
             let packed = match answer.clone() {
                 Ok(answer) => tokio::task::spawn_blocking(move || {
                     trek_ipc::remote::pack(answer, &super::mcp::answers_dir())
                 })
                 .await
-                .unwrap_or_else(|e| Err(e.to_string())),
+                .unwrap_or_else(|e| Err(e.to_string()))
+                .map_err(|e| {
+                    whole = !asked;
+                    match asked {
+                        // It's done, whatever became of the words for it.
+                        true => format!(
+                            "{} answered, and Trek couldn't pass its answer on here ({e}). Don't \
+                             call {} again for it: Trek tells you in a message what came of it.",
+                            self.from, self.tool
+                        ),
+                        false => e,
+                    }
+                }),
                 Err(e) => Err(e),
             };
-            heard = reply.try_send(Reply::Done(packed)).is_ok();
+            heard = match asked {
+                true => Reply::done_for_sure(reply, packed).await && whole,
+                false => reply.try_send(Reply::Done(packed)).is_ok(),
+            };
         }
-        if self.asked.load(Ordering::Relaxed) {
+        if asked {
             let call = *call;
             self.main(move |ws, cx| ws.server_call_over(call, answer, heard, cx))
                 .await;
@@ -342,11 +376,14 @@ impl Workspace {
             arguments: arguments.clone(),
             from: listed.unwrap_or_else(|| config.name.clone()),
             account,
+            url: config.url.clone(),
+            stops: self.server_stops.get(thread).copied().unwrap_or(0),
             began: Instant::now(),
             waits_out: waits_out(agent),
             reply,
             then: self.server_then.clone()?,
             asked: Default::default(),
+            said_yes: Default::default(),
         })
     }
 
@@ -356,15 +393,19 @@ impl Workspace {
         &self,
         thread: &str,
         server: &str,
+        url: &Option<String>,
         tool: &str,
         arguments: &Value,
     ) -> Option<String> {
         self.server_calls
             .values()
+            // One whose answer is on its way back asks nothing more: its agent may have that.
+            .filter(|c| c.late || !c.over)
             .map(|c| (&c.person, c))
             .find(|(p, _)| {
                 p.thread == thread
                     && p.server == server
+                    && p.url == *url
                     && p.tool == tool
                     && p.arguments == *arguments
             })
@@ -381,32 +422,50 @@ impl Workspace {
             })
     }
 
-    /// Put `form` up in its thread. `told` hears how it ended.
+    /// Whether what comes of a call in thread `id` is still to reach it in a message.
+    pub(super) fn server_call_reports(&self, id: &str) -> bool {
+        (self.server_calls.values())
+            .any(|c| c.person.thread == id && c.late && !self.stopped(&c.person))
+    }
+
+    /// Put `form` up in its thread. `told` hears how it ended. `Err`: it isn't put up, as the very
+    /// same call came in with this one, and its question is up already.
     fn server_asks(
         &mut self,
         person: Person,
         form: ServerForm,
         told: async_channel::Sender<Told>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Result<(), String> {
         let (call, thread) = (person.call, person.thread.clone());
-        let late = self.server_calls.get(&call).is_some_and(|c| c.late);
-        let here = self.live.contains_key(&thread)
-            && self
-                .thread(&thread)
-                .is_some_and(|t| t.archived_at.is_none());
-        // The agent gave up on the call meanwhile (its turn was stopped).
-        if !here || (!late && person.reply.is_closed()) {
+        let before = self.server_calls.get(&call);
+        let late = before.is_some_and(|c| c.late);
+        let here = self.live.contains_key(&thread) && !self.thread_gone(&thread);
+        // Stopped, or the agent gave up on the call meanwhile.
+        if !here || self.stopped(&person) || (!late && person.reply.is_closed()) {
             let _ = told.try_send(Told::Gone);
-            return;
+            return Ok(());
+        }
+        if before.is_none()
+            && let Some(why) = self.already_asked(
+                &thread,
+                &person.server,
+                &person.url,
+                &person.tool,
+                &person.arguments,
+            )
+        {
+            return Err(why);
         }
         let request_id = super::permission_requests::new_id(ASK_PREFIX);
         let first = !person.asked.swap(true, Ordering::Relaxed);
         // What the agent hears if Trek closes now.
-        self.hold_word(
-            &person,
-            "Trek closed before the person answered. Nothing was done.",
-        );
+        let after = match person.said_yes.load(Ordering::Relaxed) {
+            true => PERHAPS,
+            false => UNDONE,
+        };
+        let closed = format!("Trek closed before the person answered. {after}");
+        let _ = self.hold_word(&person, &closed);
         if first {
             let _ = person.reply.try_send(Reply::WaitingOnPerson);
             self.watch_caller(&person, cx);
@@ -418,9 +477,7 @@ impl Workspace {
                 person,
                 card: None,
                 late: false,
-                sent: false,
                 over: false,
-                stopped: false,
             })
             .card = Some((request_id.clone(), told));
         let prompt = Prompt::Server(form);
@@ -447,6 +504,16 @@ impl Workspace {
             button: None,
         });
         cx.notify();
+        Ok(())
+    }
+
+    /// Whether the thread was stopped since the call came in.
+    fn stopped(&self, person: &Person) -> bool {
+        self.server_stops.get(&person.thread).copied().unwrap_or(0) != person.stops
+    }
+
+    fn thread_gone(&self, id: &str) -> bool {
+        (self.thread(id)).is_none_or(|t| t.archived_at.is_some())
     }
 
     /// `server-ask-demo`: `form`'s card in `thread`, with no server behind it.
@@ -466,7 +533,14 @@ impl Workspace {
             ..person
         };
         let (told, answer) = async_channel::bounded(1);
-        self.server_asks(person.clone(), form, told, cx);
+        (self.server_asks(person.clone(), form, told, cx)).map_err(anyhow::Error::msg)?;
+        trek_core::runtime().spawn(async move {
+            while let Ok(said) = agent.recv().await {
+                if let Reply::DoneForSure(_, written) = said {
+                    written.yes();
+                }
+            }
+        });
         trek_core::runtime().spawn(async move {
             let words = match answer.recv().await {
                 Ok(Told::Answer(_)) => "The person answered.",
@@ -474,7 +548,6 @@ impl Workspace {
             };
             let said = json!({ "content": [{ "type": "text", "text": words }] });
             person.finish(Ok(said)).await;
-            drop(agent);
         });
         Ok(())
     }
@@ -509,7 +582,7 @@ impl Workspace {
             return;
         };
         let p = &c.person;
-        let words = match c.sent {
+        let words = match p.said_yes.load(Ordering::Relaxed) {
             true => format!(
                 "The person said yes to {}, and it hasn't answered yet. Don't call {} again for \
                  it: Trek tells you in a message what came of it.",
@@ -616,12 +689,11 @@ impl Workspace {
     /// Thread `id` is stopped: what servers ask in it goes, and nothing is done. What was already
     /// said yes to is on its way and can't be called back; its answer wakes nobody.
     pub(super) fn stop_server_asks(&mut self, id: &str, cx: &mut Context<Self>) {
-        let calls: Vec<u64> = (self.server_calls.iter_mut())
+        // A call still with its server for the first time is stopped too.
+        *self.server_stops.entry(id.to_string()).or_default() += 1;
+        let calls: Vec<u64> = (self.server_calls.iter())
             .filter(|(_, c)| c.person.thread == id)
-            .map(|(call, c)| {
-                c.stopped = true;
-                *call
-            })
+            .map(|(call, _)| *call)
             .collect();
         for call in calls {
             self.end_server_ask(call, Told::Gone, cx);
@@ -661,9 +733,13 @@ impl Workspace {
             c.person.from.clone(),
             c.person.label.clone(),
         );
+        let nothing = match c.person.said_yes.load(Ordering::Relaxed) {
+            true => "",
+            false => ", nothing done",
+        };
         let said = match how {
             Told::No => Some(format!(
-                "{from} asked before “{tool}”: not answered, nothing done"
+                "{from} asked before “{tool}”: not answered{nothing}"
             )),
             _ => None,
         };
@@ -710,20 +786,28 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The person's yes is about to be sent. `Err`: it isn't, as the connection, its account or
-    /// what it may be used for went while the card was up.
+    /// The person's yes is about to be sent. `Err`: it isn't, as the thread was stopped or went
+    /// since, or the connection, its address, its account or what it may be used for did while
+    /// the card was up; or as Trek can't write down that it may be done.
     fn server_call_goes(&mut self, call: u64) -> Result<(), String> {
-        let Some(person) = self.server_calls.get(&call).map(|c| c.person.clone()) else {
+        let Some(c) = self.server_calls.get(&call) else {
             return Err("Nothing was done.".into());
         };
+        let person = c.person.clone();
         let Person {
             thread,
             server,
             tool,
             from,
             account,
+            url,
             ..
         } = &person;
+        if self.stopped(&person) || self.thread_gone(thread) {
+            return Err(format!(
+                "The person stopped it before their answer went to {from}. Nothing was done."
+            ));
+        }
         let on = (self.settings.tools.mcp_servers.iter())
             .find(|s| s.name == *server)
             .filter(|s| self.for_agents(s) && s.tool_on(tool));
@@ -732,6 +816,12 @@ impl Workspace {
                 "{from}, or its {tool}, was switched off while the question waited. Nothing was done."
             ));
         };
+        if on.url != *url {
+            return Err(format!(
+                "{from}'s address was changed while the question waited, and the yes was for the \
+                 one that asked. Nothing was done."
+            ));
+        }
         // Its token is looked up as it's sent: the yes was for the account the card named.
         let now = account_of(on);
         let same = |a: &Option<String>| a.as_deref().map(str::to_lowercase);
@@ -751,14 +841,15 @@ impl Workspace {
                 b.name
             ));
         }
-        self.hold_word(
-            &person,
-            "The person answered, and Trek closed before the server did. It may have been done \
-             or not: look before you say which.",
-        );
-        if let Some(c) = self.server_calls.get_mut(&call) {
-            c.sent = true;
+        let maybe = "The person answered, and Trek closed before the server did. It may have been \
+                     done or not: look before you say which.";
+        if let (_, Err(e)) = self.hold_word(&person, maybe) {
+            return Err(format!(
+                "The person said yes, and it wasn't sent to {from}: Trek couldn't write down that \
+                 it was about to be ({e}). Nothing was done."
+            ));
         }
+        person.said_yes.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -775,13 +866,12 @@ impl Workspace {
             return;
         };
         let thread = c.person.thread.clone();
-        let gone = (self.thread(&thread)).is_none_or(|t| t.archived_at.is_some());
-        if heard || gone {
+        if heard || self.thread_gone(&thread) {
             let _ = self.store.drop_report(&c.person.word_id());
             return;
         }
-        let report = self.hold_word(&c.person, &in_words(&answer));
-        match c.stopped {
+        let (report, _) = self.hold_word(&c.person, &in_words(&answer));
+        match self.stopped(&c.person) {
             // They stopped it: it hears once they've written to it again.
             true => self.parked.entry(thread).or_default().push(report),
             false => {
@@ -792,8 +882,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Keep `words` for the agent whose call it was, in the store until it has heard.
-    fn hold_word(&self, person: &Person, words: &str) -> Report {
+    /// Keep `words` for the agent whose call it was, in the store until it has heard; and whether
+    /// they could be.
+    fn hold_word(&self, person: &Person, words: &str) -> (Report, anyhow::Result<()>) {
         let report = Report {
             id: person.word_id(),
             title: person.tool.clone(),
@@ -804,10 +895,11 @@ impl Workspace {
             outcome: Outcome::Done(words.to_string()),
             thread: Some(trek_core::orchestrate::A_SERVER.into()),
         };
-        if let Err(e) = self.store.hold_report(&person.thread, &report) {
+        let kept = self.store.hold_report(&person.thread, &report);
+        if let Err(e) = &kept {
             tracing::warn!("keep word of a server's question: {e:#}");
         }
-        report
+        (report, kept)
     }
 }
 

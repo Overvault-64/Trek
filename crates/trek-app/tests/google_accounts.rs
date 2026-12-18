@@ -1948,7 +1948,7 @@ fn a_sign_in_on_the_phone_can_end_early_or_start_over() {
 fn a_sign_in_on_the_phone_is_its_own() {
     let _one = alone();
     run(async |cx| {
-        let _google = Google::open();
+        let google = Google::open();
         let trek = common::open(cx);
         use tr::ConnectionActionRequest as A;
         use tr::PhoneSignInRequest as P;
@@ -1980,17 +1980,19 @@ fn a_sign_in_on_the_phone_is_its_own() {
         let done = finish(&trek, cx, page.attempt, answer_as(&page, MAYA, &[])).await;
         assert_eq!(done.unwrap().why, None, "the one under way goes on");
 
-        // Given up here with the phone's code on its way.
+        // Given up here with the phone's code on its way: Google says nothing of the code until
+        // it has been, or on a busy machine the sign-in is over first.
         let page = begin(&trek, cx, again()).await.page.unwrap();
-        let rx = ask(
-            &trek,
-            cx,
-            P::Finish {
+        let rx = {
+            let _google_waits = google.books();
+            let finish = P::Finish {
                 attempt: page.attempt,
                 answer: answer_as(&page, MAYA, &[]),
-            },
-        );
-        trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("gmail", cx));
+            };
+            let rx = ask(&trek, cx, finish);
+            trek.update(cx, |ws, cx| ws.cancel_mcp_sign_in("gmail", cx));
+            rx
+        };
         let said = heard(&trek, cx, rx).await.unwrap();
         assert_eq!(said.why.as_deref(), Some("The sign-in was cancelled."));
 

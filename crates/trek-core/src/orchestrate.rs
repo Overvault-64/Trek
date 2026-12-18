@@ -260,7 +260,10 @@ pub fn wake_text(reports: &[Report]) -> String {
             let r = &r.quoted();
             if r.thread.as_deref() == Some(A_SERVER) {
                 let said = match &r.outcome {
-                    Outcome::Done(t) | Outcome::Failed(t) => cap(t, WAKE_CAP, ""),
+                    // No tool has the rest, so it's as much as a sub-agent's whole answer may be.
+                    Outcome::Done(t) | Outcome::Failed(t) => {
+                        cap(t, RESULT_CAP, "That's the start of it. Trek didn't keep the rest.")
+                    }
                     Outcome::Cancelled => "Nothing was done.".into(),
                 };
                 return format!(
@@ -1010,6 +1013,17 @@ mod tests {
         assert!(
             big.len() < WAKE_CAP + 300 && big.contains("Call task_result"),
             "capped"
+        );
+        // What a server answered can't be read anywhere else: more of it, and it says it's cut.
+        let server = wake_text(&[Report {
+            outcome: Outcome::Done("x ".repeat(10_000)),
+            thread: Some(A_SERVER.into()),
+            ..reports[0].clone()
+        }]);
+        assert!(
+            server.len() > RESULT_CAP && server.contains("didn't keep the rest"),
+            "{}",
+            server.len()
         );
         assert!(!is_wake("hello [Trek] "));
         assert!(!is_thread_wake(&one));

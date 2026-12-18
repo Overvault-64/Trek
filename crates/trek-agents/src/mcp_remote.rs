@@ -95,24 +95,6 @@ pub struct Failed {
     pub unsure: bool,
 }
 
-impl From<Failure> for Failed {
-    fn from(f: Failure) -> Self {
-        Failed {
-            words: f.words,
-            unsure: f.unsure,
-        }
-    }
-}
-
-impl From<String> for Failed {
-    fn from(words: String) -> Self {
-        Failed {
-            words,
-            unsure: false,
-        }
-    }
-}
-
 /// The session kept with each server, by its name and address.
 fn conns() -> std::sync::MutexGuard<'static, HashMap<(String, String), Arc<Conn>>> {
     static CONNS: std::sync::LazyLock<Mutex<HashMap<(String, String), Arc<Conn>>>> =
@@ -352,10 +334,20 @@ fn read(result: Value) -> Result<Option<Answer>, String> {
 
 /// One `tools/call`, followed for as long as the server says only "again".
 async fn called(target: &Target, mut params: Value, way: Way) -> Result<Answer, Failed> {
+    // With the person's yes at the server, only its own refusal says that nothing was done.
+    let answering = way == Way::Answering;
     for again in 1..=AGAIN_MAX {
-        let result = ask(target, "tools/call", params.clone(), CALL_TIMEOUT, way).await?;
+        let result = ask(target, "tools/call", params.clone(), CALL_TIMEOUT, way).await;
+        let result = result.map_err(|f| Failed {
+            unsure: f.unsure || (answering && again > 1 && f.code.is_none()),
+            words: f.words,
+        })?;
         let state = result["requestState"].clone();
-        if let Some(answer) = read(result)? {
+        let read = read(result).map_err(|words| Failed {
+            words,
+            unsure: answering,
+        })?;
+        if let Some(answer) = read {
             return Ok(answer);
         }
         // What was said is in its note by now; only that goes back.
@@ -719,6 +711,24 @@ mod tests {
             Answer::Done(v) => v["content"][0]["text"].as_str().unwrap().to_string(),
             asks => panic!("it still asks: {asks:?}"),
         }
+    }
+
+    /// With the yes at the server, an answer that can't be read says nothing of what was done.
+    #[tokio::test]
+    async fn an_answer_nobody_can_read_leaves_it_open_what_was_done() {
+        let server = Asking::open(Speaks::Both);
+        let t = at("odd", &server);
+        let asked = asks(begin(&t, "odd_answer", json!({})).await.unwrap());
+        let said = pick("approval_choice", "ALLOW_ONCE");
+        let failed = (resume(&t, "odd_answer", json!({}), &asked, said).await).unwrap_err();
+        assert!(failed.unsure && failed.words.contains("doesn't know"));
+        assert_eq!(server.done(), ["odd_answer -"]);
+        // Its own refusal says so.
+        let failed = resume(&t, "odd_answer", json!({}), &asked, vec![]).await;
+        assert!(matches!(failed, Ok(Answer::Asks(_))), "{failed:?}");
+        server.books().trips_over_modern = true;
+        let failed = (resume(&t, "odd_answer", json!({}), &asked, vec![]).await).unwrap_err();
+        assert!(!failed.unsure, "{failed:?}");
     }
 
     /// A server that wants a person's yes: its refusal is learnt from, its question comes back,

@@ -2652,6 +2652,8 @@ pub struct Workspace {
     /// those that have asked the person something, by their number.
     server_then: Option<async_channel::Sender<server_asks::Then>>,
     server_calls: HashMap<u64, server_asks::ServerCall>,
+    /// How often each thread was stopped: a call from before doesn't ask after.
+    server_stops: HashMap<String, u64>,
     /// Sub-agents started this run, by thread id (`workspace::orchestrate`).
     pub delegations: HashMap<String, orchestrate::Delegation>,
     /// Sub-agents' reports for parents that haven't heard them yet (kept in the store too).
@@ -3155,6 +3157,7 @@ impl Workspace {
             _ipc_calls: None,
             server_then: None,
             server_calls: HashMap::new(),
+            server_stops: HashMap::new(),
             delegations: HashMap::new(),
             wakes: HashMap::new(),
             parked: HashMap::new(),
