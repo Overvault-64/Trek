@@ -138,15 +138,13 @@ impl Workspace {
             .cloned()
     }
 
-    /// With nowhere to write them: why, for Settings.
+    /// With nowhere to write them: why, and what would change it, for Settings (after its own
+    /// "Only a model on this computer writes it, and none can yet.").
     pub fn predictions_off_because(&self) -> Option<String> {
         if self.prediction_source().is_some() {
             return None;
         }
-        let here = crate::words::words().this_computer;
-        let server = format!(
-            "A model server on {here} works too: start Ollama, LM Studio or llama.cpp and Trek uses a model it serves."
-        );
+        let server = "start Ollama, LM Studio or llama.cpp and Trek uses a model it serves.";
         #[cfg(target_os = "macos")]
         {
             let why = match &self.predicting.on_device {
@@ -156,13 +154,11 @@ impl Workspace {
                     .why()
                     .unwrap_or_default(),
             };
-            Some(format!("{why} {server}"))
+            Some(format!("{why} A model server works too: {server}"))
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Some(format!(
-                "Predictions are written by a model on {here}, and none is running. {server}"
-            ))
+            Some(format!("To have one, {server}"))
         }
     }
 

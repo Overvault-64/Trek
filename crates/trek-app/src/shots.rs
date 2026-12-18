@@ -3751,7 +3751,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     } else {
                         composer.text(cx)
                     };
-                    anyhow::ensure!(is == rest, "predict {sub} {rest:?}: it's {is:?}");
+                    // A command's words carry no space before or after them, and a sentence's
+                    // rest starts with one.
+                    anyhow::ensure!(is.trim() == rest, "predict {sub} {rest:?}: it's {is:?}");
                     Ok(())
                 })??;
             }
