@@ -575,7 +575,9 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Not `super::*`: that brings gpui's `test` attribute in over the built-in one.
+    use super::{first_word, wrap};
+    use gpui_kit::{Pixels, px};
 
     /// Ten points a character.
     fn fits(text: &str, width: Pixels) -> usize {

@@ -308,7 +308,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{is_here, writes_here};
 
     #[test]
     fn only_this_computer_s_own_addresses_are_here() {
