@@ -289,11 +289,17 @@ async fn read_frame<R: tokio::io::AsyncBufRead + Unpin>(
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "frame isn't UTF-8"))
 }
 
-async fn write(
-    w: &mut tokio::io::WriteHalf<trek_ipc::server::Stream>,
-    v: &Value,
-) -> std::io::Result<()> {
+async fn write<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, v: &Value) -> std::io::Result<()> {
     w.write_all(trek_ipc::encode(v).as_bytes()).await
+}
+
+/// Writes an answer that has to arrive: whether its caller took all of it within
+/// [`TAKEN_WITHIN`]. One that's there and doesn't read isn't waited for any longer.
+async fn hand_over<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, frame: &Value) -> bool {
+    matches!(
+        tokio::time::timeout(TAKEN_WITHIN, write(w, frame)).await,
+        Ok(Ok(()))
+    )
 }
 
 /// One connection: the hello, then requests one at a time.
@@ -490,17 +496,16 @@ async fn serve(
             return;
         }
         let frame = trek_ipc::reply(&id, answer);
-        let writing = write(&mut w, &frame);
         let Some(written) = written else {
-            if writing.await.is_err() {
+            if write(&mut w, &frame).await.is_err() {
                 return;
             }
             continue;
         };
-        match tokio::time::timeout(TAKEN_WITHIN, writing).await {
-            Ok(Ok(())) => written.yes(),
-            _ => return,
+        if !hand_over(&mut w, &frame).await {
+            return;
         }
+        written.yes();
     }
 }
 
@@ -850,23 +855,56 @@ mod tests {
         assert!(caller.join().unwrap().is_err());
         std::thread::sleep(Duration::from_millis(200));
         assert!(!answered(call.reply), "nobody was there to read it");
-        // There, and not reading: an answer longer than the socket holds.
-        use std::io::Write as _;
-        let mut s = trek_ipc::Stream::connect(&server.path).unwrap();
-        s.write_all(trek_ipc::encode(&trek_ipc::hello(&server.token, &key)).as_bytes())
-            .unwrap();
-        s.write_all(b"{\"id\":1,\"method\":\"remote_call\"}\n")
-            .unwrap();
-        let call = calls.recv_blocking().unwrap();
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let long = json!("x".repeat(trek_ipc::MAX_FRAME - 100));
-        assert!(!rt.block_on(Reply::done_for_sure(&call.reply, Ok(long))));
-        drop(s);
+        // There, and not reading: an answer longer than the socket holds. A Windows pipe takes any
+        // one write whole, read or not, so this is for sockets; what's the same on every system is
+        // in `a_caller_that_doesnt_read_isnt_waited_for`.
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            let mut s = trek_ipc::Stream::connect(&server.path).unwrap();
+            s.write_all(trek_ipc::encode(&trek_ipc::hello(&server.token, &key)).as_bytes())
+                .unwrap();
+            s.write_all(b"{\"id\":1,\"method\":\"remote_call\"}\n")
+                .unwrap();
+            let call = calls.recv_blocking().unwrap();
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let long = json!("x".repeat(trek_ipc::MAX_FRAME - 100));
+            assert!(!rt.block_on(Reply::done_for_sure(&call.reply, Ok(long))));
+            drop(s);
+        }
         // Taken, and dropped before it was written.
         let (reply, rx) = async_channel::unbounded();
         let taken = std::thread::spawn(move || drop(rx.recv_blocking().unwrap()));
         assert!(!answered(reply));
         taken.join().unwrap();
+    }
+
+    /// An answer that has to arrive waits for a caller that reads slowly, and not for one that
+    /// doesn't read at all: that one is given up at the deadline, and the answer counts as not
+    /// delivered.
+    #[test]
+    fn a_caller_that_doesnt_read_isnt_waited_for() {
+        use tokio::io::AsyncReadExt as _;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let answer = trek_ipc::reply(&json!(1), Ok(json!("x".repeat(4096))));
+        rt.block_on(async {
+            // It holds 64 bytes, as a socket or a pipe holds only so much unread.
+            let (mut trek, mut caller) = tokio::io::duplex(64);
+            let reads = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let mut all = Vec::new();
+                caller.read_to_end(&mut all).await.unwrap();
+                all.len()
+            });
+            assert!(hand_over(&mut trek, &answer).await, "read late, and read");
+            drop(trek);
+            assert_eq!(reads.await.unwrap(), trek_ipc::encode(&answer).len());
+
+            let (mut trek, _there_and_not_reading) = tokio::io::duplex(64);
+            let started = std::time::Instant::now();
+            assert!(!hand_over(&mut trek, &answer).await);
+            assert!(started.elapsed() >= TAKEN_WITHIN, "not before the deadline");
+        });
     }
 
     #[test]

@@ -17,7 +17,7 @@ export function findChrome() {
 
 /** Chrome started with a profile of its own: its process, the profile's folder and the address of its
  * DevTools socket. On a busy machine it may quit as it starts, so it's started up to three times. */
-async function start(path) {
+export async function start(path) {
   for (let tries = 1; ; tries++) {
     const profile = mkdtempSync(join(tmpdir(), 'trek-site-test-'));
     const child = spawn(path, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
