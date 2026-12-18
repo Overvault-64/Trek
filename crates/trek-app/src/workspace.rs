@@ -4610,6 +4610,10 @@ impl Workspace {
                 let _ = tx.try_send(Command::Shutdown);
             }
             self.live.remove(tid);
+            // Nothing reads what was sent into its turn now.
+            if let Some(ipc) = &self.ipc {
+                ipc.user_wrote(tid, false);
+            }
         }
         let _ = self.store.archive_project_threads(id);
         self.settings.user_projects.retain(|p| *p != key);
@@ -10582,6 +10586,9 @@ impl Workspace {
             // worktree gone.
             if let Some(project) = self.project_dir(t).filter(|p| in_repo(Some(p))) {
                 refs.insert((t.id.clone(), project));
+            }
+            if let Some(ipc) = &self.ipc {
+                ipc.user_wrote(&t.id, false);
             }
             if let Some(live) = self.live.remove(&t.id) {
                 live.git_guard

@@ -1098,6 +1098,9 @@ struct Turns {
     /// The user wanted an unread message read now, so the step was stopped: the turn goes on
     /// with the message once that step's result is in.
     read_now: bool,
+    /// The step was stopped by an older Claude Code, which may have dropped what it hadn't
+    /// read with it: written again if it isn't taken in soon (`again`).
+    resend: bool,
     /// A result held back for unread messages: when to stop waiting for Claude to take them in
     /// (they may never come, and the turn mustn't hang).
     waiting: Option<tokio::time::Instant>,
@@ -1138,6 +1141,8 @@ struct Unread {
     mid_turn: bool,
     /// The id it was sent with, to ask for it by.
     uuid: String,
+    /// The line written for it, for a Claude Code that may have to be told again.
+    line: Value,
 }
 
 /// An id for a message, in the form Claude Code takes one.
@@ -1321,6 +1326,9 @@ const STOPPED_BY_CLAUDE: &str = "The user doesn't want to proceed with this tool
 /// How long a held result waits for Claude to start on the messages after it. It starts within
 /// a fraction of a second.
 const STEER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long an older Claude Code has to show it kept a message through the stop made for it,
+/// before it's told again.
+const KEPT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Each Claude session's running per-model totals (`Turns::models`) as its last `result` left
 /// them, one small file per session under Trek's data folder. A resumed process starts from
@@ -1436,9 +1444,38 @@ impl Turns {
                 text: text.to_string(),
                 mid_turn,
                 uuid: uuid.clone(),
+                line: Value::Null,
             });
         }
         uuid
+    }
+
+    /// `line` is what went to Claude for the message of its `uuid`.
+    fn wrote(&mut self, line: &Value) {
+        if let Some(m) = self
+            .unread
+            .iter_mut()
+            .find(|m| line["uuid"] == m.uuid.as_str())
+        {
+            m.line = line.clone();
+        }
+    }
+
+    /// What to write again, the held result's time being up: the messages an older Claude Code
+    /// didn't go on to after its step was stopped. Once; then it's waited for as before.
+    fn again(&mut self) -> Vec<Value> {
+        if self.waiting.is_none() || !std::mem::take(&mut self.resend) {
+            return vec![];
+        }
+        self.waiting = Some(tokio::time::Instant::now() + STEER_WAIT);
+        (self.unread.iter_mut())
+            .filter(|m| m.mid_turn && !m.line.is_null())
+            .map(|m| {
+                m.uuid = message_id();
+                m.line["uuid"] = json!(m.uuid);
+                m.line.clone()
+            })
+            .collect()
     }
 
     /// The first message sent mid-turn that Claude hasn't read.
@@ -1449,10 +1486,13 @@ impl Turns {
     /// What to ask so that a message behind a running step is read and the step goes on: that it
     /// moves to the background, as Ctrl+B has it in Claude Code's own window. The command or the
     /// sub-agent isn't touched, so it's safe whatever it's doing; Claude is told where its output
-    /// goes, and hears when it ends. An MCP call can't be moved, nor a call still waiting for the
-    /// user's yes: those answer no, and are asked again while the message waits.
-    fn make_way(&mut self, ctl: &mut Control) -> Vec<Value> {
-        if self.cant_move || self.waits().is_none() {
+    /// goes, and hears when it ends. An MCP call can't be moved: it answers no, and is asked again
+    /// while the message waits.
+    ///
+    /// Nothing is asked while Claude waits for the user's answer (`pending`): a call that hasn't
+    /// had their yes must not be moved on without it.
+    fn make_way(&mut self, ctl: &mut Control, pending: &HashMap<String, Value>) -> Vec<Value> {
+        if self.cant_move || self.waits().is_none() || !pending.is_empty() {
             return vec![];
         }
         let steps: Vec<String> = self
@@ -1481,10 +1521,13 @@ impl Turns {
         }
         if answer["subtype"] == "error" {
             tracing::debug!(
-                "claude can't move a step to the background: {}",
+                "claude didn't move a step to the background: {}",
                 answer["error"]
             );
-            self.cant_move = true;
+            // Only one without the request is never asked again. Any other refusal is of that
+            // step, then: it's asked for again while the message waits.
+            let why = answer["error"].as_str().unwrap_or_default().to_lowercase();
+            self.cant_move |= why.contains("unsupported") || why.contains("unknown subtype");
         }
         true
     }
@@ -1861,7 +1904,9 @@ impl Turns {
                 self.unread.clear();
                 self.waiting = None;
             } else {
-                self.waiting = Some(tokio::time::Instant::now() + STEER_WAIT);
+                self.resend = for_message && !self.sends_now;
+                let wait = if self.resend { KEPT_WAIT } else { STEER_WAIT };
+                self.waiting = Some(tokio::time::Instant::now() + wait);
                 out.retain(|e| !matches!(e, AgentEvent::TurnComplete { .. }));
             }
         }
@@ -2170,6 +2215,7 @@ pub async fn run(
                             let _ = events.send(AgentEvent::Notice(e)).await;
                         }
                         msg["uuid"] = json!(turns.sent(&text, mid_turn));
+                        turns.wrote(&msg);
                         write_line(&mut cli.stdin, &msg).await?;
                     }
                     Command::Interrupt => {
@@ -2186,7 +2232,7 @@ pub async fn run(
                         }
                     }
                     Command::MakeWay => {
-                        for msg in turns.make_way(&mut ctl) {
+                        for msg in turns.make_way(&mut ctl, &pending) {
                             write_line(&mut cli.stdin, &msg).await?;
                         }
                     }
@@ -2243,7 +2289,11 @@ pub async fn run(
                 }
             }
             _ = tokio::time::sleep_until(turns.waiting.unwrap_or_else(tokio::time::Instant::now)), if turns.waiting.is_some() => {
-                if let Some(out) = turns.give_up() {
+                let again = turns.again();
+                for msg in &again {
+                    write_line(&mut cli.stdin, msg).await?;
+                }
+                if again.is_empty() && let Some(out) = turns.give_up() {
                     in_turn = false;
                     for ev in out {
                         if events.send(ev).await.is_err() {
@@ -4050,10 +4100,21 @@ mod tests {
             ("toolu_3", "Agent"),
         ]);
         turns.step(&running, &mut pending, &mut streamed);
-        assert!(turns.make_way(&mut ctl).is_empty(), "nobody is waiting");
+        assert!(
+            turns.make_way(&mut ctl, &pending).is_empty(),
+            "nobody is waiting"
+        );
 
         turns.sent("what's the time?", true);
-        let asked = turns.make_way(&mut ctl);
+        // Not while one of them waits for the user's yes.
+        let card = json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_1","input":{"command":"rm -rf build"}}});
+        turns.step(&card, &mut pending, &mut streamed);
+        assert!(
+            turns.make_way(&mut ctl, &pending).is_empty(),
+            "a card is up"
+        );
+        pending.clear();
+        let asked = turns.make_way(&mut ctl, &pending);
         let what: Vec<(&str, &str)> = asked
             .iter()
             .map(|r| {
@@ -4072,12 +4133,15 @@ mod tests {
                 ("background_tasks", "toolu_3")
             ]
         );
-        assert!(turns.make_way(&mut ctl).is_empty(), "asked already");
+        assert!(
+            turns.make_way(&mut ctl, &pending).is_empty(),
+            "asked already"
+        );
         // It couldn't be moved yet (a command takes seconds to get that far): asked again.
         let id = |r: &Value| r["request_id"].as_str().unwrap().to_string();
         let no = json!({"subtype":"success","response":{"backgrounded":false}});
         assert!(turns.made_way(&id(&asked[0]), &no));
-        let again = turns.make_way(&mut ctl);
+        let again = turns.make_way(&mut ctl, &pending);
         assert_eq!(again.len(), 1);
         assert_eq!(again[0]["request"]["tool_use_id"], "toolu_1");
         assert!(
@@ -4092,18 +4156,28 @@ mod tests {
             turns.step(&echo, &mut pending, &mut streamed),
             [AgentEvent::Read("what's the time?".into())]
         );
-        assert!(turns.make_way(&mut ctl).is_empty(), "nothing waits");
+        assert!(
+            turns.make_way(&mut ctl, &pending).is_empty(),
+            "nothing waits"
+        );
 
         // A Claude Code without the request is asked once.
         turns.sent("and now?", true);
         turns.step(&calls(&[("toolu_4", "Bash")]), &mut pending, &mut streamed);
         turns.moving.clear();
-        let asked = turns.make_way(&mut ctl);
+        let asked = turns.make_way(&mut ctl, &pending);
+        // An error about that one step isn't that: it's asked for again.
+        assert!(turns.made_way(
+            &id(&asked[0]),
+            &json!({"subtype":"error","error":"No running task for that tool_use_id"})
+        ));
+        let asked = turns.make_way(&mut ctl, &pending);
+        assert_eq!(asked.len(), 1);
         assert!(turns.made_way(
             &id(&asked[0]),
             &json!({"subtype":"error","error":"Unsupported control request subtype: background_tasks"})
         ));
-        assert!(turns.make_way(&mut ctl).is_empty());
+        assert!(turns.make_way(&mut ctl, &pending).is_empty());
     }
 
     #[test]
@@ -4128,6 +4202,8 @@ mod tests {
                 &mut streamed,
             );
             let uuid = turns.sent("what is 2+3?", true);
+            turns.wrote(&json!({"type":"user","uuid":uuid.clone(),"message":"what is 2+3?"}));
+            assert!(turns.again().is_empty(), "nothing is held yet");
             let asked = turns.read_now(&mut ctl).unwrap();
             assert_eq!(asked["request"]["subtype"], "interrupt");
             assert_eq!(asked["request"]["send_now"] == true, sends_now);
@@ -4149,6 +4225,17 @@ mod tests {
             let ev = turns.step(&stopped, &mut pending, &mut streamed);
             assert_eq!(turn_ends(&ev), 0, "{ev:?}");
             assert!(turns.waiting.is_some());
+            // An older one may have dropped it with the step: told again, once, if it doesn't
+            // go on to it.
+            let again = turns.again();
+            match sends_now {
+                true => assert!(again.is_empty()),
+                false => {
+                    assert_eq!(again[0]["message"], "what is 2+3?");
+                    assert_ne!(again[0]["uuid"], json!(uuid));
+                    assert!(turns.again().is_empty());
+                }
+            }
             turns.step(&init, &mut pending, &mut streamed);
             let ev = turns.step(&echo, &mut pending, &mut streamed);
             assert_eq!(ev, [AgentEvent::Read("what is 2+3?".into())]);

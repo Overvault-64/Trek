@@ -131,14 +131,29 @@ fn cut_for(steered: &Steered, thread: &str) -> bool {
 /// Once the user has written to `thread` (at once, if they have already).
 async fn user_wrote(steered: &Steered, thread: &str) {
     let mut seen = steered.subscribe();
-    let wrote = seen
-        .wait_for(|w| w.get(thread).is_some_and(|left| *left > 0))
-        .await
-        .is_ok();
-    if !wrote {
-        std::future::pending::<()>().await;
+    loop {
+        let wrote = seen
+            .wait_for(|w| w.get(thread).is_some_and(|left| *left > 0))
+            .await
+            .is_ok();
+        if !wrote {
+            std::future::pending::<()>().await;
+        }
+        // Another wait may have had the last of its cuts meanwhile, or it's been read.
+        if cut_for(steered, thread) {
+            return;
+        }
     }
-    cut_for(steered, thread);
+}
+
+/// What a browser wait answers when the message ends it: the answer already on its way, if one
+/// is (what it waited for, a refusal), else that it was cut. Closed, its worker ends the wait.
+fn queued_or_cut(replies: &async_channel::Receiver<Reply>) -> Reply {
+    replies.close();
+    match replies.try_recv() {
+        Ok(done @ (Reply::Done(_) | Reply::DoneForSure(..))) => done,
+        _ => Reply::Done(Ok(json!({ "text": trek_ipc::WAIT_CUT }))),
+    }
 }
 
 pub struct IpcServer {
@@ -504,9 +519,7 @@ async fn serve(
         let only_waits = method == "browser_wait";
         let first = tokio::select! {
             first = replies.recv() => first,
-            _ = user_wrote(&steered, &thread), if only_waits => {
-                Ok(Reply::Done(Ok(json!({ "text": trek_ipc::WAIT_CUT }))))
-            }
+            _ = user_wrote(&steered, &thread), if only_waits => Ok(queued_or_cut(&replies)),
         };
         let answer = match first {
             Ok(Reply::Done(result)) => result,
@@ -839,6 +852,25 @@ mod tests {
         assert!(!theirs.is_finished(), "another thread's goes on");
         assert!(!trek_ipc::UserWrote::new(Some(server.client(&other))).wrote());
         assert!(!trek_ipc::UserWrote::default().wrote(), "nobody to ask");
+    }
+
+    #[test]
+    fn a_cut_browser_wait_keeps_the_answer_that_was_on_its_way() {
+        let said = |reply| match reply {
+            Reply::Done(said) => said,
+            _ => panic!("not an answer"),
+        };
+        let (tx, rx) = async_channel::unbounded();
+        tx.try_send(Reply::Done(Err("Browser tools are off.".into())))
+            .unwrap();
+        assert_eq!(
+            said(queued_or_cut(&rx)),
+            Err("Browser tools are off.".into())
+        );
+        let (tx, rx) = async_channel::unbounded::<Reply>();
+        let cut = said(queued_or_cut(&rx)).unwrap();
+        assert_eq!(cut["text"], trek_ipc::WAIT_CUT);
+        assert!(tx.is_closed(), "its worker is told");
     }
 
     /// An agent that never reads the message isn't kept from waiting for ever.

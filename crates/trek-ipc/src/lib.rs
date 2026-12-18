@@ -358,6 +358,8 @@ pub const WAIT_CUT: &str = "The user has sent you a message, so this wait ended 
 pub struct UserWrote {
     trek: Option<Client>,
     conn: Option<Connection>,
+    /// After an ask that failed: when Trek is next asked.
+    not_before: Option<std::time::Instant>,
 }
 
 impl UserWrote {
@@ -366,9 +368,16 @@ impl UserWrote {
     /// How long Trek has to answer. It answers at once; a Trek that took the connection and says
     /// nothing mustn't hold a wait past its own end.
     const ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
+    /// How long after an ask that failed the next is made: a wait mustn't spend its time on a
+    /// Trek that isn't there, or that doesn't answer.
+    const AFTER_FAILING: std::time::Duration = std::time::Duration::from_secs(5);
 
     pub fn new(trek: Option<Client>) -> Self {
-        Self { trek, conn: None }
+        Self {
+            trek,
+            conn: None,
+            not_before: None,
+        }
     }
 
     pub fn from_env() -> Self {
@@ -376,9 +385,13 @@ impl UserWrote {
     }
 
     pub fn wrote(&mut self) -> bool {
-        let Some(trek) = self.trek.take() else {
+        let Some(trek) = self.trek.clone() else {
             return false;
         };
+        let now = std::time::Instant::now();
+        if self.not_before.is_some_and(|at| now < at) {
+            return false;
+        }
         let conn = self.conn.take();
         // Asked on a thread of its own, so that an answer that never comes can be given up on.
         let (said, hears) = std::sync::mpsc::channel();
@@ -387,16 +400,18 @@ impl UserWrote {
                 return;
             };
             let wrote = conn.call(USER_WROTE, &serde_json::json!({}));
-            let _ = said.send((trek, conn, wrote));
+            let _ = said.send((conn, wrote));
         });
         match hears.recv_timeout(Self::ANSWER) {
-            Ok((trek, conn, Ok(v))) => {
-                (self.trek, self.conn) = (Some(trek), Some(conn));
+            Ok((conn, Ok(v))) => {
+                self.conn = Some(conn);
                 v["wrote"] == Value::Bool(true)
             }
-            // It's asked once: a wait mustn't spend its time on a Trek that isn't there, or that
-            // doesn't answer.
-            _ => false,
+            // The connection is dropped, and another made later.
+            _ => {
+                self.not_before = Some(std::time::Instant::now() + Self::AFTER_FAILING);
+                false
+            }
         }
     }
 
@@ -955,5 +970,19 @@ mod tests {
                 .contains("isn't reachable")
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One ask that fails isn't the last: the watcher asks again, though not at once.
+    #[test]
+    fn a_failed_ask_doesnt_end_the_asking() {
+        let gone = Client {
+            socket: std::env::temp_dir().join("trek-nobody-there.sock"),
+            token: "t".into(),
+            session: "s".into(),
+        };
+        let mut asks = UserWrote::new(Some(gone));
+        assert!(!asks.wrote());
+        assert!(asks.trek.is_some(), "it gave up for good");
+        assert!(asks.not_before.is_some(), "it would ask again at once");
     }
 }

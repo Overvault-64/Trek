@@ -262,7 +262,7 @@ impl BrowserPanel {
                     paid: None,
                     asked: false,
                     refound: vec![],
-                    ends_unheard: false,
+                    ends_unheard: call.method == "browser_wait",
                     frame: None,
                     aimed: None,
                     limit: None,
@@ -568,7 +568,7 @@ struct Run<'a> {
     /// role and name (`agent.js`, `refind`).
     refound: Vec<String>,
     /// It's a wait: once nobody waits for its answer (`AgentCall::unheard`) it ends, also while
-    /// it lets a page finish loading (`check`). A script it has sent the page or a frame is
+    /// it gets its tab or lets a page finish loading (`check`). A script it has sent the page or a frame is
     /// waited for all the same: what follows its answer (`run_command`, `run_in_frames`) has to
     /// be done.
     ends_unheard: bool,
@@ -1657,6 +1657,7 @@ impl Run<'_> {
         let Some(id) = opened else { return Ok(()) };
         let started = Instant::now();
         while !self.tab_ids()?.contains(&id) {
+            self.check()?;
             if started.elapsed() > Duration::from_secs(10) {
                 return Err("The Browser couldn't open a tab in this bot's profile.".into());
             }
@@ -2411,7 +2412,6 @@ impl Run<'_> {
         if let Wait::For(d) = wait {
             while started.elapsed() < d {
                 self.check()?;
-                self.heard()?;
                 let left = d.saturating_sub(started.elapsed());
                 self.sleep(left.min(Duration::from_millis(250))).await;
             }
@@ -2450,7 +2450,6 @@ impl Run<'_> {
             ),
             Wait::For(_) => unreachable!(),
         };
-        self.ends_unheard = true;
         // A frame that's slow to answer is given what's left of the wait, not longer.
         self.limit = Some(started + within);
         loop {

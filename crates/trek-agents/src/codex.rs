@@ -1009,6 +1009,10 @@ struct Session {
     /// The turn last interrupted to have the messages in `steers` read: they start the next one,
     /// as the same turn to the user.
     cut_short: Option<String>,
+    /// The first of those, which the turn now starting was given: read once Codex has it.
+    handed: Option<Value>,
+    /// The last turn Codex said was over: what it had not taken in by then isn't in `steers`.
+    ended: Option<String>,
     calls: HashMap<i64, Call>,
     next_id: i64,
     /// Questions and approvals by Trek request id.
@@ -1106,6 +1110,8 @@ impl Session {
             stopped: None,
             after_stop: vec![],
             steers: vec![],
+            handed: None,
+            ended: None,
             cut_short: None,
             interrupt: false,
             calls: HashMap::new(),
@@ -1267,7 +1273,10 @@ impl Session {
         if self.cut_short.as_ref() == Some(&turn) {
             return;
         }
-        if let Some(at) = self.steers.iter().position(|s| *s == input) {
+        // Once its turn is over, one that reads the same is a later turn's.
+        if self.ended.as_ref() != Some(&turn)
+            && let Some(at) = self.steers.iter().position(|s| *s == input)
+        {
             self.steers.remove(at);
         }
         // It was stopped, rather: the message doesn't go on in whatever runs now.
@@ -1290,6 +1299,9 @@ impl Session {
     /// The turn has an id: send what was held for it.
     fn running(&mut self, id: String, out: &mut Out) {
         self.turn = Turn::Running(id.clone());
+        if let Some(first) = self.handed.take() {
+            out.events.push(AgentEvent::Read(whole_text(&first)));
+        }
         for input in std::mem::take(&mut self.held) {
             self.prompt(input, false, out);
         }
@@ -1531,7 +1543,8 @@ impl Session {
                 self.turn = Turn::Idle;
                 self.interrupt = false;
                 // Messages sent while the turn was starting were waiting for it: say which didn't go.
-                let unsent: Vec<String> = (self.held.drain(..))
+                let unsent: Vec<String> = (self.handed.take().into_iter())
+                    .chain(self.held.drain(..))
                     .chain(self.after_stop.drain(..))
                     .map(|i| input_text(&i))
                     .collect();
@@ -2004,6 +2017,7 @@ impl Session {
             _ => None,
         };
         self.turn_error = None;
+        self.ended = turn["id"].as_str().map(String::from);
         let steers = std::mem::take(&mut self.steers);
         // Cut short for messages the user wanted read now: the next turn starts with them, and to
         // the user it's the same one going on.
@@ -2060,9 +2074,10 @@ impl Session {
         }
         // Messages that missed this turn start the next one, and answer its plan.
         let mut late = std::mem::take(&mut self.after_turn);
+        // They're read as Codex takes each: the first as its turn begins (`running`), the rest
+        // steered into it.
         if goes_on {
-            out.events
-                .extend(steers.iter().map(|s| AgentEvent::Read(whole_text(s))));
+            self.handed = steers.first().cloned();
             late.splice(0..0, steers);
         }
         // Stopped, only what was sent since does.
@@ -4442,18 +4457,54 @@ mod tests {
         assert!(!stopped(&out) && !out.events.is_empty(), "{:?}", out.events);
         let out = s.incoming(&ended("interrupted"));
         assert_eq!(turn_completes(&out.events), 0, "{:?}", out.events);
-        assert!(
-            out.events
-                .contains(&AgentEvent::Read("what is 2+3?".into()))
-        );
+        let read = |out: &Out, text: &str| out.events.contains(&AgentEvent::Read(text.into()));
+        assert!(!read(&out, "what is 2+3?"), "Codex hasn't got it yet");
         assert_eq!(out.send[0]["method"], "turn/start");
         assert_eq!(out.send[0]["params"]["input"][0]["text"], "what is 2+3?");
         assert_eq!(s.held.len(), 1, "the other steers the new turn");
+        let start = out.send[0]["id"].clone();
         // The steer's refusal, late: it's with the model already.
         let late = s.incoming(
             &json!({"id":steer,"error":{"code":-32600,"message":"no active turn to steer"}}),
         );
         assert!(late.send.is_empty() && late.events.is_empty() && s.held.len() == 1);
+        // The turn begins: the first is with Codex, the other once Codex says so.
+        let out = s.incoming(&json!({"id":start,"result":{"turn":{"id":"two"}}}));
+        assert!(
+            read(&out, "what is 2+3?") && !read(&out, "and 3+4?"),
+            "{:?}",
+            out.events
+        );
+        assert_eq!(out.send[0]["method"], "turn/steer");
+        assert!(read(&s.incoming(&item("and 3+4?")), "and 3+4?"));
+
+        // It never begins: neither was read, and the user is told of both.
+        let mut s = running();
+        s.command(prompt("what is 2+3?"));
+        s.command(Command::ReadNow);
+        s.command(prompt("and 3+4?"));
+        let start = s.incoming(&ended("interrupted")).send[0]["id"].clone();
+        let out = s.incoming(&json!({"id":start,"error":{"code":-32000,"message":"overloaded"}}));
+        assert!(!out.events.iter().any(|e| matches!(e, AgentEvent::Read(_))));
+        assert!(
+            out.events.iter().any(|e| matches!(e, AgentEvent::TurnComplete { error: Some(e) } if e.contains("what is 2+3?") && e.contains("and 3+4?"))),
+            "{:?}",
+            out.events
+        );
+
+        // A stopped turn's refusal, late, takes nothing from the turn that's running now.
+        let mut s = running();
+        let old = s.command(prompt("status")).send[0]["id"].clone();
+        s.command(Command::Interrupt);
+        s.incoming(&ended("interrupted"));
+        s.turn = Turn::Running("two".into());
+        s.command(prompt("status"));
+        s.incoming(&json!({"id":old,"error":{"code":-32600,"message":"no active turn to steer"}}));
+        assert_eq!(
+            s.command(Command::ReadNow).send[0]["method"],
+            "turn/interrupt",
+            "the second still waits"
+        );
 
         // A Stop after it is a Stop.
         let mut s = running();

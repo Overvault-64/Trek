@@ -5,8 +5,9 @@
 //! - What it waits for through Trek (another thread, a sub-agent, a page, a screen) ends at once,
 //!   and tells the agent how to pick it up again (`IpcServer::user_wrote`). The work goes on.
 //! - After [`STEER_GRACE`] the step it's on makes way (`Command::MakeWay`): the command goes on in
-//!   the background. Nothing is ever stopped for it, so it's safe whatever the step is (a push, an
-//!   install, a migration).
+//!   the background. Trek stops nothing for it, so it's safe whatever the step is (a push, an
+//!   install, a migration). Claude Code has a limit of its own: it stops a command 30 minutes
+//!   after it was moved there.
 //! - What can't be left running keeps the message waiting, and its row above the prompt says on
 //!   what (`composer::queue`). Send now stops that step, and the turn goes on with the message
 //!   (`Command::ReadNow`).
@@ -90,7 +91,11 @@ impl LiveThread {
         let unread = |s: &Steer| s.read.is_none();
         let ix = (self.steers.iter())
             .position(|s| unread(s) && s.text == text.trim())
-            .or_else(|| (self.steers.iter()).position(|s| unread(s) && text.contains(&s.text)));
+            .or_else(|| {
+                // (A message of pictures alone has no words, which every text would hold.)
+                (self.steers.iter())
+                    .position(|s| unread(s) && !s.text.is_empty() && text.contains(&s.text))
+            });
         let Some(ix) = ix else { return };
         match self.steers[ix].shown {
             true => self.steers[ix].read = Some(now),
@@ -248,8 +253,11 @@ impl Workspace {
         }
         let waits = live.steers.iter().any(|s| s.shown && s.read.is_none());
         // Still held back itself, behind git work: there's nothing to make way for yet.
+        // Nor while the user is asked something: a call that hasn't had their yes must not be
+        // moved on without it.
         if waits
             && live.held.is_empty()
+            && live.permissions.is_empty()
             && let Some(tx) = &live.commands
         {
             let _ = tx.try_send(Command::MakeWay);
@@ -336,12 +344,15 @@ impl Workspace {
 
     /// Send now, on a message the agent hasn't read: the step it waits behind is stopped if it
     /// can't be left running, and the turn goes on with the message (with all of them, if several
-    /// wait).
+    /// wait). Pressed again before that's had time to work (a second tap from the phone), it
+    /// asks nothing more.
     pub fn steer_now(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if crate::machines::is_remote(id) {
             self.machine_steer_now(id, cx);
             return Ok(());
         }
+        // What a turn that has gone was sent isn't this one's to read.
+        self.steers_moved(id, cx);
         let now = cx.background_executor().now();
         let read = || "It's been read already.".to_string();
         let live = self.live.get_mut(id).ok_or_else(read)?;
@@ -354,8 +365,16 @@ impl Workspace {
         if live.stop_asked.is_some() && live.stop_asked == live.turn_started {
             return Err("It's stopping.".into());
         }
-        if let Some(tx) = &live.commands {
-            let _ = tx.try_send(Command::ReadNow);
+        if !live
+            .steers
+            .iter()
+            .any(|s| s.read.is_none() && s.now.is_none())
+        {
+            return Ok(());
+        }
+        let sent = (live.commands.as_ref()).is_some_and(|tx| tx.try_send(Command::ReadNow).is_ok());
+        if !sent {
+            return Err("The agent isn't there to be told. Send it again.".into());
         }
         for s in live.steers.iter_mut().filter(|s| s.read.is_none()) {
             s.now = Some(now);
@@ -368,6 +387,27 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture sent alone has no words, which are in every message: another's being read
+    /// says nothing of it.
+    #[test]
+    fn a_picture_alone_isnt_read_because_another_message_was() {
+        let mut live = LiveThread::default();
+        live.steers.push(Steer {
+            text: String::new(),
+            images: 1,
+            sent: Instant::now(),
+            turn: None,
+            behind: None,
+            shown: true,
+            now: None,
+            read: None,
+        });
+        live.steer_read("/tmp/report.txt is the file", Instant::now());
+        assert!(live.steer_unread());
+        live.steer_read("", Instant::now());
+        assert!(!live.steer_unread());
+    }
 
     #[test]
     fn a_step_goes_by_the_name_the_user_knows() {

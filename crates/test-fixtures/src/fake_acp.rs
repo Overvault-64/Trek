@@ -4,6 +4,8 @@
 //! "refuse" that comes while one is held is turned down, and the held one then ends.
 //! A prompt "busy" runs a command that never ends: prompts after it wait, unanswered, and
 //! session/cancel ends them all as cancelled.
+//! A prompt "linger" is like "busy", but its cancelling isn't over until one more prompt has
+//! come, which is cancelled with the rest. A prompt "sour" sent when nothing runs is turned down.
 //! session/new and session/load turn down `mcpServers` that aren't what the spec says: an array
 //! of stdio servers {name, command, args, env: [{name, value}]}, plus {type: "http", name, url,
 //! headers: [{name, value}]} only when the agent said it takes HTTP. It says so when its working
@@ -30,6 +32,8 @@ pub fn run() {
     let mut sessions = 0u64;
     let mut held: Option<Value> = None;
     let mut busy: Vec<Value> = vec![];
+    // "linger" runs; a cancel is waiting for one more prompt.
+    let (mut lingers, mut cancelled) = (false, false);
     let caps = read_json("fake-acp-mcp.json").unwrap_or_else(|| json!({}));
     let mut config = read_json("fake-acp-config.json");
     let mut effort = config.as_ref().and_then(|c| default_effort(c));
@@ -51,6 +55,10 @@ pub fn run() {
         writeln!(log, "{entry}").unwrap();
         log.flush().unwrap();
         if method == "session/cancel" {
+            if lingers {
+                cancelled = true;
+                continue;
+            }
             for id in busy.drain(..) {
                 say(
                     &mut out,
@@ -128,15 +136,32 @@ pub fn run() {
                 .first()
                 .and_then(|t| t["text"].as_str())
                 .unwrap_or_default();
-            if text == "busy" {
+            if text == "busy" || text == "linger" {
                 let update = json!({ "sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "sleep 300", "kind": "execute", "status": "in_progress" });
                 say(
                     &mut out,
                     json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": m["params"]["sessionId"], "update": update } }),
                 );
             }
-            if text == "busy" || !busy.is_empty() {
+            if text == "busy" || text == "linger" || !busy.is_empty() {
+                lingers |= text == "linger";
                 busy.push(id);
+                if cancelled {
+                    (lingers, cancelled) = (false, false);
+                    for id in busy.drain(..) {
+                        say(
+                            &mut out,
+                            json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "cancelled" } }),
+                        );
+                    }
+                }
+                continue;
+            }
+            if text == "sour" {
+                say(
+                    &mut out,
+                    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "gone sour" } }),
+                );
                 continue;
             }
             if text == "hold" {

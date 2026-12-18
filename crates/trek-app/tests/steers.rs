@@ -152,6 +152,42 @@ fn a_message_isnt_carried_into_a_turn_that_begins_at_once() {
     });
 }
 
+/// A call that waits for the user's yes isn't asked to make way: moved to the background, it
+/// could go on without it.
+#[test]
+fn nothing_is_asked_to_make_way_while_the_user_is_asked_something() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let (tx, asked) = async_channel::unbounded();
+        // The agent's own stays open, or its session ends with it.
+        let _agent = trek.update(cx, |ws, _| {
+            ws.live.get_mut(&id).unwrap().commands.replace(tx)
+        });
+        let made_way =
+            || std::iter::from_fn(|| asked.try_recv().ok()).any(|c| matches!(c, Command::MakeWay));
+        trek.send(cx, "what is 2+3?");
+        let card = AgentEvent::PermissionRequest {
+            request_id: "ask-1".into(),
+            title: "Run command".into(),
+            detail: "rm -rf build".into(),
+            prompt: None,
+            call: None,
+        };
+        trek.update(cx, |ws, cx| ws.apply_events(&id, vec![card], cx));
+        pass(cx, STEER_GRACE);
+        pass(cx, Duration::from_secs(3));
+        assert!(!made_way(), "a card was up");
+        // Once it's answered, it is.
+        let answered = AgentEvent::PermissionResolved {
+            request_id: "ask-1".into(),
+        };
+        trek.update(cx, |ws, cx| ws.apply_events(&id, vec![answered], cx));
+        pass(cx, Duration::from_secs(2));
+        assert!(made_way());
+    });
+}
+
 #[test]
 fn what_cant_be_left_running_is_named_and_send_now_stops_it() {
     run(async |cx| {
@@ -216,6 +252,52 @@ fn the_phone_has_a_message_read_now_once() {
         trek.wait_done(cx, &id, RunState::Idle).await;
         let err = act(&trek, cx, now("stop at the first failure")).unwrap_err();
         assert_eq!(err.message, "It's been read already.");
+    });
+}
+
+#[test]
+fn send_now_pressed_again_asks_the_agent_once() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let (tx, asked) = async_channel::unbounded();
+        // The agent's own stays open, or its session ends with it.
+        let _agent = trek.update(cx, |ws, _| {
+            ws.live.get_mut(&id).unwrap().commands.replace(tx)
+        });
+        trek.send(cx, "stop at the first failure");
+        pass(cx, STEER_GRACE);
+        for _ in 0..2 {
+            trek.update(cx, |ws, cx| ws.steer_now(&id, cx)).unwrap();
+        }
+        let presses = std::iter::from_fn(|| asked.try_recv().ok())
+            .filter(|c| matches!(c, Command::ReadNow))
+            .count();
+        assert_eq!(presses, 1);
+        // With nobody there to take it, that's said, and it can be pressed again.
+        drop(asked);
+        pass(cx, Duration::from_secs(11));
+        let err = trek.update(cx, |ws, cx| ws.steer_now(&id, cx)).unwrap_err();
+        assert!(err.contains("Send it again"), "{err}");
+        assert!(row(&trek, cx, &id).steers[0].send_now);
+    });
+}
+
+/// A thread deleted under a message that waits takes the news of it along: brought back or not,
+/// no wait of a later turn ends for it.
+#[test]
+fn a_deleted_thread_leaves_no_message_waiting() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        trek.send(cx, "use the staging key instead");
+        trek.read(cx, |ws, _| {
+            assert!(ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
+        trek.update(cx, |ws, cx| ws.delete_thread(&id, cx));
+        trek.read(cx, |ws, _| {
+            assert!(!ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
     });
 }
 
