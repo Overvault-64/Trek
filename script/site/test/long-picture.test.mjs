@@ -118,16 +118,19 @@ test('a long picture shows its top and opens to scroll; an older computer’s is
     // keeps the browser's scrolling.
     const press = async (name, code, there) => {
       await run(`(window.first = null, addEventListener('keydown', (e) => (window.first = { onPicture: e.target.matches('.long-page'), cancelled: e.defaultPrevented }), { once: true }))`);
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 15; i++) {
         await key(name, code);
         // Read before any second press, which would fill it in if the first never got this far.
         if (i === 0) assert.deepEqual(await run(`first`), { onPicture: true, cancelled: false }, `${name}, first pressed`);
-        for (let j = 0; j < 10; j++) {
+        // A second for its scroll to finish before it's pressed again.
+        for (let j = 0; j < 40; j++) {
           if (await run(there)) return;
           await new Promise((r) => setTimeout(r, 25));
         }
       }
-      assert.fail(`${name} never got there: ${there}`);
+      const state = await run(`(() => { const e = document.querySelector('.long-page'); return JSON.stringify({ across: innerWidth, top: e.scrollTop, height: e.scrollHeight, shown: e.clientHeight, focused: document.activeElement === e, visible: document.visibilityState }); })()`);
+      const drawing = await run(`new Promise((r) => { const late = setTimeout(() => r(false), 5000); requestAnimationFrame(() => (clearTimeout(late), r(true))); })`);
+      assert.fail(`${name} never got there: ${there} ${state} drawing: ${drawing}`);
     };
     // The viewer takes two taps as one double tap only within 320 ms of each other, which a busy
     // machine can miss: tapped twice again until it takes.
