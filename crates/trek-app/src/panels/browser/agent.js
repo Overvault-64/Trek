@@ -209,10 +209,12 @@
     }
     if (!A.counted) {
       // Refs given before these commands were made (or by a page playing along): start past them.
+      // Not past one so large that the next would be longer than a ref is (`OWN`): a page that
+      // writes e999999999 has that element called so, and moves nothing else.
       A.counted = true;
       for (const root of roots()) {
         for (const had of root.querySelectorAll('[data-trek-ref]')) {
-          const m = /^e(\d{1,9})$/.exec(had.getAttribute('data-trek-ref') || '');
+          const m = /^e(\d{1,7})$/.exec(had.getAttribute('data-trek-ref') || '');
           if (m) A.n = Math.max(A.n, Number(m[1]));
         }
       }
@@ -621,11 +623,41 @@
 
   // ---- reading -----------------------------------------------------------------------------
 
+  // The readable text of `doc`'s main content; and into `frames`, as the page has them, that of
+  // each frame of its own site drawn in it, with the frame's address: a frame's text is no part
+  // of its element's. (A frame from another site is read in the frame itself: `agent.rs`,
+  // `frames_text`.) The lines that say which text is a frame's are Trek's to write, in Rust
+  // (`agent_core::page_text`), so no page's text can pass for one.
+  const tidy = (t) => String(t || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const textIn = (doc, depth, frames) => {
+    const main = doc.querySelector('main, [role=main], article') || doc.body;
+    const t = main ? tidy(textOf(main)) : '';
+    if (!main || depth >= 3 || !main.querySelectorAll) return t;
+    for (const f of main.querySelectorAll('iframe, frame')) {
+      const inner = docIn(f);
+      if (!inner || !shown(f, styleOf(f)) || frames.length >= 40) continue;
+      const own = { url: '', text: '' };
+      frames.push(own);
+      try { own.url = String(inner.location.href); } catch (_) {}
+      own.text = textIn(inner, depth + 1, frames);
+    }
+    return t;
+  };
+
   A.text = () => {
-    const main = document.querySelector('main, [role=main], article') || document.body;
-    let t = main ? textOf(main) : '';
-    t = String(t || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    return { title: document.title, url: location.href, text: t.length > 60000 ? t.slice(0, 60000) + '\n… (cut at 60,000 characters)' : t };
+    const CUT = '\n… (cut at 60,000 characters)';
+    const inner = [];
+    const t = textIn(document, 0, inner);
+    const text = t.length > 60000 ? t.slice(0, 60000) + CUT : t;
+    // All of it together is no longer than the page's own text may be.
+    let room = 60000 - Math.min(t.length, 60000);
+    const frames = [];
+    for (const f of inner) {
+      if (!f.text || room <= 0) continue;
+      frames.push({ url: f.url, text: f.text.length > room ? f.text.slice(0, room) + CUT : f.text });
+      room -= Math.min(f.text.length, room);
+    }
+    return { title: document.title, url: location.href, text, frames };
   };
 
   A.state = () => {

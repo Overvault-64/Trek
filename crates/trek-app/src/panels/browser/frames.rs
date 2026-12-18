@@ -9,7 +9,9 @@
 //! - macOS: a user script of Trek's (`frames.js`) runs in every frame as its document begins, in
 //!   Trek's world, and posts that document's key; WebKit hands the handler the frame itself
 //!   (`WKFrameInfo`) and its origin with the message, and
-//!   `evaluateJavaScript:inFrame:inContentWorld:` runs Trek's script there.
+//!   `evaluateJavaScript:inFrame:inContentWorld:` runs Trek's script there. A document that's
+//!   going says that too, so a page that goes through hundreds of frames isn't counted as
+//!   having them all.
 //! - Windows: the DevTools protocol lists the page's frames (`Page.getFrameTree`) with their
 //!   origins, and makes Trek's world in each (`Page.createIsolatedWorld`), as `isolated.rs` does
 //!   for the page itself. A frame WebView2 keeps in a process of its own (another site's, not
@@ -32,8 +34,10 @@ use std::collections::HashMap;
 /// Whether this platform reads frames from other sites at all.
 pub const READS: bool = cfg!(any(target_os = "macos", windows));
 
-/// The most frames kept for a tab (a page of adverts has dozens; the oldest go first).
-const KEPT: usize = 64;
+/// The most frames kept for a tab (a page of adverts has dozens). Past that the oldest goes that
+/// no agent has read or worked in: the sign-in box an agent is half way through is older than
+/// every advert that came since.
+const KEPT: usize = 128;
 
 /// A frame of a tab's page that Trek can run its script in.
 #[derive(Clone)]
@@ -78,15 +82,17 @@ impl Frame {
             )
         }
         // The frame's document is named by the protocol (`live` lists it afresh each time); the
-        // script checks it's still at the origin the protocol gave (one all its own reads as
-        // "null" to a script).
+        // script checks it still has the origin the protocol gave. The document's own origin
+        // (`self.origin`), which reads "null" for one all its own: `location.origin` is its
+        // address's, so a sandboxed frame from a site, or a blank one with its parent's origin,
+        // would never be the document Trek means.
         #[cfg(windows)]
         {
             let origin = match self.origin.as_str() {
                 "" => "null",
                 origin => origin,
             };
-            format!("location.origin === {}", serde_json::Value::from(origin))
+            format!("self.origin === {}", serde_json::Value::from(origin))
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
@@ -105,6 +111,8 @@ struct TabFrames {
     frames: Vec<(String, Frame)>,
     /// The frame an agent last aimed a tool at, by its ref (`acted`).
     acted: Option<u32>,
+    /// The frames an agent was given the outline or text of (`read`): it may hold refs in them.
+    read: Vec<u32>,
 }
 
 thread_local! {
@@ -127,8 +135,19 @@ impl TabFrames {
         let frame = Frame { n, origin, handle };
         self.frames.push((identity, frame));
         if self.frames.len() > KEPT {
-            self.frames.remove(0);
+            let spared = |n: u32| self.acted == Some(n) || self.read.contains(&n);
+            // Never the one that just came: were every other one read, no new frame could come.
+            let older = &self.frames[..self.frames.len() - 1];
+            let at = older.iter().position(|(_, f)| !spared(f.n)).unwrap_or(0);
+            let (_, went) = self.frames.remove(at);
+            self.read.retain(|n| *n != went.n);
         }
+    }
+
+    /// The document `identity` named has gone.
+    #[cfg(any(target_os = "macos", test))]
+    fn left(&mut self, identity: &str) {
+        self.frames.retain(|(i, _)| i != identity);
     }
 }
 
@@ -141,7 +160,11 @@ thread_local! {
 pub fn forget(tab: u64) {
     TABS.with(|t| t.borrow_mut().remove(&tab));
     #[cfg(windows)]
-    win::forget(tab);
+    {
+        win::forget(tab);
+        LISTINGS.with(|l| l.borrow_mut().remove(&tab));
+        OWING.with(|o| o.borrow_mut().remove(&tab));
+    }
 }
 
 /// Frame `n` of tab `tab` has gone (its document was replaced, or the frame taken away).
@@ -158,6 +181,21 @@ pub fn acted(tab: u64, n: u32) {
     TABS.with(|t| {
         if let Some(tab) = t.borrow_mut().get_mut(&tab) {
             tab.acted = Some(n);
+        }
+    });
+}
+
+/// An agent was given the outline or the text of frames `ns` of tab `tab`.
+pub fn read(tab: u64, ns: &[u32]) {
+    TABS.with(|t| {
+        if let Some(tab) = t.borrow_mut().get_mut(&tab) {
+            let TabFrames { frames, read, .. } = tab;
+            read.retain(|n| frames.iter().any(|(_, f)| f.n == *n));
+            for n in ns {
+                if !read.contains(n) && frames.iter().any(|(_, f)| f.n == *n) {
+                    read.push(*n);
+                }
+            }
         }
     });
 }
@@ -199,6 +237,118 @@ pub fn live(_wv: &wry::WebView, tab: u64, done: Box<dyn FnOnce(Vec<Frame>)>) {
     done(kept(tab));
 }
 
+/// How a listing of a tab's frames stands (Windows): each process the page's frames are in is
+/// asked for its own, and a frame's process that hangs (a script that never ends) never answers.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Asked {
+    /// The processes asked: the page's own (none), and each one a frame of it is kept in.
+    of: Vec<Option<String>>,
+    heard: Vec<Option<String>>,
+    /// Those that answered that they couldn't say.
+    failed: Vec<Option<String>>,
+    /// Those left unasked: an earlier question to them is still unanswered.
+    slow: Vec<Option<String>>,
+}
+
+#[cfg(any(windows, test))]
+impl Asked {
+    /// Whether every process asked has answered: the listing is whole.
+    fn all_heard(&self) -> bool {
+        self.of.iter().all(|s| self.heard.contains(s))
+    }
+
+    /// The processes asked that haven't answered: they owe an answer, and aren't asked again
+    /// until it comes.
+    fn silent(&self) -> Vec<Option<String>> {
+        let silent = self.of.iter().filter(|s| !self.heard.contains(s));
+        silent.cloned().collect()
+    }
+
+    /// The processes nothing is known of this time: their frames keep their numbers, and
+    /// aren't handed out.
+    fn unheard(&self) -> Vec<Option<String>> {
+        let mut out = self.silent();
+        out.extend(self.failed.iter().chain(&self.slow).cloned());
+        out
+    }
+}
+
+/// A listing under way.
+#[cfg(windows)]
+struct Listing {
+    tab: u64,
+    asked: RefCell<Asked>,
+    found: RefCell<Vec<(String, String, Handle)>>,
+    done: std::cell::Cell<Option<Box<dyn FnOnce(Vec<Frame>)>>>,
+}
+
+#[cfg(windows)]
+thread_local! {
+    /// Each tab's listing under way, for `live_now`. The views' thread's alone.
+    static LISTINGS: RefCell<HashMap<u64, std::rc::Rc<Listing>>> = RefCell::default();
+    /// Each tab's processes that owe an answer to a listing.
+    static OWING: RefCell<HashMap<u64, Vec<Option<String>>>> = RefCell::default();
+}
+
+#[cfg(windows)]
+impl Listing {
+    /// Hand over the frames of the processes that answered, once: when every one asked has, or
+    /// (`now`) when the time for it is up. A process that hangs doesn't take the page's other
+    /// frames with it.
+    fn finish(&self, now: bool) {
+        if !now && !self.asked.borrow().all_heard() {
+            return;
+        }
+        let Some(done) = self.done.take() else { return };
+        let tab = self.tab;
+        LISTINGS.with(|l| {
+            let mut l = l.borrow_mut();
+            if l.get(&tab).is_some_and(|at| std::ptr::eq(&**at, self)) {
+                l.remove(&tab);
+            }
+        });
+        let (unheard, silent) = {
+            let asked = self.asked.borrow();
+            (asked.unheard(), asked.silent())
+        };
+        OWING.with(|o| {
+            let mut o = o.borrow_mut();
+            let owing = o.entry(tab).or_default();
+            for s in silent {
+                if !owing.contains(&s) {
+                    owing.push(s);
+                }
+            }
+        });
+        let found = held_once(self.found.take());
+        TABS.with(|t| {
+            let mut t = t.borrow_mut();
+            let tab = t.entry(tab).or_default();
+            // A frame the protocol doesn't list any more is gone, and so is one whose document
+            // was replaced (another loader id). One in a process that said nothing this time
+            // keeps its number until it does.
+            tab.frames
+                .retain(|(identity, f)| still_there(identity, &f.handle.session, &found, &unheard));
+            for (identity, origin, handle) in found {
+                // Nor is it moved to the page's own process, should that name it.
+                let waits = tab.frames.iter().any(|(i, f)| {
+                    *i == identity
+                        && f.handle.session != handle.session
+                        && unheard.contains(&f.handle.session)
+                });
+                if !waits {
+                    tab.note(identity, origin, handle);
+                }
+            }
+        });
+        // What didn't answer can't be run in now.
+        let mut live = kept(tab);
+        live.retain(|f| !unheard.contains(&f.handle.session));
+        done(live);
+    }
+}
+
 #[cfg(windows)]
 pub fn live(wv: &wry::WebView, tab: u64, done: Box<dyn FnOnce(Vec<Frame>)>) {
     use std::cell::Cell;
@@ -210,15 +360,34 @@ pub fn live(wv: &wry::WebView, tab: u64, done: Box<dyn FnOnce(Vec<Frame>)>) {
         &webview,
         tab,
         Box::new(move |sessions| {
-            // The page's own process, and each process a frame of it is kept in.
-            let asked: Vec<Option<String>> = std::iter::once(None)
+            // The page's own process, and each process a frame of it is kept in: but for one
+            // that still owes an answer, which is asked again once it has given it.
+            let there: Vec<Option<String>> = std::iter::once(None)
                 .chain(sessions.into_iter().map(Some))
                 .collect();
-            let found = Rc::new(RefCell::new(Vec::<(String, String, Handle)>::new()));
-            let left = Rc::new(Cell::new(asked.len()));
-            let done = Rc::new(Cell::new(Some(done)));
-            for session in asked {
-                let (found, left, done) = (found.clone(), left.clone(), done.clone());
+            let slow = OWING.with(|o| {
+                let mut o = o.borrow_mut();
+                let owing = o.entry(tab).or_default();
+                owing.retain(|s| there.contains(s));
+                owing.clone()
+            });
+            let of: Vec<Option<String>> = there.into_iter().filter(|s| !slow.contains(s)).collect();
+            let listing = Rc::new(Listing {
+                tab,
+                asked: RefCell::new(Asked {
+                    of: of.clone(),
+                    slow,
+                    ..Asked::default()
+                }),
+                found: RefCell::default(),
+                done: Cell::new(Some(done)),
+            });
+            LISTINGS.with(|l| l.borrow_mut().insert(tab, listing.clone()));
+            if of.is_empty() {
+                return listing.finish(true);
+            }
+            for session in of {
+                let listing = listing.clone();
                 let own = session.clone();
                 win::cdp_in(
                     &asking,
@@ -226,42 +395,48 @@ pub fn live(wv: &wry::WebView, tab: u64, done: Box<dyn FnOnce(Vec<Frame>)>) {
                     "Page.getFrameTree",
                     "{}".into(),
                     Box::new(move |tree| {
-                        if let Some(tree) = &tree {
-                            // The page's own frame isn't one; another process's first frame is.
-                            let mut list = vec![];
-                            listed(&tree["frameTree"], own.is_none(), &mut list);
-                            found.borrow_mut().extend(list.into_iter().map(
-                                |(identity, origin, id)| {
-                                    let session = own.clone();
-                                    (identity, origin, Handle { id, session })
-                                },
-                            ));
-                        }
-                        left.set(left.get().saturating_sub(1));
-                        if left.get() > 0 {
-                            return;
-                        }
-                        let Some(done) = done.take() else { return };
-                        let found = held_once(found.take());
-                        TABS.with(|t| {
-                            let mut t = t.borrow_mut();
-                            let tab = t.entry(tab).or_default();
-                            // A frame the protocol doesn't list any more is gone, and so is one
-                            // whose document was replaced (another loader id).
-                            tab.frames.retain(|(identity, _)| {
-                                found.iter().any(|(i, _, _)| i == identity)
-                            });
-                            for (identity, origin, handle) in found {
-                                tab.note(identity, origin, handle);
+                        // It answers: it owes nothing, whichever listing asked.
+                        OWING.with(|o| {
+                            if let Some(owing) = o.borrow_mut().get_mut(&listing.tab) {
+                                owing.retain(|s| *s != own);
                             }
                         });
-                        done(kept(tab));
+                        match &tree {
+                            Some(tree) => {
+                                // The page's own frame isn't one; another process's first is.
+                                let mut list = vec![];
+                                listed(&tree["frameTree"], own.is_none(), &mut list);
+                                listing.found.borrow_mut().extend(list.into_iter().map(
+                                    |(identity, origin, id)| {
+                                        let session = own.clone();
+                                        (identity, origin, Handle { id, session })
+                                    },
+                                ));
+                            }
+                            None => listing.asked.borrow_mut().failed.push(own.clone()),
+                        }
+                        listing.asked.borrow_mut().heard.push(own);
+                        listing.finish(false);
                     }),
                 );
             }
         }),
     );
 }
+
+/// Have the listing of tab `tab`'s frames that's under way hand over what it has: the
+/// processes that haven't answered by now are left out of it (Windows; elsewhere a listing is
+/// answered there and then).
+#[cfg(windows)]
+pub fn live_now(tab: u64) {
+    let listing = LISTINGS.with(|l| l.borrow().get(&tab).cloned());
+    if let Some(listing) = listing {
+        listing.finish(true);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn live_now(_tab: u64) {}
 
 /// `found` with each frame once: one that the page's own process names and another process
 /// holds is that process's to run in.
@@ -274,6 +449,19 @@ fn held_once(mut found: Vec<(String, String, Handle)>) -> Vec<(String, String, H
         .collect();
     found.retain(|(_, _, h)| h.session.is_some() || !apart.contains(&h.id));
     found
+}
+
+/// Whether the frame kept as `identity`, run in through `session`, is still there after a
+/// listing: the protocol listed it again (`found`), or its process is one that didn't answer
+/// (`unheard`), which says nothing of the frames it holds.
+#[cfg(windows)]
+fn still_there(
+    identity: &str,
+    session: &Option<String>,
+    found: &[(String, String, Handle)],
+    unheard: &[Option<String>],
+) -> bool {
+    unheard.contains(session) || found.iter().any(|(i, _, _)| i == identity)
 }
 
 /// The frames under `node` of the protocol's frame tree (`top`: the page's own frame, which
@@ -612,10 +800,15 @@ mod mac {
                 done.call((std::ptr::null_mut(), std::ptr::null_mut()));
                 // SAFETY: WebKit's own message, on the main thread, for the length of the call.
                 let frame = unsafe { message.frameInfo() };
-                let key = unsafe { message.body() }
+                let said = unsafe { message.body() }
                     .downcast::<NSString>()
                     .map(|s| s.to_string())
                     .unwrap_or_default();
+                // A document says its key as it begins, and "-" and its key as it goes.
+                let (key, going) = match said.strip_prefix('-') {
+                    Some(key) => (key.to_string(), true),
+                    None => (said, false),
+                };
                 // Only Trek's own script posts here (the handler is in Trek's world alone), and
                 // the key goes into scripts Trek writes: it's what `frames.js` makes, or nothing.
                 if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -630,12 +823,16 @@ mod mac {
                     if top {
                         // A new page: the frames of the one before went with it. (The same key
                         // again is that page back from the back/forward cache, frames and all.)
-                        if tab.top != key {
+                        if !going && tab.top != key {
                             tab.top = key;
                             tab.frames.clear();
                             tab.acted = None;
+                            tab.read.clear();
                         }
                         return;
+                    }
+                    if going {
+                        return tab.left(&key);
                     }
                     tab.note(key.clone(), origin, Handle { key, info: frame });
                 });
@@ -786,10 +983,122 @@ mod tests {
         );
         tab.note("a 2".into(), "https://a.example".into(), handle());
         assert_eq!(tab.frames.last().unwrap().1.n, 3);
+        // One that says it's going is forgotten there and then.
+        tab.left("b 1");
+        assert_eq!(
+            tab.frames.iter().map(|(_, f)| f.n).collect::<Vec<_>>(),
+            [1, 3]
+        );
         for i in 0..KEPT + 5 {
             tab.note(format!("x {i}"), String::new(), handle());
         }
         assert_eq!(tab.frames.len(), KEPT);
+    }
+
+    /// A page that goes through more frames than Trek keeps doesn't lose the ones an agent read
+    /// or works in: the sign-in box it's half way through is older than every advert since.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn frames_an_agent_read_outlast_the_ones_that_came_since() {
+        let mut tab = TabFrames::default();
+        tab.note("unread 1".into(), String::new(), handle());
+        tab.note("box 1".into(), "https://id.example".into(), handle());
+        tab.note("read 1".into(), String::new(), handle());
+        let n = |tab: &TabFrames, identity: &str| {
+            let found = tab.frames.iter().find(|(i, _)| i == identity);
+            found.map(|(_, f)| f.n)
+        };
+        let (boxed, read) = (n(&tab, "box 1").unwrap(), n(&tab, "read 1").unwrap());
+        tab.acted = Some(boxed);
+        tab.read.push(read);
+        for i in 0..KEPT * 3 {
+            tab.note(format!("advert {i}"), String::new(), handle());
+        }
+        assert_eq!(tab.frames.len(), KEPT);
+        assert_eq!(
+            n(&tab, "unread 1"),
+            None,
+            "the oldest unread one went first"
+        );
+        assert_eq!(n(&tab, "box 1"), Some(boxed));
+        assert_eq!(n(&tab, "read 1"), Some(read));
+        // All of them read: the oldest goes all the same, and the new one stays.
+        tab.read = tab.frames.iter().map(|(_, f)| f.n).collect();
+        tab.acted = None;
+        tab.note("late 1".into(), String::new(), handle());
+        assert_eq!(tab.frames.len(), KEPT);
+        assert_eq!(n(&tab, "box 1"), None);
+        assert!(n(&tab, "late 1").is_some());
+        assert!(
+            !tab.read.contains(&boxed),
+            "what went isn't counted as read"
+        );
+    }
+
+    /// A frame's process that never answers (a script that never ends) doesn't hide the page's
+    /// other frames: when its time is up the listing is given with those that answered, the
+    /// silent one's frames stay kept and aren't handed out, and it isn't asked again (nor
+    /// waited for) until it has answered.
+    #[test]
+    fn a_process_that_hangs_doesnt_hide_the_others_frames() {
+        let s = |name: &str| Some(name.to_string());
+        let mut first = Asked {
+            of: vec![None, s("A"), s("B")],
+            ..Asked::default()
+        };
+        first.heard.push(s("A"));
+        first.heard.push(None);
+        assert!(!first.all_heard(), "B hasn't answered");
+        assert_eq!(first.silent(), [s("B")]);
+        assert_eq!(first.unheard(), [s("B")]);
+        // The next listing leaves B unasked, and is whole without it.
+        let next = Asked {
+            of: vec![None, s("A")],
+            heard: vec![None, s("A")],
+            failed: vec![s("A")],
+            slow: vec![s("B")],
+        };
+        assert!(next.all_heard());
+        assert!(next.silent().is_empty());
+        assert_eq!(next.unheard(), [s("A"), s("B")]);
+    }
+
+    /// On Windows a frame is held to its document's own origin, which reads "null" for one all
+    /// its own; its address's origin would name the site a sandboxed frame came from.
+    #[cfg(windows)]
+    #[test]
+    fn a_frame_is_held_to_its_documents_origin() {
+        let frame = |origin: &str| Frame {
+            n: 1,
+            origin: origin.into(),
+            handle: handle(),
+        };
+        assert_eq!(frame("").still(), "self.origin === \"null\"");
+        assert_eq!(
+            frame("https://id.example").still(),
+            "self.origin === \"https://id.example\""
+        );
+    }
+
+    /// A process that didn't answer when the frames were listed says nothing of its frames:
+    /// they keep their numbers. One the protocol answered for and didn't list is gone.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_that_didnt_answer_keeps_its_frames() {
+        let found = vec![(
+            "A L1".to_string(),
+            String::new(),
+            Handle {
+                id: "A".into(),
+                session: None,
+            },
+        )];
+        let apart = Some("S1".to_string());
+        assert!(still_there("A L1", &None, &found, &[]));
+        assert!(!still_there("B L1", &apart, &found, &[]));
+        assert!(still_there("B L1", &apart, &found, &[apart.clone()]));
+        assert!(!still_there("C L1", &None, &found, &[apart.clone()]));
+        assert!(still_there("C L1", &None, &[], &[None]));
     }
 
     /// The protocol's frame tree: every frame under the page's own, at any depth, named by its

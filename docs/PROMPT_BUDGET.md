@@ -452,7 +452,7 @@ frame sits under its line, which names its site, with refs like `f2e5`), `browse
 added, and the per-tool `ref` description stays as it was: the snapshot's says what a frame's ref
 looks like once. In characters, as the budget test counts them on a Mac: tool schemas 7,355 →
 7,604 (+249), instructions 630 (unchanged), inside the budget of 8,000. Linux's snapshot says such
-a frame is named, not read.
+a frame is named, not read, and its wait and text don't say they read one.
 
 ## The budget tests
 

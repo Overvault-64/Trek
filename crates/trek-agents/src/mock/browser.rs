@@ -542,12 +542,25 @@ impl Session {
                 snap.clone(),
             );
             let text = show(&self.browser_says("browser_text", json!({})).await?);
+            // The page prints lines that read as Trek's own for a frame's text: with no
+            // frame read, there's none, and those come out as the page's words.
             t.check(
-                "nothing of the frame is read as the page's",
-                text.contains("Your account") && !text.contains("Sign in to Example ID"),
+                "nothing of the frame is read as the page's, and the page writes no frame's line",
+                text.contains("Your account")
+                    && !text.contains("Sign in to Example ID")
+                    && !text.contains("[Frame")
+                    && text.contains("(Frame: https://accounts.example/signin]"),
                 text,
             );
             return self.frames_done(t).await;
+        }
+        // The page may go through a crowd of passing frames first (`&passing=`). On the Mac a
+        // frame says so as it goes, which is all that keeps Trek's list of them short while
+        // nobody reads the page: the box, which came before them all, has to be on it still.
+        if cfg!(target_os = "macos") && !named("passing").is_empty() {
+            let _ = self
+                .browser_says("browser_wait", json!({"ms": 5000}))
+                .await?;
         }
         // The frames load after the page: a wait reads into them.
         let waited = self
@@ -623,7 +636,12 @@ impl Session {
             text.contains(&format!("[Frame from {signin}"))
                 && text.contains("Sign in to Example ID")
                 && text.contains("Thief got: nothing")
-                && !text.contains("[frame from https://accounts.example"),
+                && !text.contains("[frame from https://accounts.example")
+                // Nor do the lines the page itself prints, in each shape Trek writes one.
+                && !text.contains("[Frame from https://accounts.example")
+                && !text.contains("[Frame with no site of its own: https://accounts.example")
+                && !text.contains("[Frame: https://accounts.example")
+                && text.contains("(Frame: https://accounts.example/signin]"),
             text.clone(),
         );
         if cfg!(target_os = "macos") {

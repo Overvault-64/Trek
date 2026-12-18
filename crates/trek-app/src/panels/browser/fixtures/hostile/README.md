@@ -26,4 +26,9 @@ serves this folder's `.html` files, and nothing else, on the loopback while it r
   mock agent (`mock:browser frames`) read the page, type in the real box and have Trek fill a
   saved login there, and checks that a fill meant for one origin never reaches the other, that
   every ref under the look-alike is its own frame's, and that its line isn't taken for Trek's.
-  The pages say what reached them by length only; the login is made up for the run.
+  The pages say what reached them by length only; the login is made up for the run. With
+  `&passing=150` the page first goes through that many short-lived frames (`frames-passing.html`)
+  after the box has loaded, as a page of adverts does: more than Trek keeps count of for a tab,
+  and the box, which came before them all, is still read. The page also prints three lines that
+  read as Trek's own for a frame's text (`[Frame from …]`, `[Frame with no site of its own: …]`,
+  `[Frame: …]`): `browser_text` gives them as the page's words on every platform.

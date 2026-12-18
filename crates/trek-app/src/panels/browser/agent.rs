@@ -257,6 +257,9 @@ impl BrowserPanel {
                     asked: false,
                     refound: vec![],
                     frame: None,
+                    aimed: None,
+                    limit: None,
+                    silent: None,
                 }
                 .go()
                 .await;
@@ -559,6 +562,14 @@ struct Run<'a> {
     refound: Vec<String>,
     /// The frame from another site this call's commands run in (`aim`); none: the page itself.
     frame: Option<Frame>,
+    /// The tab and frame this call aimed at by a ref: the frame the agent last worked in, once
+    /// the call has done what it was for (`go`).
+    aimed: Option<(u64, u32)>,
+    /// When this call's own time is up (a wait's): no step in a frame is given longer.
+    limit: Option<Instant>,
+    /// A frame asked something since `met_in_frames` began that didn't answer in time (which
+    /// site's): that doesn't say that what a wait wants gone is gone from it.
+    silent: Option<String>,
 }
 
 /// The most frames from other sites read into one outline, and how deep a frame within a frame
@@ -567,8 +578,12 @@ const FRAMES_READ: usize = 12;
 const FRAMES_DEEP: usize = 3;
 /// The most frames asked for their text, or whether they hold what a wait is for.
 const FRAMES_ASKED: usize = 24;
-/// How `browser_text` begins the line over a frame's text, lower case (`core::unmarked`).
-const FRAME_MARK: &str = "[frame from ";
+/// How long the page's frames are waited for to be listed whole: after that, what answered is
+/// what there is (`frames::live_now`: a frame's process that hangs never answers).
+const LISTING_WAIT: Duration = Duration::from_millis(1500);
+/// What's said when the page in front became another while it and its frames were being read,
+/// twice over: an outline of two pages is of neither.
+const CHANGED: &str = "The page in front changed while Trek was reading it and its frames, so there's no one page to give. Call the tool again for the page that's there now.";
 
 /// Lowers a tab's form-submission guard on drop, so a `?` in the guarded section can't leave it
 /// up for the next navigation.
@@ -617,6 +632,11 @@ impl Run<'_> {
 
     async fn go(mut self) -> Result<Value, String> {
         let out = self.act().await;
+        // The frame it was aimed at is the one the agent works in now, if it did the thing: a
+        // call that was refused, or failed, leaves the keyboard's frame as it was.
+        if let (Ok(_), Some((tab, n))) = (&out, self.aimed) {
+            frames::acted(tab, n);
+        }
         core::with_notes(out, &self.refound)
     }
 
@@ -658,28 +678,42 @@ impl Run<'_> {
                 self.history(&method).await
             }
             "browser_snapshot" => {
-                let filled = self.filled_in_front();
-                let snap = self
-                    .page_js(
-                        "snapshot",
-                        &[json!({
-                            "interactive_only": p["interactive_only"].as_bool() == Some(true),
-                            "hide_values": filled,
-                        })],
-                    )
-                    .await?;
-                let mut snap = snap;
-                // Refs of Trek's own making only, before any frame's are put beside them.
-                core::page_refs(&mut snap);
-                self.read_frames(
-                    &mut snap,
-                    &json!({
-                        "interactive_only": p["interactive_only"].as_bool() == Some(true),
-                        "hide_values": filled,
-                        "max_nodes": 600,
-                    }),
-                )
-                .await?;
+                // The page and its frames are read one after the other: they're given as one
+                // outline only if the page in front stayed the same page meanwhile.
+                let mut tries = 0;
+                let snap = loop {
+                    self.settle(Duration::from_secs(10), false).await?;
+                    let of = self.front()?;
+                    let filled = self.filled_in_front();
+                    let mut snap = self
+                        .page_js(
+                            "snapshot",
+                            &[json!({
+                                "interactive_only": p["interactive_only"].as_bool() == Some(true),
+                                "hide_values": filled,
+                            })],
+                        )
+                        .await?;
+                    // Refs of Trek's own making only, before any frame's are put beside them.
+                    core::page_refs(&mut snap);
+                    let framed = self
+                        .read_frames(
+                            &mut snap,
+                            &json!({
+                                "interactive_only": p["interactive_only"].as_bool() == Some(true),
+                                "hide_values": filled,
+                                "max_nodes": 600,
+                            }),
+                        )
+                        .await?;
+                    if !framed || self.still_front(&of)? {
+                        break snap;
+                    }
+                    tries += 1;
+                    if tries == 2 {
+                        return Err(CHANGED.into());
+                    }
+                };
                 // What Trek filled in goes before the outline is made: it cuts long text short,
                 // and half of a secret isn't found afterwards.
                 let mut snap = Ok(snap);
@@ -695,20 +729,28 @@ impl Run<'_> {
                 Self::text(core::outline(&snap))
             }
             "browser_text" => {
-                let t = self.page_js("text", &[]).await?;
-                let framed = self.frames_text().await?;
-                // The line that says which site a frame's text is from is Trek's to write: a
-                // page that writes one in its own text has it shown as its own words.
-                let text = t["text"].as_str().unwrap_or_default();
-                let text = if framed.is_empty() {
-                    text.to_string()
-                } else {
-                    core::unmarked(text, &[FRAME_MARK])
+                let mut tries = 0;
+                let (t, framed) = loop {
+                    self.settle(Duration::from_secs(10), false).await?;
+                    let of = self.front()?;
+                    let t = self.page_js("text", &[]).await?;
+                    let framed = self.frames_text().await?;
+                    if framed.is_empty() || self.still_front(&of)? {
+                        break (t, framed);
+                    }
+                    tries += 1;
+                    if tries == 2 {
+                        return Err(CHANGED.into());
+                    }
                 };
+                // The lines that say which frame text is from are Trek's to write: what a
+                // page wrote that reads as one is shown as its own words (`core::page_text`),
+                // whether or not there's a frame on it.
+                let text = core::page_text(&t);
                 Self::text(format!(
                     "Page: {}\nURL: {}\n\n{text}{framed}",
-                    t["title"].as_str().unwrap_or_default(),
-                    t["url"].as_str().unwrap_or_default(),
+                    core::unframed(t["title"].as_str().unwrap_or_default()),
+                    core::unframed(t["url"].as_str().unwrap_or_default()),
                 ))
             }
             "browser_click" => self.click(&r).await,
@@ -904,8 +946,9 @@ impl Run<'_> {
             return Ok(vec![]);
         }
         let (tx, rx) = async_channel::bounded::<Vec<Frame>>(1);
-        self.this
-            .update(self.cx, |p, cx| -> Result<(), String> {
+        let tab = self
+            .this
+            .update(self.cx, |p, cx| -> Result<u64, String> {
                 let tab = p.agent_tab()?;
                 frames::live(
                     tab.view.read(cx).raw(),
@@ -914,22 +957,103 @@ impl Run<'_> {
                         let _ = tx.try_send(found);
                     }),
                 );
-                Ok(())
+                Ok(tab.id)
             })
             .map_err(gone)??;
         // A frame's handle stays on this thread, so the answer is looked for, not sent for.
-        let started = Instant::now();
+        let (started, most) = (Instant::now(), self.at_most(EVAL_WAIT));
+        let mut whole = true;
         loop {
             match rx.try_recv() {
                 Ok(found) => return Ok(found),
                 Err(async_channel::TryRecvError::Closed) => return Ok(vec![]),
                 Err(async_channel::TryRecvError::Empty) => {}
             }
-            if started.elapsed() > EVAL_WAIT {
+            // Not every frame's process has answered: the ones that have are what there is.
+            if whole && started.elapsed() > most.min(LISTING_WAIT) {
+                whole = false;
+                frames::live_now(tab);
+                continue;
+            }
+            if started.elapsed() > most {
                 return Ok(vec![]);
             }
             self.sleep(Duration::from_millis(15)).await;
         }
+    }
+
+    /// How long a step may take: `most`, or what's left of this call's own time when that's less.
+    fn at_most(&self, most: Duration) -> Duration {
+        match self.limit {
+            Some(by) => most
+                .min(by.saturating_duration_since(Instant::now()))
+                .max(Duration::from_millis(250)),
+            None => most,
+        }
+    }
+
+    /// The page in front, to tell later whether it's still that one: its tab and document, and
+    /// its address, for where the document isn't known (off macOS, and before its first word).
+    fn front(&mut self) -> Result<(Shown, String), String> {
+        Ok((self.shown()?, self.page()?.url))
+    }
+
+    /// Whether the page in front is the one `of` was.
+    fn still_front(&mut self, of: &(Shown, String)) -> Result<bool, String> {
+        let now = self.shown()?;
+        Ok(now.tab == of.0.tab
+            && match (now.document, of.0.document) {
+                (Some(now), Some(then)) => now == then,
+                (None, None) => self.page()?.url == of.1,
+                // It said its first word meanwhile, or went: not known to be the same one.
+                _ => false,
+            })
+    }
+
+    /// Run each of `scripts` in its frame of `frames`, all at once, in Trek's own script world
+    /// there: what each evaluated to (none: no answer in time), and the tab they're in.
+    async fn ask_frames(
+        &mut self,
+        frames: &[Frame],
+        scripts: Vec<String>,
+    ) -> Result<(u64, Vec<Option<String>>), String> {
+        let (tab, waiting) = self
+            .this
+            .update(self.cx, |p, cx| -> Result<_, String> {
+                let tab = p.agent_tab()?;
+                let view = tab.view.read(cx);
+                let waiting: Vec<_> = frames
+                    .iter()
+                    .zip(&scripts)
+                    .map(|(frame, script)| {
+                        let (tx, rx) = async_channel::bounded::<String>(1);
+                        frames::eval(
+                            view.raw(),
+                            frame,
+                            script,
+                            Box::new(move |s| {
+                                let _ = tx.try_send(s);
+                            }),
+                        )
+                        .ok()
+                        .map(|()| rx)
+                    })
+                    .collect();
+                Ok((tab.id, waiting))
+            })
+            .map_err(gone)??;
+        let (started, most) = (Instant::now(), self.at_most(EVAL_WAIT));
+        let mut out = Vec::with_capacity(frames.len());
+        for rx in waiting {
+            let left = most
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(50));
+            out.push(match rx {
+                Some(rx) => self.recv(rx, left).await,
+                None => Some(String::new()),
+            });
+        }
+        Ok((tab, out))
     }
 
     /// Run `command` in each of `frames` at once, in Trek's own script world there, and read
@@ -945,41 +1069,29 @@ impl Run<'_> {
         if frames.is_empty() {
             return Ok(vec![]);
         }
-        let (tab, waiting) = self
-            .this
-            .update(self.cx, |p, cx| -> Result<_, String> {
-                let tab = p.agent_tab()?;
-                let view = tab.view.read(cx);
-                let waiting: Vec<_> = frames
-                    .iter()
-                    .map(|frame| {
-                        let (tx, rx) = async_channel::bounded::<String>(1);
-                        let script = core::frame_script(command, args, &frame.still());
-                        frames::eval(
-                            view.raw(),
-                            frame,
-                            &script,
-                            Box::new(move |s| {
-                                let _ = tx.try_send(s);
-                            }),
-                        )
-                        .ok()
-                        .map(|()| rx)
-                    })
-                    .collect();
-                Ok((tab.id, waiting))
-            })
-            .map_err(gone)??;
-        let started = Instant::now();
+        let whole = |frame: &Frame| core::frame_script(command, args, &frame.still());
+        // Where it is, is asked of every frame every time: in few words of one that has Trek's
+        // commands already.
+        let short = command == "where";
+        let scripts = frames.iter().map(|frame| match short {
+            true => core::frame_where(&frame.still()),
+            false => whole(frame),
+        });
+        let (tab, mut raws) = self.ask_frames(frames, scripts.collect()).await?;
+        if short {
+            let fresh = |raw: &Option<String>| raw.as_deref().is_some_and(core::frame_fresh);
+            let at: Vec<usize> = (0..raws.len()).filter(|i| fresh(&raws[*i])).collect();
+            if !at.is_empty() {
+                let again: Vec<Frame> = at.iter().map(|i| frames[*i].clone()).collect();
+                let scripts = again.iter().map(whole).collect();
+                let (_, more) = self.ask_frames(&again, scripts).await?;
+                for (i, raw) in at.into_iter().zip(more) {
+                    raws[i] = raw;
+                }
+            }
+        }
         let mut out = Vec::with_capacity(frames.len());
-        for (frame, rx) in frames.iter().zip(waiting) {
-            let left = EVAL_WAIT
-                .saturating_sub(started.elapsed())
-                .max(Duration::from_millis(50));
-            let raw = match rx {
-                Some(rx) => self.recv(rx, left).await,
-                None => Some(String::new()),
-            };
+        for (frame, raw) in frames.iter().zip(raws) {
             let said = raw.as_deref().and_then(core::frame_answer).map(|mut said| {
                 if let Ok(v) = said.out.as_mut() {
                     core::frame_refs(v, frame.n);
@@ -988,8 +1100,12 @@ impl Run<'_> {
             });
             // It answered, and not as the document Trek meant (or the frame isn't there): its
             // refs name nothing now. One that's only slow keeps its number.
-            if raw.is_some() && said.is_none() {
-                frames::gone(tab, frame.n);
+            match (&raw, &said) {
+                (Some(_), None) => frames::gone(tab, frame.n),
+                (None, _) => {
+                    self.silent.get_or_insert_with(|| frame_from(frame));
+                }
+                _ => {}
             }
             out.push(said);
         }
@@ -1068,7 +1184,7 @@ impl Run<'_> {
                 Ok(p.agent_tab()?.id)
             })
             .map_err(gone)??;
-        frames::acted(tab, n);
+        self.aimed = Some((tab, n));
         self.frame = Some(frame);
         Ok(local)
     }
@@ -1083,10 +1199,7 @@ impl Run<'_> {
     /// The frames from other sites on the page now that someone could see, each with its place
     /// under the top page: those a wait or `browser_text` reads besides the page itself.
     async fn frames_seen(&mut self) -> Result<Vec<(String, Frame)>, String> {
-        let mut frames = self.frames().await?;
-        // The newest first, should there be more than are asked.
-        frames.reverse();
-        frames.truncate(FRAMES_ASKED * 2);
+        let frames = self.frames().await?;
         let said = self.run_in_frames(&frames, "where", &[]).await?;
         // A page of the user's checkout stays theirs in a frame too: it's left unread.
         let theirs: Vec<bool> = self
@@ -1106,17 +1219,55 @@ impl Run<'_> {
                 (!said.reach && said.seen && !theirs).then_some((said.place?, frame))
             })
             .collect();
-        seen.truncate(FRAMES_ASKED);
-        // As the page has them, top to bottom.
-        seen.sort_by(|a, b| a.0.cmp(&b.0));
+        // As the page has them, top to bottom ("2/0" is the third frame's first).
+        let order = |place: &str| -> Vec<u32> {
+            let parts = place.split('/');
+            parts.map(|p| p.parse().unwrap_or(u32::MAX)).collect()
+        };
+        seen.sort_by_cached_key(|(place, _)| order(place));
         Ok(seen)
+    }
+
+    /// The first few of `seen`, for a question asked of every frame (its text; whether a wait is
+    /// met there), and the one the agent last worked in among them wherever it comes.
+    fn few(&mut self, seen: Vec<(String, Frame)>) -> Vec<Frame> {
+        let mut frames: Vec<Frame> = seen.into_iter().map(|(_, f)| f).collect();
+        let worked = match self
+            .this
+            .update(self.cx, |p, _| p.agent_tab().map(|t| t.id))
+        {
+            Ok(Ok(tab)) => frames::last_acted(tab),
+            _ => None,
+        };
+        if let Some(at) = frames.iter().position(|f| Some(f.n) == worked)
+            && at >= FRAMES_ASKED
+        {
+            let frame = frames.remove(at);
+            frames.insert(FRAMES_ASKED - 1, frame);
+        }
+        frames.truncate(FRAMES_ASKED);
+        frames
+    }
+
+    /// The agent was given the outline or text of `frames`: they're kept while there are others
+    /// to drop (`frames::read`).
+    fn was_read(&mut self, frames: &[Frame]) {
+        let ns: Vec<u32> = frames.iter().map(|f| f.n).collect();
+        if let Ok(Ok(tab)) = self
+            .this
+            .update(self.cx, |p, _| p.agent_tab().map(|t| t.id))
+        {
+            frames::read(tab, &ns);
+        }
     }
 
     /// Aim at the frame from another site the keyboard is in, when that's the frame the agent
     /// last worked in by a ref: a key with no ref goes where the focus is, as Enter after typing
-    /// into a sign-in box does. A frame can take the keyboard by itself, though, so the key
-    /// doesn't follow it into one the agent never chose: it goes to the page around, as it
-    /// always did, and the answer says so.
+    /// into a sign-in box does. The keyboard is followed down to the innermost such frame (one
+    /// may hold another), and the key goes there or nowhere in a frame: a frame can take the
+    /// keyboard by itself, so the key doesn't follow it into one the agent never chose, nor stop
+    /// at a frame around the one that has it. It goes to the page around, as it always did, and
+    /// the answer says so.
     async fn aim_at_focus(&mut self) -> Result<(), String> {
         self.frame = None;
         if !frames::READS {
@@ -1129,10 +1280,18 @@ impl Run<'_> {
             Ok(Ok(tab)) => frames::last_acted(tab),
             _ => None,
         };
-        let mut first: Option<Frame> = None;
-        for _ in 0..FRAMES_DEEP {
-            let at = self.page_js("focusFrame", &[]).await?;
+        // The innermost frame the keyboard was followed into, and whether that's where it is
+        // (not in a frame further in that couldn't be followed).
+        let mut inner: Option<Frame> = None;
+        let mut whole = false;
+        for _ in 0..=FRAMES_DEEP {
+            let at = match self.page_js("focusFrame", &[]).await {
+                Ok(at) => at,
+                Err(e) if inner.is_none() => return Err(e),
+                Err(_) => break,
+            };
             let Some(place) = at["frame"].as_str().map(str::to_string) else {
+                whole = true;
                 break;
             };
             let frame = self
@@ -1143,23 +1302,23 @@ impl Run<'_> {
             let Some((_, frame)) = frame else {
                 break;
             };
-            first.get_or_insert_with(|| frame.clone());
-            let chosen = worked == Some(frame.n);
-            let from = frame_from(&frame);
-            self.frame = Some(frame);
-            if chosen {
-                self.note(format!(
-                    "(The keyboard was in the frame {from}, where you last worked: the key went there.)"
-                ));
-                return Ok(());
-            }
+            // The next question is that frame's to answer.
+            self.frame = Some(frame.clone());
+            inner = Some(frame);
         }
-        // The keyboard is in a frame the agent didn't choose.
         self.frame = None;
-        if let Some(first) = first {
-            let from = frame_from(&first);
+        let Some(inner) = inner else {
+            return Ok(());
+        };
+        let from = frame_from(&inner);
+        if whole && worked == Some(inner.n) {
             self.note(format!(
-                "(The keyboard is in a frame {from} that you haven't worked in, so the key went to the page around it. To press a key in that frame, give the ref of an element there.)"
+                "(The keyboard was in the frame {from}, where you last worked: the key went there.)"
+            ));
+            self.frame = Some(inner);
+        } else {
+            self.note(format!(
+                "(The keyboard is in a frame {from} that isn't where you last worked, so the key went to the page around it. To press a key in that frame, give the ref of an element there.)"
             ));
         }
         Ok(())
@@ -1168,14 +1327,17 @@ impl Run<'_> {
     /// Read the frames from other sites that the page in `snap` shows, and put each one's outline
     /// under its element (`agent.js` left each frame's place there; `core::stitch`). A frame in
     /// such a frame is read too, a few deep. What isn't read stays said as unread.
-    async fn read_frames(&mut self, snap: &mut Value, opts: &Value) -> Result<(), String> {
+    ///
+    /// Whether any frame's outline went in.
+    async fn read_frames(&mut self, snap: &mut Value, opts: &Value) -> Result<bool, String> {
         let mut places = vec![];
         core::frame_places(&snap["nodes"], &mut places);
         if places.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let at = self.frames_seen().await?;
         let mut read = 0;
+        let mut given = vec![];
         for _ in 0..FRAMES_DEEP {
             let wanted: Vec<(String, Frame)> = places
                 .iter()
@@ -1197,23 +1359,29 @@ impl Run<'_> {
                 };
                 core::frame_places(&inner["nodes"], &mut places);
                 core::stitch(&mut snap["nodes"], &place, &frame.origin, &inner);
+                given.push(frame);
             }
         }
-        Ok(())
+        self.was_read(&given);
+        Ok(!given.is_empty())
     }
 
     /// What the frames from other sites on the page say, for `browser_text`: each under a line
     /// that names the site it's from.
     async fn frames_text(&mut self) -> Result<String, String> {
         let seen = self.frames_seen().await?;
-        let asked: Vec<Frame> = seen.iter().map(|(_, f)| f.clone()).collect();
+        let asked = self.few(seen);
         let said = self.run_in_frames(&asked, "text", &[]).await?;
+        self.was_read(&asked);
         let mut out = String::new();
         for (frame, said) in asked.iter().zip(said) {
             let Some(Ok(t)) = said.map(|s| s.out) else {
                 continue;
             };
-            let text = t["text"].as_str().unwrap_or_default().trim();
+            // Its own text and that of its own frames, with nothing in it that reads as
+            // one of Trek's lines.
+            let text = core::page_text(&t);
+            let text = text.trim();
             if text.is_empty() || out.len() > 60_000 {
                 continue;
             }
@@ -1231,33 +1399,44 @@ impl Run<'_> {
             };
             out.push_str(&format!(
                 "\n\n{from}: {}]\n{}{more}",
-                core::unmarked(t["url"].as_str().unwrap_or_default(), &[FRAME_MARK]),
-                core::unmarked(cut, &[FRAME_MARK]),
+                core::unframed(t["url"].as_str().unwrap_or_default()),
+                cut,
             ));
         }
         Ok(out)
     }
 
     /// Whether what a wait is for is met in the frames from other sites too: `gone` wants it in
-    /// none of them, else any one will do. `top`: what the page itself said.
+    /// none of them, else any one will do. `top`: what the page itself said, when it was the
+    /// page `of`. Gone means every frame there said so: one that didn't answer in time hasn't.
     async fn met_in_frames(
         &mut self,
         args: &[Value],
         gone: bool,
         top: bool,
+        of: &(Shown, String),
     ) -> Result<bool, String> {
+        self.silent = None;
         // The page alone settles it: found there, or still there.
         if top != gone {
             return Ok(top);
         }
         let seen = self.frames_seen().await?;
-        let asked: Vec<Frame> = seen.into_iter().map(|(_, f)| f).collect();
+        let asked = self.few(seen);
         let said = self.run_in_frames(&asked, "check", args).await?;
-        let mut met = said
-            .into_iter()
-            .filter_map(|s| s?.out.ok())
-            .map(|v| v["met"].as_bool() == Some(true));
-        Ok(if gone { met.all(|m| m) } else { met.any(|m| m) })
+        let met = |s: &Option<core::FrameSaid>| {
+            let out = s.as_ref().and_then(|s| s.out.as_ref().ok());
+            out.is_some_and(|v| v["met"].as_bool() == Some(true))
+        };
+        let met = if gone {
+            // (One whose document has gone since it was listed holds nothing.)
+            let mut there = said.iter().filter(|s| s.is_some());
+            self.silent.is_none() && there.all(met)
+        } else {
+            said.iter().any(met)
+        };
+        // What the page said and what its frames said are of one page, or of none.
+        Ok(met && (asked.is_empty() || self.still_front(of)?))
     }
 
     /// Run `js` in the tab in front, in the page's own world (the agent's own script, which is
@@ -2051,7 +2230,7 @@ impl Run<'_> {
             let _ = self.this.update(self.cx, |p, cx| {
                 p.agent_filled(page.0, full, &named);
                 if framed {
-                    p.agent_filled_in_frame(page.0, cx);
+                    p.agent_filled_in_frame(page.0, &origin, cx);
                 }
             });
         }
@@ -2247,10 +2426,14 @@ impl Run<'_> {
             ),
             Wait::For(_) => unreachable!(),
         };
+        // A frame that's slow to answer is given what's left of the wait, not longer.
+        self.limit = Some(started + within);
         loop {
+            self.settle(Duration::from_secs(10), false).await?;
+            let of = self.front()?;
             let v = self.page_js("check", &args).await?;
             let met = v["met"].as_bool() == Some(true);
-            if self.met_in_frames(&args, gone, met).await? {
+            if self.met_in_frames(&args, gone, met, &of).await? {
                 return Self::text(format!(
                     "{} after {:.1} s.",
                     if gone {
@@ -2262,6 +2445,13 @@ impl Run<'_> {
                 ));
             }
             if started.elapsed() > within {
+                // Gone from the page, and a frame never said: that isn't "still there".
+                if let (true, true, Some(from)) = (gone, met, &self.silent) {
+                    return Err(format!(
+                        "Waited {:.0} s: {what} is gone from the page itself, but a frame {from} didn't answer, so Trek can't tell whether it's gone from there too.",
+                        within.as_secs_f32()
+                    ));
+                }
                 return Err(format!(
                     "Waited {:.0} s, and {what} {}.",
                     within.as_secs_f32(),
