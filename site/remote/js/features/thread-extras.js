@@ -495,6 +495,41 @@ function TaskSheet({ threadId, taskId, onClose, onStop }) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// What was sent into the running turn and waits there to be read (`steers`)
+
+/** What Send now asks for `s`, one of `threadId`'s: it's found by its text. */
+export function readNow(threadId, s) {
+  return { type: 'queue_action', thread_id: threadId, index: 0, text: s.text, action: { kind: 'read_now' } };
+}
+
+/** Each says what it waits on, in the computer's words, with Send now; once read, it says so and goes. */
+export function SteersStrip({ row, threadId }) {
+  const steers = row.steers || [];
+  if (!steers.length) return null;
+  const sendNow = async (s) => {
+    try {
+      await app.ask(readNow(threadId, s));
+    } catch (err) {
+      app.toast(err.message, 'negative');
+    }
+  };
+  return html`<section class="te-list" aria-label="Messages waiting to be read">
+    ${steers.map(
+      (s, n) => html`<div class="te-row" key=${`${n}:${s.text}`}>
+        <div class="te-row-main">
+          <span class="te-row-lead"><${Icon} name=${s.read ? 'check' : 'clock'} size="s" /></span>
+          <span class="te-row-text">
+            <span class="te-row-title">${queuedPreview(s)}</span>
+            <span class="te-row-sub" role="status">${s.says}</span>
+          </span>
+        </div>
+        ${s.send_now && html`<button type="button" class="btn small" title="Stop what it’s waiting for and read this" onClick=${() => sendNow(s)}>Send now</button>`}
+      </div>`,
+    )}
+  </section>`;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The follow-ups waiting to go (`queued`, feature `queue_action`)
 
 function QueuedStrip({ row, threadId }) {
@@ -1117,6 +1152,7 @@ registerStrip(LimitBar);
 registerStrip(CutShortBar);
 registerStrip(ChecksBar);
 registerStrip(BackgroundStrip);
+registerStrip(SteersStrip);
 registerStrip(QueuedStrip);
 registerStrip(SubAgentsStrip);
 registerStrip(SharedFolder);

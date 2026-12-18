@@ -1047,9 +1047,7 @@ pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
 /// one that was about to end only makes the agent look its answer up.
 pub const STEER_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// What a step the user had stopped for their message gives back, to the agent too: it may have
-/// done part of its work, and can be run again.
-pub const STOPPED_TO_READ: &str = "Stopped before it ended: the user sent a message and wanted it read now. It may have done part of its work. Read the message, then run it again if it's still needed.";
+pub use trek_core::store::STOPPED_TO_READ;
 
 /// The last lines a session's agent processes wrote to stderr, oldest first.
 #[derive(Clone, Default, Debug)]

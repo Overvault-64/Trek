@@ -1426,7 +1426,21 @@ impl Session {
                 self.count_tokens(t, p, &mut out)
             }
             Some(t) if t != self.thread_id => self.sub_agent(t, method, p, &mut out),
-            _ => self.notification(method, p, &mut out),
+            _ => {
+                // A step ending badly in a turn cut short for the user's message was stopped
+                // for it: it didn't fail.
+                let cut = method == "item/completed"
+                    && matches!(&self.turn, Turn::Running(id) if self.cut_short.as_ref() == Some(id));
+                self.notification(method, p, &mut out);
+                for ev in out.events.iter_mut().filter(|_| cut) {
+                    if let AgentEvent::ToolFinished {
+                        ok: false, output, ..
+                    } = ev
+                    {
+                        *output = crate::STOPPED_TO_READ.into();
+                    }
+                }
+            }
         }
         out
     }
@@ -4347,6 +4361,14 @@ mod tests {
         assert!(
             s.command(prompt("and 3+4?")).send.is_empty(),
             "it goes along"
+        );
+        // The call it was in ends as stopped for the message, not as failed.
+        s.incoming(&json!({"method":"item/started","params":{"threadId":"t","turnId":"turn-1","item":{"id":"mcp-1","type":"mcpToolCall","server":"linear","tool":"wait_for_issue","status":"inProgress","arguments":{}}}}));
+        let out = s.incoming(&json!({"method":"item/completed","params":{"threadId":"t","turnId":"turn-1","item":{"id":"mcp-1","type":"mcpToolCall","server":"linear","tool":"wait_for_issue","status":"failed","arguments":{},"error":{"message":"cancelled"}}}}));
+        assert!(
+            out.events.iter().any(|e| matches!(e, AgentEvent::ToolFinished { ok: false, output, .. } if output == crate::STOPPED_TO_READ)),
+            "{:?}",
+            out.events
         );
         let out = s.incoming(&ended("interrupted"));
         assert_eq!(turn_completes(&out.events), 0, "{:?}", out.events);

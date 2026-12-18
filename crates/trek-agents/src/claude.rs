@@ -1314,6 +1314,10 @@ impl BackgroundTasks {
     }
 }
 
+/// How Claude's answer for a step it stopped for the user's message begins: its words for a step
+/// the user refused, which it then corrects ("this call was stopped while running, not refused").
+const STOPPED_BY_CLAUDE: &str = "The user doesn't want to proceed with this tool use";
+
 /// How long a held result waits for Claude to start on the messages after it. It starts within
 /// a fraction of a second.
 const STEER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1800,6 +1804,19 @@ impl Turns {
                     if *scope == crate::LimitScope::Other {
                         *scope = kind;
                     }
+                }
+            }
+        }
+        // The step stopped for the user's message. Claude answers it as it does one the user
+        // refused, then corrects itself at length; the thread says what happened in Trek's words.
+        if self.read_now {
+            for ev in out.iter_mut() {
+                if let AgentEvent::ToolFinished {
+                    ok: false, output, ..
+                } = ev
+                    && output.trim_start().starts_with(STOPPED_BY_CLAUDE)
+                {
+                    *output = crate::STOPPED_TO_READ.into();
                 }
             }
         }
@@ -4116,6 +4133,18 @@ mod tests {
             assert_eq!(asked["request"]["send_now"] == true, sends_now);
             assert_eq!(asked["request"]["message_uuid"] == json!(uuid), sends_now);
 
+            // Claude Code 2.1.352's answer for the step it stopped: the thread has Trek's words
+            // for it, so it reads as cut off and not as refused.
+            let cut = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed. Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written.","is_error":true,"tool_use_id":"toolu_1"}]}});
+            let ev = turns.step(&cut, &mut pending, &mut streamed);
+            assert!(
+                ev.contains(&AgentEvent::ToolFinished {
+                    id: "toolu_1".into(),
+                    output: crate::STOPPED_TO_READ.into(),
+                    ok: false,
+                }),
+                "{ev:?}"
+            );
             // The stopped step's result isn't the turn's end: the message runs next.
             let ev = turns.step(&stopped, &mut pending, &mut streamed);
             assert_eq!(turn_ends(&ev), 0, "{ev:?}");

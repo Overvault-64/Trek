@@ -94,10 +94,67 @@ struct QueuedStrip: View {
 
     /// Its first line, or its photos when it has no words.
     static func preview(_ q: QueuedMessage) -> String {
-        let first = q.text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        preview(q.text, images: q.images)
+    }
+
+    static func preview(_ text: String, images: Int?) -> String {
+        let first = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
         if !first.isEmpty { return first }
-        let n = q.images ?? 0
+        let n = images ?? 0
         return "\(n) image\(n == 1 ? "" : "s")"
+    }
+}
+
+/// Above the composer: what was sent into the running turn and waits there to be read. Each says
+/// what it waits on, with Send now; once it's been read it says so, and goes.
+struct SteersStrip: View {
+    var threadID: String
+    var steers: [Steer]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(steers.enumerated()), id: \.offset) { n, s in
+                if n > 0 { Rectangle().fill(Trek.border).frame(height: 0.5).padding(.leading, 38) }
+                line(s)
+            }
+        }
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func line(_ s: Steer) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: s.read == true ? "checkmark" : "clock")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Trek.muted)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(QueuedStrip.preview(s.text, images: s.images))
+                    .font(.ui(.subheadline))
+                    .foregroundStyle(Trek.foreground.opacity(0.9))
+                    .lineLimit(1)
+                Text(s.says)
+                    .font(.ui(.caption))
+                    .foregroundStyle(Trek.muted)
+                    .lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            if s.sendNow == true {
+                Button("Send now") { model.readNow(threadID, s) }
+                    .font(.ui(.subheadline).weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Trek.foreground)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityHint("Stops what it's waiting for, and has this read")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 }
 

@@ -123,7 +123,7 @@ fn what_cant_be_left_running_is_named_and_send_now_stops_it() {
         trek.read(cx, |ws, _| {
             assert!(heard(ws, &id, "use the staging key instead"));
             let (status, output) = call(ws, &id).unwrap();
-            assert_eq!(status, ToolStatus::Failed);
+            assert_eq!(status, ToolStatus::Interrupted);
             assert_eq!(output, trek_agents::STOPPED_TO_READ);
             // The turn went on with it: nothing was interrupted, and it wasn't sent twice.
             let items = &ws.live[&id].items;
