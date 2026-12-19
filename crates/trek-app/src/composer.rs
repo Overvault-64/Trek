@@ -17,7 +17,8 @@ use crate::workspace::permission_requests::ReplyNote;
 use crate::workspace::{Route, Scope, Workspace, WorkspaceEvent};
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
+    Enter, Escape, IndentInline, InputEvent, MoveDown, MoveToNextWord, MoveUp, Textarea,
+    TextareaState,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
@@ -38,6 +39,7 @@ pub(crate) mod look;
 mod machine_chip;
 mod model_names;
 mod muse_chip;
+mod predict;
 pub use machine_chip::reach_dot;
 mod machine_upload;
 pub mod pickers;
@@ -133,6 +135,8 @@ pub struct Composer {
     draft_key: String,
     /// The prompt's placeholder as last set (`placeholder`).
     placeholder: std::borrow::Cow<'static, str>,
+    /// The predicted next message after the caret (`predict`).
+    prediction: predict::Prediction,
     /// What was typed for the threads and drafts not on screen, by `draft_key`. A split's two
     /// composers share theirs: a thread's message is there for whichever pane it next opens in.
     drafts: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Draft>>>,
@@ -349,8 +353,12 @@ impl Composer {
                         if send && !picking && !swallowed {
                             this.submit(state.clone(), window, cx);
                         }
+                    } else if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                        // A prediction is asked for only while this prompt has the keyboard.
+                        this.look_at_prediction_again(window, cx);
                     } else if matches!(event, InputEvent::Change) {
                         pickers::update_trigger(this, cx);
+                        this.sync_prediction(window, cx);
                         this.note_unsent(cx);
                         // The user has started typing: get the agent process up before they hit Return.
                         // Not while editing: sending that starts a session of its own, after the rewind.
@@ -413,11 +421,17 @@ impl Composer {
                     }
                 };
                 if this.placeholder != placeholder {
-                    this.input.update(cx, |s, cx| {
-                        s.set_placeholder(placeholder.to_string(), window, cx)
-                    });
+                    // Under a prediction in an empty prompt the placeholder stays hidden
+                    // (`sync_prediction_look` puts this one back).
+                    if !this.prediction.hides_placeholder {
+                        this.input.update(cx, |s, cx| {
+                            s.set_placeholder(placeholder.to_string(), window, cx)
+                        });
+                    }
                     this.placeholder = placeholder;
                 }
+                // The turn ended, a card came up, the setting changed: the prediction follows.
+                this.sync_prediction(window, cx);
                 // An open @ picker follows the folder on screen.
                 if this
                     .pickers
@@ -431,12 +445,19 @@ impl Composer {
             }),
             cx.observe(pickers.model_search(), |_, _, cx| cx.notify()),
             // The cursor blinks and moves without an input event; this view is cached, so redraw.
-            cx.observe(&input, |_, _, cx| cx.notify()),
+            // A prediction follows the caret too: it's only ever shown at the end of the text.
+            cx.observe_in(&input, window, |this, _, window, cx| {
+                this.sync_prediction(window, cx);
+                cx.notify()
+            }),
             // A take ends when Trek goes to the background (what was heard stays, with a toast).
+            // And a prediction is asked for only in the window in front: behind others, one on
+            // its way is given up, and in front again, the prompt is looked at anew.
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.voice_step(voice::Event::Background, window, cx);
                 }
+                this.look_at_prediction_again(window, cx);
             }),
         ];
         let mut this = Self {
@@ -485,6 +506,7 @@ impl Composer {
             voice_focus: cx.focus_handle(),
             draft_key: String::new(),
             placeholder: placeholder(None, Prompt::Plain),
+            prediction: Default::default(),
             drafts: Default::default(),
             machine_upload: None,
             _subscriptions: subscriptions,
@@ -5476,7 +5498,7 @@ impl Render for Composer {
                         .is_ok(),
                     None => false,
                 }
-            })).children(pickers::slash_ghost_overlay(self, cx)).children(crate::plugins::render::text_effects(&self.input, cx)) }))
+            })).children(pickers::slash_ghost_overlay(self, cx)).children(self.prediction_overlay(cx)).children(crate::plugins::render::text_effects(&self.input, cx)) }))
             .when_some(voice_row, |el, row| el.child(row))
             .when(!self.voice.row(), |el| el.child(
                 // 30 px controls, 5 px apart, 13 px in from the card's edges.
@@ -5822,21 +5844,33 @@ impl Render for Composer {
                     this.picker_action("down", window, cx)
                 }),
             )
-            .capture_action(
-                cx.listener(|this, _: &Escape, window, cx| {
-                    this.picker_action("escape", window, cx)
-                }),
-            )
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                // A prediction is put away first (none is up while a picker or menu is).
+                if this.dismiss_prediction(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                this.picker_action("escape", window, cx)
+            }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                // No picker or menu open: an approval card that's up is the next stop.
+                // No picker or menu open: an approval card that's up is the next stop, and
+                // then a prediction, which Tab takes.
                 if this.pickers.trigger.is_none()
                     && !this.pickers.model_open
-                    && this.card.as_ref().is_some_and(|c| c.take_focus(window, cx))
+                    && (this.card.as_ref().is_some_and(|c| c.take_focus(window, cx))
+                        || this.accept_prediction(false, window, cx))
                 {
                     cx.stop_propagation();
                     return;
                 }
                 this.picker_action("tab", window, cx)
+            }))
+            // The next-word key (⌥→ on a Mac) takes a prediction a word at a time; with none
+            // up it moves the caret as ever.
+            .capture_action(cx.listener(|this, _: &MoveToNextWord, window, cx| {
+                if this.accept_prediction(true, window, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .capture_action(
                 cx.listener(|this, action: &Enter, window, cx| this.on_enter(action, window, cx)),

@@ -284,6 +284,95 @@ impl SettingsView {
         Some(Self::row("Dictation", description, control, cx))
     }
 
+    /// General › Composer: the predicted next message. What it does, which model on this
+    /// computer writes it, and with none that can, why it's off.
+    fn prediction_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::workspace::predicting::Source;
+        let ws = self.workspace.read(cx);
+        let here = crate::words::words().this_computer;
+        // What the switch is about, on or off. Its words name it, and turning it on is a yes to
+        // that alone (`Workspace::set_predictions`).
+        let source = ws.prediction_offer();
+        let on = ws.predictions_on();
+        // The textarea's own next-word key takes a word: ⌥→ on a Mac, Ctrl+→ elsewhere (not the
+        // Alt that a Mac's ⌥ is written as there).
+        let word = if crate::keys::is_mac() {
+            crate::keys::localize("⌥→").into_owned()
+        } else {
+            "Ctrl+→".to_string()
+        };
+        let what = format!(
+            "Grey text in the prompt guesses what you'll write next, from the thread's last few messages. Tab takes it, {word} takes a word, Esc puts it away."
+        );
+        let whose = match &source {
+            Some(Source::OnDevice) => format!(
+                "Apple's on-device model writes it, so nothing leaves {here} and it costs nothing."
+            ),
+            Some(Source::Local {
+                name,
+                model,
+                here: true,
+                ..
+            }) => format!("{model} writes it, served by {name} on {here}, so nothing leaves it."),
+            // A server somewhere else: the words say where the text goes, by its address.
+            Some(Source::Local {
+                name, model, url, ..
+            }) => {
+                let at = source
+                    .as_ref()
+                    .and_then(Source::elsewhere)
+                    .unwrap_or_else(|| url.clone());
+                format!(
+                    "{model} writes it, served by {name} at {at}. That isn't {here}: with this on, the thread's last few messages and what you type are sent to {at}."
+                )
+            }
+            None => format!(
+                "Only a model on {here} writes it, and none can yet. {}",
+                ws.predictions_off_because().unwrap_or_default()
+            ),
+        };
+        // Several models to write it: which one, beside the switch.
+        let models = match &source {
+            Some(Source::Local { .. }) => ws.prediction_models(),
+            _ => Vec::new(),
+        };
+        let chosen = source.as_ref().and_then(Source::key);
+        let w = self.workspace.clone();
+        let model_picker = (models.len() > 1).then(|| {
+            picker(
+                "predict-model",
+                None,
+                match &source {
+                    Some(Source::Local { model, .. }) => model.clone(),
+                    _ => String::new(),
+                },
+                models
+                    .iter()
+                    .filter_map(|m| match m {
+                        Source::Local { model, name, .. } => {
+                            Some((m.key()?, format!("{model} · {name}")))
+                        }
+                        Source::OnDevice => None,
+                    })
+                    .collect(),
+                Some(chosen.clone().unwrap_or_default()),
+                move |key: String, cx| w.update(cx, |ws, cx| ws.choose_prediction_model(&key, cx)),
+                cx,
+            )
+        });
+        let w = self.workspace.clone();
+        let switch = Switch::new("predict-next")
+            .checked(on)
+            .disabled(source.is_none())
+            .on_click(move |on: &bool, _, cx| w.update(cx, |ws, cx| ws.set_predictions(*on, cx)));
+        Self::row(
+            "Predict my next message",
+            format!("{what} {whose}"),
+            h_flex().gap_2().children(model_picker).child(switch),
+            cx,
+        )
+    }
+
     pub(super) fn general_page(&mut self, s: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ws = self.workspace.read(cx);
         let agents = ws.ready_agents();
@@ -472,6 +561,7 @@ impl SettingsView {
                         ),
                         cx,
                     ),
+                    self.prediction_row(cx),
                     Self::row(
                         "Compact Claude's context at",
                         "Claude models summarize the conversation when it nears this many tokens, on 1M-context models too. Off leaves it to the agent, and a window you set in Claude Code yourself wins. New sessions use it.",

@@ -701,6 +701,12 @@ impl SettingsView {
         }
         let anthropic_workspace = cx.new(|cx| InputState::new(window, cx).placeholder("wrkspc_…"));
         Self::read_saved_keys(window, cx);
+        // Apple's on-device model may have been turned on since launch: Settings asks again, so
+        // the row that says why predictions are off is true as it's read.
+        let ws = workspace.downgrade();
+        cx.defer(move |cx| {
+            let _ = ws.update(cx, |ws, cx| ws.look_for_on_device_model(false, cx));
+        });
         let subs = vec![cx.observe(&workspace, |_, _, cx| cx.notify())];
         let mut subs = subs;
         // Return in a key's field saves it, as Save does.

@@ -1426,6 +1426,23 @@ pub struct General {
     pub send_with_cmd_enter: bool,
     /// Give new threads a short title with a small, fast model after the first message.
     pub auto_title: bool,
+    /// The composer predicts the next message: grey text after the caret that Tab takes. Unset
+    /// until the user chooses: then it's on only where a model on the device itself writes the
+    /// predictions (Apple's, on a Mac), and off where a model server would. Set to on, it's a
+    /// yes to what Settings' row named when it was turned on, kept in the two fields below, and
+    /// to nothing else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predict_next: Option<bool>,
+    /// The server's model the switch was turned on for (or the picker last chose), as
+    /// `provider/model` (`ollama/qwen2.5:3b`). Unset: it was turned on for the device's own
+    /// model, and no server's model is used in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predict_model: Option<String>,
+    /// The address that isn't this computer's own (`192.168.1.20:11434`) which the user allowed
+    /// a thread's text to be sent to for predictions: set when the switch was turned on while
+    /// its row named that address. A server at any other such address is never asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predict_at: Option<String>,
     pub prevent_sleep_while_running: bool,
     /// Where closing the main window would end Trek (Windows, with no Dock to keep it up): keep it
     /// running in the tray instead, as a Mac's stays in the Dock (`root::close_main`). Its tray
@@ -1492,6 +1509,9 @@ impl Default for General {
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,
             auto_title: true,
+            predict_next: None,
+            predict_model: None,
+            predict_at: None,
             prevent_sleep_while_running: true,
             stay_in_tray: true,
             favorite_models: vec![],

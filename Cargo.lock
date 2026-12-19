@@ -10567,6 +10567,7 @@ dependencies = [
  "trek-passkeys",
  "trek-perf",
  "trek-phone",
+ "trek-predict",
  "trek-private",
  "trek-remote",
  "trek-screenclip",
@@ -10829,6 +10830,7 @@ dependencies = [
  "trek-dictate",
  "trek-ipc",
  "trek-phone",
+ "trek-predict",
  "trek-test-fixtures",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -10920,6 +10922,17 @@ dependencies = [
  "uuid",
  "video-toolbox",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "trek-predict"
+version = "0.4.81"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "trek-core",
 ]
 
 [[package]]

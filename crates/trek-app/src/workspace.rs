@@ -36,6 +36,7 @@ mod paper;
 pub mod permission_requests;
 pub mod phone_use;
 pub mod pr_checks;
+pub mod predicting;
 mod secret_queue;
 pub(crate) mod server_asks;
 mod setup;
@@ -2582,6 +2583,8 @@ pub struct Workspace {
     pub pending_compose: Option<(String, String, Vec<PathBuf>)>,
     /// Offer Trek's scripted mock agent (`TREK_MOCK_AGENT=1`, and in tests).
     pub mock_agent: bool,
+    /// The models that can write the composer's predicted next message (`predicting`).
+    pub predicting: predicting::Predicting,
     /// Tests: run once as the next turn ends, before its end checkpoint: what the agent changes
     /// over a turn, without an agent that changes files.
     #[cfg(any(test, feature = "test-support"))]
@@ -2775,6 +2778,7 @@ impl Workspace {
             this.route = Route::Onboarding;
         }
         this.detect_agents(cx);
+        this.look_for_on_device_model(false, cx);
         this.refresh_git(cx);
         this.pr_checks_start(cx);
         if this.settings.onboarding.completed {
@@ -3125,6 +3129,7 @@ impl Workspace {
             },
             pending_compose: None,
             mock_agent: trek_agents::mock::enabled(),
+            predicting: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             at_turn_end: None,
             basecamp_back: None,
