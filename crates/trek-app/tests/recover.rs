@@ -139,10 +139,10 @@ fn a_turn_the_network_failed_goes_on_once_the_connection_is_back() {
         assert!(!trek.visible(cx, "limit-switch"));
         assert_eq!(stops(&trek, cx, &id), [false]);
 
-        // Still down: Trek keeps looking, and sends nothing.
+        // Still down: Trek keeps looking (at 15 s and 45 s, each one a try), and sends nothing.
         skip(cx, 90);
         assert_eq!(said(&trek, cx, &id), ["mock:offline fix the parser"]);
-        assert!(pause(&trek, cx, &id).is_some_and(|p| p.offline && p.tries == 0));
+        assert!(pause(&trek, cx, &id).is_some_and(|p| p.offline && p.tries == 2));
 
         // Back: "continue" goes by itself, and the turn finishes.
         trek_agents::mock::reconnect(&session(&trek, cx, &id));

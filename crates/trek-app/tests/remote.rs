@@ -5416,6 +5416,14 @@ fn the_limit_bar_the_context_card_and_the_confirm_card_from_the_phone() {
     });
 }
 
+async fn wait_for_the_network(trek: &common::Trek, cx: &mut gpui_kit::TestAppContext, id: &str) {
+    let thread = id.to_string();
+    trek.wait(cx, "the thread to wait offline", move |ws| {
+        ws.pause(&thread).is_some_and(|p| p.offline) && !ws.turn_running(&thread)
+    })
+    .await;
+}
+
 #[test]
 fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
     run(async |cx| {
@@ -5428,17 +5436,7 @@ fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
             }))
         });
         let id = trek.send(cx, "mock:offline fix the parser");
-        let waiting = |cx: &mut gpui_kit::TestAppContext| {
-            let thread = id.clone();
-            let trek = &trek;
-            async move {
-                trek.wait(cx, "the thread to wait offline", move |ws| {
-                    ws.pause(&thread).is_some_and(|p| p.offline) && !ws.turn_running(&thread)
-                })
-                .await;
-            }
-        };
-        waiting(cx).await;
+        wait_for_the_network(&trek, cx, &id).await;
         // Its own words: not a usage limit, and nothing needed of the user.
         let r = row(&trek, cx, &id);
         assert!(r.offline_wait.is_some_and(|w| w.retries_at.is_some()));
@@ -5446,7 +5444,7 @@ fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
 
         // "Try now" goes at once (and fails: still no network).
         ask(&trek, cx, thread_action(&id, tr::ThreadAction::TryAgain)).unwrap();
-        waiting(cx).await;
+        wait_for_the_network(&trek, cx, &id).await;
         let sent = trek
             .items(cx, &id)
             .iter()
