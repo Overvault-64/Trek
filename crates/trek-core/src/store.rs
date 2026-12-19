@@ -410,6 +410,8 @@ const DECLINED: &[&str] = &[
     "{\"message\":\"The user rejected",
     // A permission rule the user set in Trek: their no, given ahead of time.
     "Refused by a permission rule the user set",
+    // One that only might apply, because Trek can't read the line: still their no.
+    crate::permission_rules::UNSURE,
 ];
 
 impl ToolStatus {
@@ -4267,6 +4269,12 @@ mod tests {
             RuleAction::Deny,
         ));
         assert_eq!(ended(false, &ruled), ToolStatus::Denied, "{ruled}");
+        let rule = PermissionRule::new(RuleKind::Command, "rm", RuleAction::Deny);
+        let call = crate::permission_rules::Call::command("Bash", "$X y");
+        let unsure = crate::permission_rules::decide(std::slice::from_ref(&rule), &call, None)
+            .map(|v| crate::permission_rules::refusal_for(&rule, &v))
+            .unwrap_or_default();
+        assert_eq!(ended(false, &unsure), ToolStatus::Denied, "{unsure}");
         // Words like those inside a failure's output (a grep that found them) aren't a no.
         assert_eq!(
             ended(false, "src/a.rs:3: \"The user declined this action.\""),

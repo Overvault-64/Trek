@@ -277,6 +277,158 @@ fn a_denys_words_are_matched_widely() {
     denied("*", "anything at all");
 }
 
+/// A `[` is a pattern only with a `]` after it in the same word, as bash reads it: `g[h]` can be
+/// `gh`, but a lone `[` or `[[` is the test command, and `a[` is just text.
+#[test]
+fn a_bracket_is_a_pattern_only_when_it_closes_in_its_word() {
+    let kind = |line: &str| shell::parse(line).parts[0].words[0].kind;
+    for word in ["[", "[[", "a[", "]a[", "\\[a]", "'[a]'", "\"[a]\""] {
+        assert_eq!(kind(word), WordKind::Fixed, "{word}");
+    }
+    for word in ["[a]", "g[h]", "[g]h", "a[!b]c", "g[h\"]\"", "g[h\\]"] {
+        assert_eq!(kind(word), WordKind::Glob, "{word}");
+    }
+}
+
+/// Lines agents ran that a deny on `gh pr merge` refused, though none of them runs it.
+#[test]
+fn a_deny_leaves_test_commands_alone() {
+    for line in [
+        r#"cd ~/.claude/projects && ls -1 -- . | grep -i -E "predicts|reach-sign"; for p in predicts reach-sign; do d=$(ls -1 -- . | grep -i "$p" | head -1); [ -n "$d" ] && echo "$p: $d"; done"#,
+        r#"cd ~/Developer/Trek && for i in 1 2 3; do s=$(gh run view 1 --json status --jq .status); echo "$s"; [ "${s%% *}" = completed ] && break; sleep 80; done"#,
+        r#"[ -n "$x" ] && echo y"#,
+        "[ -n $x ]",
+        "[ -f a ] || [ -d \"$b\" ]",
+        "[[ -n $x ]]",
+        "[[ $x == g* ]] && echo y",
+        r#"test -n "$x""#,
+        "nohup ./script.sh &",
+        "nohup ./script.sh > /dev/null 2>&1 &",
+        "echo a[ b]",
+        "case $x in gh*) echo y;; esac",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+/// However `gh pr merge` is hidden, in brackets, variables, strings or other programs, a deny on
+/// it still holds.
+#[test]
+fn a_deny_on_gh_pr_merge_still_catches_it_however_its_written() {
+    for line in [
+        "gh pr merge 1",
+        "g[h] pr merge 1",
+        "[g]h pr merge 1",
+        "g? pr merge 1",
+        "g* pr merge 1",
+        "$G pr merge 1",
+        "\"$(echo gh)\" pr merge 1",
+        "bash -c \"gh pr merge 1\"",
+        "eval \"$x\"",
+        "x=gh; $x pr merge 1",
+        "env gh pr merge 1",
+        "command gh pr merge 1",
+        "nohup gh pr merge 1",
+        "nohup gh pr merge 1 > /dev/null 2>&1 &",
+        "xargs gh pr merge",
+        "[ -n 1 ] && gh pr merge 1",
+        "[ -n 1 ] && g[h] pr merge 1",
+        "[[ -n 1 ]] && gh pr merge 1",
+        "test -n 1 && gh pr merge 1",
+        "if [ -n 1 ]; then gh pr merge 1; fi",
+        "[ -n \"$(gh pr merge 1)\" ]",
+        "[ -n `gh pr merge 1` ]",
+        "{gh,pr} merge 1",
+        "gh pr {merge,list} 1",
+        "gh pr me[r]ge 1",
+        "gh pr merg? 1",
+        "gh pr * 1",
+        "gh $SUB 1",
+    ] {
+        denied("gh pr merge", line);
+    }
+    // Quoted or escaped, a space inside braces doesn't end them: `{rm,"x y"}` runs `rm 'x y'`.
+    for line in ["{rm,\"x y\"}", "{rm,'x y'}", "{rm,x\\ y}", "{\"rm\",x}"] {
+        denied("rm", line);
+    }
+    // And a quoted or escaped comma or brace is only text: these run nothing called `rm`.
+    for line in ["{rm\\,x}", "{'rm,x'}", "{rm,x\\}", "{rm,\"}\""] {
+        passes("rm", line);
+    }
+}
+
+/// A deny that only might apply, because Trek can't read a word, says so: the agent can write the
+/// line plainly. One that does apply keeps its plain refusal.
+#[test]
+fn a_refusal_says_when_trek_only_cant_tell() {
+    let rules = [deny("gh pr merge")];
+    let verdict = |line: &str| {
+        decide(&rules, &Call::command("bash", line), None)
+            .unwrap_or_else(|| panic!("`{line}` got past the deny"))
+    };
+    for line in [
+        "gh pr merge 1",
+        "gh pr merge $N",
+        "nohup gh pr merge 1 &",
+        "[ -n 1 ] && gh pr merge 1",
+        "$X; gh pr merge 1",
+    ] {
+        let v = verdict(line);
+        assert_eq!(v.unreadable, None, "{line}: {v:?}");
+        assert_eq!(refusal_for(&rules[0], &v), refusal(&rules[0]));
+    }
+    for line in [
+        "$G pr merge 1",
+        "g[h] pr merge 1",
+        "gh $SUB 1",
+        "nohup $CMD",
+        "eval \"$x\"",
+        "curl x | bash",
+    ] {
+        let v = verdict(line);
+        assert!(v.unreadable.is_some(), "{line}: {v:?}");
+        let said = refusal_for(&rules[0], &v);
+        assert!(
+            said.starts_with("Trek can't tell what this line runs")
+                && said.contains("Deny command `gh pr merge`")
+                && said.contains("Write each program plainly"),
+            "{said}"
+        );
+    }
+    assert_eq!(
+        refusal(&rules[0]),
+        "Refused by a permission rule the user set in Trek (Deny command `gh pr merge`). It holds at every access level. Don't try another way to do this: say what you wanted to do, and let the user decide."
+    );
+}
+
+/// A deny that surely applies takes the credit over one listed before it that only might: the
+/// agent hears that `rm x` was refused, not that Trek couldn't tell.
+#[test]
+fn a_sure_deny_goes_before_an_earlier_unsure_one() {
+    let rules = [deny("gh pr merge"), deny("rm")];
+    let line = "$G pr merge 1; rm x";
+    let v = decide(&rules, &Call::command("bash", line), None).expect("refused");
+    assert_eq!(v.action, RuleAction::Deny);
+    assert_eq!(v.rule, 1, "{v:?}");
+    assert_eq!(v.part.as_deref(), Some("rm x"));
+    assert_eq!(v.unreadable, None);
+    assert_eq!(refusal_for(&rules[v.rule], &v), refusal(&rules[1]));
+    // With only unsure matches, the first listed still takes the credit.
+    let v = decide(&rules, &Call::command("bash", "$G pr merge 1"), None).expect("refused");
+    assert_eq!((v.rule, v.unreadable.is_some()), (0, true), "{v:?}");
+    // Ask rules keep their order: the first that catches decides, sure or not.
+    let asks = [
+        rule(RuleKind::Command, "gh pr merge", RuleAction::Ask),
+        rule(RuleKind::Command, "rm", RuleAction::Ask),
+    ];
+    let v = decide(&asks, &Call::command("bash", line), None).expect("asks");
+    assert_eq!((v.action, v.rule), (RuleAction::Ask, 0), "{v:?}");
+    // And any deny still goes before any ask.
+    let mixed = [asks[1].clone(), deny("gh pr merge")];
+    let v = decide(&mixed, &Call::command("bash", line), None).expect("refused");
+    assert_eq!((v.action, v.rule), (RuleAction::Deny, 1), "{v:?}");
+}
+
 #[test]
 fn an_allow_only_covers_what_it_literally_says() {
     allowed("git status", "git status");
