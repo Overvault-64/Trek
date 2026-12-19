@@ -667,7 +667,10 @@ impl Workspace {
         if send {
             self.send_resume(id, &pause, cx);
         } else {
-            self.hand_back(id, pause.queued, cx);
+            // What the agent never got goes back too.
+            let mut back = pause.unheard.map_or_else(Vec::new, |u| self.lost(u.said));
+            back.extend(pause.queued);
+            self.hand_back(id, back, cx);
         }
         self.schedule_limits(cx);
     }
@@ -698,6 +701,12 @@ impl Workspace {
         // Typed while offline: the user's own try starts recovery's count again.
         if pause.offline {
             self.recovery_over(id);
+        }
+        // What the agent may never have had goes along with it, unless it was only "continue".
+        if let Some(u) = &pause.unheard
+            && !self.lost(u.said.clone()).is_empty()
+        {
+            self.live.entry(id.to_string()).or_default().carry = Some(u.clone());
         }
         if pause.queued.is_empty() {
             return Some(message);

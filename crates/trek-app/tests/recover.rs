@@ -1,9 +1,11 @@
 //! Turns that fail for a reason that passes are taken up again by Trek itself: the network
 //! (the thread waits offline, trying again for two hours), a crashed agent
 //! (restarted once on its session) and the output limit (told to continue, once). A turn only
-//! counts as failed once recovery gives up. The mock plays each: `mock:offline` fails every
-//! turn of its session until `reconnect` (`mock:offline:4` the next four), `mock:drops` loses
-//! the network twice with a step between, `mock:crash` and `mock:overflow` fail once.
+//! counts as failed once recovery gives up, and a retry adds no row to the transcript. The mock
+//! plays each: `mock:offline` fails every turn of its session until `reconnect`
+//! (`mock:offline:4` the next four), `mock:drops` loses the network twice with a step between,
+//! `mock:untaken` fails a prompt before taking it, `mock:busy` answers 529, `mock:turned-down`
+//! 400, `mock:crash` and `mock:overflow` fail once.
 
 mod common;
 
@@ -66,6 +68,24 @@ fn said(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
 fn session(trek: &Trek, cx: &TestAppContext, id: &str) -> String {
     trek.read(cx, |ws, _| ws.thread(id).and_then(|t| t.native_id.clone()))
         .expect("a session")
+}
+
+/// What the thread's agent was sent and took, oldest first.
+fn took(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
+    trek_agents::mock::remembered(&session(trek, cx, id))
+}
+
+/// The transcript's rows that aren't the agent's work, by kind: a retry must add none.
+fn rows(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<&'static str> {
+    trek.items(cx, id)
+        .iter()
+        .filter_map(|i| match i {
+            Item::User { .. } => Some("user"),
+            Item::Notice { .. } => Some("note"),
+            Item::Error { .. } => Some("error"),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The thread's stopped turns as the store has them: (failed, reason).
@@ -144,7 +164,7 @@ fn a_turn_the_network_failed_goes_on_once_the_connection_is_back() {
         assert_eq!(said(&trek, cx, &id), ["mock:offline fix the parser"]);
         assert!(pause(&trek, cx, &id).is_some_and(|p| p.offline && p.tries == 2));
 
-        // Back: "continue" goes by itself, and the turn finishes.
+        // Back: the agent is sent its message again, which it showed no sign of having.
         trek_agents::mock::reconnect(&session(&trek, cx, &id));
         up.set(true);
         let thread = id.clone();
@@ -158,10 +178,9 @@ fn a_turn_the_network_failed_goes_on_once_the_connection_is_back() {
         })
         .await;
         assert_eq!(trek.run_state(cx, &id), RunState::Idle);
-        assert_eq!(
-            said(&trek, cx, &id).last().map(String::as_str),
-            Some(CONTINUE)
-        );
+        assert_eq!(said(&trek, cx, &id), ["mock:offline fix the parser"]);
+        assert_eq!(took(&trek, cx, &id), ["mock:offline fix the parser"; 2]);
+        assert_eq!(rows(&trek, cx, &id), ["user", "note"]);
         assert!(pause(&trek, cx, &id).is_none());
         // Recovered: the turn the network stopped is no failure.
         assert_eq!(stops(&trek, cx, &id), [false]);
@@ -226,7 +245,7 @@ fn finished(ws: &trek_app::workspace::Workspace, id: &str) -> bool {
 }
 
 #[test]
-fn a_network_that_fails_again_and_again_is_one_resume_a_try_and_then_a_success() {
+fn a_network_that_fails_again_and_again_adds_nothing_to_the_transcript() {
     run(async |cx| {
         let trek = open(cx);
         test_clock(&trek, cx);
@@ -239,27 +258,10 @@ fn a_network_that_fails_again_and_again_is_one_resume_a_try_and_then_a_success()
         })
         .await;
         assert_eq!(trek.run_state(cx, &id), RunState::Idle);
-        // The message once, then one "continue" for each try: the last got through.
-        assert_eq!(
-            said(&trek, cx, &id),
-            [
-                "mock:offline:4 fix the parser",
-                CONTINUE,
-                CONTINUE,
-                CONTINUE,
-                CONTINUE
-            ]
-        );
-        let items = trek.items(cx, &id);
-        assert!(
-            !items.iter().any(|i| matches!(i, Item::Error { .. })),
-            "{items:?}"
-        );
-        let notes = items
-            .iter()
-            .filter(|i| matches!(i, Item::Notice { text } if text.contains("ENOTFOUND")))
-            .count();
-        assert_eq!(notes, 1, "said once, not for every try");
+        // Four tries, and nothing added for any: the message, one note, the answer.
+        assert_eq!(rows(&trek, cx, &id), ["user", "note"]);
+        assert_eq!(said(&trek, cx, &id), ["mock:offline:4 fix the parser"]);
+        assert_eq!(took(&trek, cx, &id), ["mock:offline:4 fix the parser"; 5]);
         assert_eq!(stops(&trek, cx, &id), [false; 4]);
     });
 }
@@ -288,10 +290,11 @@ fn an_outage_after_work_was_done_starts_afresh() {
             finished(ws, &thread)
         })
         .await;
-        assert_eq!(
-            said(&trek, cx, &id),
-            ["mock:drops open the pull request", CONTINUE, CONTINUE]
-        );
+        assert_eq!(said(&trek, cx, &id), ["mock:drops open the pull request"]);
+        // The message again while nothing was done with it; "continue" once a step was.
+        let asked = "mock:drops open the pull request";
+        assert_eq!(took(&trek, cx, &id), [asked, asked, CONTINUE]);
+        assert_eq!(rows(&trek, cx, &id), ["user", "note", "note"]);
     });
 }
 
@@ -317,11 +320,146 @@ fn a_message_queued_behind_the_failed_turn_goes_once() {
             finished(ws, &thread)
         })
         .await;
-        // It reached the agent's session with the try that failed: "continue" after that.
+        // The first message gets through, then the queued one goes, each once.
+        let thread = id.clone();
+        trek.wait(cx, "the queued message's turn", |ws| {
+            finished(ws, &thread) && ws.queued(&thread) == 0
+        })
+        .await;
+        let first = "mock:offline:2 fix the parser";
+        assert_eq!(said(&trek, cx, &id), [first, "and add docs"]);
+        assert_eq!(took(&trek, cx, &id), [first, first, first, "and add docs"]);
+    });
+}
+
+/// `text` waits in the offline pause of `id`, as a message queued behind the failed turn does.
+fn queue_while_offline(trek: &Trek, cx: &mut TestAppContext, id: &str, text: &str) {
+    trek.update(cx, |ws, cx| {
+        ws.store
+            .update_thread(id, |t| {
+                let queued = trek_core::limit::Queued::new(text, vec![]);
+                t.paused.as_mut().unwrap().queued.push(queued);
+            })
+            .unwrap();
+        ws.reload(cx);
+    });
+}
+
+/// Codex refusing `turn/start` never has the message. Sent from the queue as the connection
+/// came back and refused again, it must still get there.
+#[test]
+fn a_queued_message_the_agent_never_took_goes_again() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let id = trek.send(cx, "mock:drops open the pull request");
+        wait_offline(&trek, cx, &id).await;
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "the drop after a step", |ws| {
+            ws.live
+                .get(&thread)
+                .is_some_and(|l| l.items.iter().any(|i| matches!(i, Item::Tool { .. })))
+                && ws.pause(&thread).is_some_and(|p| p.offline)
+        })
+        .await;
+        queue_while_offline(&trek, cx, &id, "mock:untaken and add docs");
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "the queued message to get through", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        let asked = "mock:drops open the pull request";
+        assert_eq!(said(&trek, cx, &id), [asked, "mock:untaken and add docs"]);
         assert_eq!(
-            said(&trek, cx, &id),
-            ["mock:offline:2 fix the parser", "and add docs", CONTINUE]
+            took(&trek, cx, &id).last().map(String::as_str),
+            Some("mock:untaken and add docs"),
+            "{:?}",
+            took(&trek, cx, &id)
         );
+        // Two drops of the first turn (a note each), then the queued message and its own note.
+        assert_eq!(
+            rows(&trek, cx, &id),
+            ["user", "note", "note", "user", "note"]
+        );
+    });
+}
+
+#[test]
+fn a_first_message_the_agent_never_took_goes_again() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let id = trek.send(cx, "mock:untaken:3 fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "a try to get through", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        assert_eq!(said(&trek, cx, &id), ["mock:untaken:3 fix the parser"]);
+        assert_eq!(took(&trek, cx, &id), ["mock:untaken:3 fix the parser"]);
+        assert_eq!(rows(&trek, cx, &id), ["user", "note"]);
+    });
+}
+
+#[test]
+fn an_overloaded_server_is_tried_again_without_new_messages() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let id = trek.send(cx, "mock:busy:3 fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "a try to get through", |ws| {
+            finished(ws, &thread)
+        })
+        .await;
+        assert_eq!(said(&trek, cx, &id), ["mock:busy:3 fix the parser"]);
+        assert_eq!(rows(&trek, cx, &id), ["user", "note"]);
+        assert_eq!(stops(&trek, cx, &id), [false; 3]);
+    });
+}
+
+#[test]
+fn a_server_that_stays_overloaded_is_given_up_on_within_half_an_hour() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let began = trek.read(cx, |ws, _| ws.now());
+        let id = trek.send(cx, "mock:busy:100 fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        let thread = id.clone();
+        skip_until(&trek, cx, &id, "recovery to give up", |ws| {
+            ws.thread(&thread)
+                .is_some_and(|t| t.run_state == RunState::Failed)
+        })
+        .await;
+        let waited = trek.read(cx, |ws, _| ws.now()) - began;
+        assert!(waited < 35 * 60_000, "{waited}");
+        let tries = trek_core::recover::SERVER_TRIES as usize;
+        assert_eq!(stops(&trek, cx, &id).len(), tries + 1);
+        assert_eq!(said(&trek, cx, &id), ["mock:busy:100 fix the parser"]);
+        assert_eq!(rows(&trek, cx, &id), ["user", "error"]);
+    });
+}
+
+#[test]
+fn a_server_that_refuses_the_request_fails_as_before() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, true);
+        let id = trek.send(cx, "mock:turned-down fix the parser");
+        trek.wait_done(cx, &id, RunState::Failed).await;
+        skip(cx, 10 * 60);
+        assert!(pause(&trek, cx, &id).is_none());
+        assert_eq!(took(&trek, cx, &id), ["mock:turned-down fix the parser"]);
+        assert_eq!(rows(&trek, cx, &id), ["user", "error"]);
+        assert_eq!(stops(&trek, cx, &id), [true]);
     });
 }
 
@@ -353,10 +491,7 @@ fn the_connection_coming_back_between_tries_goes_at_once() {
             finished(ws, &thread)
         })
         .await;
-        assert_eq!(
-            said(&trek, cx, &id),
-            ["mock:offline fix the parser", CONTINUE]
-        );
+        assert_eq!(said(&trek, cx, &id), ["mock:offline fix the parser"]);
     });
 }
 
@@ -375,6 +510,8 @@ fn stop_ends_the_wait_for_the_connection() {
             matches!(trek.items(cx, &id).last(), Some(Item::Notice { text })
                 if text.starts_with("Stopped waiting"))
         );
+        // The agent never had it: it's back in the composer.
+        assert_eq!(trek.composer_text(cx), "mock:offline fix the parser");
         // The network comes back to nothing: it isn't tried again.
         trek_agents::mock::reconnect(&session(&trek, cx, &id));
         up.set(true);
@@ -404,6 +541,12 @@ fn a_new_message_ends_the_wait_and_goes() {
             said(&trek, cx, &id),
             ["mock:offline fix the parser", "try the docs instead"]
         );
+        // The agent showed no sign of the first: it goes along with the new one.
+        let sent = took(&trek, cx, &id).pop().unwrap();
+        assert!(
+            sent.contains("mock:offline fix the parser") && sent.ends_with("try the docs instead"),
+            "{sent}"
+        );
     });
 }
 
@@ -430,11 +573,9 @@ fn two_hours_of_resends_that_fail_give_up_as_one_failure() {
         .await;
         trek.wait_done(cx, &id, RunState::Failed).await;
         assert!(pause(&trek, cx, &id).is_none());
-        let continues = said(&trek, cx, &id)
-            .iter()
-            .filter(|t| *t == CONTINUE)
-            .count();
-        assert_eq!(continues, all_tries());
+        assert_eq!(said(&trek, cx, &id), ["mock:offline add the endpoint"]);
+        assert_eq!(took(&trek, cx, &id).len(), all_tries() + 1);
+        assert_eq!(rows(&trek, cx, &id), ["user", "error"]);
         let items = trek.items(cx, &id);
         assert!(
             matches!(items.last(), Some(Item::Error { text })
@@ -479,6 +620,8 @@ fn two_hours_without_the_connection_fails_the_turn() {
             matches!(items.last(), Some(Item::Error { text }) if text.contains("kept trying and gave up")),
             "{items:?}"
         );
+        assert_eq!(rows(&trek, cx, &id), ["user", "error"]);
+        assert_eq!(trek.composer_text(cx), "mock:offline write the docs");
         // Its one stop failed after all: nothing was added for it.
         assert_eq!(stops(&trek, cx, &id), [true]);
     });
@@ -492,17 +635,14 @@ fn a_crashed_agent_is_restarted_once_and_carries_on() {
         let thread = id.clone();
         trek.wait(cx, "the restarted agent to answer", |ws| {
             ws.live.get(&thread).is_some_and(|l| {
-                l.turn_started.is_none()
-                    && l.items
-                        .iter()
-                        .any(|i| matches!(i, Item::User { text, .. } if text == CONTINUE))
-                    && matches!(l.items.last(), Some(Item::TurnEnd { .. }))
+                l.turn_started.is_none() && matches!(l.items.last(), Some(Item::TurnEnd { .. }))
             })
         })
         .await;
         assert_eq!(trek.run_state(cx, &id), RunState::Idle);
+        assert_eq!(said(&trek, cx, &id), ["mock:crash look at the bug"]);
         assert_eq!(
-            said(&trek, cx, &id),
+            took(&trek, cx, &id),
             ["mock:crash look at the bug", CONTINUE]
         );
         let items = trek.items(cx, &id);
@@ -532,8 +672,9 @@ fn an_answer_cut_off_at_its_output_limit_is_continued_once() {
         })
         .await;
         assert_eq!(trek.run_state(cx, &id), RunState::Idle);
+        assert_eq!(said(&trek, cx, &id), ["mock:overflow explain the module"]);
         assert_eq!(
-            said(&trek, cx, &id),
+            took(&trek, cx, &id),
             ["mock:overflow explain the module", CONTINUE]
         );
         assert!(

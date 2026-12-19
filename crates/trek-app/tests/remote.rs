@@ -5450,7 +5450,7 @@ fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
             .iter()
             .filter(|i| matches!(i, trek_core::store::Item::User { .. }))
             .count();
-        assert_eq!(sent, 2);
+        assert_eq!(sent, 1, "a retry adds no message");
 
         // "Stop" ends the wait.
         ask(

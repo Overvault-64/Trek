@@ -2639,7 +2639,7 @@ fn network_failure(v: &Value) -> bool {
         && v["message"]["model"] == "<synthetic>"
         && (v["message"]["content"].as_array().into_iter().flatten())
             .filter_map(|b| b["text"].as_str())
-            .any(|t| classify(t) == Failure::Network)
+            .any(|t| matches!(classify(t), Failure::Network | Failure::Server))
 }
 
 /// A message of the conversation is a point `--resume-session-at` can cut it back to.

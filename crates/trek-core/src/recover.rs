@@ -10,9 +10,12 @@ use std::time::Duration;
 /// What kind of failure an agent's error is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
-    /// The network or the provider's servers: can't resolve or reach them, the connection was
-    /// refused, reset or dropped, a gateway in between failed. Passes by itself.
+    /// The network: can't resolve or reach the provider, the connection was refused, reset,
+    /// dropped or timed out. Passes by itself, however long that takes.
     Network,
+    /// The provider answered that it can't just now: a 5xx, overloaded. Usually passes; tried
+    /// again for a while (`SERVER_TRIES`), not for as long as a lost connection.
+    Server,
     /// The agent's process ended mid-turn and said so ("Claude Code exited unexpectedly"), or
     /// never answered as it started. Not a session that ended with nothing said (Trek's "The
     /// agent stopped unexpectedly."), nor one Trek's own code panicked in: those stay failures.
@@ -59,6 +62,12 @@ const NETWORK: &[&str] = &[
     "stream disconnected",
     "provider unreachable",
     "unable to connect",
+    "request timed out",
+    "check your internet",
+];
+
+/// Of a server that answered it can't just now.
+const SERVER: &[&str] = &[
     "502 bad gateway",
     "503 service unavailable",
     "504 gateway",
@@ -73,8 +82,6 @@ const NETWORK: &[&str] = &[
     "529 overloaded",
     "overloaded errors",
     "overloaded_error",
-    "request timed out",
-    "check your internet",
     "an internal error occurred",
 ];
 
@@ -123,13 +130,31 @@ pub fn classify(error: &str) -> Failure {
     if OUTPUT_LIMIT.iter().any(|s| e.contains(s)) {
         return Failure::OutputLimit;
     }
-    if NETWORK.iter().any(|s| e.contains(s)) && !NOT_NETWORK.iter().any(|s| e.contains(s)) {
-        return Failure::Network;
+    // A server that turned the request down (a 4xx) has answered: whatever words its body
+    // uses, asking again gets the same.
+    if !NOT_NETWORK.iter().any(|s| e.contains(s)) && !turned_down(&e) {
+        if NETWORK.iter().any(|s| e.contains(s)) {
+            return Failure::Network;
+        }
+        if SERVER.iter().any(|s| e.contains(s)) {
+            return Failure::Server;
+        }
     }
     if CRASH.iter().any(|s| e.contains(s)) {
         return Failure::Crash;
     }
     Failure::Other
+}
+
+/// Whether `e` (lower case) carries a 4xx status. Not 408, which is a timeout.
+fn turned_down(e: &str) -> bool {
+    ["status ", "api error: ", "http "].iter().any(|before| {
+        e.match_indices(before).any(|(at, _)| {
+            let after = &e[at + before.len()..];
+            let code: String = after.chars().take_while(char::is_ascii_digit).collect();
+            code.len() == 3 && code.starts_with('4') && code != "408"
+        })
+    })
 }
 
 /// A failure, said so the user knows what to fix. Most agents' errors already do; the ones
@@ -190,6 +215,10 @@ const LONG_WAIT_MS: i64 = 5 * 60_000;
 /// themselves, not the clock: a Mac asleep, or Trek closed, uses none of it up.
 pub const RETRY_FOR_MS: i64 = 2 * 60 * 60_000;
 
+/// How many times in one outage a server may answer that it can't (`Failure::Server`) before
+/// Trek gives up: about half an hour of the waits above.
+pub const SERVER_TRIES: u32 = 9;
+
 /// The wait ahead of the try after `tries` that failed.
 fn wait_after(tries: u32) -> i64 {
     WAITS_MS
@@ -225,12 +254,17 @@ pub fn trying_again(next: Option<i64>, now: i64) -> String {
 /// What the thread says while it waits for the connection.
 pub const OFFLINE_TITLE: &str = "Offline";
 
+/// How the note left in place of a network error ends.
+const OFFLINE_NOTE: &str = " · Trek carries on when the connection is back.";
+
 /// The note left in place of a network error Trek is recovering from.
 pub fn offline_note(error: &str) -> String {
-    format!(
-        "{} · Trek carries on when the connection is back.",
-        error.trim()
-    )
+    format!("{}{OFFLINE_NOTE}", error.trim())
+}
+
+/// Whether `text` is such a note.
+pub fn is_offline_note(text: &str) -> bool {
+    text.ends_with(OFFLINE_NOTE)
 }
 
 /// What a turn that recovery gave up on says.
@@ -282,15 +316,46 @@ mod tests {
             "unexpected status 502 Bad Gateway: Provider unreachable: Unable to connect. Is the computer able to access the url?, url: http://127.0.0.1:10100/v1/responses",
             "error sending request for url (https://api.openai.com/v1/responses): dns error: failed to lookup address information: nodename nor servname provided, or not known",
             "stream disconnected before completion: Transport error: Error decoding response body",
-            "an internal error occurred (error ID: b0798c535b2c4305b52582cb59175ad5)",
-            "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
             "fetch failed",
             "API Error: Request timed out. Check your internet connection and proxy settings",
+            "API Error: 408 Request timed out",
+            "connect ETIMEDOUT 160.79.104.10:443",
+        ] {
+            assert_eq!(classify(e), Failure::Network, "{e}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_cant_just_now_is_its_own_kind() {
+        for e in [
+            "an internal error occurred (error ID: b0798c535b2c4305b52582cb59175ad5)",
+            "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
             "API Error: Repeated 529 Overloaded errors. The API is at capacity",
             "API Error: 502 Bad Gateway",
             "API Error: 503 Service Unavailable",
+            "unexpected status 504 Gateway Timeout",
         ] {
-            assert_eq!(classify(e), Failure::Network, "{e}");
+            assert_eq!(classify(e), Failure::Server, "{e}");
+        }
+        // About half an hour of them, where a lost connection gets two hours.
+        let waited: i64 = (0..SERVER_TRIES)
+            .filter_map(|tries| next_try(0, tries))
+            .sum();
+        assert_eq!(waited, 1_725_000);
+    }
+
+    #[test]
+    fn a_server_that_turns_the_request_down_stays_a_failure() {
+        for e in [
+            "API Error: 400 {\"message\":\"the last connection error is in your history\"}",
+            "unexpected status 404 Not Found: connection closed",
+            "API Error: 401 fetch failed",
+            "unexpected status 429 Too Many Requests: overloaded_error",
+            "HTTP 422: request timed out",
+            "API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy",
+            "The provider refused the request (403 Forbidden): not from here",
+        ] {
+            assert_eq!(classify(e), Failure::Other, "{e}");
         }
     }
 
