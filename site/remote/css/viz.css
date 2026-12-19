@@ -973,7 +973,27 @@
 }
 
 .viz-table tr.toned td {
-  background: color-mix(in srgb, var(--c) 12%, transparent);
+  background: color-mix(in srgb, var(--c) 7%, transparent);
+}
+
+/* A toned row is marked by a status dot; the first column makes room for it in every row. */
+.viz .viz-table:has(tr.toned) :is(th, td):first-child {
+  padding-left: 24px;
+}
+
+.viz-table tr.toned td:first-child {
+  position: relative;
+}
+
+.viz-table tr.toned td:first-child::before {
+  content: '';
+  position: absolute;
+  top: calc(8px + 0.5lh - 3.5px);
+  left: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c);
 }
 
 /* ---------------------------------------------------------------- Heatmap */
