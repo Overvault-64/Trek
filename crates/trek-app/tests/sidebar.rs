@@ -280,6 +280,34 @@ fn new_thread_here_leaves_its_project_open() {
     });
 }
 
+/// A project's gear menu in the project filter is drawn outside the filter: a click on one of its
+/// items does what it says, where the press used to close the filter and the menu with it.
+#[test]
+fn the_project_filter_gear_menu_opens_project_settings() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx, "Quiet", 0);
+        let pid = project_of(&trek, cx, &id);
+        trek.render(cx);
+        trek.click(cx, "filter-projects");
+        trek.click(cx, format!("pf-gear-{pid}"));
+        trek.render(cx);
+        // After "New thread here" and the file manager's.
+        trek.window(cx, |window, cx| {
+            window.within("popup-menu").click(2usize, cx)
+        });
+        cx.run_until_parked();
+        assert!(matches!(
+            trek.read(cx, |ws, _| ws.route.clone()),
+            Route::Settings(trek_app::workspace::SettingsPage::Project)
+        ));
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.settings_project.clone()),
+            Some(pid)
+        );
+    });
+}
+
 #[test]
 fn a_second_project_gets_its_own_group() {
     run(async |cx| {
