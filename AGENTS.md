@@ -16,3 +16,4 @@ Several agents share this Mac, each in a worktree.
 - Send clicks and keys to a named process or window, never the frontmost app: Toby's apps are signed in to live accounts.
 - In tests, build fake tokens at run time: a literal in a provider's token shape trips GitHub's secret scanning.
 - `~/Developer/Trek` often lags origin/main (Toby's own edits): run release and CI-gate commands from a worktree of origin/main or the tag.
+- A defect the user reports gets only the investigation that sizes it and a row in `PLAN.md` where its size places it; one in a change on trial is fixed within that change.

@@ -4,20 +4,21 @@ A staging fork of [Trek](https://github.com/dokyit/Trek): it holds fixes and opt
 
 ## Changes
 
-Each on its own branch, not yet offered upstream:
+Each on its own branch, with the issue or pull request that offers it upstream once offered:
 
-- `inbox-off`: the Inbox can be turned off (Settings › General › Inbox), leaving every thread in its project.
-- `empty-projects`: a switch hides the projects added by hand while none of their threads is live.
-- `deleted-imports`: a thread imported from another agent, once deleted, leaves Trek for good, and no import brings it back.
-- `title-bar-click`: on Windows, a click on the title bar no longer leaves a text selection following the pointer.
-- `selectable-user-messages`: the user's own messages can be selected, as the answers can.
-- `right-click-menu`, on `selectable-user-messages`: the right button in the conversation offers Copy on a selection and Copy link on a link, which it no longer opens.
-- `composer-lists`: the composer carries a `-`, `1.`, checklist or `>` line on to the next.
-- `main-window-title`: the main window is named Trek on the taskbar.
-- `return-from-settings`: leaving Settings returns to the thread or draft it was opened from.
-- `cmd-test-any-language`: a test of how cmd shims pass arguments passes on a Windows in any language.
-- `new-thread-folds`: a project header's "New thread here" no longer folds the project.
-- `full-output-crash`: on Windows, "Full output" on a background command no longer crashes Trek.
+- `inbox-off` (issue #356): the Inbox can be turned off (Settings › General › Inbox), leaving every thread in its project.
+- `empty-projects` (issue #357): a switch hides the projects added by hand while none of their threads is live.
+- `deleted-imports` (#346): a thread imported from another agent, once deleted, leaves Trek for good, and no import brings it back.
+- `title-bar-click` (#347): on Windows, a click on the title bar no longer leaves a text selection following the pointer.
+- `selectable-user-messages` (#348): the user's own messages can be selected, as the answers can.
+- `right-click-menu` (#349), on `selectable-user-messages`: the right button in the conversation offers Copy on a selection and Copy link on a link, which it no longer opens.
+- `composer-lists` (#350): the composer carries a `-`, `1.`, checklist or `>` line on to the next.
+- `main-window-title` (#351): the main window is named Trek on the taskbar.
+- `return-from-settings` (#352): leaving Settings returns to the thread or draft it was opened from.
+- `cmd-test-any-language` (#353): a test of how cmd shims pass arguments passes on a Windows in any language.
+- `new-thread-folds` (#354): a project header's "New thread here" no longer folds the project.
+- `full-output-crash` (#355): on Windows, "Full output" on a background command no longer crashes Trek.
+- `project-gear-menu` (#359): the items of a project's gear menu in the project filter work.
 
 ## Branches
 
