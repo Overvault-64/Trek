@@ -899,6 +899,52 @@ fn the_project_filter_gear_menu_opens_project_settings() {
     });
 }
 
+/// With one project's gear menu open, pressing another's opens that one before the first says it
+/// closed: the filter still waits for the second menu's item.
+#[test]
+fn a_second_gear_menu_opened_over_the_first_still_works() {
+    run(async |cx| {
+        let trek = open(cx);
+        let here = quiet(&trek, cx, "Here", 0);
+        let elsewhere = trek.update(cx, |ws, cx| {
+            let other = common::new_project("elsewhere");
+            ws.store.ensure_project(&other).unwrap();
+            // The filter lists the projects the user added.
+            ws.settings.user_projects.push(other.display().to_string());
+            let t = ws
+                .store
+                .create_thread(
+                    Some(&other),
+                    mock(),
+                    None,
+                    Effort::Medium,
+                    HandHolding::Auto,
+                )
+                .expect("thread");
+            ws.reload(cx);
+            t.id
+        });
+        let (first, second) = (
+            project_of(&trek, cx, &here),
+            project_of(&trek, cx, &elsewhere),
+        );
+        trek.render(cx);
+        trek.click(cx, "filter-projects");
+        trek.click(cx, format!("pf-gear-{first}"));
+        trek.render(cx);
+        trek.click(cx, format!("pf-gear-{second}"));
+        trek.render(cx);
+        trek.window(cx, |window, cx| {
+            window.within("popup-menu").click(2usize, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.settings_project.clone()),
+            Some(second)
+        );
+    });
+}
+
 #[test]
 fn the_clone_dialog_takes_typing_and_says_what_an_empty_field_lacks() {
     run(async |cx| {

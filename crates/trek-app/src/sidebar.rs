@@ -54,10 +54,11 @@ pub struct Sidebar {
     /// The Archived list at the foot is open (session state).
     archived_open: bool,
     filter_open: bool,
-    /// A project's gear menu in the project filter is open. It is drawn outside the filter, so
-    /// the filter ignores presses outside it meanwhile: closing on one would take the menu away
-    /// before the press on its item became a click.
-    filter_gear_open: bool,
+    /// The project whose gear menu in the project filter is open. The menu is drawn outside the
+    /// filter, so the filter ignores presses outside it meanwhile: closing on one would take the
+    /// menu away before the press on its item became a click. By project: pressing another
+    /// project's gear opens its menu before the first one says it closed.
+    filter_gear_open: Option<String>,
     usage_open: bool,
     /// The Usage card lists every provider to pick the ones it shows.
     usage_picking: bool,
@@ -226,7 +227,7 @@ impl Sidebar {
             collapsed_settled: Default::default(),
             archived_open: false,
             filter_open: false,
-            filter_gear_open: false,
+            filter_gear_open: None,
             // TREK_OPEN_USAGE=1 opens the Usage card at launch, for design review.
             usage_open: std::env::var_os("TREK_OPEN_USAGE").is_some(),
             usage_picking: false,
@@ -400,7 +401,9 @@ impl Sidebar {
     fn set_filter_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.filter_open = open;
         // Closing the filter takes its gear menu away without the menu saying so.
-        self.filter_gear_open &= open;
+        if !open {
+            self.filter_gear_open = None;
+        }
         cx.notify();
     }
 
@@ -443,7 +446,7 @@ impl Sidebar {
             .anchor(Anchor::TopLeft)
             .appearance(false)
             .open(filter_open)
-            .overlay_closable(!self.filter_gear_open)
+            .overlay_closable(self.filter_gear_open.is_none())
             .on_open_change(cx.listener(|this, open: &bool, _, cx| this.set_filter_open(*open, cx)))
             .trigger(
                 ui::icon_button(
@@ -801,12 +804,17 @@ impl Sidebar {
                                     },
                                 ))
                             })
-                            .on_open_change(cx.listener(
-                                |this, open: &bool, _, cx| {
-                                    this.filter_gear_open = *open;
+                            .on_open_change({
+                                let id = id.clone();
+                                cx.listener(move |this, open: &bool, _, cx| {
+                                    if *open {
+                                        this.filter_gear_open = Some(id.clone());
+                                    } else if this.filter_gear_open.as_ref() == Some(&id) {
+                                        this.filter_gear_open = None;
+                                    }
                                     cx.notify();
-                                },
-                            )),
+                                })
+                            }),
                         )
                         .on_click(pick(Some(id.clone()), cx))
                     })),
