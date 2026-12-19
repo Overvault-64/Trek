@@ -5465,6 +5465,50 @@ fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
 }
 
 #[test]
+fn a_phones_stop_on_an_offline_wait_stops_the_sub_agents_too() {
+    use trek_app::workspace::TaskState;
+    run(async |cx| {
+        let trek = common::open(cx);
+        trek.update(cx, |ws, _| {
+            ws.online_probe = Some(std::rc::Rc::new(|_| {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(false);
+                rx
+            }))
+        });
+        let id = trek.send(cx, "mock:delegate mock:long 600s");
+        let parent = id.clone();
+        trek.wait(
+            cx,
+            "a sub-agent at work, its parent's turn over",
+            move |ws| {
+                !ws.turn_running(&parent)
+                    && ws
+                        .children(&parent)
+                        .first()
+                        .is_some_and(|c| ws.task_state(&c.id) == TaskState::Running)
+            },
+        )
+        .await;
+        let child = trek.read(cx, |ws, _| ws.children(&id)[0].id.clone());
+        trek.send(cx, "mock:offline fix the parser");
+        wait_for_the_network(&trek, cx, &id).await;
+
+        ask(
+            &trek,
+            cx,
+            thread_action(&id, tr::ThreadAction::CancelResume),
+        )
+        .unwrap();
+        let task = child.clone();
+        trek.wait(cx, "the sub-agent to stop with it", move |ws| {
+            ws.task_state(&task) == TaskState::Cancelled
+        })
+        .await;
+    });
+}
+
+#[test]
 fn a_message_goes_with_consultants_as_the_composer_sends_it() {
     use trek_core::store::Item;
     run(async |cx| {

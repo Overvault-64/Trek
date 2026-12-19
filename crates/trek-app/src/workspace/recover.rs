@@ -271,6 +271,7 @@ impl Workspace {
             return;
         }
         let rx = self.look_online(&agent);
+        let asked = self.wait_key(id);
         let id = id.to_string();
         let task: Task<()> = cx.spawn(async move |this, cx| {
             let up = rx.recv().await.unwrap_or(false);
@@ -280,8 +281,14 @@ impl Workspace {
                     this.schedule_limits(cx);
                     return;
                 }
-                // Called off, or carried on by hand, meanwhile.
-                let Some(pause) = this.pause(&id).filter(|p| p.offline && p.resume).cloned() else {
+                // Called off, or carried on by hand, meanwhile: what this look found says
+                // nothing about a wait that came after the one it was for.
+                let same = this.wait_key(&id) == asked;
+                let Some(pause) = this
+                    .pause(&id)
+                    .filter(|p| same && p.offline && p.resume)
+                    .cloned()
+                else {
                     this.schedule_limits(cx);
                     return;
                 };
@@ -304,6 +311,14 @@ impl Workspace {
         self.keep(task);
     }
 
+    /// Which wait for the connection `id` is in, to tell it from a later one: when its outage
+    /// began, the tries so far and when the next is due.
+    fn wait_key(&self, id: &str) -> Option<(i64, u32, Option<i64>)> {
+        self.pause(id)
+            .filter(|p| p.offline)
+            .map(|p| (p.since, p.tries, p.resets_at))
+    }
+
     /// The threads waiting for the connection, each with its agent.
     fn waiting_offline(&self) -> Vec<(String, AgentId)> {
         self.threads
@@ -323,15 +338,17 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(NETWORK_WATCH).await;
                 // One look for each agent, however many of its threads wait.
-                let Ok(looks) = this.update(cx, |this, _| {
+                let Ok((asked, looks)) = this.update(cx, |this, _| {
+                    let mut asked = Vec::new();
                     let mut looks: Vec<(AgentId, async_channel::Receiver<bool>)> = vec![];
-                    for (_, agent) in this.waiting_offline() {
+                    for (id, agent) in this.waiting_offline() {
+                        asked.push((this.wait_key(&id), id));
                         if !looks.iter().any(|(a, _)| *a == agent) {
                             let rx = this.look_online(&agent);
                             looks.push((agent, rx));
                         }
                     }
-                    looks
+                    (asked, looks)
                 }) else {
                     return;
                 };
@@ -341,6 +358,11 @@ impl Workspace {
                 }
                 let watching = this.update(cx, |this, cx| {
                     for (id, agent) in this.waiting_offline() {
+                        // A wait that began while the look was out waits for the next one.
+                        let key = this.wait_key(&id);
+                        if !asked.iter().any(|(k, i)| *i == id && *k == key) {
+                            continue;
+                        }
                         match found.iter().find(|(a, _)| *a == agent) {
                             Some((_, false)) => {
                                 this.network_down.insert(id);

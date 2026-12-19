@@ -589,9 +589,10 @@ impl Workspace {
     /// Call the scheduled resume off. What was queued for it goes back to the composer (what
     /// agents sent waits above it, as after any stop).
     pub fn cancel_resume(&mut self, id: &str, cx: &mut Context<Self>) {
-        // Waiting for the connection, calling it off is the end of the wait.
+        // Waiting for the connection, calling it off is a Stop: the wait ends, and so does
+        // whatever still runs under the thread, which would wake it otherwise.
         if self.pause(id).is_some_and(|p| p.offline) {
-            return self.stop_waiting(id, cx);
+            return self.interrupt(id, cx);
         }
         let queued = self.pause(id).map(|p| p.queued.clone()).unwrap_or_default();
         self.update_pause(id, cx, |p| {

@@ -340,7 +340,8 @@ function OfflineBar({ row, threadId }) {
   const buttons = app.has('limit_actions')
     ? [
         html`<${Btn} strong label="Try now" onClick=${() => act(threadId, { kind: 'try_again' })} />`,
-        html`<${Btn} label="Stop" onClick=${() => act(threadId, { kind: 'cancel_resume' })} />`,
+        // A Stop, as the composer's: it still stops the turn if a try has just started.
+        html`<${Btn} label="Stop" onClick=${() => app.ask({ type: 'interrupt', thread_id: threadId }).catch((err) => app.toast(err.message, 'negative'))} />`,
       ]
     : [];
   return html`<${Bar} tone="caution" icon="te-wifi" title="Offline" detail=${offlineLine(wait)} buttons=${buttons} />`;

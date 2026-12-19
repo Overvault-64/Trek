@@ -213,7 +213,7 @@ fn drops(text: &str) -> Option<std::collections::VecDeque<bool>> {
     let n: usize = n[..n.find(|c: char| !c.is_ascii_digit()).unwrap_or(n.len())]
         .parse()
         .ok()?;
-    Some(std::iter::repeat_n(false, n).collect())
+    Some(std::iter::repeat_n(false, n.min(100)).collect())
 }
 
 /// Sessions that crashed once (`mock:crash`) or ran into the output limit once

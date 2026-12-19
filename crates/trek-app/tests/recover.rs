@@ -438,7 +438,7 @@ fn two_hours_of_resends_that_fail_give_up_as_one_failure() {
         let items = trek.items(cx, &id);
         assert!(
             matches!(items.last(), Some(Item::Error { text })
-                if text.contains("ENOTFOUND") && text.contains("kept trying for 2 hours and gave up")),
+                if text.contains("ENOTFOUND") && text.contains("kept trying and gave up")),
             "{items:?}"
         );
         // A stop for each try and the first, the last of them the one failure.
@@ -476,7 +476,7 @@ fn two_hours_without_the_connection_fails_the_turn() {
         assert_eq!(said(&trek, cx, &id), ["mock:offline write the docs"]);
         let items = trek.items(cx, &id);
         assert!(
-            matches!(items.last(), Some(Item::Error { text }) if text.contains("kept trying for 2 hours")),
+            matches!(items.last(), Some(Item::Error { text }) if text.contains("kept trying and gave up")),
             "{items:?}"
         );
         // Its one stop failed after all: nothing was added for it.

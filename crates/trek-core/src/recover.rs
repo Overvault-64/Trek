@@ -236,7 +236,7 @@ pub fn offline_note(error: &str) -> String {
 /// What a turn that recovery gave up on says.
 pub fn gave_up(error: &str) -> String {
     let error = error.trim().trim_end_matches('.');
-    format!("{error}. Trek kept trying for 2 hours and gave up; send a message to try again.")
+    format!("{error}. Trek kept trying and gave up; send a message to try again.")
 }
 
 /// The hosts that say whether `agent` can reach its provider: any of them answering is enough.
@@ -423,7 +423,7 @@ mod tests {
         );
         assert_eq!(
             gave_up("Connection error."),
-            "Connection error. Trek kept trying for 2 hours and gave up; send a message to try again."
+            "Connection error. Trek kept trying and gave up; send a message to try again."
         );
         assert_eq!(probe_hosts(&AgentId::ClaudeCode)[0], "api.anthropic.com");
     }

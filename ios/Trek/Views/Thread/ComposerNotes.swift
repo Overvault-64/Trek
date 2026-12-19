@@ -206,7 +206,8 @@ struct OfflineBar: View {
             if model.serves(.limitActions, on: thread.id) {
                 HStack(spacing: 8) {
                     action("Try now", strong: true) { model.threadAction(thread.id, .tryAgain) }
-                    action("Stop", strong: false) { model.threadAction(thread.id, .cancelResume) }
+                    // A Stop, as the composer's: it still stops the turn if a try has just started.
+                    action("Stop", strong: false) { model.interrupt(thread.id) }
                     Spacer(minLength: 0)
                 }
             }
