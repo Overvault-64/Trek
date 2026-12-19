@@ -722,9 +722,12 @@
     const holder = el.closest('button, [role=button], a');
     if (holder && holder !== el && !out.presses) out.presses = describe(holder);
     if (form) {
-      // Enter in a text field submits its form; Enter or Space on a submit button clicks it.
+      // Enter in a text field submits its form; Enter or Space on a submit button clicks it, as
+      // a click (no key) does. No other key sends a form: Tab moves the focus, and Escape, an
+      // arrow, a letter or a shortcut does nothing to a button. (A page's own handler for one
+      // is what the form guard is for, which a card about sending a form would lower.)
       if (key === 'Enter') submits = submitter || (at === 'INPUT' && TEXT_TYPES.has(type));
-      else submits = submitter;
+      else if (key == null || key === ' ') submits = submitter;
     }
     if (submits) {
       // Enter in a field goes by the form's default button, with that button's own address.

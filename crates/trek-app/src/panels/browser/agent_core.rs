@@ -988,6 +988,7 @@ pub fn ask_for(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {
                     "The agent's {} submits a form on {page} to {action} (another site).",
                     match tool {
                         "browser_click" => format!("click on {what}"),
+                        "browser_press" if pressed(args) == " " => format!("Space on {what}"),
                         _ => format!("Enter in {what}"),
                     }
                 ),
@@ -1528,7 +1529,7 @@ mod tests {
     #[test]
     fn the_probe_reads_what_the_browser_will_act_on() {
         let steps = format!(
-            "{PROBE} ({{ pw: probe('e1'), user: probe('e2'), go: probe('e3'), child: probe('e4'), label: probe('e5'), outside: probe('e6'), dots: probe('e7'), search: probe('e8'), file: probe('e9'), enter_field: probe('e2', 'Enter'), enter_button: probe('e3', 'Enter'), enter_search: probe('e8', 'Enter'), space_button: probe('e3', ' ') }})"
+            "{PROBE} ({{ pw: probe('e1'), user: probe('e2'), go: probe('e3'), child: probe('e4'), label: probe('e5'), outside: probe('e6'), dots: probe('e7'), search: probe('e8'), file: probe('e9'), enter_field: probe('e2', 'Enter'), enter_button: probe('e3', 'Enter'), enter_search: probe('e8', 'Enter'), space_button: probe('e3', ' '), tab_button: probe('e3', 'Tab'), escape_button: probe('e3', 'Escape'), arrow_button: probe('e3', 'ArrowDown'), letter_button: probe('e3', 'a') }})"
         );
         let Some(v) = in_a_page("", true, &steps) else {
             return; // no node here (CI on Windows): the checks on the script's text still run
@@ -1557,6 +1558,16 @@ mod tests {
             assert_eq!(v[which]["submits"]["action"], away, "{which}");
         }
         assert!(v["enter_search"]["submits"].is_null());
+        // No other key on the button sends it: Tab moves the focus, and the rest do nothing.
+        for which in [
+            "tab_button",
+            "escape_button",
+            "arrow_button",
+            "letter_button",
+        ] {
+            assert!(v[which]["submits"].is_null(), "{which}: {}", v[which]);
+            assert_eq!(v[which]["describe"], v["go"]["describe"], "{which}");
+        }
         // And what Trek asks follows from it.
         let ask = ask_for("browser_click", &json!({}), Some(&v["child"])).unwrap();
         assert_eq!(ask.kind, Sensitive::ForeignSubmit);
@@ -1572,6 +1583,25 @@ mod tests {
             Some(&v["enter_button"]),
         );
         assert_eq!(ask.unwrap().kind, Sensitive::ForeignSubmit);
+        let ask = ask_for(
+            "browser_press",
+            &json!({"key": "Space"}),
+            Some(&v["space_button"]),
+        )
+        .unwrap();
+        assert_eq!(ask.kind, Sensitive::ForeignSubmit);
+        assert!(
+            ask.detail.starts_with("The agent's Space on "),
+            "{}",
+            ask.detail
+        );
+        // Tab on it isn't a form sent, so allowing it can't lower the form guard
+        // (`submit_ok`). In a tab whose probe ran in the page's world it's still asked about,
+        // as that.
+        let tab = json!({"key": "Tab"});
+        assert!(ask_for("browser_press", &tab, Some(&v["tab_button"])).is_none());
+        let ask = page_world_ask("browser_press", Some(&v["tab_button"]));
+        assert_eq!(ask.kind, Sensitive::PageWorld);
     }
 
     /// Something a page made clickable is called what it says, as in a snapshot, and what the
