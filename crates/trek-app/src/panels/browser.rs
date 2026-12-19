@@ -4264,8 +4264,11 @@ impl BrowserPanel {
                 cx.background_executor().timer(PICK_POLL).await;
                 asks += 1;
                 // A poll that falls back to the page's own world reads what the page may have
-                // written there: it marks this pick as the page's too, before it's read.
-                let polled = untrusted.clone();
+                // written there: its own mark says so, set before its answer is read. Each answer
+                // is judged by its own poll (and by where the picker was put), so one poll that
+                // fell back doesn't cost a pick a later one reads in Trek's world.
+                let polled = isolated::Untrusted::default();
+                let in_poll = polled.clone();
                 let asked = this.update(cx, |p, cx| {
                     if !p.picking || p.active != id {
                         return None;
@@ -4279,7 +4282,7 @@ impl BrowserPanel {
                         tab.view.read(cx).raw(),
                         PICK_POLL_JS,
                         PICK_POLL_JS,
-                        Some(polled),
+                        Some(in_poll),
                         done,
                     )
                     .ok()?;
@@ -4294,8 +4297,9 @@ impl BrowserPanel {
                 if gone && !seen && asks < PICK_SETTLE {
                     continue;
                 }
+                let pages = untrusted.get() || polled.get();
                 let done = this
-                    .update(cx, |p, cx| p.picked(id, &answer, untrusted.get(), cx))
+                    .update(cx, |p, cx| p.picked(id, &answer, pages, cx))
                     .unwrap_or(true);
                 if done {
                     return;

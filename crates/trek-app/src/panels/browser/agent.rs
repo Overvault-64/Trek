@@ -268,6 +268,7 @@ impl BrowserPanel {
                     aimed: None,
                     limit: None,
                     silent: None,
+                    ran_in: None,
                 }
                 .go()
                 .await;
@@ -583,6 +584,9 @@ struct Run<'a> {
     /// A frame asked something since `met_in_frames` began that didn't answer in time (which
     /// site's): that doesn't say that what a wait wants gone is gone from it.
     silent: Option<String>,
+    /// The mark of the tab this call's last script in a page ran in (`run_in_tab`): what a probe
+    /// says is that tab's word, should another tab have come to the front since (`untrusted`).
+    ran_in: Option<Untrusted>,
 }
 
 /// What running one of Trek's commands in the agent's tab needs of the Browser (`run_in_tab`).
@@ -642,6 +646,7 @@ impl Host for Run<'_> {
         untrusted: Untrusted,
         done: isolated::Done,
     ) -> Result<(), String> {
+        self.ran_in = Some(untrusted.clone());
         self.this
             .update(self.cx, |p, cx| -> Result<(), String> {
                 let tab = p.tabs.iter().find(|t| t.id == tab).ok_or(NO_TAB)?;
@@ -1855,6 +1860,19 @@ impl Run<'_> {
         Self::text(format!("{what}: {} ({}).", now.url, now.title))
     }
 
+    /// Whether a probe here can't be trusted (`Tab::untrusted_probe`): the tab in front is
+    /// marked, or the one this call's last script ran in is, should another tab have come to
+    /// the front since.
+    fn untrusted(&mut self) -> bool {
+        let front = self
+            .this
+            .update(self.cx, |p, _| {
+                p.active_tab().is_some_and(|t| t.untrusted_probe.get())
+            })
+            .unwrap_or(false);
+        front || self.ran_in.as_ref().is_some_and(Untrusted::get)
+    }
+
     /// Ask the user about what `tool` would do, when the thread's access level says to.
     async fn approve(
         &mut self,
@@ -1878,13 +1896,8 @@ impl Run<'_> {
         // A tab whose probe ran in the page's own world can't be trusted to say what an element
         // does: every click, type and press there asks, whatever the access level, and the card
         // says why.
-        let untrusted = matches!(tool, "browser_click" | "browser_type" | "browser_press")
-            && self
-                .this
-                .update(self.cx, |p, _| {
-                    p.active_tab().is_some_and(|t| t.untrusted_probe.get())
-                })
-                .unwrap_or(false);
+        let untrusted =
+            matches!(tool, "browser_click" | "browser_type" | "browser_press") && self.untrusted();
         // A page holding a password Trek filled in for the user: a script could read it, so the
         // user is asked every time, whatever the thread's access, and no "for this session".
         let (in_front, beside, shopped) = self
@@ -2394,9 +2407,10 @@ impl Run<'_> {
         };
         // Enter can submit a form, and a key that types is typing: a password spelled out a key
         // at a time is still one typed into a password field.
-        // (Space is a key that types, and the one that clicks a button.)
+        // (Space is a key that types, and the one that clicks a button.) In a tab whose probe
+        // ran in the page's own world, every key is asked about (`approve`).
         let mut guard = Value::Null;
-        if key["key"] == "Enter" || core::types_a_character(&key) {
+        if key["key"] == "Enter" || core::types_a_character(&key) || self.untrusted() {
             let probe = self
                 .page_js("probe", &[json!(r), key["key"].clone()])
                 .await?;
