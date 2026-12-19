@@ -31,6 +31,21 @@ pub struct Word {
     pub kind: WordKind,
     /// As written, where that held a backslash: on Windows `C:\\bin\\rm.exe` is a path, not escapes.
     pub raw: Option<String>,
+    /// A `Dynamic` word that is still exactly one word, because its expansions are all in double
+    /// quotes (`"$X"`, `"repos/$id/jobs"`): what's written around them. `None`: it may be any
+    /// number of words (`$X`, `$(…)`, a pattern), or it's known.
+    pub one_word: Option<Around>,
+    /// Another program puts text here when it runs (`{}` of `find -exec` or `xargs -I{}`), so a
+    /// deny reads it as any words at all. Its kind stays as written, for Trek's other rules.
+    pub filled_in: bool,
+}
+
+/// The text written before a one-word expansion's first expansion and after its last:
+/// `"repos/$id/jobs"` starts `repos/` and ends `/jobs`, whatever `$id` holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Around {
+    pub before: String,
+    pub after: String,
 }
 
 impl Word {
@@ -39,15 +54,33 @@ impl Word {
             text: text.into(),
             kind: WordKind::Fixed,
             raw: None,
+            one_word: None,
+            filled_in: false,
         }
     }
 
-    fn dynamic(text: impl Into<String>) -> Word {
+    pub(super) fn dynamic(text: impl Into<String>) -> Word {
         Word {
             text: text.into(),
             kind: WordKind::Dynamic,
             raw: None,
+            one_word: None,
+            filled_in: false,
         }
+    }
+
+    /// Whether the program it names is known: it's known itself, or it's one word whose end is a
+    /// path (`"$HOME/bin/gh"` runs a `gh`, whatever `$HOME` holds).
+    pub fn names_program(&self) -> bool {
+        !self.filled_in
+            && match self.kind {
+                WordKind::Fixed => true,
+                WordKind::Glob => false,
+                WordKind::Dynamic => self
+                    .one_word
+                    .as_ref()
+                    .is_some_and(|around| around.after.contains(['/', '\\'])),
+            }
     }
 }
 
@@ -63,13 +96,20 @@ pub struct Part {
     /// parts of their own: an allow needs to cover those, not this.
     pub transparent: bool,
     /// Words after this index may be a command it runs (`sudo`, `xargs`, `timeout 5`). Where the
-    /// wrapped command starts isn't known without knowing each tool's flags, so a deny tries each.
+    /// wrapped command starts isn't known without knowing each tool's flags, so a deny tries each
+    /// place it could.
     pub wraps_from: Option<usize>,
     /// Code it runs that Trek can't read as a command line (`python -c '…'`): a deny looks for
     /// its words anywhere in it.
     pub code: Option<String>,
     /// Files it reads from a redirect (`< x`, `<> x`).
     pub reads: Vec<Word>,
+    /// Read from a string that may not be a command at all: a word with spaces after a program
+    /// that runs another one but not a string (`timeout 30 gh api x --jq '.a[] | .b'`). A deny
+    /// counts it only where its words, as written, are the deny's.
+    pub guessed: bool,
+    /// Words from its input go after its own when it runs (`xargs gh pr`).
+    pub more_from_input: bool,
     /// Text its standard input gets, from a here-document or here-string.
     stdin: Option<Word>,
     /// The here-document that will fill `stdin`, while the parser hasn't reached it.
@@ -101,10 +141,36 @@ pub struct Line {
     /// Why some of it can't be read (an unclosed quote, a shell fed from a pipe). `None`: all of
     /// it could.
     pub opaque: Option<&'static str>,
+    /// `opaque` only because of a string that may not be a command at all (see
+    /// [`Part::guessed`]).
+    pub opaque_guessed: bool,
 }
 
-/// `/usr/bin/GIT.EXE` → `git`.
+impl Line {
+    /// Some of it can't be read, for `why`; `guessed`: only in a string that may not run.
+    fn not_read(&mut self, why: &'static str, guessed: bool) {
+        // A reason that surely counts goes before one that only might.
+        if self.opaque.is_none() || (self.opaque_guessed && !guessed) {
+            self.opaque = Some(why);
+            self.opaque_guessed = guessed;
+        }
+    }
+
+    /// `inner`'s commands, read from a string this line runs (or, `guessed`, may run).
+    fn absorb(&mut self, inner: Line, guessed: bool) {
+        if let Some(why) = inner.opaque {
+            self.not_read(why, guessed || inner.opaque_guessed);
+        }
+        self.parts.extend(inner.parts.into_iter().map(|mut part| {
+            part.guessed |= guessed;
+            part
+        }));
+    }
+}
+
+/// `/usr/bin/GIT.EXE` → `git`. zsh's `=git` is git's own path.
 pub fn program_name(word: &str) -> String {
+    let word = word.strip_prefix('=').unwrap_or(word);
     let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let lower = base.to_lowercase();
     for ext in [".exe", ".cmd", ".bat", ".com", ".ps1"] {
@@ -164,6 +230,8 @@ fn read_cmd(line: &str) -> Vec<Part> {
                 text: std::mem::take(&mut self.text),
                 kind: std::mem::replace(&mut self.kind, WordKind::Fixed),
                 raw: None,
+                one_word: None,
+                filled_in: false,
             };
             match self.redirect.take() {
                 Some(true) if word.text.eq_ignore_ascii_case("nul") => {}
@@ -323,7 +391,9 @@ fn parse_at(line: &str, depth: usize) -> Line {
         return out;
     }
     let (parts, opaque) = read_all(line, depth);
-    out.opaque = opaque;
+    if let Some(why) = opaque {
+        out.not_read(why, false);
+    }
     for part in parts {
         follow(part, &mut out, depth);
     }
@@ -342,6 +412,9 @@ fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>) {
         opaque: None,
         pending: vec![],
         bodies: vec![],
+        cases: 0,
+        pattern_next: false,
+        after_time: false,
     };
     p.list(None);
     if !p.pending.is_empty() {
@@ -368,6 +441,25 @@ struct Parser<'a> {
     /// Here-documents waiting for the end of their line: (delimiter, strip tabs, quoted, slot).
     pending: Vec<(String, bool, bool, usize)>,
     bodies: Vec<Option<Word>>,
+    /// `case` commands open in the list being read.
+    cases: usize,
+    /// A `case` pattern comes next (after `case x in`, or after `;;`), not a command.
+    pattern_next: bool,
+    /// The command being read began with the reserved word `time`, whose flags come next.
+    after_time: bool,
+}
+
+/// What a `$…` stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Expansion {
+    /// Not an expansion: a lone `$` is a dollar.
+    None,
+    /// Text only known when it runs that is never split: `$'…'`, `$"…"`.
+    One,
+    /// Text only known when it runs: one word in double quotes, any number outside them.
+    Text,
+    /// Maybe several words even in double quotes: `"$@"`, `"${a[@]}"`, zsh's `"${(f)x}"`.
+    Words,
 }
 
 /// Words that open or join a compound command rather than name a program.
@@ -393,12 +485,19 @@ impl Parser<'_> {
             return;
         }
         self.nesting += 1;
+        // A bracket's commands are a list of their own: a `case` in it ends in it.
+        let cases = std::mem::replace(&mut self.cases, 0);
+        let pattern_next = std::mem::replace(&mut self.pattern_next, false);
         self.list_inside(close);
+        self.cases = cases;
+        self.pattern_next = pattern_next;
         self.nesting -= 1;
     }
 
     fn list_inside(&mut self, close: Option<char>) {
         let mut cur = Part::default();
+        // The command being read began with the reserved word `case`, written plainly.
+        let mut case_head = false;
         loop {
             self.skip_blanks();
             let Some(c) = self.peek(0) else {
@@ -408,6 +507,9 @@ impl Parser<'_> {
                 self.finish(&mut cur);
                 return;
             };
+            if self.pattern_next && !matches!(c, '\n' | '\r' | '#') && self.case_pattern() {
+                continue;
+            }
             match c {
                 '#' => {
                     while self.peek(0).is_some_and(|c| c != '\n') {
@@ -421,8 +523,16 @@ impl Parser<'_> {
                 }
                 ';' => {
                     self.finish(&mut cur);
+                    // `;;`, `;&`, `;;&` and zsh's `;|` end a `case` item: a pattern comes next.
+                    let ends_item = matches!(self.peek(1), Some(';' | '&' | '|'));
                     while self.peek(0).is_some_and(|c| c == ';' || c == '&') {
                         self.pos += 1;
+                    }
+                    if ends_item && self.cases > 0 {
+                        if self.peek(0) == Some('|') {
+                            self.pos += 1;
+                        }
+                        self.pattern_next = true;
                     }
                 }
                 '&' if self.peek(1) == Some('>') => self.redirect(&mut cur),
@@ -452,11 +562,66 @@ impl Parser<'_> {
                 '<' | '>' => self.redirect(&mut cur),
                 _ if self.starts_with_fd() => self.redirect(&mut cur),
                 _ => {
+                    let at = self.pos;
                     let word = self.word();
+                    // Reserved words are only reserved when written plainly: `'case'` is a program.
+                    let plain =
+                        |text: &str| self.chars[at..self.pos].iter().copied().eq(text.chars());
+                    let (is_case, is_in) = (plain("case"), plain("in"));
+                    let began = cur.words.is_empty();
                     self.take_word(word, &mut cur);
+                    if began && cur.words.len() == 1 {
+                        case_head = is_case && cur.assignments.is_empty();
+                    } else if case_head && cur.words.len() == 3 {
+                        case_head = false;
+                        // `case x in`: what follows is a pattern, not a command.
+                        if is_in {
+                            self.finish(&mut cur);
+                            self.cases += 1;
+                            self.pattern_next = true;
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// A `case` item's patterns, up to their `)`: `a|b)`, `(*)`. They're matched, not run, though
+    /// a substitution in one runs, and its commands are read as any others. `esac` ends the case.
+    /// `false`: what's here isn't a pattern after all, and is read as commands.
+    fn case_pattern(&mut self) -> bool {
+        self.pattern_next = false;
+        let start = self.pos;
+        if self.peek(0) == Some('(') {
+            self.pos += 1;
+            self.skip_blanks();
+        }
+        loop {
+            let at = self.pos;
+            let _ = self.word();
+            if self.pos == at {
+                break;
+            }
+            if at == start && self.chars[at..self.pos].iter().copied().eq("esac".chars()) {
+                self.cases = self.cases.saturating_sub(1);
+                return true;
+            }
+            self.skip_blanks();
+            match self.peek(0) {
+                Some('|') => {
+                    self.pos += 1;
+                    self.skip_blanks();
+                }
+                Some(')') => {
+                    self.pos += 1;
+                    return true;
+                }
+                _ => break,
+            }
+        }
+        // Not a pattern: read it again as commands.
+        self.pos = start;
+        false
     }
 
     fn take_word(&mut self, word: Word, cur: &mut Part) {
@@ -467,11 +632,21 @@ impl Parser<'_> {
             return;
         }
         if cur.words.is_empty() {
+            // bash's `time -p gh …`: the flag is time's, and the command comes after it.
+            let timed = std::mem::take(&mut self.after_time);
+            if timed && bare && word.text.starts_with('-') {
+                self.after_time = true;
+                return;
+            }
             if is_assignment(&word.text) {
                 cur.assignments.push(word);
                 return;
             }
             if bare && RESERVED.contains(&word.text.as_str()) {
+                if word.text == "esac" {
+                    self.cases = self.cases.saturating_sub(1);
+                }
+                self.after_time = word.text == "time";
                 return;
             }
             // `for x in a b`, up to its `do`: names and values, no command.
@@ -484,6 +659,12 @@ impl Parser<'_> {
                         let _ = self.word();
                         continue;
                     }
+                    if c == '(' {
+                        // `for ((i = 0; i < 3; i++))`, and zsh's `for x (a b) cmd`, whose command
+                        // follows at once: read on from the bracket's end.
+                        self.skip_brackets();
+                        return;
+                    }
                     self.pos += 1;
                 }
                 return;
@@ -492,7 +673,31 @@ impl Parser<'_> {
         cur.words.push(word);
     }
 
+    /// Past the brackets that open here, and what's between them, substitutions read.
+    fn skip_brackets(&mut self) {
+        let mut depth = 0usize;
+        while let Some(c) = self.peek(0) {
+            match c {
+                '$' | '`' => {
+                    let _ = self.word();
+                    continue;
+                }
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        self.pos += 1;
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+    }
+
     fn finish(&mut self, cur: &mut Part) {
+        self.after_time = false;
         let done = std::mem::take(cur);
         if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
@@ -619,10 +824,30 @@ impl Parser<'_> {
         let mut kind = WordKind::Fixed;
         // Where the first unquoted `[` is in `text`.
         let mut bracket = None;
+        // An unquoted glob or brace: the shell makes any number of words of it.
+        let mut pattern = false;
+        // Where in `text` the first expansion starts and the last ends, and whether one of them
+        // may split into several words (unquoted, or `"$@"`).
+        let mut first: Option<usize> = None;
+        let mut last = 0;
+        let mut splits = false;
         let raise = |kind: &mut WordKind, to: WordKind| {
             if *kind != WordKind::Dynamic {
                 *kind = to;
             }
+        };
+        // An expansion read from `at` in `text` to its end now.
+        let mut expanded = |text: &str, at: usize, how: Expansion, quoted: bool| -> bool {
+            let one = match how {
+                Expansion::None => return false,
+                Expansion::One => true,
+                Expansion::Text => quoted,
+                Expansion::Words => false,
+            };
+            first.get_or_insert(at);
+            last = text.len();
+            splits |= !one;
+            true
         };
         while let Some(c) = self.peek(0) {
             match c {
@@ -676,12 +901,16 @@ impl Parser<'_> {
                                 self.pos += 2;
                             }
                             '$' => {
-                                if self.dollar(&mut text) {
+                                let at = text.len();
+                                let how = self.dollar(&mut text);
+                                if expanded(&text, at, how, true) {
                                     kind = WordKind::Dynamic;
                                 }
                             }
                             '`' => {
+                                let at = text.len();
                                 self.backtick(&mut text);
+                                expanded(&text, at, Expansion::Text, true);
                                 kind = WordKind::Dynamic;
                             }
                             other => {
@@ -695,16 +924,21 @@ impl Parser<'_> {
                     }
                 }
                 '$' => {
-                    if self.dollar(&mut text) {
+                    let at = text.len();
+                    let how = self.dollar(&mut text);
+                    if expanded(&text, at, how, false) {
                         kind = WordKind::Dynamic;
                     }
                 }
                 '`' => {
+                    let at = text.len();
                     self.backtick(&mut text);
+                    expanded(&text, at, Expansion::Text, false);
                     kind = WordKind::Dynamic;
                 }
                 '*' | '?' => {
                     raise(&mut kind, WordKind::Glob);
+                    pattern = true;
                     text.push(c);
                     self.pos += 1;
                 }
@@ -716,6 +950,7 @@ impl Parser<'_> {
                 }
                 '{' if self.is_brace_expansion() => {
                     raise(&mut kind, WordKind::Glob);
+                    pattern = true;
                     text.push(c);
                     self.pos += 1;
                 }
@@ -730,12 +965,27 @@ impl Parser<'_> {
         // bash wouldn't: on the safe side.
         if bracket.is_some_and(|at| text[at + 1..].contains(']')) {
             raise(&mut kind, WordKind::Glob);
+            pattern = true;
         }
         let written = &self.chars[start..self.pos];
         let raw = written
             .contains(&'\\')
             .then(|| written.iter().collect::<String>());
-        Word { text, kind, raw }
+        // Every expansion in double quotes, and no pattern: one word, whatever it holds.
+        let one_word = match first {
+            Some(at) if kind == WordKind::Dynamic && !splits && !pattern => Some(Around {
+                before: text[..at].to_string(),
+                after: text[last..].to_string(),
+            }),
+            _ => None,
+        };
+        Word {
+            text,
+            kind,
+            raw,
+            one_word,
+            filled_in: false,
+        }
     }
 
     /// `{a,b}` or `{1..3}`: the shell makes words of it. (`{` alone is just a brace.) What's
@@ -773,8 +1023,8 @@ impl Parser<'_> {
         false
     }
 
-    /// `$…` at the cursor. Commands inside become parts; `true`: its value isn't known.
-    fn dollar(&mut self, text: &mut String) -> bool {
+    /// `$…` at the cursor. Commands inside become parts; what it stands for, if anything.
+    fn dollar(&mut self, text: &mut String) -> Expansion {
         match self.peek(1) {
             Some('(') if self.peek(2) == Some('(') => {
                 // Arithmetic, which can hold substitutions of its own.
@@ -798,7 +1048,7 @@ impl Parser<'_> {
                             depth -= 1;
                             if depth == 0 {
                                 self.pos += 1;
-                                return true;
+                                return Expansion::Text;
                             }
                         }
                         _ => {}
@@ -806,44 +1056,26 @@ impl Parser<'_> {
                     self.pos += 1;
                 }
                 self.fail("A bracket never closes.");
-                true
+                Expansion::Text
             }
             Some('(') => {
                 self.pos += 2;
                 text.push_str("$(…)");
                 self.list(Some(')'));
-                true
+                Expansion::Text
             }
             Some('{') => {
-                self.pos += 2;
+                self.pos += 1;
                 text.push_str("${…}");
-                let mut depth = 1;
-                while let Some(c) = self.peek(0) {
-                    match c {
-                        '$' if self.peek(1) == Some('(') => {
-                            let mut inner = String::new();
-                            self.dollar(&mut inner);
-                            continue;
-                        }
-                        '`' => {
-                            let mut inner = String::new();
-                            self.backtick(&mut inner);
-                            continue;
-                        }
-                        '{' => depth += 1,
-                        '}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                self.pos += 1;
-                                return true;
-                            }
-                        }
-                        _ => {}
-                    }
-                    self.pos += 1;
+                let inside = self.braced();
+                // `"${a[@]}"`, `"${@:2}"` and `"${!a@}"` are several words in quotes too, and so
+                // are zsh's flags and modifiers: `${(f)x}`, `${=x}`, `${~x}`, `${^x}`.
+                let several = inside.contains('@') || inside.starts_with(['(', '=', '~', '^']);
+                if several {
+                    Expansion::Words
+                } else {
+                    Expansion::Text
                 }
-                self.fail("A bracket never closes.");
-                true
             }
             // `$'\x72m'` spells any text at all, so it reads as unknown.
             Some('\'') => {
@@ -862,11 +1094,34 @@ impl Parser<'_> {
                 if !closed {
                     self.fail("A quote never closes.");
                 }
-                true
+                Expansion::One
             }
             Some('"') => {
                 self.pos += 1;
-                true
+                Expansion::One
+            }
+            // zsh's `$=x` (split), `$~x` (a pattern) and `$^x`: x's value, as several words.
+            Some('=' | '~' | '^')
+                if self.peek(2).is_some_and(|c| {
+                    c.is_alphanumeric() || matches!(c, '_' | '{' | '=' | '~' | '^')
+                }) =>
+            {
+                text.push('$');
+                self.pos += 1;
+                while let Some(op) = self.peek(0).filter(|c| matches!(c, '=' | '~' | '^')) {
+                    text.push(op);
+                    self.pos += 1;
+                }
+                if self.peek(0) == Some('{') {
+                    text.push_str("{…}");
+                    self.braced();
+                } else {
+                    while let Some(c) = self.peek(0).filter(|c| c.is_alphanumeric() || *c == '_') {
+                        text.push(c);
+                        self.pos += 1;
+                    }
+                }
+                Expansion::Words
             }
             Some(c) if c.is_alphanumeric() || c == '_' => {
                 text.push('$');
@@ -875,21 +1130,70 @@ impl Parser<'_> {
                     text.push(c);
                     self.pos += 1;
                 }
-                true
+                // zsh reads `$a[@]` as a's words and `$a:h` as a changed, in quotes too.
+                let zsh = match self.peek(0) {
+                    Some('[') => true,
+                    Some(':') => self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()),
+                    _ => false,
+                };
+                if zsh {
+                    Expansion::Words
+                } else {
+                    Expansion::Text
+                }
             }
-            Some('?' | '$' | '!' | '#' | '*' | '@' | '-') => {
+            Some('@') => {
+                text.push_str("$@");
+                self.pos += 2;
+                Expansion::Words
+            }
+            Some('?' | '$' | '!' | '#' | '*' | '-') => {
                 text.push('$');
                 text.push(self.peek(1).unwrap_or('$'));
                 self.pos += 2;
-                true
+                Expansion::Text
             }
             // A lone dollar is a dollar.
             _ => {
                 text.push('$');
                 self.pos += 1;
-                false
+                Expansion::None
             }
         }
+    }
+
+    /// `{…}` at the cursor, past its closing brace, substitutions inside read: what's between.
+    fn braced(&mut self) -> String {
+        self.pos += 1;
+        let start = self.pos;
+        let mut depth = 1;
+        while let Some(c) = self.peek(0) {
+            match c {
+                '$' if self.peek(1) == Some('(') => {
+                    let mut inner = String::new();
+                    self.dollar(&mut inner);
+                    continue;
+                }
+                '`' => {
+                    let mut inner = String::new();
+                    self.backtick(&mut inner);
+                    continue;
+                }
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let inside = self.chars[start..self.pos].iter().collect();
+                        self.pos += 1;
+                        return inside;
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.fail("A bracket never closes.");
+        self.chars[start..].iter().collect()
     }
 
     /// `` `…` `` at the cursor: its commands become parts.
@@ -932,7 +1236,7 @@ impl Parser<'_> {
     }
 }
 
-fn is_assignment(word: &str) -> bool {
+pub(super) fn is_assignment(word: &str) -> bool {
     let Some((name, _)) = word.split_once('=') else {
         return false;
     };
@@ -943,7 +1247,7 @@ fn is_assignment(word: &str) -> bool {
 }
 
 /// Programs that run the command they're given.
-const WRAPPERS: &[&str] = &[
+pub(super) const WRAPPERS: &[&str] = &[
     "sudo",
     "doas",
     "env",
@@ -971,7 +1275,39 @@ const WRAPPERS: &[&str] = &[
     "su",
     "arch",
     "time",
+    "lockf",
+    // zsh's precommand modifiers, and its `repeat 3 cmd`.
+    "noglob",
+    "nocorrect",
+    "-",
+    "repeat",
 ];
+
+/// Wrappers that can run a string as a command line (`sudo -s`, `env -S`, `flock -c`, `su -c`):
+/// a string among their words may be one.
+const RUNS_STRINGS: &[&str] = &[
+    "sudo", "doas", "env", "flock", "chronic", "unbuffer", "busybox", "toybox", "su",
+];
+
+/// Wrappers that join the words of what they run into one line for a shell: `ssh host gh
+/// "pr merge" 1` runs `gh pr merge 1`.
+pub(super) const JOINERS: &[&str] = &["ssh", "rsh", "watch", "parallel"];
+
+/// Whether the wrapper `name` may run a string among its words as a command line.
+pub(super) fn runs_strings(name: &str) -> bool {
+    RUNS_STRINGS.contains(&name) || JOINERS.contains(&name)
+}
+
+/// Wrappers that take no flags of their own, only `--`: their first word is the command.
+pub(super) const NO_FLAGS: &[&str] = &["nohup", "builtin", "noglob", "nocorrect", "-", "repeat"];
+
+/// How many words a wrapper takes before the command it runs: `timeout 5`, `ssh host`.
+pub(super) fn wrapper_operands(name: &str) -> usize {
+    match name {
+        "timeout" | "gtimeout" | "flock" | "lockf" | "ssh" | "rsh" | "su" | "repeat" => 1,
+        _ => 0,
+    }
+}
 
 const SHELLS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh",
@@ -999,20 +1335,16 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
         out.parts.push(part);
         return;
     };
-    if part.words[0].kind != WordKind::Fixed {
+    // `"$HOME/bin/sh"` is a shell as much as `sh` is.
+    if !part.words[0].names_program() {
         out.parts.push(part);
         return;
     }
-    let nested = |text: &str, out: &mut Line| {
-        let inner = parse_at(text, depth + 1);
-        if let Some(why) = inner.opaque {
-            out.opaque.get_or_insert(why);
-        }
-        out.parts.extend(inner.parts);
+    // A string's commands: they run, or (`guessed`) only might.
+    let nested = |text: &str, out: &mut Line, guessed: bool| {
+        out.absorb(parse_at(text, depth + 1), guessed);
     };
-    let as_opaque = |why: &'static str, out: &mut Line| {
-        out.opaque.get_or_insert(why);
-    };
+    let as_opaque = |why: &'static str, out: &mut Line| out.not_read(why, false);
     if SHELLS.contains(&name.as_str()) {
         follow_shell(part, out, depth);
         return;
@@ -1023,7 +1355,7 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 as_opaque("It runs text only known when it runs.", out);
             } else {
                 let text = join(&part.words[1..]);
-                nested(&text, out);
+                nested(&text, out, false);
             }
             part.transparent = true;
         }
@@ -1042,11 +1374,7 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 {
                     // What follows is read as cmd.exe reads it: `cmd /c d^el x` runs `del`.
                     let text = join(&part.words[at + 2..]);
-                    let inner = parse_cmd_at(&text, depth + 1);
-                    if let Some(why) = inner.opaque {
-                        out.opaque.get_or_insert(why);
-                    }
-                    out.parts.extend(inner.parts);
+                    out.absorb(parse_cmd_at(&text, depth + 1), false);
                     part.transparent = true;
                 }
                 _ => as_opaque("It runs text only known when it runs.", out),
@@ -1074,7 +1402,7 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                     .all(|w| w.kind == WordKind::Fixed)
                 {
                     let text = join(&part.words[at + 2..]);
-                    nested(&text, out);
+                    nested(&text, out, false);
                     part.transparent = true;
                 } else {
                     as_opaque("It runs text only known when it runs.", out);
@@ -1094,8 +1422,13 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                         .iter()
                         .position(|w| w.text == ";" || w.text == "+")
                         .map_or(part.words.len(), |e| e + i + 1);
+                    let mut words = part.words[i + 1..end].to_vec();
+                    // `{}` is each file found: any name at all.
+                    for word in &mut words {
+                        word.filled_in |= word.text.contains("{}");
+                    }
                     let inner = Part {
-                        words: part.words[i + 1..end].to_vec(),
+                        words,
                         ..Part::default()
                     };
                     follow(inner, out, depth + 1);
@@ -1109,8 +1442,18 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 .iter()
                 .position(|w| matches!(w.text.as_str(), "-x" | "-X" | "--exec" | "--exec-batch"));
             if let Some(at) = at {
+                let mut words = part.words[at + 2..].to_vec();
+                // `{}`, `{/}`, `{.}`…: each file found. With none, fd puts it last.
+                let mut placeholder = false;
+                for word in &mut words {
+                    if word.text.contains('{') && word.text.contains('}') {
+                        word.filled_in = true;
+                        placeholder = true;
+                    }
+                }
                 let inner = Part {
-                    words: part.words[at + 2..].to_vec(),
+                    words,
+                    more_from_input: !placeholder,
                     ..Part::default()
                 };
                 follow(inner, out, depth + 1);
@@ -1135,14 +1478,14 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 .filter_map(|w| w.text.split_once('=').map(|(_, v)| v.to_string()))
                 .collect();
             for value in values {
-                nested(&value, out);
+                nested(&value, out, false);
             }
         }
         "trap" => {
             if let Some(code) = part.words.get(1) {
                 if code.kind == WordKind::Fixed {
                     let text = code.text.clone();
-                    nested(&text, out);
+                    nested(&text, out, false);
                 } else {
                     as_opaque("It runs text only known when it runs.", out);
                 }
@@ -1169,11 +1512,31 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 follow_interpreter(&mut part, flags, out);
             } else if WRAPPERS.contains(&other) && !asks_only {
                 part.wraps_from = Some(1);
-                // A wrapped shell's string, or `watch 'rm x'`: what it runs is in one word.
+                match other {
+                    "xargs" => fill_xargs(&mut part),
+                    "parallel" => fill_parallel(&mut part),
+                    _ => {}
+                }
+                // A wrapped shell's string, or `watch 'rm x'`: what it runs is in one word. A
+                // string runs only under a wrapper that runs strings, or a program among its
+                // words that may, and only among that wrapper's own words (`sudo -s '…'`, `env
+                // -S '…'`): under `timeout 30 gh api x --jq '.a | .b'` or `sudo gh api x --jq
+                // '.a | .b'` it's only gh's argument, read as commands just in case.
+                let runs_to = super::string_reach(&part.words);
                 let tail = part.words[1..].to_vec();
                 for start in 0..tail.len() {
                     let word = &tail[start];
                     let name = program_name(&word.text);
+                    let runs_strings = runs_to.is_some_and(|to| start < to);
+                    // Where it runs, a string needs no space to be a command line: `su -c '$X'`.
+                    let line_in_it: &[char] = if runs_strings {
+                        &[
+                            ' ', '\t', '\n', ';', '|', '&', '$', '`', '(', ')', '<', '>', '\'',
+                            '"', '\\', '*', '?', '[', '{',
+                        ]
+                    } else {
+                        &[' ', '\t', '\n', ';', '|', '&']
+                    };
                     if SHELLS.contains(&name.as_str()) || name == "eval" {
                         let inner = Part {
                             words: tail[start..].to_vec(),
@@ -1183,8 +1546,34 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                         follow(inner, out, depth + 1);
                         break;
                     }
-                    if word.kind == WordKind::Fixed && word.text.contains([' ', ';', '|', '&']) {
-                        nested(&word.text.clone(), out);
+                    // `timeout 30 python3 -c '…'`: the code is this part's to look in.
+                    let interpreter = INTERPRETERS.iter().find(|(n, _)| {
+                        *n == name || (*n == "python" && name.starts_with("python"))
+                    });
+                    if let Some((_, flags)) = interpreter.filter(|_| word.names_program()) {
+                        let mut inner = Part {
+                            words: tail[start..].to_vec(),
+                            stdin: part.stdin.clone(),
+                            ..Part::default()
+                        };
+                        follow_interpreter(&mut inner, flags, out);
+                        if let Some(code) = inner.code {
+                            part.code = Some(match part.code.take() {
+                                Some(earlier) => format!("{earlier}\n{code}"),
+                                None => code,
+                            });
+                        }
+                    }
+                    if word.kind == WordKind::Fixed && word.text.contains(line_in_it) {
+                        nested(&word.text.clone(), out, !runs_strings);
+                        // A flag's value written onto it: `env -S'…'`, `--split-string=…`.
+                        let value = match word.text.strip_prefix("--") {
+                            Some(long) => long.split_once('=').map(|(_, v)| v),
+                            None => word.text.strip_prefix('-').and_then(|f| f.get(1..)),
+                        };
+                        if let Some(value) = value.filter(|v| !v.is_empty()) {
+                            nested(value, out, !runs_strings);
+                        }
                     }
                 }
             }
@@ -1235,13 +1624,7 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
         script = Some(i);
         break;
     }
-    let run = |text: &str, out: &mut Line| {
-        let inner = parse_at(text, depth + 1);
-        if let Some(why) = inner.opaque {
-            out.opaque.get_or_insert(why);
-        }
-        out.parts.extend(inner.parts);
-    };
+    let run = |text: &str, out: &mut Line| out.absorb(parse_at(text, depth + 1), false);
     if let Some(at) = code_at {
         match part.words.get(at) {
             Some(code) if code.kind == WordKind::Fixed => {
@@ -1249,14 +1632,11 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
                 run(&text, out);
                 part.transparent = simple;
             }
-            Some(_) => {
-                out.opaque
-                    .get_or_insert("It runs text only known when it runs.");
-            }
-            None => {
-                out.opaque
-                    .get_or_insert("It reads its commands from somewhere Trek can't see.");
-            }
+            Some(_) => out.not_read("It runs text only known when it runs.", false),
+            None => out.not_read(
+                "It reads its commands from somewhere Trek can't see.",
+                false,
+            ),
         }
     } else if script.is_none() || from_stdin {
         match &part.stdin {
@@ -1264,10 +1644,10 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
                 let text = body.text.clone();
                 run(&text, out);
             }
-            _ => {
-                out.opaque
-                    .get_or_insert("It reads its commands from somewhere Trek can't see.");
-            }
+            _ => out.not_read(
+                "It reads its commands from somewhere Trek can't see.",
+                false,
+            ),
         }
     }
     out.parts.push(part);
@@ -1285,9 +1665,55 @@ fn follow_interpreter(part: &mut Part, flags: &[&str], out: &mut Line) {
         if code.kind == WordKind::Fixed {
             part.code = Some(code.text.clone());
         } else {
-            out.opaque
-                .get_or_insert("It runs text only known when it runs.");
+            out.not_read("It runs text only known when it runs.", false);
         }
+    }
+}
+
+/// xargs puts the words it reads where its replace string is (`-I{}`), or else after the
+/// command's own. Its flags come before the command, so the search stops at the first word that
+/// can't be a flag or a flag's value.
+fn fill_xargs(part: &mut Part) {
+    part.more_from_input = true;
+    let mut replace = None;
+    let mut after_flag = false;
+    for (i, word) in part.words.iter().enumerate().skip(1) {
+        let text = word.text.as_str();
+        let found = match text {
+            "-I" | "-J" => part
+                .words
+                .get(i + 1)
+                .map(|value| (value.text.clone(), i + 2)),
+            "-i" | "--replace" => Some(("{}".to_string(), i + 1)),
+            _ => ["-I", "-J", "-i", "--replace="]
+                .iter()
+                .find_map(|flag| text.strip_prefix(flag))
+                .map(|value| (value.to_string(), i + 1)),
+        };
+        if found.is_some() {
+            replace = found;
+            break;
+        }
+        let flag = text.starts_with('-');
+        if !flag && !after_flag {
+            break;
+        }
+        after_flag = flag;
+    }
+    if let Some((replace, from)) = replace.filter(|(r, _)| !r.is_empty()) {
+        for word in part.words.iter_mut().skip(from) {
+            word.filled_in |= word.text.contains(&replace);
+        }
+    }
+}
+
+/// GNU parallel puts its inputs (from `:::` on, or read) where `{}`, `{.}`… are, or else last.
+fn fill_parallel(part: &mut Part) {
+    part.more_from_input = true;
+    let mut inputs = false;
+    for word in part.words.iter_mut().skip(1) {
+        inputs |= matches!(word.text.as_str(), ":::" | "::::" | ":::+" | "::::+");
+        word.filled_in |= inputs || (word.text.contains('{') && word.text.contains('}'));
     }
 }
 

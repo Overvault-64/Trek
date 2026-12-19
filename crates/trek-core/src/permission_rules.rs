@@ -336,14 +336,19 @@ fn catches(
         RuleKind::Command => {
             let line = line?;
             let pattern = command_pattern(&rule.pattern);
-            let fits: Vec<Fit> = line.parts.iter().map(|p| part_fit(&pattern, p)).collect();
+            let fits: Vec<Fit> = line
+                .parts
+                .iter()
+                .map(|p| counted(p, part_fit(&pattern, p)))
+                .collect();
             // A part known to fit names what was caught; one that only might says why.
             for (want, why) in [(Fit::Yes, None), (Fit::Maybe, Some(UNKNOWN_WORDS))] {
                 if let Some(at) = fits.iter().position(|f| *f == want) {
                     return Some((Some(line.parts[at].display()), why));
                 }
             }
-            if let Some(why) = line.opaque {
+            // What can't be read only in a string that may not run doesn't count.
+            if let Some(why) = line.opaque.filter(|_| !line.opaque_guessed) {
                 return Some((None, Some(why)));
             }
             call.target
@@ -455,9 +460,19 @@ enum Fit {
 }
 
 /// Whether a deny or ask for `pattern` catches this command: it's that program whatever its path
-/// or case, and it has the pattern's other words in order and its flags anywhere, with room for
-/// what can't be known. `rm -rf` catches `/bin/RM -f -r x`; `git push` catches `git -C y push`.
+/// or case, and it has the pattern's other words where the program reads them, with room for
+/// what can't be known. `rm -rf` catches `/bin/RM -f -r x`; `git push` catches `git -C y push`
+/// but not `git log --grep push`.
 fn part_fit(pattern: &[String], part: &Part) -> Fit {
+    let mut budget = MAX_JOINED;
+    part_fit_within(pattern, part, &mut budget)
+}
+
+/// How many lines [`joined_fit`] reads for one command, lines inside lines included (`ssh a ssh
+/// b …`), before it calls the rest unsure: a line can't be built to make a decision slow.
+const MAX_JOINED: usize = 16;
+
+fn part_fit_within(pattern: &[String], part: &Part, budget: &mut usize) -> Fit {
     let Some(program) = pattern.first() else {
         return Fit::No;
     };
@@ -465,24 +480,16 @@ fn part_fit(pattern: &[String], part: &Part) -> Fit {
         return Fit::No;
     }
     let mut best = Fit::No;
-    let starts = 0..part.wraps_from.map_or(1, |_| part.words.len());
-    for start in starts {
+    for start in program_starts(&part.words, part.wraps_from.is_some(), true) {
         let words = &part.words[start..];
-        // A wrapper's words past the first may be its own flags: they can't start a command.
-        if start > 0 && words[0].text.starts_with('-') {
-            continue;
+        let mut fit = command_fit(pattern, words, part.more_from_input);
+        // A wrapper that hands a shell one line of its words (`ssh host gh "pr merge"`).
+        if is_joiner(&words[0]) {
+            fit = fit.max(joined_fit(pattern, words, budget));
         }
-        if program_could_be(program, &words[0]) {
-            // Not known yet, it could be the whole command at once: `$X` may hold `git push`.
-            let fit = if words[0].kind == WordKind::Fixed {
-                rest_fit(&pattern[1..], &words[1..])
-            } else {
-                Fit::Maybe
-            };
-            best = best.max(fit);
-            if best == Fit::Yes {
-                return best;
-            }
+        best = best.max(fit);
+        if best == Fit::Yes {
+            return best;
         }
     }
     if let Some(code) = &part.code {
@@ -493,8 +500,9 @@ fn part_fit(pattern: &[String], part: &Part) -> Fit {
             .map(Word::fixed)
             .collect();
         for start in 0..words.len() {
+            // Code isn't a command line: its words count in any order, as before subcommands.
             if program_could_be(program, &words[start])
-                && rest_fit(&pattern[1..], &words[start + 1..]) == Fit::Yes
+                && rest_fit(None, &pattern[1..], &words[start + 1..]) == Fit::Yes
             {
                 return Fit::Yes;
             }
@@ -503,8 +511,238 @@ fn part_fit(pattern: &[String], part: &Part) -> Fit {
     best
 }
 
+/// How a deny's words fit the command that starts at `words[0]`.
+fn command_fit(pattern: &[String], words: &[Word], more_from_input: bool) -> Fit {
+    let program = &pattern[0];
+    let first = &words[0];
+    // Not known yet, it could be the whole command at once: `$X` may hold `gh pr merge`, and
+    // `"$X"` may name a wrapper or a shell that runs it from the words after.
+    if !first.names_program() {
+        return Fit::Maybe;
+    }
+    if !program_could_be(program, first) {
+        return Fit::No;
+    }
+    if more_from_input {
+        // `xargs gh pr` runs `gh pr` with the words it reads after them.
+        let mut args = words[1..].to_vec();
+        args.push(Word::dynamic("…"));
+        return rest_fit(Some(program), &pattern[1..], &args);
+    }
+    rest_fit(Some(program), &pattern[1..], &words[1..])
+}
+
+fn is_joiner(word: &Word) -> bool {
+    word.names_program() && shell::JOINERS.contains(&program_name(&word.text).as_str())
+}
+
+/// A joiner's command as the shell it hands it to reads it: its words from where the command
+/// starts, joined into one line. A word only known when it runs makes that line unknown.
+fn joined_fit(pattern: &[String], words: &[Word], budget: &mut usize) -> Fit {
+    if *budget == 0 || words[1..].iter().any(|w| w.kind != WordKind::Fixed) {
+        return Fit::Maybe;
+    }
+    let mut best = Fit::No;
+    for start in program_starts(words, true, false)
+        .into_iter()
+        .filter(|&s| s > 0)
+    {
+        if *budget == 0 {
+            return Fit::Maybe;
+        }
+        *budget -= 1;
+        let text = words[start..]
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = shell::parse(&text);
+        for part in &line.parts {
+            best = best.max(counted(part, part_fit_within(pattern, part, budget)));
+        }
+        if line.opaque.is_some() && !line.opaque_guessed {
+            best = best.max(Fit::Maybe);
+        }
+        if best == Fit::Yes {
+            break;
+        }
+    }
+    best
+}
+
+/// A part read from a string that may not run at all counts only where it surely fits.
+fn counted(part: &Part, fit: Fit) -> Fit {
+    if part.guessed && fit != Fit::Yes {
+        Fit::No
+    } else {
+        fit
+    }
+}
+
+/// Where the command in `words` may start: at its first word, and, if it's a wrapper (`sudo`,
+/// `timeout 5`, `nice -n 10`), wherever its command could start after its own flags, their
+/// values and its operands, and so on through wrappers it wraps (`nice timeout 5 gh`). Which of
+/// a wrapper's flags take a value isn't known, so each could; a word that may be anything makes
+/// every word after it a place the command could start. `any_named`: and at any later word that
+/// names a program.
+fn program_starts(words: &[Word], wraps: bool, any_named: bool) -> Vec<usize> {
+    if !wraps || words.is_empty() {
+        return vec![0];
+    }
+    if !is_wrapper(&words[0]) {
+        // cmd.exe's `if`, `for`, `call` and `start`: any later word may begin it.
+        return std::iter::once(0)
+            .chain((1..words.len()).filter(|&i| !words[i].text.starts_with('-')))
+            .collect();
+    }
+    let (mut starts, _) = wrapped(words, &[0]);
+    // What it runs may hand on to a program Trek doesn't know runs others (`nice lockf -k f git
+    // push`), so any later word that names a program may begin a command too. Only words that
+    // may be anything are held to the places above.
+    if any_named {
+        starts.extend(
+            (1..words.len())
+                .filter(|&i| words[i].names_program() && !words[i].text.starts_with('-')),
+        );
+    }
+    starts.into_iter().collect()
+}
+
+/// The last of a wrapper's `words` where a string may be a command line it runs: among the own
+/// words (flags, their values, operands, the command's place) of a wrapper that runs strings
+/// (`sudo -s '…'`, `env -S '…'`, `su -c '…'`, `ssh h '…'`), or of one it wraps. Past that, a
+/// string is an argument of the program it runs: under `sudo gh run list --jq '.[] | .id'`
+/// it's gh's. `None`: no wrapper among them runs strings.
+fn string_reach(words: &[Word]) -> Option<usize> {
+    // Every word that names one may be one, for a wrapper Trek doesn't know may run it
+    // (`timeout 5 op run -- env -S '…'`).
+    let seeds: Vec<usize> = (0..words.len())
+        .filter(|&i| {
+            is_wrapper(&words[i]) && (i == 0 || shell::runs_strings(&program_name(&words[i].text)))
+        })
+        .collect();
+    wrapped(words, &seeds).1
+}
+
+/// Wrappers' words, read from each of `seeds` as [`program_starts`] says: where their commands
+/// may start, and [`string_reach`]. A word that may be anything takes both to the end.
+fn wrapped(words: &[Word], seeds: &[usize]) -> (std::collections::BTreeSet<usize>, Option<usize>) {
+    let mut starts = std::collections::BTreeSet::from([0]);
+    let mut reach = None;
+    // Wrappers read alike from the same word on find the same starts, so each is read once.
+    let mut seen = std::collections::HashSet::new();
+    // (a wrapper's place, whether a string among its own words may be a command line)
+    let mut wrappers: Vec<(usize, bool)> = seeds.iter().map(|&at| (at, false)).collect();
+    let mut queued: std::collections::HashSet<(usize, bool)> = wrappers.iter().copied().collect();
+    // From here on, every word may begin it.
+    let mut all_from = words.len();
+    while let Some((at, inherited)) = wrappers.pop() {
+        let name = program_name(&words[at].text);
+        let runs = inherited || shell::runs_strings(&name);
+        let operands = shell::wrapper_operands(&name);
+        let flags = !shell::NO_FLAGS.contains(&name.as_str());
+        // (word, operands passed, the word before was a flag)
+        let mut stack = vec![(at + 1, 0, false)];
+        while let Some((i, passed, after_flag)) = stack.pop() {
+            let Some(word) = words.get(i).filter(|_| i < all_from) else {
+                continue;
+            };
+            if !seen.insert((i, passed, after_flag, operands, flags, runs)) {
+                continue;
+            }
+            if runs {
+                reach = reach.max(Some(i));
+            }
+            let mut start = |i: usize| {
+                starts.insert(i);
+                if is_wrapper(&words[i]) && queued.insert((i, runs)) {
+                    wrappers.push((i, runs));
+                }
+            };
+            match shape(word) {
+                Shape::Many => all_from = i,
+                Shape::One(around) => {
+                    let could_flag = if flags {
+                        around.before.is_empty() || around.before.starts_with('-')
+                    } else {
+                        one_could_be("--", around)
+                    };
+                    if could_flag {
+                        stack.push((i + 1, passed, true));
+                    }
+                    if after_flag {
+                        stack.push((i + 1, passed, false));
+                    }
+                    if passed < operands {
+                        stack.push((i + 1, passed + 1, false));
+                    } else {
+                        start(i);
+                    }
+                }
+                Shape::Known(text) => {
+                    if text.starts_with('-') || (text.starts_with('+') && text.len() > 1) {
+                        stack.push((i + 1, passed, true));
+                        continue;
+                    }
+                    if after_flag || shell::is_assignment(text) {
+                        stack.push((i + 1, passed, false));
+                    }
+                    if passed < operands {
+                        stack.push((i + 1, passed + 1, false));
+                    } else {
+                        start(i);
+                    }
+                }
+            }
+        }
+    }
+    if all_from < words.len() {
+        starts.extend(all_from..words.len());
+        reach = Some(words.len() - 1);
+    }
+    (starts, reach)
+}
+
+fn is_wrapper(word: &Word) -> bool {
+    word.names_program() && shell::WRAPPERS.contains(&program_name(&word.text).as_str())
+}
+
+/// What a word can be when it runs.
+enum Shape<'a> {
+    /// Exactly this.
+    Known(&'a str),
+    /// One word, starting and ending with these.
+    One(&'a shell::Around),
+    /// Any number of words, any text.
+    Many,
+}
+
+fn shape(word: &Word) -> Shape<'_> {
+    if word.filled_in {
+        return Shape::Many;
+    }
+    match (word.kind, &word.one_word) {
+        (WordKind::Fixed, _) => Shape::Known(&word.text),
+        (WordKind::Dynamic, Some(around)) => Shape::One(around),
+        _ => Shape::Many,
+    }
+}
+
+/// Whether a one-word expansion could be `want` (a deny's word, maybe with `*` or `?`).
+fn one_could_be(want: &str, around: &shell::Around) -> bool {
+    if want.contains(['*', '?']) {
+        return true;
+    }
+    let (want, before, after) = (
+        want.to_lowercase(),
+        around.before.to_lowercase(),
+        around.after.to_lowercase(),
+    );
+    want.len() >= before.len() + after.len() && want.starts_with(&before) && want.ends_with(&after)
+}
+
 fn program_could_be(pattern: &str, word: &Word) -> bool {
-    if word.kind != WordKind::Fixed {
+    if !word.names_program() {
         return true;
     }
     let wanted = program_name(pattern);
@@ -515,33 +753,138 @@ fn program_could_be(pattern: &str, word: &Word) -> bool {
             .is_some_and(|raw| glob(&wanted, &program_name(raw)))
 }
 
-/// The rest of a deny's words against the rest of a command's: plain words in order, flags
-/// anywhere. A word that isn't known yet could be any of them: then it's `Maybe`, unless the
-/// known words fit by themselves.
-fn rest_fit(pattern: &[String], words: &[Word]) -> Fit {
+/// Programs whose first words pick what they do, and how many of a deny's words name those. A
+/// deny on `gh pr merge` needs `pr`, then `merge`, as gh's first words that aren't flags or a
+/// flag's value: `gh pr view 1 --json merge` isn't it. After the words listed, the program runs
+/// commands of its own (`git submodule foreach git push`), so a deny's words count anywhere
+/// again. Any other program's words count anywhere after it, in order: `rm /etc` catches
+/// `rm -rf /tmp/x /etc`, and `docker rm` catches `docker container rm`.
+const SUBCOMMANDS: &[(&str, usize, &[&str])] = &[
+    ("gh", 2, &[]),
+    (
+        "git",
+        1,
+        &[
+            "submodule",
+            "bisect",
+            "rebase",
+            "filter-branch",
+            "difftool",
+            "mergetool",
+        ],
+    ),
+];
+
+/// The rest of a deny's words against the rest of a command's, for `program`'s subcommands
+/// (`None`: in any order). A word that isn't known yet could be any it might hold: then it's
+/// `Maybe`, unless the known words fit by themselves.
+fn rest_fit(program: Option<&str>, pattern: &[String], words: &[Word]) -> Fit {
     let known: Vec<Word> = words
         .iter()
-        .filter(|w| w.kind == WordKind::Fixed)
+        .filter(|w| matches!(shape(w), Shape::Known(_)))
         .cloned()
         .collect();
-    if known_words_fit(pattern, &known) {
+    if words_fit(program, pattern, &known) {
         Fit::Yes
-    } else if known.len() < words.len() {
+    } else if known.len() < words.len() && words_fit(program, pattern, words) {
         Fit::Maybe
     } else {
         Fit::No
     }
 }
 
-fn known_words_fit(pattern: &[String], words: &[Word]) -> bool {
+/// Whether `words`, after the program, can hold a deny's other words: its subcommands first, as
+/// [`SUBCOMMANDS`] says, then the rest in order anywhere after, and its flags anywhere.
+fn words_fit(program: Option<&str>, pattern: &[String], words: &[Word]) -> bool {
+    let (depth, runners) = program
+        .filter(|p| !p.contains(['*', '?']))
+        .and_then(|p| {
+            let name = program_name(p);
+            SUBCOMMANDS.iter().find(|(known, ..)| *known == name)
+        })
+        .map_or((0, &[][..]), |(_, depth, runners)| (*depth, *runners));
+    let named = pattern
+        .iter()
+        .take(depth)
+        .take_while(|p| !p.starts_with('-'))
+        .count();
+    let (named, rest) = pattern.split_at(named);
+    // (word, subcommands found, the word before was a flag)
+    let mut stack = vec![(0, 0, false)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((i, found, after_flag)) = stack.pop() {
+        if !seen.insert((i, found, after_flag)) {
+            continue;
+        }
+        if found == named.len() {
+            if loose_fit(rest, &words[i..], words) {
+                return true;
+            }
+            continue;
+        }
+        let Some(word) = words.get(i) else {
+            continue;
+        };
+        let want = named[found].to_lowercase();
+        // One of the program's own runners (`git submodule …`): its words count anywhere after.
+        let runs = |could_be: &dyn Fn(&str) -> bool| {
+            found == 0
+                && runners.iter().any(|r| could_be(r))
+                && loose_fit(pattern, &words[i + 1..], words)
+        };
+        match shape(word) {
+            // It could be the rest of the deny's words and anything else.
+            Shape::Many => return true,
+            Shape::One(around) => {
+                if around.before.is_empty() || around.before.starts_with(['-', '+']) {
+                    stack.push((i + 1, found, true));
+                }
+                if after_flag {
+                    stack.push((i + 1, found, false));
+                }
+                if one_could_be(&want, around) {
+                    stack.push((i + 1, found + 1, false));
+                }
+                if runs(&|r| one_could_be(r, around)) {
+                    return true;
+                }
+            }
+            Shape::Known(text) => {
+                let text = text.to_lowercase();
+                if glob(&want, &text) {
+                    stack.push((i + 1, found + 1, false));
+                }
+                // `-R o/r`, `--repo=o/r`, `-C dir`, cargo's `+nightly`: flags, maybe with values.
+                if text.starts_with('-') || (text.starts_with('+') && text.len() > 1) {
+                    stack.push((i + 1, found, true));
+                    continue;
+                }
+                if after_flag {
+                    stack.push((i + 1, found, false));
+                }
+                if runs(&|r| r == text) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// A deny's words that may stand anywhere: plain ones in order among `tail`'s, flags anywhere
+/// among `all`. A word only known when it runs could be any of them, where it stands.
+fn loose_fit(pattern: &[String], tail: &[Word], all: &[Word]) -> bool {
+    let unknown = |words: &[Word]| words.iter().any(|w| !matches!(shape(w), Shape::Known(_)));
     let (flags, plain): (Vec<&String>, Vec<&String>) =
         pattern.iter().partition(|p| p.starts_with('-'));
-    let mut rest = words.iter().filter(|w| !w.text.starts_with('-'));
-    let in_order = plain.iter().all(|p| {
-        let p = p.to_lowercase();
-        rest.any(|w| glob(&p, &w.text.to_lowercase()))
-    });
-    in_order && flags.iter().all(|flag| flag_present(flag, words))
+    let plain_fit = plain.is_empty() || unknown(tail) || {
+        let mut rest = tail.iter().filter(|w| !w.text.starts_with('-'));
+        plain.iter().all(|p| {
+            let p = p.to_lowercase();
+            rest.any(|w| glob(&p, &w.text.to_lowercase()))
+        })
+    };
+    plain_fit && (unknown(all) || flags.iter().all(|flag| flag_present(flag, all)))
 }
 
 /// Whether the command has `flag`, the way tools read flags: short ones cluster (`-rf` is `-f

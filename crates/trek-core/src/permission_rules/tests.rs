@@ -357,6 +357,603 @@ fn a_deny_on_gh_pr_merge_still_catches_it_however_its_written() {
     }
 }
 
+/// A deny on `gh pr merge` holds however the subcommand is reached: past global flags and their
+/// values, behind wrappers, in strings other programs run, and with any word only known when it
+/// runs standing where `pr` or `merge` would be.
+#[test]
+fn a_deny_on_a_subcommand_still_catches_it_wherever_it_could_be() {
+    for line in [
+        "gh $X",
+        "gh $X 1",
+        "gh pr $X",
+        "gh pr $X 1",
+        "gh $X merge 1",
+        "gh \"$X\" merge 1",
+        "gh pr \"$X\" 1",
+        "gh pr \"$X\"",
+        "gh $X$Y",
+        "gh ${X} 1",
+        "gh $(echo pr merge) 1",
+        "gh `echo pr merge` 1",
+        "gh \"$@\" 1",
+        "gh pr \"$@\"",
+        "gh \"${args[@]}\"",
+        "gh \"${@:2}\"",
+        "gh \"${!X@}\"",
+        "gh pr \"$X[@]\"",
+        "$G pr merge 1",
+        "\"$G\" pr merge 1",
+        "\"$G\" \"$P\" \"$M\" 1",
+        "${G} pr merge 1",
+        "\"$(command -v gh)\" pr merge 1",
+        "\"$HOME/bin/gh\" pr merge 1",
+        "$D/gh pr merge 1",
+        "gh -R o/r pr merge 1",
+        "gh --repo o/r pr merge 1",
+        "gh --repo=o/r pr merge 1",
+        "gh -R \"$R\" pr merge 1",
+        "gh -R $R pr merge 1",
+        "gh pr -R o/r merge 1",
+        "gh pr --repo o/r merge 1",
+        "gh pr merge -R o/r 1",
+        "gh --help pr merge 1",
+        "gh -- pr merge 1",
+        "gh \"$F\" pr merge 1",
+        "gh $F pr merge 1",
+        "gh pr \"$F\" merge 1",
+        "gh * merge 1",
+        "gh p* merge 1",
+        "gh pr m* 1",
+        "gh pr {merge,view} 1",
+        "gh {pr,x} merge 1",
+        "GH_REPO=x gh pr merge 1",
+        "GH_REPO=$R gh pr merge 1",
+        "nice -n 10 gh pr merge 1",
+        "nice gh pr merge 1",
+        "timeout 80 gh pr merge 1",
+        "timeout -s KILL 80 gh pr merge 1",
+        "sudo gh pr merge 1",
+        "sudo -u me gh pr merge 1",
+        "env gh pr merge 1",
+        "env -i A=1 gh pr merge 1",
+        "command gh pr merge 1",
+        "nohup gh pr merge 1 &",
+        "exec gh pr merge 1",
+        "caffeinate -i gh pr merge 1",
+        "xargs -n1 gh pr merge",
+        "xargs -I{} gh pr merge {}",
+        "echo 1 | xargs gh pr merge",
+        "xargs gh pr",
+        "xargs gh",
+        "find . -exec gh pr merge {} \\;",
+        "find . -exec gh pr merge {} +",
+        "bash -c \"$x\"",
+        "bash -c 'gh pr merge 1'",
+        "sh -c 'gh pr merge 1'",
+        "sh -c \"gh pr merge $N\"",
+        "zsh -c 'gh pr merge 1'",
+        "eval gh pr merge 1",
+        "eval \"gh pr merge 1\"",
+        "eval \"$x\"",
+        "echo $(gh pr merge 1)",
+        "echo \"$(gh pr merge 1)\"",
+        "echo `gh pr merge 1`",
+        "echo \"`gh pr merge 1`\"",
+        "x=$(gh pr merge 1)",
+        "x=\"$(gh pr merge 1)\"; echo $x",
+        "for n in 1 2; do gh pr merge $n; done",
+        "for n in 1 2; do gh pr merge \"$n\"; done",
+        "while read -r n; do gh pr merge \"$n\"; done < f",
+        "for n in 1 2; do $G pr merge $n; done",
+        "gh pr merge 1 --squash",
+        "gh pr merge --auto --squash 1",
+        "GH pr merge 1",
+        "/opt/homebrew/bin/gh pr merge 1",
+        "\\gh pr merge 1",
+        "'gh' 'pr' 'merge' 1",
+        "\"gh\" \"pr\" \"merge\" 1",
+        "g\"h\" p'r' m\\erge 1",
+        "${=G} pr merge 1",
+        "gh pr ${=M} 1",
+    ] {
+        denied("gh pr merge", line);
+    }
+    // The program word of a wrapper still counts, past its own flags and their values.
+    for line in [
+        "sudo rm x",
+        "nice -n 10 rm x",
+        "timeout 80 rm x",
+        "env A=1 rm x",
+        "xargs -0 rm",
+        "\"$S\" rm x",
+    ] {
+        denied("rm", line);
+    }
+    // Operands aren't subcommands: a deny on one finds it anywhere among them.
+    for (pattern, line) in [
+        ("rm /etc", "rm -rf /tmp/x /etc"),
+        ("rm /etc", "rm /tmp/x \"$Y\" /etc"),
+        ("rm /etc", "rm $X"),
+        ("rm /etc", "rm \"$X\""),
+        ("make deploy", "make build deploy"),
+        ("make deploy", "make -j4 build deploy"),
+        ("git push origin main", "git push -f origin main"),
+        ("git push origin main", "git push origin $B"),
+        ("git push origin main", "git push origin \"$B\""),
+        ("git push --force", "git push origin main --force"),
+        ("git push --force", "git push \"$F\""),
+        ("git push --force", "git push $F"),
+        ("docker rm db", "docker rm web db"),
+        ("docker rm db", "docker rm -f web db"),
+        (
+            "kubectl delete namespace prod",
+            "kubectl delete namespace dev prod",
+        ),
+        ("npm run deploy", "npm run --silent deploy"),
+        ("npm run *", "npm run build"),
+        ("gh pr merge 7", "gh pr merge --squash 7"),
+        ("gh pr merge 7", "gh pr merge \"$N\""),
+        ("gh repo delete", "gh repo delete --yes o/r"),
+        ("cargo publish", "cargo --locked publish"),
+        ("cargo publish", "cargo +nightly publish"),
+    ] {
+        denied(pattern, line);
+    }
+}
+
+/// zsh, the Mac's shell, has expansions of its own: `=gh` is gh's path, and `$~G`, `$=G` and
+/// `$^G` are G's value.
+#[test]
+fn zsh_expansions_count_as_words_only_known_when_they_run() {
+    for line in [
+        "=gh pr merge 1",
+        "$~G pr merge 1",
+        "$=G pr merge 1",
+        "$^G pr merge 1",
+        "gh pr $=M 1",
+        "gh $~X 1",
+    ] {
+        denied("gh pr merge", line);
+    }
+}
+
+/// A deny on `gh pr merge` lets gh's other subcommands run. A quoted variable is one word,
+/// which can stand for at most one of the rule's words, and only where one is wanted; and a word
+/// after a flag may be the flag's value, so both readings are tried.
+#[test]
+fn a_deny_on_a_subcommand_lets_the_programs_other_subcommands_run() {
+    for line in [
+        "for n in 344 339; do gh pr view $n --json title; done",
+        "for r in 1 2; do gh run view $r --log-failed | grep x; done",
+        r#"while read -r id; do gh api "repos/dokyit/Trek/actions/runs/$id/jobs" --jq .jobs; done < f"#,
+        "gh pr view 362 --json headRefOid --jq .headRefOid[0:8]",
+        "gh api 'repos/x/runs?status=queued' --jq '.workflow_runs[] | .id'",
+        r#"gh "p$X" view 1"#,
+        r#"gh pr "x$X" 1"#,
+        r#"gh "$X" view 1"#,
+        r#"gh pr view "$N""#,
+        "gh pr view 1 --json merge",
+        "gh pr checks 1 --watch",
+        r#"nohup "$S/loop.sh" base-$n 10 > /dev/null 2>&1 &"#,
+        r#""$S/loop.sh" base-a 10"#,
+        "timeout 30 gh api x --jq '.steps[] | [.name, .status] | @tsv'",
+        r#"timeout 30 gh api x --jq '.a | "it'"'"'s"'"#,
+        r#"nice -n 10 gh pr view 1 --jq '.title | test("x")'"#,
+        "xargs -I{} gh pr view {}",
+        r#"find . -exec gh pr view {} \;"#,
+        "case $x in gh*) echo y;; esac",
+        "case $x in *) gh pr view 1;; esac",
+        "time -p gh pr view 1",
+        "ssh h gh pr view 1",
+        "watch -n 5 'gh run list'",
+        "parallel gh pr view ::: 1 2",
+        "git log --grep merge",
+    ] {
+        passes("gh pr merge", line);
+    }
+    // git's subcommand is its first word; a word after it is only an argument.
+    for line in [
+        "git commit -m push",
+        "git log --grep push",
+        "git stash push",
+        "git help push",
+        "nice -n 10 lockf -k /tmp/trek-cargo.lock git status",
+    ] {
+        passes("git push", line);
+    }
+    // A word only known when it runs, before the subcommand, can't be a word wanted after it.
+    passes("gh pr merge 7", r#"gh -R "$R" pr merge 1"#);
+    denied("gh pr merge 7", r#"gh -R "$R" pr merge 7"#);
+    denied("gh pr merge --squash", r#"gh "$F" pr merge 1"#);
+    // A program run by a quoted path is the program the path names.
+    passes("rm", r#""$S/loop.sh" x"#);
+    passes("rm", r#"nohup "$S/loop.sh" base-$n 10 > /dev/null 2>&1 &"#);
+}
+
+/// Lines agents ran on 18 and 19 December that a deny on `gh pr merge` refused, though none of
+/// them runs it. Their paths are shortened and their here-documents cut.
+#[test]
+fn lines_agents_ran_that_a_deny_on_gh_pr_merge_refused_now_run() {
+    for line in [
+        r#"cd "/tmp/w/setup-review-agents-md-stop-hook" && CARGO_TARGET_DIR="$HOME/Developer/Trek/target.nosync" TREK_CARGO_LOCK_WAIT=600 nice -n 10 git -c core.hooksPath="$PWD/script/hooks" push -u origin HEAD > /tmp/s/push.log 2>&1; echo "exit $?" >> /tmp/s/push.log"#,
+        r#"cd "/tmp/w/setup-review-agents-md-stop-hook" && gh api repos/dokyit/Trek/commits/3fe0f19d9999999999999999999999999999999999/status 2>/dev/null | head -c 100; gh api "repos/dokyit/Trek/commits/$(git rev-parse HEAD)/status" --jq '.statuses[] | "\(.context): \(.state) - \(.description)"'; grep -n "'Live'\|context.*Live\|Live'\|name: Live$" .github/workflows/live.yml 2>/dev/null | head; ls .github/workflows"#,
+        r#"cd "/tmp/w/browser-tools-reach-sign-ins" && timeout 30 gh api repos/dokyit/Trek/actions/jobs/155210491513 --jq '.started_at, (.steps[] | [.name, .status, .conclusion] | @tsv)'"#,
+        r#"cd ~/Developer/Trek; for r in 50281072857 50063370547 50063275730; do echo "== run $r"; gh run view $r --json jobs --jq '.jobs[]|select(.conclusion=="failure")|"\(.name)"' ; done"#,
+        r#"curl -sS -o /dev/null -w 'anthropic %{http_code}\n' --max-time 10 https://api.anthropic.com/; curl -sS -o /dev/null -w 'github %{http_code}\n' --max-time 10 https://api.github.com/; df -h ~ | tail -1; cd ~/Developer/Trek; for n in 344 339 336; do gh pr view $n --json number,headRefOid,updatedAt --jq '"\(.number) \(.headRefOid[0:8]) \(.updatedAt)"'; done"#,
+        r#"cd ~/Developer/Trek; timeout 80 gh pr checks 360 --watch --interval 20 > /dev/null 2>&1; gh pr checks 360 --json state --jq 'group_by(.state) | map("\(.[0].state)=\(length)") | join(" ")'; gh pr view 360 --json headRefOid --jq .headRefOid[0:8]"#,
+        r#"date '+%a %H:%M'; cd ~/Developer/Trek; git pull -q --ff-only; git log --oneline -3; gh pr checks 362 --json name,state --jq 'map(select(.state!="SUCCESS" and .state!="SKIPPED")) | map("\(.name)=\(.state)") | join(", ")'; gh pr view 362 --json headRefOid --jq .headRefOid[0:8]; gh pr list --state open --json number,author,updatedAt,title --jq 'map(select(.author.login!="app/dependabot")) | .[] | "\(.number) \(.author.login) \(.updatedAt[11:16])Z \(.title[0:50])"'"#,
+        r#"cd ~/Developer/Trek; gh api 'repos/dokyit/Trek/actions/runs?status=in_progress&per_page=20' --jq '.workflow_runs[].id' > /tmp/s/runs.txt; gh api 'repos/dokyit/Trek/actions/runs?status=queued&per_page=20' --jq '.workflow_runs[] | "queued run \(.id) \(.name) \(.head_branch)"'; while read -r id; do gh api "repos/dokyit/Trek/actions/runs/$id/jobs?per_page=60" --jq '.jobs[] | select(.status=="in_progress") | select(.labels | join(",") | test("macos")) | "\(.run_id) \(.name)"'; done < /tmp/s/runs.txt"#,
+        r##"cd ~/Developer/Trek && git fetch -q origin && for n in 346 347 348 349 350 351 352 353 354 355 359; do gh pr view $n --json number,title,headRefName,headRepositoryOwner,maintainerCanModify,mergeable,additions,deletions,changedFiles,labels,files --jq '"#\(.number) \(.title) | \(.headRepositoryOwner.login):\(.headRefName) | mcm=\(.maintainerCanModify) | \(.mergeable) | +\(.additions)/-\(.deletions) \(.changedFiles)f | labels=\([.labels[].name]|join(",")) | \([.files[].path]|join(" "))"'; done"##,
+        r##"cd ~/Developer/Trek && git fetch -q origin && for n in 346 347 348 349 350 351 352 353 354 355 359; do gh pr view $n --json number,title,headRefName,headRepositoryOwner,maintainerCanModify,additions,deletions,changedFiles,labels,files --jq '"#\(.number) \(.title) | \(.headRepositoryOwner.login):\(.headRefName) | mcm=\(.maintainerCanModify) | +\(.additions)/-\(.deletions) \(.changedFiles)f | labels=\([.labels[].name]|join(",")) | \([.files[].path]|join(" "))"'; done"##,
+        "cd ~/Developer/Trek && S=/tmp/s && mkdir -p $S/diffs && for n in 346 347 348 349 350 351 352 353 354 355 359; do gh pr diff $n > $S/diffs/$n.diff; gh pr view $n --json body --jq .body > $S/diffs/$n.body.md; done; wc -l $S/diffs/*",
+        r#"cd ~/Developer/Trek && gh api 'repos/dokyit/Trek/pulls?state=open&per_page=50' --jq '.[] | select(.user.login=="someone") | "\(.number) base=\(.base.sha[0:9]) head=\(.head.sha[0:9]) \(.head.repo.full_name)"'; for p in 346 347 348 349 350 351 352 353 354 355 359; do gh api repos/dokyit/Trek/pulls/$p --jq '"\(.number) \(.mergeable) \(.mergeable_state) commits=\(.commits)"'; done"#,
+        r#"cd ~/Developer/Trek && date -u +%H:%M; for r in $(gh api 'repos/dokyit/Trek/actions/runs?status=in_progress' --jq '.workflow_runs[].id'); do gh api repos/dokyit/Trek/actions/runs/$r/jobs --jq '.jobs[] | select(.status=="in_progress") | select(.name|test("macOS")) | "\(.name) | \(.started_at)"'; done; gh api repos/dokyit/Trek/actions/runs/50488203188 --jq '"run status=\(.status) attempt=\(.run_attempt)"'"#,
+        r#"cd "/tmp/w/fix-the-long-picture-flaky-test" && nice -n 15 node "/tmp/s/loop.mjs" "$PWD" 40 4"#,
+        r#"cd "/tmp/w/messages-to-a-working-thread" && git status --short --branch && git log --oneline -1 && git fetch -q origin && git log --oneline HEAD..origin/main | head -10; timeout 60 gh pr view 336 --repo dokyit/Trek --json headRefOid,state,mergeable,mergeStateStatus -q '[.headRefOid,.state,.mergeable,.mergeStateStatus]|join(" ")'; timeout 60 gh pr checks 336 --repo dokyit/Trek 2>&1 | awk -F'\t' '{print $2}' | sort | uniq -c; timeout 60 gh pr checks 336 --repo dokyit/Trek 2>&1 | grep -E 'fail|pending' | awk -F'\t' '{print $2"\t"$1"\t"$4}'; df -h /System/Volumes/Data | tail -1; uptime"#,
+        "cd /tmp/s && for j in 155489252807 155489252935 155489252834; do timeout 100 gh api repos/dokyit/Trek/actions/jobs/$j/logs > live-$j.log 2>/dev/null & done; timeout 100 gh api repos/dokyit/Trek/actions/jobs/155489558640/logs > wintest.log 2>/dev/null & wait; wc -l live-*.log wintest.log",
+        r#"cd /tmp/s && gh api "repos/dokyit/Trek/actions/runs/50469869100/jobs?per_page=80" -q '.jobs[] | select(.name|startswith("Live (")) | [.id,.name] | @tsv' | while IFS="$(printf '\t')" read -r id name; do printf '%s: ' "$name"; gh api --allow-escape-sequences "repos/dokyit/Trek/actions/jobs/$id/logs" | grep -m1 -E 'steers +(ok|FAIL)' | sed 's/^[^ ]* //'; done; gh pr view 336 --repo dokyit/Trek --json headRefOid,mergeable,mergeStateStatus -q '.headRefOid[0:8]+" "+.mergeable+" "+.mergeStateStatus'"#,
+        r#"cd ~/Developer/Trek && git log origin/main --merges --since=2026-12-17 --format='%h %ad %s' --date=short | head -30; for n in 335 336 339; do echo "== #$n"; timeout 30 gh pr view $n --json title,body -q '.title+"\n"+.body' | awk '/## Release notes/{f=1} f' | head -12; done; timeout 30 gh pr list --state merged --search 'merged:>=2026-12-17 deny' --json number,title"#,
+        r#"cd ~/Developer/Trek && timeout 20 gh run view 50492711947 --json jobs -q '.jobs[] | select(.status != "completed") | .name + "  " + .status + "  " + .startedAt'; date -u"#,
+        "cd ~/Developer/Trek && timeout 80 gh pr checks 274 --watch --interval 20 >/dev/null 2>&1; timeout 12 gh pr checks 274 2>&1 | grep -E '^Clippy\t' | cut -f1-3; timeout 20 gh api repos/dokyit/Trek/actions/jobs/155799075655 --jq '.steps[] | select(.status==\"in_progress\") | .name'",
+        "S=/tmp/s; mkdir -p \"$S/shots\" && cat > \"$S/shoot.mjs\" <<'E'\nimport { writeFileSync } from 'node:fs';\nimport { pathToFileURL } from 'node:url';\nconst W = '/tmp/w/new-version-of-the-trek-website';\nE\ncat > \"$S/compose.py\" <<'E'\nimport sys\nfrom PIL import Image, ImageDraw, ImageFont\nS, out = sys.argv[1], sys.argv[2]\nE\nmkdir -p ~/Developer/Trek-shots/site-274-2026-12-19 && cd \"$S\" && timeout 90 node shoot.mjs \"$S\" && timeout 90 uv run -q --with pillow python -I compose.py \"$S\" ~/Developer/Trek-shots/site-274-2026-12-19",
+        "cd ~/Developer/Trek && timeout 40 gh api repos/dokyit/Trek/actions/runs/50498691718/jobs?per_page=60 > /tmp/s/jobs.json; python3 -c 'import json\nfor j in json.load(open(\"/tmp/s/jobs.json\"))[\"jobs\"]:\n    if j[\"status\"] != \"completed\": print(j[\"name\"], j[\"status\"], j[\"started_at\"])'; date -u",
+        r##"cd "/tmp/w/browser-windows-fallback-always" && for n in 360 359 355 354 353 352 351 350 349 348 347 346 344 339; do echo "#$n: $(gh pr view $n --json files --jq '[.files[].path] | map(select(test("panels/browser"))) | join(" ")')"; done"##,
+        "cd \"/tmp/w/browser-windows-fallback-always\" && sp=/tmp/s && python3 - \"$sp/pr-body.md\" <<'EOF'\nimport sys\nfrom pathlib import Path\np = Path(sys.argv[1])\nEOF\ngh pr create --base main --head trek/browser-windows-fallback-always --title \"Windows: a slow page can no longer let an agent act in the Browser without asking\" --body-file \"$sp/pr-body.md\"",
+        r#"cd "/tmp/w/browser-windows-fallback-always" && gh run list --status in_progress --limit 30 --json databaseId,headBranch,workflowName,createdAt --jq '.[] | "\(.databaseId) \(.workflowName) \(.headBranch) \(.createdAt)"' > /tmp/s/runs.txt; cat /tmp/s/runs.txt; for id in $(awk '{print $1}' /tmp/s/runs.txt); do gh api repos/dokyit/Trek/actions/runs/$id/jobs --paginate --jq '.jobs[] | select(.status=="in_progress") | select(.labels | join(",") | test("macos")) | "  \(.run_id) \(.name) \(.started_at)"'; done"#,
+        r#"cd "/tmp/w/browser-windows-fallback-always" && for j in 155827049742; do gh api repos/dokyit/Trek/actions/jobs/$j/logs --allow-escape-sequences 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -E ' bot-events |shown working' | cut -c30-200; done"#,
+        "S=\"/tmp/s\"\nfor n in a b c d; do (nohup \"$S/loop.sh\" base-$n 10 > /dev/null 2>&1 &) ; done\nsleep 100; tail -n 3 \"$S\"/runs/base-*.log; uptime",
+        "S=\"/tmp/s\"\n\"$S/loop.sh\" base-a 10",
+        "S=\"/tmp/s\"\n\"$S/loop.sh\" base-b 10",
+        "S=\"/tmp/s\"\n\"$S/loop.sh\" base-c 10",
+        "S=\"/tmp/s\"\n\"$S/loop.sh\" base-d 10",
+        r#"gh run view 50270647882 --repo dokyit/Trek --json attempt,jobs --jq '{attempt, jobs: [.jobs[] | select(.name|test("Scripts|Test \\(macOS\\)$")) | {name, conclusion, databaseId}]}' 2>&1; for a in 1 2; do gh api "repos/dokyit/Trek/actions/runs/50270647882/attempts/$a/jobs?per_page=100" --jq '.jobs[] | select(.conclusion=="failure") | {name, id, started_at, completed_at}' 2>&1 | head; done"#,
+        r#"cd "/tmp/w/threads-survive-a-network-drop" && export CARGO_TARGET_DIR="$HOME/Developer/Trek/target.nosync"; for attempt in 1 2 3 4 5 6 7 8; do script/cargo-locked test --no-fail-fast -p trek-app --test recover --test remote > /tmp/s/app.log 2>&1; code=$?; case $code in 75) echo "lock busy, attempt $attempt";; *) break;; esac; done; echo "exit $code"; grep -E "^error|^ +--> |test result|panicked|FAILED|Running " -A2 /tmp/s/app.log | tail -50; grep -c . "~/Library/Application Support/dev.trek.Trek/sim-runs/1797628477102-28808.log"; grep -E "✔ Test" "~/Library/Application Support/dev.trek.Trek/sim-runs/1797628477102-28808.log" | sed 's/ after .*//'"#,
+        r#"cd "/tmp/w/threads-survive-a-network-drop" && timeout 50 node --test script/site/test/*.test.mjs 2>&1 | grep -E "^ℹ (tests|pass|fail)|^✖" | head -20; timeout 30 python3 script/site/stamp.py site --check; echo "stamp $?"; ls script | grep -i words"#,
+        "cd /tmp/s && cat > push.sh <<'EOF'\n#!/bin/sh\ncd \"/tmp/w/threads-survive-a-network-drop\" || exit 1\nfind crates -name '*.rs' -exec touch {} +\nEOF\n: > push.log; nice -n 10 lockf -k -s -t 3600 /tmp/trek-cargo.lock caffeinate -i sh \"$PWD/push.sh\" > \"$PWD/push.log\" 2>&1; echo \"push exit $?\"",
+        r#"gh api repos/dokyit/Trek/actions/runs/50493215698/jobs?per_page=60 --jq '.jobs[] | select(.status!="completed") | "\(.name): \(.status), started \(.started_at // "-"), runner \(.runner_name // "none")"'; date -u +%H:%M"#,
+        r#"cd ~/Developer/Trek && timeout 60 gh run list --workflow live.yml --limit 5 --json databaseId,headBranch,status,conclusion,createdAt --jq '.[] | "\(.databaseId) \(.headBranch) \(.status) \(.conclusion) \(.createdAt)"'"#,
+        r#"cd ~/Developer/Trek && timeout 60 gh run view 50532188060 --json status,conclusion,jobs --jq '.status + " " + .conclusion + " | " + ([.jobs[] | select(.conclusion != "success") | .name + ":" + .status + ":" + .conclusion] | join(", "))'; tail -5 /some/file; uptime"#,
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+/// A string among a wrapper's words is a command line only where the wrapper reads it as one:
+/// as a flag's value or in the command's place (`sudo -s '…'`, `env -S '…'`, `su -c '…'`).
+/// Once the program it wraps has begun, a string is that program's argument, such as a jq
+/// filter: whatever wraps `gh`, `'.[] | .id'` runs nothing.
+#[test]
+fn a_string_after_the_wrapped_program_is_its_argument() {
+    for line in [
+        "timeout 60 gh run list --jq '.[] | .id'",
+        "nice -n 10 gh run list --jq '.[] | .id'",
+        "sudo gh run list --jq '.[] | .id'",
+        "sudo -u me gh run list --jq '.[] | .id'",
+        "env A=1 gh run list --jq '.[] | .id'",
+        "env gh run list --jq='.[] | .id'",
+        "nohup gh run list --jq '.[] | .id' > /dev/null 2>&1 &",
+        "caffeinate -i gh run list --jq '.[] | .id'",
+        "command gh run list --jq '.[] | .id'",
+        "unbuffer gh run list --jq '.[] | .id'",
+        "flock /tmp/l gh run list --jq '.[] | .id'",
+        "ssh h gh run list --jq '.[] | .id'",
+        "timeout 60 gh run view 1 --jq '[.jobs[] | .name] | join(\", \")'",
+        "timeout 60 gh api x --jq '.a + \" | \" + (.b | tostring)'",
+    ] {
+        passes("gh pr merge", line);
+    }
+    // Where the wrapper reads a string as a command line, what Trek can't read in it still counts.
+    for line in [
+        "sudo -s 'gh pr merge 1'",
+        "sudo -s 'eval \"$x\"'",
+        "env -S 'eval \"$x\"'",
+        "env -S'eval \"$x\"'",
+        "env --split-string='eval \"$x\"'",
+        "su -c 'eval \"$x\"'",
+        "su me -c 'eval \"$x\"'",
+        "su - me -c '$X'",
+        "flock /tmp/l -c 'eval \"$x\"'",
+        "timeout 5 env -S 'eval \"$x\"'",
+        "sudo -u me env -S 'eval \"$x\"'",
+        "nice sudo -s '.[] | $X'",
+        "sudo $X '.[] | .id'",
+        "watch -n 1 'eval \"$x\"'",
+        "ssh h 'eval \"$x\"'",
+    ] {
+        denied("gh pr merge", line);
+    }
+}
+
+/// Ways to run `gh pr merge` that a deny on it must catch, including some it used to miss.
+#[test]
+fn a_deny_on_gh_pr_merge_catches_it_by_every_road_in() {
+    for line in [
+        // Past flags and their values: attached, quoted, or only known when it runs.
+        "gh -Ro/r pr merge 1",
+        "gh pr -- merge 1",
+        "env -S 'gh pr merge 1'",
+        "env -S'gh pr merge 1'",
+        "env --split-string='gh pr merge 1'",
+        "GH_HOST=x gh pr merge 1",
+        "command -p gh pr merge 1",
+        "exec -a x gh pr merge 1",
+        r#"sudo -u "$U" gh pr merge 1"#,
+        r#"timeout "$T" gh pr merge 1"#,
+        r#"timeout -k "$K" 5 gh pr merge 1"#,
+        r#"nice -n "$N" gh pr merge 1"#,
+        r#"nice "$N" gh pr merge 1"#,
+        "nice -n -5 gh pr merge 1",
+        // With words filled in from input by xargs, find and fd.
+        "xargs -a f gh pr merge",
+        r#"xargs sh -c 'gh pr merge "$1"' _"#,
+        "xargs -I % gh pr % 1",
+        "xargs -0 -I {} gh pr {} 1",
+        "xargs -n1 -I{} gh pr {}",
+        r#"find . -exec sh -c 'gh pr merge 1' \;"#,
+        r#"find merge -exec gh pr {} \;"#,
+        "find . -name x -execdir gh pr merge {} +",
+        "fd -x gh pr merge",
+        "fd . -x gh pr",
+        "fd . -x gh pr {}",
+        // ssh and watch join their words into one line for a shell to read.
+        "watch gh pr merge 1",
+        "watch -n 1 'gh pr merge 1'",
+        r#"watch -n 1 gh pr "$X""#,
+        "ssh h gh pr merge 1",
+        "ssh h 'gh pr merge 1'",
+        r#"ssh h gh "pr merge" 1"#,
+        r#"ssh h 'g"h"' pr merge 1"#,
+        "ssh -p 22 h gh pr merge 1",
+        r#"ssh h gh api "$X""#,
+        r#"ssh h "$X""#,
+        "rsh h gh pr merge 1",
+        // With the program found, named or defined another way.
+        r#""$(which gh)" pr merge 1"#,
+        "$(which gh) pr merge 1",
+        "`which gh` pr merge 1",
+        "/usr/bin/env gh pr merge 1",
+        "env GH_TOKEN=x gh pr merge 1",
+        r#"bash -c 'gh pr "$0"' merge"#,
+        "bash -c 'gh pr $0' merge",
+        r#"sh -c 'gh "$@"' _ pr merge 1"#,
+        "alias m='gh pr merge'; m 1",
+        r#"f() { gh pr "$1" 1; }; f merge"#,
+        // With words quoted, or partly known.
+        "gh pr $'merge' 1",
+        r#"gh pr "mer"ge 1"#,
+        r#"gh pr "mer$X" 1"#,
+        r#"gh pr m"$X" 1"#,
+        r#"gh "p$X" merge 1"#,
+        r#"gh "$X"r merge 1"#,
+        "gh pr {merge,} 1",
+        "gh -* pr view 1",
+        // Beside or inside another command.
+        "gh pr view 1 && gh pr merge 1",
+        "gh pr view 1 | gh pr merge 1",
+        "gh pr view $(gh pr merge 1)",
+        r#"gh pr view "$(gh pr merge 1)""#,
+        // A case pattern isn't a command, but what follows it is.
+        "case x in x) gh pr merge 1;; esac",
+        "case x in (x) gh pr merge 1;; esac",
+        "case $(gh pr merge 1) in *) ;; esac",
+        "case x in $(gh pr merge 1)) echo;; esac",
+        "case x in x) echo;; *) gh pr merge 1;; esac",
+        "case x in x) echo;; esac; gh pr merge 1",
+        "case x in gh pr merge 1) ;; esac",
+        "case x in esac) gh pr merge 1;; esac",
+        "case x in (esac) gh pr merge 1;; esac",
+        "echo a;; gh pr merge 1",
+        "case x in x) case y in y) echo;; esac;; *) gh pr merge 1;; esac",
+        "if case x in x) true;; esac; then gh pr merge 1; fi",
+        // zsh's and bash's other ways to start a command.
+        "for n (1 2) gh pr merge $n",
+        "for n in 1 2; gh pr merge $n",
+        "repeat 3 gh pr merge 1",
+        "repeat 3; do gh pr merge 1; done",
+        "while gh pr merge 1; do :; done",
+        "select n in 1; do gh pr merge $n; done",
+        "function f { gh pr merge 1 }",
+        "{ gh pr merge 1 }",
+        "coproc gh pr merge 1",
+        "time gh pr merge 1",
+        "time -p gh pr merge 1",
+        "! gh pr merge 1",
+        // Behind wrappers, however they're written.
+        "noglob gh pr merge 1",
+        "nocorrect gh pr merge 1",
+        "- gh pr merge 1",
+        "builtin command gh pr merge 1",
+        "exec -- gh pr merge 1",
+        "env -- gh pr merge 1",
+        "env - gh pr merge 1",
+        "nohup -- gh pr merge 1",
+        r#"nohup "$X" gh pr merge 1"#,
+        r#""nohup" gh pr merge 1"#,
+        r#"n"ice" gh pr merge 1"#,
+        r#"nice "gh" pr merge 1"#,
+        r#"nice "$(echo gh)" pr merge 1"#,
+        "timeout 5 $X",
+        // parallel runs its words, and fills them in from input.
+        "parallel gh pr merge ::: 1",
+        "parallel ::: 'gh pr merge 1'",
+        "parallel gh pr ::: merge",
+        "parallel 'gh pr merge {}' ::: 1",
+        "watch -x gh pr merge 1",
+        // Other wrappers, and wrappers or shells on other paths.
+        "su -c 'gh pr merge 1'",
+        "su me -c 'gh pr merge 1'",
+        "su - me -c 'gh pr merge 1'",
+        "sudo -s 'gh pr merge 1'",
+        "doas gh pr merge 1",
+        "caffeinate -i -- gh pr merge 1",
+        "stdbuf -o0 gh pr merge 1",
+        "arch -arm64 gh pr merge 1",
+        "time nice gh pr merge 1",
+        "GH_PAGER= gh pr merge 1",
+        "gh.exe pr merge 1",
+        "cmd /c gh pr merge 1",
+        r#"powershell -c "gh pr merge 1""#,
+        r#""$HOME/bin/sh" -c 'gh pr merge 1'"#,
+        r#""$B/nice" gh pr merge 1"#,
+        r#""$B/timeout" 5 gh pr merge 1"#,
+        // Code for an interpreter, wrapped or not.
+        r#"timeout 30 python3 -c 'import os; os.system("gh pr merge 1")'"#,
+        r#"nice python3 -c 'import os; os.system("gh pr merge 1")'"#,
+        r#"python3 -c 'import os; os.system("gh pr merge 1")'"#,
+        r#"python3 -c 'a=["gh","pr"]; a.append("merge")'"#,
+        // A program only known when it runs could be a shell or a wrapper.
+        r#""$T" -c 'gh pr merge 1'"#,
+        r#""$T" gh pr merge 1"#,
+        r#""$T" project "$S/proj""#,
+        r#"nohup "$S" gh pr merge 1"#,
+        r#"nice -n 10 "$S" gh pr merge 1"#,
+        // Wrappers inside wrappers.
+        "timeout 5 ssh h 'gh pr merge 1'",
+        r#"timeout 5 ssh h gh "pr merge""#,
+        "xargs -I{} ssh h gh pr {}",
+        // A word only known when it runs may be any one word, and unquoted, several.
+        "gh pr merge $N",
+        r#"gh pr "$N" 1"#,
+        r#""$G" pr view 1"#,
+        "$G pr view 1",
+        "gh $X view 1",
+        r#"gh "$X" "$Y" 1"#,
+        r#"gh "$X$Y" merge 1"#,
+        // A program named after a wrapper Trek doesn't know still counts.
+        "nice lockf -k f gh pr merge 1",
+        "lockf -k f gh pr merge 1",
+        "nice -n 10 lockf -k -t 60 /tmp/l gh pr merge 1",
+        "timeout 60 op run -- gh pr merge 1",
+        "nice uv run gh pr merge 1",
+        r#"ssh h ssh h2 gh "pr merge" 1"#,
+        "ssh h ssh h2 ssh h3 gh pr merge 1",
+    ] {
+        denied("gh pr merge", line);
+    }
+    for (pattern, line) in [
+        // git's global flags and their values come before its subcommand; a runner such as
+        // `submodule foreach` runs its words as another git command.
+        ("git push", "git -C x push"),
+        ("git push", "git --git-dir=x push"),
+        ("git push", "git -c a=b push"),
+        ("git push", "git --no-pager push"),
+        ("git push", "git -p push"),
+        ("git push", r#"git -C "$D" push"#),
+        ("git push", r#"git "$X" push"#),
+        ("git push", r#"git "$X" status"#),
+        ("git push", "git $X"),
+        ("git push", "git submodule foreach git push"),
+        ("git push", "git bisect run git push"),
+        ("git push", "lockf -k /tmp/trek-cargo.lock git push"),
+        (
+            "git push",
+            "nice -n 10 lockf -k /tmp/trek-cargo.lock git push",
+        ),
+        // Other programs keep the wide reading: their later words may come in any place.
+        ("docker rm db", "docker container rm db"),
+        ("cargo publish", "cargo watch -x publish"),
+        ("rm", r#""$X" y"#),
+    ] {
+        denied(pattern, line);
+    }
+}
+
+/// An ask rule reads a line the way a deny does: it asks before whatever could run its command,
+/// and for nothing else.
+#[test]
+fn an_ask_on_a_subcommand_reads_the_line_the_same_way() {
+    let asks = [rule(RuleKind::Command, "gh pr merge", RuleAction::Ask)];
+    let action = |line: &str| decide(&asks, &Call::command("bash", line), None).map(|v| v.action);
+    for line in [
+        "gh -R o/r pr merge 1",
+        "\"$G\" pr merge 1",
+        "gh \"$X\" merge 1",
+        "for n in 1 2; do gh pr merge $n; done",
+        "xargs -n1 gh pr merge",
+    ] {
+        assert_eq!(action(line), Some(RuleAction::Ask), "{line}");
+    }
+    for line in [
+        "for n in 344 339; do gh pr view $n --json title; done",
+        "gh pr view 362 --json headRefOid --jq .headRefOid[0:8]",
+        r#"gh api "repos/o/r/actions/runs/$id/jobs" --jq .jobs"#,
+        r#"gh "$X" view 1"#,
+    ] {
+        assert_eq!(action(line), None, "{line}");
+    }
+}
+
+/// A quoted expansion is exactly one word, known only by the text around it; an unquoted one, or
+/// one such as `"$@"` that makes a word of each item, may be several.
+#[test]
+fn a_quoted_expansion_is_one_word_known_by_its_ends() {
+    let line =
+        r#"gh api "repos/$id/jobs" x/$id "${a}" "$(date)" $'x' "$@" "${a[@]}" $a pre"$a" "$a"$b"#;
+    // `$(date)` is a command of its own: the one wanted is gh.
+    let words = shell::parse(line)
+        .parts
+        .into_iter()
+        .find(|p| p.program().as_deref() == Some("gh"))
+        .expect("gh")
+        .words;
+    let ends: Vec<_> = words
+        .iter()
+        .map(|w| {
+            w.one_word
+                .as_ref()
+                .map(|a| (a.before.as_str(), a.after.as_str()))
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            None,
+            None,
+            Some(("repos/", "/jobs")),
+            None,
+            Some(("", "")),
+            Some(("", "")),
+            Some(("", "")),
+            None,
+            None,
+            None,
+            Some(("pre", "")),
+            None,
+        ]
+    );
+}
+
+/// Lines built to make the matcher try every reading are still decided, and quickly.
+#[test]
+fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
+    let began = std::time::Instant::now();
+    for line in [
+        format!("{}gh pr view 1", "ssh h ".repeat(3000)),
+        format!("{}gh pr view 1", "watch ".repeat(2000)),
+        format!("timeout 1 {}$X", "timeout 1 ".repeat(300)),
+        format!("nice {}gh pr view 1", "$A ".repeat(5000)),
+        format!("nice {}gh pr view 1", "\"$A\" nice ".repeat(2500)),
+        format!("gh {}view 1", "\"$A\" ".repeat(5000)),
+        format!("gh pr {}view 1", "-R \"$A\" ".repeat(3000)),
+        format!("xargs {}gh pr", "-n1 ".repeat(400)),
+        format!("{}gh pr merge", "nice ".repeat(500)),
+    ] {
+        denied("gh pr merge", &line);
+    }
+    for line in [
+        format!("{}gh pr view 1", "nice ".repeat(5000)),
+        format!("{}gh pr view 1", "timeout -k 1 ".repeat(3000)),
+        format!("gh {}pr view 1", "-R x ".repeat(400)),
+    ] {
+        passes("gh pr merge", &line);
+    }
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(20),
+        "took {:?}",
+        began.elapsed()
+    );
+}
+
 /// A deny that only might apply, because Trek can't read a word, says so: the agent can write the
 /// line plainly. One that does apply keeps its plain refusal.
 #[test]
@@ -384,6 +981,13 @@ fn a_refusal_says_when_trek_only_cant_tell() {
         "nohup $CMD",
         "eval \"$x\"",
         "curl x | bash",
+        // A program held in a variable could be gh, or eval, a shell or a wrapper that runs it.
+        "$T project . --human",
+        "\"$T\" project \"$S/proj\"",
+        "timeout 90 $R",
+        "\"$@\"",
+        // Two quoted variables could be `pr` and `merge`.
+        "gh \"$X\" \"$Y\" 1",
     ] {
         let v = verdict(line);
         assert!(v.unreadable.is_some(), "{line}: {v:?}");
