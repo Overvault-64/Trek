@@ -973,11 +973,7 @@
 }
 
 .viz-table tr.toned td {
-  background: color-mix(in srgb, var(--c) 7%, transparent);
-}
-
-.viz-table tr.toned td:first-child {
-  box-shadow: inset 2px 0 0 var(--c);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
 }
 
 /* ---------------------------------------------------------------- Heatmap */
