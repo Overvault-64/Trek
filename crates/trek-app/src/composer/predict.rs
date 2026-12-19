@@ -8,11 +8,17 @@
 //! edited and a card waiting for an answer all come first: no prediction is shown or asked for
 //! then, so Tab, Esc and the arrows mean what they did.
 //!
+//! A model is asked only while someone is at this prompt: the window in front and the prompt
+//! holding the keyboard (`Composer::attended`). A turn that ends in a window behind others, or
+//! in a pane beside the one being typed in, sends nothing anywhere until the user comes to it.
+//!
 //! Like the `/` command's ghost (`pickers::slash_ghost_overlay`) it's painted over the textarea
-//! at the caret and is never part of its text: drafts, copy and send can't include it.
+//! at the caret and is never part of its text: drafts, copy and send can't include it. A screen
+//! reader is told of it apart from that text (`Composer::prediction_announcer`).
 
 use super::{Composer, look};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 use std::time::Duration;
@@ -47,12 +53,20 @@ struct For {
 pub struct Prediction {
     /// The text drawn after the caret, and what it follows.
     ghost: Option<(For, String)>,
+    /// The text on screen is as the model gave it, not what's left after typing on through it:
+    /// only then is it announced to a screen reader, so typing isn't talked over.
+    fresh: bool,
     /// What's being asked for: waiting out its pause, or with the model. Dropped, it stops both.
     asking: Option<(For, Task<()>)>,
-    /// What was last asked for and what came of it, so the same state isn't asked twice.
+    /// What was last asked for and what the model answered (`None`: nothing to show), so the
+    /// same state isn't asked twice. A request that was given up is no answer and isn't kept.
     asked: Option<(For, Option<String>)>,
     /// What Esc put away: nothing is offered for it again.
     put_away: Option<For>,
+    /// What the model gave up on for a newer request (another prompt's, at the one helper). It
+    /// isn't asked again by itself, so two prompts can't take the model from each other in
+    /// turn; it is when the prompt is looked at anew (`look_at_prediction_again`).
+    given_up: Option<For>,
     /// The rows the prompt was given so the prediction's lines fit, or 0.
     rows: usize,
     /// The placeholder is hidden under a prediction in an empty prompt.
@@ -68,6 +82,18 @@ impl Drop for StopOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+/// What a screen reader says of a prediction: that it's a suggestion and not text in the prompt,
+/// what it says, and the key that takes it.
+fn spoken(rest: &str) -> String {
+    let rest = rest.trim();
+    let stop = if rest.ends_with(['.', '!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    format!("Suggestion: {rest}{stop} Tab to accept.")
 }
 
 /// The first word of `text` with the space before it: what the next-word key takes.
@@ -194,6 +220,13 @@ impl Composer {
         })
     }
 
+    /// Whether someone is at this prompt: its window is in front and it has the keyboard. Only
+    /// then is a model asked.
+    fn attended(&self, window: &Window, cx: &App) -> bool {
+        (window.is_window_active() || crate::mascot::force_active())
+            && self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     /// The prediction on screen: its text, while it's still for what's there (the same text
     /// with the caret at its end, and nothing that comes first open).
     pub(super) fn shown_prediction(&self, cx: &App) -> Option<&str> {
@@ -209,12 +242,14 @@ impl Composer {
         let ghost = match (self.prediction.ghost.take(), &now) {
             (Some((was, rest)), Some(now)) if was == *now => Some((was, rest)),
             // Typed on through it: what was typed since is how it began.
-            (Some((was, rest)), Some(now)) if was.draft == now.draft => now
-                .text
-                .strip_prefix(was.text.as_str())
-                .and_then(|typed| rest.strip_prefix(typed))
-                .filter(|left| !left.is_empty())
-                .map(|left| (now.clone(), left.to_string())),
+            (Some((was, rest)), Some(now)) if was.draft == now.draft => {
+                self.prediction.fresh = false;
+                now.text
+                    .strip_prefix(was.text.as_str())
+                    .and_then(|typed| rest.strip_prefix(typed))
+                    .filter(|left| !left.is_empty())
+                    .map(|left| (now.clone(), left.to_string()))
+            }
             _ => None,
         };
         let had = ghost.is_some() || self.prediction.asking.is_some();
@@ -245,6 +280,17 @@ impl Composer {
             && *was == now
         {
             self.prediction.ghost = answer.clone().map(|rest| (now, rest));
+            self.prediction.fresh = true;
+            self.prediction.asking = None;
+            return;
+        }
+        if self.prediction.given_up.as_ref() == Some(&now) {
+            self.prediction.asking = None;
+            return;
+        }
+        // Nobody at this prompt: nothing is asked, and a request under way is given up. Coming
+        // back to it (the window in front again, the prompt focused) asks then.
+        if !self.attended(window, cx) {
             self.prediction.asking = None;
             return;
         }
@@ -264,9 +310,10 @@ impl Composer {
         let stamp = now.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(pause).await;
-            // Still what's there after the pause: now the thread is read and the model asked.
-            let Ok(Some((model, request))) = this.update(cx, |this, cx| {
-                if this.prediction_for(cx).as_ref() != Some(&stamp) {
+            // Still what's there after the pause, with someone still at it: now the thread is
+            // read and the model asked.
+            let Ok(Some((model, request))) = this.update_in(cx, |this, window, cx| {
+                if !this.attended(window, cx) || this.prediction_for(cx).as_ref() != Some(&stamp) {
                     return None;
                 }
                 let ws = this.workspace.read(cx);
@@ -294,7 +341,8 @@ impl Composer {
                     .send(trek_predict::suggest(model.as_ref(), &request).await)
                     .await;
             }));
-            let answer = rx.recv().await.ok().flatten();
+            // A request that ended without answering was given up, as a cancelled one was.
+            let answer = rx.recv().await.unwrap_or(Err(trek_predict::Cancelled));
             let _ = this.update_in(cx, |this, window, cx| {
                 this.predicted(stamp, answer, window, cx)
             });
@@ -302,18 +350,34 @@ impl Composer {
         self.prediction.asking = Some((now, task));
     }
 
-    /// A model's answer for `stamp` is in (`None`: nothing to show).
+    /// The prompt is looked at anew (it took the keyboard, or its window came to the front):
+    /// a request the model gave up on may be asked again.
+    pub(super) fn look_at_prediction_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prediction.given_up = None;
+        self.sync_prediction(window, cx);
+    }
+
+    /// A model's answer for `stamp` is in: text to show, nothing to show, or no answer at all
+    /// because the request was given up for a newer one at the model (another pane's, say).
+    /// That last isn't kept as an answer: when the prompt is looked at anew, it's asked again.
     fn predicted(
         &mut self,
         stamp: For,
-        answer: Option<String>,
+        answer: Result<Option<String>, trek_predict::Cancelled>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.prediction.asking = None;
+        let Ok(answer) = answer else {
+            self.prediction.given_up = Some(stamp);
+            cx.notify();
+            return;
+        };
+        self.prediction.given_up = None;
         self.prediction.asked = Some((stamp.clone(), answer.clone()));
         if self.prediction_for(cx).as_ref() == Some(&stamp) {
             self.prediction.ghost = answer.map(|rest| (stamp, rest));
+            self.prediction.fresh = true;
         }
         self.sync_prediction_look(window, cx);
         cx.notify();
@@ -395,11 +459,30 @@ impl Composer {
         }
     }
 
+    /// What a screen reader is told of the prediction: a status with nothing on screen, next to
+    /// the prompt, that says "Suggestion: …. Tab to accept." It's never the prompt's own value,
+    /// which holds only what was typed. A live region while the text is as the model gave it, so
+    /// it's said once as it appears; typed on through, it stays to be read but isn't said again
+    /// at every key.
+    fn prediction_announcer(&self, rest: &str) -> impl IntoElement + use<> {
+        div()
+            .id("prediction-announcer")
+            .absolute()
+            .size_0()
+            .overflow_hidden()
+            .role(Role::Status)
+            .when(self.prediction.fresh, |el| {
+                el.aria_live(gpui_kit::accesskit::Live::Polite)
+            })
+            .aria_value(spoken(rest))
+    }
+
     /// The prediction, painted after the textarea with its caret's geometry of this frame: grey
     /// text that wraps as the prompt's own would, then the chip that names Tab while the prompt has the
     /// keyboard. The canvas owns no text, selection or hitbox.
     pub(super) fn prediction_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ghost: SharedString = self.shown_prediction(cx)?.to_string().into();
+        let announcer = self.prediction_announcer(&ghost);
         let input = self.input.clone();
         let theme = cx.theme();
         // Grey, as a placeholder is: never the accent, and never ember (that's "needs you").
@@ -418,6 +501,7 @@ impl Composer {
                 .test_support()
                 .absolute()
                 .size_full()
+                .child(announcer)
                 .child(
                     canvas(
                         |_, _, _| {},
@@ -576,7 +660,7 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that brings gpui's `test` attribute in over the built-in one.
-    use super::{first_word, wrap};
+    use super::{first_word, spoken, wrap};
     use gpui_kit::{Pixels, px};
 
     /// Ten points a character.
@@ -590,6 +674,22 @@ mod tests {
             .into_iter()
             .map(|r| &text[r])
             .collect()
+    }
+
+    #[test]
+    fn a_screen_reader_hears_a_suggestion_and_its_key() {
+        assert_eq!(
+            spoken(" and show me the result"),
+            "Suggestion: and show me the result. Tab to accept."
+        );
+        assert_eq!(
+            spoken("Yes, push it."),
+            "Suggestion: Yes, push it. Tab to accept."
+        );
+        assert_eq!(
+            spoken("Does it pass now?"),
+            "Suggestion: Does it pass now? Tab to accept."
+        );
     }
 
     #[test]

@@ -307,8 +307,13 @@ mod mac {
                         let _ = tx.send(answer);
                     }
                 }
-                // The helper is gone: whoever waits hears it (their sender drops).
-                waiters.lock().unwrap().take();
+                // The helper is gone: whoever waits is told so. Not by dropping their sender:
+                // that is how a newer request lets an older one go, which may be asked again.
+                if let Some((_, tx)) = waiters.lock().unwrap().take() {
+                    let _ = tx.send(Err(Failure::Unavailable(
+                        "the prediction helper ended".into(),
+                    )));
+                }
             });
             Ok(Link {
                 child,
@@ -453,7 +458,7 @@ mod mac {
                         give_up.answered = true;
                         answer
                     }
-                    // Its sender dropped: a newer request took its place, or the helper ended.
+                    // Its sender dropped: a newer request took its place.
                     Ok(Err(_)) => {
                         give_up.answered = true;
                         Err(Failure::Cancelled)
@@ -552,6 +557,45 @@ mod mac {
             );
             assert_eq!(parse_answer(r#"{"event":"status","state":"ready"}"#), None);
             assert_eq!(parse_answer("not json"), None);
+        }
+
+        /// A stand-in helper: a shell script that takes requests as `script` says.
+        fn helper_that(name: &str, script: &str) -> PathBuf {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path =
+                std::env::temp_dir().join(format!("trek-predict-{name}-{}.sh", std::process::id()));
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        fn asked() -> Asked {
+            Asked {
+                instructions: "Be brief.".into(),
+                prompt: "Unfinished message: run the\nFinished message:".into(),
+                max_tokens: 40,
+            }
+        }
+
+        /// The helper answers one request at a time, so a newer one lets the one before it go.
+        /// That older one hears it was cancelled (it may be asked again); a helper that ends
+        /// without an answer is something else, and asking it again would only start it again.
+        #[tokio::test]
+        async fn a_newer_request_cancels_the_older_and_a_helper_that_ends_is_unavailable() {
+            let quiet = helper_that("quiet", "while read line; do :; done");
+            let model = Arc::new(Apple::new(quiet.clone()));
+            let first = tokio::spawn(model.predict(asked()));
+            // The first is with the helper before the second is written.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let second = tokio::spawn(model.predict(asked()));
+            assert_eq!(first.await.unwrap(), Err(Failure::Cancelled));
+            second.abort();
+            let _ = std::fs::remove_file(&quiet);
+
+            let leaves = helper_that("leaves", "read line");
+            let answer = Apple::new(leaves.clone()).predict(asked()).await;
+            let _ = std::fs::remove_file(&leaves);
+            assert!(matches!(answer, Err(Failure::Unavailable(_))), "{answer:?}");
         }
 
         /// The helper compiles with the Swift compiler on this machine, against an SDK that has

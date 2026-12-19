@@ -353,6 +353,9 @@ impl Composer {
                         if send && !picking && !swallowed {
                             this.submit(state.clone(), window, cx);
                         }
+                    } else if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                        // A prediction is asked for only while this prompt has the keyboard.
+                        this.look_at_prediction_again(window, cx);
                     } else if matches!(event, InputEvent::Change) {
                         pickers::update_trigger(this, cx);
                         this.sync_prediction(window, cx);
@@ -448,10 +451,13 @@ impl Composer {
                 cx.notify()
             }),
             // A take ends when Trek goes to the background (what was heard stays, with a toast).
+            // And a prediction is asked for only in the window in front: behind others, one on
+            // its way is given up, and in front again, the prompt is looked at anew.
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.voice_step(voice::Event::Background, window, cx);
                 }
+                this.look_at_prediction_again(window, cx);
             }),
         ];
         let mut this = Self {

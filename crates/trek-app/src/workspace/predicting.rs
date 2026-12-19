@@ -2,14 +2,20 @@
 //! run on this computer, and what a thread gives it to go on.
 //!
 //! In order: Apple's on-device model where it runs (a Mac with Apple Intelligence on), else a
-//! model the user serves on this computer themselves (Ollama, LM Studio). Nothing else: a
-//! thread's text is never sent to a hosted service for a prediction, so where neither is there
-//! the feature is off and Settings says why.
+//! model the user serves themselves (Ollama, LM Studio), once they turned the switch on for that
+//! very model. Nothing else: a thread's text is never sent to a hosted service for a prediction,
+//! so where neither is there the feature is off and Settings says why.
+//!
+//! A yes covers what Settings' row named when it was given, and no more (`Workspace::allowed`):
+//! one for Apple's model is none for a server, one for a server's model is none for another
+//! server or model, and a server at an address that isn't this computer's own needs one given
+//! while the row named that address. So nothing here falls back from one source to the next.
 
 use super::Workspace;
 #[cfg(target_os = "macos")]
 use gpui_kit::AppContext as _;
 use gpui_kit::Context;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use trek_core::AgentId;
 use trek_core::detect::Availability;
@@ -21,13 +27,15 @@ use trek_predict::{Predict, Turn};
 pub enum Source {
     /// Apple's on-device model.
     OnDevice,
-    /// A model of a server on this computer.
+    /// A model of a server the user runs themselves.
     Local {
         /// The provider's id (`ollama`) and name ("Ollama").
         server: String,
         name: String,
         model: String,
-        /// The server's address is this computer's own, so what it's sent stays here.
+        /// Where the server answers (`http://127.0.0.1:11434/v1`).
+        url: String,
+        /// That address is this computer's own, so what it's sent stays here.
         here: bool,
     },
 }
@@ -40,13 +48,31 @@ impl Source {
             Source::Local { server, model, .. } => Some(format!("{server}/{model}")),
         }
     }
+
+    /// Where a thread's text goes when that isn't this computer: the server's address as
+    /// Settings names it and keeps the user's yes to it (`192.168.1.20:11434`).
+    pub fn elsewhere(&self) -> Option<String> {
+        match self {
+            Source::Local {
+                url, here: false, ..
+            } => Some(address(url).to_string()),
+            _ => None,
+        }
+    }
 }
 
 /// What the workspace knows of the models that can write predictions.
 #[derive(Default)]
 pub struct Predicting {
-    /// A model in place of a real one: tests, and the isolated app when asked (`control predict`).
+    /// A model in place of the device's own: tests, and the isolated app when asked (`control
+    /// predict`).
     pub stand_in: Option<Arc<dyn Predict>>,
+    /// A model in place of any server's, so a test sees what a server would be asked without
+    /// one being called.
+    pub server_stand_in: Option<Arc<dyn Predict>>,
+    /// A server's address in place of its own (`ollama` to its URL): tests, and the isolated app
+    /// when asked, to stage a server that isn't on this computer.
+    pub served_at: HashMap<String, String>,
     /// Apple's model on this Mac: its helper and what that said, once asked.
     #[cfg(target_os = "macos")]
     on_device: Option<(std::path::PathBuf, trek_predict::apple::State)>,
@@ -60,10 +86,15 @@ pub struct Predicting {
 /// How many of a thread's newest items are read for its last few messages.
 const ITEMS_READ: usize = 80;
 
+/// A server's address without its scheme and path (`192.168.1.20:11434`).
+fn address(url: &str) -> &str {
+    let host = url.split("://").nth(1).unwrap_or(url);
+    host.split('/').next().unwrap_or_default()
+}
+
 /// Whether `url` is this computer's own address.
 fn is_here(url: &str) -> bool {
-    let host = url.split("://").nth(1).unwrap_or(url);
-    let host = host.split('/').next().unwrap_or_default();
+    let host = address(url);
     let name = match host.rsplit_once(':') {
         Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
         _ => host,
@@ -71,10 +102,13 @@ fn is_here(url: &str) -> bool {
     matches!(name, "127.0.0.1" | "localhost" | "[::1]" | "::1")
 }
 
-/// A model a local server lists that can write a sentence here: not one that runs elsewhere
-/// (Ollama's hosted models), and not one that only embeds text.
-fn writes_here(model: &str) -> bool {
-    !trek_predict::local::runs_elsewhere(model) && !model.to_ascii_lowercase().contains("embed")
+/// A model a local server lists that can write a sentence there: not one the server passes on
+/// to run elsewhere (Ollama's hosted models, by what its listing says of them or by their name),
+/// and not one that only embeds text.
+fn writes_here(server: &str, model: &str) -> bool {
+    !trek_predict::local::runs_elsewhere(model)
+        && !trek_core::detect::listed_elsewhere(server, model)
+        && !model.to_ascii_lowercase().contains("embed")
 }
 
 impl Workspace {
@@ -107,15 +141,20 @@ impl Workspace {
                     return None;
                 };
                 let provider = trek_core::catalog::direct_provider(id).filter(|p| p.local)?;
-                let here = is_here(&provider.url());
+                let url = match self.predicting.served_at.get(id) {
+                    Some(url) => url.clone(),
+                    None => provider.url(),
+                };
+                let here = is_here(&url);
                 Some(
                     a.models
                         .iter()
-                        .filter(|m| writes_here(m))
+                        .filter(|m| writes_here(id, m))
                         .map(move |m| Source::Local {
                             server: id.clone(),
                             name: provider.name.to_string(),
                             model: m.clone(),
+                            url: url.clone(),
                             here,
                         }),
                 )
@@ -124,9 +163,10 @@ impl Workspace {
             .collect()
     }
 
-    /// Where predictions would be written now: on-device first, else the local model the user
-    /// chose (or the first there is). `None`: nowhere.
-    pub fn prediction_source(&self) -> Option<Source> {
+    /// What Settings' switch is about now, on or off: on-device first, else the server's model
+    /// it was last set for if that's still served, else the first there is. `None`: nothing
+    /// could write a prediction. Turning the switch on says yes to this and nothing else.
+    pub fn prediction_offer(&self) -> Option<Source> {
         if self.on_device_ready() {
             return Some(Source::OnDevice);
         }
@@ -139,13 +179,94 @@ impl Workspace {
             .cloned()
     }
 
+    /// Whether the user said yes to predictions from `source` itself. Apple's on-device model
+    /// needs no more than the switch not being off. A server's model needs the switch turned on
+    /// for that model, and where the server isn't on this computer, for that address too.
+    fn allowed(&self, source: &Source) -> bool {
+        let general = &self.settings.general;
+        match source {
+            Source::OnDevice => general.predict_next != Some(false),
+            Source::Local { .. } => {
+                general.predict_next == Some(true)
+                    && general.predict_model == source.key()
+                    && source
+                        .elsewhere()
+                        .is_none_or(|at| general.predict_at.as_deref() == Some(at.as_str()))
+            }
+        }
+    }
+
+    /// Where predictions are written now: on-device where that runs, else the one server's model
+    /// the user turned them on for, if it's served just as it was then. `None`: nowhere, and
+    /// nothing else is tried in its place (not another model, not another server, and not a
+    /// server because the device's own model stopped). Asked on every key, so the common
+    /// answers come without listing the servers' models.
+    pub fn prediction_source(&self) -> Option<Source> {
+        let general = &self.settings.general;
+        if general.predict_next == Some(false) {
+            return None;
+        }
+        if self.on_device_ready() {
+            return Some(Source::OnDevice);
+        }
+        if general.predict_next != Some(true) {
+            return None;
+        }
+        let chosen = general.predict_model.as_deref()?;
+        self.prediction_models()
+            .into_iter()
+            .find(|m| m.key().as_deref() == Some(chosen))
+            .filter(|m| self.allowed(m))
+    }
+
+    /// Settings' switch. On is a yes to what its row offers at that moment and names in its
+    /// words (`prediction_offer`): that model, at that address.
+    pub fn set_predictions(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on {
+            let Some(offer) = self.prediction_offer() else {
+                return;
+            };
+            self.settings.general.predict_model = offer.key();
+            self.settings.general.predict_at = offer.elsewhere();
+        }
+        self.settings.general.predict_next = Some(on);
+        self.forget_predictor();
+        self.save_settings(cx);
+    }
+
+    /// Settings' model picker: which server's model the switch is about. With the switch on for
+    /// a server's model, one on this computer (or at the address already allowed) takes over at
+    /// once. Otherwise the pick only changes what the row names: the switch shows off, and
+    /// turning it on is the yes. A yes kept for Apple's model alone is no yes to a server, so it
+    /// goes back to unset, which is still on for Apple's model.
+    pub fn choose_prediction_model(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(picked) = self
+            .prediction_models()
+            .into_iter()
+            .find(|m| m.key().as_deref() == Some(key))
+        else {
+            return;
+        };
+        let on_for_a_server = matches!(self.prediction_source(), Some(Source::Local { .. }));
+        let general = &mut self.settings.general;
+        let address_allowed = picked
+            .elsewhere()
+            .is_none_or(|at| general.predict_at.as_deref() == Some(at.as_str()));
+        general.predict_model = picked.key();
+        if !(on_for_a_server && address_allowed) && general.predict_next == Some(true) {
+            general.predict_next = None;
+        }
+        self.forget_predictor();
+        self.save_settings(cx);
+    }
+
     /// With nowhere to write them: why, and what would change it, for Settings (after its own
     /// "Only a model on this computer writes it, and none can yet.").
     pub fn predictions_off_because(&self) -> Option<String> {
-        if self.prediction_source().is_some() {
+        if self.prediction_offer().is_some() {
             return None;
         }
-        let server = "start Ollama, LM Studio or llama.cpp and Trek uses a model it serves.";
+        let server = "start Ollama, LM Studio or llama.cpp, then turn this on.";
         #[cfg(target_os = "macos")]
         {
             let why = match &self.predicting.on_device {
@@ -163,26 +284,22 @@ impl Workspace {
         }
     }
 
-    /// Whether the composer predicts: there's somewhere to write predictions, and the switch is
-    /// on. Until the user sets it, it's on only where Apple's on-device model writes them.
-    /// Asked on every key, so the common answers come without listing the servers' models.
+    /// Whether the composer predicts: there's somewhere to write predictions that the user
+    /// said yes to. Until they set the switch, that's only Apple's on-device model.
     pub fn predictions_on(&self) -> bool {
-        match self.settings.general.predict_next {
-            Some(false) => false,
-            None => self.on_device_ready(),
-            Some(true) => self.prediction_source().is_some(),
-        }
+        self.prediction_source().is_some()
     }
 
     /// The model to ask, when the composer predicts.
     pub fn predictor(&self) -> Option<Arc<dyn Predict>> {
-        if !self.predictions_on() {
-            return None;
-        }
-        if let Some(stand_in) = &self.predicting.stand_in {
+        let source = self.prediction_source()?;
+        let stand_in = match &source {
+            Source::OnDevice => &self.predicting.stand_in,
+            Source::Local { .. } => &self.predicting.server_stand_in,
+        };
+        if let Some(stand_in) = stand_in {
             return Some(stand_in.clone());
         }
-        let source = self.prediction_source()?;
         let mut made = self
             .predicting
             .made
@@ -201,12 +318,8 @@ impl Workspace {
             }
             #[cfg(not(target_os = "macos"))]
             Source::OnDevice => return None,
-            Source::Local { server, model, .. } => {
-                let provider = trek_core::catalog::direct_provider(server)?;
-                Arc::new(trek_predict::local::Local::new(
-                    provider.url(),
-                    model.clone(),
-                ))
+            Source::Local { url, model, .. } => {
+                Arc::new(trek_predict::local::Local::new(url.clone(), model.clone()))
             }
         };
         *made = Some((source, model.clone()));
@@ -309,7 +422,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_here, writes_here};
+    use super::{Source, address, is_here, writes_here};
 
     #[test]
     fn only_this_computer_s_own_addresses_are_here() {
@@ -332,8 +445,46 @@ mod tests {
 
     #[test]
     fn hosted_and_embedding_models_write_no_predictions() {
-        assert!(writes_here("qwen2.5:3b"));
-        assert!(!writes_here("gpt-oss:120b-cloud"));
-        assert!(!writes_here("nomic-embed-text:latest"));
+        assert!(writes_here("ollama", "qwen2.5:3b"));
+        assert!(!writes_here("ollama", "gpt-oss:120b-cloud"));
+        assert!(!writes_here("ollama", "nomic-embed-text:latest"));
+    }
+
+    /// A model the server's own listing says it passes on is left out whatever it's called,
+    /// and only for the server that said so.
+    #[test]
+    fn a_model_the_listing_marks_as_run_elsewhere_writes_none() {
+        let server = "predicting-test-listing";
+        assert!(writes_here(server, "plain-name:latest"));
+        trek_core::detect::note_listed_elsewhere(server, vec!["plain-name:latest".into()]);
+        assert!(!writes_here(server, "plain-name:latest"));
+        assert!(writes_here(server, "kept:3b"));
+        assert!(writes_here("predicting-test-other", "plain-name:latest"));
+        trek_core::detect::note_listed_elsewhere(server, Vec::new());
+        assert!(writes_here(server, "plain-name:latest"));
+    }
+
+    #[test]
+    fn a_server_elsewhere_is_named_by_its_address() {
+        let local = |url: &str, here| Source::Local {
+            server: "ollama".into(),
+            name: "Ollama".into(),
+            model: "small:3b".into(),
+            url: url.into(),
+            here,
+        };
+        assert_eq!(address("http://192.0.2.10:11434/v1"), "192.0.2.10:11434");
+        assert_eq!(
+            address("https://models.example.com/v1"),
+            "models.example.com"
+        );
+        assert_eq!(
+            local("http://192.0.2.10:11434/v1", false)
+                .elsewhere()
+                .as_deref(),
+            Some("192.0.2.10:11434")
+        );
+        assert_eq!(local("http://127.0.0.1:11434/v1", true).elsewhere(), None);
+        assert_eq!(Source::OnDevice.elsewhere(), None);
     }
 }

@@ -50,16 +50,24 @@ pub trait Predict: Send + Sync {
     fn predict(&self, asked: Asked) -> Predicted;
 }
 
-/// The text to draw after the caret for `request`, from `model`. `None`: nothing worth showing
-/// (nothing to go on, the model failed, or its answer didn't fit what's typed).
-pub async fn suggest(model: &dyn Predict, request: &Request) -> Option<String> {
-    let asked = ask(request)?;
+/// A request given up before its answer came: something newer took its place at the model. It is
+/// no answer, so nothing is to be remembered of it, and the same thing may be asked again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+/// The text to draw after the caret for `request`, from `model`. `Ok(None)`: nothing worth
+/// showing (nothing to go on, the model failed, or its answer didn't fit what's typed).
+/// `Err(Cancelled)`: the model never answered this request, which says nothing about it.
+pub async fn suggest(model: &dyn Predict, request: &Request) -> Result<Option<String>, Cancelled> {
+    let Some(asked) = ask(request) else {
+        return Ok(None);
+    };
     match model.predict(asked).await {
-        Ok(raw) => suggestion(request, &raw),
-        Err(Failure::Cancelled) => None,
+        Ok(raw) => Ok(suggestion(request, &raw)),
+        Err(Failure::Cancelled) => Err(Cancelled),
         Err(e) => {
             tracing::debug!("prediction: {e}");
-            None
+            Ok(None)
         }
     }
 }
@@ -68,13 +76,21 @@ pub async fn suggest(model: &dyn Predict, request: &Request) -> Option<String> {
 /// what it was asked.
 #[derive(Default)]
 pub struct Scripted {
-    answer: Mutex<Option<Box<dyn Fn(&Asked) -> Option<String> + Send>>>,
+    answer: Mutex<Option<Answer>>,
     asked: Mutex<Vec<Asked>>,
 }
+
+type Answer = Box<dyn Fn(&Asked) -> Result<String, Failure> + Send>;
 
 impl Scripted {
     /// Answers every request with what `answer` returns for it (`None`: fails).
     pub fn new(answer: impl Fn(&Asked) -> Option<String> + Send + 'static) -> Self {
+        Self::answering(move |asked| answer(asked).ok_or(Failure::Other("no answer".into())))
+    }
+
+    /// Answers every request with what `answer` returns for it, a failure of its choosing
+    /// included (a request cancelled by a newer one, say).
+    pub fn answering(answer: impl Fn(&Asked) -> Result<String, Failure> + Send + 'static) -> Self {
         Self {
             answer: Mutex::new(Some(Box::new(answer))),
             asked: Mutex::default(),
@@ -89,9 +105,12 @@ impl Scripted {
 
 impl Predict for Scripted {
     fn predict(&self, asked: Asked) -> Predicted {
-        let answer = self.answer.lock().unwrap().as_ref().and_then(|f| f(&asked));
+        let answer = match self.answer.lock().unwrap().as_ref() {
+            Some(answer) => answer(&asked),
+            None => Err(Failure::Other("no answer".into())),
+        };
         self.asked.lock().unwrap().push(asked);
-        Box::pin(async move { answer.ok_or(Failure::Other("no answer".into())) })
+        Box::pin(async move { answer })
     }
 }
 
@@ -115,8 +134,8 @@ mod tests {
             typed: "can you also add".into(),
         };
         assert_eq!(
-            suggest(&model, &request).await.as_deref(),
-            Some(" a test for the empty case?")
+            suggest(&model, &request).await,
+            Ok(Some(" a test for the empty case?".into()))
         );
         assert_eq!(model.asked().len(), 1);
     }
@@ -125,7 +144,7 @@ mod tests {
     async fn nothing_to_go_on_asks_no_model() {
         let model = Scripted::new(|_| Some("hello".into()));
         let empty = Request::default();
-        assert_eq!(suggest(&model, &empty).await, None);
+        assert_eq!(suggest(&model, &empty).await, Ok(None));
         assert!(model.asked().is_empty());
     }
 
@@ -136,6 +155,20 @@ mod tests {
             turns: vec![],
             typed: "write a function that".into(),
         };
-        assert_eq!(suggest(&model, &request).await, None);
+        assert_eq!(suggest(&model, &request).await, Ok(None));
+    }
+
+    /// A request a newer one cancelled was never answered: that is told apart from a model with
+    /// nothing to say, so whoever asked doesn't keep "nothing" for it.
+    #[tokio::test]
+    async fn a_cancelled_request_is_not_an_answer() {
+        let model = Scripted::answering(|_| Err(Failure::Cancelled));
+        let request = Request {
+            turns: vec![],
+            typed: "write a function that".into(),
+        };
+        assert_eq!(suggest(&model, &request).await, Err(Cancelled));
+        let refused = Scripted::answering(|_| Err(Failure::Refused));
+        assert_eq!(suggest(&refused, &request).await, Ok(None));
     }
 }

@@ -2250,8 +2250,14 @@ fn a_new_threads_chips_have_a_ground_of_their_own_over_art() {
 
 // ---------- The predicted next message ----------
 
+/// Trek's window comes to the front: a model is asked only while someone is at the prompt.
+fn in_front(trek: &Trek, cx: &mut gpui_kit::TestAppContext) {
+    trek.window(cx, |window, _| window.activate_window());
+    cx.run_until_parked();
+}
+
 /// A model in place of the one that writes predictions (Apple's, on a Mac): it answers with what
-/// `answer` returns, and keeps what it was asked.
+/// `answer` returns, and keeps what it was asked. The window is brought to the front.
 fn predicting(
     trek: &Trek,
     cx: &mut gpui_kit::TestAppContext,
@@ -2263,6 +2269,7 @@ fn predicting(
         ws.predicting.stand_in = Some(stand_in);
         cx.notify();
     });
+    in_front(trek, cx);
     model
 }
 
@@ -2671,15 +2678,16 @@ fn predictions_are_on_by_default_only_on_the_device() {
             });
             cx.notify();
         });
-        let source = trek.read(cx, |ws, _| ws.prediction_source());
-        assert_eq!(
-            source,
-            Some(Source::Local {
-                server: "lmstudio".into(),
-                name: "LM Studio".into(),
-                model: "small:3b".into(),
-                here: true,
-            })
+        // Settings offers it, but nothing writes predictions until the user says yes.
+        assert_eq!(trek.read(cx, |ws, _| ws.prediction_source()), None);
+        let offer = trek.read(cx, |ws, _| ws.prediction_offer());
+        assert!(
+            matches!(
+                &offer,
+                Some(Source::Local { server, model, here: true, .. })
+                    if server == "lmstudio" && model == "small:3b"
+            ),
+            "{offer:?}"
         );
         assert_eq!(trek.read(cx, |ws, _| ws.prediction_models()).len(), 2);
         assert!(
@@ -2722,6 +2730,186 @@ fn predictions_are_on_by_default_only_on_the_device() {
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 1);
+    });
+}
+
+/// A yes is to the model Settings named when it was given, and to nothing else. One for Apple's
+/// model is none for a server; one for a server's model is none for another; and a server that
+/// isn't on this computer is asked only after a yes given while the row named its address.
+#[test]
+fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
+    use trek_app::workspace::predicting::Source;
+    run(async |cx| {
+        let trek = open(cx);
+        trek.quiet_thread(cx);
+        in_front(&trek, cx);
+        // Whatever a server is asked, a stand-in hears it, so nothing is sent anywhere.
+        let server = std::sync::Arc::new(trek_predict::Scripted::new(finishing("unused")));
+        let heard = server.clone();
+        // On before, for Apple's model (`Some(true)`, no model named), which isn't ready now:
+        // Apple Intelligence off, its model downloading, or not looked at yet. Ollama runs, but
+        // `OLLAMA_HOST` points at another machine.
+        trek.update(cx, |ws, cx| {
+            ws.settings.general.predict_next = Some(true);
+            ws.predicting.server_stand_in = Some(heard);
+            ws.predicting
+                .served_at
+                .insert("ollama".into(), "http://192.0.2.10:11434/v1".into());
+            ws.agents.push(trek_core::detect::DetectedAgent {
+                agent: trek_core::AgentId::Direct("ollama".into()),
+                name: "Ollama".into(),
+                path: None,
+                version: None,
+                availability: trek_core::detect::Availability::Ready,
+                models: vec!["small:3b".into()],
+                install_hint: None,
+            });
+            cx.notify();
+        });
+        assert_eq!(trek.read(cx, |ws, _| ws.prediction_source()), None);
+        assert!(trek.read(cx, |ws, _| ws.predictor()).is_none());
+        trek.type_text(cx, "run the tests");
+        settle(&trek, cx).await;
+        assert_eq!(prediction(&trek, cx), None);
+        assert_eq!(predictions_asked(&trek, cx), 0);
+        assert!(
+            server.asked().is_empty(),
+            "nothing went to the other machine"
+        );
+
+        // The model named, but not the address: still nothing.
+        trek.update(cx, |ws, cx| {
+            ws.settings.general.predict_model = Some("ollama/small:3b".into());
+            cx.notify();
+        });
+        trek.type_text(cx, " again");
+        settle(&trek, cx).await;
+        assert_eq!(predictions_asked(&trek, cx), 0);
+        assert!(server.asked().is_empty());
+
+        // Settings names the address; turning the switch on there is the yes.
+        let offer = trek.read(cx, |ws, _| ws.prediction_offer());
+        assert_eq!(
+            offer.as_ref().and_then(Source::elsewhere).as_deref(),
+            Some("192.0.2.10:11434")
+        );
+        trek.update(cx, |ws, cx| {
+            ws.set_predictions(false, cx);
+            ws.set_predictions(true, cx);
+        });
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.settings.general.predict_at.clone())
+                .as_deref(),
+            Some("192.0.2.10:11434")
+        );
+        trek.type_text(cx, " now");
+        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        assert_eq!(server.asked().len(), 1);
+
+        // Ollama moves to another address: that one had no yes.
+        trek.update(cx, |ws, cx| {
+            ws.predicting
+                .served_at
+                .insert("ollama".into(), "http://192.0.2.99:11434/v1".into());
+            ws.forget_predictor();
+            cx.notify();
+        });
+        assert_eq!(trek.read(cx, |ws, _| ws.prediction_source()), None);
+
+        // The chosen server stops and another runs on this computer: no falling back to it.
+        trek.update(cx, |ws, cx| {
+            ws.predicting.served_at.clear();
+            ws.settings.general.predict_model = Some("lmstudio/other:7b".into());
+            ws.agents.push(trek_core::detect::DetectedAgent {
+                agent: trek_core::AgentId::Direct("lmstudio".into()),
+                name: "LM Studio".into(),
+                path: None,
+                version: None,
+                availability: trek_core::detect::Availability::Ready,
+                models: vec!["other:7b".into()],
+                install_hint: None,
+            });
+            cx.notify();
+        });
+        assert!(trek.read(cx, |ws, _| ws.predictions_on()));
+        trek.update(cx, |ws, cx| {
+            ws.agents
+                .retain(|a| a.agent != trek_core::AgentId::Direct("lmstudio".into()));
+            cx.notify();
+        });
+        assert_eq!(trek.read(cx, |ws, _| ws.prediction_source()), None);
+
+        // Picking a model with the switch showing off is no yes either.
+        trek.update(cx, |ws, cx| {
+            ws.settings.general.predict_model = None;
+            ws.choose_prediction_model("ollama/small:3b", cx);
+        });
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.settings.general.predict_next),
+            None
+        );
+        assert_eq!(trek.read(cx, |ws, _| ws.prediction_source()), None);
+        let asked = server.asked().len();
+        trek.type_text(cx, " twice");
+        settle(&trek, cx).await;
+        assert_eq!(server.asked().len(), asked);
+    });
+}
+
+/// A model is asked only while someone is at the prompt. A turn that ends with Trek behind
+/// other windows asks nothing; coming back to it asks then.
+#[test]
+fn nothing_is_predicted_while_the_window_is_in_the_background() {
+    run(async |cx| {
+        let trek = open(cx);
+        let model = predicting(&trek, cx, finishing("now add a test for the empty case"));
+        let id = trek.send(cx, "Show a short answer");
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
+        settle(&trek, cx).await;
+        assert_eq!(prediction(&trek, cx), None);
+        assert_eq!(predictions_asked(&trek, cx), 0);
+        assert!(model.asked().is_empty());
+
+        in_front(&trek, cx);
+        assert_eq!(
+            predicted(&trek, cx).await,
+            "now add a test for the empty case"
+        );
+        assert_eq!(predictions_asked(&trek, cx), 1);
+    });
+}
+
+/// A request the model gave up for a newer one (another pane's, say) is no answer: it isn't
+/// kept as "nothing to show", so the same prompt, looked at again, is asked again and gets its
+/// prediction. It isn't asked again by itself, so two prompts can't take turns cancelling.
+#[test]
+fn a_cancelled_prediction_is_asked_again() {
+    run(async |cx| {
+        let trek = open(cx);
+        let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let model = std::sync::Arc::new(trek_predict::Scripted::answering(move |asked| {
+            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err(trek_predict::Failure::Cancelled);
+            }
+            Ok(finishing("unused")(asked).unwrap_or_default())
+        }));
+        let stand_in = model.clone();
+        trek.update(cx, |ws, cx| {
+            ws.predicting.stand_in = Some(stand_in);
+            cx.notify();
+        });
+        in_front(&trek, cx);
+        trek.quiet_thread(cx);
+        trek.type_text(cx, "run the tests");
+        settle(&trek, cx).await;
+        assert_eq!(predictions_asked(&trek, cx), 1);
+        assert_eq!(prediction(&trek, cx), None);
+        // Looked at again (the window comes back to the front): asked again, and answered.
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        in_front(&trek, cx);
+        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        assert_eq!(predictions_asked(&trek, cx), 2);
     });
 }
 

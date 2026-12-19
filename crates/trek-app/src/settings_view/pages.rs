@@ -290,7 +290,9 @@ impl SettingsView {
         use crate::workspace::predicting::Source;
         let ws = self.workspace.read(cx);
         let here = crate::words::words().this_computer;
-        let source = ws.prediction_source();
+        // What the switch is about, on or off. Its words name it, and turning it on is a yes to
+        // that alone (`Workspace::set_predictions`).
+        let source = ws.prediction_offer();
         let on = ws.predictions_on();
         // The textarea's own next-word key takes a word: ⌥→ on a Mac, Ctrl+→ elsewhere (not the
         // Alt that a Mac's ⌥ is written as there).
@@ -312,9 +314,18 @@ impl SettingsView {
                 here: true,
                 ..
             }) => format!("{model} writes it, served by {name} on {here}, so nothing leaves it."),
-            Some(Source::Local { name, model, .. }) => format!(
-                "{model} writes it, served by {name} at the address it's set to, which isn't {here}: those messages go there."
-            ),
+            // A server somewhere else: the words say where the text goes, by its address.
+            Some(Source::Local {
+                name, model, url, ..
+            }) => {
+                let at = source
+                    .as_ref()
+                    .and_then(Source::elsewhere)
+                    .unwrap_or_else(|| url.clone());
+                format!(
+                    "{model} writes it, served by {name} at {at}. That isn't {here}: with this on, the thread's last few messages and what you type are sent to {at}."
+                )
+            }
             None => format!(
                 "Only a model on {here} writes it, and none can yet. {}",
                 ws.predictions_off_because().unwrap_or_default()
@@ -345,19 +356,15 @@ impl SettingsView {
                     })
                     .collect(),
                 Some(chosen.clone().unwrap_or_default()),
-                move |key: String, cx| {
-                    w.update(cx, |ws, cx| {
-                        ws.settings.general.predict_model = Some(key);
-                        ws.forget_predictor();
-                        ws.save_settings(cx);
-                    })
-                },
+                move |key: String, cx| w.update(cx, |ws, cx| ws.choose_prediction_model(&key, cx)),
                 cx,
             )
         });
-        let switch = self
-            .switch("predict-next", on, |s, v| s.general.predict_next = Some(v))
-            .disabled(source.is_none());
+        let w = self.workspace.clone();
+        let switch = Switch::new("predict-next")
+            .checked(on)
+            .disabled(source.is_none())
+            .on_click(move |on: &bool, _, cx| w.update(cx, |ws, cx| ws.set_predictions(*on, cx)));
         Self::row(
             "Predict my next message",
             format!("{what} {whose}"),

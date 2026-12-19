@@ -21,10 +21,12 @@ impl Local {
         Self {
             base: base.into().trim_end_matches('/').to_string(),
             model: model.into(),
-            // Never through a proxy: the text is for a server on this computer and nobody else.
+            // Never through a proxy, and never on to wherever an answer points: the text is for
+            // this server and nobody else, and a 307 or 308 would post it again to another.
             client: reqwest::Client::builder()
                 .timeout(ANSWER_WAIT)
                 .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap_or_default(),
         }
@@ -179,6 +181,37 @@ mod tests {
             .predict(asked())
             .await;
         assert!(matches!(answer, Err(Failure::Unavailable(_))), "{answer:?}");
+    }
+
+    /// A server that answers "ask over there" is not followed: the thread's text was for it
+    /// alone, and a 307 or 308 would have it posted again to the other address.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_with_the_text() {
+        for status in ["307 Temporary Redirect", "308 Permanent Redirect"] {
+            let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let there = format!("http://{}/v1/chat/completions", other.local_addr().unwrap());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/v1", listener.local_addr().unwrap());
+            let served = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await.unwrap();
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nlocation: {there}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                let _ = socket.shutdown().await;
+            });
+            let answer = Local::new(base, "m").predict(asked()).await;
+            served.await.unwrap();
+            assert!(
+                matches!(answer, Err(Failure::Other(_))),
+                "{status}: {answer:?}"
+            );
+            // Nobody came to the other address.
+            let came = tokio::time::timeout(Duration::from_millis(300), other.accept()).await;
+            assert!(came.is_err(), "{status}: the text was sent on");
+        }
     }
 
     #[test]
