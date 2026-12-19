@@ -521,6 +521,26 @@ fn stop_ends_the_wait_for_the_connection() {
     });
 }
 
+/// Stopped from the phone or by an agent, with another thread on screen: no composer to take
+/// the message then, so it's there when the thread is shown again.
+#[test]
+fn a_message_given_back_off_screen_waits_for_the_thread() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        connection(&trek, cx, false);
+        let id = trek.send(cx, "mock:offline fix the parser");
+        wait_offline(&trek, cx, &id).await;
+        trek.update(cx, |ws, cx| ws.navigate(Route::Basecamp, cx));
+        trek.render(cx);
+        trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+        trek.render(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "mock:offline fix the parser");
+    });
+}
+
 #[test]
 fn a_new_message_ends_the_wait_and_goes() {
     run(async |cx| {

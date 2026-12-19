@@ -146,15 +146,21 @@ pub fn classify(error: &str) -> Failure {
     Failure::Other
 }
 
-/// Whether `e` (lower case) carries a 4xx status. Not 408, which is a timeout.
+/// Whether `e` (lower case) carries a 4xx status: after "status", or as Trek's own requests to
+/// a provider say it ("400 Bad Request: …", "Anthropic API 400 Bad Request: …"). Not 408,
+/// which is a timeout.
 fn turned_down(e: &str) -> bool {
-    ["status ", "api error: ", "http "].iter().any(|before| {
-        e.match_indices(before).any(|(at, _)| {
-            let after = &e[at + before.len()..];
-            let code: String = after.chars().take_while(char::is_ascii_digit).collect();
-            code.len() == 3 && code.starts_with('4') && code != "408"
-        })
-    })
+    let refused = |after: &str| {
+        let code: String = after.chars().take_while(char::is_ascii_digit).collect();
+        code.len() == 3 && code.starts_with('4') && code != "408"
+    };
+    refused(e)
+        || ["status ", "api error: ", "anthropic api ", "http "]
+            .iter()
+            .any(|before| {
+                e.match_indices(before)
+                    .any(|(at, _)| refused(&e[at + before.len()..]))
+            })
 }
 
 /// A failure, said so the user knows what to fix. Most agents' errors already do; the ones
@@ -334,6 +340,7 @@ mod tests {
             "API Error: 502 Bad Gateway",
             "API Error: 503 Service Unavailable",
             "unexpected status 504 Gateway Timeout",
+            "503 Service Unavailable: try later",
         ] {
             assert_eq!(classify(e), Failure::Server, "{e}");
         }
@@ -352,6 +359,8 @@ mod tests {
             "API Error: 401 fetch failed",
             "unexpected status 429 Too Many Requests: overloaded_error",
             "HTTP 422: request timed out",
+            "400 Bad Request: Request timed out",
+            "Anthropic API 400 Bad Request: connection error",
             "API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy",
             "The provider refused the request (403 Forbidden): not from here",
         ] {

@@ -671,10 +671,16 @@ windows = "crates/trek-app/tests/recover.rs::an_outage_after_work_was_done_start
 linux = "crates/trek-app/tests/recover.rs::an_outage_after_work_was_done_starts_afresh"
 
 [[feature.promise]]
-what = "One \"continue\" for each try, and no message of the user's sent twice"
-macos = "crates/trek-app/tests/recover.rs::a_message_queued_behind_the_failed_turn_goes_once"
-windows = "crates/trek-app/tests/recover.rs::a_message_queued_behind_the_failed_turn_goes_once"
-linux = "crates/trek-app/tests/recover.rs::a_message_queued_behind_the_failed_turn_goes_once"
+what = "Retries add no message to the chat: one note, updated in place"
+macos = "crates/trek-app/tests/recover.rs::a_network_that_fails_again_and_again_adds_nothing_to_the_transcript"
+windows = "crates/trek-app/tests/recover.rs::a_network_that_fails_again_and_again_adds_nothing_to_the_transcript"
+linux = "crates/trek-app/tests/recover.rs::a_network_that_fails_again_and_again_adds_nothing_to_the_transcript"
+
+[[feature.promise]]
+what = "A message the agent never took goes again; once it has worked on it, \"continue\" follows instead"
+macos = "crates/trek-app/tests/recover.rs::a_queued_message_the_agent_never_took_goes_again"
+windows = "crates/trek-app/tests/recover.rs::a_queued_message_the_agent_never_took_goes_again"
+linux = "crates/trek-app/tests/recover.rs::a_queued_message_the_agent_never_took_goes_again"
 
 [[feature.promise]]
 what = "Stop ends the wait: nothing is sent after it"

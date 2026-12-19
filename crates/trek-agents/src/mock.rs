@@ -1492,7 +1492,8 @@ impl Session {
 
     /// One prompt, start to finish (including an early stop). Errs only when the session is over.
     async fn turn(&mut self, text: &str) -> Step {
-        if let Some(n) = times(text, "mock:untaken") {
+        // Of the message itself: a recap that mentions it asks for nothing.
+        if let Some(n) = times(split_recap(text).1, "mock:untaken") {
             let key = (self.native_id.clone(), text.to_string());
             let refused = {
                 let mut untaken = UNTAKEN.lock().unwrap();
