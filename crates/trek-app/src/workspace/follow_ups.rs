@@ -488,6 +488,15 @@ impl Workspace {
         if mine.is_empty() {
             return;
         }
+        // Off screen there's no composer to take them: they're kept for the thread's next
+        // showing (`hand_back_queued`), and saved with what else is unsent.
+        if !self.on_screen(id) {
+            let live = self.live.entry(id.to_string()).or_default();
+            live.left_over.extend(mine);
+            live.revision += 1;
+            self.keep_agents_queue();
+            return;
+        }
         let text = mine
             .iter()
             .map(|q| trek_core::bots::muse_control::to_compose(&q.text))

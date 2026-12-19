@@ -115,7 +115,7 @@ pub fn wrapped_message(scope: &LimitScope, percent: f32) -> String {
     )
 }
 
-pub use crate::queue::Queued;
+pub use crate::queue::{Queued, Unheard};
 
 /// A thread its agent's usage limit stopped, until the limit resets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,10 +144,17 @@ pub struct Pause {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrapped: bool,
     /// Not a usage limit: the network failed the turn (`crate::recover`). `resets_at` is when
-    /// the connection is looked at next, `since` when it first failed, and `tries` the resends
-    /// that failed again.
+    /// Trek tries next, `since` when it first failed, and `tries` how many tries have failed
+    /// since (a look that found no connection, or a resend that failed again).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offline: bool,
+    /// Offline: the message of the failed turn the agent showed no sign of having. It goes
+    /// again in place of "continue".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unheard: Option<Unheard>,
+    /// Offline: how many times in this outage the provider's server answered that it can't.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub served: u32,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -172,6 +179,8 @@ impl Pause {
             tries: 0,
             wrapped: false,
             offline: false,
+            unheard: None,
+            served: 0,
         }
     }
 

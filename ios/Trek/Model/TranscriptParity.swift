@@ -51,6 +51,12 @@ nonisolated struct LimitPause: Codable, Hashable {
     var otherAccount: OtherAccount? = nil
 }
 
+/// A thread waiting out a network failure (the Mac's offline bar).
+nonisolated struct OfflineWait: Codable, Hashable {
+    /// When the Mac tries next (ms).
+    var retriesAt: Int64? = nil
+}
+
 /// The reply to `media`: a file's bytes from `offset` (a whole scaled-down image, or a piece of a
 /// video), and how long it is in all.
 nonisolated struct MediaChunk: Decodable, Sendable {

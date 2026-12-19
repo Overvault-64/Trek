@@ -179,6 +179,67 @@ struct LimitBar: View {
     }
 }
 
+/// Over the composer while the network has the thread waiting, as the Mac's offline bar: when it
+/// tries again, try now, or stop.
+struct OfflineBar: View {
+    var thread: ThreadSummary
+    var wait: OfflineWait
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "wifi.slash")
+                    .foregroundStyle(Trek.caution)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Offline")
+                        .font(.ui(.subheadline).weight(.semibold))
+                        .foregroundStyle(Trek.foreground)
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text(Self.detail(wait, now: ctx.date))
+                            .font(.ui(.footnote))
+                            .foregroundStyle(Trek.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if model.serves(.limitActions, on: thread.id) {
+                HStack(spacing: 8) {
+                    action("Try now", strong: true) { model.threadAction(thread.id, .tryAgain) }
+                    // A Stop, as the composer's: it still stops the turn if a try has just started.
+                    action("Stop", strong: false) { model.interrupt(thread.id) }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(12)
+        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Trek.foreground.opacity(0.2), lineWidth: 0.75))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func action(_ title: String, strong: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ui(.footnote).weight(strong ? .semibold : .medium))
+                .foregroundStyle(strong ? CardInk.onButton : Trek.foreground)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(strong ? CardInk.button : Trek.foreground.opacity(0.06), in: Capsule())
+                .fixedSize()
+        }
+        .buttonStyle(CardPress())
+    }
+
+    /// "Trying again in 2 min", in the Mac's words.
+    static func detail(_ wait: OfflineWait, now: Date) -> String {
+        guard let at = wait.retriesAt else { return "Trying again now" }
+        let left = Int((Double(at) / 1000 - now.timeIntervalSince1970).rounded(.up))
+        if left <= 0 { return "Trying again now" }
+        return left < 60 ? "Trying again in \(left) s" : "Trying again in \((left + 59) / 60) min"
+    }
+}
+
 /// Under the chips, as the Mac's composer status strip says it: another thread edits this folder.
 struct FolderSharedLine: View {
     var body: some View {

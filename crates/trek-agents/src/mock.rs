@@ -13,6 +13,12 @@
 //! |                              | prompt's end words the first one)                             |
 //! | `plan` (or plan mode)        | a plan to approve before any change                          |
 //! | `mock:long` [dur]            | a long build that runs `dur` (default 30s)                   |
+//! | `mock:offline[:N]`           | the network is gone: every turn fails (with `:N`, the next N |
+//! |                              | turns, then it answers)                                      |
+//! | `mock:drops`                 | it goes, comes back for a step, goes again, then answers     |
+//! | `mock:untaken[:N]`           | the next N prompts (1) fail before they're taken             |
+//! | `mock:busy[:N]`              | the server is overloaded for the next N turns (1)            |
+//! | `mock:turned-down`           | the server refuses the request with a 400                    |
 //! | `mock:stream` [dur]          | one long answer streamed for `dur` (default 30s)             |
 //! | `mock:prose`                 | a long answer using all of markdown: headings, bold, lists,  |
 //! |                              | a table, code, paths and a link (for reviewing typography)   |
@@ -199,6 +205,45 @@ pub fn release_wake(id: &str) {
 static OFFLINE: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
 
+/// The turns still to fail for each session that said `mock:offline:N` or `mock:drops`, oldest
+/// first: true, it finishes a step before the network goes.
+static DROPS: LazyLock<Mutex<HashMap<String, Outage>>> = LazyLock::new(Default::default);
+
+/// The failures a session still has ahead of it.
+struct Outage {
+    /// The message that began them: the same words sent again don't begin them over.
+    asked: String,
+    error: &'static str,
+    turns: std::collections::VecDeque<bool>,
+}
+
+/// Prompts of a session still to fail before the mock takes them (`mock:untaken`), as Codex
+/// does when its `turn/start` is refused.
+static UNTAKEN: LazyLock<Mutex<HashMap<(String, String), usize>>> = LazyLock::new(Default::default);
+
+/// How many turns `text` asks to fail with `what`: `what:3`, or one.
+fn times(text: &str, what: &str) -> Option<usize> {
+    let after = text.split_once(what)?.1;
+    let digits = after.strip_prefix(':').unwrap_or("");
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    Some(digits[..end].parse().unwrap_or(1).min(100))
+}
+
+/// What `text` asks of the network: `mock:offline:3` loses three turns and then answers;
+/// `mock:drops` loses one, then another after a step is done, and then answers.
+fn drops(text: &str) -> Option<std::collections::VecDeque<bool>> {
+    if text.contains("mock:drops") {
+        return Some([false, true].into());
+    }
+    let n = text.split_once("mock:offline:")?.1;
+    let n: usize = n[..n.find(|c: char| !c.is_ascii_digit()).unwrap_or(n.len())]
+        .parse()
+        .ok()?;
+    Some(std::iter::repeat_n(false, n.min(100)).collect())
+}
+
 /// Sessions that crashed once (`mock:crash`) or ran into the output limit once
 /// (`mock:overflow`): the next time they answer.
 static FAILED_ONCE: LazyLock<Mutex<std::collections::HashSet<String>>> =
@@ -207,6 +252,13 @@ static FAILED_ONCE: LazyLock<Mutex<std::collections::HashSet<String>>> =
 /// What a turn without the network ends on: Claude Code's words.
 pub const OFFLINE_ERROR: &str =
     "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+
+/// What a turn on an overloaded server ends on.
+pub const BUSY_ERROR: &str = "API Error: 529 Overloaded";
+
+/// What a turn the server refused ends on. Its words are a network's; its status isn't.
+pub const TURNED_DOWN_ERROR: &str =
+    "API Error: 400 invalid_request_error: a connection error in your history";
 
 /// Session `id` can reach its API again.
 pub fn reconnect(id: &str) {
@@ -1440,6 +1492,24 @@ impl Session {
 
     /// One prompt, start to finish (including an early stop). Errs only when the session is over.
     async fn turn(&mut self, text: &str) -> Step {
+        // Of the message itself: a recap that mentions it asks for nothing.
+        if let Some(n) = times(split_recap(text).1, "mock:untaken") {
+            let key = (self.native_id.clone(), text.to_string());
+            let refused = {
+                let mut untaken = UNTAKEN.lock().unwrap();
+                let left = untaken.entry(key).or_insert(n);
+                let refused = *left > 0;
+                *left = left.saturating_sub(1);
+                refused
+            };
+            if refused {
+                return self
+                    .emit(AgentEvent::TurnComplete {
+                        error: Some(OFFLINE_ERROR.into()),
+                    })
+                    .await;
+            }
+        }
         self.mark = new_id("turn");
         self.remember(text);
         // The turn is in the history now: cutting the session back to its mark keeps it whole.
@@ -1457,8 +1527,67 @@ impl Session {
             window: WINDOW,
         })
         .await?;
-        // Off the network: every prompt fails, as Claude Code's do, until `reconnect`.
-        if text.contains("mock:offline") {
+        // The network goes for a few turns: each fails as Claude Code's do.
+        let asked = match times(text, "mock:busy") {
+            Some(n) => Some((BUSY_ERROR, std::iter::repeat_n(false, n).collect())),
+            None => drops(text).map(|turns| (OFFLINE_ERROR, turns)),
+        };
+        if let Some((error, turns)) = asked {
+            let mut outages = DROPS.lock().unwrap();
+            if outages.get(&self.native_id).is_none_or(|o| o.asked != text) {
+                outages.insert(
+                    self.native_id.clone(),
+                    Outage {
+                        asked: text.to_string(),
+                        error,
+                        turns,
+                    },
+                );
+            }
+        }
+        let dropped = DROPS
+            .lock()
+            .unwrap()
+            .get_mut(&self.native_id)
+            .and_then(|o| o.turns.pop_front().map(|step| (o.error, step)));
+        if let Some((error, after_a_step)) = dropped {
+            if after_a_step {
+                let id = "mock-step".to_string();
+                self.emit(AgentEvent::ToolStarted {
+                    id: id.clone(),
+                    title: "Run command".into(),
+                    detail: "cargo test".into(),
+                })
+                .await?;
+                self.emit(AgentEvent::ToolFinished {
+                    id,
+                    output: "test result: ok".into(),
+                    ok: true,
+                })
+                .await?;
+            }
+            return self
+                .emit(AgentEvent::TurnComplete {
+                    error: Some(error.into()),
+                })
+                .await;
+        }
+        if text.contains("mock:turned-down") {
+            return self
+                .emit(AgentEvent::TurnComplete {
+                    error: Some(TURNED_DOWN_ERROR.into()),
+                })
+                .await;
+        }
+        // Off the network: every prompt fails, as Claude Code's do, until `reconnect`. Once a
+        // session: the words sent again after that, alone or with others, don't take it off.
+        if text.contains("mock:offline")
+            && drops(text).is_none()
+            && FAILED_ONCE
+                .lock()
+                .unwrap()
+                .insert(format!("offline {}", self.native_id))
+        {
             OFFLINE.lock().unwrap().insert(self.native_id.clone());
         }
         if OFFLINE.lock().unwrap().contains(&self.native_id) {

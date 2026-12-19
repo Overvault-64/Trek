@@ -2288,9 +2288,11 @@ impl Workspace {
             });
         let needs = needs
             .or_else(|| {
+                // Not one waiting for the connection: nothing is needed of anyone, and Trek
+                // goes on by itself (`offline_wait` says so).
                 t.paused
                     .as_ref()
-                    .filter(|_| t.run_state == RunState::Idle)
+                    .filter(|p| !p.offline && t.run_state == RunState::Idle)
                     .map(|p| tr::Needs {
                         kind: tr::NeedsKind::Limit,
                         text: if p.wrapped {
@@ -2452,8 +2454,7 @@ impl Workspace {
             // The composer's "Another thread is also editing this folder".
             shares_folder: self.sharing_folder(&t.id),
             // The limit bar over its composer.
-            // Not one the network has the thread waiting on: the phone has no words for that yet,
-            // and Trek goes on by itself once the connection is back.
+            // One the network has it waiting on is `offline_wait`.
             pause: t
                 .paused
                 .as_ref()
@@ -2464,6 +2465,13 @@ impl Workspace {
                     wrapped: p.wrapped,
                     // "Continue on <account>": another account of its agent with room.
                     other_account: self.remote_other_account(&t.id),
+                }),
+            offline_wait: t
+                .paused
+                .as_ref()
+                .filter(|p| p.offline)
+                .map(|p| tr::OfflineWait {
+                    retries_at: p.resets_at,
                 }),
             // Only whole: a one-tap Allow (the Lock Screen's) on a command with its middle cut out
             // to fit would allow what nobody read. That one is answered in the thread.

@@ -1809,8 +1809,16 @@ impl Composer {
         if self.limit_tick.is_none() {
             self.limit_tick = Some(cx.spawn(async move |this, cx| {
                 loop {
+                    // Waiting for the connection, the next try is seconds or minutes off.
+                    let every = this.update(cx, |this, cx| {
+                        let ws = this.workspace.read(cx);
+                        let offline = ws
+                            .thread_id_in(&this.scope)
+                            .is_some_and(|id| ws.pause(id).is_some_and(|p| p.offline));
+                        if offline { 5 } else { 30 }
+                    });
                     cx.background_executor()
-                        .timer(std::time::Duration::from_secs(30))
+                        .timer(std::time::Duration::from_secs(every.unwrap_or(30)))
                         .await;
                     let paused = this.update(cx, |this, cx| {
                         let ws = this.workspace.read(cx);
@@ -2107,8 +2115,7 @@ impl Composer {
     }
 
     /// The bar above the prompt while the network has the thread paused (`workspace::recover`):
-    /// Trek is waiting for the connection and goes on by itself once it's back. "Try now" goes
-    /// at once; "Cancel" leaves the turn where it stopped.
+    /// when Trek tries again. "Try now" goes at once; "Stop" leaves the turn where it stopped.
     fn offline_bar(
         &mut self,
         id: &str,
@@ -2119,24 +2126,12 @@ impl Composer {
     ) -> AnyElement {
         let theme = cx.theme().clone();
         let tone = palette::caution(cx);
-        let mut detail = "Retrying when the connection is back".to_string();
+        let mut detail = trek_core::recover::trying_again(pause.resets_at, now);
         if !pause.queued.is_empty() {
             detail.push_str(&format!(" · {} waiting to send", pause.queued.len()));
         }
-        if !compact {
-            if pause.tries > 0 {
-                detail.push_str(&format!(
-                    " · try {} of {}",
-                    pause.tries + 1,
-                    trek_core::recover::MAX_TRIES
-                ));
-            }
-            if let Some(at) = pause.resets_at.filter(|at| *at > now + 15_000) {
-                detail.push_str(&format!(
-                    " · next look {}",
-                    crate::time::reset_clock(at, now)
-                ));
-            }
+        if !compact && pause.tries > 0 {
+            detail.push_str(&format!(" · {} tries so far", pause.tries));
         }
         let action = |key: &'static str, label: &'static str, strong: bool| {
             div()
@@ -2168,10 +2163,10 @@ impl Composer {
             },
         );
         let (ws, thread) = (self.workspace.clone(), id.to_string());
-        let cancel = action("offline-cancel", "Cancel", false)
+        let stop = action("offline-stop", "Stop", false)
             .tip("Leaves the turn where it stopped")
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                ws.update(cx, |ws, cx| ws.end_pause(&thread, false, cx))
+                ws.update(cx, |ws, cx| ws.interrupt(&thread, cx))
             });
         let corners = self.bar_corners();
         v_flex()
@@ -2211,7 +2206,7 @@ impl Composer {
                             .child(detail),
                     )
                     .child(try_now)
-                    .child(cancel),
+                    .child(stop),
             )
             .into_any_element()
     }

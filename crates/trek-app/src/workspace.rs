@@ -104,7 +104,7 @@ use trek_agents::{
 use trek_core::catalog::{self, ModelInfo};
 use trek_core::detect::{Availability, DetectedAgent};
 use trek_core::import::ImportSummary;
-use trek_core::queue::{self, Queued};
+use trek_core::queue::{self, Queued, Unheard};
 use trek_core::rewind::Reopen;
 use trek_core::settings::{FollowUp, Settings};
 use trek_core::store::{
@@ -570,6 +570,12 @@ pub struct LiveThread {
     resuming: Option<limits::Resuming>,
     /// Trek is taking up a turn that failed for a reason that passes (`recover`).
     recovery: Option<recover::Recovery>,
+    /// What the running turn was sent, until the agent shows it's working on it.
+    unheard: Option<Unheard>,
+    /// What an earlier turn's agent may never have had, to go with the next message.
+    carry: Option<Unheard>,
+    /// What recovery gave up on the agent ever getting, for the user to have back.
+    given_up: Option<Unheard>,
     /// A save of the transcript on its way (`persist_soon`).
     _save_soon: Option<Task<()>>,
     _events: Option<Task<()>>,
@@ -2291,9 +2297,19 @@ pub fn git_error(stderr: &str, fallback: &str) -> String {
     msg
 }
 
+/// What goes to the agent as one turn ends.
+enum Next {
+    /// A queued message.
+    Message(Queued),
+    /// Recovery sending the agent on its way, with what it may never have had.
+    CarryOn(Option<Unheard>),
+}
+
 pub struct Workspace {
     /// The message being sent is the user's own typing (`send_typed`), for `send_as` to take.
     typed_reply: bool,
+    /// The message being sent is a retry's, for `deliver` to take: it adds no row.
+    quiet_prompt: Option<recover::Quiet>,
     pub store: Store,
     pub settings: Settings,
     pub threads: Vec<Thread>,
@@ -2641,6 +2657,10 @@ pub struct Workspace {
     resumes_from: i64,
     /// Threads whose agent is being asked whether its limit really reset.
     limit_checks: HashSet<String>,
+    /// Looks for the connection coming back while a thread waits for it (`watch_network`).
+    network_watch: Option<Task<()>>,
+    /// The waiting threads whose last look found no connection.
+    network_down: HashSet<String>,
     /// Asks agents for their usage windows before a resume; Claude Code's and Codex's own report
     /// when unset (tests set their own).
     pub usage_probe: Option<limits::UsageProbe>,
@@ -2978,6 +2998,7 @@ impl Workspace {
         let store_for_loads = store.clone();
         let mut this = Self {
             typed_reply: false,
+            quiet_prompt: None,
             store,
             settings,
             threads: vec![],
@@ -3157,6 +3178,8 @@ impl Workspace {
             limit_timer: None,
             resumes_from: 0,
             limit_checks: HashSet::new(),
+            network_watch: None,
+            network_down: HashSet::new(),
             usage_probe: None,
             online_probe: None,
             reset_consumer: None,
@@ -6249,6 +6272,8 @@ impl Workspace {
         } = message;
         // The user's own typing, not a message Trek or another agent is sending (`send_typed`).
         let typed = std::mem::take(&mut self.typed_reply);
+        // A retry: the agent gets it, and the transcript gets nothing new.
+        let quiet = std::mem::take(&mut self.quiet_prompt);
         // What agents were given in secret stays out of every message, whoever sends it (an
         // agent's brief for a handoff or a new thread, the phone, the user): it would become an
         // item, a recap and the phone's.
@@ -6275,7 +6300,9 @@ impl Workspace {
             return;
         }
         // A card's answer the card marked wrong goes in the learner's question bank.
-        self.study_message_sent(&id, &text);
+        if quiet.is_none() {
+            self.study_message_sent(&id, &text);
+        }
         // Typed while a secret's card is up, it may be the secret: before anything keeps the
         // words (a command's row, a message held or queued), they go back.
         if typed && self.hold_reply_for_secret(&id, &text, &images, cx) {
@@ -6337,6 +6364,7 @@ impl Workspace {
             .live
             .get(&id)
             .and_then(|l| l.permissions.first())
+            .filter(|_| quiet.is_none())
             .and_then(|p| match &p.prompt {
                 Some(trek_agents::Prompt::Questions(q)) => Some((p.request_id.clone(), q.clone())),
                 _ => None,
@@ -6412,6 +6440,9 @@ impl Workspace {
         let waited = (along && !running && gone.is_none())
             .then(|| self.takes_along(&id, &message))
             .flatten();
+        // What the turn is made of, should its agent never get it.
+        let mut said: Vec<Queued> = waited.iter().cloned().collect();
+        said.push(message.clone());
         let Queued {
             text,
             images,
@@ -6444,14 +6475,18 @@ impl Workspace {
         }
         let live = self.live.entry(id.clone()).or_default();
         live.drop_after_turn();
-        let ix = live.items.push(Item::User {
-            text: text.clone(),
-            images: images.iter().map(|p| p.display().to_string()).collect(),
-            at: Some(now_ms()),
-            resume,
-            aside: false,
+        let ix = quiet.is_none().then(|| {
+            live.items.push(Item::User {
+                text: text.clone(),
+                images: images.iter().map(|p| p.display().to_string()).collect(),
+                at: Some(now_ms()),
+                resume,
+                aside: false,
+            })
         });
-        if let (Some((agent, session)), Some(item)) = (find_point, live.items.id_at(ix)) {
+        if let (Some((agent, session)), Some(item)) =
+            (find_point, ix.and_then(|ix| live.items.id_at(ix)))
+        {
             live.git_jobs.push_back(GitJob::FindPoint {
                 agent,
                 session,
@@ -6473,7 +6508,7 @@ impl Workspace {
         live.reasoning = None;
         // A turn starting: the message it starts from (a review of its changes may open there).
         let started = (!running)
-            .then(|| live.items.id_at(ix).map(str::to_string))
+            .then(|| ix.and_then(|ix| live.items.id_at(ix)).map(str::to_string))
             .flatten();
         // A message sent while a turn runs steers that turn: its clock and its sub-agents go on.
         let mut was_stopped = false;
@@ -6503,7 +6538,7 @@ impl Workspace {
             // taken before the agent has the message (it's held until then, or `CHECKPOINT_WAIT`).
             if let (Some(cwd), Some(item), true) = (
                 cwd.clone(),
-                live.items.id_at(ix).map(str::to_string),
+                ix.and_then(|ix| live.items.id_at(ix)).map(str::to_string),
                 in_repo(cwd.as_deref()),
             ) {
                 live.git_jobs.push_back(GitJob::Checkpoint { cwd, item });
@@ -6536,11 +6571,34 @@ impl Workspace {
             None => (text, images),
         };
         images.extend(waited.iter().flat_map(|w| w.images.clone()));
+        // A message the agent may never have had goes with this one.
+        let carried = (!running && quiet.is_none() && !text.starts_with('/'))
+            .then(|| self.live.get_mut(&id).and_then(|l| l.carry.take()))
+            .flatten();
+        let text = match carried {
+            Some(c) => {
+                images.splice(0..0, c.sent.images);
+                said.splice(0..0, c.said);
+                queue::with_unheard(&c.sent.text, &text)
+            }
+            None => text,
+        };
         // Whatever the agent is waiting on, it reads the user's own words within seconds.
         if running && sender.is_none() {
             self.steer_sent(&id, &text, &images, cx);
         }
-        let text = self.resume_prompt(&id, text);
+        // What goes again is sent as it went: a note a resume put on it is on it already.
+        let prompt = self.resume_prompt(&id, text.clone());
+        let text = match quiet {
+            Some(recover::Quiet::Again) => text,
+            _ => prompt,
+        };
+        if !running && let Some(l) = self.live.get_mut(&id) {
+            l.unheard = Some(Unheard {
+                said,
+                sent: Queued::new(text.clone(), images.clone()),
+            });
+        }
         crate::privacy::count_agent(self, &id);
         self.dispatch(&id, Command::Prompt { text, images });
         self.run_git(&id, cx);
@@ -6552,7 +6610,10 @@ impl Workspace {
             t.settled_at = None;
             t.snoozed_until = None;
             t.updated_at = now_ms();
-            t.last_seen_at = t.updated_at;
+            // A retry isn't the user looking.
+            if quiet.is_none() {
+                t.last_seen_at = t.updated_at;
+            }
         });
         self.persist_items(&id, cx);
         // It's in the transcript now: no longer kept as waiting.
@@ -7214,6 +7275,19 @@ impl Workspace {
                     }
                     ev => ev,
                 };
+                // The agent at work: it has what it was sent.
+                if matches!(
+                    ev,
+                    AgentEvent::TextDelta(_)
+                        | AgentEvent::TextDone(_)
+                        | AgentEvent::ReasoningDelta(_)
+                        | AgentEvent::ToolStarted { .. }
+                        | AgentEvent::ToolFinished { .. }
+                        | AgentEvent::PermissionRequest { .. }
+                        | AgentEvent::Task { .. }
+                ) {
+                    live.unheard = None;
+                }
                 // Output with no turn open: the agent woke itself (a background sub-agent finished).
                 if matches!(
                     ev,
@@ -7594,6 +7668,10 @@ impl Workspace {
                         output,
                         ok,
                     } => {
+                        // A step done: whatever outage the turn was carried on after is over.
+                        if let Some(r) = live.recovery.as_mut() {
+                            r.reached();
+                        }
                         if output.contains("Operation not permitted") {
                             refused.push(output.clone());
                         }
@@ -8047,6 +8125,15 @@ impl Workspace {
             self.pump_agent_updates(cx);
         }
         if finished {
+            let (unheard, given_up) = match self.live.get_mut(id) {
+                Some(l) => (l.unheard.take(), l.given_up.take()),
+                None => (None, None),
+            };
+            // Recovery gave up: what never got to the agent is the user's again.
+            if let Some(u) = given_up {
+                let lost = self.lost(u.said);
+                self.hand_back(id, lost, cx);
+            }
             self.resume_turn_ended(id, cx);
             self.turns_finished += 1;
             if let Some(agent) = self.thread(id).map(|t| t.agent.clone()) {
@@ -8084,12 +8171,17 @@ impl Workspace {
             let stopped_for_it = first.is_some();
             // Restarted after a crash, or past its output limit: it carries on at once, and what
             // was queued follows that.
-            let next = if first.is_some() {
-                first
-            } else if let Some(text) = recovery.as_ref().and_then(recover::Plan::resend) {
-                Some(Queued::new(text, vec![]))
+            let carry_on = recovery.as_ref().is_some_and(recover::Plan::carries_on);
+            let next = if let Some(first) = first {
+                // It goes ahead of the retry: what the agent may never have had goes with it.
+                if let Some(l) = self.live.get_mut(id).filter(|_| carry_on) {
+                    l.carry = unheard;
+                }
+                Some(Next::Message(first))
+            } else if carry_on {
+                Some(Next::CarryOn(unheard))
             } else if continue_queue {
-                self.next_queued(id, !hold)
+                self.next_queued(id, !hold).map(Next::Message)
             } else {
                 None
             };
@@ -8126,9 +8218,12 @@ impl Workspace {
             if interrupted {
                 self.forget_wakes(id);
             }
-            if let Some(message) = next {
+            if let Some(next) = next {
                 // The thread keeps going with a queued follow-up: not "finished" yet.
-                self.deliver(id, message, None, false, cx);
+                match next {
+                    Next::Message(message) => self.deliver(id, message, None, false, cx),
+                    Next::CarryOn(unheard) => self.carry_on(id, unheard, cx),
+                }
             } else {
                 self.maybe_auto_title(id, cx);
                 // Waiting on its sub-agents, it isn't done: it says so when it is.
@@ -9219,6 +9314,8 @@ impl Workspace {
             live.stopped = true;
             live.stop_first = false;
         }
+        // Waiting for the connection there's no turn to stop: the wait ends.
+        self.stop_waiting(id, cx);
         self.stop_turn(id, cx);
         // Kept at once: a crash mustn't undo the Stop.
         self.leave_behind(id);
