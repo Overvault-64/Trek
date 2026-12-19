@@ -13,6 +13,7 @@
 use super::BrowserPanel;
 use super::agent_core::{self as core, Wait};
 use super::frames::{self, Frame};
+use super::isolated::{self, Untrusted};
 use crate::assets::Lucide;
 use crate::ipc::Reply;
 use crate::scale::{text, to_rems};
@@ -267,6 +268,7 @@ impl BrowserPanel {
                     aimed: None,
                     limit: None,
                     silent: None,
+                    ran_in: None,
                 }
                 .go()
                 .await;
@@ -582,6 +584,91 @@ struct Run<'a> {
     /// A frame asked something since `met_in_frames` began that didn't answer in time (which
     /// site's): that doesn't say that what a wait wants gone is gone from it.
     silent: Option<String>,
+    /// The mark of the tab this call's last script in a page ran in (`run_in_tab`): what a probe
+    /// says is that tab's word, should another tab have come to the front since (`untrusted`).
+    ran_in: Option<Untrusted>,
+}
+
+/// What running one of Trek's commands in the agent's tab needs of the Browser (`run_in_tab`).
+/// Kept apart from it, so the order of a run is tested without one.
+trait Host {
+    /// The tab the agent works in (`agent_tab`), and its own mark (`Tab::untrusted_probe`).
+    fn agent_tab(&mut self) -> Result<(u64, Untrusted), String>;
+    /// Run `ours` in Trek's world of tab `tab` (`isolated::eval`), or `pages` in the page's own
+    /// world should Trek's not be had (Windows), which sets `untrusted` as it falls back.
+    fn eval_in(
+        &mut self,
+        tab: u64,
+        ours: &str,
+        pages: &str,
+        untrusted: Untrusted,
+        done: isolated::Done,
+    ) -> Result<(), String>;
+    /// What `rx` brings within `within`: nothing if it doesn't.
+    async fn wait_for(
+        &mut self,
+        rx: async_channel::Receiver<String>,
+        within: Duration,
+    ) -> Option<String>;
+}
+
+/// Run one of Trek's commands, as `ours` and `pages` (`core::script`), in the agent's tab, and
+/// read its answer. The script carries that tab's own mark, which a fallback to the page's world
+/// sets there and then: the tab is marked whether this still waits for the answer or gave up,
+/// and whichever tab is in front by then, so every click, type and press in it asks (`approve`).
+async fn run_in_tab(host: &mut impl Host, ours: &str, pages: &str) -> Result<Value, String> {
+    let (tab, untrusted) = host.agent_tab()?;
+    let (tx, rx) = async_channel::bounded::<String>(1);
+    let done: isolated::Done = Box::new(move |s| {
+        let _ = tx.try_send(s);
+    });
+    host.eval_in(tab, ours, pages, untrusted, done)?;
+    match host.wait_for(rx, EVAL_WAIT).await {
+        Some(raw) => core::answer(&raw),
+        None => Err("The page didn't answer in time: it may be busy, or still loading.".into()),
+    }
+}
+
+/// Whether a probe can't be trusted: the tab in front is marked (`front`), or the tab the call's
+/// last script ran in is (`Run::ran_in`), which another tab may have come in front of since.
+fn distrusted(front: bool, ran_in: Option<&Untrusted>) -> bool {
+    front || ran_in.is_some_and(Untrusted::get)
+}
+
+impl Host for Run<'_> {
+    fn agent_tab(&mut self) -> Result<(u64, Untrusted), String> {
+        self.this
+            .update(self.cx, |p, _| {
+                p.agent_tab().map(|t| (t.id, t.untrusted_probe.clone()))
+            })
+            .map_err(gone)?
+    }
+
+    fn eval_in(
+        &mut self,
+        tab: u64,
+        ours: &str,
+        pages: &str,
+        untrusted: Untrusted,
+        done: isolated::Done,
+    ) -> Result<(), String> {
+        self.ran_in = Some(untrusted.clone());
+        self.this
+            .update(self.cx, |p, cx| -> Result<(), String> {
+                let tab = p.tabs.iter().find(|t| t.id == tab).ok_or(NO_TAB)?;
+                isolated::eval(tab.view.read(cx).raw(), ours, pages, Some(untrusted), done)
+                    .map_err(|e| format!("The page can't run scripts: {e}"))
+            })
+            .map_err(gone)?
+    }
+
+    async fn wait_for(
+        &mut self,
+        rx: async_channel::Receiver<String>,
+        within: Duration,
+    ) -> Option<String> {
+        self.recv(rx, within).await
+    }
 }
 
 /// The most frames from other sites read into one outline, and how deep a frame within a frame
@@ -922,44 +1009,11 @@ impl Run<'_> {
         if let Some(frame) = self.frame.clone() {
             return self.run_framed(&frame, command, args).await;
         }
-        let (tx, rx) = async_channel::bounded::<String>(1);
         let (ours, pages) = (
             core::script(command, args, true),
             core::script(command, args, false),
         );
-        // When the isolated world couldn't be made the probe ran in the page's own (Windows'
-        // fallback): the tab is marked so every action there asks (`approve`).
-        let fell = std::rc::Rc::new(std::cell::Cell::new(false));
-        let fell_mark = fell.clone();
-        self.this
-            .update(self.cx, |p, cx| -> Result<(), String> {
-                let tab = p.agent_tab()?;
-                super::isolated::eval(
-                    tab.view.read(cx).raw(),
-                    &ours,
-                    &pages,
-                    Some(fell_mark),
-                    Box::new(move |s| {
-                        let _ = tx.try_send(s);
-                    }),
-                )
-                .map_err(|e| format!("The page can't run scripts: {e}"))
-            })
-            .map_err(gone)??;
-        let out = match self.recv(rx, EVAL_WAIT).await {
-            Some(raw) => core::answer(&raw),
-            None => Err("The page didn't answer in time: it may be busy, or still loading.".into()),
-        };
-        // The page-side script ran (it answered, or is still on its way): on Windows' fallback
-        // it ran in the page's own world, so the tab's probe can't be trusted from now on.
-        if fell.get() {
-            let _ = self.this.update(self.cx, |p, _| {
-                if let Some(t) = p.tab_mut(p.active) {
-                    t.untrusted_probe = true;
-                }
-            });
-        }
-        out
+        run_in_tab(self, &ours, &pages).await
     }
 
     /// The frames of the page in front that Trek can run its script in (`frames.rs`): none where
@@ -1812,6 +1866,19 @@ impl Run<'_> {
         Self::text(format!("{what}: {} ({}).", now.url, now.title))
     }
 
+    /// Whether a probe here can't be trusted (`Tab::untrusted_probe`): the tab in front is
+    /// marked, or the one this call's last script ran in is, should another tab have come to
+    /// the front since.
+    fn untrusted(&mut self) -> bool {
+        let front = self
+            .this
+            .update(self.cx, |p, _| {
+                p.active_tab().is_some_and(|t| t.untrusted_probe.get())
+            })
+            .unwrap_or(false);
+        distrusted(front, self.ran_in.as_ref())
+    }
+
     /// Ask the user about what `tool` would do, when the thread's access level says to.
     async fn approve(
         &mut self,
@@ -1835,13 +1902,8 @@ impl Run<'_> {
         // A tab whose probe ran in the page's own world can't be trusted to say what an element
         // does: every click, type and press there asks, whatever the access level, and the card
         // says why.
-        let untrusted = matches!(tool, "browser_click" | "browser_type" | "browser_press")
-            && self
-                .this
-                .update(self.cx, |p, _| {
-                    p.active_tab().is_some_and(|t| t.untrusted_probe)
-                })
-                .unwrap_or(false);
+        let untrusted =
+            matches!(tool, "browser_click" | "browser_type" | "browser_press") && self.untrusted();
         // A page holding a password Trek filled in for the user: a script could read it, so the
         // user is asked every time, whatever the thread's access, and no "for this session".
         let (in_front, beside, shopped) = self
@@ -2349,14 +2411,11 @@ impl Run<'_> {
                 None
             }
         };
-        // Enter can submit a form, and a key that types is typing: a password spelled out a key
-        // at a time is still one typed into a password field.
-        // (Space is a key that types, and the one that clicks a button.)
         let mut guard = Value::Null;
-        if key["key"] == "Enter" || core::types_a_character(&key) {
-            let probe = self
-                .page_js("probe", &[json!(r), key["key"].clone()])
-                .await?;
+        let untrusted = self.untrusted();
+        if core::press_asks(&key, untrusted) {
+            // The key with its modifiers: Ctrl+Enter sends no form of its own (`A.probe`).
+            let probe = self.page_js("probe", &[json!(r), key.clone()]).await?;
             self.approve("browser_press", &self.call.params.clone(), Some(&probe))
                 .await?;
             guard = self.guard(&probe);
@@ -2917,12 +2976,151 @@ fn probes_field_values(selector: &str) -> bool {
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: that would bring GPUI's `test` attribute over the standard one.
+    use super::isolated::{self, Untrusted, held::Held};
     use super::{
-        AgentCall, Driver, HandHolding, Reply, Shown, TOOK_OVER, fit, lower_first,
-        probes_field_values, starting,
+        AgentCall, Driver, EVAL_WAIT, HandHolding, Host, Reply, Shown, TOOK_OVER, distrusted, fit,
+        lower_first, probes_field_values, run_in_tab, starting,
     };
     use serde_json::json;
+    use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
+
+    /// The Browser as `run_in_tab` sees it, with no pages: its tabs' marks, the one in front, a
+    /// view whose DevTools calls wait for the test (`Held`), and what happens while a run waits.
+    struct Tabs {
+        front: u64,
+        marks: BTreeMap<u64, Untrusted>,
+        view: Held,
+        /// What happens while a run waits for its answer. The wait then has what came by then:
+        /// nothing, and it timed out.
+        meanwhile: Option<Box<dyn FnOnce(&mut Tabs)>>,
+        /// The mark the last script carried, as `Run::ran_in` keeps it.
+        ran_in: Option<Untrusted>,
+    }
+
+    impl Tabs {
+        fn new() -> Self {
+            Tabs {
+                front: 1,
+                marks: [1, 2].map(|id| (id, Untrusted::default())).into(),
+                view: Held::default(),
+                meanwhile: None,
+                ran_in: None,
+            }
+        }
+
+        /// Whether every click, type and press in tab `id` asks the user (`approve`).
+        fn asks(&self, id: u64) -> bool {
+            self.marks.get(&id).is_some_and(Untrusted::get)
+        }
+    }
+
+    impl Host for Tabs {
+        fn agent_tab(&mut self) -> Result<(u64, Untrusted), String> {
+            let mark = self.marks.get(&self.front).ok_or("no tab")?;
+            Ok((self.front, mark.clone()))
+        }
+
+        fn eval_in(
+            &mut self,
+            tab: u64,
+            ours: &str,
+            pages: &str,
+            untrusted: Untrusted,
+            done: isolated::Done,
+        ) -> Result<(), String> {
+            assert!(self.marks.contains_key(&tab));
+            self.ran_in = Some(untrusted.clone());
+            isolated::eval_on(&self.view, ours, pages, Some(untrusted), done);
+            Ok(())
+        }
+
+        async fn wait_for(
+            &mut self,
+            rx: async_channel::Receiver<String>,
+            within: Duration,
+        ) -> Option<String> {
+            assert_eq!(within, EVAL_WAIT);
+            if let Some(meanwhile) = self.meanwhile.take() {
+                meanwhile(self);
+            }
+            rx.try_recv().ok()
+        }
+    }
+
+    /// What `run` comes to: it waits on nothing but `Tabs::wait_for`, which never waits.
+    fn now<T>(run: impl Future<Output = T>) -> T {
+        use std::task::{Context, Poll, Waker};
+        let mut run = std::pin::pin!(run);
+        match run.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(out) => out,
+            Poll::Pending => panic!("the run waited on something else"),
+        }
+    }
+
+    #[test]
+    fn a_fallback_after_the_wait_gave_up_still_marks_the_tab() {
+        let mut tabs = Tabs::new();
+        let out = now(run_in_tab(&mut tabs, "ours()", "pages()"));
+        let e = out.expect_err("nothing answered within the wait");
+        assert!(e.contains("didn't answer in time"), "{e}");
+        assert!(!tabs.asks(1), "nothing has run in the page's own world yet");
+        // The protocol fails after the wait: the script runs in the page's own world now.
+        tabs.view.answer("Page.getFrameTree", None);
+        assert!(tabs.asks(1), "its tab asks about every action from now on");
+        assert!(!tabs.asks(2));
+        tabs.view.page_answers("pages()", "\"{}\"");
+        assert!(tabs.asks(1));
+    }
+
+    #[test]
+    fn a_fallback_marks_the_tab_it_ran_in_not_the_one_in_front() {
+        let mut tabs = Tabs::new();
+        tabs.meanwhile = Some(Box::new(|tabs| {
+            // Another tab comes to the front, then Trek's world isn't made in the first, and
+            // the page there answers from its own.
+            tabs.front = 2;
+            let tree = json!({ "frameTree": { "frame": { "id": "F1" } } });
+            tabs.view.answer("Page.getFrameTree", Some(tree));
+            tabs.view.answer("Page.createIsolatedWorld", None);
+            tabs.view.page_answers("pages()", "\"{\\\"ok\\\":true}\"");
+        }));
+        let out = now(run_in_tab(&mut tabs, "ours()", "pages()"));
+        assert_eq!(out, Ok(json!({ "ok": true })));
+        assert!(tabs.asks(1), "the tab the script ran in");
+        assert!(!tabs.asks(2), "not the one in front when the wait ended");
+        // Late, after the wait gave up, it's the same.
+        let mut tabs = Tabs::new();
+        let _ = now(run_in_tab(&mut tabs, "ours()", "pages()"));
+        tabs.front = 2;
+        tabs.view.answer("Page.getFrameTree", None);
+        assert!(tabs.asks(1));
+        assert!(!tabs.asks(2));
+    }
+
+    #[test]
+    fn a_probe_from_a_marked_tab_is_distrusted_with_another_in_front() {
+        let mut tabs = Tabs::new();
+        tabs.meanwhile = Some(Box::new(|tabs| {
+            // The probe runs in the page's own world of tab 1, which answers; tab 2 comes to
+            // the front before the question.
+            tabs.view.answer("Page.getFrameTree", None);
+            tabs.view
+                .page_answers("pages()", r#""{\"describe\":\"Next\"}""#);
+            tabs.front = 2;
+        }));
+        let probe = now(run_in_tab(&mut tabs, "ours()", "pages()"));
+        assert_eq!(probe, Ok(json!({ "describe": "Next" })));
+        let in_front = tabs.asks(tabs.front);
+        assert!(!in_front, "the tab in front now isn't marked");
+        assert!(
+            distrusted(in_front, tabs.ran_in.as_ref()),
+            "the probe's own tab is"
+        );
+        // A probe from Trek's own world, in a tab that isn't marked, is trusted.
+        assert!(!distrusted(false, Some(&Untrusted::default())));
+        assert!(!distrusted(false, None));
+    }
 
     #[test]
     fn a_picture_is_of_the_page_that_was_checked() {
