@@ -213,7 +213,9 @@ fn the_right_button_copies_a_selection_or_a_link_and_opens_none() {
 
         // On words with nothing selected: no menu.
         let ix = trek.item_ix(cx, &id, |i| matches!(i, Item::User { .. }));
-        let words = trek.bounds(cx, ("user-text", ix)).expect("the message's text");
+        let words = trek
+            .bounds(cx, ("user-text", ix))
+            .expect("the message's text");
         press(&trek, cx, right, words.center(), words.center());
         assert!(!trek.visible(cx, "popup-menu"));
 
