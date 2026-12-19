@@ -2,7 +2,7 @@
 
 > Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
 
-Each page below starts with its address and the date it was last changed. Built 2026-12-16.
+Each page below starts with its address and the date it was last changed. Built 2026-12-19.
 
 ---
 
@@ -6195,7 +6195,7 @@ Trek never answers for you.
 ---
 
 URL: https://trekdesktop.com/privacy/
-Updated: 2026-12-15
+Updated: 2026-12-19
 
 What does Trek send, and where?
 
@@ -6350,6 +6350,8 @@ Trek has no account of its own and no server between you and Google or Microsoft
 Requests Trek makes itself name the app and its version, and nothing else about you beyond what is said here. The hosts that see them also see your IP address, as any host does.
 
 - Your agents and models. Your prompts and code go to the agents and model providers you choose, through their own tools or your API keys, as they do in a terminal. Each agent CLI signs in with its own login command. Trek never copies or sends those logins.
+
+- Predicted messages (from version 0.4.82, on a computer). Trek can guess what you are about to write and shows it in grey in the message box. To do that, a model reads the thread’s last few messages and what you have typed. On a Mac with Apple Intelligence, Apple’s on-device model writes the guess and nothing leaves your Mac. It is on there unless you turn it off in Settings, General. Otherwise nothing is predicted until you turn on a model server you run (Ollama, LM Studio or llama.cpp). If Ollama is set to run on another computer (`OLLAMA_HOST`), Settings names its address before you turn it on, and your messages go there. Your yes is for the model and address named then, so another server or a new address asks again. Trek never sends them to a hosted service for this, and leaves out a server’s cloud models. Secrets are cut first, and nothing is sent while you have a secret typed in the message box, or while you are away from it.
 
 - Updates. Every 15 minutes while it runs, Trek checks its releases on GitHub for a new version of itself and gets it ready in the background. At launch and every 12 hours it checks the public sources of your agents’ command-line tools for new versions: npm, Homebrew, GitHub and the makers’ own download pages, and which of them it asks follows from which agents you have. Check automatically, in Settings, Updates, stops Trek’s own check. Check for agent updates, in Settings, Agents & Subscriptions, stops the agent checks.
 
