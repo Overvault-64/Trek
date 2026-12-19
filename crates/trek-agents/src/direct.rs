@@ -4210,8 +4210,10 @@ async fn until_stopped<T>(
     tokio::pin!(run);
     loop {
         tokio::select! {
-            res = &mut run => return Ok(res),
+            // What's already waiting comes first, even when `run` has ended too.
+            biased;
             cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
+            res = &mut run => return Ok(res),
         }
     }
 }
@@ -8577,6 +8579,28 @@ mod tests {
         );
         drop(held);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A wait of Trek's that a message cut short can be back while the message is still in the
+    /// channel. It's taken first, or the calls after the wait would run before it's read.
+    #[tokio::test]
+    async fn a_message_already_waiting_is_taken_before_a_step_ends() {
+        // Both are ready at once, and an unordered `select!` picks either: so, many times.
+        for _ in 0..64 {
+            let (tx, commands) = async_channel::unbounded();
+            let (mut kept, mut shutdown) = (VecDeque::new(), false);
+            tx.send(Command::Prompt {
+                text: "steer".into(),
+                images: vec![],
+            })
+            .await
+            .unwrap();
+            let step = std::future::ready(());
+            until_stopped(step, &commands, &mut kept, &mut shutdown)
+                .await
+                .unwrap();
+            assert_eq!(kept.len(), 1, "the message was left in the channel");
+        }
     }
 
     /// Send now on a step that can't be left running: it's stopped, the model is told so, the
