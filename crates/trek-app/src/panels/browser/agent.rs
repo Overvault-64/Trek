@@ -629,6 +629,12 @@ async fn run_in_tab(host: &mut impl Host, ours: &str, pages: &str) -> Result<Val
     }
 }
 
+/// Whether a probe can't be trusted: the tab in front is marked (`front`), or the tab the call's
+/// last script ran in is (`Run::ran_in`), which another tab may have come in front of since.
+fn distrusted(front: bool, ran_in: Option<&Untrusted>) -> bool {
+    front || ran_in.is_some_and(Untrusted::get)
+}
+
 impl Host for Run<'_> {
     fn agent_tab(&mut self) -> Result<(u64, Untrusted), String> {
         self.this
@@ -1870,7 +1876,7 @@ impl Run<'_> {
                 p.active_tab().is_some_and(|t| t.untrusted_probe.get())
             })
             .unwrap_or(false);
-        front || self.ran_in.as_ref().is_some_and(Untrusted::get)
+        distrusted(front, self.ran_in.as_ref())
     }
 
     /// Ask the user about what `tool` would do, when the thread's access level says to.
@@ -2405,12 +2411,9 @@ impl Run<'_> {
                 None
             }
         };
-        // Enter can submit a form, and a key that types is typing: a password spelled out a key
-        // at a time is still one typed into a password field.
-        // (Space is a key that types, and the one that clicks a button.) In a tab whose probe
-        // ran in the page's own world, every key is asked about (`approve`).
         let mut guard = Value::Null;
-        if key["key"] == "Enter" || core::types_a_character(&key) || self.untrusted() {
+        let untrusted = self.untrusted();
+        if core::press_asks(&key, untrusted) {
             let probe = self
                 .page_js("probe", &[json!(r), key["key"].clone()])
                 .await?;
@@ -2976,8 +2979,8 @@ mod tests {
     // Named, not `super::*`: that would bring GPUI's `test` attribute over the standard one.
     use super::isolated::{self, Untrusted, held::Held};
     use super::{
-        AgentCall, Driver, EVAL_WAIT, HandHolding, Host, Reply, Shown, TOOK_OVER, fit, lower_first,
-        probes_field_values, run_in_tab, starting,
+        AgentCall, Driver, EVAL_WAIT, HandHolding, Host, Reply, Shown, TOOK_OVER, distrusted, fit,
+        lower_first, probes_field_values, run_in_tab, starting,
     };
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -2992,6 +2995,8 @@ mod tests {
         /// What happens while a run waits for its answer. The wait then has what came by then:
         /// nothing, and it timed out.
         meanwhile: Option<Box<dyn FnOnce(&mut Tabs)>>,
+        /// The mark the last script carried, as `Run::ran_in` keeps it.
+        ran_in: Option<Untrusted>,
     }
 
     impl Tabs {
@@ -3001,6 +3006,7 @@ mod tests {
                 marks: [1, 2].map(|id| (id, Untrusted::default())).into(),
                 view: Held::default(),
                 meanwhile: None,
+                ran_in: None,
             }
         }
 
@@ -3025,6 +3031,7 @@ mod tests {
             done: isolated::Done,
         ) -> Result<(), String> {
             assert!(self.marks.contains_key(&tab));
+            self.ran_in = Some(untrusted.clone());
             isolated::eval_on(&self.view, ours, pages, Some(untrusted), done);
             Ok(())
         }
@@ -3090,6 +3097,30 @@ mod tests {
         tabs.view.answer("Page.getFrameTree", None);
         assert!(tabs.asks(1));
         assert!(!tabs.asks(2));
+    }
+
+    #[test]
+    fn a_probe_from_a_marked_tab_is_distrusted_with_another_in_front() {
+        let mut tabs = Tabs::new();
+        tabs.meanwhile = Some(Box::new(|tabs| {
+            // The probe runs in the page's own world of tab 1, which answers; tab 2 comes to
+            // the front before the question.
+            tabs.view.answer("Page.getFrameTree", None);
+            tabs.view
+                .page_answers("pages()", r#""{\"describe\":\"Next\"}""#);
+            tabs.front = 2;
+        }));
+        let probe = now(run_in_tab(&mut tabs, "ours()", "pages()"));
+        assert_eq!(probe, Ok(json!({ "describe": "Next" })));
+        let in_front = tabs.asks(tabs.front);
+        assert!(!in_front, "the tab in front now isn't marked");
+        assert!(
+            distrusted(in_front, tabs.ran_in.as_ref()),
+            "the probe's own tab is"
+        );
+        // A probe from Trek's own world, in a tab that isn't marked, is trusted.
+        assert!(!distrusted(false, Some(&Untrusted::default())));
+        assert!(!distrusted(false, None));
     }
 
     #[test]

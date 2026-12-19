@@ -785,6 +785,14 @@ pub fn types_a_character(key: &Value) -> bool {
         && !held("meta")
 }
 
+/// Whether pressing `key` is probed and asked about first (`approve`): Enter can submit a form,
+/// and a key that types is typing (a password spelled out a key at a time is still one typed
+/// into a password field; Space types, and clicks a button). In a tab whose probe ran in the
+/// page's own world (`untrusted`), every key is.
+pub fn press_asks(key: &Value, untrusted: bool) -> bool {
+    untrusted || key["key"] == "Enter" || types_a_character(key)
+}
+
 /// `ask`, for an action in a frame from another site (`probe` says which page the frame is in:
 /// `inside`): the card names both, and "for this session" covers that frame's site in that
 /// page's alone, since the same sign-in box framed by another page is another thing to allow.
@@ -2114,6 +2122,18 @@ Focused: textbox \"Email\"
         let text = outline(&json!({"title": "t", "url": "https://a.b/", "nodes": nodes}));
         assert!(text.len() < OUTLINE_MAX + 200);
         assert!(text.ends_with("take another snapshot.)\n"));
+    }
+
+    #[test]
+    fn every_key_is_asked_about_in_a_tab_whose_probe_ran_in_the_page() {
+        let key = |k: &str| parse_key(k).unwrap();
+        for k in ["Enter", "a", "space"] {
+            assert!(press_asks(&key(k), false), "{k}");
+        }
+        for k in ["Tab", "shift+tab", "ArrowDown", "Escape", "Ctrl+a"] {
+            assert!(!press_asks(&key(k), false), "{k}");
+            assert!(press_asks(&key(k), true), "{k} in a marked tab");
+        }
     }
 
     #[test]

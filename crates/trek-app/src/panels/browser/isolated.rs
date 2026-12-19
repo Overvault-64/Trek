@@ -480,6 +480,44 @@ mod tests {
     }
 
     #[test]
+    fn a_poll_that_fell_back_says_nothing_of_the_next() {
+        // The element picker polls one view with a mark each: the answer a poll reads in Trek's
+        // world is Trek's, whatever an earlier poll did.
+        let view = Held::default();
+        let (first, second) = (Untrusted::default(), Untrusted::default());
+        eval_on(
+            &view,
+            "poll()",
+            "poll()",
+            Some(first.clone()),
+            Box::new(|_| {}),
+        );
+        view.answer("Page.getFrameTree", None);
+        view.page_answers("poll()", r#""{\"t\":\"gone\"}""#);
+        assert!(first.get());
+        let got: Rc<RefCell<Option<String>>> = Rc::default();
+        let answer = Rc::clone(&got);
+        eval_on(
+            &view,
+            "poll()",
+            "poll()",
+            Some(second.clone()),
+            Box::new(move |s| *answer.borrow_mut() = Some(s)),
+        );
+        view.answer("Page.getFrameTree", Some(frame_tree()));
+        view.answer(
+            "Page.createIsolatedWorld",
+            Some(json!({ "executionContextId": 8 })),
+        );
+        view.answer(
+            "Runtime.evaluate",
+            Some(json!({ "result": { "value": r#"{"t":"pick"}"# } })),
+        );
+        assert_eq!(got.borrow().as_deref(), Some(r#"{"t":"pick"}"#));
+        assert!(!second.get(), "read in Trek's world");
+    }
+
+    #[test]
     fn a_script_that_threw_in_treks_world_has_no_answer() {
         let (view, mark, got) = run();
         view.answer("Page.getFrameTree", Some(frame_tree()));
