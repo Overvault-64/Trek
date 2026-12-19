@@ -454,6 +454,8 @@ pub struct LiveThread {
     pub queued: Vec<Queued>,
     /// What the user sent into the running turn that the agent hasn't said it read (`steers`).
     pub steers: Vec<steers::Steer>,
+    /// One of them is still to be told of to Trek's own waits (`prompt_left`).
+    untold: bool,
     /// Has what the agent is on make way for them.
     _steers: Option<Task<()>>,
     /// For a thread on another machine: the same, as that machine says it.
@@ -9423,6 +9425,7 @@ impl Workspace {
             let _ = tx.try_send(cmd);
             if prompt {
                 self.notes_told(id);
+                self.prompt_left(id);
             }
         }
     }
@@ -9449,6 +9452,7 @@ impl Workspace {
         }
         if prompt {
             self.notes_told(id);
+            self.prompt_left(id);
         }
     }
 

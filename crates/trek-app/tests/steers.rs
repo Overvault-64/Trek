@@ -152,6 +152,28 @@ fn a_message_isnt_carried_into_a_turn_that_begins_at_once() {
     });
 }
 
+/// A turn that begins drops the last one's signal there and then, before Trek has looked again:
+/// one of its waits mustn't end for a message of the old turn.
+#[test]
+fn a_turn_that_begins_drops_the_last_ones_signal_at_once() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        trek.send(cx, "use the staging key instead");
+        trek.read(cx, |ws, _| {
+            assert!(ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
+        // The turn is gone with nothing said, and the next message begins one.
+        trek.update(cx, |ws, _| {
+            ws.live.get_mut(&id).unwrap().turn_started = None
+        });
+        trek.send(cx, "go on");
+        trek.read(cx, |ws, _| {
+            assert!(!ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
+    });
+}
+
 /// A call that waits for the user's yes isn't asked to make way: moved to the background, it
 /// could go on without it.
 #[test]
@@ -280,6 +302,24 @@ fn send_now_pressed_again_asks_the_agent_once() {
         let err = trek.update(cx, |ws, cx| ws.steer_now(&id, cx)).unwrap_err();
         assert!(err.contains("Send it again"), "{err}");
         assert!(row(&trek, cx, &id).steers[0].send_now);
+    });
+}
+
+/// A message held behind git work hasn't reached the agent: no wait of Trek's ends for it yet.
+#[test]
+fn a_message_held_behind_git_work_isnt_told_of_until_it_goes() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().stall_git(false));
+        trek.send(cx, "use the staging key instead");
+        trek.read(cx, |ws, _| {
+            assert!(!ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
+        trek.update(cx, |ws, cx| ws.end_stalled_git(&id, cx));
+        trek.read(cx, |ws, _| {
+            assert!(ws.ipc.as_ref().unwrap().user_has_written(&id))
+        });
     });
 }
 

@@ -202,10 +202,22 @@ impl Workspace {
             now: None,
             read: None,
         });
-        if let Some(ipc) = &self.ipc {
+        live.untold = true;
+        self.watch_steers(id, cx);
+    }
+
+    /// A prompt has left for `id`'s agent: Trek's own waits end now for a message the user sent
+    /// into the turn. Not before, or the agent is told of one it hasn't been sent.
+    pub(super) fn prompt_left(&mut self, id: &str) {
+        let Some(live) = self.live.get_mut(id) else {
+            return;
+        };
+        if std::mem::take(&mut live.untold)
+            && live.steer_unread()
+            && let Some(ipc) = &self.ipc
+        {
             ipc.user_wrote(id, true);
         }
-        self.watch_steers(id, cx);
     }
 
     fn watch_steers(&mut self, id: &str, cx: &mut Context<Self>) {

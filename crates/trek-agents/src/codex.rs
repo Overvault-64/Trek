@@ -1011,8 +1011,6 @@ struct Session {
     cut_short: Option<String>,
     /// The first of those, which the turn now starting was given: read once Codex has it.
     handed: Option<Value>,
-    /// The last turn Codex said was over: what it had not taken in by then isn't in `steers`.
-    ended: Option<String>,
     calls: HashMap<i64, Call>,
     next_id: i64,
     /// Questions and approvals by Trek request id.
@@ -1111,7 +1109,6 @@ impl Session {
             after_stop: vec![],
             steers: vec![],
             handed: None,
-            ended: None,
             cut_short: None,
             interrupt: false,
             calls: HashMap::new(),
@@ -1274,7 +1271,7 @@ impl Session {
             return;
         }
         // Once its turn is over, one that reads the same is a later turn's.
-        if self.ended.as_ref() != Some(&turn)
+        if matches!(&self.turn, Turn::Running(id) if *id == turn)
             && let Some(at) = self.steers.iter().position(|s| *s == input)
         {
             self.steers.remove(at);
@@ -2017,7 +2014,6 @@ impl Session {
             _ => None,
         };
         self.turn_error = None;
-        self.ended = turn["id"].as_str().map(String::from);
         let steers = std::mem::take(&mut self.steers);
         // Cut short for messages the user wanted read now: the next turn starts with them, and to
         // the user it's the same one going on.
@@ -4497,7 +4493,10 @@ mod tests {
         let old = s.command(prompt("status")).send[0]["id"].clone();
         s.command(Command::Interrupt);
         s.incoming(&ended("interrupted"));
+        // Nor after another turn has ended since.
         s.turn = Turn::Running("two".into());
+        s.incoming(&json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"two","status":"completed","items":[]}}}));
+        s.turn = Turn::Running("three".into());
         s.command(prompt("status"));
         s.incoming(&json!({"id":old,"error":{"code":-32600,"message":"no active turn to steer"}}));
         assert_eq!(
