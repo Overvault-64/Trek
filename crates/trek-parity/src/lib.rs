@@ -411,6 +411,7 @@ pub fn checks(step: &str) -> bool {
         "renders" => words.next().is_some_and(|w| w != "mark"),
         "within" | "signed-out" => true,
         "editor" => matches!(words.next(), Some("has" | "note")),
+        "predict" => matches!(words.next(), Some("shows" | "wrote")),
         "cloud-file" => words.next() == Some("fetched"),
         "photos" => words.next() == Some("shown"),
         "bonjour" => words.next() == Some("found"),

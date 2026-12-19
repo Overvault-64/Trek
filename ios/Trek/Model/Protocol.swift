@@ -281,6 +281,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     var needsThread: String? = nil
     /// Follow-ups waiting to go, in order (`queue_action` changes them).
     var queued: [QueuedMessage]? = nil
+    /// What was sent into the running turn and waits there for the agent to read it.
+    var steers: [Steer]? = nil
     /// `background` in full: each task's last line, and whether it can be stopped.
     var backgroundTasks: [BackgroundTask]? = nil
     /// Its turn is over but it still waits on work it started: the Mac's sidebar keeps it at work
@@ -1138,7 +1140,8 @@ nonisolated enum ClientMessage {
     case useReset(creditId: String)
     /// `text`: the message as shown, so one that went out meanwhile isn't touched.
     case queueAction(threadId: String, index: Int, reset: Bool, text: String, edit: String?)
-    case queueSend(threadId: String, index: Int, text: String)
+    /// `waiting`: one of the row's `steers`, by its text, rather than a queued one.
+    case queueSend(threadId: String, index: Int, text: String, waiting: Bool = false)
     case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?, long: LongPicture.Part? = nil)
     case backgroundOutput(threadId: String, taskId: String)
     case stopBackground(threadId: String, taskId: String)

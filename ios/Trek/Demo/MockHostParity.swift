@@ -30,7 +30,9 @@ extension MockHost {
             }
             if gone { return deliver(.error(re: id, code: .conflict, message: "That message isn't queued any more")) }
             deliver(.ack(re: id, threadId: nil, text: taken))
-        case .queueSend(let tid, let index, let text):
+        case .queueSend(_, _, _, waiting: true):
+            deliver(.error(re: id, code: .conflict, message: "It's been read already."))
+        case .queueSend(let tid, let index, let text, _):
             var gone = true
             update(tid) { t in
                 var queued = t.queued ?? []

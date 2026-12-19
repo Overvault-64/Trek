@@ -2,6 +2,7 @@
 
 use crate::catalog::{ACP_AGENTS, DIRECT_PROVIDERS};
 use crate::types::AgentId;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -685,6 +686,50 @@ fn login_shell_var(_: &str) -> Option<String> {
     None
 }
 
+/// The models in Ollama's own listing (`/api/tags`), and those of them it says run somewhere
+/// else: a hosted model is listed beside the ones on disk, with the host it's asked at
+/// (`remote_host`) and its name there (`remote_model`).
+pub fn ollama_listing(listing: &serde_json::Value) -> (Vec<String>, Vec<String>) {
+    let said = |m: &serde_json::Value, key: &str| m[key].as_str().is_some_and(|v| !v.is_empty());
+    let mut names = Vec::new();
+    let mut elsewhere = Vec::new();
+    for m in listing["models"].as_array().into_iter().flatten() {
+        let Some(name) = m["name"].as_str() else {
+            continue;
+        };
+        names.push(name.to_string());
+        if said(m, "remote_host") || said(m, "remote_model") {
+            elsewhere.push(name.to_string());
+        }
+    }
+    (names, elsewhere)
+}
+
+/// The models each local server's own listing says run somewhere else, by the server's id. Kept
+/// beside `DetectedAgent::models`, which names them like any other: an agent may be given one,
+/// but nothing that must stay on this computer may (`listed_elsewhere`).
+static ELSEWHERE: std::sync::Mutex<BTreeMap<String, Vec<String>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Keep what `server`'s listing said runs elsewhere, in place of what it said before.
+pub fn note_listed_elsewhere(server: &str, models: Vec<String>) {
+    let mut noted = ELSEWHERE.lock().unwrap_or_else(|e| e.into_inner());
+    if models.is_empty() {
+        noted.remove(server);
+    } else {
+        noted.insert(server.to_string(), models);
+    }
+}
+
+/// Whether `server`'s own listing said `model` runs somewhere else, when it was last read.
+pub fn listed_elsewhere(server: &str, model: &str) -> bool {
+    ELSEWHERE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(server)
+        .is_some_and(|models| models.iter().any(|m| m == model))
+}
+
 async fn local_server(id: &str) -> DetectedAgent {
     let provider = crate::catalog::direct_provider(id).expect("known provider");
     let client = reqwest::Client::builder()
@@ -695,12 +740,9 @@ async fn local_server(id: &str) -> DetectedAgent {
         let url = provider.url().trim_end_matches("/v1").to_string() + "/api/tags";
         match client.get(url).send().await {
             Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.ok().map(|v| {
-                v["models"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|m| m["name"].as_str().map(String::from))
-                    .collect()
+                let (names, elsewhere) = ollama_listing(&v);
+                note_listed_elsewhere(id, elsewhere);
+                names
             }),
             _ => None,
         }
@@ -836,6 +878,42 @@ mod tests {
             Duration::from_secs(5),
         );
         assert_eq!(out.as_deref(), Some(&b"/usr/bin"[..]));
+    }
+}
+
+// Platform-neutral: what a local server's own listing says of its models.
+#[cfg(test)]
+mod tests_listing {
+    use super::*;
+
+    /// Ollama lists a hosted model beside the ones on disk. Its name needn't say so (a tag can be
+    /// anything); the listing does, with the host it's asked at.
+    #[test]
+    fn ollama_s_listing_says_which_models_run_elsewhere() {
+        let listing = serde_json::json!({ "models": [
+            { "name": "qwen2.5:3b", "model": "qwen2.5:3b", "size": 1929912432u64 },
+            { "name": "deepseek-v3.1:671b", "model": "deepseek-v3.1:671b",
+              "remote_model": "deepseek-v3.1:671b", "remote_host": "https://ollama.com:443", "size": 384 },
+            { "name": "mine:latest", "remote_model": "", "remote_host": "" },
+            { "size": 1 },
+        ] });
+        let (names, elsewhere) = ollama_listing(&listing);
+        assert_eq!(names, ["qwen2.5:3b", "deepseek-v3.1:671b", "mine:latest"]);
+        assert_eq!(elsewhere, ["deepseek-v3.1:671b"]);
+        assert_eq!(
+            ollama_listing(&serde_json::json!({ "error": "no" })),
+            (vec![], vec![])
+        );
+
+        // Kept by the server's id, and replaced by its next listing.
+        let server = "listing-test-server";
+        assert!(!listed_elsewhere(server, "deepseek-v3.1:671b"));
+        note_listed_elsewhere(server, elsewhere);
+        assert!(listed_elsewhere(server, "deepseek-v3.1:671b"));
+        assert!(!listed_elsewhere(server, "qwen2.5:3b"));
+        assert!(!listed_elsewhere("another-server", "deepseek-v3.1:671b"));
+        note_listed_elsewhere(server, vec![]);
+        assert!(!listed_elsewhere(server, "deepseek-v3.1:671b"));
     }
 }
 

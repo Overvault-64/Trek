@@ -2447,6 +2447,7 @@ impl Workspace {
             snoozed_until: t.snoozed_until.filter(|at| *at > now),
             needs_thread: None,
             queued: self.remote_queued(t),
+            steers: self.remote_steers(t),
             background_tasks: self.remote_background(t),
             // As the sidebar's card says "Waiting" (`waiting_threads`).
             busy_in_background: Some(self.waiting(&t.id)),

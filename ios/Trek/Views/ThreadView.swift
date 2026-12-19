@@ -1274,6 +1274,10 @@ private struct ComposerArea: View {
                         }
                     }
                 }
+                if let steers = thread?.steers, !steers.isEmpty {
+                    SteersStrip(threadID: threadID, steers: steers)
+                        .transition(.rise(motion))
+                }
                 if let queued = thread?.queued, !queued.isEmpty, model.serves(.queueAction, on: threadID) {
                     QueuedStrip(threadID: threadID, queued: queued) { text in
                         composer.put(composer.draft.isEmpty ? text : composer.draft + "\n\n" + text)
@@ -1380,6 +1384,7 @@ private struct ComposerArea: View {
                                                   : "\(name) isn’t needed any more. What you typed wasn’t sent.")
         }
         .animation(.smooth(duration: 0.3), value: thread?.queued)
+        .animation(.smooth(duration: 0.3), value: thread?.steers)
         .animation(.smooth(duration: 0.3), value: thread?.runsInBackground)
         .animation(.smooth(duration: 0.3), value: thread?.cutShort)
         .animation(.snappy(duration: 0.2), value: commands.isEmpty)

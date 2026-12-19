@@ -45,6 +45,23 @@ pub struct QueuedMessage {
     pub from: Option<String>,
 }
 
+/// A message the person sent into the running turn that its agent hasn't read yet, or read just
+/// now. It's in the transcript already; this says what it waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Steer {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub images: u32,
+    /// In words: "Waiting for gh pr checks 12 --watch to finish", "Read".
+    pub says: String,
+    /// The agent has it: the row goes in a moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
+    /// [`QueueAction::ReadNow`] would have it read now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_now: bool,
+}
+
 /// `queue_action`: send, change or drop one of a thread's queued follow-ups. `index` counts among
 /// those with the same `reset`; `text` is the message as the phone shows it, so one that has
 /// gone out meanwhile (another took its place) is refused with `conflict`. A removed message
@@ -68,6 +85,9 @@ pub enum QueueAction {
     Edit { text: String },
     /// Send it now, into the running turn or as one of its own ([`super::feature::QUEUE_SEND`]).
     Send,
+    /// For one of a row's `steers` (by `text`; `index` says nothing): stop the step it waits
+    /// behind, if that can't be left running, so that the agent reads it now.
+    ReadNow,
 }
 
 /// The part of a long picture to send: one over 2.6 times as tall as it's wide, such as a page's

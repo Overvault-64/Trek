@@ -36,10 +36,12 @@ mod paper;
 pub mod permission_requests;
 pub mod phone_use;
 pub mod pr_checks;
+pub mod predicting;
 mod secret_queue;
 pub(crate) mod server_asks;
 mod setup;
 mod sign_in;
+pub mod steers;
 mod tabs;
 mod transcript_log;
 #[cfg(any(test, feature = "test-support"))]
@@ -451,6 +453,14 @@ pub struct LiveThread {
     /// Messages waiting to go: the user's follow-ups held while a turn runs (`FollowUp::Queue`),
     /// sent one per finished turn, and what other threads' agents sent (`follow_ups`).
     pub queued: Vec<Queued>,
+    /// What the user sent into the running turn that the agent hasn't said it read (`steers`).
+    pub steers: Vec<steers::Steer>,
+    /// One of them is still to be told of to Trek's own waits (`prompt_left`).
+    untold: bool,
+    /// Has what the agent is on make way for them.
+    _steers: Option<Task<()>>,
+    /// For a thread on another machine: the same, as that machine says it.
+    pub machine_steers: Vec<trek_remote::Steer>,
     /// The user stopped the last turn (or the running one): what agents sent waits for the user
     /// (`follow_ups`), until a message starts a turn.
     stopped: bool,
@@ -2573,6 +2583,8 @@ pub struct Workspace {
     pub pending_compose: Option<(String, String, Vec<PathBuf>)>,
     /// Offer Trek's scripted mock agent (`TREK_MOCK_AGENT=1`, and in tests).
     pub mock_agent: bool,
+    /// The models that can write the composer's predicted next message (`predicting`).
+    pub predicting: predicting::Predicting,
     /// Tests: run once as the next turn ends, before its end checkpoint: what the agent changes
     /// over a turn, without an agent that changes files.
     #[cfg(any(test, feature = "test-support"))]
@@ -2770,6 +2782,7 @@ impl Workspace {
             this.route = Route::Onboarding;
         }
         this.detect_agents(cx);
+        this.look_for_on_device_model(false, cx);
         this.refresh_git(cx);
         this.pr_checks_start(cx);
         if this.settings.onboarding.completed {
@@ -3120,6 +3133,7 @@ impl Workspace {
             },
             pending_compose: None,
             mock_agent: trek_agents::mock::enabled(),
+            predicting: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             at_turn_end: None,
             basecamp_back: None,
@@ -4609,6 +4623,10 @@ impl Workspace {
                 let _ = tx.try_send(Command::Shutdown);
             }
             self.live.remove(tid);
+            // Nothing reads what was sent into its turn now.
+            if let Some(ipc) = &self.ipc {
+                ipc.user_wrote(tid, false);
+            }
         }
         let _ = self.store.archive_project_threads(id);
         self.settings.user_projects.retain(|p| *p != key);
@@ -6467,6 +6485,11 @@ impl Workspace {
         let mut was_stopped = false;
         if !running {
             live.turn_started = Some(Instant::now());
+            if live.steers_turn_begins()
+                && let Some(ipc) = &self.ipc
+            {
+                ipc.user_wrote(&id, false);
+            }
             live.turn_error = false;
             live.wrap_up = None;
             live.stopped_out = None;
@@ -6519,6 +6542,10 @@ impl Workspace {
             None => (text, images),
         };
         images.extend(waited.iter().flat_map(|w| w.images.clone()));
+        // Whatever the agent is waiting on, it reads the user's own words within seconds.
+        if running && sender.is_none() {
+            self.steer_sent(&id, &text, &images, cx);
+        }
         let text = self.resume_prompt(&id, text);
         crate::privacy::count_agent(self, &id);
         self.dispatch(&id, Command::Prompt { text, images });
@@ -7102,6 +7129,8 @@ impl Workspace {
         let mut pr_fx = crate::pr_card::Effects::default();
         // Paper cards put in by this batch, to be filled from Paper (`paper_refresh`).
         let mut paper_rows: Vec<String> = vec![];
+        // Something a message of the user's may have waited for.
+        let mut steers_moved = false;
         // The group of tool calls on show in the working bar, which these events may end.
         let live_group = self.live_group_start(id);
         let mut diff: Option<(i64, i64)> = None;
@@ -7184,6 +7213,11 @@ impl Workspace {
                         live.mark = Some(m);
                         continue;
                     }
+                    AgentEvent::Read(text) => {
+                        live.steer_read(&text, cx.background_executor().now());
+                        steers_moved = true;
+                        continue;
+                    }
                     ev => ev,
                 };
                 // Output with no turn open: the agent woke itself (a background sub-agent finished).
@@ -7200,12 +7234,25 @@ impl Workspace {
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     live.self_started = true;
                     live.turn_started = Some(Instant::now());
+                    if live.steers_turn_begins()
+                        && let Some(ipc) = &self.ipc
+                    {
+                        ipc.user_wrote(id, false);
+                    }
                     muse_again = live
                         .muse_stopped
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     run_state = Some(RunState::Working);
                     transcript_only = false;
                 }
+                steers_moved |= !live.steers.is_empty()
+                    && matches!(
+                        ev,
+                        AgentEvent::ToolStarted { .. }
+                            | AgentEvent::ToolFinished { .. }
+                            | AgentEvent::TurnComplete { .. }
+                            | AgentEvent::Exited
+                    );
                 transcript_only &= matches!(
                     ev,
                     AgentEvent::TextDelta(_)
@@ -7704,7 +7751,7 @@ impl Workspace {
                         }
                         finished = true;
                     }
-                    AgentEvent::Mark(_) => {}
+                    AgentEvent::Mark(_) | AgentEvent::Read(_) => {}
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).
@@ -7769,6 +7816,9 @@ impl Workspace {
                 && !exited
                 && live.turn_started.is_none()
                 && live.background_agents().next().is_none();
+        }
+        if steers_moved {
+            self.steers_moved(id, cx);
         }
         // What the turn ended on, as it said it: kept with its stop. A turn that failed for a
         // reason that passes (the network, a crash, the output limit) is taken up again
@@ -9159,6 +9209,11 @@ impl Workspace {
             if let Some(live) = self.live.get_mut(id).filter(|l| l.commands.is_some()) {
                 live.turn_started = Some(Instant::now());
                 live.tasks.retain(|t| t.done.is_none());
+                if live.steers_turn_begins()
+                    && let Some(ipc) = &self.ipc
+                {
+                    ipc.user_wrote(id, false);
+                }
             }
         }
         self.respond(id, request_id, Decision::Allow, cx);
@@ -9387,6 +9442,7 @@ impl Workspace {
             let _ = tx.try_send(cmd);
             if prompt {
                 self.notes_told(id);
+                self.prompt_left(id);
             }
         }
     }
@@ -9413,6 +9469,7 @@ impl Workspace {
         }
         if prompt {
             self.notes_told(id);
+            self.prompt_left(id);
         }
     }
 
@@ -10550,6 +10607,9 @@ impl Workspace {
             // worktree gone.
             if let Some(project) = self.project_dir(t).filter(|p| in_repo(Some(p))) {
                 refs.insert((t.id.clone(), project));
+            }
+            if let Some(ipc) = &self.ipc {
+                ipc.user_wrote(&t.id, false);
             }
             if let Some(live) = self.live.remove(&t.id) {
                 live.git_guard
