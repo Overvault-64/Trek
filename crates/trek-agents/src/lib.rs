@@ -676,6 +676,15 @@ pub enum Command {
         images: Vec<PathBuf>,
     },
     Interrupt,
+    /// The user's message has waited long enough behind the step the agent is on (`STEER_GRACE`):
+    /// let the agent read it, if that can be done with nothing cut short. Claude Code moves the
+    /// running command or sub-agent to its background, and Trek's own loop leaves the command
+    /// running and goes on; Codex ends its own waits by itself, and an ACP agent has no way.
+    /// Sent again each second while the message is unread: nothing may be movable yet.
+    MakeWay,
+    /// The user pressed Send now on a message the agent hasn't read: the step it waits behind is
+    /// stopped where it can't be left running, and the turn goes on with the message.
+    ReadNow,
     Respond {
         request_id: String,
         decision: Decision,
@@ -939,6 +948,10 @@ pub enum AgentEvent {
         efforts: Vec<Effort>,
         effort: Option<Effort>,
     },
+    /// The agent has taken in a message sent while its turn ran: its text as the agent has it
+    /// (Trek's may be inside: a recap or notes can go around it). Claude Code and Codex say so,
+    /// and Trek's own loop knows; an ACP agent only answers it.
+    Read(String),
     /// Something the user should know that isn't an error (the transcript shows it as a note).
     Notice(String),
     /// The latest point the session can be taken back to, for `SessionConfig::resume_at`: the
@@ -1028,6 +1041,13 @@ pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
         AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => false,
     }
 }
+
+/// How long a message the user sends mid-turn waits behind the step the agent is on before that
+/// step makes way for it (`Command::MakeWay`). Most steps end by themselves sooner, and moving
+/// one that was about to end only makes the agent look its answer up.
+pub const STEER_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+pub use trek_core::store::STOPPED_TO_READ;
 
 /// The last lines a session's agent processes wrote to stderr, oldest first.
 #[derive(Clone, Default, Debug)]

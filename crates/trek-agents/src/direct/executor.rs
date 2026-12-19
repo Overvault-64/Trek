@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, BufReader};
+use tokio::sync::oneshot;
 
 /// What a command did. `exit_code` is `None` when it ended on a signal or timed out.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -27,6 +28,19 @@ impl ExecOutput {
     pub fn success(&self) -> bool {
         self.exit_code == Some(0) && !self.timed_out
     }
+}
+
+/// What became of a command that may be left running ([`ToolExecutor::exec_or_leave`]).
+pub enum Ran {
+    Done(ExecOutput),
+    /// It runs on, its output (what it wrote before too) going to the log it was given, whose
+    /// last line says how it ended. Dropping `held` ends it.
+    Left {
+        /// The command for the shell that stops it.
+        stop: String,
+        so_far: String,
+        held: Held,
+    },
 }
 
 /// The executor itself is gone (the sandbox's end of the pipe closed): no tool can run any more,
@@ -71,6 +85,18 @@ pub trait ToolExecutor: Send + Sync {
     ) -> BoxFuture<'a, Result<(ExecOutput, Held)>> {
         Box::pin(async move { Ok((self.exec(command, cwd, timeout).await?, Held::default())) })
     }
+    /// `exec` for a command that's left running once `leave` brings the file it writes on to: the
+    /// answer comes then, and the command goes on by itself ([`Ran::Left`]). One that can't be
+    /// left takes no notice, and answers when it ends.
+    fn exec_or_leave<'a>(
+        &'a self,
+        command: &'a str,
+        cwd: &'a Path,
+        timeout: Option<Duration>,
+        _leave: oneshot::Receiver<std::fs::File>,
+    ) -> BoxFuture<'a, Result<Ran>> {
+        Box::pin(async move { Ok(Ran::Done(self.exec(command, cwd, timeout).await?)) })
+    }
     /// Whether the tools run on this machine, where a search can run in-process and folders can be
     /// looked at directly.
     fn is_local(&self) -> bool {
@@ -96,10 +122,104 @@ const KEEP_TAIL: usize = 8 * 1024 * 1024;
 struct Capped {
     bytes: Vec<u8>,
     dropped: u64,
+    /// The pipe has closed.
+    ended: bool,
+    /// Where it goes from now on instead: the command was left running.
+    to: Option<Log>,
+}
+
+/// The file a command left running writes on to. A value Trek fetched for a secret's reference
+/// doesn't lie there any more than it reaches the model: it's taken out of all that has come
+/// before any of it is written, and an end that may be the start of one waits for the rest. So
+/// one that arrives in two reads is still found, wherever it's cut.
+struct Log {
+    /// Shared by a command's two pipes.
+    file: Arc<std::fs::File>,
+    /// What waits for more: the start of what may be a value, or of a character.
+    part: Vec<u8>,
+    /// Some of it couldn't be written, and the file doesn't say so yet.
+    lost: bool,
+}
+
+/// Said in a command's log where some of its output couldn't be written.
+const NOT_WRITTEN: &str =
+    "\n[Some output couldn't be written here: the disk may have been full.]\n";
+
+impl Log {
+    fn push(&mut self, chunk: &[u8]) {
+        self.part.extend_from_slice(chunk);
+        self.write(false);
+    }
+
+    /// Nothing more comes (the pipe closed): what waited is written as it is.
+    fn flush(&mut self) {
+        self.write(true);
+    }
+
+    fn write(&mut self, all: bool) {
+        let known = trek_core::session_secrets::known();
+        let whole = match all {
+            true => self.part.len(),
+            false => unfinished(&self.part),
+        };
+        let rest = self.part.split_off(whole);
+        let text = String::from_utf8_lossy(&self.part);
+        let mut text = trek_core::session_secrets::scrub(&text, &known).into_owned();
+        let waits = match all {
+            true => String::new(),
+            false => text.split_off(text.len() - begun(&text, &known)),
+        };
+        // The command goes on whatever becomes of its log: the next write that works says what's
+        // missing.
+        if !text.is_empty() {
+            if self.lost {
+                text.insert_str(0, NOT_WRITTEN);
+            }
+            self.lost = std::io::Write::write_all(&mut &*self.file, text.as_bytes()).is_err();
+        }
+        self.part = waits.into_bytes();
+        self.part.extend(rest);
+    }
+}
+
+/// Where a character cut off at the end of `bytes` begins: their length, if none is.
+fn unfinished(bytes: &[u8]) -> usize {
+    let n = bytes.len();
+    for back in 1..=n.min(3) {
+        let needs = match bytes[n - back] {
+            0x80..=0xBF => continue,
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        return if needs > back { n - back } else { n };
+    }
+    n
+}
+
+/// How much of `text`'s end may be the start of one of `known`'s values, its rest yet to come.
+fn begun(text: &str, known: &[(String, String)]) -> usize {
+    let text = text.as_bytes();
+    let Some(last) = text.last() else { return 0 };
+    (known.iter())
+        .map(|(_, value)| value.as_bytes())
+        .filter(|value| value.len() >= trek_core::session_secrets::MIN_SCRUBBED)
+        .filter_map(|value| {
+            (1..value.len().min(text.len() + 1))
+                .rev()
+                .find(|n| value[n - 1] == *last && text.ends_with(&value[..*n]))
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 impl Capped {
     fn push(&mut self, chunk: &[u8]) {
+        if let Some(log) = &mut self.to {
+            log.push(chunk);
+            return;
+        }
         self.bytes.extend_from_slice(chunk);
         // Twice over before cutting, so it isn't a copy per chunk.
         if self.bytes.len() > 2 * (KEEP_HEAD + KEEP_TAIL) {
@@ -120,6 +240,27 @@ impl Capped {
             String::from_utf8_lossy(&self.bytes[KEEP_HEAD..])
         )
     }
+
+    /// What it held, into `log`, which takes what comes from here on: as it came, so that a
+    /// character cut in two by this moment (or a value) is whole in the file.
+    fn hand_to(&mut self, mut log: Log) {
+        let bytes = std::mem::take(&mut self.bytes);
+        if self.dropped == 0 {
+            log.push(&bytes);
+        } else {
+            let (head, tail) = bytes.split_at(KEEP_HEAD);
+            log.push(head);
+            log.push(
+                format!("\n[… {} bytes of output were not kept …]\n", self.dropped).as_bytes(),
+            );
+            log.push(tail);
+        }
+        // Nothing more comes to finish what waits.
+        if self.ended {
+            log.flush();
+        }
+        self.to = Some(log);
+    }
 }
 
 /// Reads a command's pipe into `into` until it closes. It runs on after the command's answer has
@@ -129,10 +270,36 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Capped>>) {
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         match tokio::io::AsyncReadExt::read(&mut pipe, &mut chunk).await {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => {
+                let mut into = into.lock().expect("output");
+                into.ended = true;
+                if let Some(log) = &mut into.to {
+                    log.flush();
+                }
+                return;
+            }
             Ok(n) => into.lock().expect("output").push(&chunk[..n]),
         }
     }
+}
+
+/// `out` and `err`, the output of a command that's being left running, go to `file` from here
+/// on, after what they held. That much is the answer.
+fn write_to_log(file: std::fs::File, out: &Mutex<Capped>, err: &Mutex<Capped>) -> String {
+    let file = Arc::new(file);
+    let mut so_far = String::new();
+    // Both held at once, so nothing that comes meanwhile is lost or out of its place.
+    let mut pipes = [out, err].map(|p| p.lock().expect("output"));
+    for pipe in &mut pipes {
+        so_far.push_str(&pipe.text());
+        pipe.hand_to(Log {
+            file: file.clone(),
+            part: Vec::new(),
+            lost: false,
+        });
+    }
+    trek_core::session_secrets::scrub_string(&mut so_far, &trek_core::session_secrets::known());
+    so_far
 }
 
 /// The shell commands run in: bash where there is one (the tool is called `bash`, and models write
@@ -286,6 +453,24 @@ fn shell_command(windows: WindowsShell, command: &str) -> tokio::process::Comman
 pub struct Held {
     #[cfg(windows)]
     _job: Option<crate::job::Job>,
+    /// A command left running by itself ([`Ran::Left`]): what waits for its end.
+    left: Option<Left>,
+}
+
+impl Held {
+    /// The command left running hasn't ended.
+    pub fn running(&self) -> bool {
+        self.left.as_ref().is_some_and(|l| !l.0.is_finished())
+    }
+}
+
+/// The task that holds a command left running, and so its process group: aborted, they end.
+struct Left(tokio::task::JoinHandle<()>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// A job of its own for `child`, the shell of a command that starts something in the background,
@@ -302,7 +487,10 @@ fn hold(child: &tokio::process::Child) -> Held {
         Ok(job)
     });
     match job {
-        Ok(job) => Held { _job: Some(job) },
+        Ok(job) => Held {
+            _job: Some(job),
+            ..Default::default()
+        },
         Err(e) => {
             tracing::warn!(
                 "couldn't hold background command {:?} in a job; it will outlive the session: {e}",
@@ -313,14 +501,44 @@ fn hold(child: &tokio::process::Child) -> Held {
     }
 }
 
+/// What stops a command left running whose process group (on Windows, process) is `group`. A Git
+/// Bash shell has a `name` of its own to be found by: Windows' parent ids don't lead to all it
+/// started (see [`Held`]), its own process group does, and only Git Bash can say which that is.
+fn stop_command(group: i32, name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!(
+            r"for p in /proc/[0-9]*; do tr '\0' '\n' < $p/cmdline 2>/dev/null | grep -qxF {name} && kill -- -$(cat $p/pgid) && break; done"
+        ),
+        None if cfg!(windows) => format!("taskkill /T /F /PID {group}"),
+        None => format!("kill -- -{group}"),
+    }
+}
+
 /// Run `shell` (a `shell_command`) in `cwd` for at most `timeout`, and with `keep` hold what it
 /// leaves running (on Windows; see [`Held`]).
 async fn run_local(
-    mut shell: tokio::process::Command,
+    shell: tokio::process::Command,
     cwd: &Path,
     timeout: Option<Duration>,
     keep: bool,
 ) -> Result<(ExecOutput, Held)> {
+    match run_or_leave(shell, cwd, timeout, keep, None, None).await? {
+        (Ran::Done(ran), held) => Ok((ran, held)),
+        // Only when it's asked for.
+        (Ran::Left { .. }, _) => bail!("the command was left running"),
+    }
+}
+
+/// `run_local`, and given a file by `leave` the command is left running with its output going there
+/// ([`Ran::Left`]). Nothing limits its time from then on, as with one started in the background.
+async fn run_or_leave(
+    mut shell: tokio::process::Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    keep: bool,
+    leave: Option<oneshot::Receiver<std::fs::File>>,
+    name: Option<String>,
+) -> Result<(Ran, Held)> {
     shell
         .current_dir(cwd)
         // The user's real PATH, as every other agent gets: an app started from the Dock
@@ -350,21 +568,64 @@ async fn run_local(
     let stderr = child.stderr.take().expect("stderr");
     let out = Arc::new(Mutex::new(Capped::default()));
     let err = Arc::new(Mutex::new(Capped::default()));
-    let read_out = tokio::spawn(drain(stdout, out.clone()));
-    let read_err = tokio::spawn(drain(stderr, err.clone()));
-    let status = {
+    let mut readers = futures::future::join(
+        tokio::spawn(drain(stdout, out.clone())),
+        tokio::spawn(drain(stderr, err.clone())),
+    );
+    let ended = {
         let run = async {
             let status = child.wait().await?;
-            let readers = async {
-                let _ = read_out.await;
-                let _ = read_err.await;
-            };
-            let _ = tokio::time::timeout(PIPE_GRACE, readers).await;
+            let _ = tokio::time::timeout(PIPE_GRACE, &mut readers).await;
             anyhow::Ok(status)
         };
-        match timeout {
-            None => Some(run.await?),
-            Some(limit) => tokio::time::timeout(limit, run).await.ok().transpose()?,
+        let run = async {
+            match timeout {
+                None => Ok(Some(run.await?)),
+                Some(limit) => tokio::time::timeout(limit, run).await.ok().transpose(),
+            }
+        };
+        // What it wrote until then, once it's to be left. Never, if nobody asks.
+        let left = async {
+            match leave {
+                Some(asked) => match asked.await {
+                    Ok(file) => write_to_log(file, &out, &err),
+                    Err(_) => std::future::pending().await,
+                },
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            status = run => Ok(status?),
+            so_far = left => Err(so_far),
+        }
+    };
+    let status = match ended {
+        Ok(status) => status,
+        Err(so_far) => {
+            let stop = stop_command(child.group, name.as_deref());
+            let wait = async move {
+                let status = child.wait().await;
+                let _ = tokio::time::timeout(PIPE_GRACE, readers).await;
+                let how = match status.map(|s| s.code()) {
+                    Ok(Some(code)) => format!("\n[ended: exit code {code}]\n"),
+                    Ok(None) => "\n[ended by a signal]\n".to_string(),
+                    Err(e) => format!("\n[lost sight of it: {e}]\n"),
+                };
+                out.lock().expect("output").push(how.as_bytes());
+                child.release();
+            };
+            let left = Held {
+                left: Some(Left(tokio::spawn(wait))),
+                ..Default::default()
+            };
+            return Ok((
+                Ran::Left {
+                    stop,
+                    so_far,
+                    held: left,
+                },
+                held,
+            ));
         }
     };
     match status {
@@ -382,7 +643,7 @@ async fn run_local(
         exit_code: status.and_then(|s| s.code()),
         timed_out: status.is_none(),
     };
-    Ok((ran, held))
+    Ok((Ran::Done(ran), held))
 }
 
 /// The tools on this machine: what Trek's own Direct sessions use.
@@ -410,6 +671,34 @@ impl ToolExecutor for LocalExecutor {
             #[cfg(windows)]
             let shell = shell_command(windows_shell(), command);
             Ok(run_local(shell, cwd, timeout, false).await?.0)
+        })
+    }
+
+    fn exec_or_leave<'a>(
+        &'a self,
+        command: &'a str,
+        cwd: &'a Path,
+        timeout: Option<Duration>,
+        leave: oneshot::Receiver<std::fs::File>,
+    ) -> BoxFuture<'a, Result<Ran>> {
+        Box::pin(async move {
+            #[cfg(unix)]
+            let (shell, name) = (shell_command(command), None);
+            #[cfg(windows)]
+            let (shell, name) = {
+                let windows = windows_shell();
+                let mut shell = shell_command(windows, command);
+                // Its `$0`, after the script: see `stop_command`.
+                let name = matches!(windows, WindowsShell::GitBash(_)).then(|| {
+                    let name = format!("trek-run-{}-{}", std::process::id(), super::next_id());
+                    shell.raw_arg(&name);
+                    name
+                });
+                (shell, name)
+            };
+            Ok(run_or_leave(shell, cwd, timeout, false, Some(leave), name)
+                .await?
+                .0)
         })
     }
 
@@ -990,6 +1279,105 @@ pub(crate) mod tests {
         assert_eq!(find_id(br#"{"type":"result", "id" : 42 ,"x":1}"#), Some(42));
         assert_eq!(find_id(br#"{"stdout":"\"id\":7","id":8}"#), Some(8));
         assert_eq!(find_id(br#"{"stdout":"\"id\":7"}"#), None);
+    }
+
+    /// The file a command left running writes on to never holds a value Trek fetched for a
+    /// secret's reference, however the pipe or the moment it was left cut it up. No shell in it,
+    /// so it holds on every system.
+    #[test]
+    fn a_left_command_s_log_has_no_secret_however_its_output_is_cut() {
+        // Made here, so no token-shaped literal is in the source.
+        let value = format!(
+            "left-{}-{}-value",
+            std::process::id(),
+            super::super::next_id()
+        );
+        trek_core::session_secrets::remember("TREK_LOG_TEST_VALUE", &value);
+        let hidden = "[TREK_LOG_TEST_VALUE hidden]";
+        let path =
+            std::env::temp_dir().join(format!("trek_left_log_{}.log", super::super::next_id()));
+        let read = || std::fs::read_to_string(&path).unwrap();
+        let new = || Log {
+            file: Arc::new(std::fs::File::create(&path).unwrap()),
+            part: Vec::new(),
+            lost: false,
+        };
+        let (half, rest) = value.split_at(3);
+
+        // What comes is written as it comes. What may be the start of a value waits for the
+        // rest, and is hidden with it.
+        let mut log = new();
+        log.push(format!("before {value}.\nafter:{half}").as_bytes());
+        assert_eq!(read(), format!("before {hidden}.\nafter:"));
+        log.push(format!("{rest}.\n").as_bytes());
+        assert_eq!(read(), format!("before {hidden}.\nafter:{hidden}.\n"));
+        // Not one after all: it's written with what follows. At the end, as it is.
+        log.push(half.as_bytes());
+        log.push(b"t over.\n");
+        log.push(half.as_bytes());
+        assert!(read().ends_with("left over.\n"));
+        log.flush();
+        assert!(read().ends_with(&format!("left over.\n{half}")));
+
+        // A long line with no end, the value anywhere in it.
+        let mut log = new();
+        let long = ".".repeat(65_525);
+        log.push(format!("{long}{value}....").as_bytes());
+        assert_eq!(read(), format!("{long}{hidden}...."));
+
+        // A character that comes in two reads is whole.
+        let mut log = new();
+        log.push(&[b'a', 0xC3]);
+        assert_eq!(read(), "a");
+        log.push(&[0xA9, b'.']);
+        assert_eq!(read(), "aé.");
+
+        // The moment a command is left: what a pipe held goes to the file the same way, so a
+        // value cut in two by that moment isn't in it either.
+        let (out, err) = (Mutex::<Capped>::default(), Mutex::<Capped>::default());
+        out.lock()
+            .unwrap()
+            .push(format!("one.\nand:{half}").as_bytes());
+        err.lock().unwrap().push(b"warned.");
+        let file = std::fs::File::create(&path).unwrap();
+        let so_far = write_to_log(file, &out, &err);
+        assert_eq!(so_far, format!("one.\nand:{half}warned."));
+        assert_eq!(read(), "one.\nand:warned.");
+        out.lock().unwrap().push(format!("{rest}.\n").as_bytes());
+        assert_eq!(read(), format!("one.\nand:warned.{hidden}.\n"));
+
+        // A pipe that had closed by then: nothing more comes to finish what waits.
+        let (out, err) = (Mutex::<Capped>::default(), Mutex::<Capped>::default());
+        {
+            let mut err = err.lock().unwrap();
+            err.push(format!("warned {half}").as_bytes());
+            err.ended = true;
+        }
+        write_to_log(std::fs::File::create(&path).unwrap(), &out, &err);
+        assert_eq!(read(), format!("warned {half}"));
+
+        // More than was kept, the end of it in the middle of a character: whole in the file once
+        // the rest is in.
+        let (out, err) = (Mutex::<Capped>::default(), Mutex::<Capped>::default());
+        {
+            let mut out = out.lock().unwrap();
+            out.bytes = vec![b'a'; KEEP_HEAD];
+            out.bytes.extend_from_slice(&[b'z', 0xC3]);
+            out.dropped = 7;
+        }
+        write_to_log(std::fs::File::create(&path).unwrap(), &out, &err);
+        out.lock().unwrap().push(&[0xA9, b'.']);
+        assert!(read().ends_with("\n[… 7 bytes of output were not kept …]\nzé."));
+
+        // What couldn't be written is said by the next write that works.
+        std::fs::write(&path, "").unwrap();
+        let mut log = new();
+        log.file = Arc::new(std::fs::File::open(&path).unwrap());
+        log.push(b"lost.");
+        log.file = Arc::new(std::fs::File::create(&path).unwrap());
+        log.push(b"kept.");
+        assert_eq!(read(), format!("{NOT_WRITTEN}kept."));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]

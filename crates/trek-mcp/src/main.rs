@@ -65,8 +65,8 @@ fn main() {
             std::process::exit(2);
         }
         #[cfg(target_os = "macos")]
-        "simulator" | "sim" => serve(Box::new(simulator::Simulator::default())),
-        "android" => serve(Box::new(android::Android::default())),
+        "simulator" | "sim" => serve(Box::new(simulator::Simulator::from_env())),
+        "android" => serve(Box::new(android::Android::from_env())),
         "video" => serve(Box::new(video::Video::default())),
         // `watch_video`'s Speech pass, in a process of its own (see `video::speech_child`).
         #[cfg(target_os = "macos")]

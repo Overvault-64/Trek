@@ -259,7 +259,7 @@ extension ClientMessage {
             return .thread(tid)
         case .queueAction(let tid, _, _, _, let edit):
             return edit != nil ? .thread(tid) : nil
-        case .queueSend(let tid, _, _):
+        case .queueSend(let tid, _, _, _):
             return .thread(tid)
         case .subAgentAction(let tid, _, _, let text):
             return (text ?? "").isEmpty ? nil : .thread(tid)

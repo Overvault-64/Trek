@@ -25,6 +25,17 @@ nonisolated struct QueuedMessage: Codable, Hashable {
     var from: String? = nil
 }
 
+/// A message sent into the running turn that its agent hasn't read yet, or read just now. It's in
+/// the transcript already; this says what it waits on, in the computer's words.
+nonisolated struct Steer: Codable, Hashable {
+    var text: String
+    var images: Int? = nil
+    var says: String
+    var read: Bool? = nil
+    /// Send now would stop what it waits on, and have it read.
+    var sendNow: Bool? = nil
+}
+
 nonisolated enum BackgroundKind: String, LenientEnum {
     case shell, monitor, other
     static var fallback: BackgroundKind { .other }
@@ -220,8 +231,9 @@ nonisolated extension ClientMessage {
                                     "action": edit.map { ["kind": "edit", "text": $0] } ?? ["kind": "remove"]]
             if reset { o["reset"] = true }
             return o
-        case .queueSend(let threadId, let index, let text):
-            return ["type": "queue_action", "thread_id": threadId, "index": index, "text": text, "action": ["kind": "send"]]
+        case .queueSend(let threadId, let index, let text, let waiting):
+            return ["type": "queue_action", "thread_id": threadId, "index": index, "text": text,
+                    "action": ["kind": waiting ? "read_now" : "send"]]
         case .attachment(let threadId, let itemId, let index, let maxPx, let long):
             var o: [String: Any] = ["type": "attachment", "thread_id": threadId, "item_id": itemId, "index": index]
             if let maxPx { o["max_px"] = maxPx }
@@ -289,6 +301,13 @@ extension AppModel {
     /// Send a queued message now, rather than when its turn comes.
     func queueSend(_ tid: String, index: Int, _ q: QueuedMessage) {
         request(.queueSend(threadId: tid, index: index, text: q.text)) { [weak self] reply in
+            if case .error(_, _, let text) = reply { self?.show(text, error: true) }
+        }
+    }
+
+    /// Have a message that waits in the running turn read now.
+    func readNow(_ tid: String, _ s: Steer) {
+        request(.queueSend(threadId: tid, index: 0, text: s.text, waiting: true)) { [weak self] reply in
             if case .error(_, _, let text) = reply { self?.show(text, error: true) }
         }
     }
