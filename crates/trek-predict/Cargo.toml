@@ -1,0 +1,20 @@
+[package]
+name = "trek-predict"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The composer's predicted next message: what a small model is asked, what's kept of its answer, Apple's on-device model through a Swift helper, and a model server on this computer"
+
+[lib]
+name = "trek_predict"
+
+[dependencies]
+# Redaction (`scrub`, `session_secrets`) and the processes Trek starts (`procs`).
+trek-core.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }

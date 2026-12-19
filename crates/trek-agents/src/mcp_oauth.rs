@@ -636,15 +636,92 @@ fn who_signed_in(id_token: &str) -> Option<String> {
 pub struct SignIn {
     /// What to open in the user's browser.
     pub url: String,
+    /// Where the page comes back to: a port of the device whose browser has it.
+    pub redirect: String,
+    /// A phone has the page instead, and this is where its answer comes ([`SignIn::back`]).
+    phone: Option<tokio::sync::oneshot::Receiver<tokio::sync::oneshot::Receiver<Query>>>,
     listener: tokio::net::TcpListener,
     found: Found,
     client_id: String,
     client_secret: Option<String>,
     auth_method: String,
-    port: u16,
-    redirect: String,
+    /// `redirect`'s.
+    pub port: u16,
     verifier: String,
     state: String,
+}
+
+/// A callback's parameters.
+type Query = HashMap<String, String>;
+
+fn query_of(text: &str) -> Query {
+    url::form_urlencoded::parse(text.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+/// The way back for a sign-in's answer, should a phone open the page. Dropped, the sign-in stays
+/// this computer's browser's. It prints nothing of itself: the `state` is what lets a callback in.
+pub struct Back {
+    state: String,
+    phone: tokio::sync::oneshot::Sender<tokio::sync::oneshot::Receiver<Query>>,
+}
+
+impl Back {
+    /// A phone has the page: the port here closes, as the page comes back to the phone's own.
+    pub fn to_a_phone(self) -> PhoneAnswer {
+        let (to, answer) = tokio::sync::oneshot::channel();
+        let _ = self.phone.send(answer);
+        PhoneAnswer {
+            state: self.state,
+            to: Some(to),
+        }
+    }
+}
+
+/// Where the phone gives what its page came back with: the callback's query, once. The verifier
+/// and the client's secret stay in the [`SignIn`].
+pub struct PhoneAnswer {
+    state: String,
+    to: Option<tokio::sync::oneshot::Sender<Query>>,
+}
+
+impl PhoneAnswer {
+    /// Take the callback's query (`code=…&state=…`, or why not). The error is why it wasn't
+    /// taken: another sign-in's `state`, or this one has its answer. The sign-in goes on then.
+    pub fn take(&mut self, query: &str) -> Result<(), &'static str> {
+        let query = query_of(query);
+        let ours = (query.get("state")).is_some_and(|s| trek_ipc::same_secret(s, &self.state));
+        if !ours {
+            return Err("That came from another sign-in.");
+        }
+        let to = (self.to.take()).ok_or("That sign-in has its answer already.")?;
+        to.send(query).map_err(|_| "That sign-in is over.")
+    }
+}
+
+/// Whether a phone may open `page`, a sign-in's address: over https, and not on this computer,
+/// which to the phone would be itself. (A test's stand-in is here, as a simulator is.)
+pub fn opens_on_a_phone(page: &str) -> bool {
+    let Ok(page) = url::Url::parse(page) else {
+        return false;
+    };
+    let here = match page.host() {
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.');
+            d == "localhost" || d.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => {
+            (ip.is_loopback() || ip.is_unspecified())
+                || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+        }
+        None => return false,
+    };
+    (page.scheme() == "https" && !here)
+        || (cfg!(any(test, feature = "stand-ins"))
+            && page.scheme() == "http"
+            && page.host_str() == Some("127.0.0.1"))
 }
 
 /// What starting a sign-in came to.
@@ -675,6 +752,35 @@ pub async fn begin_with(
     was: Option<&Saved>,
     own: Option<&OwnClient>,
 ) -> Result<Begun, String> {
+    begin_avoiding(url, was, own, &[]).await
+}
+
+/// A port of this computer's for the browser to come back to, none of `avoid`.
+async fn open_port(avoid: &[u16]) -> Result<tokio::net::TcpListener, String> {
+    let why =
+        |e: std::io::Error| format!("Couldn't open a port for the browser to come back to: {e}");
+    // Those turned down stay open meanwhile, so each try is given another.
+    let mut turned_down = vec![];
+    loop {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(why)?;
+        let port = listener.local_addr().map_err(why)?.port();
+        if !avoid.contains(&port) {
+            return Ok(listener);
+        }
+        turned_down.push(listener);
+    }
+}
+
+/// [`begin_with`], at a port that's none of `avoid`: those are taken on the phone that has the
+/// page open.
+pub async fn begin_avoiding(
+    url: &str,
+    was: Option<&Saved>,
+    own: Option<&OwnClient>,
+    avoid: &[u16],
+) -> Result<Begun, String> {
     let found = match discover_with(url, own).await? {
         Door::Open => return Ok(Begun::Open),
         Door::SignIn(found) => found,
@@ -685,9 +791,7 @@ pub async fn begin_with(
     let mut kept = None;
     if let Some(own) = own {
         // A client made for an app on this computer comes back to any port of it.
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| format!("Couldn't open a port for the browser to come back to: {e}"))?;
+        let listener = open_port(avoid).await?;
         let method = match &own.secret {
             None => "none",
             Some(_)
@@ -707,7 +811,7 @@ pub async fn begin_with(
             own.secret.clone(),
             method.to_string(),
         ));
-    } else if let Some(w) = known
+    } else if let Some(w) = known.filter(|w| !avoid.contains(&w.port))
         && let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", w.port)).await
     {
         kept = Some((
@@ -720,11 +824,7 @@ pub async fn begin_with(
     let (listener, client_id, client_secret, auth_method) = match kept {
         Some(kept) => kept,
         None => {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-                .await
-                .map_err(|e| {
-                    format!("Couldn't open a port for the browser to come back to: {e}")
-                })?;
+            let listener = open_port(avoid).await?;
             let port = listener.local_addr().map_err(|e| e.to_string())?.port();
             let redirect = format!("http://127.0.0.1:{port}{CALLBACK}");
             let (id, secret, method) = register(&client, &found, &redirect).await?;
@@ -765,13 +865,14 @@ pub async fn begin_with(
     }
     Ok(Begun::Browser(Box::new(SignIn {
         url: open.to_string(),
+        redirect,
+        phone: None,
         listener,
         found,
         client_id,
         client_secret,
         auth_method,
         port,
-        redirect,
         verifier,
         state,
     })))
@@ -789,10 +890,36 @@ fn page(title: &str, line: &str) -> String {
 }
 
 impl SignIn {
+    /// The way back for the answer, should the page be opened on a phone.
+    pub fn back(&mut self) -> Back {
+        let (phone, has_it) = tokio::sync::oneshot::channel();
+        self.phone = Some(has_it);
+        Back {
+            state: self.state.clone(),
+            phone,
+        }
+    }
+
     /// Wait for the browser to come back (five minutes at most), then trade what it brings for
     /// tokens. Dropping this gives the sign-in up and closes the port.
     pub async fn finish(self) -> Result<Saved, String> {
-        let came = tokio::time::timeout(SIGN_IN_TIMEOUT, self.came_back())
+        let (listener, phone, state) = (self.listener, self.phone, &self.state);
+        let came = async move {
+            let Some(phone) = phone else {
+                return came_back(listener, state).await;
+            };
+            let answer = tokio::select! {
+                here = came_back(listener, state) => return here,
+                // A phone has the page, and the port here is closed. While none does, or the way
+                // to one is gone, it's waited for here.
+                Ok(answer) = phone => answer,
+            };
+            match answer.await {
+                Ok(query) => answer_of(&query),
+                Err(_) => std::future::pending().await,
+            }
+        };
+        let came = tokio::time::timeout(SIGN_IN_TIMEOUT, came)
             .await
             .map_err(|_| "The browser didn't come back within five minutes.".to_string())??;
         // The sign-in that answered must be the one that was asked (RFC 9207).
@@ -839,72 +966,53 @@ impl SignIn {
             who: granted.who,
         })
     }
+}
 
-    /// The browser's request to the callback that carries this sign-in's `state`.
-    async fn came_back(&self) -> Result<Came, String> {
-        loop {
-            let (mut sock, _) = self
-                .listener
-                .accept()
-                .await
-                .map_err(|e| format!("The port for the browser closed: {e}"))?;
-            let mut raw = vec![];
-            let mut buf = [0u8; 2048];
-            // The whole head is read before the answer, though only its first line counts: a
-            // socket closed with some of the request unread is reset, and a browser shows the
-            // reset rather than the page. A browser's head fits well within the limit.
-            while !raw.windows(4).any(|w| w == b"\r\n\r\n") && raw.len() < 16 * 1024 {
-                match sock.read(&mut buf).await {
-                    Ok(n) if n > 0 => raw.extend_from_slice(&buf[..n]),
-                    _ => break,
-                }
+/// The browser's request to the callback that carries this sign-in's `state`.
+async fn came_back(listener: tokio::net::TcpListener, state: &str) -> Result<Came, String> {
+    loop {
+        let (mut sock, _) = listener
+            .accept()
+            .await
+            .map_err(|e| format!("The port for the browser closed: {e}"))?;
+        let mut raw = vec![];
+        let mut buf = [0u8; 2048];
+        // The whole head is read before the answer, though only its first line counts: a
+        // socket closed with some of the request unread is reset, and a browser shows the
+        // reset rather than the page. A browser's head fits well within the limit.
+        while !raw.windows(4).any(|w| w == b"\r\n\r\n") && raw.len() < 16 * 1024 {
+            match sock.read(&mut buf).await {
+                Ok(n) if n > 0 => raw.extend_from_slice(&buf[..n]),
+                _ => break,
             }
-            let head = String::from_utf8_lossy(&raw);
-            let target = head
-                .lines()
-                .next()
-                .and_then(|l| l.strip_prefix("GET "))
-                .and_then(|l| l.split_whitespace().next())
-                .unwrap_or_default();
-            let query: HashMap<String, String> =
-                url::Url::parse(&format!("http://127.0.0.1{target}"))
-                    .ok()
-                    .filter(|u| u.path() == CALLBACK)
-                    .map(|u| u.query_pairs().into_owned().collect())
-                    .unwrap_or_default();
-            let ours = query
-                .get("state")
-                .is_some_and(|s| trek_ipc::same_secret(s, &self.state));
-            let answer = if !ours {
-                // A favicon, a stray visit, another sign-in's return: not this one's.
-                None
-            } else if let Some(code) = query.get("code") {
-                Some(Ok(Came {
-                    code: code.clone(),
-                    issuer: query.get("iss").cloned(),
-                }))
-            } else {
-                let why = match query.get("error").map(String::as_str) {
-                    Some("access_denied") => "It was declined in the browser.".to_string(),
-                    Some(e) => format!(
-                        "The sign-in said: {}.",
-                        query.get("error_description").map_or(e, String::as_str)
-                    ),
-                    None => "The browser came back with nothing.".to_string(),
-                };
-                Some(Err(why))
-            };
-            let reply = match &answer {
-                Some(Ok(_)) => page("Signed in", "You can close this tab and go back to Trek."),
-                Some(Err(_)) => page("Not signed in", "Trek says why. You can close this tab."),
-                None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    .to_string(),
-            };
-            let _ = sock.write_all(reply.as_bytes()).await;
-            let _ = sock.shutdown().await;
-            if let Some(answer) = answer {
-                return answer;
-            }
+        }
+        let head = String::from_utf8_lossy(&raw);
+        let target = head
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("GET "))
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or_default();
+        let query = url::Url::parse(&format!("http://127.0.0.1{target}"))
+            .ok()
+            .filter(|u| u.path() == CALLBACK)
+            .map(|u| query_of(u.query().unwrap_or_default()))
+            .unwrap_or_default();
+        let ours = query
+            .get("state")
+            .is_some_and(|s| trek_ipc::same_secret(s, state));
+        // Not ours: a favicon, a stray visit, another sign-in's return.
+        let answer = ours.then(|| answer_of(&query));
+        let reply = match &answer {
+            Some(Ok(_)) => page("Signed in", "You can close this tab and go back to Trek."),
+            Some(Err(_)) => page("Not signed in", "Trek says why. You can close this tab."),
+            None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string(),
+        };
+        let _ = sock.write_all(reply.as_bytes()).await;
+        let _ = sock.shutdown().await;
+        if let Some(answer) = answer {
+            return answer;
         }
     }
 }
@@ -912,6 +1020,24 @@ impl SignIn {
 struct Came {
     code: String,
     issuer: Option<String>,
+}
+
+/// What a callback with this sign-in's `state` brought: the code, or why there's none.
+fn answer_of(query: &Query) -> Result<Came, String> {
+    if let Some(code) = query.get("code") {
+        return Ok(Came {
+            code: code.clone(),
+            issuer: query.get("iss").cloned(),
+        });
+    }
+    Err(match query.get("error").map(String::as_str) {
+        Some("access_denied") => "It was declined in the browser.".to_string(),
+        Some(e) => format!(
+            "The sign-in said: {}.",
+            query.get("error_description").map_or(e, String::as_str)
+        ),
+        None => "The browser came back with nothing.".to_string(),
+    })
 }
 
 /// `saved` with a new access token, got with its refresh token (which the server may replace).
@@ -1681,5 +1807,157 @@ mod tests {
             sign_in.finish().await.err().as_deref(),
             Some("It was declined in the browser.")
         );
+    }
+
+    /// The page open on a phone: the sign-in takes what came back there, once, and only its own;
+    /// it's checked as its own browser's answer is, the issuer with it. A port the phone says is
+    /// taken isn't come back to, though the client was registered for it.
+    #[tokio::test]
+    async fn a_phone_brings_the_answer_and_it_is_checked_here() {
+        let (base, _server) = serve(|line, _, body, me| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["POST", "/mcp", _] => reply("401 Unauthorized", "", ""),
+            ["GET", "/.well-known/oauth-protected-resource/mcp", _] => json_reply(json!({ "authorization_servers": [me] })),
+            ["GET", "/.well-known/oauth-authorization-server", _] => json_reply(json!({ "issuer": me, "authorization_endpoint": format!("{me}/a"), "token_endpoint": format!("{me}/t"), "registration_endpoint": format!("{me}/r"), "code_challenge_methods_supported": ["S256"], "authorization_response_iss_parameter_supported": true })),
+            ["POST", "/r", _] => json_reply(json!({ "client_id": "c" })),
+            ["POST", "/t", _] if form(body)["code"] == "from a phone+" => json_reply(json!({ "access_token": "a", "refresh_token": "r" })),
+            _ => reply("404 Not Found", "", ""),
+        })
+        .await;
+        let server = format!("{base}/mcp");
+        let start = async |was: Option<&Saved>, avoid: &[u16]| {
+            let begun = begin_avoiding(&server, was, None, avoid).await.unwrap();
+            let Begun::Browser(mut sign_in) = begun else {
+                panic!("it wants a sign-in");
+            };
+            let back = sign_in.back().to_a_phone();
+            (sign_in, back)
+        };
+        let (sign_in, mut back) = start(None, &[]).await;
+        let (state, port) = (sign_in.state.clone(), sign_in.port);
+        let finished = tokio::spawn(sign_in.finish());
+        // The port is the phone's to listen on: it's let go of here.
+        while tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            back.take("code=x&state=another"),
+            Err("That came from another sign-in.")
+        );
+        assert_eq!(
+            back.take("code=x"),
+            Err("That came from another sign-in."),
+            "nothing says whose it is"
+        );
+        let answer = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("code", "from a phone+")
+            .append_pair("state", &state)
+            .append_pair("iss", &base)
+            .finish();
+        assert_eq!(back.take(&answer), Ok(()));
+        assert_eq!(
+            back.take(&answer),
+            Err("That sign-in has its answer already.")
+        );
+        let saved = finished.await.unwrap().unwrap();
+        assert_eq!((saved.access.as_str(), saved.port), ("a", port));
+
+        // The port it was registered for is the one it tries, unless the phone can't have it.
+        let (again, _back) = start(Some(&saved), &[port]).await;
+        assert_ne!(again.port, port);
+        assert!(again.redirect.contains(&format!(":{}/", again.port)));
+
+        // Another sign-in's word, or none, for who answered.
+        for (iss, why) in [
+            (
+                "https://elsewhere.example.com",
+                "Another sign-in answered than the one Trek asked.",
+            ),
+            ("", "The sign-in came back without saying who it was."),
+        ] {
+            let (sign_in, mut back) = start(None, &[]).await;
+            let state = sign_in.state.clone();
+            let finished = tokio::spawn(sign_in.finish());
+            let iss = match iss {
+                "" => String::new(),
+                iss => format!("&iss={iss}"),
+            };
+            back.take(&format!("code=x&state={state}{iss}")).unwrap();
+            assert_eq!(finished.await.unwrap().err().as_deref(), Some(why));
+        }
+
+        // Declined there; and one given up takes nothing more.
+        let (sign_in, mut back) = start(None, &[]).await;
+        let state = sign_in.state.clone();
+        let finished = tokio::spawn(sign_in.finish());
+        back.take(&format!("error=access_denied&state={state}"))
+            .unwrap();
+        assert_eq!(
+            finished.await.unwrap().err().as_deref(),
+            Some("It was declined in the browser.")
+        );
+        let (sign_in, mut back) = start(None, &[]).await;
+        let state = sign_in.state.clone();
+        drop(sign_in);
+        assert_eq!(
+            back.take(&format!("code=x&state={state}")),
+            Err("That sign-in is over.")
+        );
+    }
+
+    /// Dropped, the phone's side leaves the sign-in to this computer's browser; and five minutes
+    /// is what either has.
+    #[tokio::test]
+    async fn without_a_phone_the_browser_here_still_brings_the_answer() {
+        let (base, _server) = serve(|line, _, _, me| match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["POST", "/mcp", _] => reply("401 Unauthorized", "", ""),
+            ["GET", "/.well-known/oauth-protected-resource/mcp", _] => json_reply(json!({ "authorization_servers": [me] })),
+            ["GET", "/.well-known/oauth-authorization-server", _] => json_reply(json!({ "issuer": me, "authorization_endpoint": format!("{me}/a"), "token_endpoint": format!("{me}/t"), "registration_endpoint": format!("{me}/r"), "code_challenge_methods_supported": ["S256"] })),
+            ["POST", "/r", _] => json_reply(json!({ "client_id": "c" })),
+            ["POST", "/t", _] => json_reply(json!({ "access_token": "a" })),
+            _ => reply("404 Not Found", "", ""),
+        })
+        .await;
+        let server = format!("{base}/mcp");
+        let Begun::Browser(mut sign_in) = begin(&server, None).await.unwrap() else {
+            panic!("it wants a sign-in");
+        };
+        drop(sign_in.back());
+        let (redirect, state) = (sign_in.redirect.clone(), sign_in.state.clone());
+        tokio::spawn(async move {
+            let _ = reqwest::Client::new()
+                .get(format!("{redirect}?code=x&state={state}"))
+                .send()
+                .await;
+        });
+        assert_eq!(sign_in.finish().await.unwrap().access, "a");
+    }
+
+    #[test]
+    fn a_phone_opens_https_pages_alone() {
+        assert!(opens_on_a_phone(
+            "https://accounts.google.com/o/oauth2/v2/auth?x=1"
+        ));
+        assert!(!opens_on_a_phone("http://auth.example.com/authorize"));
+        assert!(!opens_on_a_phone("http://localhost:3000/authorize"));
+        // This computer's own, which on the phone would be the phone.
+        for here in [
+            "localhost:3000",
+            "auth.localhost",
+            "localhost.",
+            "127.0.0.1:3000",
+            "[::1]:3000",
+            "[::ffff:127.0.0.1]",
+            "0.0.0.0",
+        ] {
+            assert!(
+                !opens_on_a_phone(&format!("https://{here}/authorize")),
+                "{here}"
+            );
+        }
+        assert!(!opens_on_a_phone("trek://pair"));
+        assert!(!opens_on_a_phone("not an address"));
     }
 }

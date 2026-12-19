@@ -188,7 +188,8 @@ fn what_nobody_asked_for_needs_a_tap() {
                 thread_id: t(),
                 item_id: "i".into(),
                 index: 0,
-                max_px: None
+                max_px: None,
+                long: None
             }
         }),
         ask!(Media {
@@ -196,6 +197,7 @@ fn what_nobody_asked_for_needs_a_tap() {
                 thread_id: t(),
                 path: ".env".into(),
                 max_px: None,
+                long: None,
                 offset: 0,
                 length: None
             }
@@ -218,7 +220,8 @@ fn what_nobody_asked_for_needs_a_tap() {
             req: NoteAssetRequest {
                 note_id: "n".into(),
                 path: "a.png".into(),
-                max_px: None
+                max_px: None,
+                long: None
             }
         }),
         ask!(AddNoteImage {
@@ -352,6 +355,7 @@ fn a_message_goes_by_what_its_thread_can_do_unasked() {
             text: "Push it".into(),
         };
         assert_eq!(class(queue(edit), facts), want);
+        assert_eq!(class(queue(QueueAction::Send), facts), want);
         assert_eq!(class(queue(QueueAction::Remove), facts), Class::Everyday);
     }
 }
@@ -471,6 +475,10 @@ fn what_an_agent_asks_the_person_is_never_answered_without_them() {
     }
     // What's typed only into Trek.
     assert_eq!(of(AnswerResponse::Secret { value: None }), Class::Never);
+    // What a server asks the person themselves.
+    for answer in [None, Some(Default::default())] {
+        assert_eq!(of(AnswerResponse::Server { answer }), Class::Never);
+    }
     let always = AlwaysAllowRequest {
         thread_id: t(),
         request_id: "r".into(),
@@ -817,6 +825,28 @@ fn bots_and_connections_are_turned_off_freely_and_on_by_the_person() {
         ),
     ] {
         assert_eq!(class(ask!(ConnectionAction { req: req }), HELD), want);
+    }
+}
+
+/// A sign-in on the phone starts with a tap there and nothing else: Muse can't ask for one, nor
+/// for any of its steps, with a yes or without.
+#[test]
+fn a_sign_in_on_the_phone_is_never_muses() {
+    use PhoneSignInRequest as P;
+    let ask = || ConnectionActionRequest::AddAccount {
+        group: "google".into(),
+        apps: vec![],
+    };
+    for req in [
+        P::Begin { ask: ask() },
+        P::AnotherPort { attempt: 1 },
+        P::Finish {
+            attempt: 1,
+            answer: secret(),
+        },
+        P::Cancel { attempt: 1 },
+    ] {
+        assert_eq!(class(ask!(PhoneSignIn { req: req }), HELD), Class::Never);
     }
 }
 

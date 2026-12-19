@@ -6,7 +6,8 @@
 import { useEffect, useState } from '../vendor/hooks.mjs';
 import { Client } from './client.js';
 import * as store from './store.js';
-import { noticeFor, tidied } from './secret-words.js';
+import { noticeFor, tidied as tidiedSecret } from './secret-words.js';
+import { tidied as tidiedServer } from './server-words.js';
 
 const listeners = new Set();
 
@@ -323,6 +324,9 @@ function transcript(threadId) {
   }
   return t;
 }
+
+/** A thread's row with what it needs said as it's right from here. */
+const tidied = (row) => tidiedServer(tidiedSecret(row));
 
 function reindex(t) {
   t.index = new Map(t.items.map((item, i) => [item.id, i]));

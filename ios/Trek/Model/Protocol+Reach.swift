@@ -11,6 +11,8 @@ nonisolated let protocolLog = Logger(subsystem: "dev.trek.TrekMobile", category:
 nonisolated enum MacFeature: String, CaseIterable {
     /// A secret an agent asked for, given from here (`ThreadSummary.secret`, 0.4.68).
     case secretAnswer = "secret_answer"
+    /// What a remote server asks before it does something, answered here (`ThreadSummary.server`, 0.4.82).
+    case serverAnswer = "server_answer"
     case search
     /// Sub-agents' threads open from their parent.
     case subAgents = "sub_agents"
@@ -22,6 +24,8 @@ nonisolated enum MacFeature: String, CaseIterable {
     case useReset = "use_reset"
     /// Change or drop a queued follow-up.
     case queueAction = "queue_action"
+    /// Send one now, and who sent one (`QueuedMessage.from`).
+    case queueSend = "queue_send"
     /// A message's images.
     case attachment
     /// Background tasks' output, and Stop.
@@ -82,6 +86,9 @@ nonisolated enum MacFeature: String, CaseIterable {
     case bots
     /// The Mac's MCP servers and the catalog to add from, with their sign-ins.
     case connections
+    /// A connection's sign-in finished on this device, in the system's browser sheet
+    /// (ConnectionSignIn.swift). Only over an encrypted link.
+    case phoneSignIn = "phone_sign_in"
     /// `new_thread.study`: a study session started from the composer, as the Mac's Study screen
     /// starts one; its question cards answer in the thread.
     case study

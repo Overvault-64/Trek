@@ -45,6 +45,8 @@ trek-brand = { path = "../trek-brand" }
 trek-job = { path = "../trek-job" }
 trek-format = { path = "../trek-format" }
 trek-dictate = { path = "../trek-dictate" }
+# The composer's predicted next message: the prompt, the on-device and local models that write it.
+trek-predict = { path = "../trek-predict" }
 trek-updater = { path = "../trek-updater" }
 trek-line-breakdown = { path = "../trek-line-breakdown" }
 trek-assets = { path = "../trek-assets" }
@@ -227,6 +229,8 @@ trek-app = { path = ".", features = ["test-support"] }
 # tests/accessibility.rs reads the window's accessibility tree as the platforms' adapters do
 # (the version they use, already in the lockfile through GPUI).
 accesskit_consumer = "=0.38.0"
+# tests/agent_messages.rs has a save fail (the version trek-core's store uses).
+rusqlite.workspace = true
 # tests/google_accounts.rs reads the address a sign-in opens (the version trek-agents uses).
 url = "2"
 

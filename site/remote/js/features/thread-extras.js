@@ -96,6 +96,13 @@ export function queuedPreview(q) {
   return plural(q?.images || 0, 'image');
 }
 
+/** What's said under it: when it goes, or whose it is when another thread's agent sent it. */
+export function queuedSub(q) {
+  const when = q?.reset ? 'Sends when your limit resets' : 'Sends after this turn';
+  if (!q?.from) return when;
+  return q.reset ? `From ${q.from} · ${when}` : `From ${q.from}`;
+}
+
 /** What the agent left running: the row's tasks, or from a computer that only names them, their titles. */
 export function backgroundWork(row) {
   if (row?.background_tasks?.length) return row.background_tasks;
@@ -488,6 +495,41 @@ function TaskSheet({ threadId, taskId, onClose, onStop }) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// What was sent into the running turn and waits there to be read (`steers`)
+
+/** What Send now asks for `s`, one of `threadId`'s: it's found by its text. */
+export function readNow(threadId, s) {
+  return { type: 'queue_action', thread_id: threadId, index: 0, text: s.text, action: { kind: 'read_now' } };
+}
+
+/** Each says what it waits on, in the computer's words, with Send now; once read, it says so and goes. */
+export function SteersStrip({ row, threadId }) {
+  const steers = row.steers || [];
+  if (!steers.length) return null;
+  const sendNow = async (s) => {
+    try {
+      await app.ask(readNow(threadId, s));
+    } catch (err) {
+      app.toast(err.message, 'negative');
+    }
+  };
+  return html`<section class="te-list te-waiting" aria-label="Messages waiting to be read">
+    ${steers.map(
+      (s, n) => html`<div class="te-row" key=${`${n}:${s.text}`}>
+        <div class="te-row-main">
+          <span class="te-row-lead"><${Icon} name=${s.read ? 'check' : 'clock'} size="s" /></span>
+          <span class="te-row-text">
+            <span class="te-row-title">${queuedPreview(s)}</span>
+            <span class="te-row-sub" role="status">${s.says}</span>
+          </span>
+        </div>
+        ${s.send_now && html`<button type="button" class="btn small" title="Stop what it’s waiting for and read this" onClick=${() => sendNow(s)}>Send now</button>`}
+      </div>`,
+    )}
+  </section>`;
+}
+
+// ---------------------------------------------------------------------------------------------
 // The follow-ups waiting to go (`queued`, feature `queue_action`)
 
 function QueuedStrip({ row, threadId }) {
@@ -507,6 +549,14 @@ function QueuedStrip({ row, threadId }) {
   };
   // Now: out of the queue and into the running turn.
   const sendNow = async (place) => {
+    if (app.has('queue_send')) {
+      try {
+        await ask(place, { kind: 'send' });
+      } catch (err) {
+        app.toast(err.message, 'negative');
+      }
+      return;
+    }
     let text;
     try {
       text = (await ask(place, { kind: 'remove' })).text ?? place.q.text;
@@ -536,7 +586,7 @@ function QueuedStrip({ row, threadId }) {
             <span class="te-row-lead"><${Icon} name="clock" size="s" /></span>
             <span class="te-row-text">
               <span class="te-row-title">${queuedPreview(place.q)}</span>
-              <span class="te-row-sub">${place.q.reset ? 'Sends when your limit resets' : 'Sends after this turn'}</span>
+              <span class="te-row-sub">${queuedSub(place.q)}</span>
             </span>
           </div>
           <button type="button" class="te-icon" aria-label="Queued message actions" onClick=${() => setMenu(place)}><${Icon} name="te-dots" size="s" /></button>
@@ -548,8 +598,8 @@ function QueuedStrip({ row, threadId }) {
       title="Queued message"
       onClose=${() => setMenu(null)}
       items=${[
-        { label: 'Edit', icon: 'pencil', onClick: () => setEditing(menu) },
-        { label: 'Send now', icon: 'send', hidden: !working || menu.q.reset || menu.q.images > 0, onClick: () => sendNow(menu) },
+        { label: 'Edit', icon: 'pencil', hidden: !!menu.q.from, onClick: () => setEditing(menu) },
+        { label: 'Send now', icon: 'send', hidden: menu.q.reset || (!app.has('queue_send') && (!working || menu.q.images > 0)), onClick: () => sendNow(menu) },
         { label: 'Don’t send', icon: 'undo', onClick: () => drop(menu) },
       ]}
     /><//>`}
@@ -1102,6 +1152,7 @@ registerStrip(LimitBar);
 registerStrip(CutShortBar);
 registerStrip(ChecksBar);
 registerStrip(BackgroundStrip);
+registerStrip(SteersStrip);
 registerStrip(QueuedStrip);
 registerStrip(SubAgentsStrip);
 registerStrip(SharedFolder);

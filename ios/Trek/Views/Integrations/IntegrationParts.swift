@@ -103,18 +103,55 @@ extension ServerState {
     nonisolated var moving: Bool { self == .checking || self == .signingIn }
 }
 
+/// The one thing to do on a page: the button that starts a sign-in, as a section's only row.
+struct SignInButton: View {
+    var title: String
+    var busy = false
+    var action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String, busy: Bool = false, action: @escaping () -> Void) {
+        (self.title, self.busy, self.action) = (title, busy, action)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                // The theme's ink on the foreground tint, as on "Scan pairing code".
+                Text(title).fontWeight(.semibold).foregroundStyle(enabled ? Trek.background : Trek.muted)
+                    .multilineTextAlignment(.center)
+                    .opacity(busy ? 0 : 1)
+                if busy { ProgressView() }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(Trek.foreground)
+        .controlSize(.large)
+        .disabled(busy)
+        .accessibilityLabel(title)
+        .accessibilityValue(busy ? "Signing in" : "")
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+}
+
 /// A row's state line: a dot in the state's colour and the Mac's words.
 struct StateLine: View {
     var words: String
     var tint: Color
+    /// All of it, on a page that's about this: a row in a list cuts it short.
+    var whole = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(tint).frame(width: 7, height: 7)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(tint).frame(width: 7, height: 7).offset(y: -1.5)
             Text(words)
                 .font(.ui(.footnote))
                 .foregroundStyle(tint == Trek.muted ? Trek.muted : Trek.foreground)
-                .lineLimit(2)
+                .lineLimit(whole ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }

@@ -8,8 +8,10 @@ dist/
 reports/
 research_notes/
 
-# Local agent state (worktrees made by Claude Code sessions)
-.claude/
+# Local agent state (worktrees made by Claude Code sessions). The project's own settings are the
+# one file kept: they register the Stop hook (script/hooks/claude-stop.py).
+.claude/*
+!.claude/settings.json
 __pycache__/
 
 # Design explorations, internal tooling and planning notes (kept local, not published)

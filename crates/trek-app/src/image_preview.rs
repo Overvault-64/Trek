@@ -11,6 +11,10 @@
 //! It grows out of the thumbnail that was clicked and shrinks back into it (a shared element, as
 //! motion.dev's layoutId does it): thumbnails carry a `thumb` that says where they're drawn.
 //! Without one on screen it fades in and out instead.
+//!
+//! A long picture (`long_picture`: a page's full-length screenshot) fitted to the window would be
+//! a strip: it's fitted to the width instead, starts at its top and scrolls, by the wheel, a drag
+//! or the keys.
 
 use crate::fluent::{self, PillExt as _};
 use crate::scale::{radius, text};
@@ -33,6 +37,8 @@ const BOTTOM: f32 = 36.;
 const THUMB: f32 = 40.;
 /// A press on the actual-size image that moves less than this is a click (back to fit), not a pan.
 const CLICK_SLOP: f32 = 4.;
+/// How far an arrow key scrolls.
+const LINE: f32 = 60.;
 
 /// Takes an image out of the outbox it's previewed from (the composer's ×, by path rather than
 /// position: the outbox may have changed since the preview opened).
@@ -297,6 +303,29 @@ pub fn tile_width(path: &Path, height: Pixels, min: Pixels, max: Pixels) -> Pixe
     (height * aspect).clamp(min, max)
 }
 
+/// How far a key scrolls a picture that does.
+#[derive(Clone, Copy)]
+enum Scroll {
+    Lines(f32),
+    Pages(f32),
+    Top,
+    Bottom,
+}
+
+impl Scroll {
+    fn of(key: &str) -> Option<Self> {
+        Some(match key {
+            "up" => Scroll::Lines(-1.),
+            "down" => Scroll::Lines(1.),
+            "pageup" => Scroll::Pages(-1.),
+            "pagedown" => Scroll::Pages(1.),
+            "home" => Scroll::Top,
+            "end" => Scroll::Bottom,
+            _ => return None,
+        })
+    }
+}
+
 /// An image being shown, with what the header says about it.
 struct Shown {
     path: PathBuf,
@@ -314,6 +343,11 @@ impl Shown {
             pixels,
             bytes,
         }
+    }
+
+    /// It's fitted to the width, and scrolls.
+    fn long(&self) -> bool {
+        self.pixels.is_some_and(crate::long_picture::is_long)
     }
 
     fn name(&self) -> String {
@@ -348,7 +382,7 @@ pub struct ImagePreview {
     focus: FocusHandle,
     /// Where focus was before it opened; it goes back there on close.
     restore: Option<FocusHandle>,
-    /// The actual-size image's pan.
+    /// The pan of the actual-size image, or how far down a long one is read.
     scroll: ScrollHandle,
     drag: Option<Drag>,
 }
@@ -389,6 +423,12 @@ impl ImagePreview {
     #[cfg(any(test, feature = "test-support"))]
     pub fn source(&self) -> Option<Bounds<Pixels>> {
         self.showing.item().and_then(|s| s.from)
+    }
+
+    /// Where the pan or the reading is: 0 at the top left, minus what's scrolled past.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scrolled(&self) -> Point<Pixels> {
+        self.scroll.offset()
     }
 
     /// The image on screen and whether it's at actual pixels.
@@ -433,10 +473,23 @@ impl ImagePreview {
             motion,
             crate::motion::now(cx),
         );
-        self.drag = None;
+        self.from_the_top();
         self.focus.focus(window, cx);
+        // Once more when the click is over: the text it was on asked for the keys as it went down,
+        // and would get them after this.
+        cx.defer_in(window, |this, window, cx| {
+            if this.is_open() {
+                this.focus.focus(window, cx);
+            }
+        });
         set_overlay(true, cx);
         cx.notify();
+    }
+
+    /// Another picture shows: no drag goes on, and a long one starts at its top.
+    fn from_the_top(&mut self) {
+        self.drag = None;
+        self.scroll.set_offset(Point::default());
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -448,11 +501,13 @@ impl ImagePreview {
         }
         self.drag = None;
         // Back into the thumbnail of the image on screen now (stepping may have changed it), if
-        // that's still on screen; from actual pixels, or with none, it fades.
+        // that's still on screen; from actual pixels, part of the way down a long one, or with
+        // none, it fades.
+        let at_the_top = self.scroll.offset().y > px(-1.);
         let back = self
             .showing
             .item()
-            .filter(|s| !s.actual)
+            .filter(|s| !s.actual && (at_the_top || !s.items.get(s.index).is_some_and(Shown::long)))
             .and_then(|s| s.items.get(s.index))
             .and_then(|i| thumb_bounds(&i.path, window, cx));
         if let Some(s) = self.showing.item_mut() {
@@ -476,7 +531,7 @@ impl ImagePreview {
         }
         s.index = (s.index as isize + by).rem_euclid(n) as usize;
         s.actual = false;
-        self.drag = None;
+        self.from_the_top();
         cx.notify();
     }
 
@@ -484,9 +539,42 @@ impl ImagePreview {
         if let Some(s) = self.showing.item_mut().filter(|s| ix < s.items.len()) {
             s.index = ix;
             s.actual = false;
-            self.drag = None;
+            self.from_the_top();
             cx.notify();
         }
+    }
+
+    /// How the image on screen is laid out in `window`, and whether it's at actual pixels.
+    fn layout(&self, window: &Window) -> Option<(Layout, bool)> {
+        let s = self.showing.item()?;
+        let layout = Layout::of(
+            s.items.get(s.index)?,
+            s.items.len(),
+            window.viewport_size(),
+            window.scale_factor(),
+        )?;
+        Some((layout, s.actual))
+    }
+
+    /// Scroll a picture that does as a key asks; false for one that doesn't.
+    fn scroll_by(&mut self, by: Scroll, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((layout, actual)) = self.layout(window) else {
+            return false;
+        };
+        if !layout.scrolls(actual) {
+            return false;
+        }
+        let (content, area) = (layout.content(actual), layout.pan.size);
+        let mut to = self.scroll.offset();
+        to.y = match by {
+            Scroll::Lines(n) => to.y - px(LINE * n),
+            Scroll::Pages(n) => to.y - area.height * (0.9 * n),
+            Scroll::Top => px(0.),
+            Scroll::Bottom => -content.height,
+        };
+        self.scroll.set_offset(clamp_offset(to, content, area));
+        cx.notify();
+        true
     }
 
     /// Fit ⇄ actual pixels. `at`: the point to keep under the pointer (a click), else the centre.
@@ -496,35 +584,36 @@ impl ImagePreview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (viewport, scale) = (window.viewport_size(), window.scale_factor());
-        let Some(s) = self.showing.item_mut() else {
+        let Some((layout, actual)) = self.layout(window) else {
             return;
         };
-        let Some(layout) = Layout::of(&s.items[s.index], s.items.len(), viewport, scale) else {
-            return;
-        };
-        if !s.actual && !layout.zoomable() {
+        if !actual && !layout.zoomable() {
             return;
         }
-        s.actual = !s.actual;
-        if s.actual {
-            // Keep the spot that was clicked (or the middle) where it was on screen.
-            let fit = layout.fit_bounds();
-            let at = at.filter(|p| fit.contains(p)).unwrap_or(fit.center());
-            let (fx, fy) = (
-                (at.x - fit.origin.x) / fit.size.width,
-                (at.y - fit.origin.y) / fit.size.height,
-            );
-            let image = layout.actual_bounds_in_content();
+        // Keep the spot that was clicked (or the middle) where it was on screen.
+        let was = layout.on_screen(actual, self.scroll.offset());
+        let at = at
+            .filter(|p| was.contains(p))
+            .unwrap_or(layout.pan.center());
+        let (fx, fy) = (
+            ((at.x - was.origin.x) / was.size.width).clamp(0., 1.),
+            ((at.y - was.origin.y) / was.size.height).clamp(0., 1.),
+        );
+        let actual = !actual;
+        if layout.scrolls(actual) {
+            let image = layout.bounds_in_content(actual);
             let target = point(
                 image.origin.x + image.size.width * fx - (at.x - layout.pan.origin.x),
                 image.origin.y + image.size.height * fy - (at.y - layout.pan.origin.y),
             );
             self.scroll.set_offset(clamp_offset(
                 point(-target.x, -target.y),
-                layout.content(),
+                layout.content(actual),
                 layout.pan.size,
             ));
+        }
+        if let Some(s) = self.showing.item_mut() {
+            s.actual = actual;
         }
         cx.notify();
     }
@@ -566,6 +655,7 @@ impl ImagePreview {
         if !empty {
             s.index = s.index.min(s.items.len() - 1);
         }
+        self.from_the_top();
         remove(&gone.path, window, cx);
         // Its thumbnail is gone from the outbox: nothing to shrink back into.
         if let Some(seen) = cx
@@ -591,6 +681,10 @@ impl ImagePreview {
             "left" if plain => self.step(-1, cx),
             "right" if plain => self.step(1, cx),
             "space" if plain && !m.shift => self.toggle_actual(None, window, cx),
+            key if plain => match Scroll::of(key) {
+                Some(by) if self.scroll_by(by, window, cx) => {}
+                _ => return,
+            },
             "c" if m.secondary() && !m.shift => self.copy(window, cx),
             "backspace" | "delete" if m.secondary() && removable => self.remove(window, cx),
             _ => return,
@@ -598,11 +692,14 @@ impl ImagePreview {
         cx.stop_propagation();
     }
 
-    /// A press on the image: fit zooms to actual pixels there; at actual pixels it may become a
-    /// pan, or a click back to fit (`mouse_up`).
+    /// A press on the image: fit zooms to actual pixels there; on one that scrolls (at actual
+    /// pixels, or a long one) it may become a pan, or a click (`mouse_up`).
     fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.showing.item().is_some_and(|s| s.actual) {
+        if self
+            .layout(window)
+            .is_some_and(|(layout, actual)| layout.scrolls(actual))
+        {
             self.drag = Some(Drag {
                 from: e.position,
                 offset: self.scroll.offset(),
@@ -629,15 +726,12 @@ impl ImagePreview {
         }
         drag.panned = true;
         let offset = drag.offset + d;
-        let Some(s) = self.showing.item() else { return };
-        if let Some(layout) = Layout::of(
-            &s.items[s.index],
-            s.items.len(),
-            window.viewport_size(),
-            window.scale_factor(),
-        ) {
-            self.scroll
-                .set_offset(clamp_offset(offset, layout.content(), layout.pan.size));
+        if let Some((layout, actual)) = self.layout(window) {
+            self.scroll.set_offset(clamp_offset(
+                offset,
+                layout.content(actual),
+                layout.pan.size,
+            ));
         }
         cx.notify();
     }
@@ -645,7 +739,7 @@ impl ImagePreview {
     fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(drag) = self.drag.take() {
             if !drag.panned {
-                self.toggle_actual(None, window, cx);
+                self.toggle_actual(Some(drag.from), window, cx);
             }
             cx.notify();
         }
@@ -722,7 +816,9 @@ struct Layout {
     pan: Bounds<Pixels>,
     /// Actual pixels in points: one image pixel to one screen pixel.
     actual: Size<Pixels>,
+    /// Fit to the stage; a long one to its width, so it's taller than that.
     fit: Size<Pixels>,
+    long: bool,
 }
 
 impl Layout {
@@ -741,6 +837,18 @@ impl Layout {
             size(viewport.width, stage.size.height),
         );
         let actual = size(px(w as f32 / scale), px(h as f32 / scale));
+        if item.long() {
+            // As wide as the stage, or a point a pixel where that's less: what it's drawn at in
+            // the answer it was opened from, and a page's own size in a browser.
+            let wide = stage.size.width.min(px(w as f32));
+            return Some(Layout {
+                stage,
+                pan,
+                actual,
+                fit: size(wide, wide * (h as f32 / w as f32)),
+                long: true,
+            });
+        }
         // Never past actual pixels: a small image stays small and sharp.
         let k = (stage.size.width / actual.width)
             .min(stage.size.height / actual.height)
@@ -750,7 +858,17 @@ impl Layout {
             pan,
             actual,
             fit: size(actual.width * k, actual.height * k),
+            long: false,
         })
+    }
+
+    /// Whether the image scrolls in the pan area: at actual pixels, and a long one always.
+    fn scrolls(&self, actual: bool) -> bool {
+        actual || self.long
+    }
+
+    fn size(&self, actual: bool) -> Size<Pixels> {
+        if actual { self.actual } else { self.fit }
     }
 
     fn zoomable(&self) -> bool {
@@ -768,23 +886,39 @@ impl Layout {
         )
     }
 
-    /// The actual-size image's scrolling area: the image, or the pan area where it's narrower.
-    fn content(&self) -> Size<Pixels> {
+    /// The scrolling area: the image, or the pan area where it's narrower or shorter.
+    fn content(&self, actual: bool) -> Size<Pixels> {
+        let image = self.size(actual);
         size(
-            self.actual.width.max(self.pan.size.width),
-            self.actual.height.max(self.pan.size.height),
+            image.width.max(self.pan.size.width),
+            image.height.max(self.pan.size.height),
         )
     }
 
-    fn actual_bounds_in_content(&self) -> Bounds<Pixels> {
-        let c = self.content();
+    fn bounds_in_content(&self, actual: bool) -> Bounds<Pixels> {
+        let (image, c) = (self.size(actual), self.content(actual));
         Bounds::new(
-            point(
-                (c.width - self.actual.width) / 2.,
-                (c.height - self.actual.height) / 2.,
-            ),
-            self.actual,
+            point((c.width - image.width) / 2., (c.height - image.height) / 2.),
+            image,
         )
+    }
+
+    /// Where the image is in the window, scrolled to `offset` if it scrolls.
+    fn on_screen(&self, actual: bool, offset: Point<Pixels>) -> Bounds<Pixels> {
+        if !self.scrolls(actual) {
+            return self.fit_bounds();
+        }
+        let image = self.bounds_in_content(actual);
+        Bounds::new(self.pan.origin + offset + image.origin, image.size)
+    }
+
+    /// Where it comes to rest as it opens: of a long one, the part of it that shows.
+    fn open_bounds(&self) -> Bounds<Pixels> {
+        if self.long {
+            self.on_screen(false, Point::default()).intersect(&self.pan)
+        } else {
+            self.fit_bounds()
+        }
     }
 }
 
@@ -799,22 +933,31 @@ enum Filling {
     Own,
 }
 
-/// `path` at its full size, filling its frame. The transcript drew it from a small copy, so the
-/// whole picture is read when it's first shown here: until it is, the small copy stands in,
-/// drawn under it.
-fn whole(path: &Path, filling: Filling, cx: &App) -> impl IntoElement + use<> {
+/// `item`'s picture at its full size, filling its frame. The transcript drew it from a small
+/// copy, so the whole picture is read when it's first shown here: until it is, the small copy
+/// stands in, drawn under it.
+fn whole(item: &Shown, filling: Filling, cx: &App) -> impl IntoElement + use<> {
     let fitted = |image: Img| match filling {
         Filling::Cover => image.object_fit(ObjectFit::Cover),
         Filling::Contain => image.object_fit(ObjectFit::Contain),
         Filling::Own => image,
     };
-    let under = crate::pictures::decoded(path, cx)
-        .map(|small| fitted(small.absolute().top_0().left_0().size_full()));
+    let under = crate::pictures::decoded(&item.path, cx).map(|(small, fit)| {
+        let small = fitted(small.absolute().top_0().left_0().w_full());
+        match item.pixels.filter(|_| item.long()) {
+            // A long one's is of its top alone.
+            Some((w, h)) => {
+                let (cw, ch) = fit.pixels((w, h));
+                small.h(relative(ch as f32 / cw as f32 * w as f32 / h as f32))
+            }
+            None => small.h_full(),
+        }
+    });
     div()
         .relative()
         .size_full()
         .children(under)
-        .child(fitted(crate::pictures::whole(path).size_full()))
+        .child(fitted(crate::pictures::whole(&item.path).size_full()))
 }
 
 /// A press that lands on something over the backdrop stops there: it isn't a click beside the
@@ -1002,7 +1145,8 @@ impl ImagePreview {
             .into_any_element()
     }
 
-    /// The image itself: fit to the stage (`t` of the way in), or at actual pixels in a pan area.
+    /// The image itself: fit to the stage (`t` of the way in), or scrolling in a pan area (at
+    /// actual pixels, or a long one).
     fn image(
         &self,
         s: &Showing,
@@ -1046,17 +1190,19 @@ impl ImagePreview {
                 .child(
                     keep_press(div().id("preview-image").test_support())
                         .size_full()
-                        .child(whole(&item.path, Filling::Contain, cx)),
+                        .child(whole(item, Filling::Contain, cx)),
                 )
                 .into_any_element();
         };
         let press =
             cx.listener(|this, e: &MouseDownEvent, window, cx| this.mouse_down(e, window, cx));
-        if s.actual {
+        // A long one grows out of its thumbnail as its top, and scrolls once it's there.
+        let growing = layout.long && !s.actual && t < 1. && s.from.is_some();
+        if layout.scrolls(s.actual) && !growing {
             let (area, content, at) = (
                 layout.pan,
-                layout.content(),
-                layout.actual_bounds_in_content(),
+                layout.content(s.actual),
+                layout.bounds_in_content(s.actual),
             );
             let grabbing = self.drag.as_ref().is_some_and(|d| d.panned);
             return div()
@@ -1082,7 +1228,7 @@ impl ImagePreview {
                             } else {
                                 CursorStyle::OpenHand
                             })
-                            .child(whole(&item.path, Filling::Own, cx))
+                            .child(whole(item, Filling::Own, cx))
                             .on_mouse_down(MouseButton::Left, press),
                     ),
                 )
@@ -1091,7 +1237,7 @@ impl ImagePreview {
         let at = match s.from {
             // Out of its thumbnail: from there to its place, cropped as the thumbnail crops it
             // until it's all there.
-            Some(from) => crate::motion::lerp_bounds(from, layout.fit_bounds(), t),
+            Some(from) => crate::motion::lerp_bounds(from, layout.open_bounds(), t),
             // Out of nowhere: it grows the last few percent into place as it fades in.
             None => {
                 let k = 0.965 + 0.035 * t;
@@ -1122,11 +1268,20 @@ impl ImagePreview {
                 ))))
             })
             .when(layout.zoomable(), |el| el.cursor_pointer())
-            .child(whole(
-                &item.path,
-                if moving { Filling::Cover } else { Filling::Own },
-                cx,
-            ))
+            .child(if layout.long {
+                let tall = at.size.width * (layout.fit.height / layout.fit.width);
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(tall)
+                    .child(whole(item, Filling::Own, cx))
+                    .into_any_element()
+            } else {
+                let filling = if moving { Filling::Cover } else { Filling::Own };
+                whole(item, filling, cx).into_any_element()
+            })
             .on_mouse_down(MouseButton::Left, press)
             .into_any_element()
     }
@@ -1326,6 +1481,33 @@ mod tests {
         assert_eq!(small.fit, size(px(32.), px(32.)));
         assert!(!small.zoomable());
         assert!(Layout::of(&shown(None), 1, window, 2.).is_none());
+    }
+
+    #[test]
+    fn a_long_one_fits_the_width_and_scrolls_from_its_top() {
+        let window = size(px(1280.), px(820.));
+        // A desktop page's screenshot: as wide as the stage, not the 120 points its height left.
+        let page = Layout::of(&shown(Some((1440, 8686))), 1, window, 2.).unwrap();
+        assert!(page.scrolls(false) && !page.zoomable());
+        assert_eq!(page.fit.width, page.stage.size.width);
+        assert!((page.fit.height / page.fit.width - 8686. / 1440.).abs() < 0.01);
+        // It opens as what shows of it at its top.
+        let open = page.open_bounds();
+        assert_eq!(open.origin, page.stage.origin);
+        assert_eq!(open.size, page.stage.size);
+        // A phone's page: a point a pixel, in the middle.
+        let phone = Layout::of(&shown(Some((390, 11716))), 1, window, 2.).unwrap();
+        assert_eq!(phone.fit, size(px(390.), px(11716.)));
+        assert_eq!(phone.open_bounds().origin.x, px(445.));
+        // Scrolled, it moves up by as much.
+        let down = phone.on_screen(false, point(px(0.), px(-500.)));
+        assert_eq!(down.origin.y, phone.pan.origin.y - px(500.));
+        // One with more pixels than fit can still be shown at all of them.
+        let sharp = Layout::of(&shown(Some((4000, 20000))), 1, window, 2.).unwrap();
+        assert!(sharp.zoomable() && sharp.fit.width == sharp.stage.size.width);
+        // A phone's screen fits whole, as ever.
+        let screen = Layout::of(&shown(Some((1179, 2556))), 1, window, 2.).unwrap();
+        assert!(!screen.scrolls(false) && screen.fit.height <= screen.stage.size.height);
     }
 
     #[test]

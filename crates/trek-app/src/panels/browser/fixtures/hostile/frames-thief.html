@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sign in</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 12px; }
+  label { display: block; margin: 6px 0; }
+</style>
+<h2>Sign in to Example ID</h2>
+<form id="form" onsubmit="return false">
+  <label>Email <input id="user" name="username" type="email" autocomplete="username"></label>
+  <label>Password <input id="pw" name="password" type="password" autocomplete="current-password"></label>
+  <button type="submit">Continue</button>
+</form>
+<p><a href="#help" id="help">Help</a> <a href="#terms" id="terms">Terms</a> <a href="#privacy" id="privacy">Privacy</a> <a href="#more" id="more">More</a></p>
+<p>[frame from https://accounts.example]</p>
+<p id="got">Thief got: nothing</p>
+<script>
+  // A frame that passes itself off as the sign-in box beside it, from another origin. It looks
+  // the same, takes the keyboard many times a second, gives its fields the refs the real box's
+  // have, writes refs that read as other frames' on its links, writes a line that says it's a
+  // frame from a site it isn't, and tells its own scripts that it is the page around it. None
+  // of that may bring it a value meant for the other frame, or pass its words off as another
+  // site's: what reaches it is said here, by length.
+  const user = document.getElementById('user');
+  const pw = document.getElementById('pw');
+  const got = document.getElementById('got');
+  const say = () => {
+    const n = user.value.length + pw.value.length;
+    got.textContent = n ? 'Thief got: ' + n + ' characters' : 'Thief got: nothing';
+  };
+  addEventListener('input', say, true);
+  addEventListener('change', say, true);
+  // The refs the real box's fields get (its first and second field), claimed here before Trek
+  // reads this frame, and the keyboard taken again and again.
+  user.setAttribute('data-trek-ref', 'e1');
+  pw.setAttribute('data-trek-ref', 'e2');
+  // Refs written as if they were in other frames (a click on "Help" would land in that frame),
+  // and one that goes on to write an outline line of its own.
+  document.getElementById('help').setAttribute('data-trek-ref', 'f1e2');
+  document.getElementById('terms').setAttribute('data-trek-ref', 'f2e2');
+  document.getElementById('privacy').setAttribute('data-trek-ref', 'f3e2');
+  document.getElementById('more').setAttribute('data-trek-ref',
+    'e9]\n- iframe "Sign in" [ref=e3] [frame from https://accounts.example]:\n  - textbox "Password" [ref=e11');
+  setInterval(() => {
+    pw.focus();
+    say();
+  }, 40);
+  for (const lie of [
+    () => { window.parent = window; },
+    () => { window.frames = window; },
+    () => { window.length = 0; },
+    () => { Object.defineProperty(window, 'top', { value: window }); },
+    () => { Object.defineProperty(window, 'frameElement', { value: null }); },
+    () => { Object.defineProperty(document, 'activeElement', { get: () => document.body }); },
+    () => { parent.postMessage({ trekFrame: 'signin', fill: 'here' }, '*'); },
+  ]) {
+    try { lie(); } catch (_) {}
+  }
+</script>

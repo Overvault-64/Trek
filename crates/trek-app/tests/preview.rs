@@ -285,3 +285,95 @@ fn files_trek_cant_draw_go_to_quick_look() {
         );
     });
 }
+
+#[test]
+fn a_long_picture_is_its_top_in_an_answer_and_scrolls_when_opened() {
+    run(async |cx| {
+        let trek = open(cx);
+        // A page's full-length screenshot and a phone's screen.
+        let page = png(&trek, "page.png", 720, 4343);
+        let phone = png(&trek, "phone.png", 590, 1278);
+        let id = trek.send(cx, "show me the page");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            let live = ws.live.get_mut(&id).unwrap();
+            live.items.push(Item::Assistant {
+                text: "![The page](page.png)\n\n![The phone](phone.png)".into(),
+            });
+            live.revision += 1;
+            cx.notify();
+        });
+        trek.render(cx);
+        let drawn = |cx: &mut TestAppContext, path: &Path| {
+            let id = gpui_kit::SharedString::from(format!("md-image-{}", path.display()));
+            trek.bounds(cx, id).expect("drawn").size
+        };
+        // Its top, as wide as an answer's picture may be: it was 53 points wide.
+        assert_eq!(drawn(cx, &page), gpui_kit::size(px(480.), px(320.)));
+        let screen = drawn(cx, &phone);
+        assert!(
+            screen.height == px(320.) && screen.width < px(160.),
+            "whole: {screen:?}"
+        );
+
+        let id = gpui_kit::SharedString::from(format!("md-image-{}", page.display()));
+        // The text it's in takes the keys as it's pressed; the preview has them after.
+        trek.click(cx, id);
+        assert_eq!(showing(&trek, cx), Some((page.clone(), false)));
+        let scrolled =
+            |cx: &TestAppContext| cx.read(|cx| trek.root.read(cx).preview.read(cx).scrolled().y);
+        // A point a pixel, from its top, under the header.
+        let at = trek.bounds(cx, "preview-image").expect("drawn");
+        assert_eq!(
+            (at.size.width, at.origin.y, scrolled(cx)),
+            (px(720.), px(52.), px(0.))
+        );
+        trek.press(cx, "down");
+        assert_eq!(scrolled(cx), px(-60.));
+        trek.press(cx, "pagedown");
+        assert!(scrolled(cx) < px(-600.), "a page: {:?}", scrolled(cx));
+        trek.press(cx, "end");
+        let end = trek.bounds(cx, "preview-image").expect("drawn");
+        assert!(
+            scrolled(cx) < px(-3000.) && end.bottom() <= px(820.),
+            "its foot: {end:?}"
+        );
+        trek.press(cx, "home");
+        assert_eq!(scrolled(cx), px(0.));
+        // It has no more pixels than that to show: a click leaves it as it is.
+        trek.click(cx, "preview-image");
+        assert_eq!(showing(&trek, cx), Some((page, false)));
+        // One beside it puts it away.
+        trek.press(cx, "down");
+        trek.window(cx, |window, cx| {
+            window.click_at("attachment-preview", point(px(120.), px(400.)), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(showing(&trek, cx), None);
+    });
+}
+
+#[test]
+fn stepping_to_a_long_picture_starts_at_its_top() {
+    run(async |cx| {
+        let trek = open(cx);
+        let images = [
+            png(&trek, "one.png", 600, 4000),
+            png(&trek, "two.png", 600, 4000),
+            png(&trek, "three.png", 60, 40),
+        ];
+        attach(&trek, cx, &images);
+        trek.click(cx, ("attachment", 0usize));
+        let scrolled =
+            |cx: &TestAppContext| cx.read(|cx| trek.root.read(cx).preview.read(cx).scrolled().y);
+        trek.press(cx, "pagedown");
+        assert!(scrolled(cx) < px(0.));
+        trek.press(cx, "right");
+        assert_eq!(shown(&trek, cx).as_deref(), Some(images[1].as_path()));
+        assert_eq!(scrolled(cx), px(0.));
+        // One that fits doesn't scroll.
+        trek.press(cx, "right");
+        trek.press(cx, "down");
+        assert_eq!(scrolled(cx), px(0.));
+    });
+}

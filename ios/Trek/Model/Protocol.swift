@@ -281,6 +281,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     var needsThread: String? = nil
     /// Follow-ups waiting to go, in order (`queue_action` changes them).
     var queued: [QueuedMessage]? = nil
+    /// What was sent into the running turn and waits there for the agent to read it.
+    var steers: [Steer]? = nil
     /// `background` in full: each task's last line, and whether it can be stopped.
     var backgroundTasks: [BackgroundTask]? = nil
     /// Its turn is over but it still waits on work it started: the Mac's sidebar keeps it at work
@@ -312,6 +314,8 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     /// It waits for a secret (`secret_answer`): the request, to give it from here. From a Trek
     /// that can't take one, what its `needs` says (`SecretWords.tidied`).
     var secret: SecretAsk? = nil
+    /// A server its agent called asks the person something first (`server_answer`).
+    var server: ServerAsk? = nil
 }
 
 /// The approval behind a row's `needs`.
@@ -917,6 +921,8 @@ nonisolated enum ServerMessage {
     case connections(re: String?, ConnectionsList)
     /// Every listed server (`connection_catalog`).
     case connectionCatalog(re: String?, ConnectionCatalog)
+    /// A sign-in's page to open here, or how it went (`phone_sign_in`).
+    case phoneSignIn(re: String?, PhoneSignInReply)
     case unknown(String)
 
     private struct Raw: Decodable {
@@ -1021,6 +1027,7 @@ nonisolated enum ServerMessage {
         case "bots": return .bots(re: r.re, try decoder.decode(BotsList.self, from: data))
         case "bot_check": return .botCheck(re: r.re, try decoder.decode(BotCheckReply.self, from: data))
         case "connections": return .connections(re: r.re, try decoder.decode(ConnectionsList.self, from: data))
+        case "phone_sign_in": return .phoneSignIn(re: r.re, try decoder.decode(PhoneSignInReply.self, from: data))
         case "connection_catalog": return .connectionCatalog(re: r.re, try decoder.decode(ConnectionCatalog.self, from: data))
         default: return .unknown(r.type)
         }
@@ -1064,6 +1071,8 @@ nonisolated enum AnswerResponse {
     /// A secret the agent asked for; nil declines. It goes only over an encrypted link
     /// (`HostLink.request`), and is never held for later.
     case secret(SecretValue?)
+    /// What was picked or filled in on a server's card, by the server's names; nil closes it.
+    case server([String: ServerValue]?)
 
     var json: [String: Any] {
         switch self {
@@ -1074,6 +1083,8 @@ nonisolated enum AnswerResponse {
             ["kind": "plan", "approve": approve, "feedback": feedback ?? NSNull()]
         case .secret(let value):
             value.map { ["kind": "secret", "value": $0.reveal()] } ?? ["kind": "secret"]
+        case .server(let answer):
+            answer.map { ["kind": "server", "answer": $0.mapValues(\.json)] } ?? ["kind": "server"]
         }
     }
 }
@@ -1127,12 +1138,14 @@ nonisolated enum ClientMessage {
     case useReset(creditId: String)
     /// `text`: the message as shown, so one that went out meanwhile isn't touched.
     case queueAction(threadId: String, index: Int, reset: Bool, text: String, edit: String?)
-    case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?)
+    /// `waiting`: one of the row's `steers`, by its text, rather than a queued one.
+    case queueSend(threadId: String, index: Int, text: String, waiting: Bool = false)
+    case attachment(threadId: String, itemId: String, index: Int, maxPx: Int?, long: LongPicture.Part? = nil)
     case backgroundOutput(threadId: String, taskId: String)
     case stopBackground(threadId: String, taskId: String)
     case icon(agent: String?, projectId: String?)
     /// One of a note's pictures (`attachments/…`), fitting `maxPx` a side.
-    case noteAsset(noteId: String, path: String, maxPx: Int?)
+    case noteAsset(noteId: String, path: String, maxPx: Int?, long: LongPicture.Part? = nil)
     /// Keep a photo (a base64 JPEG) with the notes; the Mac answers with its link.
     case addNoteImage(noteId: String, data: String, name: String?)
     /// `length` bytes from `offset` of a file kept with the notes (`attachments/…`), as it is.
@@ -1144,7 +1157,7 @@ nonisolated enum ClientMessage {
     case updatePhone(version: String?)
     /// A file the thread names (`media`): an image fitting `maxPx`, or `length` bytes of a video
     /// from `offset`.
-    case media(threadId: String, path: String, maxPx: Int?, offset: Int64, length: Int?)
+    case media(threadId: String, path: String, maxPx: Int?, offset: Int64, length: Int?, long: LongPicture.Part? = nil)
     /// What fills the thread's context window (`context_card`).
     case contextCard(threadId: String)
     /// Which files undoing, retrying or rewinding would put back (`turn_preview`).
@@ -1191,6 +1204,8 @@ nonisolated enum ClientMessage {
     /// Every listed server to add.
     case connectionCatalog
     case connectionAction(ConnectionAction)
+    /// A connection's sign-in on this device (ConnectionSignIn.swift).
+    case phoneSignIn(PhoneSignInStep)
     /// A listed server's logo, a bot's picture, one of Trek's characters (`icon`).
     case integrationIcon(integration: String?, bot: String?, pal: Int?)
 
@@ -1311,7 +1326,7 @@ nonisolated enum ClientMessage {
         case .updatePhone(let version):
             o = ["type": "update_phone"]
             if let version { o["version"] = version }
-        case .useReset, .queueAction, .attachment, .backgroundOutput, .stopBackground, .icon, .noteAsset, .addNoteImage, .noteFile,
+        case .useReset, .queueAction, .queueSend, .attachment, .backgroundOutput, .stopBackground, .icon, .noteAsset, .addNoteImage, .noteFile,
              .cardAction:
             o = parityJSON
         case .media, .contextCard, .turnPreview, .sendConsult:
@@ -1319,7 +1334,7 @@ nonisolated enum ClientMessage {
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             o = barsJSON
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction,
-             .integrationIcon:
+             .phoneSignIn, .integrationIcon:
             o = integrationsJSON
         }
         if let id { o["id"] = id }

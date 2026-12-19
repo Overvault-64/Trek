@@ -33,6 +33,9 @@ pub struct State {
     pub opened_day: Option<String>,
     /// The version that last ran here, for `app_updated`.
     pub last_version: Option<String>,
+    /// Whether Trek was already set up here at the first launch that kept these, for `install`.
+    /// The yes comes after the setup, so by the launch that tells the install it always is.
+    pub first_set_up_before: Option<bool>,
     /// Feature counts not sent yet, by day, then `kind:name`.
     pub counts: BTreeMap<String, BTreeMap<String, u32>>,
     /// The answer to "Share usage totals too?" (`Telemetry::totals_on`): tokens and their cost

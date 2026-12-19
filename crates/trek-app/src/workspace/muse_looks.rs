@@ -200,6 +200,7 @@ impl Workspace {
             Some(Prompt::Questions(_)) => Wait::Question,
             Some(Prompt::Plan(_)) => Wait::Plan,
             Some(Prompt::Secret { .. }) => Wait::Secret,
+            Some(Prompt::Server(_)) => Wait::Approval(None),
             None => Wait::Approval(
                 (card.call.as_ref()).and_then(|call| control::approval_for(call, &card.detail)),
             ),

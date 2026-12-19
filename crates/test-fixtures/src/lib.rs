@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+pub mod asking;
 pub mod fake_acp;
 pub mod fake_mcp;
 pub mod fixture;

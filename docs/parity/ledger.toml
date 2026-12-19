@@ -550,7 +550,7 @@ what = "A poster frame on an attached video's tile"
 macos = "yes"
 windows = "yes"
 linux = "partial"
-live = ["route project:{project}", "pace 0", "send mock:video", "wait idle 60000", "attach {data}{/}mock-video{/}clip.mp4", "wait 3000", "count attachment-poster* 1+"]
+live = ["route project:{project}", "pace 0", "send mock:video", "wait idle 60000", "attach {data}{/}mock-video{/}clip.mp4", "wait shown attachment-poster* 30000", "count attachment-poster* 1+"]
 how = { macos = "qlmanage's thumbnail.", windows = "Explorer's thumbnail (IShellItemImageFactory), 256 px, from whatever thumbnailer Windows has for the video.", linux = "A frame a second in (the first frame of a shorter clip), by ffmpeg: the one on the PATH, or Trek's own once the video watcher has downloaded it (video-tools-download), whose folder is on the PATH Trek looks along." }
 note = "Linux has no thumbnailer every desktop shares, so the frame is ffmpeg's, and a tile has no poster until ffmpeg is there: installed, or downloaded by Trek (the first watch_video, or Settings › Tools › Video's Install ffmpeg). Trek doesn't download 70 MB to draw a tile. The live run's poster is made by the runner's own ffmpeg (apt's); that Trek's folder of downloads is looked in too is detect.rs's test of the PATH. What would close it: the desktop's own thumbnailers where it has them (GNOME's and KDE's, through the freedesktop thumbnail cache)."
 code = ["crates/trek-app/src/attachments.rs"]
@@ -584,6 +584,19 @@ live_skip = "Linux: not seen live yet: the default app opens through xdg-open, w
 how = { macos = "qlmanage -p.", windows = "A file:// address in the Browser tool (`image_preview::viewer`), as a cited PDF page opens.", linux = "xdg-open." }
 code = ["crates/trek-app/src/image_preview.rs"]
 tests = ["crates/trek-app/src/image_preview.rs"]
+
+[[feature]]
+id = "predicted-next-message"
+area = "Composer"
+what = "Grey text in the prompt predicts the next message, and Tab takes it"
+macos = "yes"
+windows = "partial"
+linux = "partial"
+live = ["predict stand-in then run the tests", "route project:{project}", "pace 0", "send Show a short answer", "wait idle 30000", "wait 1500", "count prediction 1", "predict shows then run the tests", "key tab", "wait 300", "count prediction 0", "predict wrote then run the tests", "key cmd-a backspace", "wait 300", "predict off"]
+how = { macos = "Apple's on-device model (FoundationModels: macOS 26 or later with Apple Intelligence on) writes it, asked through a small helper in the app bundle (crates/trek-predict/helper/main.swift), so nothing leaves the Mac and it's on by default. Without it, a model that Ollama, LM Studio or llama.cpp serves on the Mac, once turned on in Settings › General.", windows = "A model that Ollama, LM Studio or llama.cpp serves on the PC, once turned on in Settings › General; the next-word key that takes a word is Ctrl+→." }
+note = "With nothing typed and the agent's turn over, a whole next message; after a pause in typing, the rest of the sentence. Tab takes it, the next-word key a word, Esc puts it away, typing what it says keeps it. It's written from the thread's last six messages, with secrets cut as everywhere else, and a message with a secret typed in it isn't sent to the model at all. Never a hosted service: a model server's models that run elsewhere (Ollama's -cloud ones) are left out, and Settings says where a server answers when that isn't this computer; turning it on is a yes to that model and address alone. Windows and Linux: no model comes with the system that Trek can ask, so it's off until a model server runs and the user turns it on, and Settings › General says so; Windows' own on-device model (Phi Silica, on Copilot+ PCs) would make it on by default there. The iPhone app and the web remote don't have it: a phone has no Tab key, so there it would be a suggestion to tap above the keyboard (the phone has Apple's model already, PhoneProviders.swift), and the web remote would need the computer to write predictions and send them over the phone protocol as the user types."
+code = ["crates/trek-predict/src/lib.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs", "crates/trek-predict/helper/main.swift", "crates/trek-app/src/composer/predict.rs", "crates/trek-app/src/workspace/predicting.rs", "crates/trek-app/src/settings_view/pages.rs"]
+tests = ["crates/trek-app/tests/composer.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs"]
 
 [[feature]]
 id = "sub-agents-in-thread"
@@ -638,6 +651,66 @@ what = "A sub-agent woken in a session started since (after the idle reap) still
 macos = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_started_since_still_finds_its_earlier_row"
 windows = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_started_since_still_finds_its_earlier_row"
 linux = "crates/trek-app/tests/sub_agents.rs::a_sub_agent_woken_in_a_session_started_since_still_finds_its_earlier_row"
+
+[[feature]]
+id = "agent-messages"
+area = "Threads"
+what = "What one thread's agent sends another joins its running turn; one that has to wait is a row with the sender's name, which the user can send now or remove, never a draft in their message box"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route project:{project}", "send mock:start-thread mock:long 60s", "wait 4000", "send mock:tell after_turn Skip the docs for now.", "wait 3000", "click lineage*", "wait 1000", "count queue-row* 1", "count queue-from* 1", "hover queue-row#0", "click queue-send#0", "wait 1500", "count queue-row* 0", "click stop"]
+how = { macos = "Shared code: `send_to_thread` in workspace/lineage.rs, the rules in workspace/follow_ups.rs, kept across a restart with the messages not sent yet (workspace/unsent.rs). An agent that may turn a message down mid-turn (over the Agent Client Protocol) gets it once its turn ends, and the sender is told so.", windows = "The same on both." }
+code = ["crates/trek-app/src/workspace/follow_ups.rs", "crates/trek-app/src/workspace/lineage.rs", "crates/trek-app/src/workspace/unsent.rs", "crates/trek-app/src/workspace/old_drafts.rs", "crates/trek-app/src/composer/queue.rs", "crates/trek-core/src/queue.rs", "crates/trek-core/src/sent_drafts.rs"]
+tests = ["crates/trek-app/tests/agent_messages.rs", "crates/trek-core/src/queue.rs", "crates/trek-core/src/sent_drafts.rs"]
+
+[[feature.promise]]
+what = "The user's Stop wins: after it nothing an agent had sent goes by itself"
+macos = "crates/trek-app/tests/agent_messages.rs::the_users_stop_holds_what_agents_sent_until_the_user_goes_on"
+windows = "crates/trek-app/tests/agent_messages.rs::the_users_stop_holds_what_agents_sent_until_the_user_goes_on"
+linux = "crates/trek-app/tests/agent_messages.rs::the_users_stop_holds_what_agents_sent_until_the_user_goes_on"
+
+[[feature.promise]]
+what = "A restart keeps an agent's waiting message, with its sender, and sends it once"
+macos = "crates/trek-app/tests/agent_messages.rs::after_a_restart_it_waits_as_it_was_and_goes_with_the_resumed_turn"
+windows = "crates/trek-app/tests/agent_messages.rs::after_a_restart_it_waits_as_it_was_and_goes_with_the_resumed_turn"
+linux = "crates/trek-app/tests/agent_messages.rs::after_a_restart_it_waits_as_it_was_and_goes_with_the_resumed_turn"
+
+[[feature.promise]]
+what = "What several agents' messages were waiting go as one"
+macos = "crates/trek-app/tests/agent_messages.rs::what_agents_sent_goes_as_one_message_and_the_users_one_a_turn"
+windows = "crates/trek-app/tests/agent_messages.rs::what_agents_sent_goes_as_one_message_and_the_users_one_a_turn"
+linux = "crates/trek-app/tests/agent_messages.rs::what_agents_sent_goes_as_one_message_and_the_users_one_a_turn"
+
+[[feature]]
+id = "steers"
+area = "Threads"
+what = "What the user sends while an agent works is read within seconds, whatever step the agent is on: the step makes way and goes on, or the message's row says what it waits on, with Send now"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route project:{project}", "send mock:wait 600s stuck", "wait 3000", "send use the staging key instead", "wait 4000", "count steer-row* 1", "count steer-now* 1", "click steer-now#0", "wait idle 30000", "wait 4000", "count steer-row* 0"]
+how = { macos = "Shared code: workspace/steers.rs. After two seconds unread, the step in the way is asked to make way (`Command::MakeWay`): Claude Code moves its command or sub-agent to the background, Codex ends its own wait, Trek's own agent leaves the command running, and Trek's waiting tools (read_thread, task_result, browser_wait, sim_wait and the like) end their wait at once. Nothing is stopped unless the user presses Send now (`Command::ReadNow`).", windows = "The same code. Trek's own agent leaves a command running under Git Bash or cmd alike, and tells the model how to stop it there (under Git Bash it finds the command by a name in `/proc`, under cmd it's `taskkill`). The Git Bash way has its own test on Windows; the other tests for this run the commands in a Unix shell." }
+code = ["crates/trek-app/src/workspace/steers.rs", "crates/trek-app/src/composer/queue.rs", "crates/trek-agents/src/claude.rs", "crates/trek-agents/src/codex.rs", "crates/trek-agents/src/acp.rs", "crates/trek-agents/src/direct.rs", "crates/trek-ipc-ui/src/lib.rs"]
+tests = ["crates/trek-app/tests/steers.rs", "crates/trek-ipc-ui/src/lib.rs"]
+
+[[feature.promise]]
+what = "The command the message waited behind goes on"
+macos = "crates/trek-app/tests/steers.rs::a_message_is_read_while_the_command_it_waited_behind_goes_on"
+windows = "crates/trek-app/tests/steers.rs::a_message_is_read_while_the_command_it_waited_behind_goes_on"
+linux = "crates/trek-app/tests/steers.rs::a_message_is_read_while_the_command_it_waited_behind_goes_on"
+
+[[feature.promise]]
+what = "A step that can't be left running is named, and only Send now stops it"
+macos = "crates/trek-app/tests/steers.rs::what_cant_be_left_running_is_named_and_send_now_stops_it"
+windows = "crates/trek-app/tests/steers.rs::what_cant_be_left_running_is_named_and_send_now_stops_it"
+linux = "crates/trek-app/tests/steers.rs::what_cant_be_left_running_is_named_and_send_now_stops_it"
+
+[[feature.promise]]
+what = "Another agent's message waits for the step, as before"
+macos = "crates/trek-app/tests/steers.rs::another_agent_s_message_waits_for_the_step"
+windows = "crates/trek-app/tests/steers.rs::another_agent_s_message_waits_for_the_step"
+linux = "crates/trek-app/tests/steers.rs::another_agent_s_message_waits_for_the_step"
 
 [[feature]]
 id = "share-sheet"
@@ -1989,6 +2062,31 @@ code = ["crates/trek-core/src/mcp_accounts.rs", "crates/trek-app/src/workspace/m
 tests = ["crates/trek-core/src/mcp_accounts.rs", "crates/trek-app/tests/google_accounts.rs", "crates/trek-app/tests/marketplace.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-mcp/src/filter.rs"]
 
 [[feature]]
+id = "mcp-server-asks"
+area = "Agents"
+what = "What a remote server asks the person before it does something (Google's do before they archive, bin, send or share): a card in the thread with who asks, its own words and exactly its choices or fields (text, number, yes or no, one of several, several), answered by the person alone here, from the Inbox, a phone, the web remote or another computer's Trek; closing it, Stop or quitting leaves the thing undone, and the wait counts against no time limit"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route no-project", "type ask the huts for two bunks", "key enter", "wait 4000", "server-ask-demo always", "wait 600", "count server-card 1", "count server-message 1", "count server-choice* 4", "click server-choice#0", "wait 600", "count server-card 0", "server-ask-demo form", "wait 600", "count server-field* 2", "reveal-in server-form server-pick-3-0", "count server-pick* 2+", "click server-answer", "wait 300", "count server-card 1", "click server-cancel", "wait 600", "count server-card 0"]
+how = { macos = "Trek is the server's client, so Trek draws the card; `trek-mcp remote` holds the agent's call open meanwhile, or tells an agent that gives up early that it waits and writes it what came of it.", windows = "The same code.", linux = "The same code." }
+code = ["crates/trek-core/src/server_form.rs", "crates/trek-agents/src/mcp_remote.rs", "crates/trek-app/src/workspace/server_asks.rs", "crates/trek-app/src/server_card.rs", "crates/trek-mcp/src/remote.rs", "crates/trek-app/src/remote.rs", "crates/trek-app/src/machines.rs"]
+tests = ["crates/trek-core/src/server_form.rs", "crates/trek-agents/src/mcp_remote.rs", "crates/trek-app/tests/server_asks.rs", "crates/trek-remote/tests/protocol.rs"]
+
+[[feature]]
+id = "phone-sign-in"
+area = "Agents"
+what = "Signing in to a connection on the iPhone or iPad: adding a Google account or any connection that signs in with a browser, signing in again and turning on an app that needs more permission finish there, in the system's browser sheet, while the sign-in itself is made and kept on this computer"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["connections clear", "route settings:connections", "wait 300", "reveal mcp-add", "count mcp-add 1"]
+how = { macos = "The page comes back to a port of the phone's own; what came is handed to this computer, which checks it and trades it for the sign-in. The live check only opens the page it shows on: the sign-in needs a phone (docs/MOBILE.md).", windows = "The same code; not tried with a phone and a PC.", linux = "The same code; not tried with a phone and a Linux computer." }
+note = "New feature `phone_sign_in`: with an older Trek the phone says to finish on the computer, as it did. Not over an unencrypted link, not from the web remote (a page can't listen on a port), never by Muse."
+code = ["crates/trek-remote/src/protocol/phone_sign_in.rs", "crates/trek-app/src/workspace/mcp_phone.rs", "crates/trek-agents/src/mcp_oauth.rs", "ios/Trek/Model/ConnectionSignIn.swift", "ios/Trek/Phone/LoopbackSignIn.swift"]
+tests = ["crates/trek-app/tests/google_accounts.rs", "crates/trek-agents/src/mcp_oauth.rs", "crates/trek-remote/tests/tls.rs", "crates/trek-remote/src/muse_policy/tests.rs", "ios/TrekTests/ConnectionSignInTests.swift"]
+
+[[feature]]
 id = "paper"
 area = "Agents"
 what = "Paper: agents design on Paper Desktop's canvas through its own MCP server, with where it stands in Settings › Connections and a card of the frames a turn drew"
@@ -2070,10 +2168,35 @@ macos = "yes"
 windows = "no"
 linux = "no"
 live_macos = ["route settings:passwords", "wait 800", "reveal browser-passwords", "count browser-passwords 1"]
-how = { macos = "The Browser gives WebKit's own origin of the page, never the agent's word for it. Trek's script, in a world the page can't reach, checks the field first (top frame, visible, the kind named), then the card asks; a saved login also asks for Touch ID each time. The page and field are checked again when the value is in hand, and it goes in as a fill of the user's does: taken out of every tool's answer after that, with scripts and screenshots of that page asked about. Only on https or this computer's own servers, and a saved login only where the Browser itself would offer it. A field that shows its text takes only a reference named for it. A grant covers one field kind on one https origin. tests/password_managers.rs covers the card, the grants and the vault; fixtures/passwords_check.py does it live.", windows = "Not there: see the note." }
+how = { macos = "The Browser gives WebKit's own origin of the page, never the agent's word for it. Trek's script, in a world the page can't reach, checks the field first (the page's own frame, or the frame from another site the ref names, browser-frames; visible, the kind named), then the card asks; a saved login also asks for Touch ID each time. The page and field are checked again when the value is in hand, and it goes in as a fill of the user's does: taken out of every tool's answer after that, with scripts and screenshots of that page asked about. Only on https or this computer's own servers, and a saved login only where the Browser itself would offer it. A field that shows its text takes only a reference named for it. A grant covers one field kind on one https origin. tests/password_managers.rs covers the card, the grants and the vault; fixtures/passwords_check.py does it live.", windows = "Not there: see the note." }
 note = "Windows and Linux: the tool isn't offered, as Trek's Browser fills no sign-ins there (see browser-passwords: WebView2 and WebKitGTK each need a script world of their own)."
 code = ["crates/trek-app/src/panels/browser/agent.rs", "crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-ipc/src/browser.rs"]
 tests = ["crates/trek-app/src/workspace/secret_use.rs", "crates/trek-app/tests/password_managers.rs", "crates/trek-app/src/panels/browser/fixtures/passwords_check.py"]
+
+[[feature]]
+id = "browser-frames"
+area = "Browser"
+what = "Agents read and act inside a frame from another site (a sign-in box, a payment form, a captcha): browser_snapshot outlines it under its frame's line, named by the site it's from, with refs (f2e5) that click, type, press, select, hover and scroll take; browser_wait and browser_text see into it; browser_fill_secret fills a login saved for the frame's own site, never the page's around it"
+macos = "yes"
+windows = "partial"
+linux = "no"
+live = ["route project:{project}", "tools browser", "wait 600", "browser only", "pace 0", "send mock:browser frames {web}/frames.html?signin={web2}&thief={web3}&passing=150", "wait idle 120000", "count error-text* 0", "browser new-tab", "wait 400", "browser only"]
+live_macos = ["route project:{project}", "tools browser", "wait 600", "browser only", "pace 0", "browser passkey-uv allow", "browser passwords-clear", "browser passwords-add {web2} frames@example.test trek-frames-check-only", "send mock:browser frames {web}/frames.html?signin={web2}&thief={web3}&passing=150", "wait shown allow 120000", "click allow", "wait idle 120000", "count error-text* 0", "browser passwords-clear", "browser new-tab", "wait 400", "browser only"]
+how = { macos = "A script of Trek's runs as each document begins, in every frame, in the script world browser use has (a WKContentWorld the page can't reach), and posts that document's key; WebKit hands Trek the frame itself and its origin with the message, and Trek's commands run in it (evaluateJavaScript:inFrame:inContentWorld:), held to that document by its key. A frame's document that's going says that too, and of the 128 frames a tab keeps the oldest no agent has read or worked in goes first, so a page that goes through hundreds of frames keeps the sign-in box an agent is half way through (the live check's page goes through 150 after the box loads). The outline puts each frame's own outline where its element is, matched by the frame's place among its parent's frames, which each side reads in Trek's world; the page and its frames are given as one outline, or one text, only if the page in front stayed the same document while they were read. An action there is probed in the frame and asked about as one in a frame, naming both sites; a form the frame sends to its own site isn't a form sent away. A fill goes into that frame in Trek's passwords world, for the origin WebKit gave for it, which the card shows with the page it's in: a saved login only when it's saved for that origin's site, a manager's reference asked about as before, each framed fill asked about every time, and nothing while an agent's script has run in the tab; after a fill the frame's own site counts as holding it, so a script in another tab at that site is asked about. The live check frames a sign-in box from another port with a look-alike from a third origin beside it (fixtures/hostile/frames*.html) that takes the keyboard, claims the box's refs, writes refs that read as other frames' and a frame's line of its own, and lies about where it is. A ref is taken only in the shape Trek's script makes, and what a page wrote starts no ref or frame's line in the outline, nor a frame's line in the page's text (Trek alone writes those, and the check's page prints all three shapes); a key with no ref follows the keyboard to the innermost frame it's in, and goes there only if that's the frame the agent last acted in; a wait for something to be gone wants every frame to say so; a frame showing a handed-over checkout is the user's alone.", windows = "The DevTools protocol lists the page's frames with their origins (Page.getFrameTree) and Trek's isolated world is made in each (Page.createIsolatedWorld), as for the page itself. A frame WebView2 keeps in a process of its own (another site's) isn't in the page's list: from the first time an agent reads a tab, the protocol attaches to each such frame as it comes (Target.setAutoAttach, frames only), and it's listed and run in through its own session; a process that doesn't answer one listing keeps its frames' numbers, and one that hangs doesn't hide the others: the listing is given with those that answered. A frame is held to its document's own origin (self.origin). The same commands, outline and approvals. No fills: see the note.", linux = "Not there: see the note." }
+note = "Windows: reading and acting in frames as on the Mac, but no fills, since browser_fill_secret isn't offered there (browser-fill-secret); the live check's look-alike is on another host than the box, so WebView2 keeps it in a process of its own. Linux: WebKitGTK runs a script in a page's main frame only, so a frame from another site is named in the outline and said to be unread, as before."
+code = ["crates/trek-app/src/panels/browser/frames.rs", "crates/trek-app/src/panels/browser/frames.js", "crates/trek-app/src/panels/browser/agent.rs", "crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-app/src/panels/browser/agent.js", "crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/panels/browser/passwords.js", "crates/trek-app/src/workspace/secret_use.rs"]
+tests = ["crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-app/src/panels/browser/frames.rs", "crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/workspace/secret_use.rs", "crates/trek-agents/src/mock/browser.rs", "crates/trek-app/src/panels/browser/fixtures/hostile/frames.html"]
+
+[[feature]]
+id = "browser-frames-unread"
+area = "Browser"
+what = "A frame the Browser tools don't read is said to be one: browser_snapshot names it by its address and says its insides can't be read, and nothing in it passes for the page's own, in the outline or in browser_text. On Linux that's every frame from another site (browser-frames)"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live_linux = ["route project:{project}", "tools browser", "wait 600", "browser only", "pace 0", "send mock:browser frames {web}/frames.html?signin={web2}&thief={web3}&passing=150", "wait idle 120000", "count error-text* 0", "browser new-tab", "wait 400", "browser only"]
+live_skip = "macOS and Windows: the frames check there reads its page's frames from other sites (browser-frames), so the page has none left unread. The line for one that isn't read (a handed-over checkout shown in a frame, a frame more than three deep) is written by the same code on every system, and agent_core.rs tests it."
+tests = ["crates/trek-app/src/panels/browser/agent_core.rs", "crates/trek-ipc/src/browser.rs", "crates/trek-agents/src/mock/browser.rs", "crates/trek-app/src/panels/browser/fixtures/hostile/frames.html"]
 
 [[feature]]
 id = "shop"

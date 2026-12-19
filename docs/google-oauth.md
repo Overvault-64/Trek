@@ -61,6 +61,44 @@ organisations that let in only their own apps.
 - Its line says "Not signed in yet" with **Sign in** and **Remove**. One whose sign-in ended
   still goes to agents: its calls say to sign in again.
 
+## Google's own question
+
+Google's Workspace servers stop some calls and ask the person themselves, through the app that
+made the call: archiving, binning, deleting an event, sending to or inviting anyone new, and more
+([Google's page](https://developers.google.com/workspace/guides/mcp-elicitation)). It's the MCP
+specification's form elicitation of 2026-07-28. A client that doesn't say it can show one gets
+HTTP 400 and -32021, which is all Trek got until 0.4.82.
+
+- **Who is told that Trek can.** `trek_agents::mcp_remote` calls a server as it always did. Only one
+  that answers -32021, or whose refusal names the newer protocol, gets the call again in that
+  protocol, with `elicitation` in the request's own `_meta`; that's remembered for the server. Any
+  other sees no difference. Trek's own reading (tools, checks, events) never says somebody is there.
+- **The card** (`server_card.rs`) has the connection and its account, the server's message as plain
+  text, and the choices or fields that came, no others. Text, numbers, yes or no, one of several and
+  several of several are drawn. Trek refuses, in words, a form it can't draw whole, one that asks
+  for a password or key, and one that wants a page opened.
+- **The answer is the person's** (`workspace/server_asks.rs`): the card here, or a paired device's
+  ([MOBILE.md](MOBILE.md), "What a server asks"). Full access, rules, bots, other threads and tools
+  have no way to it. Trek's own approval comes first, as before; both can come for one call.
+- **Always allow** is kept at Google, not in Trek. Trek's setting for what a phone may allow holds
+  for it too. A yes-or-no field that lasts counts as one, and is never filled in.
+- **A yes is for what was read.** Every question has a random id, never used again, so a card left
+  up on another device can't answer a later one. It's for the account the card named, too: signed
+  in to another while it waited, nothing is sent and the agent is told why.
+- **A yes** sends the same call again, to the letter, with Google's `requestState` untouched, once.
+  A line that drops after that is told as unsure, never tried again. A question that ran out (Google
+  keeps one for 7 days) or a changed call is asked anew.
+- **A no**, a closed card, a typed reply, Stop, a deleted thread or a quit: nothing is done, and the
+  agent is told so.
+- **Waiting** is in nobody's timeout. Claude Code, Codex and Direct wait for as long as it takes.
+  An agent that can't be told to wait (those over ACP) hears after 45 seconds that the person is
+  being asked; the card stays, and Trek makes the call after the yes and writes to the thread what
+  came of it.
+
+Two limits: arguments a tool marks `x-mcp-header` aren't mirrored into headers (none of Google's is),
+and a remote server with no sign-in that Trek hands straight to an agent asks through that agent, if
+the agent can.
+
 ## The client
 
 - Google Cloud project **Trek ADE** (`trek-desktop-app`, number 794610601631), owned by the

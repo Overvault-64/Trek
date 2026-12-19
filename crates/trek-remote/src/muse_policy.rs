@@ -201,6 +201,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 item_id: _,
                 index: _,
                 max_px: _,
+                long: _,
             } = req;
             thread(Tap, thread_id)
         }
@@ -209,6 +210,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 thread_id,
                 path: _,
                 max_px: _,
+                long: _,
                 offset: _,
                 length: _,
             } = req;
@@ -347,6 +349,10 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 QueueAction::Remove => Everyday,
                 // The person's own words made into others, and sent as theirs.
                 QueueAction::Edit { text: _ } => message,
+                // What waits for the turn's end sent into it.
+                QueueAction::Send => message,
+                // As that, and it may stop what the agent is on.
+                QueueAction::ReadNow => message,
             };
             thread(class, thread_id)
         }
@@ -368,6 +374,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 } => Tap,
                 // It's typed only into Trek.
                 AnswerResponse::Secret { value: _ } => Never,
+                // A server asks the person, by name: nobody answers it for them.
+                AnswerResponse::Server { answer: _ } => Never,
             };
             thread(class, thread_id)
         }
@@ -575,6 +583,17 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             | ConnectionActionRequest::AccountSignIn { name: _ }
             | ConnectionActionRequest::CheckAccount { name: _ }
             | ConnectionActionRequest::RemoveAccount { name: _ } => Tap,
+        }),
+        // A phone's own: the page's address and what the person's browser came back with would be
+        // in Muse's hands. Its own way to an account is `AddAccount`, with their yes.
+        HostRequest::PhoneSignIn { req, reply: _ } => trek(match req {
+            PhoneSignInRequest::Begin { ask: _ }
+            | PhoneSignInRequest::AnotherPort { attempt: _ }
+            | PhoneSignInRequest::Finish {
+                attempt: _,
+                answer: _,
+            }
+            | PhoneSignInRequest::Cancel { attempt: _ } => Never,
         }),
     }
 }

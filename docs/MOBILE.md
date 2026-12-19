@@ -246,7 +246,7 @@ Both may carry `features`, the optional requests this Mac serves; a phone offers
 listed, so an older Mac (no list) simply doesn't show them. The protocol version stays 1:
 
 ```json
-{"type":"welcome","re":"1","protocol":1,"host":{…},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files"]}
+{"type":"welcome","re":"1","protocol":1,"host":{…},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","queue_send","long_pictures"]}
 ```
 
 | Feature | What it adds |
@@ -259,7 +259,9 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `regenerate_title` | `thread_action` `regenerate_title` |
 | `use_reset` | `use_reset`: spend a Codex rate-limit reset |
 | `queue_action` | change or drop a queued follow-up (rows carry `queued`) |
+| `queue_send` | `queue_action` `send`, and who sent a queued message (`queued[].from`) |
 | `attachment` | `attachment`: a message's images |
+| `long_pictures` | `long` on `attachment`, `note_asset` and `media`: the part of a long picture to send |
 | `background` | `background_output` and `stop_background` (rows carry `background_tasks`) |
 | `icon` | `icon`: an added agent's or a project's icon |
 | `basecamp_v2` | `basecamp` carries `totals`, `chart`, `projects`, `models` and `review[].needs_you` |
@@ -278,7 +280,9 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `side_chat` | `side_chat`: a thread's side chat found, or one started beside it (the phone's `/side`) |
 | `sub_agent_view` | tool items' `sub_agent`, at-work rows' `call_id`, and `sub_agent` / `sub_agent_action`: a sub-agent opened from its row, stopped and sent a message |
 | `secret_answer` | a row's `secret` while its thread waits for a secret, and `answer` with a `secret` response: another computer's Trek gives it (0.4.68; see "A secret from another computer") |
+| `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
+| `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -618,6 +622,9 @@ All are acknowledged with `{"type":"ack","re":"<id>"}` or answered with an `erro
 - `answer` with `{"kind":"secret","value":"…"}` (feature `secret_answer`, Trek 0.4.68) gives a
   secret the thread's agent asked for; without `value` it declines. See "A secret from another
   computer" below.
+- `answer` with `{"kind":"server","answer":{…}}` (feature `server_answer`, Trek 0.4.82) answers what
+  a remote server asks; without `answer` the card is closed and nothing is done. See "What a server
+  asks" below.
 - `send.mode`: `steer` (inject into the running turn) · `queue` (deliver after it). On an idle thread
   both just start a turn. The Mac's own follow-up setting applies when omitted.
 - Trek's own commands work in `send` as typed on the Mac (`/permissions edits`, `/usage`, `/context`,
@@ -784,7 +791,7 @@ each model it used, so they may add up to more than `totals.threads`.
 
 A note's pictures are files in `notes/attachments/`, linked as `![alt](attachments/<name>)`
 (`trek_core::notes::add_image`). With `note_images`, `note_asset` sends one as a JPEG fitting
-`max_px` (2048 at most), as `attachment` does a message's; only `attachments/<name>` (or
+`max_px` (2048 at most), as `attachment` does a message's (and, with `long`, a long one); only `attachments/<name>` (or
 `./attachments/<name>`) is served: an absolute path, `..`, a subfolder or a symlink out of the
 folder is `bad_request`. `add_note_image` keeps a photo (JPEG or PNG, base64, 10 MB at most) there
 and answers with its link and the line to put in the note; the note itself is the phone's to save.
@@ -927,12 +934,29 @@ turn runs (they go one a finished turn), then those waiting for a usage limit to
 (`reset: true`). Text is cut at 16 KiB. The phone drops one (`remove`: it comes back in
 `ack.text`, for the composer, as the Mac's ✕ hands it back to its own) or changes its words in
 place (`edit`; its photos stay). `index` counts among those with the same `reset`, and `text` is
-the message as shown: if the queue moved on meanwhile, `conflict`.
+the message as shown: if the queue moved on meanwhile, `conflict`. With `queue_send`, `send` sends
+one now: into the running turn, or as a turn of its own (`conflict` with the reason when it can't
+go yet, as for one that waits for a limit). A message another thread's agent sent carries that
+thread's name in `from`: it can be sent or removed but not edited, and its text doesn't come back,
+since it was never the user's draft.
 
 ```json
-row: "queued":[{"text":"then write the docs"},{"text":"","images":1},{"text":"carry on","reset":true}]
+row: "queued":[{"text":"then write the docs"},{"text":"","images":1},{"text":"leave the release script","from":"Plan the release"},{"text":"carry on","reset":true}]
+{"type":"queue_action","id":"1","thread_id":"t","index":2,"text":"leave the release script","action":{"kind":"send"}}   → ack
 {"type":"queue_action","id":"2","thread_id":"t","index":0,"text":"then write the docs","action":{"kind":"remove"}}   → {"type":"ack","re":"2","text":"then write the docs"}
 {"type":"queue_action","id":"3","thread_id":"t","index":0,"reset":true,"text":"carry on","action":{"kind":"edit","text":"carry on, then stop"}}  → ack
+```
+
+What was sent *into* a running turn is in the transcript already, and rides in the row's `steers`
+while it waits there to be read: from two seconds after it was sent, until a moment after the
+agent has read it (`read: true`). `says` is what to show, in words ("Waiting for gh run watch 4711
+to finish", "Read at its next step", "Read"). With `send_now`, `queue_action` `read_now` (by `text`;
+`index` says nothing) stops the step it waits behind if that can't be left running, so that it's
+read now; `conflict` if it's been read already. A computer on an older Trek sends none.
+
+```json
+row: "steers":[{"text":"use the staging key instead","says":"Waiting for linear wait_for_issue to finish","send_now":true}]
+{"type":"queue_action","id":"4","thread_id":"t","index":0,"text":"use the staging key instead","action":{"kind":"read_now"}}  → ack
 ```
 
 **`attachment`**: a message's images (a `user` item's `images` is how many), one at a time, as a
@@ -940,9 +964,21 @@ JPEG that fits in `max_px` a side (2048 at most, the default) and ~3 MB (a bigge
 smaller); transparency goes on white. The phone asks for thumbnails at 480 and for its full-screen
 view at 2048, and keeps them in memory.
 
+A **long picture** (over 2.6 times as tall as it's wide, and 240 pixels across or more: a page's
+full-length screenshot, not a phone's screen) fitted in a square is too narrow to read. `long` beside
+`max_px`, here and in `note_asset` and `media`, says which part of one to send, and `max_px` is then
+the most it may be **wide**: `top` is its top, as tall as it's wide, with `cut: true` in the reply
+(what a thread and a note show); `whole` is all of it, at most 16,000 pixels tall, 12 million in all
+and ~3 MB (what the full-screen view scrolls through), compressed harder before it's made narrower.
+Any other picture comes as without it. A Mac from before `long` ignores it and sends the picture
+fitted, and a phone from before it doesn't ask. The web remote asks for it, and draws a long picture as
+one, only where `long_pictures` is served.
+
 ```json
 {"type":"attachment","id":"4","thread_id":"t","item_id":"i12","index":0,"max_px":480}
 {"type":"attachment","re":"4","thread_id":"t","item_id":"i12","index":0,"mime":"image/jpeg","data":"/9j/…","width":480,"height":160}
+{"type":"attachment","id":"5","thread_id":"t","item_id":"i12","index":1,"max_px":480,"long":"top"}
+{"type":"attachment","re":"5","thread_id":"t","item_id":"i12","index":1,"mime":"image/jpeg","data":"/9j/…","width":480,"height":480,"cut":true}
 ```
 
 **`background`**: what a thread's agent runs in the background, in full in its row
@@ -1009,7 +1045,7 @@ or relative to the thread's folder, as the link writes it (`file://` and `%20` a
 links). Any other file is refused, however it's spelled (`..`, a symlink, `/etc/hosts`): `not_found`
 "That file isn't part of this thread". An image (png, jpeg, gif, webp, heic, tiff, bmp, by
 extension or bytes) asked for with `max_px` comes back whole in one reply as a JPEG that fits in
-`max_px` a side (64 to 2048) and ~3 MB, with `width`/`height`, `offset` 0 and `total` the bytes
+`max_px` a side (64 to 2048; a long one's part with `long`, as `attachment`) and ~3 MB, with `width`/`height`, `offset` 0 and `total` the bytes
 sent; one the Mac can't decode (HEIC) comes as it is, in pieces. Anything else comes in raw
 pieces, as `note_file`: `length` from `offset` (1 MiB at most, and when missing), `total` the
 file's size, `mime` from the extension (`video/mp4`, `video/quicktime`, `image/png`, …); the phone
@@ -1123,6 +1159,37 @@ are, and over its parent's when a sub-agent asks:
 The web remote has the same card (`js/secret.js`, `js/secret-words.js`). Its connection is as well
 protected: WebTransport over TLS, pinned to the computer's certificate, never unencrypted. A page
 isn't stopped half a minute after it's left, so there what was typed is cleared after two minutes.
+
+**What a server asks** (feature `server_answer`, Trek 0.4.82). A remote MCP server may ask the
+person before it does what an agent called it for: Google's do, before they bin, send or share
+([google-oauth.md](google-oauth.md#googles-own-question)). While one waits, the thread's row has
+`server`: the request and the form as it came, read once by the computer (`trek_core::server_form`).
+
+```json
+{"id":"01J…","title":"Tidy the inbox","needs":{"kind":"question","text":"Gmail asks before “trash thread”. Answer it on this Mac."},"server":{"request_id":"trek-server-ask-5b0c…","lasting":false,"form":{"from":"Gmail","account":"maya@example.com","tool":"trash_thread","label":"trash thread","message":"Move “Hut newsletter” to the bin?","fields":[{"key":"approval_choice","title":"Allow Trek to use trash_thread?","required":true,"kind":"choice","choices":[{"value":"ALLOW_ONCE","title":"Allow once"},{"value":"DENY_ONCE","title":"Don't allow","no":true}]}]}}}
+{"type":"answer","id":"23","thread_id":"01J…","request_id":"trek-server-ask-5b0c…","response":{"kind":"server","answer":{"approval_choice":"ALLOW_ONCE"}}}
+{"type":"answer","id":"24","thread_id":"01J…","request_id":"trek-server-ask-5b0c…","response":{"kind":"server"}}
+```
+
+- A `request_id` is random and never used again, not even after the computer's Trek starts anew: a
+  card that was left up can't answer another question.
+- A field's `kind` is `text` (with a `format`: `email`, `uri`, `date`, `date-time`), `number`
+  (`whole`), `yes_no`, `choice` or `several`; `choices` have `lasting` where the server would keep
+  it for later and `no` where it says no. A form with one choice alone is a row of buttons.
+- A `yes_no` with `lasting` is kept when it's yes ("Always allow this tool"). What lasts has no
+  `default`: the person picks it, and where the server suggested it, they have to say which.
+- A card that has been up for less than 0.4 s takes no tap: it may be meant for the one before.
+- `message` is someone else's words: shown plain, never as Markdown, with nothing in it that acts.
+- `lasting` on the request says whether an "always" may be picked from here: the same setting that
+  lets a phone allow for a whole session (Settings › Phone). On the iPhone it also wants Face ID.
+- The computer checks every answer against the form again: `bad_request` says which field is wrong,
+  and the card stays; `conflict` once it's answered. No other kind of `answer` is taken for it.
+- A client that doesn't know `server`, or one of its fields, has the request's notice, which says
+  to answer on the computer. So does every client when the form is too big for a row (48 KB).
+- An answer goes now or not at all; none is queued for when the computer is back.
+
+On the iPhone: `Model/ServerAsk.swift`, `Model/AppModel+ServerAsks.swift`, `Views/ServerAskCard.swift`.
+In the web remote: `js/server-ask.js`, `js/server-words.js`.
 
 **`turn_preview`**: what the Mac's confirmation before an `undo`, `retry` or `rewind` says, for the
 same `item_id` `turn_action` would take (a turn's end, or for `rewind` one of the user's
@@ -1397,8 +1464,9 @@ lists each with its `state` (`connected` · `off` · `checking` · `signing_in` 
 `cancel`, `sign_out`, `add_key` with where the key comes `from`, or `none`), and while it signs in
 `sign_in`: the page and, for a device-code sign-in (Microsoft 365), the `code` to enter there, which
 the phone shows and opens itself (the Mac doesn't open its browser for a sign-in a phone started).
-A browser sign-in (Google, Slack…) redirects to the Mac's loopback, which a phone can't deliver, so
-it carries no code: the Mac's browser has the page and the phone says to finish there.
+A browser sign-in (Google, Slack…) comes back to a loopback port: the phone's own with
+`phone_sign_in` (below), else the Mac's, whose browser has the page, and the phone says to finish
+there.
 `connection_catalog` is the catalog the Mac's Add sheet shows: `categories`, every `entry` with how
 it lets Trek in (`access.kind` `sign_in` · `open` · `token` · `own_client` · `device_code` · `cli`),
 (a server that works through a page in the computer's browser, Google Colab's, is a `cli` whose
@@ -1414,6 +1482,43 @@ one of them in without ever coming back to say so. While one waits or once it fa
 (or its `adding` row) has `other_client`: what to call starting it over as the other, "Sign in as
 Trek instead" or "Use your own client instead". The action `other_client` with that row's `key`
 does it: the wait is given up and the Mac's browser opens again at once. Absent, there's only one.
+
+**Signing in to a connection on the phone** (`phone_sign_in`). Every connection that signs in with
+a browser does it the same way (OAuth with PKCE, back to `http://127.0.0.1:<port>/callback`, RFC
+8252 §7.3), so the page can be opened on the device in the user's hand:
+
+1. `begin` carries a `connection_action` (`ask`) that may lead to a sign-in: `add`, `sign_in`,
+   `set_client`, `add_account`, `retry_account`, `other_client`, `account_sign_in`, and `set_on` /
+   `app_on` turning something on. The Mac does it, and answers with the `connections` and, when a sign-in started,
+   its `page`: an `attempt` number, the `url` to open, and the `redirect` it comes back to. No
+   `page`: none was needed, or it gives a code to enter (in the connections, as ever), or the server
+   is on the Mac itself, whose browser has it.
+2. The phone checks the page (https, and back to 127.0.0.1 with the `redirect` named), listens on
+   that port of its own, and opens the page in `ASWebAuthenticationSession`. The callback with this
+   sign-in's `state` is answered with a redirect to the app's scheme, which closes the sheet;
+   anything else gets a 404. A port that's taken there: `another_port`, answered as `begin` is, with
+   the sign-in started over at another.
+3. `finish` hands over the callback's query as it came. The Mac checks the `state` (and `iss`),
+   trades the code with the verifier only it has, and answers when that's done: the `connections`,
+   and `why` when it didn't go through, in the words its own page uses. Its sheet closed, or left for
+   five minutes: `cancel`.
+
+The verifier, the client's secret and the sign-in never leave the Mac; the phone keeps nothing, and
+the page's address and what came back are `Secret`s, in no log on either end. Only a device paired
+over TLS can ask (a plain link or the web remote isn't told of the feature, and is refused), Muse
+never (`muse_policy`), and the page goes only to the phone that asked: everyone else sees "Signing
+in on your iPhone or iPad". One sign-in at a time for a connection: one open in the Mac's browser is
+a `conflict`, one left on a phone gives way. An answer with another's `state`, a second answer or an
+attempt that's over is refused.
+
+```json
+{"type":"phone_sign_in","id":"6","step":"begin","ask":{"action":"add_account","group":"google"}}
+  → {"type":"phone_sign_in","re":"6","connections":{…},"page":{"attempt":12,"url":"https://accounts.google.com/…","redirect":"http://127.0.0.1:50123/callback"}}
+{"type":"phone_sign_in","id":"7","step":"finish","attempt":12,"answer":"code=…&state=…"}
+  → {"type":"phone_sign_in","re":"7","connections":{…}}
+{"type":"phone_sign_in","id":"8","step":"another_port","attempt":12}   → as begin
+{"type":"phone_sign_in","id":"9","step":"cancel","attempt":12}         → connections, no page
+```
 
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only
 over an encrypted link, are never held to send later, and are stored on the Mac alone: the phone
@@ -1606,7 +1711,7 @@ is the App Store's page for Trek. A nudge, not a lock: a browser may say it's an
   | The connection | `client.js` (dial every address at once, hello or pair, requests and replies, reconnecting) |
   | Storage | `store.js` (IndexedDB: the paired machines and their tokens) |
   | State | `model.js` (the app's state and what the computer says) |
-  | Screens | `screens.js`, `thread.js` and `items.js` (the screens), `secret.js` (a secret's card) |
+  | Screens | `screens.js`, `thread.js` and `items.js` (the screens), `secret.js` (a secret's card), `server-ask.js` (a server's question) |
   | Feature areas | `features/*.js`, each registered through `routes.js` |
 
 - **The demo.** `?demo` (or "Explore the demo") plays a pretend computer in the page
@@ -1755,6 +1860,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | Approval card (`live_footer`) | same | `RequestCards.swift` | |
 | A sub-agent's approval, question or plan on its parent (`live_footer`, `sub_agent_asking`) | same | `Thread/SubAgents.swift` SubAgentAskLine, `Model/SubAgentAsk.swift` | The sub-agent's own card over the parent's composer, under "Sub-agent “…” is asking" and Open it; the answer goes to the sub-agent's thread. The same card as the thread's own: the destructive-command warning, Face ID before Allow for this session. A secret's card too. |
 | A secret's card (`secret_card`) | same | `SecretCard.swift`, `Model/SecretEntry.swift` | In the notice's place, the thread's own or its sub-agent's. See "A secret from another computer". |
+| What a remote server asks (`server_card.rs`) | same | `ServerAskCard.swift`, `Model/ServerAsk.swift` | Its words and its own choices, in the notice's place. See "What a server asks". |
 | Question card (`question_card`) | same | RequestCards QuestionCard, `AnswerField.swift` | A secret answer is masked as it's typed (an eye to check it) and in the transcript after. |
 | Plan card (`plan_card`) | same | RequestCards PlanCard | |
 | Working bar and live group (`working_bar.rs`, `activity.rs`) | reduced | WorkingLine, WorkingFooter | One "doing now" line. |

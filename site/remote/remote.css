@@ -1262,6 +1262,33 @@ textarea.input {
   color: var(--caution);
 }
 
+/* What a remote server asks before it does something: its words, and the choices that came. */
+.card.server p {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.card.server pre.detail {
+  max-height: 180px;
+  white-space: pre-wrap;
+}
+
+.server-field {
+  margin-bottom: 10px;
+}
+
+.server-name {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow-wrap: anywhere;
+}
+
+.card.server p.server-kept {
+  margin: 8px 0 0;
+}
+
 .pinned-ask {
   margin: 0 0 8px;
   max-height: 46vh;

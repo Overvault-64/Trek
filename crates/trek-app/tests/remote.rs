@@ -1907,6 +1907,7 @@ fn a_note_s_pictures_go_to_the_phone_and_its_photos_come_back() {
                 note_id: note_id.into(),
                 path: path.into(),
                 max_px: Some(64),
+                long: None,
             };
             move |reply| tr::HostRequest::NoteAsset { req, reply }
         };
@@ -3694,9 +3695,12 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
         trek.wait_done(cx, &id, RunState::Idle).await;
         trek.update(cx, |ws, _| {
             let live = ws.live.get_mut(&id).unwrap();
-            live.queued.push(("then write the docs".into(), vec![]));
             live.queued
-                .push(("and open a PR".into(), vec!["/tmp/shot.png".into()]));
+                .push(trek_core::queue::Queued::new("then write the docs", vec![]));
+            live.queued.push(trek_core::queue::Queued::new(
+                "and open a PR",
+                vec!["/tmp/shot.png".into()],
+            ));
             let mut pause = trek_core::limit::Pause::new(
                 "limit".into(),
                 Some(ws.now() + 60_000),
@@ -3704,10 +3708,9 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
                 0,
                 true,
             );
-            pause.queued.push(trek_core::limit::Queued {
-                text: "carry on".into(),
-                images: vec![],
-            });
+            pause
+                .queued
+                .push(trek_core::limit::Queued::new("carry on", vec![]));
             ws.threads.iter_mut().find(|t| t.id == id).unwrap().paused = Some(pause);
             ws.threads_gen += 1;
         });
@@ -3759,7 +3762,7 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
             ws.live[&id]
                 .queued
                 .iter()
-                .map(|(t, i)| (t.clone(), i.len()))
+                .map(|q| (q.text.clone(), q.images.len()))
                 .collect()
         });
         assert_eq!(
@@ -3830,6 +3833,94 @@ fn queued_follow_ups_ride_in_the_row_and_the_phone_changes_or_drops_them() {
 }
 
 #[test]
+fn the_phone_sends_a_queued_message_now_and_sees_which_an_agent_sent() {
+    use common::Trek;
+    use gpui_kit::TestAppContext;
+    use trek_core::queue::{Queued, Sender};
+    use trek_core::store::Item;
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "mock:long 600s");
+        let tid = id.clone();
+        trek.wait(cx, "the turn to be under way", move |ws| {
+            ws.turn_running(&tid)
+                && ws.live[&tid]
+                    .items
+                    .iter()
+                    .any(|i| matches!(i, Item::Tool { .. }))
+        })
+        .await;
+        let from = Sender {
+            thread: "another".into(),
+            name: "Plan the release".into(),
+        };
+        trek.update(cx, |ws, _| {
+            let live = ws.live.get_mut(&id).unwrap();
+            live.queued
+                .push(Queued::sent_by(from.clone(), "Skip the docs."));
+            live.queued.push(Queued::new("then open a PR", vec![]));
+            live.queued
+                .push(Queued::sent_by(from, "Keep the old parser."));
+            ws.threads_gen += 1;
+        });
+        let rows = |trek: &Trek, cx: &mut TestAppContext| -> Vec<(String, Option<String>)> {
+            (row(trek, cx, &id).queued.into_iter())
+                .map(|q| (q.text, q.from))
+                .collect()
+        };
+        let theirs = |text: &str| (text.to_string(), Some("Plan the release".to_string()));
+        assert_eq!(
+            rows(&trek, cx),
+            [
+                theirs("Skip the docs."),
+                ("then open a PR".to_string(), None),
+                theirs("Keep the old parser.")
+            ]
+        );
+        // An agent's words aren't the phone's to change.
+        let edit = tr::QueueAction::Edit {
+            text: "Do the docs.".into(),
+        };
+        let refused = ask(
+            &trek,
+            cx,
+            queue_action(&id, 0, false, "Skip the docs.", edit),
+        );
+        assert_eq!(refused.unwrap_err().code, tr::ErrorCode::Conflict);
+        // Sent into the running turn, the others left in line.
+        ask(
+            &trek,
+            cx,
+            queue_action(&id, 1, false, "then open a PR", tr::QueueAction::Send),
+        )
+        .unwrap();
+        assert_eq!(
+            rows(&trek, cx),
+            [theirs("Skip the docs."), theirs("Keep the old parser.")]
+        );
+        assert!(
+            (trek.items(cx, &id).iter())
+                .any(|i| matches!(i, Item::User { text, .. } if text == "then open a PR"))
+        );
+        // Sent twice (a slow network), it isn't there the second time.
+        let again = ask(
+            &trek,
+            cx,
+            queue_action(&id, 1, false, "then open a PR", tr::QueueAction::Send),
+        );
+        assert_eq!(again.unwrap_err().code, tr::ErrorCode::Conflict);
+        // Dropped, an agent's doesn't come back for the phone's composer.
+        let dropped = ask(
+            &trek,
+            cx,
+            queue_action(&id, 0, false, "Skip the docs.", tr::QueueAction::Remove),
+        );
+        assert_eq!(dropped.unwrap(), None);
+        assert_eq!(rows(&trek, cx), [theirs("Keep the old parser.")]);
+    });
+}
+
+#[test]
 fn a_message_s_images_go_to_the_phone_scaled_down() {
     run(async |cx| {
         let trek = open(cx);
@@ -3870,6 +3961,7 @@ fn a_message_s_images_go_to_the_phone_scaled_down() {
                 item_id: format!("i{ix}"),
                 index,
                 max_px,
+                long: Some(tr::LongPicture::Top),
             };
             move |reply| tr::HostRequest::Attachment { req, reply }
         };
@@ -3890,6 +3982,7 @@ fn a_message_s_images_go_to_the_phone_scaled_down() {
                 item_id: format!("i{}", ix + 1),
                 index: 0,
                 max_px: None,
+                long: None,
             },
             reply,
         })
@@ -4966,10 +5059,63 @@ fn media_req(
         thread_id: id.to_string(),
         path: path.to_string(),
         max_px,
+        long: None,
         offset,
         length: None,
     };
     move |reply| tr::HostRequest::Media { req, reply }
+}
+
+/// A page's full-length screenshot goes to the phone as the part it asks for: its top at the
+/// width an answer shows, and all of it, no narrower, to be opened. A phone's screen, and a phone
+/// that doesn't ask, get what they always did.
+#[test]
+fn a_long_picture_goes_to_the_phone_readable() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let picture = |name: &str, w, h| {
+            image::RgbImage::from_pixel(w, h, image::Rgb([200, 40, 40]))
+                .save(trek.project.join(name))
+                .unwrap();
+        };
+        picture("page.png", 390, 4000);
+        picture("screen.png", 590, 1278);
+        trek.update(cx, |ws, _| {
+            let live = ws.live.get_mut(&id).unwrap();
+            live.items.push(trek_core::store::Item::Assistant {
+                text: "![page](page.png) and ![screen](screen.png)".into(),
+            });
+            live.revision += 1;
+            ws.start_test_remote();
+        });
+        let get = async |cx: &mut gpui_kit::TestAppContext, path: &str, long| {
+            let req = tr::MediaRequest {
+                thread_id: id.clone(),
+                path: path.into(),
+                max_px: Some(1000),
+                long,
+                offset: 0,
+                length: None,
+            };
+            let got = ask_later(&trek, cx, move |reply| tr::HostRequest::Media {
+                req,
+                reply,
+            })
+            .await
+            .unwrap();
+            (got.width.unwrap(), got.height.unwrap(), got.cut)
+        };
+        let (top, whole) = (tr::LongPicture::Top, tr::LongPicture::Whole);
+        assert_eq!(get(cx, "page.png", Some(top)).await, (390, 390, true));
+        assert_eq!(get(cx, "page.png", Some(whole)).await, (390, 4000, false));
+        assert_eq!(get(cx, "page.png", None).await, (98, 1000, false));
+        for long in [None, Some(top), Some(whole)] {
+            let (w, h, cut) = get(cx, "screen.png", long).await;
+            assert!((461..=462).contains(&w) && h == 1000 && !cut, "{w}×{h}");
+        }
+    });
 }
 
 #[test]

@@ -450,7 +450,7 @@ fn follow_ups_a_failed_turn_left_queued_arent_sent_by_an_update() {
                 .get_mut(&id)
                 .unwrap()
                 .queued
-                .push(("stale follow-up".into(), vec![]))
+                .push(trek_core::queue::Queued::new("stale follow-up", vec![]))
         });
         // Its turn fails off screen: the follow-up waits to be handed back, not sent.
         let project = trek.project.clone();
@@ -511,7 +511,7 @@ fn a_message_sent_during_an_update_goes_without_the_follow_up_a_failed_turn_left
                 .get_mut(&id)
                 .unwrap()
                 .queued
-                .push(("stale follow-up".into(), vec![]))
+                .push(trek_core::queue::Queued::new("stale follow-up", vec![]))
         });
         let project = trek.project.clone();
         trek.update(cx, |ws, cx| {
@@ -545,7 +545,7 @@ fn a_message_sent_during_an_update_goes_without_the_follow_up_a_failed_turn_left
             trek.read(cx, |ws, _| ws.live[&id]
                 .queued
                 .iter()
-                .map(|(t, _)| t.clone())
+                .map(|q| q.text.clone())
                 .collect::<Vec<_>>()),
             ["something new instead"]
         );
@@ -589,7 +589,7 @@ fn a_message_sent_off_screen_during_an_update_goes_without_the_follow_up_a_faile
                 .get_mut(&id)
                 .unwrap()
                 .queued
-                .push(("stale follow-up".into(), vec![]))
+                .push(trek_core::queue::Queued::new("stale follow-up", vec![]))
         });
         let project = trek.project.clone();
         trek.update(cx, |ws, cx| {

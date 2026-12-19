@@ -7,7 +7,7 @@
 use super::SettingsView;
 use super::connections::{OwnApp, Tone};
 use super::marketplace;
-use super::mcp_groups::NOT_YET;
+use super::mcp_groups::{NOT_YET, ON_PHONE};
 use crate::scale::text;
 use crate::workspace::{McpCheck, McpSignIn, SettingsSection};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -96,6 +96,7 @@ pub(crate) fn server_status(
                 Some("Approve Trek there, then come back.".into()),
             );
         }
+        Some(McpSignIn::OnPhone(_)) => return (Tone::NeedsYou, ON_PHONE.into(), None),
         Some(McpSignIn::Code { url, code, .. }) => {
             let page = url
                 .trim_start_matches("https://")

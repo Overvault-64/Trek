@@ -517,6 +517,33 @@ pub fn has_message(id: &str, uuid: &str) -> bool {
     super::jsonl_lines(BufReader::new(file)).any(|l| l.contains(&needle))
 }
 
+/// The arguments of session `id`'s calls to Trek's `tool` that name `word`, whole and in order.
+pub fn calls_of(id: &str, tool: &str, word: &str) -> Vec<Value> {
+    find_session(id)
+        .map(|p| calls_in(&p, tool, word))
+        .unwrap_or_default()
+}
+
+fn calls_in(path: &Path, tool: &str, word: &str) -> Vec<Value> {
+    let Ok(file) = std::fs::File::open(path) else {
+        return vec![];
+    };
+    super::jsonl_lines(BufReader::new(file))
+        .filter(|l| l.contains(tool) && l.contains(word))
+        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+        .flat_map(|mut v| match v["message"]["content"].take() {
+            Value::Array(blocks) => blocks,
+            _ => vec![],
+        })
+        .filter(|b| {
+            b["type"] == "tool_use"
+                && (b["name"].as_str()).is_some_and(|n| crate::orchestrate::is_ours(n, tool))
+        })
+        .map(|mut b| b["input"].take())
+        .filter(|input| input.to_string().contains(word))
+        .collect()
+}
+
 /// The id of a line of the conversation that `--resume-session-at` can cut it after: a user or
 /// assistant message of the main conversation (not a sub-agent's).
 fn message_uuid(v: &Value) -> Option<&str> {
@@ -1465,6 +1492,34 @@ mod tests {
         assert!(matches!(&items[6], Item::User { resume: r, .. } if *r == resume(Some("l9"))));
         // A message sent now goes after the last one.
         assert_eq!(last_message_in(&path).as_deref(), Some("l10"));
+    }
+
+    #[test]
+    fn calls_to_a_tool_are_read_whole() {
+        let dir = Scratch::new();
+        let call = |id: &str, name: &str, to: &str| {
+            json!({"type":"assistant","uuid":id,"message":{"role":"assistant","content":[
+                {"type":"text","text":"Telling t1"},
+                {"type":"tool_use","id":id,"name":name,"input":{"id":to,"prompt":"Stop the run"}}
+            ]}})
+        };
+        let path = session(
+            &dir,
+            "calls",
+            "/Users/me/code/app",
+            "cli",
+            &[
+                call("a", "mcp__trek-orchestrate__send_to_thread", "t1"),
+                call("b", "mcp__trek-orchestrate__send_to_thread", "t2"),
+                call("c", "mcp__trek-orchestrate__read_thread", "t1"),
+                call("d", "mcp__other__send_to_thread", "t1"),
+                json!({"type":"user","message":{"content":"send_to_thread t1"}}),
+            ],
+        );
+        assert_eq!(
+            calls_in(&path, "send_to_thread", "t1"),
+            [json!({"id":"t1","prompt":"Stop the run"})]
+        );
     }
 
     #[test]

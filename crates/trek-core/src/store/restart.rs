@@ -1,7 +1,7 @@
 //! What a restart leaves for the next launch: the turns it cut off (`crate::interrupted`), and
 //! messages not sent yet, which otherwise live only in the composer and go with the process.
 
-use super::Store;
+use super::{Item, Store};
 use crate::interrupted::Interrupted;
 use anyhow::Result;
 use rusqlite::params;
@@ -12,7 +12,8 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS interrupted_turns (
 );
 CREATE TABLE IF NOT EXISTS unsent_messages (
   key TEXT PRIMARY KEY, text TEXT NOT NULL, images TEXT NOT NULL
-);";
+);
+CREATE TABLE IF NOT EXISTS done_once (key TEXT PRIMARY KEY);";
 
 /// A message in progress, kept across a restart. `key` says whose: a thread's, or a new thread's
 /// in a project (the composer's own key for it).
@@ -100,6 +101,44 @@ impl Store {
         })
     }
 
+    /// Whether `key` was noted as done (`note_once`): something to do once for this history.
+    pub fn done_once(&self, key: &str) -> Result<bool> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM done_once WHERE key = ?1)",
+                [key],
+                |r| r.get(0),
+            )
+        })
+    }
+
+    pub fn note_once(&self, key: &str) -> Result<()> {
+        self.with(|c| c.execute("INSERT OR IGNORE INTO done_once (key) VALUES (?1)", [key]))?;
+        Ok(())
+    }
+
+    /// The details of `thread`'s rows for Trek's `tool` (not another server's of that name) that
+    /// name `word`, read without holding up a save.
+    pub fn tool_details(&self, thread: &str, tool: &str, word: &str) -> Result<Vec<String>> {
+        let rows: Vec<String> = self.reading(|c| {
+            let mut st = c.prepare(
+                "SELECT data FROM items WHERE thread_id = ?1 AND instr(data, ?2) AND instr(data, ?3) ORDER BY seq",
+            )?;
+            let rows = st.query_map(params![thread, tool, word], |r| r.get(0))?;
+            rows.collect()
+        })?;
+        Ok(rows
+            .iter()
+            .filter_map(|d| serde_json::from_str::<Item>(d).ok())
+            .filter_map(|i| match i {
+                Item::Tool { title, detail, .. } if crate::orchestrate::is_ours(&title, tool) => {
+                    Some(detail)
+                }
+                _ => None,
+            })
+            .collect())
+    }
+
     /// Keep exactly these messages in progress.
     pub fn save_unsent_messages<'a>(
         &self,
@@ -133,6 +172,43 @@ impl Store {
 mod tests {
     use super::*;
 
+    /// Codex's rows have another server's tools by their bare names, so one of those isn't
+    /// Trek's either.
+    #[test]
+    fn only_treks_own_calls_count() {
+        let s = Store::in_memory().unwrap();
+        let t = s
+            .create_thread(
+                None,
+                crate::AgentId::Codex,
+                None,
+                crate::Effort::Medium,
+                crate::HandHolding::Auto,
+            )
+            .unwrap();
+        s.save_thread(&t).unwrap();
+        let items: Vec<Item> = [
+            "mcp__trek-orchestrate__send_to_thread",
+            "mcp__other__send_to_thread",
+            "send_to_thread",
+        ]
+        .iter()
+        .map(|title| Item::Tool {
+            id: title.to_string(),
+            title: title.to_string(),
+            detail: format!("t1 by {title}"),
+            output: String::new(),
+            status: crate::store::ToolStatus::Done,
+        })
+        .collect();
+        s.save_transcript(&t.id, &mut crate::transcript::Transcript::unsaved(items))
+            .unwrap();
+        assert_eq!(
+            s.tool_details(&t.id, "send_to_thread", "t1").unwrap(),
+            ["t1 by mcp__trek-orchestrate__send_to_thread"]
+        );
+    }
+
     #[test]
     fn a_turn_cut_off_again_keeps_its_count_of_tries() {
         let s = Store::in_memory().unwrap();
@@ -150,6 +226,15 @@ mod tests {
         assert_eq!((a.thread.as_str(), a.at, a.tries), ("a", 30, 1));
         s.drop_interrupted("a").unwrap();
         assert_eq!(s.interrupted_turns().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn whats_done_once_stays_done() {
+        let s = Store::in_memory().unwrap();
+        assert!(!s.done_once("sweep").unwrap());
+        s.note_once("sweep").unwrap();
+        s.note_once("sweep").unwrap();
+        assert!(s.done_once("sweep").unwrap() && !s.done_once("other").unwrap());
     }
 
     #[test]

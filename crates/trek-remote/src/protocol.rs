@@ -13,6 +13,7 @@ mod integrations;
 mod look;
 mod machines;
 mod parity;
+mod phone_sign_in;
 mod phone_update;
 mod rules;
 mod side_chat;
@@ -27,6 +28,7 @@ pub use integrations::*;
 pub use look::*;
 pub use machines::*;
 pub use parity::*;
+pub use phone_sign_in::*;
 pub use phone_update::*;
 pub use rules::*;
 pub use side_chat::*;
@@ -311,6 +313,9 @@ pub enum ClientMessage {
     ConnectionCatalog,
     /// Add, remove, switch, sign in or out of a server (answered with `connections`).
     ConnectionAction(ConnectionActionRequest),
+    /// Sign in to a connection on this phone (answered with `phone_sign_in`; feature
+    /// `phone_sign_in`).
+    PhoneSignIn(PhoneSignInRequest),
 }
 
 /// `web_push`. Neither field: only what's set now.
@@ -409,6 +414,7 @@ impl ClientMessage {
             Self::Connections => "connections",
             Self::ConnectionCatalog => "connection_catalog",
             Self::ConnectionAction(_) => "connection_action",
+            Self::PhoneSignIn(_) => "phone_sign_in",
         }
     }
 }
@@ -716,6 +722,8 @@ pub mod feature {
     pub const USE_RESET: &str = "use_reset";
     /// `queue_action`: change or drop a queued follow-up.
     pub const QUEUE_ACTION: &str = "queue_action";
+    /// `queue_action` `send`, and who sent a queued message (`queued[].from`).
+    pub const QUEUE_SEND: &str = "queue_send";
     /// `attachment`: a message's images.
     pub const ATTACHMENT: &str = "attachment";
     /// `background_output` and `stop_background`.
@@ -797,10 +805,21 @@ pub mod feature {
     /// `connections`, `connection_catalog` and `connection_action`, and `icon {integration}`:
     /// Settings › Connections and its catalog in the phone's Settings (`integrations.rs`).
     pub const CONNECTIONS: &str = "connections";
+    /// `phone_sign_in`: a connection's sign-in page opened and finished on the phone, the
+    /// sign-in itself kept on the computer (`phone_sign_in.rs`). Announced to the phone app over
+    /// an encrypted link alone.
+    pub const PHONE_SIGN_IN: &str = "phone_sign_in";
     /// `new_thread.study`: a study session started from the phone's composer, as the Mac's Study
     /// screen starts one. Its question cards come in answers as `trek-html` pages that send
     /// their answer as the user's next message.
     pub const STUDY: &str = "study";
+    /// `ThreadSummary.server` and a `server` answer: what a remote server asks the person before
+    /// it does something (`from_here.rs`). An app without it shows the words that say to answer
+    /// on the computer.
+    pub const SERVER_ANSWER: &str = "server_answer";
+    /// `attachment`, `note_asset` and `media` take `long`: the part of a long picture to send
+    /// ([`super::LongPicture`]).
+    pub const LONG_PICTURES: &str = "long_pictures";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -840,7 +859,11 @@ pub mod feature {
         SECRET_ANSWER,
         BOTS,
         CONNECTIONS,
+        PHONE_SIGN_IN,
         STUDY,
+        SERVER_ANSWER,
+        QUEUE_SEND,
+        LONG_PICTURES,
     ];
 }
 
@@ -1081,6 +1104,12 @@ pub enum AnswerResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<SecretValue>,
     },
+    /// What the person picked or filled in on a server's card (feature `server_answer`), by the
+    /// server's own names; none closes the card, and nothing is done.
+    Server {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<serde_json::Map<String, serde_json::Value>>,
+    },
 }
 
 /// An approval decision.
@@ -1260,6 +1289,8 @@ pub enum ServerMessage {
     Connections(ConnectionsList),
     /// The reply to `connection_catalog`.
     ConnectionCatalog(ConnectionCatalog),
+    /// The reply to `phone_sign_in`.
+    PhoneSignIn(PhoneSignIn),
 }
 
 /// The reply to `search`: title matches first (best first), then message matches.
@@ -1462,6 +1493,9 @@ pub struct ThreadSummary {
     /// Follow-ups waiting to go, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<QueuedMessage>,
+    /// What was sent into the running turn and waits there for the agent to read it, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steers: Vec<Steer>,
     /// `background`, in full: what each is, its last line, Stop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_tasks: Vec<BackgroundTask>,
@@ -1505,6 +1539,10 @@ pub struct ThreadSummary {
     /// answer takes. `needs` says so in words too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<SecretAsk>,
+    /// A server its agent called asks the person something first (feature `server_answer`): what
+    /// a `server` answer is for. `needs` says so in words too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerAsk>,
 }
 
 /// Steps of a plan done, of all of them.

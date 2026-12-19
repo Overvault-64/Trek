@@ -251,12 +251,16 @@ extension ClientMessage {
             case .questions: return .thread(tid)
             case .plan(_, let feedback): return (feedback ?? "").isEmpty ? nil : .thread(tid)
             case .secret(let value): return value == nil ? nil : .thread(tid)
+            // It goes to the connection that asked, not to the agent's provider.
+            case .server: return nil
             }
         case .turnAction(let tid, _, .retry, _, _):
             // Asked again: the conversation goes to the agent once more.
             return .thread(tid)
         case .queueAction(let tid, _, _, _, let edit):
             return edit != nil ? .thread(tid) : nil
+        case .queueSend(let tid, _, _, _):
+            return .thread(tid)
         case .subAgentAction(let tid, _, _, let text):
             return (text ?? "").isEmpty ? nil : .thread(tid)
         default:

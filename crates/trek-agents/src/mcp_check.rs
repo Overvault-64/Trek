@@ -32,10 +32,75 @@ pub(crate) fn initialize() -> Value {
     json!({ "protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "Trek", "version": env!("CARGO_PKG_VERSION") } })
 }
 
+/// The most of an error's message that's passed on.
+const SAID_MAX: usize = 1_000;
+/// The most of a refusal's body that's read for one.
+const BODY_MAX: usize = 64 * 1024;
+
 /// A JSON-RPC error's message, as the server put it.
-fn said(error: &Value) -> String {
-    let message = error["message"].as_str().unwrap_or("an error").trim();
-    format!("It said: {message}")
+fn said(error: &Value, headers: &[(String, String)]) -> String {
+    let message = error["message"].as_str().unwrap_or("an error");
+    format!("It said: {}", tidy(message, headers))
+}
+
+/// A server's own words on one line, for a person and an agent to read: without what `headers`
+/// sent it (a server may say the token back that it turned down), or anything else that looks
+/// like a secret.
+fn tidy(words: &str, headers: &[(String, String)]) -> String {
+    let mut out = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (_, value) in headers {
+        // The whole value, and a token without its scheme ("Bearer …").
+        for secret in [value.as_str(), value.rsplit(' ').next().unwrap_or_default()] {
+            if secret.len() >= 6 {
+                out = out.replace(secret, "[hidden]");
+            }
+        }
+    }
+    let out =
+        trek_core::session_secrets::scrub(&out, &trek_core::session_secrets::known()).into_owned();
+    let out = trek_core::scrub::redact_secrets(&out);
+    crate::clip(&trek_core::approval_text::shown(&out), SAID_MAX)
+}
+
+/// What a refusal's body says: its message, and the protocol's own code and details when it's
+/// a JSON-RPC error. Bodies come as JSON, as an event with JSON in it, or as a line of text.
+fn refusal(
+    body: &str,
+    html: bool,
+    headers: &[(String, String)],
+) -> (Option<String>, Option<i64>, Value) {
+    let json = serde_json::from_str::<Value>(body).ok().or_else(|| {
+        let data: String = (body.lines())
+            .filter_map(|l| l.strip_prefix("data:"))
+            .collect();
+        serde_json::from_str(&data).ok()
+    });
+    let Some(json) = json else {
+        let line = body.trim();
+        let plain =
+            !html && !line.is_empty() && !line.starts_with(['<', '{', '[']) && line.len() <= 300;
+        return (plain.then(|| tidy(line, headers)), None, Value::Null);
+    };
+    let json = match json {
+        Value::Array(mut all) if !all.is_empty() => all.swap_remove(0),
+        other => other,
+    };
+    let error = &json["error"];
+    let words = [
+        &error["message"],
+        &json["error_description"],
+        &json["message"],
+        &json["detail"],
+        error,
+    ];
+    let words = (words.iter())
+        .filter_map(|w| w.as_str())
+        .find(|w| !w.trim().is_empty());
+    (
+        words.map(|w| tidy(w, headers)),
+        error["code"].as_i64(),
+        error["data"].clone(),
+    )
 }
 
 /// Tool names out of one `tools/list` result, and the cursor of the next page.
@@ -177,7 +242,7 @@ async fn stdio_talk(
             };
             if msg["id"] == json!(id) && msg.get("method").is_none() {
                 if let Some(error) = msg.get("error") {
-                    return Err(Talk::Said(said(error)));
+                    return Err(Talk::Said(said(error, &[])));
                 }
                 return Ok(msg["result"].clone());
             }
@@ -459,11 +524,15 @@ pub(crate) async fn post(
         url,
         headers,
         session,
-        initialized,
+        match initialized {
+            true => Speaks::Session,
+            false => Speaks::Hello,
+        },
         msg,
         HTTP_TIMEOUT,
     )
     .await
+    .map_err(|f| f.words)
 }
 
 /// What a 401 is called: a server that wants a sign-in or a token (`mcp_remote` renews a
@@ -472,22 +541,75 @@ pub const NEEDS_SIGN_IN: &str = "Needs sign-in or a token (401).";
 /// What a 404 is called (to a request that names a session: the server has dropped it).
 pub(crate) const NOT_FOUND: &str = "Nothing at that address (404).";
 
+/// Why a request came to nothing.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Failure {
+    /// In words, for a person and an agent.
+    pub words: String,
+    pub status: Option<u16>,
+    /// The JSON-RPC error's code and details, when the server answered with one.
+    pub code: Option<i64>,
+    pub data: Value,
+    /// The request may have been carried out all the same: it was on its way, and no answer
+    /// came back that says otherwise.
+    pub unsure: bool,
+}
+
+impl From<String> for Failure {
+    fn from(words: String) -> Self {
+        Failure {
+            words,
+            ..Default::default()
+        }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(words: &str) -> Self {
+        words.to_string().into()
+    }
+}
+
+/// The protocol a request is made in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Speaks {
+    /// `initialize` itself: which one isn't agreed yet.
+    Hello,
+    /// The one `initialize` agreed on.
+    Session,
+    /// [`MODERN`]: no session; each request says for itself what Trek can do.
+    Modern,
+}
+
+/// The protocol that does without `initialize`.
+pub(crate) const MODERN: &str = "2026-07-28";
+
 /// `post`, through a client whose requests may take `limit` (the words for running out say so).
 pub(crate) async fn post_within(
     client: &reqwest::Client,
     url: &str,
     headers: &[(String, String)],
     session: Option<&str>,
-    initialized: bool,
+    speaks: Speaks,
     msg: Value,
     limit: Duration,
-) -> Result<(Option<Value>, Option<String>), String> {
+) -> Result<(Option<Value>, Option<String>), Failure> {
     let mut req = client
         .post(&*crate::stand_in::at(url))
         .header("Accept", "application/json, text/event-stream")
         .header("Content-Type", "application/json");
-    if initialized {
-        req = req.header("MCP-Protocol-Version", PROTOCOL_VERSION);
+    match speaks {
+        Speaks::Hello => {}
+        Speaks::Session => req = req.header("MCP-Protocol-Version", PROTOCOL_VERSION),
+        Speaks::Modern => {
+            req = req.header("MCP-Protocol-Version", MODERN);
+            if let Some(method) = msg["method"].as_str() {
+                req = req.header("Mcp-Method", method);
+            }
+            if let Some(name) = msg["params"]["name"].as_str() {
+                req = req.header("Mcp-Name", header_text(name));
+            }
+        }
     }
     if let Some(sid) = session {
         req = req.header("Mcp-Session-Id", sid);
@@ -495,27 +617,72 @@ pub(crate) async fn post_within(
     for (k, v) in headers {
         req = req.header(k, v);
     }
-    let mut resp = req.body(msg.to_string()).send().await.map_err(|e| {
-        if e.is_timeout() {
-            format!("No answer within {} seconds.", limit.as_secs())
-        } else if e.is_connect() {
-            "Couldn't reach it. Is it running, and is the address right?".to_string()
-        } else {
-            format!("Couldn't reach it: {e}")
-        }
-    })?;
+    let mut resp = req
+        .body(msg.to_string())
+        .send()
+        .await
+        .map_err(|e| Failure {
+            words: if e.is_timeout() && !e.is_connect() {
+                format!("No answer within {} seconds.", limit.as_secs())
+            } else if e.is_connect() {
+                "Couldn't reach it. Is it running, and is the address right?".to_string()
+            } else {
+                format!("Couldn't reach it: {e}")
+            },
+            unsure: !e.is_connect() && !e.is_builder(),
+            ..Default::default()
+        })?;
     let status = resp.status();
+    let kind = (resp.headers().get("content-type"))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        // Its body has nothing to add, and may never end.
+        return Err(Failure {
+            words: NEEDS_SIGN_IN.into(),
+            status: Some(401),
+            ..Default::default()
+        });
+    }
     if !status.is_success() {
-        return Err(match status.as_u16() {
-            401 => NEEDS_SIGN_IN.to_string(),
+        let mut body = vec![];
+        while body.len() < BODY_MAX
+            && let Ok(Some(chunk)) = resp.chunk().await
+        {
+            body.extend_from_slice(&chunk);
+            // An event stream may stay open: its first event is the answer.
+            if kind.starts_with("text/event-stream") && body.windows(2).any(|w| w == b"\n\n") {
+                break;
+            }
+        }
+        let (message, code, data) = refusal(
+            &String::from_utf8_lossy(&body),
+            kind.starts_with("text/html"),
+            headers,
+        );
+        let status = status.as_u16();
+        let words = match status {
+            403 if message.is_some() => "Turned away (403).".to_string(),
             403 => "Turned away (403). Check its token.".to_string(),
             404 => NOT_FOUND.to_string(),
             405 => "That address doesn't take MCP requests (405).".to_string(),
             code => format!(
                 "The server answered {code} {}.",
-                status.canonical_reason().unwrap_or_default()
+                resp.status().canonical_reason().unwrap_or_default()
             )
             .replace(" .", "."),
+        };
+        return Err(Failure {
+            words: match message {
+                Some(message) => format!("{words} It said: {message}"),
+                None => words,
+            },
+            status: Some(status),
+            // A server, or something before it, that broke down may have got to it first.
+            unsure: status >= 500 && code.is_none(),
+            code,
+            data,
         });
     }
     let sid = resp
@@ -526,26 +693,30 @@ pub(crate) async fn post_within(
     let Some(id) = msg.get("id").cloned() else {
         return Ok((None, sid));
     };
-    let sse = resp
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|t| t.starts_with("text/event-stream"));
-    let answer = |v: Value| -> Option<Result<Value, String>> {
+    let sse = kind.starts_with("text/event-stream");
+    let answer = |v: Value| -> Option<Result<Value, Failure>> {
         (v["id"] == id && v.get("method").is_none()).then(|| match v.get("error") {
-            Some(e) => Err(said(e)),
+            Some(e) => Err(Failure {
+                words: said(e, headers),
+                code: e["code"].as_i64(),
+                data: e["data"].clone(),
+                ..Default::default()
+            }),
             None => Ok(v["result"].clone()),
         })
     };
+    let lost = |words: String| Failure {
+        words,
+        unsure: true,
+        ..Default::default()
+    };
     if !sse {
-        let body = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Its answer was cut off: {e}"))?;
+        let body =
+            (resp.bytes().await).map_err(|e| lost(format!("Its answer was cut off: {e}")))?;
         let v: Value = serde_json::from_slice(&body)
-            .map_err(|_| "Its answer isn't MCP (not JSON).".to_string())?;
+            .map_err(|_| lost("Its answer isn't MCP (not JSON).".to_string()))?;
         return answer(v)
-            .unwrap_or(Err("It answered something else.".into()))
+            .unwrap_or_else(|| Err(lost("It answered something else.".into())))
             .map(|r| (Some(r), sid));
     }
     // An event stream: read it until our reply's event comes, then stop (it may stay open).
@@ -555,9 +726,9 @@ pub(crate) async fn post_within(
         let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| format!("Its answer was cut off: {e}"))?
+            .map_err(|e| lost(format!("Its answer was cut off: {e}")))?
         else {
-            return Err("It closed the stream without answering.".into());
+            return Err(lost("It closed the stream without answering.".into()));
         };
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(end) = buf.find('\n') {
@@ -577,6 +748,19 @@ pub(crate) async fn post_within(
     }
 }
 
+/// `text` as a header's value: as it is when it's plain, or the way the protocol packs the rest.
+fn header_text(text: &str) -> String {
+    use base64::Engine as _;
+    let plain = text.bytes().all(|b| (0x20..0x7f).contains(&b)) && text.trim() == text;
+    match plain && !text.starts_with("=?base64?") {
+        true => text.to_string(),
+        false => format!(
+            "=?base64?{}?=",
+            base64::engine::general_purpose::STANDARD.encode(text)
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,6 +773,30 @@ mod tests {
             vec![mode.into()],
             env,
         )
+    }
+
+    /// A server may leave the body of its 401 open; there's nothing in it to wait for.
+    #[tokio::test]
+    async fn a_401_is_heard_before_its_body_ends() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let _server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let _ = sock.read(&mut [0u8; 4096]).await;
+            let head = "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nNot";
+            sock.write_all(head.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let (client, limit) = (client().build().unwrap(), Duration::from_secs(30));
+        let asked = post_within(&client, &url, &[], None, Speaks::Session, msg, limit);
+        let failed = (tokio::time::timeout(Duration::from_secs(10), asked).await)
+            .expect("it didn't wait for the rest")
+            .unwrap_err();
+        assert_eq!(
+            (failed.status, failed.words.as_str()),
+            (Some(401), NEEDS_SIGN_IN)
+        );
     }
 
     #[tokio::test]
@@ -820,6 +1028,98 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(tools, ["search", "fetch"]);
+    }
+
+    /// A refusal's own words come along, whatever they're wrapped in, without the token it was
+    /// sent or any other secret; a page of HTML says nothing.
+    #[tokio::test]
+    async fn a_refusal_says_what_the_server_said() {
+        let token = format!("tok-{}", "9z".repeat(12));
+        let refusal = |message: &str| {
+            json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32000, "message": message } })
+                .to_string()
+        };
+        for (status, kind, body, want) in [
+            (
+                "400 Bad Request",
+                "application/json",
+                refusal("Needs a\nyes"),
+                "The server answered 400 Bad Request. It said: Needs a yes".to_string(),
+            ),
+            (
+                "400 Bad Request",
+                "text/event-stream",
+                format!("event: message\ndata: {}\n\n", refusal("Needs a yes")),
+                "The server answered 400 Bad Request. It said: Needs a yes".into(),
+            ),
+            (
+                "403 Forbidden",
+                "application/json",
+                json!([{ "error": { "code": 403, "message": "The API is off" } }]).to_string(),
+                "Turned away (403). It said: The API is off".into(),
+            ),
+            (
+                "404 Not Found",
+                "application/json",
+                json!({ "error": "gone", "error_description": "No such place" }).to_string(),
+                format!("{NOT_FOUND} It said: No such place"),
+            ),
+            (
+                "429 Too Many Requests",
+                "text/plain",
+                "Slow down".into(),
+                "The server answered 429 Too Many Requests. It said: Slow down".into(),
+            ),
+            (
+                "502 Bad Gateway",
+                "text/html",
+                "<html>Bad gateway</html>".into(),
+                "The server answered 502 Bad Gateway.".into(),
+            ),
+            (
+                "400 Bad Request",
+                "application/json",
+                refusal(&format!("Bad token {token}")),
+                "The server answered 400 Bad Request. It said: Bad token [hidden]".into(),
+            ),
+            (
+                "400 Bad Request",
+                "application/json",
+                refusal(&format!("key {}{}", "ghp_", "a1B2".repeat(9))),
+                "The server answered 400 Bad Request. It said: key [redacted]".into(),
+            ),
+            (
+                "400 Bad Request",
+                "application/json",
+                String::new(),
+                "The server answered 400 Bad Request.".into(),
+            ),
+            // Word for word as it was: a sign-in is renewed on it.
+            (
+                "401 Unauthorized",
+                "application/json",
+                refusal("Who are you?"),
+                NEEDS_SIGN_IN.into(),
+            ),
+        ] {
+            let (url, _server) =
+                serve(move |_, _| response(status, &format!("Content-Type: {kind}\r\n"), &body))
+                    .await;
+            let headers = vec![("Authorization".to_string(), format!("Bearer {token}"))];
+            assert_eq!(
+                list_tools(&McpServer::http("r", url, headers))
+                    .await
+                    .unwrap_err(),
+                want
+            );
+        }
+    }
+
+    #[test]
+    fn a_tools_name_fits_a_header() {
+        assert_eq!(header_text("delete_event"), "delete_event");
+        assert_eq!(header_text("löschen"), "=?base64?bMO2c2NoZW4=?=");
+        assert_eq!(header_text(" a"), "=?base64?IGE=?=");
     }
 
     #[tokio::test]

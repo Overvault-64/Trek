@@ -858,6 +858,7 @@ fn a_sign_in_is_filled_after_the_card_for_the_page_it_names() {
             let rx = trek.update(cx, |ws, cx| {
                 let into = trek_app::workspace::FillPage {
                     origin: page.into(),
+                    inside: None,
                     field: "password".into(),
                     sends: sends.into(),
                     scripted,

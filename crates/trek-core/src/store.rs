@@ -385,10 +385,15 @@ pub enum ToolStatus {
     Failed,
     /// The user declined it.
     Denied,
-    /// Cut off before it could end: Trek quit (or the Mac went down) under it, or its session
-    /// went. It didn't fail; what it would have done isn't known.
+    /// Cut off before it could end: Trek quit (or the Mac went down) under it, its session went,
+    /// or the user had it stopped so their message was read now. It didn't fail; how much of its
+    /// work it did isn't known.
     Interrupted,
 }
+
+/// What a step the user had stopped for their message gives back, to the agent too: it may have
+/// done part of its work, and can be run again.
+pub const STOPPED_TO_READ: &str = "Stopped before it ended: the user sent a message and wanted it read now. It may have done part of its work. Read the message, then run it again if it's still needed.";
 
 /// How what the user said no to reads, as the agents Trek runs answer it: Claude Code (Trek's
 /// own deny, and the CLI's), the direct and ACP agents, and Codex.
@@ -411,11 +416,14 @@ impl ToolStatus {
     /// How a call that ended is recorded, from whether its agent said it went well and what it
     /// answered: the user declining it is `Denied`, and an agent started in the background whose
     /// launch went well is `Done` (how the agent itself ends is its task's), whatever the agent
-    /// called them. Anything else that didn't go well is `Failed`.
+    /// called them. One stopped so the user's message was read now was cut off, not failed.
+    /// Anything else that didn't go well is `Failed`.
     pub fn ended(ok: bool, output: &str) -> Self {
         let out = output.trim_start();
         if ok || launched_in_background(out) {
             ToolStatus::Done
+        } else if out.starts_with(STOPPED_TO_READ) {
+            ToolStatus::Interrupted
         } else if DECLINED.iter().any(|d| out.starts_with(d)) {
             ToolStatus::Denied
         } else {
@@ -3336,14 +3344,8 @@ mod tests {
             true,
         );
         pause.queued = vec![
-            Queued {
-                text: "then the tests".into(),
-                images: vec![],
-            },
-            Queued {
-                text: "and the docs".into(),
-                images: vec![dir.join("a.png")],
-            },
+            Queued::new("then the tests", vec![]),
+            Queued::new("and the docs", vec![dir.join("a.png")]),
         ];
         s.update_thread("old", |t| t.paused = Some(pause.clone()))
             .unwrap();
@@ -4270,6 +4272,8 @@ mod tests {
             ended(false, "src/a.rs:3: \"The user declined this action.\""),
             ToolStatus::Failed
         );
+        // Stopped so the user's message was read now: cut off, neither failed nor refused.
+        assert_eq!(ended(false, STOPPED_TO_READ), ToolStatus::Interrupted);
         // A sub-agent started in the background: its launch went well, however it's flagged.
         let launched =
             "Async agent launched successfully. (This tool result is internal metadata.)";

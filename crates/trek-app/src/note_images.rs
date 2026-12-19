@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// The tallest an image in a note is drawn: a long phone screenshot narrows instead.
+/// The tallest an image in a note is drawn: a phone's screenshot narrows instead, and a longer
+/// one shows its top (`long_picture`).
 const TALLEST: f32 = 720.;
 
 /// Where a note's image comes from, as far as drawing it goes.
@@ -541,7 +542,7 @@ pub fn picture(
             density,
         } => {
             let natural = size(px(pixels.0 as f32 / density), px(pixels.1 as f32 / density));
-            Ok((ImageSource::from(path.clone()), natural))
+            Ok((ImageSource::from(path.clone()), natural, *pixels))
         }
         Source::Svg(path) => match window.use_asset::<SvgAt>(&(path.clone(), svg_scale(scale)), cx)
         {
@@ -550,7 +551,8 @@ pub fn picture(
                     image,
                     svg_scale(scale) as f32 / 100. * SMOOTH_SVG_SCALE_FACTOR,
                 );
-                Ok((ImageSource::Render(image), natural))
+                let points = whole_points(natural);
+                Ok((ImageSource::Render(image), natural, points))
             }
             Some(Err(_)) => Err(Problem::Unreadable),
             None => Err(Problem::Loading),
@@ -558,7 +560,8 @@ pub fn picture(
         Source::Remote(url) => match window.use_asset::<WebImage>(url, cx) {
             Some(Ok((image, density))) => {
                 let (image, natural) = drawn(image, density);
-                Ok((ImageSource::Render(image), natural))
+                let points = whole_points(natural);
+                Ok((ImageSource::Render(image), natural, points))
             }
             Some(Err(_)) => Err(Problem::Unreachable),
             None => Err(Problem::Loading),
@@ -568,9 +571,30 @@ pub fn picture(
     };
     let id = SharedString::from(format!("note-image-{}", label(source)));
     match ready {
-        Ok((image, natural)) => {
-            let shown = fit(natural, widest);
+        Ok((image, natural, pixels)) => {
             let theme = cx.theme();
+            let long = crate::long_picture::is_long(pixels);
+            let (shown, image) = if long {
+                let shown = crate::long_picture::shown(pixels, widest.as_f32().max(48.), TALLEST);
+                let (image, ratio) = match source {
+                    // A copy of its top: the file's whole picture can be more than is worth
+                    // holding, or longer than can be drawn.
+                    Source::File { path, .. } => (
+                        crate::pictures::picture(path, crate::pictures::Fit::NoteTop),
+                        1.,
+                    ),
+                    _ => (img(image), pixels.1 as f32 / pixels.0 as f32),
+                };
+                let top = crate::long_picture::top(image, ratio, shown, theme.background, cx);
+                (shown, top.into_any_element())
+            } else {
+                (
+                    fit(natural, widest),
+                    (img(image).size_full())
+                        .rounded(crate::long_picture::CORNER)
+                        .into_any_element(),
+                )
+            };
             div()
                 .id(id)
                 .test_support()
@@ -584,7 +608,8 @@ pub fn picture(
                 .border_color(theme.border)
                 .cursor_pointer()
                 .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
-                .child(img(image).size_full())
+                .aria_label(crate::long_picture::label(alt, long))
+                .child(image)
                 .when_some(source.path().map(Path::to_path_buf), |el, path| {
                     el.child(crate::image_preview::thumb(path))
                 })
@@ -596,6 +621,14 @@ pub fn picture(
         }
         Err(problem) => placeholder(id, source, alt, problem, widest, gallery, cx),
     }
+}
+
+/// A size in points as whole ones.
+fn whole_points(s: Size<Pixels>) -> (u32, u32) {
+    (
+        s.width.as_f32().round() as u32,
+        s.height.as_f32().round() as u32,
+    )
 }
 
 /// Why an image isn't drawn.
@@ -1115,9 +1148,9 @@ mod tests {
             fit(size(px(1440.), px(900.)), px(600.)),
             size(px(600.), px(375.))
         );
-        let tall = fit(size(px(400.), px(4000.)), px(600.));
+        let tall = fit(size(px(1179.), px(2556.)), px(600.));
         assert_eq!(tall.height, px(super::TALLEST));
-        assert_eq!(tall.width, px(72.));
+        assert_eq!(tall.width, px(332.));
     }
 
     #[test]

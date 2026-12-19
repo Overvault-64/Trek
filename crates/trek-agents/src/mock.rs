@@ -77,6 +77,9 @@
 //! |                              | ends its turn; `mock:start-worktree-thread` starts it in a    |
 //! |                              | new worktree, `mock:start-thread-wait` waits for its answer   |
 //! |                              | (`read_thread`)                                               |
+//! | `mock:tell` [how] [message]  | sends the thread it started last what follows (Trek's         |
+//! |                              | `send_to_thread`), and says what became of it: into its turn, |
+//! |                              | or `after_turn` or `stop_first` as the first word says        |
 //! | `mock:handoff` [brief]       | hands its work to a fresh thread (Trek's `handoff`) with a    |
 //! |                              | brief ending in what follows the keyword, and ends its turn   |
 //! | `mock:staff` A=task \| B=task | hands each bot its task as the staff's lead does (Trek's       |
@@ -92,6 +95,10 @@
 //! | `mock:dev`                   | leaves a dev server and a quiet test watcher running          |
 //! | `mock:hold`                  | runs a real command until Stop, through Trek's own executor:  |
 //! |                              | a shell and a program under it (`ping`; `sleep` on a Mac)     |
+//! | `mock:wait` [dur] [`stuck`]  | waits on a run (`gh run watch`) in the turn's foreground for   |
+//! |                              | `dur` (default 5m). A message has it moved to the background, |
+//! |                              | as Claude Code does, and is answered; `stuck`, it's a call no |
+//! |                              | agent can move, which only Send now stops                     |
 //! | `mock:cost` [`plan`]         | a turn on Claude Sonnet 5.5 at its API price, billed per      |
 //! |                              | token (or, with `plan`, on a Claude Max plan)                 |
 //! | `mock:verify` [`broken`]     | changes `src/notes.rs` (for real; `broken` leaves a `todo!()`  |
@@ -401,6 +408,12 @@ enum Script {
     Deaf(Duration),
     /// A real command that runs until Stop, through Trek's own executor (`mock:hold`).
     Hold,
+    /// Wait on something for a while, in the turn's foreground (`mock:wait`); `stuck`: it can't
+    /// make way for a message.
+    Wait {
+        duration: Duration,
+        stuck: bool,
+    },
     /// Start a sub-agent through Trek's orchestration tools: waiting for its answer, or not.
     Delegate {
         wait: bool,
@@ -413,6 +426,8 @@ enum Script {
         worktree: bool,
         wait: bool,
     },
+    /// Send the thread it started last a message through Trek (`send_to_thread`).
+    Tell,
     /// Hand the work to a fresh thread through Trek (`handoff`).
     Handoff,
     /// Leave a dev server running in the background, for a while or until stopped.
@@ -477,6 +492,10 @@ impl Script {
         // words in it (the guide's path and the learner's topic are full of them).
         if let Some(tutor) = Tutor::of(text) {
             return Script::Study(tutor);
+        }
+        // A message for the thread it started, whatever that message has its agent do.
+        if text.trim_start().starts_with("mock:tell") {
+            return Script::Tell;
         }
         // Tasks for other bots, before the words in them.
         if let Some((_, tasks)) = text.split_once("mock:staff ") {
@@ -607,6 +626,10 @@ impl Script {
                     Script::Deaf(duration_after(i).unwrap_or(Duration::from_secs(60)))
                 }
                 "hold" if w.starts_with("mock:") => Script::Hold,
+                "wait" if w.starts_with("mock:") => Script::Wait {
+                    duration: duration_after(i).unwrap_or(Duration::from_secs(300)),
+                    stuck: words.iter().any(|w| w == "stuck"),
+                },
                 "consult" if w.starts_with("mock:") => Script::Delegate { wait: true },
                 "delegate" if w.starts_with("mock:") => Script::Delegate { wait: false },
                 "pair" if w.starts_with("mock:") => Script::Pair,
@@ -622,6 +645,7 @@ impl Script {
                     worktree: false,
                     wait: true,
                 },
+                "tell" if w.starts_with("mock:") => Script::Tell,
                 "handoff" if w.starts_with("mock:") => Script::Handoff,
                 "task" if w.starts_with("mock:") => {
                     Script::Task(duration_after(i).unwrap_or(Duration::from_secs(6)))
@@ -770,9 +794,11 @@ pub fn title(request: &str) -> String {
         Script::Limit(_) | Script::NearLimit(_) => "Refactor the parser",
         Script::Deaf(_) => "Run the long migration",
         Script::Hold => "Keep a program running",
+        Script::Wait { .. } => "Watch the checks",
         Script::Delegate { .. } => "Get a second opinion",
         Script::Pair => "Get two opinions",
         Script::StartThread { .. } => "Split off the test work",
+        Script::Tell => "Steer the test work",
         Script::Handoff => "Refactor the request parser",
         Script::Server(_) => "Start the dev server",
         Script::Watch(_) => "Watch the tests",
@@ -972,6 +998,9 @@ struct Session {
     next_id: u64,
     /// Prompts sent while a turn ran; the turn acknowledges them at its next step.
     steer: Vec<String>,
+    /// Told to let them be read: by moving the step out of the way, or by stopping it.
+    make_way: bool,
+    read_now: bool,
     /// Sub-agents of its own in the turn's foreground the user stopped (`mock:task`), by call.
     sub_stopped: Vec<String>,
     /// Work left running between turns: background sub-agents and shells. Shared with the tasks
@@ -1243,6 +1272,8 @@ pub async fn run(
         context: 9_400,
         next_id: 0,
         steer: vec![],
+        make_way: false,
+        read_now: false,
         sub_stopped: vec![],
         background: Jobs::default(),
         notes,
@@ -1346,7 +1377,12 @@ pub async fn run(
             Command::MessageTask { id, text } => s.message_task(&id, &text),
             Command::Shutdown => break,
             // No turn is running and nothing is pending between turns.
-            Command::Interrupt | Command::Respond { .. } | Command::Answer { .. } => {}
+            Command::Interrupt
+            | Command::MakeWay
+            | Command::ReadNow
+            | Command::Respond { .. }
+            | Command::Replying
+            | Command::Answer { .. } => {}
         }
     }
     Ok(())
@@ -1495,6 +1531,7 @@ impl Session {
             Script::StartThread { worktree, wait } => {
                 self.start_thread(text, worktree, wait).await?
             }
+            Script::Tell => self.tell(text).await?,
             Script::Handoff => self.handoff(text).await?,
             Script::Background => self.background_use(text).await?,
             Script::Video => self.watch_video().await?,
@@ -1730,6 +1767,7 @@ impl Session {
             Script::NearLimit(after) => return self.near_limit(after).await,
             Script::Deaf(d) => return self.deaf(d).await,
             Script::Hold => self.hold().await?,
+            Script::Wait { duration, stuck } => self.wait_on(duration, stuck).await?,
             Script::Cost { plan } => return self.priced_turn(plan).await,
             Script::Restate => self.restate(text).await?,
             Script::Arena => self.arena(text).await?,
@@ -1926,6 +1964,74 @@ impl Session {
         self.say("The program ran to its end.").await
     }
 
+    /// `mock:wait`: a call that waits on something, as an agent's does on CI. A message moves it to
+    /// the background, where it ends by itself, and is read; a `stuck` one stays in the way until
+    /// it ends, or the user has it stopped.
+    async fn wait_on(&mut self, duration: Duration, stuck: bool) -> Step {
+        let command = "gh run watch 4711 --exit-status";
+        let id = self.id("wait");
+        let (title, detail) = match stuck {
+            true => ("mcp__linear__wait_for_issue", "TRAIL-12"),
+            false => ("Run command", command),
+        };
+        self.tool_start(&id, title, detail).await?;
+        let ends = tokio::time::Instant::now() + duration;
+        (self.make_way, self.read_now) = (false, false);
+        let moved = loop {
+            let heard = !self.steer.is_empty();
+            if heard && (self.read_now || self.make_way) && !stuck {
+                break true;
+            }
+            if heard && self.read_now {
+                self.emit(AgentEvent::ToolFinished {
+                    id,
+                    output: crate::STOPPED_TO_READ.into(),
+                    ok: false,
+                })
+                .await?;
+                return Ok(());
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(ends) => break false,
+                cmd = self.commands.recv() => self.handle_midturn(cmd)?,
+            }
+        };
+        let output = match moved {
+            true => {
+                "Command was moved to the background. It goes on, and you'll hear when it ends."
+            }
+            false => "The run finished: success.",
+        };
+        self.emit(AgentEvent::ToolFinished {
+            id: id.clone(),
+            output: output.into(),
+            ok: true,
+        })
+        .await?;
+        if !moved {
+            return self.say("The run passed.").await;
+        }
+        self.background.add(BackgroundTask {
+            id: id.clone(),
+            kind: BackgroundKind::Shell,
+            title: command.into(),
+            call: Some(id.clone()),
+            readable: true,
+            stoppable: true,
+        });
+        self.emit(self.background.event()).await?;
+        let (jobs, events) = (self.background.clone(), self.events.clone());
+        tokio::spawn(async move {
+            while jobs.running(&id) && tokio::time::Instant::now() < ends {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            if jobs.remove(&id) {
+                let _ = events.send(jobs.event()).await;
+            }
+        });
+        Ok(())
+    }
+
     /// Wait up to `d` of real time for the next message sent mid-turn.
     async fn hear(&mut self, d: Duration) -> Step {
         let sleep = tokio::time::sleep(d);
@@ -2024,6 +2130,8 @@ impl Session {
                 self.steer.push(text);
             }
             Ok(Command::Interrupt) => return Err(Stop::Interrupted),
+            Ok(Command::MakeWay) => self.make_way = true,
+            Ok(Command::ReadNow) => self.read_now = true,
             Ok(Command::SetHandHolding(h)) => self.hand_holding = h,
             Ok(Command::SetModes { plan, .. }) => self.plan = plan,
             Ok(Command::ReadTask { id }) => self.read_task(&id),
@@ -2035,7 +2143,12 @@ impl Session {
             Ok(Command::StopTask { id }) => self.stop_task(&id),
             Ok(Command::MessageTask { id, text }) => self.message_task(&id, &text),
             Ok(Command::Shutdown) | Err(_) => return Err(Stop::Closed),
-            Ok(Command::SetModel { .. } | Command::Respond { .. } | Command::Answer { .. }) => {}
+            Ok(
+                Command::SetModel { .. }
+                | Command::Respond { .. }
+                | Command::Replying
+                | Command::Answer { .. },
+            ) => {}
         }
         Ok(())
     }
@@ -2156,7 +2269,9 @@ impl Session {
 
     /// A prompt sent mid-turn is folded into the running turn, as Claude Code does.
     async fn acknowledge_steer(&mut self) -> Step {
+        (self.make_way, self.read_now) = (false, false);
         for text in std::mem::take(&mut self.steer) {
+            self.emit(AgentEvent::Read(text.clone())).await?;
             self.say(&format!(
                 "Noted — {}. I've taken that into account.",
                 text.trim().trim_end_matches('.')
@@ -3582,6 +3697,39 @@ impl Session {
                 .await
             }
             Err(e) => self.say(&format!("I couldn't read the thread: {e}")).await,
+        }
+    }
+
+    /// `mock:tell [after_turn|stop_first] <message>`: the message goes to the thread it started
+    /// last, through Trek, and it says what Trek answered.
+    async fn tell(&mut self, text: &str) -> Step {
+        let rest = after_keyword(text, &["mock:tell"]).unwrap_or("Skip the docs for now.");
+        let (when, message) = match rest.split_once(char::is_whitespace) {
+            Some((w @ ("now" | "after_turn" | "stop_first"), m)) => (Some(w), m.trim()),
+            _ => (None, rest),
+        };
+        let mut params = serde_json::json!({ "prompt": message });
+        if let Some(w) = when {
+            params["when"] = w.into();
+        }
+        let threads = match self.ipc("list_threads", serde_json::json!({})).await? {
+            Ok(v) => v,
+            Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
+        };
+        let Some(last) = threads["threads"].as_array().and_then(|t| t.last()) else {
+            return self.say("I haven't started a thread to tell.").await;
+        };
+        params["id"] = last["id"].clone();
+        let title = last["title"].as_str().unwrap_or("the thread").to_string();
+        match self
+            .orchestrate_call("send_to_thread", &title, params)
+            .await?
+        {
+            Ok(v) => {
+                let note = v["note"].as_str().unwrap_or("Sent.");
+                self.say(&format!("I told “{title}”. {note}")).await
+            }
+            Err(e) => self.say(&format!("I couldn't tell “{title}”: {e}")).await,
         }
     }
 
@@ -5064,6 +5212,20 @@ mod tests {
         assert_eq!(
             Script::parse("mock:handoff mock:long 2s", false),
             Script::Handoff
+        );
+        assert_eq!(
+            Script::parse("mock:tell stop_first Say where the plan stands", false),
+            Script::Tell,
+            "whatever the message says"
+        );
+        assert_eq!(
+            Script::parse("mock:tell after_turn mock:say hello", false),
+            Script::Tell,
+            "the message is for the other thread's agent to play"
+        );
+        assert_eq!(
+            Script::parse("mock:say hello", false),
+            Script::Say("hello".into())
         );
         assert_eq!(Script::parse("consult a friend", false), Script::Answer);
         assert_eq!(

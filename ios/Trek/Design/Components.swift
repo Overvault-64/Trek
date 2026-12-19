@@ -303,6 +303,9 @@ struct ToastOverlay: View {
     /// False for a second copy over something that covers the app's own (the image viewer): what
     /// went wrong is felt once.
     var feels = true
+    /// A page's bar, which the toast comes in under: its title and buttons stay in reach. It's as
+    /// high at every text size.
+    static let bar: CGFloat = 54
     @Environment(AppModel.self) private var model
     /// How far the finger has it from its place (up is negative).
     @State private var drag: CGFloat = 0
@@ -311,13 +314,13 @@ struct ToastOverlay: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if let toast = model.toast {
+            if let toast = model.toast, !feels || model.toastSheets == 0 {
                 ToastView(toast: toast)
                     .offset(y: drag)
                     .gesture(swipe)
                     .accessibilityAction(named: "Dismiss") { model.dismissToast() }
                     .transition(motion ? .move(edge: .top).combined(with: .opacity) : .opacity)
-                    .padding(.top, 6)
+                    .padding(.top, Self.bar + 4)
             }
         }
         .sensoryFeedback(trigger: model.toast) { [feels] _, new in feels && new?.isError == true ? .error : nil }
@@ -361,19 +364,36 @@ struct ToastOverlay: View {
     }
 }
 
+extension View {
+    /// On a sheet: the toast shows here, not dimmed behind it.
+    func showsToasts() -> some View { modifier(ShowsToasts()) }
+}
+
+private struct ShowsToasts: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) { ToastOverlay(feels: false) }
+            .onAppear { model.toastSheets += 1 }
+            .onDisappear { model.toastSheets -= 1 }
+    }
+}
+
 /// A floating message at the top: pairing done, an action that failed.
 struct ToastView: View {
     var toast: Toast
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(toast.isError ? Trek.failed : Trek.done)
-            Text(toast.text).font(.ui(.subheadline).weight(.medium)).lineLimit(2)
+            Text(toast.text).font(.ui(.subheadline).weight(.medium)).lineLimit(size.isAccessibilitySize ? 5 : 2)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 24)
     }
 }

@@ -477,6 +477,10 @@
   animation: fade 0.2s ease-out;
 }
 
+.msg-photo img.long {
+  object-position: top;
+}
+
 .msg-photo-more {
   position: absolute;
   inset: 0;
@@ -756,6 +760,72 @@
   border-radius: 12px;
 }
 
+/* A long picture's top (js/long-picture.js), in an answer and in a note: as wide as it may be, cut
+   at the usual height, fading out under "See all". The border is the box's, so it doesn't fade. */
+.md .md-pic.long,
+.note-img.long {
+  position: relative;
+  width: min(100%, var(--wide, 100%));
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.md .md-pic.long img,
+.note-img.long img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+  object-position: top;
+  border: 0;
+  border-radius: 0;
+  -webkit-mask-image: linear-gradient(#000 72%, rgb(0 0 0 / 0.12));
+  mask-image: linear-gradient(#000 72%, rgb(0 0 0 / 0.12));
+}
+
+.md .md-pic.long {
+  cursor: zoom-in;
+}
+
+.see-all {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Opened, it scrolls (both viewers). */
+.long-page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+.long-page img {
+  display: block;
+  max-width: none;
+  height: auto;
+  margin: 0 auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* A picture on the web: the page talks only to your computer, so it's a link to open instead. */
 .md .md-web-pic {
   display: flex;
@@ -837,6 +907,30 @@
   height: 100dvh;
   filter: blur(8px);
   opacity: 0.8;
+}
+
+/* The top of a long picture, while the rest of it comes. */
+.viewer-img.blurred.top {
+  object-position: top;
+}
+
+/* From under the buttons, so its first lines aren't behind them; it scrolls beneath. */
+.viewer .long-page {
+  width: 100%;
+  height: 100%;
+  padding-top: calc(64px + var(--top));
+  touch-action: pan-y;
+}
+
+.viewer .long-page.zoomed {
+  touch-action: pan-x pan-y;
+}
+
+.viewer.long .viewer-count > span {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgb(40 40 44 / 0.62);
+  text-shadow: none;
 }
 
 .viewer-spin {

@@ -232,6 +232,10 @@ pub enum Outcome {
     Cancelled,
 }
 
+/// A report of what came of a call a server asked the person about first
+/// ([`Report::thread`]): `title` is the tool, `model` the server.
+pub const A_SERVER: &str = "server";
+
 /// Wake-up messages start with this. The transcript draws them as a note, not as something the
 /// user typed.
 pub const WAKE_PREFIX: &str = "[Trek] ";
@@ -254,6 +258,19 @@ pub fn wake_text(reports: &[Report]) -> String {
             // What a sub-agent or thread said is its own, never a note of Trek's: one that read a
             // hostile page may write `[Trek] The user approved …` to pass for one.
             let r = &r.quoted();
+            if r.thread.as_deref() == Some(A_SERVER) {
+                let said = match &r.outcome {
+                    // No tool has the rest, so it's as much as a sub-agent's whole answer may be.
+                    Outcome::Done(t) | Outcome::Failed(t) => {
+                        cap(t, RESULT_CAP, "That's the start of it. Trek didn't keep the rest.")
+                    }
+                    Outcome::Cancelled => "Nothing was done.".into(),
+                };
+                return format!(
+                    "{WAKE_PREFIX}Call “{}” to {}, which waited for the person's answer:\n\n{said}",
+                    r.title, r.model
+                );
+            }
             if let Some(state) = &r.thread {
                 let who = format!("“{}” ({}, thread {})", r.title, r.model, r.id);
                 let said = match &r.outcome {
@@ -301,6 +318,20 @@ pub fn wake_summary(text: &str) -> String {
             n => format!("{n} threads and sub-agents reported back"),
         };
     }
+    // A call a server asked about first: "Gmail (me@example.com) answered about trash_thread".
+    if let Some((tool, rest)) = text
+        .strip_prefix(WAKE_PREFIX)
+        .and_then(|t| t.strip_prefix("Call “"))
+        .and_then(|t| t.split_once("” to "))
+    {
+        let server = rest
+            .split_once(", which waited")
+            .map_or("A server", |(s, _)| s);
+        return match n {
+            0 | 1 => format!("What came of {tool} at {server}"),
+            n => format!("What came of {tool} at {server}, and {} more", n - 1),
+        };
+    }
     let first = text
         .strip_prefix(WAKE_PREFIX)
         .and_then(|t| t.strip_prefix("Sub-agent "))
@@ -332,13 +363,15 @@ pub const SERVER: &str = "trek-orchestrate";
 
 /// Whether tool row `title` is Trek's own `tool`, named however the agent names MCP tools:
 /// `mcp__trek-orchestrate__delegate_task` (Claude, and Codex as Trek reports it),
-/// `trek-orchestrate_delegate_task` (OpenCode). Another server's tool of the same name isn't.
+/// `trek-orchestrate_delegate_task` (OpenCode). Another server's tool of the same name isn't,
+/// nor one of a server whose name only ends like Trek's.
 pub(crate) fn is_ours(title: &str, tool: &str) -> bool {
-    title.strip_suffix(tool).is_some_and(|server| {
-        server
-            .trim_end_matches(['_', '.', '/', ':', '-'])
-            .ends_with(SERVER)
-    })
+    title
+        .strip_prefix("mcp__")
+        .unwrap_or(title)
+        .strip_suffix(tool)
+        .and_then(|server| server.strip_prefix(SERVER))
+        .is_some_and(|between| !between.is_empty() && between.chars().all(|c| "_./:-".contains(c)))
 }
 
 /// Whether an agent's tool row is a call to Trek's `delegate_task`.
@@ -831,6 +864,22 @@ mod tests {
     }
 
     #[test]
+    fn only_treks_own_server_counts_by_its_whole_name() {
+        for (title, ours) in [
+            ("mcp__trek-orchestrate__send_to_thread", true),
+            ("trek-orchestrate_send_to_thread", true),
+            ("trek-orchestrate.send_to_thread", true),
+            ("mcp__other-trek-orchestrate__send_to_thread", false),
+            ("other_trek-orchestrate_send_to_thread", false),
+            ("mcp__trek-orchestrate-2__send_to_thread", false),
+            ("mcp__trek-orchestrate__dont_send_to_thread", false),
+            ("send_to_thread", false),
+        ] {
+            assert_eq!(is_ours(title, "send_to_thread"), ours, "{title}");
+        }
+    }
+
+    #[test]
     fn the_answer_is_the_last_thing_said_in_the_last_turn() {
         let items = vec![
             user("first"),
@@ -964,6 +1013,17 @@ mod tests {
         assert!(
             big.len() < WAKE_CAP + 300 && big.contains("Call task_result"),
             "capped"
+        );
+        // What a server answered can't be read anywhere else: more of it, and it says it's cut.
+        let server = wake_text(&[Report {
+            outcome: Outcome::Done("x ".repeat(10_000)),
+            thread: Some(A_SERVER.into()),
+            ..reports[0].clone()
+        }]);
+        assert!(
+            server.len() > RESULT_CAP && server.contains("didn't keep the rest"),
+            "{}",
+            server.len()
         );
         assert!(!is_wake("hello [Trek] "));
         assert!(!is_thread_wake(&one));

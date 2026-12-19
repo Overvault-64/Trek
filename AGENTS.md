@@ -1,10 +1,18 @@
 # Notes for coding agents
 
-Use `./bin/agent-cli` first; prefer it over re-reading files or guessing commands. Every subcommand has `--help` and `--json` (`./bin/agent-cli --help` lists them: status, ci, crates, feature, where, logs, worktrees, disk, release, phone, memory, tasks, digest, test, check, ios-build, sims, dock, perf, downloads, symbolicate).
-- A freeze file, panic backtrace or macOS crash report from a release names Trek's frames only after `./bin/agent-cli symbolicate <file>`, which fetches that release's saved symbols (docs/RELEASING.md, "Symbols").
+Several agents share this Mac, each in a worktree.
 
-- Verify a change in the isolated app with the verify-trek skill: `.agents/skills/verify-trek/SKILL.md` and `./.agents/skills/verify-trek/scripts/trek-dev check`.
-- **Merge with `./bin/agent-cli merge <number>`**, never `gh pr merge` directly. It refuses, saying what to do, unless GitHub can merge the pull request (no conflict with main) and CI passed on its head and, when it touches app code, the live checks passed there too. Those don't run on ordinary pushes: label the pull request once with `gh pr edit <number> --add-label live`, then `gh pr checks <number> --watch --interval 120`; once labelled, each later push runs them again (docs/CROSS_PLATFORM.md, "The live checks"). `--dry-run` only says whether it may merge.
-- Releases go through `.github/workflows/release.yml` (`./bin/agent-cli release` prints the dispatch line); never run `script/release.sh` from an agent.
-- Release notes are for users (docs/RELEASING.md, "Release notes"): each pull request's description has a `## Release notes` section (`New:` / `Improved:` / `Fixed:` lines, or `None`), and `./bin/agent-cli release notes` drafts a release's notes from them; read the draft over before dispatching. Nothing internal or about pricing.
-- Releases go beta first, then promote: `./bin/agent-cli release beta` once a batch has merged, `release verify` and `release gate` on that beta, and `release promote` for stable only when the gate passes (docs/RELEASING.md, "Nightly, beta, then stable"); the workflow refuses a stable release of commits no beta tested.
+- Use `./bin/agent-cli` before hand-writing a command. Its subcommands (status, ci, crates, feature, where, logs, worktrees, disk, release, merge, phone, memory, tasks, digest, test, check, ios-build, sims, dock, perf, downloads, symbolicate) each have `--help` and `--json`.
+- A release's freeze file, panic backtrace or crash report names Trek's frames only after `./bin/agent-cli symbolicate <file>` (docs/RELEASING.md, "Symbols").
+- Done means merged, or blocked on something only Toby can give. First check the change in the isolated app with the verify-trek skill (`./.agents/skills/verify-trek/scripts/trek-dev check`), open the pull request and wait for every check.
+- Label a pull request that touches app code once: `gh pr edit <n> --add-label live`. The live checks then run on it and each later push (docs/CROSS_PLATFORM.md, "The live checks").
+- Wait in the foreground, in the same turn, a minute a step: `timeout 80 gh pr checks <n> --watch --interval 20`, again until it exits. Nothing wakes a turn that ended during a build or check, and one long step keeps Toby's messages from you.
+- Build with `script/cargo-locked <cargo arguments>`: it holds this Mac's build lock for that one command. Three builds at once hung the Mac.
+- Merge only with `./bin/agent-cli merge <n>`: it checks CI and the live checks, which `gh pr merge` skips, and says what is missing (`--dry-run` only asks).
+- Release through `.github/workflows/release.yml`; `./bin/agent-cli release` prints the flow. Beta first; stable only by promoting a beta that passed its gate, on Toby's go. Never run `script/release.sh`.
+- A pull request's description has a `## Release notes` section, never last (a footer would read as a note): `New:` / `Improved:` / `Fixed:` lines for users, nothing internal or about pricing, or `None`. `./bin/agent-cli release notes` collects them.
+- Stop processes by PID, never by pattern (`pkill -f`, `killall`): other agents run the same command lines.
+- Never replace, move or delete `/Applications/Trek.app` while Trek runs: macOS then refuses Trek's permissions until a restart.
+- Send clicks and keys to a named process or window, never the frontmost app: Toby's apps are signed in to live accounts.
+- In tests, build fake tokens at run time: a literal in a provider's token shape trips GitHub's secret scanning.
+- `~/Developer/Trek` often lags origin/main (Toby's own edits): run release and CI-gate commands from a worktree of origin/main or the tag.

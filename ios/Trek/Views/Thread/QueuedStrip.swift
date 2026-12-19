@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Above the composer: the follow-ups the Mac holds for this thread, after the running turn or
-/// for its usage limit's reset. Each can be changed in place, or taken back to the composer.
+/// for its usage limit's reset. Each can be sent now, changed in place, or taken back to the
+/// composer; one another thread's agent sent says whose it is, and isn't theirs to change.
 struct QueuedStrip: View {
     var threadID: String
     var queued: [QueuedMessage]
@@ -53,13 +54,19 @@ struct QueuedStrip: View {
                     .font(.ui(.subheadline))
                     .foregroundStyle(Trek.foreground.opacity(0.9))
                     .lineLimit(1)
-                Text(q.reset == true ? "Sends when your limit resets" : "Sends after this turn")
+                Text(Self.caption(q))
                     .font(.ui(.caption))
                     .foregroundStyle(Trek.muted)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             Menu {
-                Button("Edit", systemImage: "pencil") { editing = Editing(index: index, message: q, text: q.text) }
+                if q.reset != true, model.serves(.queueSend, on: threadID) {
+                    Button("Send now", systemImage: "paperplane") { model.queueSend(threadID, index: index, q) }
+                }
+                if q.from == nil {
+                    Button("Edit", systemImage: "pencil") { editing = Editing(index: index, message: q, text: q.text) }
+                }
                 Button("Don't send", systemImage: "arrow.uturn.backward") {
                     model.queueAction(threadID, index: index, q) { takeBack($0) }
                 }
@@ -78,12 +85,85 @@ struct QueuedStrip: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// When it goes, or whose it is when another thread's agent sent it.
+    static func caption(_ q: QueuedMessage) -> String {
+        let when = q.reset == true ? "Sends when your limit resets" : "Sends after this turn"
+        guard let from = q.from else { return when }
+        return q.reset == true ? "From \(from) · \(when)" : "From \(from)"
+    }
+
     /// Its first line, or its photos when it has no words.
     static func preview(_ q: QueuedMessage) -> String {
-        let first = q.text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        preview(q.text, images: q.images)
+    }
+
+    static func preview(_ text: String, images: Int?) -> String {
+        let first = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
         if !first.isEmpty { return first }
-        let n = q.images ?? 0
+        let n = images ?? 0
         return "\(n) image\(n == 1 ? "" : "s")"
+    }
+}
+
+/// Above the composer: what was sent into the running turn and waits there to be read. Each says
+/// what it waits on, with Send now; once it's been read it says so, and goes.
+struct SteersStrip: View {
+    var threadID: String
+    var steers: [Steer]
+    @Environment(AppModel.self) private var model
+
+    /// The tallest it gets: about three rows. However many pile up behind one long step, the
+    /// prompt and the conversation keep their room, and the rest scroll.
+    static let tallest: CGFloat = 156
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(steers.enumerated()), id: \.offset) { n, s in
+                    if n > 0 { Rectangle().fill(Trek.border).frame(height: 0.5).padding(.leading, 38) }
+                    line(s)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: Self.tallest)
+        .fixedSize(horizontal: false, vertical: true)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func line(_ s: Steer) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: s.read == true ? "checkmark" : "clock")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Trek.muted)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(QueuedStrip.preview(s.text, images: s.images))
+                    .font(.ui(.subheadline))
+                    .foregroundStyle(Trek.foreground.opacity(0.9))
+                    .lineLimit(1)
+                Text(s.says)
+                    .font(.ui(.caption))
+                    .foregroundStyle(Trek.muted)
+                    .lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            if s.sendNow == true {
+                Button("Send now") { model.readNow(threadID, s) }
+                    .font(.ui(.subheadline).weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Trek.foreground)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityHint("Stops what it's waiting for, and has this read")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
     }
 }
 

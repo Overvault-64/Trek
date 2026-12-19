@@ -39,9 +39,30 @@ pub struct QueuedMessage {
     /// It waits for the thread's usage limit to reset, not for a turn to end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reset: bool,
+    /// Another thread's agent sent it: that thread's name, as it was then. It can be sent or
+    /// removed, not edited, and once removed it doesn't come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
-/// `queue_action`: change or drop one of a thread's queued follow-ups. `index` counts among
+/// A message the person sent into the running turn that its agent hasn't read yet, or read just
+/// now. It's in the transcript already; this says what it waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Steer {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub images: u32,
+    /// In words: "Waiting for gh pr checks 12 --watch to finish", "Read".
+    pub says: String,
+    /// The agent has it: the row goes in a moment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
+    /// [`QueueAction::ReadNow`] would have it read now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_now: bool,
+}
+
+/// `queue_action`: send, change or drop one of a thread's queued follow-ups. `index` counts among
 /// those with the same `reset`; `text` is the message as the phone shows it, so one that has
 /// gone out meanwhile (another took its place) is refused with `conflict`. A removed message
 /// comes back in `ack.text`.
@@ -62,6 +83,24 @@ pub enum QueueAction {
     Remove,
     /// Send this instead, in its place.
     Edit { text: String },
+    /// Send it now, into the running turn or as one of its own ([`super::feature::QUEUE_SEND`]).
+    Send,
+    /// For one of a row's `steers` (by `text`; `index` says nothing): stop the step it waits
+    /// behind, if that can't be left running, so that the agent reads it now.
+    ReadNow,
+}
+
+/// The part of a long picture to send: one over 2.6 times as tall as it's wide, such as a page's
+/// full-length screenshot, which fitted in a square would be too narrow to read. Asked for with
+/// `long` beside `max_px`, which is then the most it may be wide. Any other picture is sent as
+/// without it, and so is every one by a Trek from before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LongPicture {
+    /// Its top, as tall as it's wide (`cut` in the reply).
+    Top,
+    /// All of it, narrower only where it would be too much to send.
+    Whole,
 }
 
 /// `attachment`: image `index` of a message (`item_id`, a `user` item), as a JPEG that fits in
@@ -73,6 +112,8 @@ pub struct AttachmentRequest {
     pub index: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_px: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<LongPicture>,
 }
 
 /// The longest side of an image the Mac sends.
@@ -91,6 +132,9 @@ pub struct Attachment {
     /// As sent (after scaling down).
     pub width: u32,
     pub height: u32,
+    /// Only the top of it, as asked ([`LongPicture::Top`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// Something a thread's agent runs in the background: a dev server, a watcher (not its own
@@ -226,6 +270,8 @@ pub struct NoteAssetRequest {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_px: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<LongPicture>,
 }
 
 /// The reply to `note_asset`.
@@ -240,6 +286,9 @@ pub struct NoteAsset {
     /// As sent (after scaling down).
     pub width: u32,
     pub height: u32,
+    /// Only the top of it, as asked ([`LongPicture::Top`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// `add_note_image`: a photo (JPEG or PNG, base64) to keep with the notes, for note `note_id`.

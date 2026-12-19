@@ -300,6 +300,8 @@ nonisolated struct ConnectionAccount: Decodable, Hashable, Identifiable {
     /// What its sign-in is cancelled by, while one is under way.
     var key: String?
     var signIn: SignInStep?
+    /// As `ConnectionAdding.otherClient`, with `key`.
+    var otherClient: String?
     var apps: [ConnectionApp]?
     /// The servers shown here instead of by themselves.
     var connections: [String]?
@@ -312,6 +314,9 @@ nonisolated struct ConnectionAdding: Decodable, Hashable, Identifiable {
     var words: String
     var failed: Bool?
     var signIn: SignInStep?
+    /// What to call starting it over as the other client, the Mac's words: Google's page may let
+    /// only one of Trek's and the user's own in, and never comes back to say so.
+    var otherClient: String?
     var id: String { key }
 }
 
@@ -483,6 +488,7 @@ nonisolated enum ConnectionAction: Hashable {
     /// Sign in to another account of a group, for some of its apps (none named: all).
     case addAccount(group: String, apps: [String])
     case retryAccount(key: String)
+    case otherClient(key: String)
     case cancelAccount(key: String)
     case accountOn(String, Bool)
     case appOn(String, entryId: String, Bool)
@@ -494,6 +500,7 @@ nonisolated enum ConnectionAction: Hashable {
         switch self {
         case .addAccount(let group, let apps): ["action": "add_account", "group": group, "apps": apps]
         case .retryAccount(let key): ["action": "retry_account", "key": key]
+        case .otherClient(let key): ["action": "other_client", "key": key]
         case .cancelAccount(let key): ["action": "cancel_account", "key": key]
         case .accountOn(let name, let on): ["action": "account_on", "name": name, "on": on]
         case .appOn(let name, let entry, let on): ["action": "app_on", "name": name, "entry_id": entry, "on": on]
@@ -543,6 +550,8 @@ nonisolated extension ClientMessage {
             return ["type": "connection_catalog"]
         case .connectionAction(let action):
             return action.json.merging(["type": "connection_action"]) { $1 }
+        case .phoneSignIn(let step):
+            return step.json.merging(["type": "phone_sign_in"]) { $1 }
         case .integrationIcon(let integration, let bot, let pal):
             var o: [String: Any] = ["type": "icon"]
             if let integration { o["integration"] = integration }
@@ -554,12 +563,14 @@ nonisolated extension ClientMessage {
         }
     }
 
-    /// It carries something secret the user typed: never held for later, never logged.
+    /// It carries something secret (what the user typed, a sign-in's answer) or asks for it: never
+    /// held for later, never logged.
     var carriesSecret: Bool {
         switch self {
         case .botCheck(_, let secret, _, _): secret != nil
         case .botAction(.setKey): true
         case .connectionAction(.add), .connectionAction(.setClient), .connectionAction(.setValues): true
+        case .phoneSignIn(let step): step.carriesSecret
         case .answer(_, _, .secret(let value)): value != nil
         default: false
         }

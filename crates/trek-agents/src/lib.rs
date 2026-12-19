@@ -621,6 +621,10 @@ pub enum Prompt {
     /// or from a paired device over its own connection (`secret_answer`), the value going one
     /// way only, to the computer that asked.
     Secret { name: String, why: String },
+    /// What a remote server asks the person before it does what the agent called it for
+    /// (`mcp_remote::Asks`). The agent has no part in it: it's answered in its card or on a
+    /// paired device, and a plain decision is only ever a no.
+    Server(trek_core::server_form::ServerForm),
 }
 
 impl Prompt {
@@ -672,10 +676,23 @@ pub enum Command {
         images: Vec<PathBuf>,
     },
     Interrupt,
+    /// The user's message has waited long enough behind the step the agent is on (`STEER_GRACE`):
+    /// let the agent read it, if that can be done with nothing cut short. Claude Code moves the
+    /// running command or sub-agent to its background, and Trek's own loop leaves the command
+    /// running and goes on; Codex ends its own waits by itself, and an ACP agent has no way.
+    /// Sent again each second while the message is unread: nothing may be movable yet.
+    MakeWay,
+    /// The user pressed Send now on a message the agent hasn't read: the step it waits behind is
+    /// stopped where it can't be left running, and the turn goes on with the message.
+    ReadNow,
     Respond {
         request_id: String,
         decision: Decision,
     },
+    /// The user typed a reply at a card: the `Respond`s that decline what's up come next, then
+    /// their words, as a `Prompt`. Trek's own loop waits for those before it goes on; a CLI has
+    /// its own way to take them.
+    Replying,
     SetHandHolding(HandHolding),
     SetModel {
         model: String,
@@ -931,6 +948,10 @@ pub enum AgentEvent {
         efforts: Vec<Effort>,
         effort: Option<Effort>,
     },
+    /// The agent has taken in a message sent while its turn ran: its text as the agent has it
+    /// (Trek's may be inside: a recap or notes can go around it). Claude Code and Codex say so,
+    /// and Trek's own loop knows; an ACP agent only answers it.
+    Read(String),
     /// Something the user should know that isn't an error (the transcript shows it as a note).
     Notice(String),
     /// The latest point the session can be taken back to, for `SessionConfig::resume_at`: the
@@ -1007,6 +1028,26 @@ impl Reopens {
         }
     }
 }
+
+/// Whether a message sent to `agent` while it's in a turn always reaches it: Claude Code reads it
+/// from its stdin at the next step (or as a turn of its own), Codex steers the turn with it (or
+/// starts the next one with it), and Trek's own loop gives it to the model after the tools it's
+/// running. Over the Agent Client Protocol it's a second `session/prompt` while one is open, which
+/// each agent may join to the turn, queue or turn down: turned down, it's lost. The user, who sees
+/// that happen, may still steer one; another agent's message waits for the turn's end.
+pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
+    match agent {
+        AgentId::ClaudeCode | AgentId::Codex | AgentId::Direct(_) => true,
+        AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => false,
+    }
+}
+
+/// How long a message the user sends mid-turn waits behind the step the agent is on before that
+/// step makes way for it (`Command::MakeWay`). Most steps end by themselves sooner, and moving
+/// one that was about to end only makes the agent look its answer up.
+pub const STEER_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+pub use trek_core::store::STOPPED_TO_READ;
 
 /// The last lines a session's agent processes wrote to stderr, oldest first.
 #[derive(Clone, Default, Debug)]
@@ -3728,6 +3769,25 @@ IF EXIST "%NPM_PREFIX_NPX_CLI_JS%" (
 
 "%NODE_EXE%" "%NPX_CLI_JS%" %*
 "#;
+
+    /// Another agent's message is sent into a turn only where it can't be turned down.
+    #[test]
+    fn only_agents_that_never_turn_a_message_down_take_one_mid_turn() {
+        for agent in [
+            AgentId::ClaudeCode,
+            AgentId::Codex,
+            AgentId::Direct("mock".into()),
+        ] {
+            assert!(takes_messages_mid_turn(&agent), "{agent:?}");
+        }
+        for agent in [
+            AgentId::OpenCode,
+            AgentId::Droid,
+            AgentId::Acp("cursor".into()),
+        ] {
+            assert!(!takes_messages_mid_turn(&agent), "{agent:?}");
+        }
+    }
 
     #[test]
     fn npms_own_shim_is_read_for_its_script_and_a_global_npm() {

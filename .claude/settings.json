@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hook=\"$CLAUDE_PROJECT_DIR/script/hooks/claude-stop.py\"; [ ! -f \"$hook\" ] || python3 -I \"$hook\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -6,7 +6,7 @@ import UIKit
 extension MockHost {
     func takeTranscriptParity(_ message: ClientMessage, id: String?) {
         switch message {
-        case .media(let tid, let path, let maxPx, _, _):
+        case .media(let tid, let path, let maxPx, _, _, _):
             // Pictures are drawn; the demo Mac has no videos to send.
             guard let maxPx, let (data, w, h) = DemoMac.mediaImage(path, maxPx: min(maxPx, 2048)) else {
                 return deliver(.error(re: id, code: .notFound, message: "That file isn't on the Mac any more"))

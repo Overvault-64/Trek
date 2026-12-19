@@ -1463,6 +1463,9 @@ async fn authenticate(
         if web && push_key(&inner.config).is_some() {
             features.push(crate::protocol::feature::WEB_PUSH.to_string());
         }
+        if !signs_in_on_the_phone(inner, web) {
+            features.retain(|f| f != crate::protocol::feature::PHONE_SIGN_IN);
+        }
         // The web remote is told every certificate of the series, to pin the ones it will meet.
         let web_certs = match (&inner.web, web) {
             (Some(w), true) => w.certs().hashes(),
@@ -1837,11 +1840,15 @@ async fn worker<H: RemoteHost>(
             }
             // Reads that may take a while (asking the agents for their usage, a recap of all
             // time, git) don't hold up what the phone does next; nor does a clone, which may take
-            // minutes (the machine that asked waits for its `ack` before it sends files).
+            // minutes (the machine that asked waits for its `ack` before it sends files), or a
+            // sign-in on the phone, whose answers wait for the vendor's servers.
             Job::Call { re, msg }
                 if runs_long(&msg)
                     && !msg.is_query()
-                    && !matches!(msg, ClientMessage::CloneProject(_)) =>
+                    && !matches!(
+                        msg,
+                        ClientMessage::CloneProject(_) | ClientMessage::PhoneSignIn(_)
+                    ) =>
             {
                 let _ = in_order.send((re, msg));
                 continue;
@@ -1850,10 +1857,13 @@ async fn worker<H: RemoteHost>(
                 let (host, done) = (host.clone(), done.clone());
                 tokio::spawn(async move {
                     let query = msg.is_query();
-                    let _ = done.send(Done::Reply {
-                        envelope: call(&*host, re, msg, &done).await,
-                        query,
-                    });
+                    // A sign-in's page is for who asked: once they're gone the Mac hears so.
+                    let theirs = matches!(msg, ClientMessage::PhoneSignIn(_));
+                    let envelope = tokio::select! {
+                        envelope = call(&*host, re, msg, &done) => envelope,
+                        () = done.closed(), if theirs => return,
+                    };
+                    let _ = done.send(Done::Reply { envelope, query });
                 });
                 continue;
             }
@@ -1871,6 +1881,7 @@ fn runs_long(msg: &ClientMessage) -> bool {
     matches!(
         msg,
         ClientMessage::CloneProject(_)
+            | ClientMessage::PhoneSignIn(_)
             | ClientMessage::GitCommit(_)
             | ClientMessage::GitPush(_)
             | ClientMessage::WorktreeMerge { .. }
@@ -2079,6 +2090,10 @@ async fn call<H: RemoteHost>(
             .connection_action(req)
             .await
             .map(ServerMessage::Connections),
+        ClientMessage::PhoneSignIn(req) => host
+            .phone_sign_in(req)
+            .await
+            .map(ServerMessage::PhoneSignIn),
         other => Err(HostError::bad_request(format!(
             "Unexpected \"{}\"",
             other.kind()
@@ -2452,6 +2467,11 @@ fn last_items(items: Vec<Item>, limit: Option<u32>) -> (Vec<Item>, bool) {
     (out, cut)
 }
 
+/// Whether a connection may have `phone_sign_in`: the phone app's, over TLS.
+fn signs_in_on_the_phone(inner: &Inner, web: bool) -> bool {
+    inner.tls.is_some() && !web
+}
+
 async fn run_session<H: RemoteHost>(ws: &mut Ws, inner: &Inner, host: Arc<H>, auth: Authenticated) {
     let mut session = Session::default();
     session_loop(ws, inner, host, auth, &mut session).await;
@@ -2495,6 +2515,15 @@ async fn session_loop<H: RemoteHost>(
                     Some(Ok(Message::Text(text))) => match parse_client(&text) {
                         // The device's own notifications: kept with its pairing, here.
                         (re, Ok(ClientMessage::WebPush(req))) => vec![web_push(inner, &device_id, web, re, req)],
+                        // What comes back from a sign-in page goes over no link but the app's own
+                        // encrypted one, whoever asks. The page in a browser can't listen for it.
+                        (re, Ok(ClientMessage::PhoneSignIn(_))) if !signs_in_on_the_phone(inner, web) => {
+                            let why = match web {
+                                true => "Sign in from the iPhone or iPad app, or on the computer itself.",
+                                false => "This link isn't encrypted. Pair again to sign in from here.",
+                            };
+                            vec![error(re, ErrorCode::BadRequest, why)]
+                        }
                         (re, Ok(msg)) => {
                             tracing::trace!(device_id, kind = msg.kind(), "request");
                             session.on_request(re, msg, &jobs, watchers)

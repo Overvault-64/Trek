@@ -13,6 +13,8 @@
 //! ← {"ok":true}                      or {"error":"…"} and the connection closes
 //! → {"id":1,"method":"delegate_task","params":{…}}
 //! ← {"id":1,"result":{…}}            or {"id":1,"error":"…"}
+//! ← {"id":2,"result":{…},"ack":true}  an answer Trek has to know arrived
+//! → {"ack":2}                        it has: said once it's read
 //! ```
 //!
 //! Prompts and results travel only over this socket: nothing here logs them.
@@ -177,6 +179,19 @@ pub fn reply(id: &Value, result: Result<Value, String>) -> Value {
     }
 }
 
+/// [`reply`], for an answer Trek has to know arrived: its caller says so with [`ack`]. That it
+/// was written says nothing, as a socket or a pipe takes what nobody reads.
+pub fn reply_to_acknowledge(id: &Value, result: Result<Value, String>) -> Value {
+    let mut frame = reply(id, result);
+    frame["ack"] = true.into();
+    frame
+}
+
+/// The caller has the answer to its request `id`.
+pub fn ack(id: &Value) -> Value {
+    json!({ "ack": id })
+}
+
 /// A fresh random token: 32 bytes from the system's generator, as hex.
 pub fn token() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
@@ -328,6 +343,94 @@ impl Client {
     }
 }
 
+/// What a wait that `trek-mcp` polls for itself (for a simulator's screen, an app's window) asks
+/// Trek as it goes: whether the user has sent the thread a message its agent hasn't read yet.
+/// Answered `{"wrote": bool}`.
+pub const USER_WROTE: &str = "user_wrote";
+
+/// What an agent is told of a wait of Trek's that ended because the user wrote.
+pub const WAIT_CUT: &str = "The user has sent you a message, so this wait ended early. It comes next: read it first, then wait again if you still need to.";
+
+/// Whether the user has written to the thread this server works for ([`USER_WROTE`]): a wait asks
+/// between two looks, and ends if so. One with no way to ask (no channel, or Trek has gone) is
+/// told no, and waits as long as it would have.
+#[derive(Default)]
+pub struct UserWrote {
+    trek: Option<Client>,
+    conn: Option<Connection>,
+    /// After an ask that failed: when Trek is next asked.
+    not_before: Option<std::time::Instant>,
+}
+
+impl UserWrote {
+    /// How often a wait asks at the most.
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+    /// How long Trek has to answer. It answers at once; a Trek that took the connection and says
+    /// nothing mustn't hold a wait past its own end.
+    const ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
+    /// How long after an ask that failed the next is made: a wait mustn't spend its time on a
+    /// Trek that isn't there, or that doesn't answer.
+    const AFTER_FAILING: std::time::Duration = std::time::Duration::from_secs(5);
+
+    pub fn new(trek: Option<Client>) -> Self {
+        Self {
+            trek,
+            conn: None,
+            not_before: None,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        Self::new(Client::from_env())
+    }
+
+    pub fn wrote(&mut self) -> bool {
+        let Some(trek) = self.trek.clone() else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        if self.not_before.is_some_and(|at| now < at) {
+            return false;
+        }
+        let conn = self.conn.take();
+        // Asked on a thread of its own, so that an answer that never comes can be given up on.
+        let (said, hears) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Some(mut conn) = conn.or_else(|| trek.connect().ok()) else {
+                return;
+            };
+            let wrote = conn.call(USER_WROTE, &serde_json::json!({}));
+            let _ = said.send((conn, wrote));
+        });
+        match hears.recv_timeout(Self::ANSWER) {
+            Ok((conn, Ok(v))) => {
+                self.conn = Some(conn);
+                v["wrote"] == Value::Bool(true)
+            }
+            // The connection is dropped, and another made later.
+            _ => {
+                self.not_before = Some(std::time::Instant::now() + Self::AFTER_FAILING);
+                false
+            }
+        }
+    }
+
+    /// Sleep for `time`, or until the user writes. True: they did.
+    pub fn sleep(&mut self, time: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + time;
+        loop {
+            if self.wrote() {
+                return true;
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Self::EVERY));
+        }
+    }
+}
+
 pub struct Connection {
     reader: BufReader<Stream>,
     writer: Stream,
@@ -360,6 +463,11 @@ impl Connection {
         let mut answer = self.receive()?;
         if answer.get("id").and_then(Value::as_u64) != Some(id) {
             return Err("Trek answered another request".into());
+        }
+        // Trek wants to hear that this one arrived. Where it can't be told, it tells the agent
+        // again in a message, which is the better of the two mistakes.
+        if answer.get("ack") == Some(&Value::Bool(true)) {
+            let _ = self.send(&ack(&id.into()));
         }
         if let Some(e) = answer.get("error") {
             return Err(e
@@ -484,12 +592,13 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "send_to_thread",
-            "Send a follow-up message to a thread you started, as if the user typed it there: if it's working, the message waits for its turn to end. Only threads you started take one; not while it waits on the user's approval.",
+            "Send a message to a thread you started. If it's working, its agent reads the message at its next step, in the running turn (some agents take none mid-turn: then it waits for the turn's end). The result says what happened. Only threads you started take one; not while it waits on the user's approval.",
             json!({
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The thread's id, as start_thread returned it." },
-                    "prompt": { "type": "string", "description": "The message." }
+                    "prompt": { "type": "string", "description": "The message." },
+                    "when": { "type": "string", "enum": ["now", "after_turn", "stop_first"], "description": "If it's working: now (default) joins the running turn; after_turn waits for its end, for separate work to do next; stop_first stops the turn, then sends: for \"stop doing that\"." }
                 },
                 "required": ["id", "prompt"]
             }),
@@ -861,5 +970,19 @@ mod tests {
                 .contains("isn't reachable")
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One ask that fails isn't the last: the watcher asks again, though not at once.
+    #[test]
+    fn a_failed_ask_doesnt_end_the_asking() {
+        let gone = Client {
+            socket: std::env::temp_dir().join("trek-nobody-there.sock"),
+            token: "t".into(),
+            session: "s".into(),
+        };
+        let mut asks = UserWrote::new(Some(gone));
+        assert!(!asks.wrote());
+        assert!(asks.trek.is_some(), "it gave up for good");
+        assert!(asks.not_before.is_some(), "it would ask again at once");
     }
 }

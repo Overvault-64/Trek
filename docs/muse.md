@@ -45,8 +45,15 @@ In Bots, open Muse's settings, **Let Muse use Trek**:
    switch on the projects it may see, or **All projects**, those added later too. **Notes** is a
    switch of its own. What Muse reads goes to Meta: in those projects that's what the agents say,
    their steps, and the files they changed.
-4. **Copy** the message for Muse and send it in Muse's chat. Muse asks for the key in its secure
-   credentials prompt: **Copy** the key and paste it there, never in the chat.
+4. **Copy** the message for Muse and send it in Muse's chat. It has Muse delete a connector called
+   Trek it already has, whose address or key is old, and ask for the key afresh in its secure
+   credentials prompt: **Copy** the key and paste it there, never in the chat. Send it again after
+   **Replace**, or when the Worker's address changes.
+
+   It also has Muse send a `User-Agent` of its own. Muse's connectors are Python, and Cloudflare
+   refuses Python's default one on workers.dev before the Worker runs: a 403 with "error code:
+   1010" is about the client's name, never the key, so a new key doesn't help. The Worker itself
+   answers 401 for a wrong key, and 403 only for a request from another site (a foreign `Origin`).
 5. Muse asks before each request it makes: "Allow Muse to share information with <address>?" Pick
    **Always allow this site**. **Allow once** lets through one request, and one question takes
    several. It covers only the person's own Worker at that address, and Trek still asks for its own

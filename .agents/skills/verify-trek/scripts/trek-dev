@@ -53,7 +53,7 @@ port = 7431
 
 TOOLS = {"git", "explorer", "terminal", "browser", "sidechat", "simulator", "iphone"}
 BASIC_ROUTES = {"draft", "no-project", "basecamp", "notes", "study", "bots", "appearance", "first", "onboarding"}
-CONTROL_VERBS = {"bots", "muse", "count", "connections", "plugin", "plugin-keys", "browser", "range", "settled", "glass", "background", "tint", "theme", "look", "dress", "title", "pace", "wait", "new", "diff", "tools", "editor", "ide", "artifacts", "scroll", "reveal", "reveal-in", "click", "rclick", "hover", "drag", "dclick", "sidebar", "elements", "key", "note", "background-use", "terminal", "type", "attach", "pair", "limits-demo", "pr-demo", "dictate", "dictate-file", "dictate-demo", "onboarding", "setup-demo", "ask", "phone", "pair-phone", "pair-device", "pair-self", "push-to", "machine-draft", "heic-demo", "open-link", "file", "private", "second-launch", "keep-working", "freeze", "show-main", "badge", "icloud", "count-all", "tray", "programs", "programs-ended", "console-windows", "native", "self-contained", "banners", "renders", "within", "banner-permission", "file-app", "programs-stop", "signed-out", "motion", "cloud-file", "photos", "bonjour", "close-main", "update-demo", "resize", "resume-demo", "accounts-demo", "models-demo", "google-agents-demo", "sign-in-demo", "media-demo", "compact-demo", "secret-demo", "secret-use-demo", "purchase-demo", "import-demo", "checks-demo", "privacy-demo", "approve", "deny", "answer", "a11y-dump", "basecamp-demo", "metric", "pick", "shop-demo"}
+CONTROL_VERBS = {"bots", "muse", "count", "connections", "plugin", "plugin-keys", "browser", "range", "settled", "glass", "background", "tint", "theme", "look", "dress", "title", "pace", "wait", "new", "diff", "tools", "editor", "ide", "artifacts", "scroll", "reveal", "reveal-in", "click", "rclick", "hover", "drag", "dclick", "sidebar", "elements", "key", "note", "background-use", "terminal", "type", "attach", "pair", "limits-demo", "pr-demo", "dictate", "dictate-file", "dictate-demo", "predict", "onboarding", "setup-demo", "ask", "phone", "pair-phone", "pair-device", "pair-self", "push-to", "machine-draft", "heic-demo", "open-link", "file", "private", "second-launch", "keep-working", "freeze", "show-main", "badge", "icloud", "count-all", "tray", "programs", "programs-ended", "console-windows", "native", "self-contained", "banners", "renders", "within", "banner-permission", "file-app", "programs-stop", "signed-out", "motion", "cloud-file", "photos", "bonjour", "close-main", "update-demo", "resize", "resume-demo", "accounts-demo", "models-demo", "google-agents-demo", "sign-in-demo", "media-demo", "compact-demo", "secret-demo", "secret-use-demo", "server-ask-demo", "server-call", "purchase-demo", "import-demo", "checks-demo", "privacy-demo", "approve", "deny", "answer", "a11y-dump", "basecamp-demo", "metric", "pick", "shop-demo"}
 
 
 # Values of TREK_TEST_DISPLAY that turn the test display off.
@@ -370,13 +370,15 @@ class Driver:
         env = os.environ.copy()
         env["CARGO_TARGET_DIR"] = str(self.shots_target_dir())
         proc = subprocess.run(
-            ["cargo", "build", "--locked", "-p", "trek-app", "--features", "shots", *(["--release"] if release else []), "--message-format", "json-render-diagnostics"],
+            [*cargo_command(self.root), "build", "--locked", "-p", "trek-app", "--features", "shots", *(["--release"] if release else []), "--message-format", "json-render-diagnostics"],
             cwd=self.root,
             env=env,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
+        if proc.returncode == LOCK_BUSY and cargo_command(self.root) != ["cargo"]:
+            raise lock_busy(proc.stdout)
         if proc.returncode:
             raise CliError("The Trek shots build failed.", hint="inspect the captured build output", details=tail_text(proc.stdout, 80))
         binary = cargo_binary(proc.stdout)
@@ -763,6 +765,44 @@ def tail_text(text: str, lines: int) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
 
+LOCK_BUSY = 75  # script/cargo-locked's exit when another build kept the machine's build lock
+
+
+def cargo_command(root: Path) -> list[str]:
+    """How this checkout runs cargo: through script/cargo-locked, which lets one build run at a
+    time on a machine several agents share (and sets the jobs, and refuses on a full disk)."""
+    locked = "script/cargo-locked"  # as the root sees it: where every cargo command here runs
+    return [locked] if os.access(root / locked, os.X_OK) else ["cargo"]
+
+
+def lock_busy(output: str) -> CliError:
+    return CliError(
+        "Another build holds this machine's build lock.",
+        hint="run the same command again: script/cargo-locked gives up after about a minute so you can read your messages",
+        details=tail_text(output, 3),
+    )
+
+
+def failed_targets(output: str) -> list[str]:
+    """Every test target cargo says failed, from its closing lines: one (`error: test failed, to
+    rerun pass ...`) or, with --no-fail-fast, the list under `error: N targets failed:`."""
+    lines = output.splitlines()
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index].strip()
+        if re.match(r"error: \d+ targets? failed:", line):
+            names = []
+            for after in lines[index + 1:]:
+                found = re.match(r"\s+`(.+)`\s*$", after)
+                if not found:
+                    break
+                names.append(found.group(1))
+            return names
+        found = re.match(r"error: test failed, to rerun pass `(.+)`$", line)
+        if found:
+            return [found.group(1)]
+    return []
+
+
 def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as file:
@@ -834,7 +874,12 @@ def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
         env["CARGO_TARGET_DIR"] = str(driver.cargo_target_dir())
         proc = subprocess.run(command, cwd=driver.root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         step = {"name": name, "passed": proc.returncode == 0, "seconds": round(time.monotonic() - started, 2), "command": command}
+        if proc.returncode == LOCK_BUSY and Path(command[0]).name == "cargo-locked":
+            raise lock_busy(proc.stdout)
         if proc.returncode:
+            failed = failed_targets(proc.stdout)
+            if failed:
+                step["failed"] = failed  # every test file that failed, not only the last hundred lines' worth
             step["output"] = tail_text(proc.stdout, 100)
             steps.append(step)
             raise CliError(f"Check failed at: {name}.", details={"steps": steps})
@@ -851,7 +896,9 @@ def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
         if not quick:
             run_step(
                 "workspace tests",
-                ["cargo", "test", "--locked", "--workspace"],  # every crate, as CI tests them,
+                # Every crate, as CI tests them. --no-fail-fast runs them all, so one run names every
+                # test file that fails and not only the first.
+                [*cargo_command(driver.root), "test", "--locked", "--workspace", "--no-fail-fast"],
             )
         was_running = driver.status()["running"]
         build = driver.build()

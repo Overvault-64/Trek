@@ -3,6 +3,8 @@
 //! one through Trek (`trek-mcp remote`: a server signed in from Trek, or with tools off).
 
 use super::Workspace;
+use super::mcp_phone::{Begins, SignInPage};
+use super::server_asks::{Came, Person};
 use crate::ipc::{Call, Reply};
 use gpui_kit::{App, Context, Task};
 use serde_json::{Value, json};
@@ -73,6 +75,8 @@ pub enum McpSignIn {
     Starting(u64),
     /// The browser has it: `url` is the page that was opened.
     Waiting { id: u64, url: String },
+    /// The page is open on a phone (`mcp_phone`).
+    OnPhone(u64),
     /// A server that runs here gave a code to enter at `url` (opened in the browser).
     Code { id: u64, url: String, code: String },
     /// Why it didn't go through.
@@ -88,6 +92,7 @@ impl McpSignIn {
     pub(super) fn id(&self) -> Option<u64> {
         match self {
             McpSignIn::Starting(id)
+            | McpSignIn::OnPhone(id)
             | McpSignIn::Waiting { id, .. }
             | McpSignIn::Code { id, .. } => Some(*id),
             McpSignIn::Failed(_) => None,
@@ -97,8 +102,8 @@ impl McpSignIn {
 
 /// What a sign-in under way tells the workspace.
 enum Step {
-    /// The browser should open `url`.
-    Browser(String),
+    /// The page for the browser to open.
+    Browser(SignInPage),
     /// The browser should open `url`, where the user enters `code`.
     Code {
         url: String,
@@ -123,8 +128,8 @@ pub(crate) fn open_sign_in_page(url: &str, cx: &App) {
 }
 
 /// Sign-ins a phone started (`crate::remote::integrations`): a code to enter is shown there, and
-/// the phone opens its page, so the Mac's browser isn't opened for one. A browser sign-in still
-/// opens here: its page comes back to this computer.
+/// the phone opens its page, so the Mac's browser isn't opened for one. A browser sign-in opens
+/// there too when the phone can finish it (`mcp_phone`), and here for one that can't.
 static FROM_PHONE: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
     std::sync::Mutex::new(None);
 
@@ -149,6 +154,16 @@ pub(super) fn is_for_muse(name: &str) -> bool {
     all.len() < before
 }
 
+/// The app to ask `server`'s account for when it's switched on: one its account's sign-in
+/// doesn't give.
+pub(super) fn needs_its_account(
+    server: &McpServerConfig,
+) -> Option<&'static trek_core::mcp_catalog::Entry> {
+    let lacks = !server.signed_in && (server.refused || !server.signed_in_as.is_empty());
+    (trek_core::mcp_catalog::of(server).filter(|_| lacks))
+        .filter(|e| Family::of_entry(e).is_some_and(|f| f.setup().is_some()))
+}
+
 /// A number no other sign-in under way has.
 pub(super) fn next_sign_in() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -164,10 +179,6 @@ pub(super) fn from_phone(name: &str, set: Option<bool>) -> bool {
         None => names.contains(name),
     }
 }
-
-/// How long an agent may wait on one call to a server Trek asks for it (Codex gives up after
-/// a minute unless told): a little over what Trek itself allows the server.
-const REMOTE_TOOL_TIMEOUT_SECS: u64 = mcp_remote::CALL_TIMEOUT.as_secs() + 30;
 
 /// Whether `name` is one of Trek's own channel variables. A server the user configured must
 /// never be handed them: the token lets a process act as that session (`request_secret`, sub-
@@ -333,10 +344,13 @@ pub(super) fn whose_of_several(all: &[McpServerConfig], s: &McpServerConfig) -> 
     mcp_accounts::whose(s).filter(|_| mcp_accounts::one_of_several(all, s))
 }
 
-/// `trek-mcp remote` for the user's server `name`, with the session's channel (`env`).
+/// `trek-mcp remote` for the user's server `name`, with the session's channel (`env`). An agent
+/// may wait on one call for as long as a person may take to answer what the server asks first
+/// (Codex gives up after a minute unless told); the call itself is held to
+/// `mcp_remote::CALL_TIMEOUT` by Trek.
 pub fn remote_server(name: &str, trek_mcp: &str, env: Vec<(String, String)>) -> McpServer {
     McpServer {
-        tool_timeout_secs: Some(REMOTE_TOOL_TIMEOUT_SECS),
+        tool_timeout_secs: Some(super::server_asks::TOOL_TIMEOUT_SECS),
         ..McpServer::stdio(name, trek_mcp, vec!["remote".into(), name.to_string()], env)
     }
 }
@@ -462,12 +476,24 @@ impl Workspace {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        // The server may have a question of its own for the person (`super::server_asks`).
+        if !listing
+            && let Some(why) =
+                self.already_asked(&call.thread, name, &config.url, &tool, &arguments)
+        {
+            return fail(why);
+        }
+        let person = (!listing)
+            .then(|| self.person_for(&call.thread, &config, &tool, &arguments, reply.clone()))
+            .flatten();
         // A bot's call: Trek reads it first, and the owner's card comes before one that reaches
         // outside (`super::bot_access`).
         let guard = bot.as_ref().map(|_| name.to_string());
         let Some(b) = bot.filter(|_| !listing) else {
             let whose = whose_of_several(&self.settings.tools.mcp_servers, &config);
-            return ask_server(config, listing, tool, arguments, reply, guard, whose);
+            return ask_server(
+                config, listing, tool, arguments, reply, guard, whose, person,
+            );
         };
         let thread = call.thread.clone();
         let server = name.to_string();
@@ -484,7 +510,9 @@ impl Workspace {
                 let (asked, args) = (tool.clone(), arguments.clone());
                 return self.bot_ruled(&thread, &b, &server, &asked, &args, None, cx, {
                     move |ok| match ok {
-                        Ok(()) => ask_server(config, false, tool, arguments, reply, guard, None),
+                        Ok(()) => {
+                            ask_server(config, false, tool, arguments, reply, guard, None, person)
+                        }
                         Err(why) => fail(why),
                     }
                 });
@@ -507,7 +535,7 @@ impl Workspace {
                             trek_core::runtime().spawn(async move {
                                 match rx.recv().await.ok().flatten() == Some(before) {
                                     true => ask_server(
-                                        config, false, tool, arguments, reply, guard, None,
+                                        config, false, tool, arguments, reply, guard, None, person,
                                     ),
                                     false => fail(elsewhere::CHANGED.into()),
                                 }
@@ -543,6 +571,7 @@ fn read_event(
 /// with its answer. `guard`: a bot's session, whose list leaves out what Trek can't read and
 /// what's never a bot's (`trek_core::staff`), and which reads what other people wrote (a
 /// calendar, mail, a job board) as a quote. `whose`: the account it is, said in each tool listed.
+/// `person`: who answers what the server asks before it goes on, if anybody can.
 #[allow(clippy::too_many_arguments)]
 fn ask_server(
     config: McpServerConfig,
@@ -552,6 +581,7 @@ fn ask_server(
     reply: async_channel::Sender<Reply>,
     guard: Option<String>,
     whose: Option<String>,
+    person: Option<Person>,
 ) {
     let fail = {
         let reply = reply.clone();
@@ -598,7 +628,16 @@ fn ask_server(
                     json!({ "tools": on })
                 })
             } else {
-                let said = mcp_remote::call(&target, &tool, arguments).await;
+                let said = match &person {
+                    Some(person) => match person.call(&target).await {
+                        Came::Server(said) => said,
+                        // Trek's own words: nobody else's to quote.
+                        Came::Trek(words) => {
+                            return person.clone().finish(Err(words)).await;
+                        }
+                    },
+                    None => mcp_remote::call(&target, &tool, arguments).await,
+                };
                 match guard.filter(|g| staff::others_words(g, kind, &tool)) {
                     Some(g) => match said {
                         Ok(answer) => Ok(elsewhere::quoted(&g, answer)),
@@ -610,6 +649,9 @@ fn ask_server(
                     None => said,
                 }
             };
+            if let Some(person) = person {
+                return person.finish(answer).await;
+            }
             let answer = match answer {
                 Ok(answer) => tokio::task::spawn_blocking(move || {
                     trek_ipc::remote::pack(answer, &answers_dir())
@@ -684,25 +726,35 @@ impl Workspace {
 
     /// Add a listed server with what the user filled in for what it asks (`Entry::asks`, in
     /// order): its keys go to the Keychain first, then it's added as [`Self::add_listed_mcp_server`]
-    /// adds one.
+    /// adds one. `then` hears what sign-in that started.
     pub fn add_listed_mcp_server_with(
         &mut self,
         entry: &'static trek_core::mcp_catalog::Entry,
         values: Vec<String>,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Begins, &mut Context<Self>) + 'static,
     ) {
         if entry.added(&self.mcp_servers_and_saving()) {
-            return;
+            return then(self, Ok(None), cx);
         }
         let added = self.add_mcp_server(entry.server_with(&values), cx);
         let task = cx.spawn(async move |this, cx| {
             let added = added.await;
-            let _ = this.update(cx, |this, cx| match added {
-                Ok(()) => this.after_listed_added(entry, entry.id, cx),
-                Err(e) => cx.emit(super::WorkspaceEvent::Toast {
-                    message: format!("{} wasn't added: {e}.", entry.name),
-                    undo: None,
-                }),
+            let _ = this.update(cx, |this, cx| {
+                let began = match added {
+                    Ok(()) => Ok(this.sign_in_started_by(cx, |this, cx| {
+                        this.after_listed_added(entry, entry.id, cx)
+                    })),
+                    Err(e) => {
+                        let why = format!("{} wasn't added: {e}.", entry.name);
+                        cx.emit(super::WorkspaceEvent::Toast {
+                            message: why.clone(),
+                            undo: None,
+                        });
+                        Err(why)
+                    }
+                };
+                then(this, began, cx)
             });
         });
         self.keep(task);
@@ -923,7 +975,8 @@ impl Workspace {
     }
 
     /// Keep the OAuth client the user made with `vendor` (its ID in the settings, its secret in
-    /// the Keychain), then add `entry` and sign in to it, or sign in again if it's there.
+    /// the Keychain), then add `entry` and sign in to it, or sign in again if it's there. `then`
+    /// hears what sign-in that started.
     pub fn save_oauth_client(
         &mut self,
         vendor: &str,
@@ -931,6 +984,7 @@ impl Workspace {
         secret: &str,
         entry: &'static trek_core::mcp_catalog::Entry,
         cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Begins, &mut Context<Self>) + 'static,
     ) {
         let at = vendor.to_string();
         self.keep_oauth_client(vendor, id, secret, cx, move |this, cx| {
@@ -942,14 +996,15 @@ impl Workspace {
             let there = (this.settings.tools.mcp_servers.iter())
                 .find(|s| entry.is(s))
                 .map(|s| s.name.clone());
-            match there {
+            let began = this.sign_in_started_by(cx, |this, cx| match there {
                 Some(name) => {
                     this.cancel_mcp_sign_in(&name, cx);
                     // As the client just given, whichever made the sign-in it has.
                     this.sign_in_connected_account_as(&name, &[], Some(true), cx);
                 }
                 None => this.add_listed_mcp_server(entry, cx),
-            }
+            });
+            then(this, Ok(began), cx);
         });
     }
 
@@ -1028,6 +1083,7 @@ impl Workspace {
         let (tx, rx) = async_channel::unbounded();
         let server = name.to_string();
         let (command, args) = (config.command.clone(), config.args.clone());
+        let taken = self.phone_ports_taken.clone();
         let work = trek_core::runtime().spawn(async move {
             settled.await;
             if device {
@@ -1090,11 +1146,13 @@ impl Workspace {
                     hint: None,
                 },
             });
-            let step = match mcp_oauth::begin_with(&url, was.as_ref(), own.as_ref()).await {
+            let begun = mcp_oauth::begin_avoiding(&url, was.as_ref(), own.as_ref(), &taken).await;
+            let step = match begun {
                 Err(why) => Step::Failed(why),
                 Ok(Begun::Open) => Step::Open,
-                Ok(Begun::Browser(sign_in)) => {
-                    let _ = tx.send(Step::Browser(sign_in.url.clone())).await;
+                Ok(Begun::Browser(mut sign_in)) => {
+                    let page = SignInPage::of(&mut sign_in);
+                    let _ = tx.send(Step::Browser(page)).await;
                     match sign_in.finish().await {
                         Err(why) => Step::Failed(why),
                         Ok(saved) => {
@@ -1132,17 +1190,24 @@ impl Workspace {
                     }
                     cx.notify();
                     match step {
-                        Step::Browser(url) => {
+                        Step::Browser(page) => {
+                            this.found_open(&name, false, cx);
+                            let url = page.url.clone();
+                            if this.hand_to_phone(&name, id, page) {
+                                this.mcp_sign_ins
+                                    .insert(name.clone(), McpSignIn::OnPhone(id));
+                                return false;
+                            }
                             match is_for_muse(&name) {
                                 true => cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone())),
                                 false => open_sign_in_page(&url, cx),
                             }
                             this.mcp_sign_ins
                                 .insert(name.clone(), McpSignIn::Waiting { id, url });
-                            this.found_open(&name, false, cx);
                             return false;
                         }
                         Step::Code { url, code } => {
+                            this.code_for_phone(&name);
                             if is_for_muse(&name) {
                                 cx.emit(super::WorkspaceEvent::OpenInBrowser(url.clone()));
                                 cx.emit(super::WorkspaceEvent::Toast {
@@ -1195,7 +1260,7 @@ impl Workspace {
                         }
                     }
                     this.mcp_sign_in_work.remove(&name);
-                    from_phone(&name, Some(false));
+                    this.phone_is_done(&name);
                     true
                 });
                 if !matches!(over, Ok(false)) {
@@ -1241,13 +1306,7 @@ impl Workspace {
         else {
             return;
         };
-        // One its account's sign-in doesn't give asks for it.
-        if on
-            && !server.signed_in
-            && (server.refused || !server.signed_in_as.is_empty())
-            && let Some(entry) = trek_core::mcp_catalog::of(server)
-            && Family::of_entry(entry).is_some_and(|f| f.setup().is_some())
-        {
+        if on && let Some(entry) = needs_its_account(server) {
             return self.set_account_app(name, entry, true, cx);
         }
         (server.enabled, server.resumes) = (on, false);
@@ -1324,7 +1383,7 @@ impl Workspace {
     /// Give up the sign-in to `name` that's under way (the port for the browser closes), or
     /// put away why the last one failed.
     pub fn cancel_mcp_sign_in(&mut self, name: &str, cx: &mut Context<Self>) {
-        from_phone(name, Some(false));
+        self.phone_lets_go(name);
         if let Some(work) = self.mcp_sign_in_work.remove(name) {
             work.abort();
         }

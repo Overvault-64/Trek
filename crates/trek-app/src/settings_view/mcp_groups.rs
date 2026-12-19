@@ -54,6 +54,18 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
+/// What's said of an app whose box was left unticked on the sign-in's page, at its row.
+pub(crate) const UNTICKED: &str = "Left unticked";
+
+/// And at its account: "Gmail and Slides were left unticked".
+fn unticked(names: &[&str]) -> String {
+    let were = if names.len() == 1 { "was" } else { "were" };
+    format!("{} {were} left unticked", listed(names))
+}
+
+/// What's said, here and there, of a sign-in whose page is open on a phone.
+pub(crate) const ON_PHONE: &str = "Signing in on your iPhone or iPad";
+
 /// What's said of a connection that was never signed in to, after "Not signed in yet".
 pub(crate) const NOT_YET: &str = "Agents get it once you sign in.";
 
@@ -90,6 +102,12 @@ pub(crate) fn sign_in_words(s: &McpSignIn) -> (Tone, String, Option<String>, Fix
             Fix::Wait {
                 page: Some(url.clone()),
             },
+        ),
+        McpSignIn::OnPhone(_) => (
+            Tone::NeedsYou,
+            ON_PHONE.into(),
+            None,
+            Fix::Wait { page: None },
         ),
         McpSignIn::Code { url, code, .. } => (
             Tone::NeedsYou,
@@ -164,7 +182,7 @@ pub(crate) fn account_status(
         let names: Vec<&str> = refused.iter().map(|e| short_name(e)).collect();
         return Some((
             Tone::NeedsYou,
-            format!("{} didn't allow {}", family.name(), listed(&names)),
+            unticked(&names),
             None,
             Fix::AskAgain(refused),
         ));
@@ -835,7 +853,7 @@ impl SettingsView {
                             div()
                                 .text_size(px(text::BODY))
                                 .text_color(muted)
-                                .child(format!("{} didn't allow it", family.name())),
+                                .child(UNTICKED),
                         )
                         .child(
                             Button::new(id("app-leave"))

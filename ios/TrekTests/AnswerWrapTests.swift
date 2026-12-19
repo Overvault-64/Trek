@@ -7,11 +7,11 @@ import UIKit
 ///
 /// The case (2026-11-29, `DemoMac.wrapAnswer`, word for word): an answer with a picture and lists
 /// of long bold lead-ins. A transcript row is measured at its width with no limit on its height
-/// (`TranscriptCell`), then laid out in exactly that height. The picture is set to fit, up to
-/// 360 pt (`AnswerImage`), so it can give height up; so can a `Text`, by dropping its last lines.
+/// (`TranscriptCell`), then laid out in exactly that height. The picture was set to fit, up to
+/// 360 pt, so it could give height up; so can a `Text`, by dropping its last lines.
 /// Laid out in a set height, the stack shared the height out between them, and the longest items
 /// lost a line each ("With no agent signed in, a pane…", "Trek's own agent recovering from
-/// empty r…") while the picture took the slack.
+/// empty r…") while the picture took the slack. The picture's box is its own now (`ShownPicture`).
 @MainActor @Suite(.serialized)
 struct AnswerWrapTests {
     /// What the answer's own view measured and was laid out at.
@@ -26,10 +26,7 @@ struct AnswerWrapTests {
 
         var body: some View {
             VStack(alignment: .leading, spacing: 10) {
-                Image(uiImage: AnswerWrapTests.picture)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 360, alignment: .leading)
+                ShownPicture(image: AnswerWrapTests.picture, long: false, tallest: 360)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 MarkdownText(text: text, size: 15)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.laidOut = $0 }

@@ -3551,7 +3551,9 @@ pub enum Waiting {
 impl Waiting {
     pub fn of(request: Option<&crate::workspace::PendingPermission>) -> Waiting {
         match request.map(|r| &r.prompt) {
-            Some(Some(trek_agents::Prompt::Questions(_))) => Waiting::Question,
+            Some(Some(trek_agents::Prompt::Questions(_) | trek_agents::Prompt::Server(_))) => {
+                Waiting::Question
+            }
             Some(Some(trek_agents::Prompt::Plan(_))) => Waiting::Plan,
             Some(Some(trek_agents::Prompt::Secret { .. })) => Waiting::Secret,
             Some(None) => Waiting::Approval,

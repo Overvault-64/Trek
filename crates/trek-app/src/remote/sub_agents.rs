@@ -76,9 +76,11 @@ impl Workspace {
         {
             // A secret is asked as a question is (as the thread's own row has it), never an
             // approval: there's nothing on the phone to allow.
-            Some(Some(trek_agents::Prompt::Questions(_) | trek_agents::Prompt::Secret { .. })) => {
-                tr::NeedsKind::Question
-            }
+            Some(Some(
+                trek_agents::Prompt::Questions(_)
+                | trek_agents::Prompt::Secret { .. }
+                | trek_agents::Prompt::Server(_),
+            )) => tr::NeedsKind::Question,
             Some(Some(trek_agents::Prompt::Plan(_))) => tr::NeedsKind::Plan,
             _ => tr::NeedsKind::Approval,
         };
