@@ -146,6 +146,19 @@ impl Element for SelectableText {
         Some(self.id.clone())
     }
 
+    // Trek: read by assistive technology as one label of its words, as `Inline` is. It draws its
+    // `StyledText` itself, so that one isn't in the tree on its own.
+    fn a11y_role(&self) -> Option<gpui::accesskit::Role> {
+        self.text
+            .chars()
+            .any(char::is_alphanumeric)
+            .then_some(gpui::accesskit::Role::Label)
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        node.set_value(self.text.to_string());
+    }
+
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
     }
