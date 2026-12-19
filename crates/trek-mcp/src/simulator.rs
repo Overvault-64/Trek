@@ -51,6 +51,8 @@ pub struct Simulator {
     scale_cache: HashMap<String, f64>,
     /// The refs `sim_elements` has given out, per simulator.
     refs: HashMap<String, Refs>,
+    /// The user's messages end a wait.
+    user: trek_ipc::UserWrote,
 }
 
 /// How often `sim_wait` reads the screen again.
@@ -316,6 +318,14 @@ fn coord(v: f64) -> String {
 }
 
 impl Simulator {
+    /// The tools of a session Trek started.
+    pub fn from_env() -> Self {
+        Self {
+            user: trek_ipc::UserWrote::from_env(),
+            ..Self::default()
+        }
+    }
+
     /// Resolve `udid` (default/"booted" → first booted device).
     fn resolve(&self, args: &Value) -> Result<Device, String> {
         let want = opt_str(args, "udid").map(str::trim);
@@ -792,8 +802,8 @@ impl Simulator {
                 // More than a wait takes is waited up to it, and said so, rather than refused.
                 let asked = ms;
                 let ms = ms.clamp(0.0, 10_000.0);
-                if !cfg!(test) {
-                    std::thread::sleep(Duration::from_millis(ms as u64));
+                if !cfg!(test) && self.user.sleep(Duration::from_millis(ms as u64)) {
+                    return Ok(vec![text(trek_ipc::WAIT_CUT)]);
                 }
                 return Ok(vec![text(if ms < asked {
                     format!(
@@ -824,6 +834,13 @@ impl Simulator {
                 Ok(roots) => roots,
                 // A reading AXe couldn't make (it times out now and then) has shown nothing
                 // either way: it's asked again until the time is up.
+                // The user wrote meanwhile: the wait ends for the message, with no screen to show.
+                Err(_) if started.elapsed() < within && self.user.wrote() => {
+                    return Ok(vec![text(format!(
+                        "{}\n\nThe screen couldn't be read just now.",
+                        trek_ipc::WAIT_CUT
+                    ))]);
+                }
                 Err(_) if started.elapsed() < within => {
                     std::thread::sleep(WAIT_POLL);
                     continue;
@@ -831,9 +848,12 @@ impl Simulator {
                 Err(e) => return Err(e),
             };
             let (met, waited) = (awaited.met(&roots), started.elapsed());
-            if met || waited >= within {
+            let cut = !met && waited < within && self.user.wrote();
+            if met || cut || waited >= within {
                 let outlined = self.outlined(&dev, &roots, None, false, outline::DEFAULT_MAX);
-                return if met {
+                return if cut {
+                    Ok(vec![text(format!("{}\n\n{outlined}", trek_ipc::WAIT_CUT))])
+                } else if met {
                     Ok(vec![text(format!(
                         "{} after {:.1} s.\n\n{outlined}",
                         if awaited.gone {

@@ -343,6 +343,94 @@ impl Client {
     }
 }
 
+/// What a wait that `trek-mcp` polls for itself (for a simulator's screen, an app's window) asks
+/// Trek as it goes: whether the user has sent the thread a message its agent hasn't read yet.
+/// Answered `{"wrote": bool}`.
+pub const USER_WROTE: &str = "user_wrote";
+
+/// What an agent is told of a wait of Trek's that ended because the user wrote.
+pub const WAIT_CUT: &str = "The user has sent you a message, so this wait ended early. It comes next: read it first, then wait again if you still need to.";
+
+/// Whether the user has written to the thread this server works for ([`USER_WROTE`]): a wait asks
+/// between two looks, and ends if so. One with no way to ask (no channel, or Trek has gone) is
+/// told no, and waits as long as it would have.
+#[derive(Default)]
+pub struct UserWrote {
+    trek: Option<Client>,
+    conn: Option<Connection>,
+    /// After an ask that failed: when Trek is next asked.
+    not_before: Option<std::time::Instant>,
+}
+
+impl UserWrote {
+    /// How often a wait asks at the most.
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+    /// How long Trek has to answer. It answers at once; a Trek that took the connection and says
+    /// nothing mustn't hold a wait past its own end.
+    const ANSWER: std::time::Duration = std::time::Duration::from_secs(2);
+    /// How long after an ask that failed the next is made: a wait mustn't spend its time on a
+    /// Trek that isn't there, or that doesn't answer.
+    const AFTER_FAILING: std::time::Duration = std::time::Duration::from_secs(5);
+
+    pub fn new(trek: Option<Client>) -> Self {
+        Self {
+            trek,
+            conn: None,
+            not_before: None,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        Self::new(Client::from_env())
+    }
+
+    pub fn wrote(&mut self) -> bool {
+        let Some(trek) = self.trek.clone() else {
+            return false;
+        };
+        let now = std::time::Instant::now();
+        if self.not_before.is_some_and(|at| now < at) {
+            return false;
+        }
+        let conn = self.conn.take();
+        // Asked on a thread of its own, so that an answer that never comes can be given up on.
+        let (said, hears) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Some(mut conn) = conn.or_else(|| trek.connect().ok()) else {
+                return;
+            };
+            let wrote = conn.call(USER_WROTE, &serde_json::json!({}));
+            let _ = said.send((conn, wrote));
+        });
+        match hears.recv_timeout(Self::ANSWER) {
+            Ok((conn, Ok(v))) => {
+                self.conn = Some(conn);
+                v["wrote"] == Value::Bool(true)
+            }
+            // The connection is dropped, and another made later.
+            _ => {
+                self.not_before = Some(std::time::Instant::now() + Self::AFTER_FAILING);
+                false
+            }
+        }
+    }
+
+    /// Sleep for `time`, or until the user writes. True: they did.
+    pub fn sleep(&mut self, time: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + time;
+        loop {
+            if self.wrote() {
+                return true;
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(Self::EVERY));
+        }
+    }
+}
+
 pub struct Connection {
     reader: BufReader<Stream>,
     writer: Stream,
@@ -882,5 +970,19 @@ mod tests {
                 .contains("isn't reachable")
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// One ask that fails isn't the last: the watcher asks again, though not at once.
+    #[test]
+    fn a_failed_ask_doesnt_end_the_asking() {
+        let gone = Client {
+            socket: std::env::temp_dir().join("trek-nobody-there.sock"),
+            token: "t".into(),
+            session: "s".into(),
+        };
+        let mut asks = UserWrote::new(Some(gone));
+        assert!(!asks.wrote());
+        assert!(asks.trek.is_some(), "it gave up for good");
+        assert!(asks.not_before.is_some(), "it would ask again at once");
     }
 }

@@ -351,6 +351,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 QueueAction::Edit { text: _ } => message,
                 // What waits for the turn's end sent into it.
                 QueueAction::Send => message,
+                // As that, and it may stop what the agent is on.
+                QueueAction::ReadNow => message,
             };
             thread(class, thread_id)
         }

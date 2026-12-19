@@ -41,6 +41,15 @@ impl Workspace {
         turn.chain(reset).collect()
     }
 
+    /// What was sent into `t`'s running turn and waits there to be read.
+    pub(crate) fn remote_steers(&self, t: &Thread) -> Vec<tr::Steer> {
+        let mut steers = self.steers(&t.id);
+        for s in &mut steers {
+            s.text = shown(&s.text);
+        }
+        steers
+    }
+
     /// Send, drop or change a queued follow-up, if it's still the one the phone shows. A dropped
     /// one's text comes back, unless another thread's agent sent it: that isn't a draft of the
     /// user's, nor theirs to change.
@@ -52,6 +61,14 @@ impl Workspace {
         let id = req.thread_id.as_str();
         if self.thread(id).is_none() {
             return Err(tr::HostError::not_found("No such thread"));
+        }
+        if req.action == tr::QueueAction::ReadNow {
+            let waits = (self.steers(id).iter()).any(|s| !s.read && shown(&s.text) == req.text);
+            return match waits {
+                true => self.steer_now(id, cx).map(|()| None),
+                false => Err("It's been read already.".into()),
+            }
+            .map_err(tr::HostError::conflict);
         }
         let ix = req.index as usize;
         let queued = match req.reset {
@@ -73,7 +90,7 @@ impl Workspace {
                     .map(|()| None)
                     .map_err(tr::HostError::conflict);
             }
-            tr::QueueAction::Remove => None,
+            tr::QueueAction::Remove | tr::QueueAction::ReadNow => None,
             tr::QueueAction::Edit { .. } if queued.from_agent() => {
                 return Err(tr::HostError::conflict(
                     "Another thread's agent wrote that: send it or remove it",

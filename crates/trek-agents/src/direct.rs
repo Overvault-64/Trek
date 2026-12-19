@@ -17,7 +17,7 @@ pub mod web;
 use crate::rules::Ruling;
 use crate::{AgentEvent, Billing, Command, Decision, SessionConfig, load_image};
 use anyhow::{Context as _, Result, bail};
-use executor::{ExecutorGone, LocalExecutor, ToolExecutor};
+use executor::{ExecutorGone, LocalExecutor, Ran, ToolExecutor};
 use failure::{FailureKind, RequestFailure};
 use futures::StreamExt;
 use serde_json::{Value, json};
@@ -1022,6 +1022,7 @@ async fn session(
     let mut background = BackgroundGroups {
         groups: Vec::new(),
         held: Vec::new(),
+        left: false,
         unnamed: false,
         declined: false,
         local,
@@ -1241,6 +1242,11 @@ async fn session(
                                                 Some(&message),
                                             )
                                         });
+                                        // The user's message can't go before the notes it
+                                        // goes on from: they're written again.
+                                        if e.is::<ReadFirst>() {
+                                            continue;
+                                        }
                                         // A Stop while it wrote its notes is a Stop.
                                         if is_stop(e) {
                                             turn_error.get_or_insert(message);
@@ -1326,6 +1332,37 @@ async fn session(
                                 )))
                                 .await?;
                             estimate = estimate_now(&history, &tools, &system, used);
+                        }
+                        // The messages that came while it worked reach the model with its next
+                        // request, not after it has finished all it planned.
+                        macro_rules! take_in {
+                            () => {
+                                while let Some(pos) = kept
+                                    .iter()
+                                    .position(|c| matches!(c, Command::Prompt { .. }))
+                                {
+                                    let Some(Command::Prompt { text, images }) = kept.remove(pos)
+                                    else {
+                                        continue;
+                                    };
+                                    let (message, skipped) =
+                                        user_message(provider.wire, &text, &images, caps.as_ref());
+                                    for e in skipped {
+                                        events
+                                            .send(AgentEvent::Notice(format!(
+                                                "Image left out: {e}"
+                                            )))
+                                            .await?;
+                                    }
+                                    history.push(message);
+                                    trail.steer(&text);
+                                    // It may change what's wanted, so only what it names itself
+                                    // is looked for.
+                                    let exec = options.executor.as_ref();
+                                    asked = asked::Request::of(&text, exec, &config.cwd).await;
+                                    events.send(AgentEvent::Read(text)).await?;
+                                }
+                            };
                         }
                         turn_count += 1;
                         let max_output =
@@ -1542,6 +1579,12 @@ async fn session(
                                     )
                                     .await
                                     {
+                                        // The calls haven't begun: the model answers again, with
+                                        // the message.
+                                        if stopped.is::<ReadFirst>() {
+                                            take_in!();
+                                            continue;
+                                        }
                                         turn_error.get_or_insert_with(|| format!("{stopped:#}"));
                                         break;
                                     }
@@ -1642,6 +1685,8 @@ async fn session(
                                                 continue;
                                             }
                                             Ok(_) => {}
+                                            // Its answer is whole: the message is next.
+                                            Err(e) if e.is::<ReadFirst>() => {}
                                             Err(stopped) => {
                                                 turn_error
                                                     .get_or_insert_with(|| format!("{stopped:#}"));
@@ -1721,12 +1766,25 @@ async fn session(
                                             .await
                                         }
                                     };
+                                    let mut read_first = false;
                                     let (mut output, ok, lines, stop) = match ran {
                                         Ok((output, ok, lines)) => (output, ok, lines, None),
+                                        // Stopped for the user's message: the turn goes on with it.
+                                        Err(e) if e.is::<ReadFirst>() => {
+                                            read_first = true;
+                                            (e.to_string(), false, None, None)
+                                        }
                                         // A Stop (or shutdown) while the tool ran or waited for
                                         // permission: it ends this turn, not the session.
                                         Err(e) => (format!("{e:#}"), false, None, Some(e)),
                                     };
+                                    // Its command was left running for the message: that comes
+                                    // before the calls after it, which don't run.
+                                    read_first |= std::mem::take(&mut background.left);
+                                    // As is a wait of Trek's that the message ended: what
+                                    // follows was planned for one that ran its course.
+                                    read_first |=
+                                        wait_was_cut(&call.name, &call.arguments, &output);
                                     // A value Trek fetched for a secret's reference (or one
                                     // the user handed over) never reaches the model, whichever
                                     // tool printed it: a file read, a grep, a web page.
@@ -1786,6 +1844,17 @@ async fn session(
                                             ));
                                         }
                                         stopped = Some(e);
+                                        break;
+                                    }
+                                    if read_first {
+                                        for rest in &resp.tool_calls[i + 1..] {
+                                            results.push((
+                                                rest.id.clone(),
+                                                "Not run: the user sent a message, which comes first"
+                                                    .to_string(),
+                                                false,
+                                            ));
+                                        }
                                         break;
                                     }
                                     // The user declined this call and said something: what they said
@@ -1907,31 +1976,18 @@ async fn session(
                                     &mut plan,
                                     &mut history,
                                 );
-                                while let Some(pos) = kept
-                                    .iter()
-                                    .position(|c| matches!(c, Command::Prompt { .. }))
-                                {
-                                    let Some(Command::Prompt { text, images }) = kept.remove(pos)
-                                    else {
-                                        continue;
-                                    };
-                                    let (message, skipped) =
-                                        user_message(provider.wire, &text, &images, caps.as_ref());
-                                    for e in skipped {
-                                        events
-                                            .send(AgentEvent::Notice(format!(
-                                                "Image left out: {e}"
-                                            )))
-                                            .await?;
-                                    }
-                                    history.push(message);
-                                    trail.steer(&text);
-                                    // It may change what's wanted, so only what it names itself
-                                    // is looked for.
-                                    let exec = options.executor.as_ref();
-                                    asked = asked::Request::of(&text, exec, &config.cwd).await;
-                                }
+                                take_in!();
                                 kept.retain(|c| !matches!(c, Command::Replying));
+                            }
+                            // What it had written stays, and it goes on with the message.
+                            Err(e) if e.is::<ReadFirst>() => {
+                                // (The request said its `TextDone` as it stopped.)
+                                if !partial.trim().is_empty() {
+                                    history.push(
+                                        json!({ "role": "assistant", "content": partial.clone() }),
+                                    );
+                                }
+                                take_in!();
                             }
                             Err(e) => {
                                 let interrupted = e.downcast_ref::<RequestFailure>().is_none();
@@ -2131,6 +2187,7 @@ async fn session(
                                 }
                             }
                             Command::Prompt { text, images } => {
+                                events.send(AgentEvent::Read(text.clone())).await?;
                                 next = Some((text, images));
                                 break;
                             }
@@ -2157,6 +2214,8 @@ async fn session(
                             }
                             Command::Answer { .. }
                             | Command::Interrupt
+                            | Command::MakeWay
+                            | Command::ReadNow
                             | Command::Replying
                             | Command::Respond { .. }
                             | Command::ReadTask { .. }
@@ -2193,6 +2252,8 @@ async fn session(
             Command::Answer { .. } => {}
             Command::Shutdown => break,
             Command::Interrupt
+            | Command::MakeWay
+            | Command::ReadNow
             | Command::Replying
             | Command::Respond { .. }
             | Command::ReadTask { .. }
@@ -2225,6 +2286,9 @@ async fn session(
 struct BackgroundGroups {
     groups: Vec<i32>,
     held: Vec<executor::Held>,
+    /// A command was just left running for the user's message: the message comes before
+    /// whatever else the model asked for with it.
+    left: bool,
     /// One was started that gave no group to ask after.
     unnamed: bool,
     /// The user declined something a script asked for, which its output may not say.
@@ -2251,6 +2315,9 @@ impl BackgroundGroups {
     /// Whether anything the model started may still be running. Where that can't be told, it may.
     async fn running(&self, exec: &dyn ToolExecutor, cwd: &Path) -> bool {
         if self.unnamed {
+            return true;
+        }
+        if self.held.iter().any(executor::Held::running) {
             return true;
         }
         if self.groups.is_empty() {
@@ -3782,8 +3849,10 @@ async fn execute_tool(
                 }
                 (limit, _) => limit,
             };
-            let (out, ok) =
-                run_bash_command(exec, command, cwd, timeout, commands, kept, shutdown).await?;
+            let (out, ok) = run_bash_command(
+                exec, command, cwd, timeout, background, commands, kept, shutdown,
+            )
+            .await?;
             Ok((out, ok, None))
         }
         "read_file" => {
@@ -4199,18 +4268,81 @@ async fn fit_output(
     ))
 }
 
+/// How long a command runs before it makes way for a message of the user's (`Command::MakeWay`):
+/// one that ends by itself in a moment isn't worth leaving.
+const LEAVE_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    crate::STEER_GRACE
+};
+
+/// `command` run to its end, or, where it can be, left running so the model reads a message of the
+/// user's (`Ran::Left`). Asked for it now (`Command::ReadNow`), one that can't be is stopped.
+async fn run_or_make_way(
+    exec: &dyn ToolExecutor,
+    command: &str,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    log: &Path,
+    commands: &async_channel::Receiver<Command>,
+    kept: &mut VecDeque<Command>,
+    shutdown: &mut bool,
+) -> Result<Result<Ran>> {
+    let (leave, told) = tokio::sync::oneshot::channel();
+    // Its file is made the moment it's to be left, and handed over. With nowhere to write what
+    // it goes on to say it can't be left: Send now then stops it in the same press.
+    let open = || {
+        std::fs::create_dir_all(log.parent()?).ok()?;
+        std::fs::File::create(log).ok()
+    };
+    let mut leave = Some(leave).filter(|_| exec.is_local());
+    let run = exec.exec_or_leave(command, cwd, timeout, told);
+    tokio::pin!(run);
+    let began = Instant::now();
+    loop {
+        tokio::select! {
+            res = &mut run => return Ok(res),
+            cmd = commands.recv() => {
+                let waits = kept.iter().any(|c| matches!(c, Command::Prompt { .. }));
+                let make_way = match &cmd {
+                    Ok(Command::MakeWay) => waits && began.elapsed() >= LEAVE_AFTER,
+                    Ok(Command::ReadNow) => waits,
+                    _ => false,
+                };
+                // Asked again after that, it's as if it couldn't be left.
+                let file = (make_way && leave.is_some()).then(open).flatten();
+                match (file, &mut leave) {
+                    (Some(file), leave) => _ = leave.take().map(|tx| tx.send(file)),
+                    (None, _) => keep_command(cmd, kept, shutdown)?,
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_bash_command(
     exec: &dyn ToolExecutor,
     command: &str,
     cwd: &Path,
     timeout: Option<Duration>,
+    background: &mut BackgroundGroups,
     commands: &async_channel::Receiver<Command>,
     kept: &mut VecDeque<Command>,
     shutdown: &mut bool,
 ) -> Result<(String, bool)> {
+    let log = exec
+        .temp_dir()
+        .join("trek-output")
+        .join(format!("left-running-{}.log", next_id()));
     let ran =
-        match until_stopped(exec.exec(command, cwd, timeout), commands, kept, shutdown).await? {
-            Ok(ran) => ran,
+        match run_or_make_way(exec, command, cwd, timeout, &log, commands, kept, shutdown).await? {
+            Ok(Ran::Done(ran)) => ran,
+            Ok(Ran::Left { stop, so_far, held }) => {
+                background.held.push(held);
+                background.left = true;
+                return Ok((left_running(&stop, &so_far, &log), true));
+            }
             Err(e) if e.downcast_ref::<ExecutorGone>().is_some() => return Err(e),
             Err(e) => return Ok((format!("Failed to execute command: {e:#}"), false)),
         };
@@ -4254,6 +4386,24 @@ async fn run_bash_command(
         out = "(Command finished with no output)".to_string();
     }
     Ok((out, ok))
+}
+
+/// What the model is told of a command left running for the user's message.
+fn left_running(stop: &str, so_far: &str, log: &Path) -> String {
+    let mut out = format!(
+        "[Still running, in the background now: the user sent a message, and it comes next. The command goes on as it was. All its output goes to {}: read it with read_file, and once it has ended the last line says how. Don't run it again. To stop it: {stop}]",
+        log.display()
+    );
+    let mut from = so_far.len().saturating_sub(MAX_OUT / 5);
+    while !so_far.is_char_boundary(from) {
+        from += 1;
+    }
+    let said = so_far[from..].trim_end();
+    if !said.is_empty() {
+        out.push_str("\n\nOutput so far:\n");
+        out.push_str(said);
+    }
+    out
 }
 
 /// Starts `command` and doesn't wait for it: its output goes to a file, and it stays running until
@@ -4798,6 +4948,42 @@ fn sse_events(buf: &mut Vec<u8>) -> Vec<String> {
     out
 }
 
+/// Whether this call was a wait of Trek's own that ended early because the user wrote. Only what
+/// Trek's servers say counts: the words in a file, a page or another server's answer don't.
+fn wait_was_cut(name: &str, arguments: &str, output: &str) -> bool {
+    if name != "mcp_call" || !output.contains(trek_ipc::WAIT_CUT) {
+        return false;
+    }
+    let call: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let wait = match call["server"].as_str() {
+        // Its waits say it in a `note`; a thread read back may quote it anywhere else.
+        Some(trek_core::orchestrate::SERVER) => {
+            let said: Value = serde_json::from_str(output).unwrap_or_default();
+            return (said["note"].as_str()).is_some_and(|n| n.starts_with(trek_ipc::WAIT_CUT));
+        }
+        Some(trek_ipc::browser::SERVER) => "browser_wait",
+        Some(crate::COMPUTER_SERVER) => "wait",
+        Some("trek-simulator") => "sim_wait",
+        Some("trek-android") => "android_wait",
+        Some("trek-phone") => "phone_wait",
+        _ => return false,
+    };
+    call["tool"] == wait && output.starts_with(trek_ipc::WAIT_CUT)
+}
+
+/// What was under way is dropped for a message the user wants read now (`Command::ReadNow`): the
+/// turn goes on with it.
+#[derive(Debug)]
+struct ReadFirst;
+
+impl std::fmt::Display for ReadFirst {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::STOPPED_TO_READ)
+    }
+}
+
+impl std::error::Error for ReadFirst {}
+
 fn keep_command(
     cmd: Result<Command, async_channel::RecvError>,
     kept: &mut VecDeque<Command>,
@@ -4805,6 +4991,14 @@ fn keep_command(
 ) -> Result<()> {
     match cmd {
         Ok(Command::Interrupt) => bail!("Interrupted"),
+        // Nothing here can go on without being waited for.
+        Ok(Command::MakeWay) => Ok(()),
+        Ok(Command::ReadNow) => {
+            if kept.iter().any(|c| matches!(c, Command::Prompt { .. })) {
+                return Err(ReadFirst.into());
+            }
+            Ok(())
+        }
         Ok(Command::Shutdown) | Err(_) => {
             *shutdown = true;
             bail!("Interrupted")
@@ -7732,6 +7926,7 @@ mod tests {
         let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen_heads = heads.clone();
         tokio::spawn(async move {
+            let mut stalled = vec![];
             for (status, body) in responses {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = vec![];
@@ -7758,6 +7953,14 @@ mod tests {
                     serde_json::from_slice(&request[body_start..body_start + length]).unwrap(),
                 );
                 seen_heads.lock().unwrap().push(head);
+                if status == STALLS {
+                    let response = format!(
+                        "HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}"
+                    );
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                    stalled.push(socket);
+                    continue;
+                }
                 let response = format!(
                     "HTTP/1.1 {status} X\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
@@ -7779,13 +7982,21 @@ mod tests {
         )
     }
 
+    /// For `script_server`: the answer starts to arrive and never ends.
+    const STALLS: u16 = 0;
+
     fn openai_tool_call(id: &str, name: &str, arguments: Value) -> (u16, String) {
-        let call = json!({ "index": 0, "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+        openai_tool_calls(&[(id, name, arguments)])
+    }
+
+    /// One answer that asks for several calls.
+    fn openai_tool_calls(calls: &[(&str, &str, Value)]) -> (u16, String) {
+        let calls: Vec<Value> = calls.iter().enumerate().map(|(index, (id, name, arguments))| json!({ "index": index, "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } })).collect();
         (
             200,
             format!(
                 "data: {}\n\ndata: [DONE]\n\n",
-                json!({ "choices": [{ "delta": { "tool_calls": [call] }, "finish_reason": "tool_calls" }] })
+                json!({ "choices": [{ "delta": { "tool_calls": calls }, "finish_reason": "tool_calls" }] })
             ),
         )
     }
@@ -8112,6 +8323,328 @@ mod tests {
         assert_eq!(messages.last().unwrap()["content"], "steer");
         assert_eq!(s.bodies.lock().unwrap().len(), 2);
         s.finish().await;
+    }
+
+    /// A message of the user's behind a long command is read at once, and the command goes on: its
+    /// output is in a file the model is told of, to the end. Ended with the session, as any the
+    /// model leaves in the background.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_running_command_makes_way_for_a_message_and_goes_on() {
+        for now in [Command::MakeWay, Command::ReadNow] {
+            let s = TestSession::start(
+                "ollama",
+                HandHolding::FullAccess,
+                vec![
+                    openai_tool_calls(&[
+                        (
+                            "call_1",
+                            "bash",
+                            json!({ "command": "echo early; sleep 2; echo late; touch went-on" }),
+                        ),
+                        ("call_2", "bash", json!({ "command": "touch second-ran" })),
+                    ]),
+                    openai_text("5"),
+                ],
+            )
+            .await;
+            s.prompt("one").await;
+            s.until(|e| matches!(e, AgentEvent::ToolStarted { .. }).then_some(()))
+                .await;
+            tokio::time::sleep(LEAVE_AFTER + Duration::from_millis(300)).await;
+            // With no message waiting it isn't touched.
+            s.send(now.clone()).await;
+            s.prompt("steer").await;
+            let asked = Instant::now();
+            s.send(now).await;
+            let (output, ok) = s.tool_finished().await;
+            assert!(asked.elapsed() < Duration::from_millis(900), "{output}");
+            assert!(ok && output.contains("Still running"), "{output}");
+            assert!(output.ends_with("Output so far:\nearly"), "{output}");
+            let read = s
+                .until(|e| match e {
+                    AgentEvent::Read(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .await;
+            assert_eq!(read, "steer");
+            assert_eq!(s.turn_complete().await, None);
+            let messages = s.body(1)["messages"].as_array().unwrap().clone();
+            assert_tool_calls_answered(&messages);
+            assert_eq!(messages.last().unwrap()["content"], "steer");
+            // What the model asked for after it waits for the message: it isn't run.
+            let second = (messages.iter())
+                .find(|m| m["tool_call_id"] == "call_2")
+                .unwrap();
+            assert!(
+                second["content"].as_str().unwrap().starts_with("Not run"),
+                "{second}"
+            );
+            assert!(!s.cwd.join("second-ran").exists());
+
+            let log = output
+                .split("All its output goes to ")
+                .nth(1)
+                .and_then(|rest| rest.split(": read it").next())
+                .unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            let said = loop {
+                let said = std::fs::read_to_string(log).unwrap();
+                if said.contains("[ended") || Instant::now() > until {
+                    break said;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            assert_eq!(said, "early\nlate\n\n[ended: exit code 0]\n");
+            assert!(s.cwd.join("went-on").exists(), "its work went on");
+            let _ = std::fs::remove_file(log);
+            s.finish().await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_left_running_ends_with_the_session() {
+        let dir = std::env::temp_dir().join(format!("trek_test_left_{}", next_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (leave, told) = tokio::sync::oneshot::channel();
+        leave
+            .send(std::fs::File::create(dir.join("left.log")).unwrap())
+            .unwrap();
+        let ran = LocalExecutor
+            .exec_or_leave("sleep 1; touch went-on", &dir, None, told)
+            .await
+            .unwrap();
+        let Ran::Left { held, .. } = ran else {
+            panic!("it ran to its end")
+        };
+        assert!(held.running());
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!dir.join("went-on").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A value Trek fetched for a secret's reference isn't in the file a command left running
+    /// writes on to: not what it had said by then, nor what comes after, in one read or two.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_secret_isnt_in_what_a_command_left_running_writes() {
+        // Made here, so no token-shaped literal is in the source.
+        let value = format!("v{}x{}q", std::process::id(), next_id());
+        trek_core::session_secrets::remember("TREK_LEFT_TEST_VALUE", &value);
+        let dir = std::env::temp_dir().join(format!("trek_test_left_secret_{}", next_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (leave, told) = tokio::sync::oneshot::channel();
+        let log = dir.join("left.log");
+        let file = std::fs::File::create(&log).unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let _ = leave.send(file);
+        });
+        let (half, rest) = value.split_at(3);
+        let command = format!(
+            "echo before {value}; sleep 1; printf 'after %s' {half}; sleep 0.3; echo {rest}; echo end"
+        );
+        let ran = LocalExecutor
+            .exec_or_leave(&command, &dir, None, told)
+            .await
+            .unwrap();
+        let Ran::Left { held, so_far, .. } = ran else {
+            panic!("it ran to its end")
+        };
+        assert!(
+            so_far.contains("before") && !so_far.contains(&value),
+            "{so_far}"
+        );
+        let until = Instant::now() + Duration::from_secs(10);
+        let said = loop {
+            let said = std::fs::read_to_string(&log).unwrap();
+            if said.contains("[ended") || Instant::now() > until {
+                break said;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert!(said.contains("before") && said.contains("after") && said.contains("end\n"));
+        assert!(!said.contains(&value) && !said.contains(rest), "{said}");
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Send now while the model writes: what it had written stays and is finished once, and the
+    /// turn goes on with the message.
+    #[tokio::test]
+    async fn send_now_mid_answer_finishes_what_was_written_once() {
+        let half = json!({ "choices": [{ "delta": { "content": "half an" } }] });
+        let s = TestSession::start(
+            "ollama",
+            HandHolding::FullAccess,
+            vec![
+                (STALLS, format!("data: {half}\n\n")),
+                openai_text("answered"),
+            ],
+        )
+        .await;
+        s.prompt("one").await;
+        s.until(|e| matches!(e, AgentEvent::TextDelta(_)).then_some(()))
+            .await;
+        s.prompt("steer").await;
+        s.send(Command::ReadNow).await;
+        let mut done = vec![];
+        s.until(|e| {
+            if let AgentEvent::TextDone(text) = e {
+                done.push(text.clone());
+            }
+            matches!(e, AgentEvent::TurnComplete { error: None }).then_some(())
+        })
+        .await;
+        assert_eq!(done, ["half an", "answered"]);
+        let messages = s.body(1)["messages"].as_array().unwrap().clone();
+        assert_eq!(user_texts(&messages), ["one", "steer"]);
+        assert!(
+            messages
+                .iter()
+                .any(|m| m["role"] == "assistant" && m["content"] == "half an"),
+            "{messages:?}"
+        );
+        s.finish().await;
+    }
+
+    #[test]
+    fn only_a_wait_of_treks_that_was_cut_ends_the_calls_before_the_message() {
+        let call = |server: &str, tool: &str| json!({ "server": server, "tool": tool }).to_string();
+        let cut = trek_ipc::WAIT_CUT;
+        let outlined = format!("{cut}\n\n- button");
+        for (server, tool) in [
+            ("trek-browser", "browser_wait"),
+            ("trek-computer", "wait"),
+            ("trek-simulator", "sim_wait"),
+            ("trek-android", "android_wait"),
+            ("trek-phone", "phone_wait"),
+        ] {
+            assert!(wait_was_cut("mcp_call", &call(server, tool), &outlined));
+        }
+        let task = call("trek-orchestrate", "task_result");
+        let noted = json!({ "id": "t", "note": format!("{cut} The sub-agent works on.") });
+        assert!(wait_was_cut("mcp_call", &task, &noted.to_string()));
+        // Another server saying it, a tool that reads what quotes it, or a file.
+        assert!(!wait_was_cut("mcp_call", &call("linear", "wait"), cut));
+        assert!(!wait_was_cut(
+            "mcp_call",
+            &call("trek-browser", "browser_eval"),
+            cut
+        ));
+        let read = json!({ "items": [cut] }).to_string();
+        assert!(!wait_was_cut("mcp_call", &task, &read));
+        assert!(!wait_was_cut("read_file", "{}", cut));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_way_the_model_is_told_to_stop_a_left_command_ends_all_of_it_in_git_bash() {
+        if !executor::tests::git_bash_here() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("trek_test_left_stop_{}", next_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("left.log");
+        let (leave, told) = tokio::sync::oneshot::channel();
+        // A Git Bash program run by a shell run by another, which Windows' parent ids don't
+        // lead to.
+        let run = LocalExecutor.exec_or_leave(
+            "bash -c 'sleep 30 & sleep 1; cat /proc/$!/winpid; wait'",
+            &dir,
+            None,
+            told,
+        );
+        let left = async {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            let _ = leave.send(std::fs::File::create(&log).unwrap());
+        };
+        let (ran, ()) = tokio::join!(run, left);
+        let Ok(Ran::Left { stop, held, .. }) = ran else {
+            panic!("it wasn't left running")
+        };
+        let sleep = executor::tests::Watched::open(pid_in(&log.to_string_lossy()).await);
+        let ran = LocalExecutor
+            .exec(&stop, &dir, Some(Duration::from_secs(10)))
+            .await
+            .unwrap();
+        assert!(ran.success(), "{stop}: {ran:?}");
+        assert!(
+            sleep.ends_within(Duration::from_secs(5)),
+            "{stop} left it running"
+        );
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Send now on a step that can't be left running: it's stopped, the model is told so, the
+    /// calls after it don't run, and the turn goes on with the message.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn send_now_stops_what_cant_be_left_running() {
+        let (tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown) = (VecDeque::new(), false);
+        tx.send(Command::ReadNow).await.unwrap();
+        tx.send(Command::Prompt {
+            text: "steer".into(),
+            images: vec![],
+        })
+        .await
+        .unwrap();
+        tx.send(Command::MakeWay).await.unwrap();
+        let wait = until_stopped(
+            tokio::time::sleep(Duration::from_millis(200)),
+            &commands,
+            &mut kept,
+            &mut shutdown,
+        );
+        wait.await
+            .expect("only a message that waits is made way for");
+        assert_eq!(kept.len(), 1);
+        tx.send(Command::ReadNow).await.unwrap();
+        let stopped = until_stopped(
+            std::future::pending::<()>(),
+            &commands,
+            &mut kept,
+            &mut shutdown,
+        )
+        .await
+        .unwrap_err();
+        assert!(stopped.is::<ReadFirst>() && !is_stop(&stopped) && !shutdown);
+        assert!(stopped.to_string().contains("run it again"), "{stopped}");
+
+        // A command of Trek's own whose output would have nowhere to go (its file can't be made)
+        // can't be left either: the same press stops it, not a second one.
+        let dir = std::env::temp_dir().join(format!("trek_test_no_log_{}", next_id()));
+        let log = dir.join("logs/left.log");
+        std::fs::create_dir_all(&log).unwrap();
+        let (tx, commands) = async_channel::unbounded();
+        let (mut kept, mut shutdown) = (VecDeque::new(), false);
+        tx.send(Command::Prompt {
+            text: "steer".into(),
+            images: vec![],
+        })
+        .await
+        .unwrap();
+        tx.send(Command::ReadNow).await.unwrap();
+        let ran = run_or_make_way(
+            &LocalExecutor,
+            "sleep 5",
+            &dir,
+            None,
+            &log,
+            &commands,
+            &mut kept,
+            &mut shutdown,
+        )
+        .await;
+        let Err(stopped) = ran else {
+            panic!("it ran to its end")
+        };
+        assert!(stopped.is::<ReadFirst>() && kept.len() == 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A message that joins the turn just as its card goes up leaves the answer to the user: what
@@ -8961,6 +9494,7 @@ mod tests {
             "printf a; yes '✓' | head -n 20000 | tr -d '\\n'",
             Path::new("."),
             None,
+            &mut BackgroundGroups::default(),
             &commands,
             &mut kept,
             &mut shutdown,
@@ -11005,6 +11539,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
                     command,
                     Path::new("."),
                     None,
+                    &mut BackgroundGroups::default(),
                     &commands,
                     &mut kept_here,
                     &mut shutdown_here,
@@ -11035,6 +11570,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
             "seq 1 40000; echo 'error: the real failure' >&2; exit 1",
             Path::new("."),
             None,
+            &mut BackgroundGroups::default(),
             &commands,
             &mut kept,
             &mut shutdown,
@@ -11335,6 +11871,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         let mut background = BackgroundGroups {
             groups: Vec::new(),
             held: Vec::new(),
+            left: false,
             unnamed: false,
             declined: false,
             local: true,

@@ -158,7 +158,7 @@ fn lower_first(text: &str) -> String {
 
 /// The agent's own words for a call ("Create an empty file"), not a command or a path: a
 /// capitalized word, and more after it.
-fn is_sentence(detail: &str) -> bool {
+pub(super) fn is_sentence(detail: &str) -> bool {
     let Some((first, _)) = detail.split_once(' ') else {
         return false;
     };
@@ -167,7 +167,7 @@ fn is_sentence(detail: &str) -> bool {
 }
 
 /// `cd /some/where && cargo test` is about `cargo test`: the folder would fill the row.
-fn without_cd(command: &str) -> &str {
+pub(super) fn without_cd(command: &str) -> &str {
     command
         .strip_prefix("cd ")
         .and_then(|rest| rest.split_once(" && "))

@@ -106,11 +106,62 @@ impl Reply {
 /// a thread that doesn't exist yet).
 type Sessions = Arc<Mutex<HashMap<String, Option<String>>>>;
 
+/// The threads whose agent has a message of the user's to read, each with how many more waits may
+/// end for it. Waits on Trek end at once for them, and any begun before it's read: the message is
+/// read only between an agent's steps. The count is for an agent that never says it has read it,
+/// which mustn't find that it can't wait at all.
+type Steered = Arc<tokio::sync::watch::Sender<HashMap<String, u32>>>;
+
+/// How many waits one message may end.
+const CUTS: u32 = 20;
+
+/// Whether the user has written to `thread`, as it counts for a wait that now ends.
+fn cut_for(steered: &Steered, thread: &str) -> bool {
+    let mut cut = false;
+    steered.send_if_modified(|w| {
+        if let Some(left) = w.get_mut(thread).filter(|left| **left > 0) {
+            *left -= 1;
+            cut = true;
+        }
+        false
+    });
+    cut
+}
+
+/// Once the user has written to `thread` (at once, if they have already).
+async fn user_wrote(steered: &Steered, thread: &str) {
+    let mut seen = steered.subscribe();
+    loop {
+        let wrote = seen
+            .wait_for(|w| w.get(thread).is_some_and(|left| *left > 0))
+            .await
+            .is_ok();
+        if !wrote {
+            std::future::pending::<()>().await;
+        }
+        // Another wait may have had the last of its cuts meanwhile, or it's been read.
+        if cut_for(steered, thread) {
+            return;
+        }
+    }
+}
+
+/// What a browser wait answers when the message ends it: the answer already on its way, if one
+/// is (what it waited for, a refusal), else that it was cut. Closed, its worker ends the wait.
+fn queued_or_cut(replies: &async_channel::Receiver<Reply>) -> Reply {
+    replies.close();
+    match replies.try_recv() {
+        Ok(done @ (Reply::Done(_) | Reply::DoneForSure(..))) => done,
+        _ => Reply::Done(Ok(json!({ "text": trek_ipc::WAIT_CUT }))),
+    }
+}
+
 pub struct IpcServer {
     /// The socket's path, or the pipe's name on Windows.
     pub path: PathBuf,
     token: String,
     sessions: Sessions,
+    steered: Steered,
     listener: tokio::task::JoinHandle<()>,
 }
 
@@ -123,6 +174,7 @@ impl IpcServer {
         let token = trek_ipc::token()?;
         trek_core::session_secrets::remember(trek_ipc::ENV_TOKEN, &token);
         let sessions: Sessions = Default::default();
+        let steered: Steered = Arc::new(tokio::sync::watch::channel(HashMap::new()).0);
         let (calls_tx, calls) = async_channel::unbounded();
         let rt = trek_core::runtime();
         let mut listener = {
@@ -130,11 +182,18 @@ impl IpcServer {
             trek_ipc::server::Listener::bind(&path)?
         };
         let (tok, sess) = (Arc::<str>::from(token.as_str()), sessions.clone());
+        let wrote = steered.clone();
         let listener = rt.spawn(async move {
             loop {
                 match listener.accept().await {
                     Ok(stream) => {
-                        _ = tokio::spawn(serve(stream, tok.clone(), sess.clone(), calls_tx.clone()))
+                        _ = tokio::spawn(serve(
+                            stream,
+                            tok.clone(),
+                            sess.clone(),
+                            calls_tx.clone(),
+                            wrote.clone(),
+                        ))
                     }
                     // Out of file descriptors, say: the error comes straight back, so pause
                     // rather than spin.
@@ -147,6 +206,7 @@ impl IpcServer {
                 path,
                 token,
                 sessions,
+                steered,
                 listener,
             },
             calls,
@@ -173,6 +233,23 @@ impl IpcServer {
     /// The session ended: its key is no good any more.
     pub fn close_session(&self, key: &str) {
         self.sessions.lock().unwrap().remove(key);
+    }
+
+    /// Whether what `thread`'s agent waits for through Trek ends for a message of the user's.
+    pub fn user_has_written(&self, thread: &str) -> bool {
+        (self.steered.borrow().get(thread)).is_some_and(|left| *left > 0)
+    }
+
+    /// The user sent `thread` a message while its agent works, or (`false`) the agent has read all
+    /// they sent: until then, what the agent waits for through Trek doesn't keep it.
+    pub fn user_wrote(&self, thread: &str, unread: bool) {
+        self.steered.send_if_modified(|w| match unread {
+            true => {
+                w.insert(thread.to_string(), CUTS);
+                true
+            }
+            false => w.remove(thread).is_some(),
+        });
     }
 
     /// What `trek-mcp orchestrate` needs, as environment variables for session `key`.
@@ -319,6 +396,7 @@ async fn serve(
     token: Arc<str>,
     sessions: Sessions,
     calls: async_channel::Sender<Call>,
+    steered: Steered,
 ) {
     // Another user's process gets nothing, not even an error.
     if !trek_ipc::server::peer_is_me(&stream) {
@@ -408,10 +486,20 @@ async fn serve(
             let _ = write(&mut w, &trek_ipc::reply(&id, Err(message.into()))).await;
             continue;
         };
+        if method == trek_ipc::USER_WROTE {
+            let wrote = json!({ "wrote": cut_for(&steered, &thread) });
+            if write(&mut w, &trek_ipc::reply(&id, Ok(wrote)))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            continue;
+        }
         let (reply, replies) = async_channel::unbounded();
         if calls
             .send(Call {
-                thread,
+                thread: thread.clone(),
                 method: method.to_string(),
                 params,
                 reply,
@@ -427,7 +515,13 @@ async fn serve(
             return;
         }
         let mut written = None;
-        let answer = match replies.recv().await {
+        // The browser waits in Trek itself: dropped, its answer goes nowhere.
+        let only_waits = method == "browser_wait";
+        let first = tokio::select! {
+            first = replies.recv() => first,
+            _ = user_wrote(&steered, &thread), if only_waits => Ok(queued_or_cut(&replies)),
+        };
+        let answer = match first {
             Ok(Reply::Done(result)) => result,
             Ok(Reply::DoneForSure(result, w)) => {
                 written = Some(w);
@@ -455,6 +549,7 @@ async fn serve(
                 }
             },
             Ok(waiting @ (Reply::Waiting(..) | Reply::WaitingOnThread(..))) => {
+                let caller = thread;
                 let (child, wait, thread) = match waiting {
                     Reply::Waiting(c, w) => (c, w, false),
                     Reply::WaitingOnThread(c, w) => (c, w, true),
@@ -466,7 +561,7 @@ async fn serve(
                 // stays (a cancelled call drops its connection).
                 let deadline = tokio::time::sleep(wait);
                 tokio::pin!(deadline);
-                loop {
+                let answer = loop {
                     tokio::select! {
                         done = replies.recv() => break match done {
                             Ok(Reply::Done(result)) => result,
@@ -486,6 +581,20 @@ async fn serve(
                                 "note": format!("Still running after {} s. It carries on: Trek will send you its answer in a message when it finishes, or call task_status / task_result later.", wait.as_secs()),
                             })
                         }),
+                        // What it waited for goes on, and is told of as if the wait had run out.
+                        _ = user_wrote(&steered, &caller) => break Ok(if thread {
+                            json!({
+                                "id": child,
+                                "status": "working",
+                                "note": format!("{} The thread works on: read_thread with wait true goes on waiting for it.", trek_ipc::WAIT_CUT),
+                            })
+                        } else {
+                            json!({
+                                "id": child,
+                                "status": "running",
+                                "note": format!("{} The sub-agent works on: Trek will send you its answer in a message when it finishes, or pick it up with task_result and wait true.", trek_ipc::WAIT_CUT),
+                            })
+                        }),
                         gone = r.fill_buf() => match gone {
                             Ok([]) | Err(_) => return,
                             // Nothing should arrive mid-call; whatever does is dropped.
@@ -495,6 +604,13 @@ async fn serve(
                             }
                         },
                     }
+                };
+                // It may end just as the wait does. From here its answer finds nobody listening
+                // and comes in a message, as promised; one that got in first is the answer.
+                replies.close();
+                match replies.try_recv() {
+                    Ok(Reply::Done(result)) => result,
+                    _ => answer,
                 }
             }
             Err(_) => Err("Trek didn't answer.".into()),
@@ -670,6 +786,104 @@ mod tests {
                 ("thread-2", "list_models")
             ]
         );
+    }
+
+    /// The user writes to a thread whose agent waits for something through Trek: it hears so at
+    /// once, and what it waited for is still going. Another thread's wait is nothing to do with it.
+    #[test]
+    fn a_wait_ends_as_the_user_writes() {
+        let (server, calls) = IpcServer::start(&dir()).unwrap();
+        // Held open, as by a workspace whose sub-agent is still at work.
+        let (held_tx, held) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut open = vec![];
+            while let Ok(call) = calls.recv_blocking() {
+                let long = Duration::from_secs(600);
+                let _ = match call.method.as_str() {
+                    "read_thread" => {
+                        (call.reply).send_blocking(Reply::WaitingOnThread("b".into(), long))
+                    }
+                    "browser_wait" => Ok(()),
+                    _ => (call.reply).send_blocking(Reply::Waiting("c".into(), long)),
+                };
+                let _ = held_tx.send(call.method.clone());
+                open.push(call);
+            }
+        });
+        let key = server.open_session(Some("mine"));
+        let other = server.open_session(Some("other"));
+        let wait = |key: &str, method: &'static str| {
+            let client = server.client(key);
+            let wait = std::thread::spawn(move || client.call(method, &json!({"wait": true})));
+            held.recv_timeout(Duration::from_secs(10)).unwrap();
+            wait
+        };
+        let theirs = wait(&other, "task_result");
+        for method in [
+            "delegate_task",
+            "task_result",
+            "read_thread",
+            "browser_wait",
+        ] {
+            let waiting = wait(&key, method);
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!waiting.is_finished(), "{method}");
+            let began = std::time::Instant::now();
+            server.user_wrote("mine", true);
+            let said = waiting.join().unwrap().unwrap();
+            assert!(began.elapsed() < Duration::from_secs(2), "{method}");
+            let said = said.to_string();
+            assert!(said.contains(trek_ipc::WAIT_CUT), "{method}: {said}");
+            match method {
+                "read_thread" => {
+                    assert!(said.contains("\"working\"") && said.contains("wait true"))
+                }
+                "browser_wait" => {}
+                _ => assert!(said.contains("\"running\"") && said.contains("task_result")),
+            }
+            // One begun before the message is read ends too; after, it's a wait as any other.
+            let again = wait(&key, method).join().unwrap().unwrap().to_string();
+            assert!(again.contains(trek_ipc::WAIT_CUT), "{method}: {again}");
+            let mut asks = trek_ipc::UserWrote::new(Some(server.client(&key)));
+            assert!(asks.wrote());
+            server.user_wrote("mine", false);
+            assert!(!asks.wrote() && !asks.sleep(Duration::from_millis(20)));
+        }
+        assert!(!theirs.is_finished(), "another thread's goes on");
+        assert!(!trek_ipc::UserWrote::new(Some(server.client(&other))).wrote());
+        assert!(!trek_ipc::UserWrote::default().wrote(), "nobody to ask");
+    }
+
+    #[test]
+    fn a_cut_browser_wait_keeps_the_answer_that_was_on_its_way() {
+        let said = |reply| match reply {
+            Reply::Done(said) => said,
+            _ => panic!("not an answer"),
+        };
+        let (tx, rx) = async_channel::unbounded();
+        tx.try_send(Reply::Done(Err("Browser tools are off.".into())))
+            .unwrap();
+        assert_eq!(
+            said(queued_or_cut(&rx)),
+            Err("Browser tools are off.".into())
+        );
+        let (tx, rx) = async_channel::unbounded::<Reply>();
+        let cut = said(queued_or_cut(&rx)).unwrap();
+        assert_eq!(cut["text"], trek_ipc::WAIT_CUT);
+        assert!(tx.is_closed(), "its worker is told");
+    }
+
+    /// An agent that never reads the message isn't kept from waiting for ever.
+    #[test]
+    fn a_message_ends_only_so_many_waits() {
+        let (server, _calls) = IpcServer::start(&dir()).unwrap();
+        let key = server.open_session(Some("mine"));
+        let mut asks = trek_ipc::UserWrote::new(Some(server.client(&key)));
+        server.user_wrote("mine", true);
+        let cut = (0..CUTS + 5).filter(|_| asks.wrote()).count();
+        assert_eq!(cut, CUTS as usize);
+        server.user_wrote("mine", true);
+        assert!(asks.wrote(), "a new message counts anew");
     }
 
     #[test]

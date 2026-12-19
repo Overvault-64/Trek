@@ -106,6 +106,12 @@ impl AgentCall {
         }
     }
 
+    /// Nobody waits for its answer any more: the one who asked has gone on (its wait ended for
+    /// a message of the user's).
+    fn unheard(&self) -> bool {
+        self.reply.as_ref().is_none_or(|tx| tx.is_closed())
+    }
+
     pub fn answer(mut self, result: Result<Value, String>) {
         if let Some(tx) = self.reply.take() {
             let _ = tx.try_send(Reply::Done(result));
@@ -256,6 +262,7 @@ impl BrowserPanel {
                     paid: None,
                     asked: false,
                     refound: vec![],
+                    ends_unheard: call.method == "browser_wait",
                     frame: None,
                     aimed: None,
                     limit: None,
@@ -560,6 +567,11 @@ struct Run<'a> {
     /// What the reply says of refs whose elements the page had replaced, found again by their
     /// role and name (`agent.js`, `refind`).
     refound: Vec<String>,
+    /// It's a wait: once nobody waits for its answer (`AgentCall::unheard`) it ends, also while
+    /// it gets its tab or lets a page finish loading (`check`). A script it has sent the page or a frame is
+    /// waited for all the same: what follows its answer (`run_command`, `run_in_frames`) has to
+    /// be done.
+    ends_unheard: bool,
     /// The frame from another site this call's commands run in (`aim`); none: the page itself.
     frame: Option<Frame>,
     /// The tab and frame this call aimed at by a ref: the frame the agent last worked in, once
@@ -810,8 +822,11 @@ impl Run<'_> {
         }
     }
 
-    /// Stop if the user took over (or the Browser went).
+    /// Stop if the user took over (or the Browser went), or this is a wait nobody waits for.
     fn check(&mut self) -> Result<(), String> {
+        if self.ends_unheard {
+            self.heard()?;
+        }
         let (stops, at_checkout) = self
             .this
             .update(self.cx, |p, _| (p.agent.stops, p.at_checkout()))
@@ -822,6 +837,14 @@ impl Run<'_> {
             Err(super::checkout::AT_CHECKOUT.into())
         } else {
             Ok(())
+        }
+    }
+
+    /// A wait nobody waits for ends, so the agent's next call isn't held up behind it.
+    fn heard(&self) -> Result<(), String> {
+        match self.call.unheard() {
+            true => Err("The wait was ended.".into()),
+            false => Ok(()),
         }
     }
 
@@ -1634,6 +1657,7 @@ impl Run<'_> {
         let Some(id) = opened else { return Ok(()) };
         let started = Instant::now();
         while !self.tab_ids()?.contains(&id) {
+            self.check()?;
             if started.elapsed() > Duration::from_secs(10) {
                 return Err("The Browser couldn't open a tab in this bot's profile.".into());
             }

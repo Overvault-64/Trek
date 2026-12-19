@@ -105,6 +105,13 @@ impl Phone {
         }
     }
 
+    /// The user has sent the agent a message (`trek_ipc::USER_WROTE`): a wait ends.
+    fn user_wrote(&mut self) -> bool {
+        (self.trek.as_mut())
+            .and_then(|trek| trek.ask(trek_ipc::USER_WROTE, &json!({})).ok())
+            .is_some_and(|said| said["wrote"] == true)
+    }
+
     fn ask(&mut self, method: &str, params: &Value) -> Result<Value, String> {
         self.trek
             .as_mut()
@@ -239,8 +246,12 @@ impl Phone {
                 }
             };
             let late = started.elapsed() >= limit;
-            if there != gone || late {
+            let cut = there == gone && !late && self.user_wrote();
+            if there != gone || late || cut {
                 let outline = self.outlined(&screen, None, false, outline::DEFAULT_MAX);
+                if cut {
+                    return Ok(format!("{}\n\n{outline}", trek_ipc::WAIT_CUT));
+                }
                 let after = format!("{:.1} s", started.elapsed().as_secs_f32());
                 return if there != gone {
                     Ok(format!(
@@ -972,6 +983,8 @@ mod tests {
         screens: Rc<RefCell<Vec<Result<Value, String>>>>,
         /// What `phone_tap` answers instead of its usual text.
         tap: Rc<RefCell<Option<Result<Value, String>>>>,
+        /// After how many readings of the screen the user writes.
+        wrote_after: Rc<RefCell<Option<usize>>>,
     }
 
     impl Ask for Trek {
@@ -980,6 +993,12 @@ mod tests {
                 .borrow_mut()
                 .push((method.to_string(), params.clone()));
             match method {
+                trek_ipc::USER_WROTE => {
+                    let seen = self.asked.borrow();
+                    let looks = seen.iter().filter(|(m, _)| m == "phone_elements").count();
+                    let wrote = self.wrote_after.borrow().is_some_and(|n| looks >= n);
+                    Ok(json!({ "wrote": wrote }))
+                }
                 "phone_elements" => {
                     let mut screens = self.screens.borrow_mut();
                     if screens.len() > 1 {
@@ -1007,8 +1026,11 @@ mod tests {
             (trek, phone)
         }
 
+        /// What it was asked of the phone.
         fn asked(&self) -> Vec<String> {
-            self.asked.borrow().iter().map(|(m, _)| m.clone()).collect()
+            let asked = self.asked.borrow();
+            let phone = asked.iter().filter(|(m, _)| m != trek_ipc::USER_WROTE);
+            phone.map(|(m, _)| m.clone()).collect()
         }
 
         fn taps(&self) -> Vec<Value> {
@@ -1645,6 +1667,13 @@ Focused: text field \"Email\" [ref=e6]
             "{err}"
         );
         assert!(trek.asked().len() > 1);
+        // The user writes meanwhile: it ends there, with the screen, and no error.
+        let (trek, mut phone) = Trek::showing(vec![Ok(loading.clone())]);
+        *trek.wrote_after.borrow_mut() = Some(3);
+        let said =
+            text_of(phone.call("phone_wait", &json!({"text": "Done", "timeout_ms": 60_000})));
+        assert!(said.starts_with(trek_ipc::WAIT_CUT), "{said}");
+        assert!(said.contains("activity indicator \"Loading\""), "{said}");
         // Still there when it should have gone.
         let (_, mut phone) = Trek::showing(vec![Ok(loading.clone())]);
         let err = phone
