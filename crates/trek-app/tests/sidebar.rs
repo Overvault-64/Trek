@@ -945,6 +945,30 @@ fn a_second_gear_menu_opened_over_the_first_still_works() {
     });
 }
 
+/// Hiding the sidebar with a gear menu open takes the filter away too: shown again, the sidebar
+/// has no filter left waiting on a menu that's gone.
+#[test]
+fn the_project_filter_closes_with_the_sidebar() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx, "Quiet", 0);
+        let pid = project_of(&trek, cx, &id);
+        trek.render(cx);
+        trek.click(cx, "filter-projects");
+        trek.click(cx, format!("pf-gear-{pid}"));
+        trek.render(cx);
+        for collapsed in [true, false] {
+            trek.update(cx, |ws, cx| {
+                ws.sidebar_collapsed = collapsed;
+                cx.notify();
+            });
+            trek.render(cx);
+        }
+        assert!(trek.visible(cx, "filter-projects"));
+        assert!(!trek.visible(cx, format!("pf-gear-{pid}")));
+    });
+}
+
 #[test]
 fn the_clone_dialog_takes_typing_and_says_what_an_empty_field_lacks() {
     run(async |cx| {

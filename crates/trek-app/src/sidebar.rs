@@ -407,6 +407,13 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// The sidebar went out of sight: its filter goes with it, as its gear menu already has.
+    pub(crate) fn close_filter(&mut self, cx: &mut Context<Self>) {
+        if self.filter_open {
+            self.set_filter_open(false, cx);
+        }
+    }
+
     /// Let go of the held rows: what the user just did here shows at once.
     fn thaw(&mut self, cx: &mut Context<Self>) {
         self.shown = None;
