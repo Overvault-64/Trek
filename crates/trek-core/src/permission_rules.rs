@@ -261,8 +261,8 @@ pub struct Verdict {
 }
 
 /// The rule that decides `call`: deny first, then ask, then allow, whatever their places in the
-/// list (among rules of one action, the first named takes the credit). `None`: the thread's
-/// level decides.
+/// list (among rules of one action, the first named takes the credit, except that a deny that
+/// surely applies goes before one that only might). `None`: the thread's level decides.
 pub fn decide(rules: &[PermissionRule], call: &Call, cwd: Option<&Path>) -> Option<Verdict> {
     if rules.is_empty() {
         return None;
@@ -274,19 +274,38 @@ pub fn decide(rules: &[PermissionRule], call: &Call, cwd: Option<&Path>) -> Opti
             shell::parse(&call.target)
         }
     });
-    for action in [RuleAction::Deny, RuleAction::Ask] {
-        for (i, rule) in rules.iter().enumerate().filter(|(_, r)| r.action == action) {
-            if let Some((part, unreadable)) = catches(rule, call, line.as_ref(), cwd) {
-                return Some(Verdict {
+    let line = line.as_ref();
+    let caught = |action: RuleAction| {
+        rules
+            .iter()
+            .enumerate()
+            .filter(move |(_, r)| r.action == action)
+            .filter_map(move |(i, rule)| {
+                let (part, unreadable) = catches(rule, call, line, cwd)?;
+                Some(Verdict {
                     action,
                     rule: i,
                     part,
                     unreadable,
-                });
-            }
+                })
+            })
+    };
+    // A deny that surely applies takes the credit over one listed before it that only might, so
+    // the agent hears what its line does: `$G pr merge 1; rm x` is refused for `rm`.
+    let mut first_unsure = None;
+    for verdict in caught(RuleAction::Deny) {
+        if verdict.unreadable.is_none() {
+            return Some(verdict);
         }
+        first_unsure.get_or_insert(verdict);
     }
-    covered_by_allow(rules, call, line.as_ref(), cwd).map(|rule| Verdict {
+    if first_unsure.is_some() {
+        return first_unsure;
+    }
+    if let Some(verdict) = caught(RuleAction::Ask).next() {
+        return Some(verdict);
+    }
+    covered_by_allow(rules, call, line, cwd).map(|rule| Verdict {
         action: RuleAction::Allow,
         rule,
         part: None,

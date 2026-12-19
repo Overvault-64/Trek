@@ -401,6 +401,34 @@ fn a_refusal_says_when_trek_only_cant_tell() {
     );
 }
 
+/// A deny that surely applies takes the credit over one listed before it that only might: the
+/// agent hears that `rm x` was refused, not that Trek couldn't tell.
+#[test]
+fn a_sure_deny_goes_before_an_earlier_unsure_one() {
+    let rules = [deny("gh pr merge"), deny("rm")];
+    let line = "$G pr merge 1; rm x";
+    let v = decide(&rules, &Call::command("bash", line), None).expect("refused");
+    assert_eq!(v.action, RuleAction::Deny);
+    assert_eq!(v.rule, 1, "{v:?}");
+    assert_eq!(v.part.as_deref(), Some("rm x"));
+    assert_eq!(v.unreadable, None);
+    assert_eq!(refusal_for(&rules[v.rule], &v), refusal(&rules[1]));
+    // With only unsure matches, the first listed still takes the credit.
+    let v = decide(&rules, &Call::command("bash", "$G pr merge 1"), None).expect("refused");
+    assert_eq!((v.rule, v.unreadable.is_some()), (0, true), "{v:?}");
+    // Ask rules keep their order: the first that catches decides, sure or not.
+    let asks = [
+        rule(RuleKind::Command, "gh pr merge", RuleAction::Ask),
+        rule(RuleKind::Command, "rm", RuleAction::Ask),
+    ];
+    let v = decide(&asks, &Call::command("bash", line), None).expect("asks");
+    assert_eq!((v.action, v.rule), (RuleAction::Ask, 0), "{v:?}");
+    // And any deny still goes before any ask.
+    let mixed = [asks[1].clone(), deny("gh pr merge")];
+    let v = decide(&mixed, &Call::command("bash", line), None).expect("refused");
+    assert_eq!((v.action, v.rule), (RuleAction::Deny, 1), "{v:?}");
+}
+
 #[test]
 fn an_allow_only_covers_what_it_literally_says() {
     allowed("git status", "git status");
