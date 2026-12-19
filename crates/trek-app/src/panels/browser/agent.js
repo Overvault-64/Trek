@@ -674,7 +674,9 @@
   };
 
   // What an action on `ref` would do, before it's done: for Trek's approvals. `key`: the key
-  // about to be pressed there ('' or null: a click, or typing).
+  // about to be pressed there ('' or null: a click, or typing), by its name or as Trek parsed it
+  // ({key, ctrl, alt, meta, …}). Held with Ctrl, Alt or Cmd, Enter and Space do nothing of
+  // their own (`A.press`), so they send no form.
   //
   // It asks the elements themselves, through this world's own DOM (see the top of the file), and
   // reads what the browser will act on rather than what the markup says: the field's type as the
@@ -683,6 +685,8 @@
   // address the browser would send it to. What it can't see: what the page's own scripts do when
   // the click or the key arrives (a handler that sends the form's fields somewhere itself).
   A.probe = (ref, key, typing) => {
+    const chord = !!key && typeof key === 'object' && !!(key.ctrl || key.meta || key.alt);
+    if (key && typeof key === 'object') key = key.key;
     const found = ref ? find(ref) : deepActive();
     if (!found) return ref ? missing(ref) : { describe: 'the page', password: false, page: location.href };
     // Typing reads the field the text goes into, which may be inside the element (`typeTarget`):
@@ -721,7 +725,7 @@
     if (actor !== el && submitter) out.presses = describe(actor);
     const holder = el.closest('button, [role=button], a');
     if (holder && holder !== el && !out.presses) out.presses = describe(holder);
-    if (form) {
+    if (form && !chord) {
       // Enter in a text field submits its form; Enter or Space on a submit button clicks it, as
       // a click (no key) does. No other key sends a form: Tab moves the focus, and Escape, an
       // arrow, a letter or a shortcut does nothing to a button. (A page's own handler for one
@@ -1062,7 +1066,7 @@
     // `key` arrives parsed by Trek: {key, code, keyCode, ctrl, shift, alt, meta, label}.
     let el = ref ? find(ref) : deepActive();
     if (ref && !el) return missing(ref);
-    const moved = changed(ref, key.key, guard, false, true);
+    const moved = changed(ref, key, guard, false, true);
     if (moved) return moved;
     if (!el || el === document.documentElement) el = document.body;
     if (ref) { reveal(el); try { el.focus({ preventScroll: true }); } catch (_) {} }
@@ -1071,7 +1075,7 @@
     const go = keyEvent(el, 'keydown', key);
     // The page's keydown handlers ran and may have changed what the key's default action does
     // (a form's address, a field's type): checked again before it happens.
-    const moved2 = changed(ref, key.key, guard);
+    const moved2 = changed(ref, key, guard);
     if (moved2) return moved2;
     let did = '';
     const plain = !key.ctrl && !key.meta && !key.alt;
@@ -1081,14 +1085,14 @@
         keyEvent(el, 'keypress', key);
         // The page's keypress handlers ran too: the same check once more, in the same breath
         // as what the key's default action does.
-        const moved3 = changed(ref, key.key, guard);
+        const moved3 = changed(ref, key, guard);
         if (moved3) return moved3;
         if (kind) insert(el, k, kind);
         else if (k === ' ' && el.matches && el.matches('button, summary, [role=button], input[type=checkbox], input[type=radio], [role=checkbox], [role=switch]')) { el.click(); did = ' (it clicked ' + describe(el) + ')'; }
         else if (k === ' ') scrollPage(innerHeight * 0.85);
       } else if (k === 'Enter' && plain) {
         keyEvent(el, 'keypress', key);
-        const moved4 = changed(ref, key.key, guard);
+        const moved4 = changed(ref, key, guard);
         if (moved4) return moved4;
         if (tag(el) === 'TEXTAREA' || kind === 'rich') {
           try { el.ownerDocument.execCommand(tag(el) === 'TEXTAREA' ? 'insertLineBreak' : 'insertParagraph', false); } catch (_) {}

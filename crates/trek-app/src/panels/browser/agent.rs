@@ -2414,9 +2414,8 @@ impl Run<'_> {
         let mut guard = Value::Null;
         let untrusted = self.untrusted();
         if core::press_asks(&key, untrusted) {
-            let probe = self
-                .page_js("probe", &[json!(r), key["key"].clone()])
-                .await?;
+            // The key with its modifiers: Ctrl+Enter sends no form of its own (`A.probe`).
+            let probe = self.page_js("probe", &[json!(r), key.clone()]).await?;
             self.approve("browser_press", &self.call.params.clone(), Some(&probe))
                 .await?;
             guard = self.guard(&probe);

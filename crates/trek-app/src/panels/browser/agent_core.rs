@@ -1528,8 +1528,17 @@ mod tests {
 
     #[test]
     fn the_probe_reads_what_the_browser_will_act_on() {
+        // A key as `browser_press` sends it to the probe: parsed, with its modifiers.
+        let key = |spelled: &str| parse_key(spelled).unwrap().to_string();
+        let (enter, shift_enter, ctrl_enter, ctrl_space, alt_enter) = (
+            key("Enter"),
+            key("Shift+Enter"),
+            key("Ctrl+Enter"),
+            key("Ctrl+Space"),
+            key("Alt+Enter"),
+        );
         let steps = format!(
-            "{PROBE} ({{ pw: probe('e1'), user: probe('e2'), go: probe('e3'), child: probe('e4'), label: probe('e5'), outside: probe('e6'), dots: probe('e7'), search: probe('e8'), file: probe('e9'), enter_field: probe('e2', 'Enter'), enter_button: probe('e3', 'Enter'), enter_search: probe('e8', 'Enter'), space_button: probe('e3', ' '), tab_button: probe('e3', 'Tab'), escape_button: probe('e3', 'Escape'), arrow_button: probe('e3', 'ArrowDown'), letter_button: probe('e3', 'a') }})"
+            "{PROBE} ({{ pw: probe('e1'), user: probe('e2'), go: probe('e3'), child: probe('e4'), label: probe('e5'), outside: probe('e6'), dots: probe('e7'), search: probe('e8'), file: probe('e9'), enter_field: probe('e2', 'Enter'), enter_button: probe('e3', 'Enter'), enter_search: probe('e8', 'Enter'), space_button: probe('e3', ' '), tab_button: probe('e3', 'Tab'), escape_button: probe('e3', 'Escape'), arrow_button: probe('e3', 'ArrowDown'), letter_button: probe('e3', 'a'), enter_parsed: probe('e3', {enter}), shift_enter_field: probe('e2', {shift_enter}), ctrl_enter_field: probe('e2', {ctrl_enter}), ctrl_enter_button: probe('e3', {ctrl_enter}), ctrl_space_button: probe('e3', {ctrl_space}), alt_enter_field: probe('e2', {alt_enter}) }})"
         );
         let Some(v) = in_a_page("", true, &steps) else {
             return; // no node here (CI on Windows): the checks on the script's text still run
@@ -1568,6 +1577,22 @@ mod tests {
             assert!(v[which]["submits"].is_null(), "{which}: {}", v[which]);
             assert_eq!(v[which]["describe"], v["go"]["describe"], "{which}");
         }
+        // A key as `browser_press` sends it, with its modifiers: Enter and Shift+Enter send the
+        // form, as `A.press` does; held with Ctrl, Alt or Cmd, Enter and Space do nothing of
+        // their own.
+        for which in ["enter_parsed", "shift_enter_field"] {
+            assert_eq!(v[which]["submits"]["action"], away, "{which}");
+        }
+        for which in [
+            "ctrl_enter_field",
+            "ctrl_enter_button",
+            "ctrl_space_button",
+            "alt_enter_field",
+        ] {
+            assert!(v[which]["submits"].is_null(), "{which}: {}", v[which]);
+        }
+        let shortcut = json!({"key": "Ctrl+Enter"});
+        assert!(ask_for("browser_press", &shortcut, Some(&v["ctrl_enter_field"])).is_none());
         // And what Trek asks follows from it.
         let ask = ask_for("browser_click", &json!({}), Some(&v["child"])).unwrap();
         assert_eq!(ask.kind, Sensitive::ForeignSubmit);
