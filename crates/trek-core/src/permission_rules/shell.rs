@@ -38,6 +38,9 @@ pub struct Word {
     /// Another program puts text here when it runs (`{}` of `find -exec` or `xargs -I{}`), so a
     /// deny reads it as any words at all. Its kind stays as written, for Trek's other rules.
     pub filled_in: bool,
+    /// A `$` or backtick in it is text, quoted or escaped (`'a[$'`, `\$`, `$'\x24'`): text that
+    /// runs as code where the shell evaluates the variable it's stored in (see [`Seen::evals`]).
+    pub held: bool,
 }
 
 /// The text written before a one-word expansion's first expansion and after its last:
@@ -56,6 +59,7 @@ impl Word {
             raw: None,
             one_word: None,
             filled_in: false,
+            held: false,
         }
     }
 
@@ -66,6 +70,7 @@ impl Word {
             raw: None,
             one_word: None,
             filled_in: false,
+            held: false,
         }
     }
 
@@ -150,9 +155,74 @@ pub struct Line {
     /// `opaque` only because of a string that may not be a command at all (see
     /// [`Part::guessed`]).
     pub opaque_guessed: bool,
+    seen: Seen,
+}
+
+/// What reading a line noticed that its commands alone don't show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Seen {
     /// Something in it evaluates text a variable holds (arithmetic, `${!x}`, `${x@P}`), so a
     /// `$(…)` written in quotes may run: `x='a[$(rm y)]'; (( x ))` runs `rm y`.
     evals: bool,
+    /// A `for` loop's value or an array's element holds a quoted `$` or backtick that may be
+    /// code Trek doesn't read (see [`holds_dollar`]).
+    held_value: bool,
+    /// A `for` loop's value or an array's element holds a backslash, which some commands turn
+    /// into any text (see [`holds_unread`]).
+    held_escape: bool,
+    /// Something in it turns escapes in a value into text: bash's `${x@E}`, zsh's `${(g::)x}`
+    /// (Trek counts any of zsh's flags).
+    decodes: bool,
+    /// A `for` loop's values that hold a `$(` or backtick, which no command's words keep: read
+    /// again where the line evaluates (see [`with_held_code`]).
+    loop_values: Vec<String>,
+    /// The names it defines as functions or aliases, which may store any word they're given in
+    /// a variable.
+    functions: Vec<String>,
+    /// It defines a function or alias whose name Trek can't tell, or one the shell may run in
+    /// another command's place (`command_not_found_handle`), so any command may be one.
+    any_function: bool,
+}
+
+impl Seen {
+    fn add(&mut self, other: Seen) {
+        self.evals |= other.evals;
+        self.held_value |= other.held_value;
+        self.held_escape |= other.held_escape;
+        self.decodes |= other.decodes;
+        self.loop_values.extend(other.loop_values);
+        self.functions.extend(other.functions);
+        self.any_function |= other.any_function;
+    }
+
+    /// `name` is defined as a function or an alias.
+    fn define(&mut self, name: &Word) {
+        // Functions the shell runs by itself, given another command's words (or, in zsh, on a
+        // signal or a hook), and zsh's `TRAP…` functions.
+        const RUN_BY_THE_SHELL: &[&str] = &[
+            "command_not_found_handle",
+            "command_not_found_handler",
+            "preexec",
+            "precmd",
+            "chpwd",
+            "periodic",
+            "zshexit",
+            "zshaddhistory",
+        ];
+        if !name.known()
+            || RUN_BY_THE_SHELL.contains(&name.text.as_str())
+            || name.text.starts_with("TRAP")
+        {
+            self.any_function = true;
+        } else {
+            self.functions.push(name.text.clone());
+        }
+    }
+
+    /// Whether `word`, as a command's name, may be a function or alias it defines.
+    fn may_define(&self, word: &Word) -> bool {
+        self.any_function || self.functions.contains(&word.text)
+    }
 }
 
 impl Line {
@@ -170,7 +240,7 @@ impl Line {
         if let Some(why) = inner.opaque {
             self.not_read(why, guessed || inner.opaque_guessed);
         }
-        self.evals |= inner.evals;
+        self.seen.add(inner.seen);
         self.parts.extend(inner.parts.into_iter().map(|mut part| {
             part.guessed |= guessed;
             part
@@ -289,8 +359,10 @@ pub fn parse_cmd(line: &str) -> Line {
 }
 
 /// Builtins that evaluate text a variable holds, as arithmetic or as a name with a subscript
-/// (`declare -i x='a[$(…)]'`, `read 'a[$(…)]'`, `[[ x -eq 1 ]]`), where a `$(…)` runs. `test`
-/// and `[` take only numbers, in bash and zsh alike; `printf` only with `-v`.
+/// (`declare -i x='a[$(…)]'`, `read 'a[$(…)]'`, `[[ x -eq 1 ]]`), where a `$(…)` runs: bash's and
+/// zsh's, the zsh ones that store into a name too. `test` and `[` take only numbers, in bash and
+/// zsh alike, but for bash's `-v name`; `printf` and `print` evaluate only a name given with `-v`
+/// (see [`evaluates`]).
 const EVALUATORS: &[&str] = &[
     "let",
     "declare",
@@ -305,26 +377,105 @@ const EVALUATORS: &[&str] = &[
     "mapfile",
     "readarray",
     "printf",
+    "print",
     "getopts",
     "wait",
     "[[",
+    "vared",
+    "zparseopts",
+    "zstyle",
+    "zformat",
+    "strftime",
+    "getln",
+    "sysread",
+    "zstat",
+    "zselect",
+    "zsocket",
+    "ztcp",
+    "zregexparse",
+    "compadd",
 ];
+
+/// bash's variables whose value is read as arithmetic when it's set (`OPTIND='a[$(…)]'` runs
+/// what the subscript holds), on the safe side.
+const INTEGERS: &[&str] = &[
+    "OPTIND",
+    "OPTERR",
+    "RANDOM",
+    "SRANDOM",
+    "SECONDS",
+    "LINENO",
+    "HISTCMD",
+    "EPOCHSECONDS",
+];
+
+/// Whether `text`, a name or an assignment (`OPTIND=2`, `OPTIND+=1`), sets one of [`INTEGERS`].
+fn sets_integer(text: &str) -> bool {
+    let name = text.split_once('=').map_or(text, |(name, _)| name);
+    INTEGERS.contains(&name.strip_suffix('+').unwrap_or(name))
+}
+
+/// Builtins that may store a word they're given in a variable: as a value (`declare x='…'`,
+/// `read x <<< '…'`, `set -- '…'`) or as code they run (`eval`, `source`). A program's arguments
+/// otherwise stay its own: no program but the shell sets its variables.
+const STORERS: &[&str] = &[
+    "let",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "export",
+    "integer",
+    "float",
+    "read",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "wait",
+    "set",
+    "eval",
+    "source",
+    ".",
+    "cd",
+    "pushd",
+    "popd",
+    "vared",
+    "zparseopts",
+    "zstyle",
+    "zformat",
+    "strftime",
+    "getln",
+    "sysread",
+    "zstat",
+    "zselect",
+    "zsocket",
+    "ztcp",
+    "zregexparse",
+    "compadd",
+];
+
+/// Why a line can't be read whose value may hold a quoted `$` that something evaluates.
+const HELD_VALUE: &str =
+    "It evaluates a value that holds a quoted `$` or backtick, whose code Trek can't tell.";
 
 /// The line, with the commands it would run from text it holds in quotes when something on it
 /// evaluates that text: arithmetic reads a variable's value as an expression, and a subscript in
 /// it runs its `$(…)` (`x='a[$(gh pr merge 1)]'; (( x ))`), and so do `${!x}`, `${x@P}`, zsh's
 /// `${(e)x}`, builtins that take a name with a subscript, and xtrace's `PS4`. (`a[x]=1` does too,
-/// but Trek reads such a word as a command whose name is a pattern, which it can't tell.)
+/// but Trek reads such a word as a command whose name is a pattern, which it can't tell.) A
+/// value that holds a quoted `$` that isn't a whole `$(…)` may become one, joined to another
+/// (`a='a[$'; b='(…)]'; x=$a$b`), so Trek can't tell what such a line runs.
 fn with_held_code(mut line: Line) -> Line {
     let named = |part: &Part| {
         evaluates(&part.words)
+            || part.assignments.iter().any(|w| sets_integer(&w.text))
             || part.assignments.iter().chain(part.words.iter()).any(|w| {
                 ["PS0=", "PS1=", "PS2=", "PS3=", "PS4="]
                     .iter()
                     .any(|p| w.text.starts_with(p))
             })
     };
-    if !(line.evals || line.parts.iter().any(named)) {
+    if !(line.seen.evals || line.parts.iter().any(named)) {
         return line;
     }
     let texts: Vec<String> = line
@@ -337,30 +488,176 @@ fn with_held_code(mut line: Line) -> Line {
                 .chain(p.reads.iter())
                 .chain(p.stdin.iter())
         })
-        .filter(|w| w.text.contains("$(") || w.text.contains('`'))
         .map(|w| w.text.clone())
+        .chain(line.seen.loop_values.iter().cloned())
+        .filter(|text| text.contains("$(") || text.contains('`'))
         .collect();
     for text in texts {
         let held = substituted(&text);
         line.absorb(held, false);
     }
+    // A function, or an alias, may store what it's given. zsh's `functions` and `autoload` make
+    // ones whose body Trek doesn't see, and an alias's flags (`-g`, `-s`) let it stand anywhere.
+    for part in &line.parts {
+        match part.program().as_deref() {
+            Some("alias") => {
+                for word in &part.words[1..] {
+                    if !word.known() || word.text.starts_with('-') {
+                        line.seen.any_function = true;
+                    } else if let Some((name, _)) = word.text.split_once('=') {
+                        line.seen.define(&Word::fixed(name));
+                    }
+                }
+            }
+            Some("functions" | "autoload") => line.seen.any_function = true,
+            _ => {}
+        }
+    }
+    // `printf -v`, `print -v`, and any command Trek can't name, may turn `\x24` into `$`.
+    let decodes = line.seen.decodes
+        || line.parts.iter().any(|p| {
+            let at = after_builtin(&p.words);
+            p.words.get(at).is_some_and(|w| {
+                w.kind != WordKind::Fixed
+                    || line.seen.may_define(w)
+                    || (matches!(w.text.as_str(), "printf" | "print")
+                        && may_store(&w.text, &p.words[at + 1..]))
+            })
+        });
+    if line.seen.held_value
+        || (line.seen.held_escape && decodes)
+        || line
+            .parts
+            .iter()
+            .any(|p| stores_held(p, &line.seen, decodes))
+    {
+        line.not_read(HELD_VALUE, false);
+    }
     line
 }
 
-/// Whether `words` run a builtin of [`EVALUATORS`]: in the command's place, maybe after
-/// `builtin` or `command`, and for `printf` only with `-v`.
-fn evaluates(words: &[Word]) -> bool {
-    let at = words
+/// Whether `word`, as a value, holds a quoted `$` or backtick that may become code Trek doesn't
+/// read: one that doesn't start a whole `$(…)` (any at all, in a word that holds expansions too).
+fn holds_dollar(word: &Word) -> bool {
+    word.held
+        && !(word.kind == WordKind::Fixed
+            && word
+                .text
+                .match_indices('$')
+                .all(|(at, _)| word.text[at + 1..].starts_with('(')))
+}
+
+/// Whether `word`, as a value, may hold code Trek doesn't read: see [`holds_dollar`]; and, where
+/// the line `decodes` escapes (`printf -v`, bash's `${x@E}`, zsh's `${(g::)x}`), a backslash,
+/// which they turn into any text (`\x24` is `$`).
+fn holds_unread(word: &Word, decodes: bool) -> bool {
+    holds_dollar(word) || (decodes && word.text.contains('\\'))
+}
+
+/// Whether `part` may store a word that [`holds_unread`] in a variable: as an assignment, or
+/// given to a builtin of [`STORERS`] (or `printf -v`), a function or alias the line defines, or a
+/// command only known when it runs.
+fn stores_held(part: &Part, seen: &Seen, decodes: bool) -> bool {
+    let unread = |w: &Word| holds_unread(w, decodes);
+    if part.assignments.iter().any(unread) {
+        return true;
+    }
+    let at = after_builtin(&part.words);
+    let stores = part.words.get(at).is_some_and(|w| {
+        w.kind != WordKind::Fixed
+            || seen.may_define(w)
+            || STORERS.contains(&w.text.as_str())
+            || (matches!(w.text.as_str(), "printf" | "print")
+                && may_store(&w.text, &part.words[at + 1..]))
+    });
+    stores && part.words.iter().chain(part.stdin.iter()).any(unread)
+}
+
+/// Where the command is in `words`: past `builtin` and `command`.
+fn after_builtin(words: &[Word]) -> usize {
+    words
         .iter()
         .position(|w| {
             !(w.kind == WordKind::Fixed && matches!(w.text.as_str(), "builtin" | "command"))
         })
-        .unwrap_or(words.len());
-    words.get(at).is_some_and(|w| {
-        w.kind == WordKind::Fixed
-            && EVALUATORS.contains(&w.text.as_str())
-            && (w.text != "printf" || words[at + 1..].iter().any(|w| w.text.starts_with("-v")))
-    })
+        .unwrap_or(words.len())
+}
+
+/// Whether `command` (`printf` or `print`) with these words may store into a name (`-v name`),
+/// which bash and zsh evaluate: among its options, before its format, a flag with `v` in it, or a
+/// word only known when it runs (`printf "$V" …`, `printf ${V:--v} …`). zsh's `print -f fmt`
+/// takes a value and reads on.
+fn may_store(command: &str, words: &[Word]) -> bool {
+    let mut i = 0;
+    while let Some(word) = words.get(i) {
+        let text = word.text.as_str();
+        if !word.known() {
+            // One word in double quotes that starts with written text (`"%s\t$x"`) is an option
+            // only if that text starts with `-`.
+            let written = (word.kind == WordKind::Dynamic && !word.filled_in)
+                .then_some(word.one_word.as_ref())
+                .flatten()
+                .and_then(|around| around.before.chars().next());
+            // `printf` stores nothing given one quoted word alone, `-vNAME` included; zsh's
+            // `print "-vNAME"` sets NAME.
+            let alone = command == "printf" && word.one_word.is_some() && i + 1 == words.len();
+            return written.is_none_or(|c| c == '-') && !alone;
+        }
+        if text == "--" || text == "-" || !text.starts_with('-') {
+            return false;
+        }
+        if text.contains('v') {
+            return true;
+        }
+        i += 1 + usize::from(text.ends_with(['f', 'C', 'u', 'x', 'X']));
+    }
+    false
+}
+
+/// Whether `words` run a builtin of [`EVALUATORS`] (in the command's place, maybe after
+/// `builtin` or `command`) in a way that evaluates: `printf` and `print` only where they may
+/// store (see [`may_store`]), `declare` and its kin, `read` and `[[` only where a word may be a
+/// name with a subscript or an arithmetic test, and `test` with `-v`.
+fn evaluates(words: &[Word]) -> bool {
+    let at = after_builtin(words);
+    let Some(command) = words.get(at).filter(|w| w.kind == WordKind::Fixed) else {
+        return false;
+    };
+    let rest = &words[at + 1..];
+    let unread = |w: &Word| !w.known() || w.text.contains('[');
+    match command.text.as_str() {
+        "printf" | "print" => may_store(&command.text, rest),
+        // A name with a subscript (`export 'a[$(…)]=1'`), a value read as an array's
+        // (`declare -a 'x=([$(…)]=1)'`), or a flag that makes values arithmetic (`-i`, zsh's `-E`
+        // and `-F`) or names (`-n`). `export X=$v` is one word, in bash and zsh, but not after
+        // `command` or `builtin`, where bash splits it.
+        "declare" | "typeset" | "local" | "readonly" | "export" => rest.iter().any(|w| {
+            let plain = at == 0 && !w.filled_in && is_assignment(&w.text);
+            !(w.known() || plain)
+                || sets_integer(&w.text)
+                || w.text.contains('[')
+                || w.text
+                    .split_once('=')
+                    .is_some_and(|(_, v)| v.starts_with('('))
+                || (w.text.starts_with(['-', '+']) && w.text.contains(['i', 'E', 'F', 'n']))
+        }),
+        // Names with a subscript.
+        "read" | "mapfile" | "readarray" => rest.iter().any(|w| unread(w) || sets_integer(&w.text)),
+        // Arithmetic tests and names: and, where Trek reads its `]]` as another command's
+        // (`[[ a && b ]]`, `[[ ( a ) ]]`), anything.
+        "[[" => {
+            rest.last().is_none_or(|w| w.text != "]]")
+                || rest.iter().any(|w| {
+                    matches!(
+                        w.text.as_str(),
+                        "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" | "-v" | "-R"
+                    )
+                })
+        }
+        // bash's `test -v 'a[$(…)]'` evaluates the subscript; the rest takes only numbers.
+        "test" | "[" => rest.iter().any(|w| matches!(w.text.as_str(), "-v" | "-R")),
+        name => EVALUATORS.contains(&name),
+    }
 }
 
 /// The commands that the substitutions written in `text` run when the shell expands it again.
@@ -379,8 +676,10 @@ fn substituted(text: &str) -> Line {
     while let Some(c) = p.peek(0) {
         let mut ignored = String::new();
         match c {
+            // As the shell reads it again, in a subscript: as in double quotes, so a `$'` is just
+            // text and a `$(` after it runs.
             '$' => {
-                let _ = p.dollar(&mut ignored);
+                let _ = p.dollar(&mut ignored, true);
             }
             '`' => p.backtick(&mut ignored),
             _ => p.pos += 1,
@@ -437,6 +736,7 @@ fn read_cmd(line: &str) -> Vec<Part> {
                 raw: None,
                 one_word: None,
                 filled_in: false,
+                held: false,
             };
             match self.redirect.take() {
                 Some(true) if word.text.eq_ignore_ascii_case("nul") => {}
@@ -595,20 +895,20 @@ fn parse_at(line: &str, depth: usize) -> Line {
         out.opaque = Some("It nests commands too deeply to follow.");
         return out;
     }
-    let (parts, opaque, evals) = read_all(line, depth);
+    let (parts, opaque, seen) = read_all(line, depth);
     if let Some(why) = opaque {
         out.not_read(why, false);
     }
-    out.evals = evals;
+    out.seen = seen;
     for part in parts {
         follow(part, &mut out, depth);
     }
     out
 }
 
-/// A line's simple commands, as written (what they run inside them is `follow`'s), and whether
-/// something in it evaluates text a variable holds (see [`Line::evals`]).
-fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, bool) {
+/// A line's simple commands, as written (what they run inside them is `follow`'s), and what
+/// reading it noticed.
+fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, Seen) {
     let chars: Vec<char> = line.chars().collect();
     let mut p = Parser::new(&chars, depth);
     p.list(None);
@@ -622,7 +922,7 @@ fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, bool)
             part.stdin = body;
         }
     }
-    (parts, p.opaque, p.evals)
+    (parts, p.opaque, p.seen)
 }
 
 struct Parser<'a> {
@@ -642,8 +942,14 @@ struct Parser<'a> {
     pattern_next: bool,
     /// The command being read began with the reserved word `time`, whose flags come next.
     after_time: bool,
-    /// Something read evaluates text a variable holds (see [`Line::evals`]).
-    evals: bool,
+    /// What reading it noticed.
+    seen: Seen,
+    /// `$((…))` read as arithmetic, one inside another, right now (see [`Parser::arithmetic`]).
+    arithmetic_open: usize,
+    /// Arrays being written (`a=(…)`), one inside another, right now.
+    arrays_open: usize,
+    /// The command being read began with the reserved word `function`: its names come next.
+    function_head: bool,
 }
 
 /// What a `$…` stands for.
@@ -679,7 +985,10 @@ impl<'a> Parser<'a> {
             cases: 0,
             pattern_next: false,
             after_time: false,
-            evals: false,
+            seen: Seen::default(),
+            arithmetic_open: 0,
+            arrays_open: 0,
+            function_head: false,
         }
     }
 
@@ -758,13 +1067,33 @@ impl<'a> Parser<'a> {
                 }
                 '(' => {
                     // `(( x ))` evaluates x's value as arithmetic.
-                    self.evals |= self.peek(1) == Some('(');
+                    self.seen.evals |= self.peek(1) == Some('(');
                     if self.qualifier_runs_code() {
                         self.fail("It runs code in a zsh glob qualifier.");
                     }
+                    // `f() …` defines a function; `a=(…)` writes an array, whose elements may be
+                    // read as commands, but are values.
+                    let array = self.pos > 0 && self.chars[self.pos - 1] == '=';
+                    let mut after = self.pos + 1;
+                    while matches!(self.chars.get(after), Some(' ' | '\t')) {
+                        after += 1;
+                    }
+                    if !array && self.chars.get(after) == Some(&')') && cur.assignments.is_empty() {
+                        if cur.words.is_empty() {
+                            // zsh's `() { … } a b`: a function with no name, run at once.
+                            self.seen.any_function = true;
+                        } else if !self.function_head {
+                            // zsh's `f g () { … }` defines both.
+                            for word in &cur.words {
+                                self.seen.define(word);
+                            }
+                        }
+                    }
                     self.finish(&mut cur);
                     self.pos += 1;
+                    self.arrays_open += usize::from(array);
                     self.list(Some(')'));
+                    self.arrays_open -= usize::from(array);
                 }
                 ')' => {
                     self.finish(&mut cur);
@@ -903,6 +1232,8 @@ impl<'a> Parser<'a> {
         let bare = word.kind == WordKind::Fixed;
         // `{ a; }` and `function f { a; }`: the brace starts a new command wherever it stands.
         if bare && (word.text == "{" || word.text == "}") {
+            // zsh's `function { … } a b`: a function with no name, run at once.
+            self.seen.any_function |= self.function_head && cur.words.len() == 1;
             self.finish(cur);
             return;
         }
@@ -926,28 +1257,78 @@ impl<'a> Parser<'a> {
             }
             // `for x in a b`, up to its `do`: names and values, no command.
             if bare && (word.text == "for" || word.text == "select") {
-                while let Some(c) = self.peek(0) {
-                    if c == ';' || c == '\n' {
-                        break;
-                    }
-                    // Quotes and substitutions read whole: `for x in "a;b"`, `for x in $(…)`.
-                    if matches!(c, '$' | '`' | '\'' | '"' | '\\') {
-                        let _ = self.word();
-                        continue;
-                    }
-                    if c == '(' {
-                        // `for ((i = 0; i < 3; i++))`, and zsh's `for x (a b) cmd`, whose command
-                        // follows at once: read on from the bracket's end. The first is arithmetic.
-                        self.evals = true;
-                        self.skip_brackets();
-                        return;
-                    }
-                    self.pos += 1;
-                }
+                self.loop_head();
                 return;
             }
+            self.function_head = bare && word.text == "function";
+        } else if self.function_head {
+            // `function f g { … }`: zsh defines both.
+            self.seen.define(&word);
+        }
+        // An array's element is a value, as an assignment's is.
+        if self.arrays_open > 0 {
+            self.seen.held_value |= holds_dollar(&word);
+            self.seen.held_escape |= word.text.contains('\\');
         }
         cur.words.push(word);
+    }
+
+    /// A `for` or `select` loop's head, up to its `do` (or, in zsh's `for x (a b) cmd`, its
+    /// command, which follows at once): names and values, and no command but what a substitution
+    /// in a value runs (`for x in $(…)`, `for x in <(…)`). A value that holds a quoted `$` is
+    /// noted (see [`Word::held`]). `for ((…))` is arithmetic.
+    fn loop_head(&mut self) {
+        self.skip_blanks();
+        let name: String = self.chars[self.pos..]
+            .iter()
+            .take_while(|c| c.is_alphanumeric() || **c == '_')
+            .collect();
+        self.seen.evals |= sets_integer(&name);
+        // Inside zsh's bracket of values, where a line may end.
+        let mut values = false;
+        while let Some(c) = self.peek(0) {
+            match c {
+                ';' | '\n' if !values => return,
+                '(' if !values && self.peek(1) == Some('(') => {
+                    self.seen.evals = true;
+                    self.skip_brackets();
+                    return;
+                }
+                '(' if !values => {
+                    values = true;
+                    self.pos += 1;
+                }
+                ')' if values => {
+                    self.pos += 1;
+                    return;
+                }
+                '<' | '>' if self.peek(1) == Some('(') => {
+                    self.pos += 2;
+                    self.list(Some(')'));
+                }
+                '=' if self.peek(1) == Some('(') && self.starts_word() => {
+                    self.pos += 2;
+                    self.list(Some(')'));
+                }
+                // Quotes and substitutions read whole: `for x in "a;b"`, `for x in $(…)`.
+                '$' | '`' | '\'' | '"' | '\\' => {
+                    let at = self.pos;
+                    let word = self.word();
+                    self.seen.held_value |= holds_dollar(&word);
+                    self.seen.held_escape |= word.text.contains('\\');
+                    if word.text.contains("$(") || word.text.contains('`') {
+                        self.seen.loop_values.push(word.text);
+                    }
+                    if self.pos == at {
+                        self.pos += 1;
+                    }
+                }
+                _ => self.pos += 1,
+            }
+        }
+        if values {
+            self.fail("A bracket never closes.");
+        }
     }
 
     /// Past the brackets that open here, and what's between them, quotes and substitutions read
@@ -978,6 +1359,7 @@ impl<'a> Parser<'a> {
 
     fn finish(&mut self, cur: &mut Part) {
         self.after_time = false;
+        self.function_head = false;
         let done = std::mem::take(cur);
         if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
@@ -1089,10 +1471,14 @@ impl<'a> Parser<'a> {
             }
             // Unquoted, the shell expands it first, and what it runs is only known then.
             let dynamic = !quoted && (body.contains('$') || body.contains('`'));
+            let held = !dynamic && (body.contains('$') || body.contains('`'));
             self.bodies[slot] = Some(if dynamic {
                 Word::dynamic(body)
             } else {
-                Word::fixed(body)
+                Word {
+                    held,
+                    ..Word::fixed(body)
+                }
             });
         }
     }
@@ -1111,6 +1497,8 @@ impl<'a> Parser<'a> {
         let mut first: Option<usize> = None;
         let mut last = 0;
         let mut splits = false;
+        // A `$` or backtick in it is text (see [`Word::held`]).
+        let mut held = false;
         let raise = |kind: &mut WordKind, to: WordKind| {
             if *kind != WordKind::Dynamic {
                 *kind = to;
@@ -1135,6 +1523,7 @@ impl<'a> Parser<'a> {
                 '\\' => match self.peek(1) {
                     Some('\n') => self.pos += 2,
                     Some(next) => {
+                        held |= matches!(next, '$' | '`');
                         text.push(next);
                         self.pos += 2;
                     }
@@ -1152,6 +1541,7 @@ impl<'a> Parser<'a> {
                             closed = true;
                             break;
                         }
+                        held |= matches!(c, '$' | '`');
                         text.push(c);
                     }
                     if !closed {
@@ -1171,7 +1561,10 @@ impl<'a> Parser<'a> {
                             '\\' => {
                                 match self.peek(1) {
                                     Some('\n') => {}
-                                    Some(next @ ('"' | '\\' | '$' | '`')) => text.push(next),
+                                    Some(next @ ('"' | '\\' | '$' | '`')) => {
+                                        held |= matches!(next, '$' | '`');
+                                        text.push(next);
+                                    }
                                     Some(next) => {
                                         text.push('\\');
                                         text.push(next);
@@ -1182,7 +1575,8 @@ impl<'a> Parser<'a> {
                             }
                             '$' => {
                                 let at = text.len();
-                                let how = self.dollar(&mut text);
+                                let how = self.dollar(&mut text, true);
+                                held |= holds_text(&text[at..], how);
                                 if expanded(&text, at, how, true) {
                                     kind = WordKind::Dynamic;
                                 }
@@ -1205,7 +1599,8 @@ impl<'a> Parser<'a> {
                 }
                 '$' => {
                     let at = text.len();
-                    let how = self.dollar(&mut text);
+                    let how = self.dollar(&mut text, false);
+                    held |= holds_text(&text[at..], how);
                     if expanded(&text, at, how, false) {
                         kind = WordKind::Dynamic;
                     }
@@ -1265,6 +1660,7 @@ impl<'a> Parser<'a> {
             raw,
             one_word,
             filled_in: false,
+            held,
         }
     }
 
@@ -1303,42 +1699,18 @@ impl<'a> Parser<'a> {
         false
     }
 
-    /// `$…` at the cursor. Commands inside become parts; what it stands for, if anything.
-    fn dollar(&mut self, text: &mut String) -> Expansion {
+    /// `$…` at the cursor, `quoted` in double quotes. Commands inside become parts; what it
+    /// stands for, if anything.
+    fn dollar(&mut self, text: &mut String, quoted: bool) -> Expansion {
         match self.peek(1) {
-            Some('(') if self.peek(2) == Some('(') => {
-                // Arithmetic, which can hold substitutions of its own.
-                self.evals = true;
-                self.pos += 3;
-                text.push_str("$((…))");
-                let mut depth = 2;
-                while let Some(c) = self.peek(0) {
-                    match c {
-                        '$' if self.peek(1) == Some('(') => {
-                            let mut inner = String::new();
-                            self.dollar(&mut inner);
-                            continue;
-                        }
-                        '`' => {
-                            let mut inner = String::new();
-                            self.backtick(&mut inner);
-                            continue;
-                        }
-                        '(' => depth += 1,
-                        ')' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                self.pos += 1;
-                                return Expansion::Text;
-                            }
-                        }
-                        _ => {}
-                    }
-                    self.pos += 1;
-                }
-                self.fail("A bracket never closes.");
-                Expansion::Text
+            // In double quotes `$'` and `$"` aren't special: `"$'"` is a dollar and a quote, and
+            // `"a[$"` ends in a dollar.
+            Some('\'' | '"') if quoted => {
+                text.push('$');
+                self.pos += 1;
+                Expansion::None
             }
+            Some('(') if self.peek(2) == Some('(') => self.arithmetic(text),
             Some('(') => {
                 self.pos += 2;
                 text.push_str("$(…)");
@@ -1348,35 +1720,32 @@ impl<'a> Parser<'a> {
             Some('{') => {
                 self.pos += 1;
                 text.push_str("${…}");
-                let inside = self.braced();
+                let inside = self.braced(quoted);
                 if braced_pattern(&inside) {
                     self.fail(HELD_PATTERN);
                 }
-                self.evals |= braced_evaluates(&inside);
+                self.seen.evals |= braced_evaluates(&inside);
+                self.seen.decodes |= inside.starts_with('(') || inside.contains("@E");
                 if braced_is_one(&inside) {
                     Expansion::Text
                 } else {
                     Expansion::Words
                 }
             }
-            // `$'\x72m'` spells any text at all, so it reads as unknown.
+            // `$'\x72m'` spells text with escapes: read as bash and zsh both read them, or, where
+            // they differ, as unknown.
             Some('\'') => {
                 self.pos += 2;
-                text.push_str("$'…'");
-                let mut closed = false;
-                while let Some(c) = self.peek(0) {
-                    self.pos += 1;
-                    if c == '\\' {
-                        self.pos += 1;
-                    } else if c == '\'' {
-                        closed = true;
-                        break;
+                match self.ansi_c() {
+                    Some(spelled) => {
+                        text.push_str(&spelled);
+                        Expansion::None
+                    }
+                    None => {
+                        text.push_str("$'…'");
+                        Expansion::One
                     }
                 }
-                if !closed {
-                    self.fail("A quote never closes.");
-                }
-                Expansion::One
             }
             Some('"') => {
                 self.pos += 1;
@@ -1401,7 +1770,7 @@ impl<'a> Parser<'a> {
                 }
                 if self.peek(0) == Some('{') {
                     text.push_str("{…}");
-                    if braced_pattern(&self.braced()) {
+                    if braced_pattern(&self.braced(quoted)) {
                         self.fail(HELD_PATTERN);
                     }
                 } else {
@@ -1421,7 +1790,7 @@ impl<'a> Parser<'a> {
                 }
                 // zsh reads `$a[@]` as a's words and `$a:h` as a changed, in quotes too. A
                 // subscript is arithmetic.
-                self.evals |= self.peek(0) == Some('[');
+                self.seen.evals |= self.peek(0) == Some('[');
                 let zsh = match self.peek(0) {
                     Some('[') => true,
                     Some(':') => self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()),
@@ -1447,7 +1816,7 @@ impl<'a> Parser<'a> {
             // A lone dollar is a dollar. `$[…]` is arithmetic, whose substitutions are read as the
             // word goes on.
             _ => {
-                self.evals |= self.peek(1) == Some('[');
+                self.seen.evals |= self.peek(1) == Some('[');
                 text.push('$');
                 self.pos += 1;
                 Expansion::None
@@ -1455,16 +1824,55 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `{…}` at the cursor, past its closing brace, substitutions inside read: what's between.
-    fn braced(&mut self) -> String {
-        self.pos += 1;
+    /// `$((…))` at the cursor. It's arithmetic, read past, only if its brackets close with `))`
+    /// and it holds no quote or backslash of its own. Otherwise bash and zsh read a command
+    /// substitution whose first command is a subshell (`$(( a ) ; b )` runs `a` and `b`), and so
+    /// does Trek: as commands, the arithmetic's text too, on the safe side. A `$((` read as
+    /// arithmetic inside another is read once more as commands if it turns out not to be, so
+    /// only a few are tried as arithmetic at once.
+    fn arithmetic(&mut self, text: &mut String) -> Expansion {
+        const MAX_TRIED: usize = 4;
+        self.seen.evals = true;
         let start = self.pos;
-        let mut depth = 1;
+        let saved = (
+            self.parts.len(),
+            self.opaque,
+            self.pending.len(),
+            self.bodies.len(),
+        );
+        if self.arithmetic_open < MAX_TRIED {
+            self.arithmetic_open += 1;
+            let whole = self.arithmetic_body();
+            self.arithmetic_open -= 1;
+            if whole {
+                text.push_str("$((…))");
+                return Expansion::Text;
+            }
+            self.pos = start;
+            self.parts.truncate(saved.0);
+            self.opaque = saved.1;
+            self.pending.truncate(saved.2);
+            self.bodies.truncate(saved.3);
+        }
+        self.pos += 2;
+        text.push_str("$(…)");
+        self.list(Some(')'));
+        Expansion::Text
+    }
+
+    /// Past the `$((…))` at the cursor, its substitutions read: whether it's whole arithmetic
+    /// (see [`Parser::arithmetic`]).
+    fn arithmetic_body(&mut self) -> bool {
+        self.pos += 3;
+        // Brackets open, the two of `$((` among them.
+        let mut depth = 2usize;
         while let Some(c) = self.peek(0) {
             match c {
-                '$' if self.peek(1) == Some('(') => {
+                '\'' | '"' | '\\' => return false,
+                '$' if matches!(self.peek(1), Some('\'' | '"')) => return false,
+                '$' => {
                     let mut inner = String::new();
-                    self.dollar(&mut inner);
+                    self.dollar(&mut inner, false);
                     continue;
                 }
                 '`' => {
@@ -1472,21 +1880,167 @@ impl<'a> Parser<'a> {
                     self.backtick(&mut inner);
                     continue;
                 }
-                '{' => depth += 1,
-                '}' => {
+                '(' => depth += 1,
+                ')' => {
                     depth -= 1;
-                    if depth == 0 {
-                        let inside = self.chars[start..self.pos].iter().collect();
-                        self.pos += 1;
-                        return inside;
+                    if depth == 1 {
+                        // The bracket `$((` opened second closes: arithmetic only with the
+                        // first's right after it.
+                        if self.peek(1) != Some(')') {
+                            return false;
+                        }
+                        self.pos += 2;
+                        return true;
                     }
                 }
                 _ => {}
             }
             self.pos += 1;
         }
+        false
+    }
+
+    /// The rest of a `$'…'` from the cursor, past its closing quote, its escapes read as bash and
+    /// zsh both read them. `None` where one of them reads an escape differently or it spells a
+    /// NUL (`\u…`, `\c…`, `\0`, an escape neither knows): what it spells is then unknown.
+    fn ansi_c(&mut self) -> Option<String> {
+        let mut spelled = String::new();
+        let mut sure = true;
+        loop {
+            let Some(c) = self.peek(0) else {
+                self.fail("A quote never closes.");
+                return None;
+            };
+            self.pos += 1;
+            if c == '\'' {
+                break;
+            }
+            if c != '\\' {
+                spelled.push(c);
+                continue;
+            }
+            let Some(escape) = self.peek(0) else {
+                continue;
+            };
+            self.pos += 1;
+            let simple = match escape {
+                'a' => Some('\x07'),
+                'b' => Some('\x08'),
+                'e' | 'E' => Some('\x1b'),
+                'f' => Some('\x0c'),
+                'n' => Some('\n'),
+                'r' => Some('\r'),
+                't' => Some('\t'),
+                'v' => Some('\x0b'),
+                '\\' | '\'' | '"' | '?' => Some(escape),
+                _ => None,
+            };
+            if let Some(c) = simple {
+                spelled.push(c);
+                continue;
+            }
+            // `\xHH`, up to two hex digits; `\NNN`, up to three octal ones.
+            let (radix, most, mut digits) = match escape {
+                'x' => (16, 2, String::new()),
+                '0'..='7' => (8, 3, escape.to_string()),
+                _ => {
+                    sure = false;
+                    continue;
+                }
+            };
+            while digits.len() < most {
+                match self.peek(0).filter(|d| d.is_digit(radix)) {
+                    Some(d) => {
+                        digits.push(d);
+                        self.pos += 1;
+                    }
+                    None => break,
+                }
+            }
+            match u32::from_str_radix(&digits, radix)
+                .ok()
+                .filter(|code| (1..0x80).contains(code))
+                .and_then(char::from_u32)
+            {
+                Some(c) => spelled.push(c),
+                None => sure = false,
+            }
+        }
+        sure.then_some(spelled)
+    }
+
+    /// `{…}` at the cursor, `quoted` in double quotes, past its closing brace, substitutions
+    /// inside read: what's between. Quotes and escapes in it keep a brace from closing it, as
+    /// bash and zsh read them. Where those two end it in different places Trek can't tell what
+    /// follows: a single quote in a quoted one (`"${x:-'}'}"`), and a bare `{` in one that isn't,
+    /// which zsh pairs with a `}` and bash doesn't.
+    fn braced(&mut self, quoted: bool) -> String {
+        const UNSURE: &str = "bash and zsh would end one of its `${…}` in different places.";
+        self.pos += 1;
+        let start = self.pos;
+        while let Some(c) = self.peek(0) {
+            match c {
+                '}' => {
+                    let inside = self.chars[start..self.pos].iter().collect();
+                    self.pos += 1;
+                    return inside;
+                }
+                '\\' => {
+                    self.pos += 2;
+                    continue;
+                }
+                '$' => {
+                    let mut inner = String::new();
+                    self.dollar(&mut inner, quoted);
+                    continue;
+                }
+                '`' => {
+                    let mut inner = String::new();
+                    self.backtick(&mut inner);
+                    continue;
+                }
+                '"' => {
+                    self.skip_double_quoted();
+                    continue;
+                }
+                '\'' if quoted => self.fail(UNSURE),
+                '\'' => {
+                    self.pos += 1;
+                    while self.peek(0).is_some_and(|c| c != '\'') {
+                        self.pos += 1;
+                    }
+                }
+                '{' if !quoted => self.fail(UNSURE),
+                _ => {}
+            }
+            self.pos += 1;
+        }
         self.fail("A bracket never closes.");
-        self.chars[start..].iter().collect()
+        self.chars[start.min(self.chars.len())..].iter().collect()
+    }
+
+    /// Past the `"…"` at the cursor, substitutions inside read.
+    fn skip_double_quoted(&mut self) {
+        self.pos += 1;
+        while let Some(c) = self.peek(0) {
+            match c {
+                '"' => {
+                    self.pos += 1;
+                    return;
+                }
+                '\\' => self.pos += 2,
+                '$' => {
+                    let mut inner = String::new();
+                    self.dollar(&mut inner, true);
+                }
+                '`' => {
+                    let mut inner = String::new();
+                    self.backtick(&mut inner);
+                }
+                _ => self.pos += 1,
+            }
+        }
+        self.fail("A quote never closes.");
     }
 
     /// `` `…` `` at the cursor: its commands become parts.
@@ -1521,37 +2075,66 @@ impl<'a> Parser<'a> {
             self.fail("It nests commands too deeply to follow.");
             return;
         }
-        let (parts, opaque, evals) = read_all(&inner, self.depth + 1);
+        let (parts, opaque, seen) = read_all(&inner, self.depth + 1);
         if let Some(why) = opaque {
             self.fail(why);
         }
-        self.evals |= evals;
+        self.seen.add(seen);
         self.parts.extend(parts);
     }
 }
 
+/// Whether what a `$…` put in a word (`text`, read as `how`) has a `$` or backtick as text: a
+/// lone `$`, a `$'…'` that spells one, or a `$'…'` Trek can't read, which may.
+fn holds_text(text: &str, how: Expansion) -> bool {
+    match how {
+        Expansion::None => text.contains(['$', '`']),
+        Expansion::One => text == "$'…'",
+        Expansion::Text | Expansion::Words => false,
+    }
+}
+
 /// Whether `${…}`, with `inside` between its braces, is one word in double quotes whatever it
-/// holds: a name (`x`, `1`, `#`), its length (`#x`), or a name with only written text after it
-/// (`x:-a`, `x%.*`, `x:0:3`, `a[0]`). An indirect name (`!n`, which may be `a[@]`), anything
-/// nested (`y:-$=x`, `y:-${(f)x}`), `@` (`a[@]`, `x@Q`) and zsh's flags (`(f)x`, `=x`, `~x`)
-/// may make several.
+/// holds: a name (`x`, `1`, `#`), its length (`#x`), or a name with one of these operators and
+/// only written text after it: a default (`x:-a`, `x-a`, `x:=a`, `x::=a`, `x:+a`, `x:?a`), a
+/// removed or replaced pattern (`x%.*`, `x#*/`, `x/a/b`), a case change (`x^^`, `x,`), an offset
+/// (`x:0:3`, `x: -1`) or a subscript (`a[0]`). Anything else may make several: an indirect name
+/// (`!n`, which may be `a[@]`), anything nested (`y:-$=x`, `y:-${(f)x}`), `@` (`a[@]`, `x@Q`),
+/// zsh's flags (`(f)x`, `=x`, `~x`), and zsh's operators (`a:^b` zips two arrays into words).
 fn braced_is_one(inside: &str) -> bool {
     if inside.contains(['$', '`', '@']) {
         return false;
     }
-    let name = inside
+    let body = inside
         .strip_prefix('#')
         .filter(|rest| !rest.is_empty())
         .unwrap_or(inside);
-    name.starts_with(|c: char| {
-        c.is_ascii_alphanumeric() || matches!(c, '_' | '#' | '?' | '-' | '*')
-    })
+    let name = if body.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        body.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+    } else if body.starts_with(|c: char| c.is_ascii_digit()) {
+        body.find(|c: char| !c.is_ascii_digit())
+    } else if body.starts_with(['#', '?', '-', '*', '!']) {
+        Some(1)
+    } else {
+        return false;
+    };
+    let rest = &body[name.unwrap_or(body.len())..];
+    rest.is_empty()
+        || rest.starts_with(['-', '=', '+', '?', '#', '%', '/', '^', ',', '['])
+        || ["::=", ":-", ":=", ":+", ":?"]
+            .iter()
+            .any(|op| rest.starts_with(op))
+        || rest
+            .strip_prefix(':')
+            .is_some_and(|offset| offset.starts_with(|c: char| c.is_ascii_digit() || c == ' '))
 }
 
 /// Whether `${…}` evaluates text a variable holds: a subscript or an offset is arithmetic
 /// (`${a[x]}`, `${s:x}`), `${!x}` reads the name x holds, `${x@P}` expands it as a prompt, and
-/// zsh's flags can evaluate it (`${(e)x}`).
+/// zsh's flags can evaluate it (`${(e)x}`). `[@]` and `[*]` (`${#a[@]}`) are all of an array's
+/// elements, not arithmetic.
 fn braced_evaluates(inside: &str) -> bool {
+    let inside = &inside.replace("[@]", "").replace("[*]", "");
     inside.contains('[')
         || inside.starts_with(['!', '('])
         || inside.contains("@P")
@@ -1619,21 +2202,23 @@ pub(super) const JOINERS: &[&str] = &["ssh", "rsh", "watch", "parallel"];
 
 /// Programs that never run what they're given: a word after one of them is its data. After a
 /// program Trek doesn't know, a word may be a command it runs (`op run -- env -S '${X}'`). (`ag`
-/// isn't one: its `--pager` runs a command line.)
+/// and `rg` aren't ones: `ag --pager` runs a command line, and `rg --pre` a program on each
+/// file.)
 const RUNS_NOTHING: &[&str] = &[
-    "echo", "printf", "grep", "egrep", "fgrep", "rg", "jq", "yq", "cat", "head", "tail", "wc",
-    "cut", "tr", "ls", "base64",
+    "echo", "printf", "grep", "egrep", "fgrep", "jq", "yq", "cat", "head", "tail", "wc", "cut",
+    "tr", "ls", "base64",
 ];
 
 /// Whether the command at `words[at]` surely runs nothing it's given: it's named plainly and is
-/// one of [`RUNS_NOTHING`]. `printf -v` isn't: bash evaluates the name it's given, and a
+/// one of [`RUNS_NOTHING`]. `printf -v` isn't, nor a `printf` with a word only known when it
+/// runs, which may be `-v` (see [`may_store`]): bash and zsh evaluate the name it's given, and a
 /// subscript in it runs its `$(…)`.
 fn runs_nothing(words: &[Word], at: usize) -> bool {
     let word = &words[at];
     let name = program_name(&word.text);
     word.kind == WordKind::Fixed
         && RUNS_NOTHING.contains(&name.as_str())
-        && !(name == "printf" && words[at + 1..].iter().any(|w| w.text.starts_with("-v")))
+        && !(name == "printf" && may_store("printf", &words[at + 1..]))
 }
 
 /// Whether the word at `at` is surely data. Every program that may receive it, at each place
@@ -2082,9 +2667,73 @@ fn follow_program(
                 .filter(|(flag, _)| flag.text == "-c")
                 .map(|(_, value)| value.text.clone())
                 .collect();
+            git_runs(args, out, depth, guessed);
             if !values.is_empty() {
                 add_code(part, values.join("\n"));
             }
+        }
+        // `rg --pre cmd` runs `cmd FILE` for each file it searches, standard input among them.
+        "rg" => {
+            let pre = args.iter().enumerate().find_map(|(i, w)| {
+                if w.text == "--pre" {
+                    args.get(i + 1).cloned()
+                } else {
+                    w.text.strip_prefix("--pre=").map(|program| Word {
+                        text: program.to_string(),
+                        ..w.clone()
+                    })
+                }
+            });
+            if let Some(program) = pre {
+                let stdin = Word::fixed("/dev/stdin");
+                for file in args
+                    .iter()
+                    .filter(|w| !w.text.starts_with('-'))
+                    .chain(std::iter::once(&stdin))
+                {
+                    let inner = Part {
+                        words: vec![program.clone(), file.clone()],
+                        stdin: part.stdin.clone(),
+                        ..Part::default()
+                    };
+                    let mut runs = Line::default();
+                    follow(inner, &mut runs, depth + 1);
+                    out.absorb(runs, guessed);
+                }
+            }
+        }
+        // `ag --pager cmd` runs a command line.
+        "ag" => {
+            for (i, w) in args.iter().enumerate() {
+                let pager = if w.text == "--pager" {
+                    args.get(i + 1).cloned()
+                } else {
+                    w.text.strip_prefix("--pager=").map(|line| Word {
+                        text: line.to_string(),
+                        ..w.clone()
+                    })
+                };
+                match pager {
+                    Some(line) if line.known() => nested(&line.text, out),
+                    Some(_) => unreadable("It runs text only known when it runs.", out),
+                    None => {}
+                }
+            }
+        }
+        // bash's `hash -p path name` and zsh's `hash name=path` make a name run another program.
+        "hash"
+            if args.iter().any(|w| {
+                !w.known()
+                    || w.text.contains('=')
+                    || (w.text.starts_with('-')
+                        && !w.text.starts_with("--")
+                        && w.text.contains('p'))
+            }) =>
+        {
+            unreadable(
+                "It makes a name run another program, which Trek can't follow.",
+                out,
+            );
         }
         "alias" => {
             let values: Vec<String> = args
@@ -2231,6 +2880,124 @@ fn follow_wrapped(part: &mut Part, out: &mut Line, depth: usize) {
     }
 }
 
+/// What git runs of its words, besides `-c`'s values: the command line a subcommand is given to
+/// run in a shell (`submodule foreach '…'`, `rebase --exec '…'`, `filter-branch --tree-filter
+/// '…'`, `difftool --extcmd '…'`, a transport's `--upload-pack '…'`), and the program `bisect
+/// run` runs. A flag's word is read as code wherever it stands, on the safe side.
+fn git_runs(args: &[Word], out: &mut Line, depth: usize, guessed: bool) {
+    // Flags that take a command line, as `--flag line` or `--flag=line`.
+    const LONG: &[&str] = &[
+        "--exec",
+        "--upload-pack",
+        "--receive-pack",
+        "--extcmd",
+        "--setup",
+        "--env-filter",
+        "--tree-filter",
+        "--index-filter",
+        "--parent-filter",
+        "--msg-filter",
+        "--commit-filter",
+        "--tag-name-filter",
+        "--open-files-in-pager",
+        "--sendmail-cmd",
+        "--smtp-server",
+        "--to-cmd",
+        "--cc-cmd",
+        "--header-cmd",
+        "--httpd",
+        "--browser",
+    ];
+    // Short ones, each with the subcommand it's one of: `rebase -x '…'`, `clone -u '…'`.
+    const SHORT: &[(&str, char)] = &[
+        ("rebase", 'x'),
+        ("difftool", 'x'),
+        ("clone", 'u'),
+        ("ls-remote", 'u'),
+        ("grep", 'O'),
+    ];
+    let named = |name: &str| {
+        args.iter()
+            .any(|w| w.kind == WordKind::Fixed && w.text == name)
+    };
+    let mut code: Vec<Word> = vec![];
+    for (i, word) in args.iter().enumerate() {
+        let text = word.text.as_str();
+        let next = args.get(i + 1);
+        if LONG.contains(&text) {
+            code.extend(next.cloned());
+        } else if let Some((_, value)) = text.split_once('=').filter(|(f, _)| LONG.contains(f)) {
+            code.push(Word {
+                text: value.to_string(),
+                ..word.clone()
+            });
+        } else if let Some(cluster) = text
+            .strip_prefix('-')
+            .filter(|c| !c.is_empty() && !c.starts_with('-'))
+        {
+            for (subcommand, letter) in SHORT {
+                let Some(at) = cluster.find(*letter).filter(|_| named(subcommand)) else {
+                    continue;
+                };
+                let rest = &cluster[at + 1..];
+                if rest.is_empty() {
+                    code.extend(next.cloned());
+                } else {
+                    code.push(Word {
+                        text: rest.to_string(),
+                        ..word.clone()
+                    });
+                }
+            }
+        }
+    }
+    // `submodule foreach [--recursive] '…'`: its words, joined, are a command line.
+    if let Some(sub) = args.iter().position(|w| w.text == "submodule")
+        && let Some(each) = args[sub..].iter().position(|w| w.text == "foreach")
+    {
+        let words: Vec<Word> = args[sub + each + 1..]
+            .iter()
+            .skip_while(|w| matches!(w.text.as_str(), "--recursive" | "--quiet" | "-q" | "--"))
+            .cloned()
+            .collect();
+        if !words.is_empty() {
+            code.push(Word {
+                kind: if words.iter().all(Word::known) {
+                    WordKind::Fixed
+                } else {
+                    WordKind::Dynamic
+                },
+                ..Word::fixed(join(&words))
+            });
+        }
+    }
+    for line in code {
+        if line.known() {
+            out.absorb(parse_at(&line.text, depth + 1), guessed);
+        } else {
+            out.not_read("It runs text only known when it runs.", guessed);
+        }
+    }
+    // `bisect run cmd …` runs a program.
+    if let Some(bisect) = args.iter().position(|w| w.text == "bisect")
+        && let Some(run) = args[bisect..].iter().position(|w| w.text == "run")
+    {
+        let words = args[bisect + run + 1..].to_vec();
+        if !words.is_empty() {
+            let mut runs = Line::default();
+            follow(
+                Part {
+                    words,
+                    ..Part::default()
+                },
+                &mut runs,
+                depth + 1,
+            );
+            out.absorb(runs, guessed);
+        }
+    }
+}
+
 /// More code for a deny to look in.
 fn add_code(part: &mut Part, code: String) {
     part.code = Some(match part.code.take() {
@@ -2291,8 +3058,10 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
                 simple = false;
             }
             from_stdin |= cluster.contains('s');
-            // These take a value of their own.
-            i += 1 + usize::from(cluster.ends_with(['o', 'O']));
+            // Each `o` (and bash's `O`) takes the next word as its value, wherever it stands in
+            // the cluster: `bash -oc xtrace '…'` runs '…'. zsh's `O` takes none (`zsh -Oc '…'`),
+            // but the words read as code begin right after the cluster either way.
+            i += 1 + cluster.chars().filter(|c| matches!(c, 'o' | 'O')).count();
             continue;
         }
         operand = Some(i);
@@ -2377,6 +3146,11 @@ fn read_script(file: &Word, stdin: Option<&Word>, out: &mut Line, depth: usize, 
         }
     };
     if !(surely || maybe) {
+        // Any other path may lead there too (a link to it, `cd /dev; bash stdin`): text it's
+        // given there may be its script, and counts where it surely names a deny's words.
+        if let Some(body) = stdin.filter(|body| body.kind == WordKind::Fixed) {
+            out.absorb(parse_at(&body.text, depth + 1), true);
+        }
         return;
     }
     match stdin {
@@ -2393,8 +3167,20 @@ fn read_script(file: &Word, stdin: Option<&Word>, out: &mut Line, depth: usize, 
 }
 
 /// Whether the file at `path` is standard input, or one of the shell's descriptors (a
-/// here-string on descriptor 3 is `/dev/fd/3`).
+/// here-string on descriptor 3 is `/dev/fd/3`), however it's spelled (`/dev//stdin`,
+/// `/dev/./fd/0`, `/tmp/../dev/stdin`).
 fn reads_stdin(path: &str) -> bool {
+    let mut names: Vec<&str> = vec![];
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                names.pop();
+            }
+            name => names.push(name),
+        }
+    }
+    let path = format!("/{}", names.join("/"));
     path == "/dev/stdin"
         || path.starts_with("/dev/fd/")
         || (path.starts_with("/proc/") && path.contains("/fd/"))

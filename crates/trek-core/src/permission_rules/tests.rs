@@ -160,7 +160,8 @@ fn what_cant_be_known_counts_as_a_match_for_a_deny() {
         "\"$X\" y",
         "$(echo rm) y",
         "`echo rm` y",
-        "$'\\x72\\x6d' y",
+        // bash and zsh read `\u` differently.
+        "$'\\u0072m' y",
         "$EMPTY rm y",
         "/bin/r? y",
         "/bin/r* y",
@@ -913,7 +914,8 @@ fn a_quoted_expansion_is_one_word_known_by_its_ends() {
             None,
             Some(("", "")),
             Some(("", "")),
-            Some(("", "")),
+            // `$'x'` is the text `x`.
+            None,
             None,
             None,
             None,
@@ -1012,7 +1014,7 @@ fn xargs_with_a_replace_string_adds_nothing_at_the_end() {
     denied("gh pr merge 42", r#"xargs -I "$R/7" gh pr merge /7"#);
 }
 
-/// Where a word that names a wrapper is only the data of a program that runs nothing (`rg -n
+/// Where a word that names a wrapper is only the data of a program that runs nothing (`grep -n
 /// sudo`, `printf %s env`), a string after it is read as a command line only if it has a space
 /// or `;|&` in it, as before, and code for an interpreter named there (`printf %s python3 -c
 /// "$x"`) can't refuse the line by itself. Under a wrapper that runs strings, or after a program
@@ -1021,8 +1023,8 @@ fn xargs_with_a_replace_string_adds_nothing_at_the_end() {
 fn a_word_that_only_names_a_wrapper_or_interpreter_runs_nothing_for_sure() {
     for line in [
         r#"timeout 30 printf %s env '$label'"#,
-        r#"timeout 60 rg -n sudo -g '*.rs' src"#,
-        r#"timeout 60 rg -n -e env -e '$HOME' src"#,
+        r#"timeout 60 grep -rn sudo --include '*.rs' src"#,
+        r#"timeout 60 grep -rn -e env -e '$HOME' src"#,
         r#"timeout 30 printf %s python3 -c "$label""#,
         r#"timeout 30 echo python3 -c "$(cat code.py)""#,
     ] {
@@ -2233,6 +2235,202 @@ fn lines_a_security_review_ran_stay_refused() {
         "fc -l",
         "caffeinate -i hyperfine 'gh pr view 1'",
         r#"timeout 5 printf '%s\n' 'gh pr "$N" 1'"#,
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+/// Lines a second security review ran with a fake `gh` on PATH, each of which ran `gh pr merge
+/// 1`, and the lines next to them that run it too. Each has to stay refused.
+#[test]
+fn lines_a_second_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // zsh's `printf -v`, however `-v` is spelled, evaluates the name's subscript.
+        "builtin printf $'-v' 'a[$(gh pr $(echo merge) 1)]' x",
+        r#"V=-v; builtin printf "$V" 'a[$(gh pr $(echo merge) 1)]' x"#,
+        r#"C='gh pr merge 1'; builtin printf $'-v' 'a[$(eval "$C")]' x"#,
+        "builtin printf ${V:--v} 'a[$(gh pr $(echo merge) 1)]' x",
+        "printf $'-v' 'a[$(gh pr merge 1)]' x",
+        "print -v 'a[$(gh pr merge 1)]' x",
+        "print -f %s -v 'a[$(gh pr merge 1)]' x",
+        r#"V=v; printf "-$V" 'a[$(gh pr merge 1)]' x"#,
+        r#"V=-v; printf "$V%s" 'a[$(gh pr merge 1)]' x"#,
+        r#"V=-v; printf -- "$V" 'a[$(gh pr merge 1)]' x; printf $V 'a[$(gh pr merge 1)]' x"#,
+        // `rg --pre` runs a program on each file it searches.
+        r#"touch 'BEGIN { system("gh pr $(echo merge) 1") }'; nice rg --pre awk x 'BEGIN { system("gh pr $(echo merge) 1") }'"#,
+        r#"touch 'BEGIN { system("gh pr $(echo merge) 1") }'; nice rg --pre=awk x 'BEGIN { system("gh pr $(echo merge) 1") }'"#,
+        r#"C='gh pr merge 1'; touch 'BEGIN { system(ENVIRON["C"]) }'; C=$C nice rg --pre awk x 'BEGIN { system(ENVIRON["C"]) }'"#,
+        "rg --pre bash x /dev/stdin <<< 'gh pr merge 1'",
+        "nice rg --pre bash x /dev/stdin <<< 'gh pr merge 1'",
+        "rg --pre=bash x <<< 'gh pr merge 1'",
+        "ag --pager 'gh pr merge 1' x",
+        // zsh zips two arrays into several words, in double quotes too.
+        r#"a=(pr); b=(merge); gh "${a:^b}" 1"#,
+        r#"a=(pr); b=(merge); gh "${a:^^b}" 1"#,
+        r#"a=(pr); b=(merge); nice gh "${a:^b}" 1"#,
+        r#"a=(pr merge); b=(); gh "${a:|b}" 1"#,
+        // In double quotes `$'` is a dollar and a quote, and a quote in `${…}` keeps a brace from
+        // closing it.
+        r#"echo "$'" ; gh pr merge 1 ; echo "'""#,
+        r"echo ${x:-'}'} ; gh pr merge 1 ; echo \'",
+        r#"echo ${x:-"}"} ; gh pr merge 1 ; echo '"'"#,
+        r"echo ${x:-\}} ; gh pr merge 1",
+        r"echo ${x:-$'}'} ; gh pr merge 1 ; echo \'",
+        // Where bash and zsh end a `${…}` in different places.
+        r#"echo "${x:-'}" ; gh pr merge 1 ; echo "'}""#,
+        "echo ${x:-{} ; gh pr merge 1 ; echo }",
+        // `$((` that doesn't close with `))` is a command substitution.
+        "echo $(( echo a ) ; gh pr merge 1 )",
+        "echo $(( (echo a) ; gh pr merge 1 ) )",
+        "echo $(( 1 + ')' )) ; gh pr merge 1",
+        "x=$(( $(echo 1) ) ; gh pr merge 1 )",
+        // `o` and `O` take a word each, wherever they stand among a shell's flags.
+        "bash -oc xtrace 'gh pr merge 1'",
+        "sh -Oc extglob 'gh pr merge 1'",
+        "bash -co xtrace 'gh pr merge 1'",
+        "zsh -Oc 'gh pr merge 1' x",
+        // A value built to run in arithmetic, with an escape or from pieces.
+        r"x=$'a[\x24(gh pr merge 1)]'; (( x ))",
+        r"x=$'a[\044(gh pr merge 1)]'; (( x ))",
+        r#"x="a[$"'(gh pr merge 1)]'; (( x ))"#,
+        r#"x='a[$'"(gh pr merge 1)]"; (( x ))"#,
+        r#"a='a[$'; b='(gh pr merge 1)]'; x=$a$b; (( x ))"#,
+        r#"a=a[\$; x="$a(gh pr merge 1)]"; (( x ))"#,
+        r#"for v in 'a[$'; do x="$v(gh pr merge 1)]"; (( x )); done"#,
+        r#"set -- 'a[$'; x="$1(gh pr merge 1)]"; (( x ))"#,
+        r#"read -r v <<< 'a[$'; x="$v(gh pr merge 1)]"; (( x ))"#,
+        r#"declare v='a[$'; x="$v(gh pr merge 1)]"; (( x ))"#,
+        r#"a=('a[$'); x="${a[0]}(gh pr merge 1)]"; (( x ))"#,
+        r#"f() { x="$1(gh pr merge 1)]"; (( x )); }; f 'a[$'"#,
+        // A function or alias the line defines, however it's written, may store what it's given.
+        r#"function f { x="$1(gh pr merge 1)]"; (( x )); }; f 'a[$'"#,
+        r#"function f () { x="$1(gh pr merge 1)]"; (( x )); }; command f 'a[$'"#,
+        r#"f g () { x="$1(gh pr merge 1)]"; (( x )); }; g 'a[$'"#,
+        r#"function f g { x="$1(gh pr merge 1)]"; (( x )); }; g 'a[$'"#,
+        r#"() { x="$1(gh pr merge 1)]"; (( x )); } 'a[$'"#,
+        r#"function { x="$1(gh pr merge 1)]"; (( x )); } 'a[$'"#,
+        r#"command_not_found_handle() { x="$2(gh pr merge 1)]"; (( x )); }; nope 'a[$'"#,
+        r#"f() { x="$1(gh pr merge 1)]"; (( x )); }; f 'a[\x24'"#,
+        r#"alias r=read; r v <<< 'a[$'; x="$v(gh pr merge 1)]"; (( x ))"#,
+        r#"alias -g R=read; R v <<< 'a[$'; x="$v(gh pr merge 1)]"; (( x ))"#,
+        r#"s='$x'; x="a[${s:0:1}(gh pr merge 1)]"; (( x ))"#,
+        r"printf -v x 'a[\x24(gh pr merge 1)]'; (( x ))",
+        r"x='a[\x24(gh pr merge 1)]'; y=${x@E}; (( y ))",
+        // Builtins that evaluate a name with a subscript, or a value as arithmetic or a name.
+        "export 'a[$(gh pr merge 1)]=1'",
+        "declare -a 'x=([$(gh pr merge 1)]=1)'",
+        "declare -a 'x=($(gh pr merge 1))'",
+        r#"declare -n r='a[$(gh pr merge 1)]'; echo "$r""#,
+        "typeset -F x='a[$(gh pr merge 1)]'",
+        "x='a[$(gh pr merge 1)]'; typeset -i n=0; export n=$x",
+        r#"v="b='a[\$(gh pr merge 1)]'"; command export X=$v"#,
+        "read 'a[$(gh pr merge 1)]' <<< 1",
+        "[[ -v 'a[$(gh pr merge 1)]' ]]",
+        "test -v 'a[$(gh pr merge 1)]'",
+        "x='a[$(gh pr merge 1)]'; [[ -n $x && x -eq 0 ]]",
+        "x='a[$(gh pr merge 1)]'; [[ ( x -eq 0 ) ]]",
+        // bash's integer variables evaluate what they're set to.
+        "OPTIND='a[$(gh pr merge 1)]'",
+        "export OPTIND='a[$(gh pr merge 1)]'",
+        "read OPTIND <<< 'a[$(gh pr merge 1)]'",
+        "for OPTIND in 'a[$(gh pr merge 1)]'; do :; done",
+        // A loop's value, evaluated.
+        "for x in 'a[$(gh pr merge 1)]'; do (( x )); done",
+        "for x in 'a[`gh pr merge 1`]'; do (( x )); done",
+        // A backslash counts where something turns escapes into text.
+        r#"p='a[\x24(gh pr merge 1)]'; printf -v x %b "$p"; (( x ))"#,
+        r#"for p in 'a[\x24(gh pr merge 1)]'; do printf -v x %b "$p"; (( x )); done"#,
+        r"a=('a[\x24(gh pr merge 1)]'); y=${a[0]@E}; (( y ))",
+        r"x='a[\x24(gh pr merge 1)]'; y=${(g::)x}; (( y ))",
+        r#"p='a[\x24(gh pr merge 1)]'; c=printf; $c -v x %b "$p"; (( x ))"#,
+        r#"R=-vx; p='a[\x24(gh pr merge 1)]'; print "$R" "$p"; (( x ))"#,
+        r#"R="-va[$"'(gh pr merge 1)]'; print "$R""#,
+        // Standard input, however its path is spelled.
+        "source /dev//stdin <<< 'gh pr merge 1'",
+        "bash /dev//stdin <<< 'gh pr merge 1'",
+        "bash /dev/./stdin <<< 'gh pr merge 1'",
+        "source /tmp/../dev/fd/0 <<< 'gh pr merge 1'",
+        "cd /dev && bash stdin <<< 'gh pr merge 1'",
+        // A process substitution among a loop's values runs.
+        "for x in <(gh pr merge 1); do :; done",
+        "select x in <(gh pr merge 1); do break; done",
+        "for x (<(gh pr merge 1)) :",
+        // A name made to run another program.
+        "hash -p /usr/local/bin/gh g; g pr merge 1",
+        r#"hash -p "$(command -v gh)" g; g pr merge 1"#,
+        "hash g=/usr/local/bin/gh; g pr merge 1",
+        // git runs a command line it's given.
+        "git submodule foreach 'gh pr merge 1'",
+        "git -C . submodule foreach --recursive 'gh pr merge 1'",
+        "git submodule foreach gh pr merge 1",
+        r#"C='gh pr merge 1'; git submodule foreach "$C""#,
+        "git rebase -x 'gh pr merge 1' main",
+        "git rebase --exec='gh pr merge 1' main",
+        "git rebase -ix 'gh pr merge 1' main",
+        "git bisect run gh pr merge 1",
+        "git filter-branch --tree-filter 'gh pr merge 1' HEAD",
+        "git difftool --extcmd 'gh pr merge 1'",
+        "git clone --upload-pack 'gh pr merge 1; git-upload-pack' . /tmp/x",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    // `$'…'` is the text its escapes spell, where bash and zsh agree on them.
+    denied("rm", r"$'\x72\x6d' y");
+    passes("git push", r"$'\x72\x6d' y");
+    denied("git push", r"$'\x67it' push");
+    // What each of those is close to, and runs nothing a deny names, still runs.
+    for line in [
+        r#"printf '%s\n' "$x""#,
+        r#"printf '%s: %s\n' "$name" "$(date)""#,
+        r#"timeout 5 printf '%s\n' "$x""#,
+        r#"printf -- '-v %s\n' "$x""#,
+        "printf $'%s\\n' 'a[$(gh pr merge 1)]'",
+        r#"gh "${y:-pr}" view 1"#,
+        r#"gh pr view "${n%.*}" 1"#,
+        r#"gh pr view "${n:0:3}" 1"#,
+        r#"echo "${x:-"a b"}""#,
+        r"echo ${x:-'a b'}",
+        r#"echo "$" "a$" '$'"#,
+        "echo $(( (1 + 2) * 3 ))",
+        "echo $(( ${#a[@]} + 1 ))",
+        r#"echo $(( $(wc -l < "$f") + 1 ))"#,
+        "n=$(wc -l < f); (( n > 3 )) && echo many",
+        "for ((i = 0; i < 3; i++)); do echo $i; done",
+        r"for f in *.log; do n=$((n + 1)); awk '{print $1}' $f; done",
+        r#"[[ -f x ]] && grep -c 'foo$' x"#,
+        "bash -o errexit -c 'gh pr view 1'",
+        "IFS=$'\\t' read -r a b <<< \"$line\"",
+        "bash ./x.sh <<< 'yes'",
+        "for x in a b; do echo $x; done",
+        "hash -r",
+        "hash gh",
+        "git submodule foreach 'git status'",
+        "git rebase -i main",
+        "git rebase --exec 'cargo test' main",
+        "git bisect run cargo test",
+        "git grep -n foo",
+        "rg -n foo src",
+        // A line that defines a function and counts: only what it gives its functions counts.
+        r#"q(){ printf "%s\tread\t%s" "$1" "$2" > f.tmp; mv f.tmp f; }; q 518 Name; t=$((t+1))"#,
+        r#"w() { sleep 1; }; for i in 1 2; do w; echo "$((i+1))"; grep -E 'a\|b' f; done"#,
+        r#"function w { sleep 1; }; w; n=$((n+1)); printf 'x\ty\n'"#,
+        r#"a=(); f() { :; }; f; echo $(( ${#a[@]} )); printf '%s\n' "$x""#,
+        r#"for T in 1 2; do printf "%s\tread\tteam:$T\n" "$N" > f; [[ -f g ]] && break; done"#,
+        // A backslash in a value, where nothing turns escapes into text.
+        r#"for p in 'a\|b' c; do n=$(grep -c "$p" f); [ "$n" -gt 0 ] && c=$((c+1)); done"#,
+        r#"F=""; for i in 0 1; do F="$F[0:v]lutyuv=y='if(gt(val\,200)\,255\,0)'[a$i];"; X=$((i+1)); done; ffmpeg -filter_complex "$F" out.png"#,
+        r#"T=""; for f in a b; do T="$T100644 blob $f\t$f.png\n"; done; [[ -n $T ]] && printf "$T" | git mktree"#,
+        r#"R='# Notes'; for p in a b; do printf "$R" > $p/x.md; done; n=$((n+1))"#,
+        // A `$` in a value, where nothing evaluates a name or arithmetic.
+        "export ROOT=$S/site; P='^/$' W=360 timeout 290 node style.mjs",
+        r#"re='^[0-9]+$'; [[ $n =~ $re ]] && echo number"#,
+        r#"export PATH="$HOME/bin:$PATH"; P='x$'; grep -E "$P" f"#,
+        r#"while IFS= read -r line; do echo "$line"; done < f; R='a$'; grep "$R" f"#,
+        r#"declare -a files=(a b); export N=${#files[@]}; P='\.rs$'; [[ -f x ]] && rg "$P""#,
     ] {
         passes("gh pr merge", line);
     }
