@@ -993,16 +993,25 @@ fn xargs_with_a_replace_string_adds_nothing_at_the_end() {
         "xargs -q -I{} gh pr {}",
         "xargs --frob x -I % gh pr %",
         r#"xargs "$F" -I % gh pr %"#,
+        // A replace string only known when it runs could be in any word: `-I "$R"` with `R=m`
+        // makes `gh pr m` read `merge` into `m`.
+        r#"xargs -I "$R" gh pr m"#,
+        r#"xargs -I"$R" gh pr m"#,
+        r#"xargs --replace="$R" gh pr m"#,
+        r#"xargs -J "$R" gh pr m"#,
+        r#"xargs -0 -I "$R" gh pr m 1"#,
     ] {
         denied("gh pr merge", line);
     }
+    // With `R` empty, input 42 makes it `gh pr merge 42`.
+    denied("gh pr merge 42", r#"xargs -I "$R/7" gh pr merge /7"#);
 }
 
-/// A string needs no space to be a command line only among the words of a wrapper that surely
-/// runs strings (`sudo -s '$X'`). Where a word only names one, as another program's argument
-/// (`rg -n sudo`), a string is read as a command line only if it has a space or `;|&` in it,
-/// as before; and code for an interpreter that may not run (`printf %s python3 -c "$x"`) can't
-/// refuse the line by itself.
+/// Where a word that names a wrapper is only the data of a program that runs nothing (`rg -n
+/// sudo`, `printf %s env`), a string after it is read as a command line only if it has a space
+/// or `;|&` in it, as before, and code for an interpreter named there (`printf %s python3 -c
+/// "$x"`) can't refuse the line by itself. Under a wrapper that runs strings, or after a program
+/// Trek doesn't know, which may run them (`op run -- env -S '${X}'`), a string needs no space.
 #[test]
 fn a_word_that_only_names_a_wrapper_or_interpreter_runs_nothing_for_sure() {
     for line in [
@@ -1024,6 +1033,14 @@ fn a_word_that_only_names_a_wrapper_or_interpreter_runs_nothing_for_sure() {
         r#"timeout $T python3 -c "$code""#,
         r#"timeout 30 python3 -c 'import os; os.system("gh pr merge 1")'"#,
         r#"timeout 30 printf %s python3 -c 'os.system("gh pr merge 1")'"#,
+        // After a program Trek doesn't know, a word may be a command it runs: `env -S` expands
+        // `${X}` itself, and `X=gh` makes this `gh pr merge 1`.
+        r#"timeout 5 op run -- env -S '${X}' pr merge 1"#,
+        r#"timeout 5 op run -- env -S'${X}' pr merge 1"#,
+        r#"timeout 5 op run -- sudo -s '$X'"#,
+        r#"nice foo su -c '$X'"#,
+        r#"timeout 5 op run -- python3 -c "$CODE""#,
+        r#"nice foo python3 -c "$CODE""#,
     ] {
         denied("gh pr merge", line);
     }

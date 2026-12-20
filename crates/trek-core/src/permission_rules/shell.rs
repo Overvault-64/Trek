@@ -1297,6 +1297,13 @@ const RUNS_STRINGS: &[&str] = &[
 /// "pr merge" 1` runs `gh pr merge 1`.
 pub(super) const JOINERS: &[&str] = &["ssh", "rsh", "watch", "parallel"];
 
+/// Programs that never run what they're given: a word after one of them is its data. After a
+/// program Trek doesn't know, a word may be a command it runs (`op run -- env -S '${X}'`).
+const RUNS_NOTHING: &[&str] = &[
+    "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "jq", "yq", "cat", "head", "tail",
+    "wc", "cut", "tr", "ls", "base64",
+];
+
 /// Whether the wrapper `name` may run a string among its words as a command line.
 pub(super) fn runs_strings(name: &str) -> bool {
     RUNS_STRINGS.contains(&name) || JOINERS.contains(&name)
@@ -1531,14 +1538,25 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 // names such a wrapper (`nice foo sudo -s 'a; b'`, `rg -n sudo -g '*.rs'`).
                 let (sure_starts, sure_to) = super::wrapped(&part.words, &[0]);
                 let runs_to = super::string_reach(&part.words);
+                // Whether the word at `at` is surely the data of a program that runs nothing:
+                // the nearest place before it where a command surely starts holds one (`timeout
+                // 5 printf %s env '$x'`), not a program Trek doesn't know (`op run -- env …`).
+                let only_data = |at: usize| {
+                    sure_starts.range(1..at).next_back().is_some_and(|&s| {
+                        part.words[s].kind == WordKind::Fixed
+                            && RUNS_NOTHING.contains(&program_name(&part.words[s].text).as_str())
+                    })
+                };
                 let tail = part.words[1..].to_vec();
                 for start in 0..tail.len() {
                     let word = &tail[start];
                     let name = program_name(&word.text);
                     let runs_strings = runs_to.is_some_and(|to| start < to);
-                    // Where it surely runs, a string needs no space to be a command line: `su -c
-                    // '$X'`. Under a word that only names a wrapper, it's read as before.
-                    let line_in_it: &[char] = if sure_to.is_some_and(|to| start < to) {
+                    // Where it may run, a string needs no space to be a command line: `su -c
+                    // '$X'`, `op run -- env -S '${X}'`. As data, it's read as before.
+                    let line_in_it: &[char] = if sure_to.is_some_and(|to| start < to)
+                        || (runs_strings && !only_data(start + 1))
+                    {
                         &[
                             ' ', '\t', '\n', ';', '|', '&', '$', '`', '(', ')', '<', '>', '\'',
                             '"', '\\', '*', '?', '[', '{',
@@ -1556,8 +1574,8 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                         break;
                     }
                     // `timeout 30 python3 -c '…'`: the code is this part's to look in. Where the
-                    // name may only be another program's argument (`timeout 5 printf %s python3
-                    // -c "$x"`), code Trek can't read may not run at all.
+                    // name is only another program's data (`timeout 5 printf %s python3 -c
+                    // "$x"`), code Trek can't read may not run at all.
                     let interpreter = INTERPRETERS.iter().find(|(n, _)| {
                         *n == name || (*n == "python" && name.starts_with("python"))
                     });
@@ -1567,7 +1585,7 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                             stdin: part.stdin.clone(),
                             ..Part::default()
                         };
-                        let guessed = !sure_starts.contains(&(start + 1));
+                        let guessed = !sure_starts.contains(&(start + 1)) && only_data(start + 1);
                         follow_interpreter(&mut inner, flags, out, guessed);
                         if let Some(code) = inner.code {
                             part.code = Some(match part.code.take() {
@@ -1690,18 +1708,20 @@ fn fill_xargs(part: &mut Part) {
     part.more_from_input = !only_there;
     for (replace, from) in replaces {
         for word in part.words.iter_mut().skip(from) {
-            word.filled_in |= word.text.contains(&replace);
+            // A replace string only known when it runs (`-I "$R"`) could be in any word.
+            word.filled_in |= replace.as_deref().is_none_or(|r| word.text.contains(r));
         }
     }
 }
 
 /// xargs's own flags, read as GNU and BSD xargs read them, up to its command: the replace strings
-/// they set (`-I{}`, `-J %`, `-0rtI%`, `-i`, `--replace=%`), each with the word after it, and
-/// whether what it reads surely goes only there. A count (`-n`, `-L`, `-l`, `--max-args`,
-/// `--max-lines`) has GNU xargs add it at the end again. A flag it doesn't know could take the
-/// next word or not: past one nothing is sure, and the search for replace strings goes on as if
-/// the next word were its value.
-fn xargs_flags(words: &[Word]) -> (Vec<(String, usize)>, bool) {
+/// they set (`-I{}`, `-J %`, `-0rtI%`, `-i`, `--replace=%`), each with the word after it (`None`:
+/// only known when it runs), and whether what it reads surely goes only there. A count (`-n`,
+/// `-L`, `-l`, `--max-args`, `--max-lines`) has GNU xargs add it at the end again. A flag it
+/// doesn't know could take the next word or not: past one nothing is sure, and the search for
+/// replace strings goes on as if the next word were its value. A word only known when it runs
+/// may be a flag that sets one.
+fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize)>, bool) {
     // Short flags that take a value, written on them or as the next word; that may carry one
     // written on them; that take none.
     const VALUE: &str = "adEIJLnPRSs";
@@ -1720,6 +1740,7 @@ fn xargs_flags(words: &[Word]) -> (Vec<(String, usize)>, bool) {
             // A flag, a flag's value or the command: only known when it runs.
             sure = false;
             maybe_value = true;
+            replaces.push((None, i + 1));
         } else if text == "--" {
             break;
         } else if let Some(long) = text.strip_prefix("--") {
@@ -1728,7 +1749,7 @@ fn xargs_flags(words: &[Word]) -> (Vec<(String, usize)>, bool) {
                 None => (long, None),
             };
             match name {
-                "replace" => replaces.push((value.unwrap_or("{}").to_string(), i + 1)),
+                "replace" => replaces.push((Some(value.unwrap_or("{}").to_string()), i + 1)),
                 "max-args" | "max-lines" => sure = false,
                 "null" | "verbose" | "interactive" | "exit" | "no-run-if-empty" | "open-tty"
                 | "show-limits" | "eof" => {}
@@ -1747,17 +1768,23 @@ fn xargs_flags(words: &[Word]) -> (Vec<(String, usize)>, bool) {
                     sure &= !COUNTS.contains(letter);
                     let next = VALUE.contains(letter) && rest.is_empty();
                     let value = if next {
-                        words.get(i + 1).map(|w| w.text.as_str())
+                        // The next word, as written, or `None` if it's only known when it runs.
+                        words
+                            .get(i + 1)
+                            .map(|w| (w.kind == WordKind::Fixed).then_some(w.text.as_str()))
                     } else {
-                        Some(rest)
+                        Some(Some(rest))
                     };
                     let value = match (letter, value) {
-                        ('i', Some("")) => Some("{}"),
+                        ('i', Some(Some(""))) => Some(Some("{}")),
                         ('I' | 'J' | 'i', value) => value,
                         _ => None,
                     };
                     if let Some(value) = value {
-                        replaces.push((value.to_string(), i + 1 + usize::from(next)));
+                        if value.is_none() {
+                            sure = false;
+                        }
+                        replaces.push((value.map(str::to_string), i + 1 + usize::from(next)));
                     }
                     i += usize::from(next);
                     break;
@@ -1775,7 +1802,7 @@ fn xargs_flags(words: &[Word]) -> (Vec<(String, usize)>, bool) {
         }
         i += 1;
     }
-    replaces.retain(|(replace, _)| !replace.is_empty());
+    replaces.retain(|(replace, _)| replace.as_deref() != Some(""));
     let only_there = sure && !replaces.is_empty();
     (replaces, only_there)
 }
