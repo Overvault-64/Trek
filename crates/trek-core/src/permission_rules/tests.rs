@@ -2175,6 +2175,9 @@ fn lines_a_security_review_ran_stay_refused() {
         "ls *(e:'gh pr merge 1':)",
         "fc -s",
         "setopt \"$o\"; print -l $q",
+        "set -o globsubst; print -l $q",
+        r#"set -e -o "$o"; print -l $q"#,
+        "zsh -e -o GLOB_SUBST -c 'print -l $q'",
         // Code another program fills in (a path find found, a line xargs read) is only known
         // when it runs.
         r"find . -exec sh -c {} \;",
@@ -2219,6 +2222,9 @@ fn lines_a_security_review_ran_stay_refused() {
         "grep -n GLOB_SUBST notes.txt",
         "echo '$~q'",
         r#"set -- "$x" y"#,
+        "set -- GLOB_SUBST",
+        "set -e -o pipefail; echo globsubst",
+        "zsh -c 'print hi' globsubst",
         // What find and xargs fill in, as an argument, is only an argument.
         "find . -name '*.rs' -exec rustfmt {} +",
         "echo 1 | xargs -I{} gh pr view {}",

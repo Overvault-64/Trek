@@ -222,18 +222,37 @@ fn sets_glob_subst(part: &Part) -> bool {
         let text = w.text.to_lowercase().replace('_', "");
         w.kind == WordKind::Fixed && (text.contains("globsubst") || text == "--emulate")
     };
-    // An option only known when it runs: `setopt "$o"`, `set -o "$o"`.
-    let unknown_option = |i: usize| {
-        rest[i].kind != WordKind::Fixed
-            && i > 0
-            && matches!(rest[i - 1].text.as_str(), "-o" | "+o" | "--emulate")
-    };
     match program_name(&program.text).as_str() {
         "emulate" => true,
+        // An option only known when it runs (`setopt "$o"`) may be it.
         "setopt" | "unsetopt" => rest
             .iter()
             .any(|w| w.kind != WordKind::Fixed || names_it(w)),
-        "set" | "zsh" => (0..rest.len()).any(|i| names_it(&rest[i]) || unknown_option(i)),
+        // Their options, up to `--` or the first operand: `set -- GLOB_SUBST` only sets `$1`.
+        "set" | "zsh" => {
+            let mut i = 0;
+            while let Some(word) = rest.get(i) {
+                let text = word.text.as_str();
+                let option = text.starts_with(['-', '+']) && !matches!(text, "--" | "-");
+                if word.kind != WordKind::Fixed || !option {
+                    return false;
+                }
+                if names_it(word) {
+                    return true;
+                }
+                if matches!(text, "-o" | "+o") {
+                    if rest
+                        .get(i + 1)
+                        .is_some_and(|v| v.kind != WordKind::Fixed || names_it(v))
+                    {
+                        return true;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            false
+        }
         _ => false,
     }
 }
