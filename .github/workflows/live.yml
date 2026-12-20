@@ -38,8 +38,8 @@ env:
 
 jobs:
   # Whether this event runs the checks, whether the change touches app code (any file but the docs,
-  # the site, the iPhone app, media, the brand files and the other workflows: the ledger's steps in
-  # docs/parity/ are app code here), and the pull request head's "Live" status that says so.
+  # the site, the iPhone app, media, the brand files, the other workflows and a crate's tests: the
+  # ledger's steps in docs/parity/ are app code here), and the pull request head's "Live" status that says so.
   decide:
     name: Live plan
     runs-on: ubuntu-latest

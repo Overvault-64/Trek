@@ -69,7 +69,7 @@ class Fake(flow.Repo):
     def compare(self, base, head):
         return self.changed
 
-    def app_code(self, files):
+    def app_code(self, files, commit):
         return flow.live_plan.app_code(files, ROOT)
 
     def ci_passed(self, commit):
@@ -199,7 +199,6 @@ class Gate(unittest.TestCase):
             'published': lambda r: r.feeds['beta']['platforms'].pop('windows-x86_64'),
             'ci': lambda r: r.ci.discard(S),
             'live': lambda r: r.live.clear(),
-            'verify': lambda r: r.statuses.clear(),
             'soak': lambda r: r.feeds['beta'].update(pub_date='2026-12-04T03:00:00Z'),
             'crashes': lambda r: setattr(r, 'crash', (2, 1, 4)),
         }
@@ -216,9 +215,24 @@ class Gate(unittest.TestCase):
         self.assertTrue(self.gate(repo)['ready'])
 
     def test_a_failed_verify_status(self):
+        # A check someone ran and saw fail stands, whatever CI and Live said.
         repo = Fake()
         repo.statuses[B] = ('failure', 'check failed')
         self.assertEqual(failed(self.gate(repo)), ['verify'])
+
+    def test_ci_and_live_cover_a_check_nobody_ran(self):
+        repo = Fake()
+        repo.statuses.clear()
+        found = self.gate(repo)
+        self.assertTrue(found['ready'], flow.show(found))
+        self.assertIn('Live run 77', found['checks'][4]['why'])
+
+    def test_without_ci_or_live_a_check_nobody_ran_is_missing(self):
+        for name, change in {'ci': lambda r: r.ci.discard(S), 'live': lambda r: r.live.clear()}.items():
+            repo = Fake()
+            repo.statuses.clear()
+            change(repo)
+            self.assertEqual(failed(self.gate(repo)), [name, 'verify'])
 
     def test_no_posthog_key_leaves_the_age(self):
         repo = Fake()
@@ -396,6 +410,47 @@ class Promote(unittest.TestCase):
         finally:
             flow.hours_since = real
         self.assertEqual((found['version'], found['commit'], found['untested']), ('0.4.76', S, False))
+
+
+class Verify(unittest.TestCase):
+    """`release verify` records how a check that ran went, so a failure holds the gate."""
+
+    def verify(self, rc):
+        repo, posted, ran = Fake(), [], []
+        real = cli.release_flow, cli.git, cli.run, cli.subprocess.run
+
+        def check(cmd, **kw):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, rc)
+
+        def post(cmd, **kw):
+            posted.append(next(a for a in cmd if a.startswith('state=')))
+            return 0, ''
+
+        cli.release_flow = lambda: (flow, repo)
+        cli.git = lambda *a: B if a[0] == 'rev-parse' else ''
+        cli.run, cli.subprocess.run = post, check
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                cli.release_verify(argparse.Namespace(version=None, dry_run=False))
+            said = ''
+        except cli.CliError as e:
+            said = str(e)
+        finally:
+            cli.release_flow, cli.git, cli.run, cli.subprocess.run = real
+        self.assertEqual(ran[0][-2:], ['check', '--all'])
+        return posted, said
+
+    def test_a_pass_and_a_failure_are_recorded(self):
+        self.assertEqual(self.verify(0)[0], ['state=success'])
+        posted, said = self.verify(3)
+        self.assertEqual(posted, ['state=failure'])
+        self.assertIn('holds the beta back', said)
+
+    def test_a_check_that_never_ran_records_nothing(self):
+        # A busy lock or a full disk (1), an argument trek-dev doesn't know (2), an interrupt (130).
+        for rc in (1, 2, 130, -9):
+            self.assertEqual(self.verify(rc)[0], [], rc)
 
 
 class Outdated(unittest.TestCase):

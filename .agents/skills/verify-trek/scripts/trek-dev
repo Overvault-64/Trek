@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -134,11 +135,38 @@ def test_display_support() -> dict[str, Any]:
     return {"api": not missing, "default": wants_test_display(), "separate_spaces": not spans, "detail": detail}
 
 
+# The exit code of a `check` that ran and found something broken. Anything else that stops one
+# (a busy build lock, a full disk, a missing toolchain, a killed build) exits 1: it says nothing
+# about the code. `agent-cli release verify` records a failure on a beta only for this one.
+CHECK_FAILED = 3
+
+
 class CliError(RuntimeError):
-    def __init__(self, message: str, *, hint: Optional[str] = None, details: Any = None):
+    def __init__(self, message: str, *, hint: Optional[str] = None, details: Any = None, exit_code: int = 1):
         super().__init__(message)
         self.hint = hint
         self.details = details
+        self.exit_code = exit_code
+
+
+def out_of_space(text: str) -> bool:
+    return "(os error 28)" in text
+
+
+def never_ran(returncode: int, output: str) -> Optional[CliError]:
+    """Why a cargo command's failure says nothing about the code, or None."""
+    if returncode < 0 or returncode >= 128:
+        return CliError(f"The build was killed (exit {returncode}): run the check again.", details=tail_text(output, 3))
+    if re.search(r"^cargo-locked: only \d+ GB free", output, re.M):
+        return CliError("The disk is too full to build.", hint="./bin/agent-cli disk", details=tail_text(output, 3))
+    if re.search(r"^error: .*\(os error 28\)", output, re.M):
+        return CliError("The disk filled up during the build.", hint="./bin/agent-cli disk", details=tail_text(output, 3))
+    # The compiler itself killed (memory): Cargo exits 101. A test binary that crashes did run.
+    if re.search(r"process didn't exit successfully: `[^`]*\brustc\b[^`]*` \(signal: \d+", output):
+        return CliError("The compiler was killed: run the check again.", details=tail_text(output, 3))
+    if re.search(r"^error: (override )?toolchain '[^']+' is not installed|^error: rustup could not|^error: could not (choose|download)", output, re.M):
+        return CliError("The Rust toolchain isn't there to build with.", hint="rustup toolchain install", details=tail_text(output, 3))
+    return None
 
 
 def project_root() -> Path:
@@ -380,7 +408,8 @@ class Driver:
         if proc.returncode == LOCK_BUSY and cargo_command(self.root) != ["cargo"]:
             raise lock_busy(proc.stdout)
         if proc.returncode:
-            raise CliError("The Trek shots build failed.", hint="inspect the captured build output", details=tail_text(proc.stdout, 80))
+            raise never_ran(proc.returncode, proc.stdout) or CliError(
+                "The Trek shots build failed.", hint="inspect the captured build output", details=tail_text(proc.stdout, 80), exit_code=CHECK_FAILED)
         binary = cargo_binary(proc.stdout)
         if binary is None:
             raise CliError("Cargo reported success but did not report the Trek executable artifact.")
@@ -865,7 +894,58 @@ def safe_shot_name(value: str) -> str:
     return clean
 
 
-def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
+def git_lines(root: Path, *args: str) -> list[str]:
+    out = subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+    return [name for name in out.split("\0") if name]
+
+
+def check_scope(root: Path, *, every: bool = False, metadata: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Which crates `check` tests, and why: those this branch changed against origin/main (what's not
+    committed counts) and every crate depending on them, by CI's own rule (script/ci-plan.py).
+    Everything when that can't be told: {"full", "packages", "why"}."""
+
+    def everything(why: list[str]) -> dict[str, Any]:
+        return {"full": True, "packages": [], "why": why}
+
+    if every:
+        return everything(["--all was asked"])
+    try:
+        base = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+        files = sorted(set(git_lines(root, "diff", "--name-only", "--no-renames", "-z", base)
+                           + git_lines(root, "ls-files", "--others", "--exclude-standard", "-z")))
+        if not files:
+            return everything(["nothing differs from origin/main"])
+        spec = importlib.util.spec_from_file_location("ci_plan", root / "script" / "ci-plan.py")
+        ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ci)
+        if metadata is None:
+            metadata = json.loads(subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=root,
+                                                 check=True, capture_output=True, text=True).stdout)
+        ws = ci.Workspace(metadata, metadata.get("workspace_root") or str(root))
+        plan = ci.plan(files, ws, "pull_request")
+        if plan["full"]:
+            return everything(plan["reasons"])
+        packages = sorted(plan["packages"])
+        owners = {path: ws.package_of(path)[0] for path in files}
+        why = []
+        for name in packages:
+            own = [path for path, owner in owners.items() if owner == name]
+            on = sorted(other for other in packages if name in ws.rdeps.get(other, ()))
+            if own:
+                why.append(f"{name}: changed {own[0]}" + (f" and {len(own) - 1} more" if len(own) > 1 else ""))
+            elif on:
+                why.append(f"{name}: depends on {', '.join(on)}")
+            else:
+                read = next((path for path in files if any(name in found for found in ws.readers(path))), None)
+                why.append(f"{name}: reads {read}" if read else f"{name}: reached by the change")
+        if not packages:
+            why.append(f"no crate is reached by the {len(files)} changed file(s): no Rust tests")
+        return {"full": False, "packages": packages, "why": why}
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        return everything([f"couldn't work out what changed ({error})"])
+
+
+def run_check(driver: Driver, *, quick: bool, every: bool = False) -> dict[str, Any]:
     steps: list[dict[str, Any]] = []
 
     def run_step(name: str, command: list[str]) -> None:
@@ -877,12 +957,15 @@ def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
         if proc.returncode == LOCK_BUSY and Path(command[0]).name == "cargo-locked":
             raise lock_busy(proc.stdout)
         if proc.returncode:
+            stopped = never_ran(proc.returncode, proc.stdout)
+            if stopped:
+                raise stopped
             failed = failed_targets(proc.stdout)
             if failed:
                 step["failed"] = failed  # every test file that failed, not only the last hundred lines' worth
             step["output"] = tail_text(proc.stdout, 100)
             steps.append(step)
-            raise CliError(f"Check failed at: {name}.", details={"steps": steps})
+            raise CliError(f"Check failed at: {name}.", details={"steps": steps}, exit_code=CHECK_FAILED)
         steps.append(step)
 
     with driver.locked():
@@ -893,12 +976,14 @@ def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
         if agent_cli.exists():
             # every subcommand runs with --json --offline and must print one well-formed object
             run_step("agent-cli selftest", [sys.executable, "-I", str(agent_cli), "--selftest", "--offline"])
-        if not quick:
+        scope = None if quick else check_scope(driver.root, every=every)
+        if scope and (scope["full"] or scope["packages"]):
+            chosen = ["--workspace"] if scope["full"] else [arg for name in scope["packages"] for arg in ("-p", name)]
             run_step(
-                "workspace tests",
-                # Every crate, as CI tests them. --no-fail-fast runs them all, so one run names every
-                # test file that fails and not only the first.
-                [*cargo_command(driver.root), "test", "--locked", "--workspace", "--no-fail-fast"],
+                "workspace tests" if scope["full"] else "tests of the changed crates",
+                # --no-fail-fast runs them all, so one run names every test file that fails and not
+                # only the first.
+                [*cargo_command(driver.root), "test", "--locked", *chosen, "--no-fail-fast"],
             )
         was_running = driver.status()["running"]
         build = driver.build()
@@ -907,7 +992,11 @@ def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
         # but never validate an older process that happened to be open before `check`.
         if was_running:
             driver._stop()
-        driver._start(build=False, size="1280x820")
+        try:
+            driver._start(build=False, size="1280x820")
+        except CliError as error:
+            error.exit_code = CHECK_FAILED  # the app just built won't open
+            raise
         artifacts = driver.home / "artifacts"
         artifacts.mkdir(parents=True, exist_ok=True)
         shots: list[str] = []
@@ -921,10 +1010,14 @@ def run_check(driver: Driver, *, quick: bool) -> dict[str, Any]:
                 shutil.copy2(source, target)
                 shots.append(str(target))
             steps.append({"name": "isolated UI smoke", "passed": True, "routes": ["basecamp", "settings:general"], "screenshots": shots, "test_display": driver.test_display(driver.running_state())})
+        except CliError as error:
+            if not out_of_space(f"{error} {error.details}"):  # no room for a screenshot says nothing about the code
+                error.exit_code = CHECK_FAILED
+            raise
         finally:
             if not was_running:
                 driver._stop()
-    return {"passed": True, "quick": quick, "steps": steps, "screenshots": shots}
+    return {"passed": True, "quick": quick, "tests": scope, "steps": steps, "screenshots": shots}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1012,8 +1105,9 @@ def parser() -> argparse.ArgumentParser:
     logs.add_argument("--grep", metavar="TEXT", help="Return only matching lines (case-insensitive).")
     logs.epilog = "Example: trek-dev logs --lines 120 --grep error"
 
-    check = sub.add_parser("check", help="Run CI-equivalent tests, build the shots app, and smoke two UI routes.")
+    check = sub.add_parser("check", help="Test the crates this branch changed (and what depends on them), build the shots app, and smoke two UI routes.")
     check.add_argument("--quick", action="store_true", help="Skip Rust tests; still parse scripts, build, launch, route, and capture.")
+    check.add_argument("--all", action="store_true", help="Test every crate (cargo test --workspace), whatever changed. CI does on main.")
     check.add_argument("--dry-run", action="store_true", help="List checks without running or writing anything.")
     check.epilog = "Example: trek-dev check  # use --quick only while iterating"
 
@@ -1125,10 +1219,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             data = {"path": str(driver.log_path), "lines": text.splitlines(), "running": driver.status()["running"]}
         elif cmd == "check":
             checks = ["parse script/*.sh and script/lib/*.sh", "bin/agent-cli --selftest --offline (every subcommand's --json parses)"]
-            if not args.quick:
-                checks.append("run CI-equivalent Rust workspace tests")
+            scope = None if args.quick else check_scope(driver.root, every=args.all)
+            if scope:
+                checks.append("test every crate" if scope["full"] else f"test {', '.join(scope['packages']) or 'no crate'}")
             checks.extend(["build trek-app with shots", "launch isolated mock-only Trek", "open and capture Basecamp", "open and capture General settings"])
-            data = dry_result(cmd, checks) if args.dry_run else run_check(driver, quick=args.quick)
+            data = {**dry_result(cmd, checks), "tests": scope} if args.dry_run else run_check(driver, quick=args.quick, every=args.all)
         elif cmd == "stop":
             data = dry_result(cmd, ["send quit to isolated Trek", "terminate only its process if it does not exit cleanly"]) if args.dry_run else driver.stop()
         elif cmd == "reset":
@@ -1150,7 +1245,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if exc.details:
             payload["details"] = exc.details
         print(human(payload) if human_output else json.dumps(payload, indent=2), file=sys.stderr)
-        return 1
+        return exc.exit_code
     except KeyboardInterrupt:
         payload = {"ok": False, "command": getattr(args, "command", None), "error": "Interrupted"}
         print(human(payload) if human_output else json.dumps(payload, indent=2), file=sys.stderr)

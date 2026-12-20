@@ -64,7 +64,7 @@ Never point automated runs at your real profile: imported threads can resume rea
   ./.agents/skills/verify-trek/scripts/trek-dev start
   ./.agents/skills/verify-trek/scripts/trek-dev send "tools"
   ./.agents/skills/verify-trek/scripts/trek-dev screenshot thread --output /tmp/trek.png
-  ./.agents/skills/verify-trek/scripts/trek-dev check     # what CI runs, plus a UI smoke test
+  ./.agents/skills/verify-trek/scripts/trek-dev check     # tests of the crates you changed, plus a UI smoke test (--all: every crate)
   ./.agents/skills/verify-trek/scripts/trek-dev stop
   ```
 

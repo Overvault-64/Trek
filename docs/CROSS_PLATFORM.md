@@ -211,8 +211,12 @@ on every push:
 - **Agents merge with `./bin/agent-cli merge <number>`** (`script/merge-pr`; its tests are
   `script/tests/merge-pr.py`). It merges only when the newest CI run of the head passed and, for a
   change to app code (`script/live-plan.py`: a file in a crate or one a crate reads, Markdown and
-  `ios/` included), a Live run of that same head passed on all three platforms; otherwise it says
+  `ios/` included; not a crate's tests, below), a Live run of that same head passed on all three platforms; otherwise it says
   what's missing and the command that fixes it.
+- **A change to tests alone needs no Live run**, only CI: files under `crates/<crate>/tests/` that no
+  other source embeds, and modules under `src/` that only a test build has (every `mod` line for them
+  is under `#[cfg(test)]` or `#[cfg(all(test, …))]`, or the file has `#![cfg(test)]`). A file's name
+  proves nothing, and one other file in the change means Live.
 - **Pull requests from forks** get no **Live** status: their token can't write one. Their Live run
   still starts on the label (a maintainer adds it), and `agent-cli merge` reads the run's jobs, not
   the status, so it holds them to the same rule. A required **Live** status (below) would block a
@@ -233,7 +237,8 @@ on every push:
     anyone who uses it, not a person pressing the merge button.
 - **Without the label**, a push runs only the first job ("Live plan", seconds), which sets the
   pull request head's **Live** status: *success* when the change touches no app code (the docs but
-  `docs/parity/`, the site, the iPhone app, media, the brand files, the other workflows), *pending*
+  `docs/parity/`, the site, the iPhone app, media, the brand files, the other workflows, a crate's
+  tests), *pending*
   ("waiting for the live label") when it does, and the checks' verdict once they ran on that head.
   Requiring the **Live** status on `main` (Settings › Branches) makes a missing or failed Live run
   block the merge of a pull request that touches app code, and nothing else.

@@ -119,13 +119,14 @@ never whatever `main` is that day: it is a beta that held up, built again from t
 ./bin/agent-cli release            # each channel's last version, runs going, the next line
 ./bin/agent-cli release notes      # draft the users' notes (dist/release-notes/<version>.md); read them over
 ./bin/agent-cli release beta       # the batch is merged: gh workflow run release.yml … -f channel=beta -F notes=@…
-./bin/agent-cli release verify     # in a checkout of the beta's tag: verify-trek's check, recorded on the tag
 ./bin/agent-cli release gate       # is the beta ready? one line per check
 ./bin/agent-cli release promote    # the gh lines that release it as stable; refused until the gate passes
 ```
 
-`agent-cli` prints the `gh` lines and never dispatches a release itself (`verify` is the one that
-acts: it runs the check and writes a commit status). The rules are enforced where a release is made,
+`agent-cli` prints the `gh` lines and never dispatches a release itself. No step builds Trek on your
+own machine: the gate takes CI and a Live run of the commit. (`./bin/agent-cli release verify`, in a
+checkout of the beta's tag, is there to run verify-trek's whole check on this Mac as well; it is the
+one command that acts, writing a commit status.) The rules are enforced where a release is made,
 in `release.yml`, so a dispatch typed by hand meets them too. `beta`, `gate` and `promote` refuse to
 answer from a checkout whose release tools are behind `main`'s: run them from an up-to-date one.
 
@@ -135,7 +136,8 @@ days nothing merged, stops there (`script/release-flow.py nightly`). It dispatch
 
 - `main`'s head has code the last nightly wasn't built from. A release commit, or the merge that
   brings one back to `main`, changes only the version and counts as the commit under it; so do
-  commits that touch no app code (`script/live-plan.py`: the docs, the site, the iPhone app).
+  commits that touch no app code (`script/live-plan.py`: the docs, the site, the iPhone app, a
+  crate's tests).
 - CI passed on that commit (`script/ci-gate.py`, as for any release). Still running or failed: no
   nightly, and the next day's run takes it.
 - No other release run is queued or going. A release holds two of the account's five macOS runners
@@ -189,9 +191,15 @@ from the commit being released, and:
 | `published` | the beta feed (`beta.json`) carries it for Apple silicon and Windows | its release run hasn't finished, or failed |
 | `ci` | CI passed on that commit | |
 | `live` | a Live run passed on macOS, Windows and Linux, of that commit (every push to `main` starts one) or of the beta's tag | `gh workflow run live.yml --ref v<beta>` (a later push to `main` cancels an earlier one's run) |
-| `verify` | the tag's commit has the status `verify-trek`: success | in a checkout of the tag (`git worktree add ../trek-v<beta> v<beta>`), `./bin/agent-cli release verify` runs `trek-dev check` and records a pass |
+| `verify` | `ci` and `live` passed, or the tag's commit has the status `verify-trek`: success; never while that status is a failure | get `ci` and `live` to pass; for a recorded failure, fix it and cut the next beta, or if it was that machine's own, run `release verify` there again |
 | `soak` | the beta has been out for 24 hours (the feed's `pub_date`; the repository variable `TREK_BETA_SOAK_HOURS` changes it) | wait; the line says how long |
 | `crashes` | PostHog has no `$exception` event whose `crashed_version` is the beta (Trek sends a crash that way at its next launch, from users who allow crash reports) | read the reports, fix, cut the next beta |
+
+**Why CI and Live are enough for `verify`.** `trek-dev check --all` parses the shell scripts, runs
+`agent-cli --selftest`, tests the workspace, builds the capture build and opens two pages of it. CI's
+full suite (the only kind `ci` takes) does the first three, and Live's macOS job builds that capture
+build of the same commit and runs every feature in the ledger in it. What differs is the machine: a
+GitHub runner's macOS, not the maintainer's. The beta's soak is what runs it there.
 
 The crash check needs a PostHog *personal* API key that can read the project (the project key in the
 app can only add events): the secret `POSTHOG_PERSONAL_API_KEY` for the workflow, and

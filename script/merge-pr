@@ -11,8 +11,9 @@ Refuses, saying what to do, unless:
   (BLOCKED). While GitHub is still working it out (UNKNOWN, for a few seconds after a push to
   either branch) it is asked again, for half a minute;
 - the newest CI run of its head commit passed (with no CI run on the head, only a change touching
-  no app code, which CI's filters may skip);
-- when it touches app code (script/live-plan.py), some Live run of its head commit passed
+  nothing under crates/ or any other app code, which CI's filters may skip);
+- when it touches app code (script/live-plan.py: a crate's tests and test-only modules are not,
+  CI is what runs them), some Live run of its head commit passed
   Live (macOS), Live (Windows) and Live (Linux). Labelling the pull request `live` starts one.
 
 Checks the head commit, not the pull request: a push after a Live run needs its own (once
@@ -63,6 +64,14 @@ class Gh:
     def jobs(self, run_id):
         return self.json(f'repos/{self.repo}/actions/runs/{run_id}/jobs?per_page=100')['jobs']
 
+    def tree(self, n, sha, root):
+        """The head commit's files (fetched when they aren't here), or None when they can't be had."""
+        def have():
+            return subprocess.run(['git', 'cat-file', '-e', f'{sha}^{{commit}}'], cwd=root, capture_output=True).returncode == 0
+        if not have():
+            subprocess.run(['git', 'fetch', '-q', '--no-tags', 'origin', f'pull/{n}/head'], cwd=root, capture_output=True)
+        return live_plan.Commit(root, sha) if have() else None
+
     def mergeability(self, n):
         """(mergeable, mergeStateStatus) as GitHub has them: MERGEABLE/CONFLICTING/UNKNOWN and
         CLEAN/DIRTY/BEHIND/BLOCKED/UNSTABLE/HAS_HOOKS/UNKNOWN."""
@@ -111,7 +120,11 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
     if pr.get('draft'):
         return False, [f'#{n} is a draft: mark it ready first (gh pr ready {n})']
     files = gh.files(n)
-    app = live_plan.app_code(files, root)
+    # What CI must have run on (tests included), and what Live must have (tests left out, when the
+    # head's own files can show which are only tests).
+    code = live_plan.app_code(files, root, tests_count=True)
+    tree = gh.tree(n, sha, root) if code else None
+    app = live_plan.app_code(files, root, tree) if tree else code
     ok, line = merges(n, gh, tries, delay)
     why.append(line)
 
@@ -128,9 +141,9 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
             why.append(f'CI on {sha[:8]} ended {newest.get("conclusion")} (run {newest["id"]}): fix it, or rerun what flaked')
         else:
             why.append(f'CI passed on {sha[:8]} (run {newest["id"]})')
-    elif app:
+    elif code:
         ok = False
-        why.append(f'no CI run on {sha[:8]}, and it touches app code: push, or wait for CI to start')
+        why.append(f'no CI run on {sha[:8]}, and it touches code: push, or wait for CI to start')
     else:
         why.append(f'no CI run on {sha[:8]}: its files are ones CI may skip')
 
@@ -150,7 +163,8 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
             why.append(f'it touches app code and no Live run passed on {sha[:8]}: '
                        f'gh pr edit {n} --add-label live, then gh pr checks {n} --watch --interval 120')
     else:
-        why.append('it touches no app code: no live checks needed')
+        why.append(('it changes no app code, only tests and what no build reads' if code else 'it touches no app code')
+                   + ': no live checks needed')
     return ok, why
 
 

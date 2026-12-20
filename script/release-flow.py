@@ -20,8 +20,10 @@
           published  the beta feed carries it, for Apple silicon and Windows
           ci         CI passed on that commit (script/ci-gate.py)
           live       the live checks passed on it, on macOS, Windows and Linux
-          verify     someone ran verify-trek's `check` on it (`./bin/agent-cli release verify`
-                     records that as the commit status "verify-trek" on the beta's tag)
+          verify     what verify-trek's `check` proves has been proved: CI's full suite and a Live
+                     run passed on it (the two checks above), or `./bin/agent-cli release verify`
+                     recorded a pass as the commit status "verify-trek" on the beta's tag. A
+                     recorded failure there holds it back whatever else passed
           soak       it has been out for TREK_BETA_SOAK_HOURS (default 24)
           crashes    PostHog has no `$exception` event whose crashed_version is this beta
                      (skipped, and said so, without a personal API key)
@@ -144,8 +146,10 @@ class Repo:
                                                               if f.get('previous_filename')]
         return d.get('total_commits', 0), (None if len(d.get('files', [])) >= 300 else files)
 
-    def app_code(self, files):
-        return live_plan.app_code(files, self.cwd)
+    def app_code(self, files, commit):
+        """Whether <files> are app code, the test-only rule reading them as <commit> has them
+        (main may have moved since this checkout was made)."""
+        return live_plan.app_code(files, self.cwd, live_plan.Commit(self.cwd, commit))
 
     def ci_passed(self, commit):
         """Whether CI's macOS and Windows jobs passed on <commit>'s code, as the release workflow requires
@@ -301,7 +305,7 @@ def nightly(repo, dry_run=False, today=None):
         if built == code:
             return False, None, said + [f'the last nightly was built from {built[:8]} too: nothing new']
         commits, files = repo.compare(built, code)
-        if files is not None and not repo.app_code(files):
+        if files is not None and not repo.app_code(files, code):
             return False, None, said + [f'{commits} commits since the last nightly ({built[:8]}), none touching app code: nothing to ship']
         said.append(f'{commits} commits since the last nightly ({built[:8]})')
     else:
@@ -384,19 +388,26 @@ def gate(repo, beta=None, now=None, soak_hours=None, resuming=False):
     else:
         check('published', True, f"the beta feed carries {beta} for {', '.join(platforms)}")
 
-    check('ci', *((True, f'CI passed on {commit[:8]}') if repo.ci_passed(commit)
-                  else (False, f"CI hasn't passed on {commit[:8]}")))
+    ci = check('ci', *((True, f'CI passed on {commit[:8]}') if repo.ci_passed(commit)
+                       else (False, f"CI hasn't passed on {commit[:8]}")))
 
     live = repo.live_passed([commit, tag_commit])
     check('live', *((True, f'the live checks passed on macOS, Windows and Linux (run {live})') if live else
                     (False, f'no Live run passed on {commit[:8]} or v{beta}: gh workflow run live.yml --ref v{beta}')))
 
+    # What `trek-dev check` does: the workspace's tests (CI's full suite: ci_passed takes no partial
+    # run), then the app built and opened on a Mac (Live). A check someone ran and saw fail stands.
     verified = repo.status(tag_commit, VERIFY_CONTEXT)
+    again = f'in a checkout of v{beta}, ./bin/agent-cli release verify'
     if verified and verified[0] == 'success':
         check('verify', True, f"verify-trek's check passed on v{beta}: {verified[1]}".rstrip(': '))
+    elif verified:
+        check('verify', False, f"verify-trek's check failed on v{beta}: fix it and cut a new beta, or if the failure "
+                               f'was this machine\'s, run it again ({again})')
+    elif ci and live:
+        check('verify', True, f"covered by CI's full suite and Live run {live}, which built the app and ran it on a Mac")
     else:
-        check('verify', False, f"verify-trek's check {'failed' if verified else 'has not been run'} on v{beta}: "
-                               f'in a checkout of v{beta}, ./bin/agent-cli release verify')
+        check('verify', False, f'CI and a Live run have to pass (above), or run the check: {again}')
 
     if feed.get('version') == beta and feed.get('pub_date'):
         age = hours_since(feed['pub_date'], now)

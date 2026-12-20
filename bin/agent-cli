@@ -663,8 +663,8 @@ def current_release_flow():
 
 RELEASE_FLOW = ["./bin/agent-cli release notes     # draft the users' notes from the merged pull requests; read them over, settle what's marked",
                 "./bin/agent-cli release beta      # the batch is merged: the line that cuts a beta of main, with those notes",
-                "./bin/agent-cli release verify    # in a checkout of the beta's tag: verify-trek's check, recorded on the tag",
-                "./bin/agent-cli release gate      # live checks, verify, soak, crash reports: is the beta ready?",
+                "./bin/agent-cli release verify    # optional: verify-trek's whole check in a checkout of the beta's tag (CI and Live cover it)",
+                "./bin/agent-cli release gate      # CI, live checks, soak, crash reports: is the beta ready?",
                 "./bin/agent-cli release promote   # the lines that release the beta's commit as stable (release notes --version X.Y.Z first)"]
 
 # Release notes for users (docs/RELEASING.md, "Release notes"): drafted here by script/release-notes.py,
@@ -751,8 +751,7 @@ def release_beta(a):
         text.append(f"main is {last}'s own code: nothing to put in a beta")
     text.append(("run: " if ready else "then: ") + cmd)
     text += [f"after it publishes (~45 min): gh workflow run live.yml --ref v{version}   # only if the gate finds no Live run",
-             f"  git worktree add ../trek-v{version} v{version}, and there: ./bin/agent-cli release verify",
-             "  ./bin/agent-cli release gate, then ./bin/agent-cli release promote"]
+             "  ./bin/agent-cli release gate, then ./bin/agent-cli release promote   # no local build: CI and Live are the check"]
     return {"action": "beta", "version": version, "main": head, "commit": code, "ci_passed": ci, "release_runs_going": going,
             "nothing_new": nothing, "notes": notes, "notes_pass": notes_ok, "ready": ready, "command": cmd, "_text": text}
 
@@ -816,7 +815,8 @@ def release_promote(a):
 
 
 def release_verify(a):
-    """Run verify-trek's check in this checkout of a beta's tag, and record a pass on the tag."""
+    """Run verify-trek's whole check in this checkout of a beta's tag, and record how it went on the
+    tag. Optional: the gate takes CI and a Live run for it, and a failure recorded here holds it."""
     flow, repo = release_flow()
     refs = repo.refs()
     version = (a.version or flow.newest_beta(refs) or "").lstrip("v")
@@ -831,18 +831,28 @@ def release_verify(a):
                        f"({commit[:8]}): git worktree add ../trek-v{version} v{version}, and run it there")
     if git("status", "--porcelain"):
         raise CliError("this checkout has changes: the check must run on the beta's own code")
-    check = [str(ROOT / ".agents" / "skills" / "verify-trek" / "scripts" / "trek-dev"), "check"]
-    post = ["gh", "api", f"repos/{repo.slug}/statuses/{tag_commit}", "-f", "state=success", "-f", f"context={flow.VERIFY_CONTEXT}",
-            "-f", f"description=verify-trek check passed on v{version}"]
+    check = [str(ROOT / ".agents" / "skills" / "verify-trek" / "scripts" / "trek-dev"), "check", "--all"]
+
+    def post(state, what):
+        return ["gh", "api", f"repos/{repo.slug}/statuses/{tag_commit}", "-f", f"state={state}",
+                "-f", f"context={flow.VERIFY_CONTEXT}", "-f", f"description=verify-trek check {what} on v{version}"]
     d = {"action": "verify", "version": version, "tag_commit": tag_commit, "commit": commit, "check": " ".join(check), "recorded": False}
     if a.dry_run or OFFLINE:
-        d["_text"] = [f"dry run: would run {d['check']}", "and on a pass: " + " ".join(shlex.quote(x) for x in post)]
+        d["_text"] = [f"dry run: would run {d['check']}",
+                      "and on a pass: " + " ".join(shlex.quote(x) for x in post("success", "passed"))]
         return d
     # Its own output (JSON, long) goes to stderr, so this command's stdout stays one answer.
     rc = subprocess.run(check, cwd=str(ROOT), stdout=sys.stderr).returncode
     if rc != 0:
-        raise CliError(f"verify-trek's check failed on v{version} (exit {rc}): nothing recorded")
-    rc, out = run(post, cwd=str(ROOT), timeout=60)
+        # A check that ran and failed (trek-dev's exit 3) is recorded, so the gate can't pass on CI
+        # and Live past it. Not one a busy lock, a full disk or an interrupt stopped.
+        if rc != 3:
+            raise CliError(f"verify-trek's check didn't run to an end on v{version} (exit {rc}): nothing recorded")
+        rc, out = run(post("failure", "failed"), cwd=str(ROOT), timeout=60)
+        raise CliError(f"verify-trek's check failed on v{version}: "
+                       + ("recorded on the tag, which holds the beta back" if rc == 0
+                          else f"and recording that failed: {out.strip()[-200:]}"))
+    rc, out = run(post("success", "passed"), cwd=str(ROOT), timeout=60)
     if rc != 0:
         raise CliError(f"the check passed, but recording it failed: {out.strip()[-200:]}")
     d["recorded"] = True
@@ -2416,8 +2426,8 @@ def build_parser():
             "agent-cli release verify --dry-run. The flow: docs/RELEASING.md, \"Nightly, beta, then stable\".")
     s.add_argument("action", nargs="?", choices=["notes", "beta", "verify", "gate", "promote", "crashes"],
                    help="notes: draft the release's notes for users (dist/release-notes/<version>.md) from the merged pull "
-                        "requests' \"Release notes\" sections, or check the draft that's there. beta: the line that cuts the next beta of main. verify: run verify-trek's check in this checkout of the "
-                        "beta's tag and record a pass on the tag. gate: is the beta ready for stable. promote: the lines that "
+                        "requests' \"Release notes\" sections, or check the draft that's there. beta: the line that cuts the next beta of main. verify (optional: the gate takes CI and a Live run for it): run verify-trek's whole check in this checkout of the "
+                        "beta's tag and record how it went on the tag. gate: is the beta ready for stable. promote: the lines that "
                         "release the beta's commit as stable (refused until the gate passes). crashes: the crash reports PostHog has "
                         "for --version (default: the latest stable release)")
     s.add_argument("--version", help="the beta (0.4.76-beta.2), or for notes a stable version too; default: the next beta for notes and beta, the newest for the rest")
