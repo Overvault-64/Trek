@@ -8,6 +8,7 @@ run on all three platforms). GitHub's API is a stand-in.
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -82,6 +83,86 @@ class AppCode(unittest.TestCase):
         self.assertTrue(self.app('Cargo.lock'))
 
 
+class TestOnly(unittest.TestCase):
+    """A change to a crate's tests alone needs no live run; anything a build of Trek compiles does."""
+
+    FILES = {
+        'crates/trek-app/src/lib.rs': (
+            '#[cfg(test)]\nmod gated;\n#[cfg(all(test, windows))]\nmod shims;\n'
+            '#[cfg(any(test, feature = "shots"))]\nmod demo;\n#[cfg(not(test))]\nmod real;\n'
+            'mod speed_test;\n#[cfg(test)] // why\nmod commented;\nmod outer;\n#[cfg(test)]\nmod whole;\n'
+            '#[cfg(test)]\nmod borrowed;\n#[path = "borrowed.rs"]\nmod shipped;\n'
+            '#[cfg(test)]\n#[macro_use] mod helpers;\nmod after;\n'),
+        'crates/trek-app/src/gated.rs': '',
+        'crates/trek-app/src/shims.rs': '',
+        'crates/trek-app/src/demo.rs': '',
+        'crates/trek-app/src/real.rs': '',
+        'crates/trek-app/src/speed_test.rs': '',
+        'crates/trek-app/src/commented.rs': '',
+        'crates/trek-app/src/borrowed.rs': '',
+        'crates/trek-app/src/after.rs': '',
+        'crates/trek-app/src/whole.rs': 'mod inside;\n',
+        'crates/trek-app/src/whole/inside.rs': '',
+        'crates/trek-app/src/outer.rs': '#[cfg(test)]\nmod tests;\nmod part;\n',
+        'crates/trek-app/src/outer/tests.rs': '',
+        'crates/trek-app/src/outer/part.rs': '',
+        'crates/trek-app/src/own.rs': '#![cfg(test)]\n',
+        'crates/trek-app/tests/browser.rs': '',
+        'crates/trek-app/tests/fixtures/page.html': '',
+        'crates/trek-app/tests/fixtures/shipped.json': '',
+        'crates/trek-app/src/shipped_data.rs': 'const S: &str = include_str!(\n    "../tests/fixtures/shipped.json"\n);\n',
+    }
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        for path, text in self.FILES.items():
+            full = os.path.join(self.root, path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w', encoding='utf-8') as f:
+                f.write(text)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def needs_live(self, path, tree=None):
+        return plan.app_code([path], self.root, tree)
+
+    def test_tests_and_test_only_modules(self):
+        for path in ('tests/browser.rs', 'tests/fixtures/page.html', 'tests/gone.rs', 'src/gated.rs', 'src/shims.rs',
+                     'src/outer/tests.rs', 'src/own.rs', 'src/whole.rs', 'src/whole/inside.rs'):
+            self.assertFalse(self.needs_live(f'crates/trek-app/{path}'), path)
+
+    def test_everything_a_build_compiles_or_cannot_be_told(self):
+        for path in ('src/lib.rs', 'src/demo.rs', 'src/real.rs', 'src/speed_test.rs', 'src/commented.rs',
+                     'src/outer.rs', 'src/outer/part.rs', 'src/borrowed.rs', 'src/after.rs', 'src/deleted.rs', 'src/notes.md',
+                     'tests/fixtures/shipped.json', 'Cargo.toml', 'examples/x.rs', 'build.rs'):
+            self.assertTrue(self.needs_live(f'crates/trek-app/{path}'), path)
+        self.assertTrue(plan.app_code(['crates/trek-app/tests/browser.rs', 'crates/trek-app/src/real.rs'], self.root))
+
+    def test_ci_still_counts_tests(self):
+        self.assertTrue(plan.app_code(['crates/trek-app/tests/browser.rs'], self.root, tests_count=True))
+        self.assertFalse(plan.app_code(['docs/CI.md'], self.root, tests_count=True))
+
+    def test_a_commit_is_read_whatever_is_checked_out(self):
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false',
+                                   *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-qm', 'one')
+        sha = git('rev-parse', 'HEAD')
+        # The checkout moves on: the module is no longer gated here, and still is in that commit.
+        with open(os.path.join(self.root, 'crates/trek-app/src/lib.rs'), 'w', encoding='utf-8') as f:
+            f.write('mod gated;\n')
+        self.assertTrue(self.needs_live('crates/trek-app/src/gated.rs'))
+        commit = plan.Commit(self.root, sha)
+        self.assertFalse(self.needs_live('crates/trek-app/src/gated.rs', commit))
+        self.assertFalse(self.needs_live('crates/trek-app/tests/browser.rs', commit))
+        self.assertTrue(self.needs_live('crates/trek-app/tests/fixtures/shipped.json', commit))
+
+
 class FakeGh:
     def __init__(self, files, ci=(('completed', 'success'),), live=()):
         self.pr_data = {'state': 'open', 'draft': False, 'merged': False, 'head': {'sha': SHA}}
@@ -95,6 +176,11 @@ class FakeGh:
         # What GitHub answers each time it's asked; the last answer repeats.
         self.mergeable = [('MERGEABLE', 'CLEAN')]
         self.asked = 0
+        self.readable = True
+
+    def tree(self, n, sha, root):
+        assert sha == SHA
+        return plan.Checkout(root) if self.readable else None
 
     def mergeability(self, n):
         self.asked += 1
@@ -178,6 +264,19 @@ class MergePr(unittest.TestCase):
     def test_a_docs_change_needs_no_live_run(self):
         self.assertTrue(self.verdict(FakeGh(['docs/CI.md'])))
         self.assertTrue(self.verdict(FakeGh(['docs/CI.md'], ci=())))
+
+    def test_a_change_to_tests_alone_needs_ci_and_no_live_run(self):
+        ok, why = merge.verdict(7, FakeGh(['crates/trek-app/tests/browser.rs', 'docs/CI.md']), ROOT, delay=0)
+        self.assertTrue(ok, why)
+        self.assertTrue(any('only tests' in line for line in why), why)
+        # CI is what runs them: no run on the head is not a pass.
+        self.assertFalse(self.verdict(FakeGh(['crates/trek-app/tests/browser.rs'], ci=())))
+        self.assertFalse(self.verdict(FakeGh(['crates/trek-app/tests/browser.rs'], ci=(('completed', 'failure'),))))
+        # With anything else, or a head whose files can't be had, Live is needed.
+        self.assertFalse(self.verdict(FakeGh(['crates/trek-app/tests/browser.rs', 'crates/trek-app/src/lib.rs'])))
+        gh = FakeGh(['crates/trek-app/tests/browser.rs'])
+        gh.readable = False
+        self.assertFalse(self.verdict(gh))
 
     def test_ci_must_have_passed_on_the_head(self):
         for ci in ((('completed', 'failure'),), (('in_progress', None),), (('completed', 'success'), ('completed', 'failure'))):

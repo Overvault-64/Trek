@@ -96,7 +96,7 @@ GENERIC_NAMES = {'README.md', 'SKILL.md', 'CHANGELOG.md', 'LICENSE.md', 'mod.rs'
                  'Cargo.toml', 'package.json', 'Contents.json', 'config.toml', 'settings.json',
                  'manifest.json', 'styles.css', 'style.css', 'script.js', 'main.js'}
 # Files the script tests cover (each platform's "Scripts" job).
-SCRIPT_PREFIX = ('script/', 'ios/scripts/', 'media/', 'site/', 'assets/update/', '.agents/skills/verify-trek/scripts/')
+SCRIPT_PREFIX = ('script/', 'bin/', 'ios/scripts/', 'media/', 'site/', 'assets/update/', '.agents/skills/verify-trek/scripts/')
 
 
 def git(*args):

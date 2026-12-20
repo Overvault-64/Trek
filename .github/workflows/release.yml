@@ -133,7 +133,7 @@ jobs:
       contents: read
       # The pull request a commit came from (commits/<sha>/pulls), whose CI run may vouch for it.
       pull-requests: read
-      # "verify-trek" on a beta's tag: someone ran the isolated app's check on it.
+      # "verify-trek" on a beta's tag: how a local run of the isolated app's check went, if anyone ran one.
       statuses: read
     outputs:
       linux: ${{ steps.ci.outputs.linux }}
