@@ -146,8 +146,10 @@ class Repo:
                                                               if f.get('previous_filename')]
         return d.get('total_commits', 0), (None if len(d.get('files', [])) >= 300 else files)
 
-    def app_code(self, files):
-        return live_plan.app_code(files, self.cwd)
+    def app_code(self, files, commit):
+        """Whether <files> are app code, the test-only rule reading them as <commit> has them
+        (main may have moved since this checkout was made)."""
+        return live_plan.app_code(files, self.cwd, live_plan.Commit(self.cwd, commit))
 
     def ci_passed(self, commit):
         """Whether CI's macOS and Windows jobs passed on <commit>'s code, as the release workflow requires
@@ -303,7 +305,7 @@ def nightly(repo, dry_run=False, today=None):
         if built == code:
             return False, None, said + [f'the last nightly was built from {built[:8]} too: nothing new']
         commits, files = repo.compare(built, code)
-        if files is not None and not repo.app_code(files):
+        if files is not None and not repo.app_code(files, code):
             return False, None, said + [f'{commits} commits since the last nightly ({built[:8]}), none touching app code: nothing to ship']
         said.append(f'{commits} commits since the last nightly ({built[:8]})')
     else:

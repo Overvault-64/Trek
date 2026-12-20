@@ -69,7 +69,7 @@ class Fake(flow.Repo):
     def compare(self, base, head):
         return self.changed
 
-    def app_code(self, files):
+    def app_code(self, files, commit):
         return flow.live_plan.app_code(files, ROOT)
 
     def ci_passed(self, commit):

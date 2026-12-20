@@ -92,7 +92,11 @@ class TestOnly(unittest.TestCase):
             '#[cfg(any(test, feature = "shots"))]\nmod demo;\n#[cfg(not(test))]\nmod real;\n'
             'mod speed_test;\n#[cfg(test)] // why\nmod commented;\nmod outer;\n#[cfg(test)]\nmod whole;\n'
             '#[cfg(test)]\nmod borrowed;\n#[path = "borrowed.rs"]\nmod shipped;\n'
-            '#[cfg(test)]\n#[macro_use] mod helpers;\nmod after;\n'),
+            '#[cfg(test)]\n#[macro_use] mod helpers;\nmod after;\nmod sample;\n#[cfg(test)]\nmod upper;\n'
+            '#[path = "upper.rs"]\nmod reused;\n'),
+        'crates/trek-app/src/sample.rs': 'const S: &str = r#"\n#![cfg(test)]\n"#;\n',
+        'crates/trek-app/src/upper.rs': 'mod lower;\n',
+        'crates/trek-app/src/upper/lower.rs': '',
         'crates/trek-app/src/gated.rs': '',
         'crates/trek-app/src/shims.rs': '',
         'crates/trek-app/src/demo.rs': '',
@@ -135,10 +139,16 @@ class TestOnly(unittest.TestCase):
 
     def test_everything_a_build_compiles_or_cannot_be_told(self):
         for path in ('src/lib.rs', 'src/demo.rs', 'src/real.rs', 'src/speed_test.rs', 'src/commented.rs',
-                     'src/outer.rs', 'src/outer/part.rs', 'src/borrowed.rs', 'src/after.rs', 'src/deleted.rs', 'src/notes.md',
+                     'src/outer.rs', 'src/outer/part.rs', 'src/borrowed.rs', 'src/after.rs', 'src/sample.rs', 'src/upper/lower.rs', 'src/deleted.rs', 'src/notes.md',
                      'tests/fixtures/shipped.json', 'Cargo.toml', 'examples/x.rs', 'build.rs'):
             self.assertTrue(self.needs_live(f'crates/trek-app/{path}'), path)
         self.assertTrue(plan.app_code(['crates/trek-app/tests/browser.rs', 'crates/trek-app/src/real.rs'], self.root))
+
+    def test_a_test_source_a_build_compiles_takes_the_tests_folders_with_it(self):
+        with open(os.path.join(self.root, 'crates/trek-app/src/helped.rs'), 'w', encoding='utf-8') as f:
+            f.write('#[path = "../tests/helper.rs"]\nmod helper;\n')
+        for path in ('tests/fixtures/page.html', 'tests/browser.rs'):
+            self.assertTrue(self.needs_live(f'crates/trek-app/{path}'), path)
 
     def test_ci_still_counts_tests(self):
         self.assertTrue(plan.app_code(['crates/trek-app/tests/browser.rs'], self.root, tests_count=True))

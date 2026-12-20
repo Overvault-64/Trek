@@ -119,8 +119,19 @@ class Stopped(unittest.TestCase):
                            (-9, ''), (137, 'error: could not compile\n')):
             self.assertEqual(dev.never_ran(rc, output).exit_code, 1, (rc, output))
 
+    def test_a_compiler_or_toolchain_that_never_ran(self):
+        for output in ("error: could not compile `trek-app`\n\nCaused by:\n  process didn't exit successfully: "
+                       "`/x/bin/rustc --crate-name trek_app` (signal: 9, SIGKILL: kill)\n",
+                       "error: toolchain '1.99.0-aarch64-apple-darwin' is not installed\n",
+                       'error: failed to write x.o: No space left on device (os error 28)\n'):
+            self.assertEqual(dev.never_ran(101, output).exit_code, 1, output)
+        self.assertTrue(dev.out_of_space('shot failed: No space left on device (os error 28)'))
+        self.assertFalse(dev.out_of_space('nothing on screen called basecamp'))
+
     def test_a_failed_test_or_compile_is_the_codes(self):
-        for output in ('error: test failed, to rerun pass `-p trek-core --lib`\n', 'error[E0308]: mismatched types\n'):
+        crashed = ("error: test failed, to rerun pass `-p trek-core --lib`\n\nCaused by:\n  process didn't exit successfully: "
+                   "`/x/target/debug/deps/trek_core-1a2b` (signal: 11, SIGSEGV: invalid memory reference)\n")
+        for output in (crashed, 'error: test failed, to rerun pass `-p trek-core --lib`\n', 'error[E0308]: mismatched types\n'):
             self.assertIsNone(dev.never_ran(101, output), output)
 
 

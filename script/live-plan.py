@@ -185,6 +185,17 @@ def declarations(text, name):
     return out
 
 
+def inner_cfgs(text):
+    """The `#![cfg(…)]` lines at a file's head (one further down may be inside a string)."""
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.fullmatch(r'#!\[cfg\((.*)\)\]', s)
+        if m:
+            yield m.group(1)
+        elif s and not s.startswith(('//', '#![')):
+            return
+
+
 def gated_to_tests(tree, path, depth=0):
     """Whether the file's own cfg, or every `mod` line for it, asks for a test build."""
     m = re.fullmatch(r'(crates/[^/]+/src)/(.+)\.rs', path)
@@ -196,8 +207,7 @@ def gated_to_tests(tree, path, depth=0):
         parts = parts[:-1]
     if not parts or parts in (['lib'], ['main']) or parts[0] == 'bin':
         return False
-    inner = re.search(r'^#!\[cfg\((.*)\)\]\s*$', text, re.M)
-    if inner and needs_test(inner.group(1)):
+    if any(needs_test(pred) for pred in inner_cfgs(text)):
         return True
     up = '/'.join(parts[:-1])
     parents = [f'{src}/{up}.rs', f'{src}/{up}/mod.rs'] if up else [f'{src}/lib.rs', f'{src}/main.rs']
@@ -211,15 +221,15 @@ def gated_to_tests(tree, path, depth=0):
             return False
         if gated:
             found = True
-            if not (all(gated) or gated_to_tests(tree, parent, depth + 1)):
+            if not (all(gated) or test_module(tree, parent, depth + 1)):
                 return False
     return found
 
 
-def test_module(tree, path):
+def test_module(tree, path, depth=0):
     """Whether the file crates/<crate>/src/… is compiled in a test build and no other: gated so,
     and no other source embeds it by its path."""
-    if not gated_to_tests(tree, path):
+    if not gated_to_tests(tree, path, depth):
         return False
     file = '/'.join(path.split('/')[-2:]) if path.endswith('/mod.rs') else path.split('/')[-1]
     return not any(s == file or s.endswith('/' + file) for s in embedded(tree))
@@ -229,6 +239,10 @@ def test_only(path, tree):
     m = TEST_DIR.match(path)
     if not m:
         return test_module(tree, path)
+    # A source under tests/ that a build compiles may embed anything beside it by a path this
+    # doesn't follow: then none of the tests folders is only tests.
+    if any(s.endswith('.rs') and re.search(r'(?:^|/)tests/', s) for s in embedded(tree)):
+        return False
     for s in embedded(tree):
         named = re.search(r'(?:^|/)(tests(?:/.*)?)$', s.rstrip('/'))
         if named and (m.group(1) == named.group(1) or m.group(1).startswith(named.group(1) + '/')):

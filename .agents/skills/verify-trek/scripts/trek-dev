@@ -149,12 +149,23 @@ class CliError(RuntimeError):
         self.exit_code = exit_code
 
 
+def out_of_space(text: str) -> bool:
+    return "(os error 28)" in text
+
+
 def never_ran(returncode: int, output: str) -> Optional[CliError]:
     """Why a cargo command's failure says nothing about the code, or None."""
     if returncode < 0 or returncode >= 128:
         return CliError(f"The build was killed (exit {returncode}): run the check again.", details=tail_text(output, 3))
     if re.search(r"^cargo-locked: only \d+ GB free", output, re.M):
         return CliError("The disk is too full to build.", hint="./bin/agent-cli disk", details=tail_text(output, 3))
+    if re.search(r"^error: .*\(os error 28\)", output, re.M):
+        return CliError("The disk filled up during the build.", hint="./bin/agent-cli disk", details=tail_text(output, 3))
+    # The compiler itself killed (memory): Cargo exits 101. A test binary that crashes did run.
+    if re.search(r"process didn't exit successfully: `[^`]*\brustc\b[^`]*` \(signal: \d+", output):
+        return CliError("The compiler was killed: run the check again.", details=tail_text(output, 3))
+    if re.search(r"^error: (override )?toolchain '[^']+' is not installed|^error: rustup could not|^error: could not (choose|download)", output, re.M):
+        return CliError("The Rust toolchain isn't there to build with.", hint="rustup toolchain install", details=tail_text(output, 3))
     return None
 
 
@@ -1000,7 +1011,8 @@ def run_check(driver: Driver, *, quick: bool, every: bool = False) -> dict[str, 
                 shots.append(str(target))
             steps.append({"name": "isolated UI smoke", "passed": True, "routes": ["basecamp", "settings:general"], "screenshots": shots, "test_display": driver.test_display(driver.running_state())})
         except CliError as error:
-            error.exit_code = CHECK_FAILED
+            if not out_of_space(f"{error} {error.details}"):  # no room for a screenshot says nothing about the code
+                error.exit_code = CHECK_FAILED
             raise
         finally:
             if not was_running:
