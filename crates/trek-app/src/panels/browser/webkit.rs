@@ -17,6 +17,7 @@
 
 use super::Msg;
 use super::asks::{AskKind, LinkKind, Reply, link_kind, restricted_port, scheme_of};
+use super::owed::Owed;
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -50,12 +51,33 @@ const DENY: isize = 2;
 const POLICY_CANCEL: isize = 0;
 const POLICY_ALLOW: isize = 1;
 
-/// A WebKit handler waiting for the user's answer, by the ask's id.
+/// A WebKit handler waiting for the user's answer, by the ask's id. One let go of unanswered
+/// (Trek exiting with a dialog up) says no first: WebKit raises an exception otherwise (`owed`).
 enum Waiting {
-    Alert(RcBlock<dyn Fn()>),
-    Confirm(RcBlock<dyn Fn(Bool)>),
-    Prompt(RcBlock<dyn Fn(*mut NSString)>),
-    Permission(RcBlock<dyn Fn(isize)>),
+    Alert(Owed<dyn Fn()>),
+    Confirm(Owed<dyn Fn(Bool)>),
+    Prompt(Owed<dyn Fn(*mut NSString)>),
+    Permission(Owed<dyn Fn(isize)>),
+}
+
+impl Waiting {
+    fn alert(done: &Block<dyn Fn()>) -> Self {
+        Self::Alert(Owed::new(done.copy(), |done| done.call(())))
+    }
+
+    fn confirm(done: &Block<dyn Fn(Bool)>) -> Self {
+        Self::Confirm(Owed::new(done.copy(), |done| done.call((Bool::NO,))))
+    }
+
+    fn prompt(done: &Block<dyn Fn(*mut NSString)>) -> Self {
+        Self::Prompt(Owed::new(done.copy(), |done| {
+            done.call((std::ptr::null_mut(),));
+        }))
+    }
+
+    fn permission(decide: &Block<dyn Fn(isize)>) -> Self {
+        Self::Permission(Owed::new(decide.copy(), |decide| decide.call((DENY,))))
+    }
 }
 
 thread_local! {
@@ -74,20 +96,20 @@ pub fn answer(id: u64, reply: &Reply) {
     };
     let yes = !matches!(reply, Reply::No);
     match waiting {
-        Waiting::Alert(done) => done.call(()),
-        Waiting::Confirm(done) => done.call((Bool::new(yes),)),
-        Waiting::Prompt(done) => match reply {
-            Reply::No => done.call((std::ptr::null_mut(),)),
-            Reply::Yes => {
+        Waiting::Alert(done) => done.pay().call(()),
+        Waiting::Confirm(done) => done.pay().call((Bool::new(yes),)),
+        Waiting::Prompt(done) => match (done.pay(), reply) {
+            (done, Reply::No) => done.call((std::ptr::null_mut(),)),
+            (done, Reply::Yes) => {
                 let text = NSString::new();
                 done.call((Retained::as_ptr(&text).cast_mut(),));
             }
-            Reply::Text(t) => {
+            (done, Reply::Text(t)) => {
                 let text = NSString::from_str(t);
                 done.call((Retained::as_ptr(&text).cast_mut(),));
             }
         },
-        Waiting::Permission(done) => done.call((if yes { GRANT } else { DENY },)),
+        Waiting::Permission(done) => done.pay().call((if yes { GRANT } else { DENY },)),
     }
 }
 
@@ -100,6 +122,15 @@ pub fn answer_all(tab: u64) {
             .map(|(id, _)| *id)
             .collect()
     });
+    for id in ids {
+        answer(id, &Reply::No);
+    }
+}
+
+/// Answer everything every tab still waits on with "no": Trek is quitting. Each page gets its
+/// answer while WebKit is all there, not as the app's last memory goes (`Waiting`).
+pub fn answer_everything() {
+    let ids: Vec<u64> = WAITING.with(|w| w.borrow().keys().copied().collect());
     for id in ids {
         answer(id, &Reply::No);
     }
@@ -286,7 +317,7 @@ define_class!(
         ) {
             let v = self.ivars();
             tracing::info!("browser: {} asks for the location", site_of(origin));
-            ask(v.tab, &v.tx, site_of(origin), AskKind::Location, Waiting::Permission(decide.copy()));
+            ask(v.tab, &v.tx, site_of(origin), AskKind::Location, Waiting::permission(decide));
         }
     }
 
@@ -319,7 +350,7 @@ define_class!(
         ) {
             let v = self.ivars();
             let site = site_of(&*unsafe { frame.securityOrigin() });
-            ask(v.tab, &v.tx, site, AskKind::Alert(message.to_string()), Waiting::Alert(done.copy()));
+            ask(v.tab, &v.tx, site, AskKind::Alert(message.to_string()), Waiting::alert(done));
         }
 
         #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
@@ -332,7 +363,7 @@ define_class!(
         ) {
             let v = self.ivars();
             let site = site_of(&*unsafe { frame.securityOrigin() });
-            ask(v.tab, &v.tx, site, AskKind::Confirm(message.to_string()), Waiting::Confirm(done.copy()));
+            ask(v.tab, &v.tx, site, AskKind::Confirm(message.to_string()), Waiting::confirm(done));
         }
 
         #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
@@ -350,7 +381,7 @@ define_class!(
                 message: message.to_string(),
                 default: default.map(|d| d.to_string()).unwrap_or_default(),
             };
-            ask(v.tab, &v.tx, site, kind, Waiting::Prompt(done.copy()));
+            ask(v.tab, &v.tx, site, kind, Waiting::prompt(done));
         }
 
         /// Camera and microphone: Trek's bar asks (wry grants every request without a word).
@@ -370,7 +401,7 @@ define_class!(
                 1 => AskKind::Microphone,
                 _ => AskKind::CameraAndMicrophone,
             };
-            ask(v.tab, &v.tx, site_of(origin), kind, Waiting::Permission(decide.copy()));
+            ask(v.tab, &v.tx, site_of(origin), kind, Waiting::permission(decide));
         }
     }
 );

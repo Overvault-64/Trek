@@ -16,9 +16,10 @@
 //! (`trek_passkeys::Authenticator`). The bar is Trek's, not the page's: no script, and no agent's
 //! browser tool, can press it.
 
+use super::owed::Owed;
 use super::{BrowserPanel, Msg, agent_core as core};
 use crate::scale::{text, to_rems};
-use block2::{Block, RcBlock};
+use block2::Block;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -55,11 +56,19 @@ const HANDLER: &str = "trekPasskeys";
 /// How long an agent thread's approval card waits for the user.
 const CARD_WAIT: Duration = Duration::from_secs(15 * 60);
 
-type ReplyBlock = RcBlock<dyn Fn(*mut AnyObject, *mut NSString)>;
+type ReplyFn = dyn Fn(*mut AnyObject, *mut NSString);
 
 thread_local! {
-    /// WebKit's reply handlers, by the id each request was given: every one is called once.
-    static REPLIES: RefCell<HashMap<u64, ReplyBlock>> = RefCell::default();
+    /// WebKit's reply handlers, by the id each request was given: every one is called once, by
+    /// `reply` or, let go of unanswered (Trek exiting), by `unanswered`.
+    static REPLIES: RefCell<HashMap<u64, Owed<ReplyFn>>> = RefCell::default();
+}
+
+/// A request Trek let go of without an answer: the page's call fails, as WebKit's own reply
+/// would.
+fn unanswered(done: &Block<ReplyFn>) {
+    let why = NSString::from_str("Trek closed before it answered.");
+    done.call((std::ptr::null_mut(), Retained::as_ptr(&why).cast_mut()));
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -80,7 +89,7 @@ fn reply(id: u64, value: &Value) {
         return;
     };
     let text = NSString::from_str(&value.to_string());
-    block.call((
+    block.pay().call((
         Retained::as_ptr(&text).cast_mut().cast(),
         std::ptr::null_mut(),
     ));
@@ -115,7 +124,10 @@ define_class!(
         ) {
             let v = self.ivars();
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            REPLIES.with(|r| r.borrow_mut().insert(id, done.copy()));
+            REPLIES.with(|r| {
+                r.borrow_mut()
+                    .insert(id, Owed::new(done.copy(), unanswered))
+            });
             let body = unsafe { message.body() }
                 .downcast::<NSString>()
                 .map(|s| s.to_string())
