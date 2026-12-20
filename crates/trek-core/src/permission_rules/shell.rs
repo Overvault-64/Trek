@@ -731,9 +731,17 @@ fn converts_numbers(format: &str) -> bool {
 /// `builtin`, `command` or another of [`after_builtin`]'s) in a way that evaluates: `printf` and
 /// `print` only where they may store (see [`may_store`]) or format numbers (see
 /// [`formats_numbers`]), `declare` and its kin, `read` and `[[` only where a word may be a name
-/// with a subscript or an arithmetic test, and `test` with `-v`.
+/// with a subscript or an arithmetic test, and `test` with `-v`. zsh reads a count as arithmetic:
+/// `repeat`'s, and what `shift`, `exit`, `return`, `break`, `continue` and `logout` are given,
+/// unless it's surely a number (see [`is_number`]).
 fn evaluates(words: &[Word]) -> bool {
     let at = after_builtin(words);
+    let repeats = words[..at].windows(2).any(|pair| {
+        pair[0].kind == WordKind::Fixed && pair[0].text == "repeat" && !is_number(&pair[1])
+    });
+    if repeats {
+        return true;
+    }
     let Some(command) = words.get(at).filter(|w| w.kind == WordKind::Fixed) else {
         return false;
     };
@@ -742,6 +750,9 @@ fn evaluates(words: &[Word]) -> bool {
     match command.text.as_str() {
         "printf" | "print" => {
             may_store(&command.text, rest) || formats_numbers(&command.text, rest)
+        }
+        "shift" | "exit" | "return" | "break" | "continue" | "logout" | "bye" => {
+            rest.iter().any(|w| !is_number(w))
         }
         // A name with a subscript (`export 'a[$(…)]=1'`), a value read as an array's
         // (`declare -a 'x=([$(…)]=1)'`), or a flag that makes values arithmetic (`-i`, zsh's `-E`
@@ -779,6 +790,18 @@ fn evaluates(words: &[Word]) -> bool {
         }),
         name => EVALUATORS.contains(&name),
     }
+}
+
+/// Whether `word` is surely a number, whose value as arithmetic is itself: digits, maybe after
+/// `-`, or what only ever holds one (`$?`, `$#`, `$$`, `$!`, `$((…))`).
+fn is_number(word: &Word) -> bool {
+    let digits = word.text.strip_prefix('-').unwrap_or(&word.text);
+    if word.known() {
+        return !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+    }
+    word.kind == WordKind::Dynamic
+        && !word.filled_in
+        && matches!(word.text.as_str(), "$?" | "$#" | "$$" | "$!" | "$((…))")
 }
 
 /// The commands that the substitutions written in `text` run when the shell expands it again.
@@ -1067,6 +1090,8 @@ struct Parser<'a> {
     seen: Seen,
     /// `$((…))` read as arithmetic, one inside another, right now (see [`Parser::arithmetic`]).
     arithmetic_open: usize,
+    /// Arithmetic tried that turned out not to be, so far (see [`Parser::whole_arithmetic`]).
+    arithmetic_failed: usize,
     /// Arrays being written (`a=(…)`), one inside another, right now.
     arrays_open: usize,
     /// The command being read began with the reserved word `function`: its names come next.
@@ -1108,6 +1133,7 @@ impl<'a> Parser<'a> {
             after_time: false,
             seen: Seen::default(),
             arithmetic_open: 0,
+            arithmetic_failed: 0,
             arrays_open: 0,
             function_head: false,
         }
@@ -1136,6 +1162,22 @@ impl<'a> Parser<'a> {
         self.cases = cases;
         self.pattern_next = pattern_next;
         self.nesting -= 1;
+    }
+
+    /// The commands of a substitution (`$(…)`, `<(…)`, zsh's `=(…)`), or of arithmetic Trek
+    /// reads as commands, up to its `)`. A here-document that starts in one ends in it: bash and
+    /// zsh don't take its text from the lines after it (`echo $(cat <<EOF)` runs the next line,
+    /// and in `$(( 1<<EOF ))` the `<<` is a shift). One that doesn't end leaves the line unread,
+    /// and the lines after it are read as commands. (A subshell's here-document does take the
+    /// lines after it: `(cat <<EOF)`.)
+    fn substitution(&mut self) {
+        let first = self.bodies.len();
+        self.list(Some(')'));
+        let inside = |&(_, _, _, slot): &(String, bool, bool, usize)| slot >= first;
+        if self.pending.iter().any(inside) {
+            self.fail("A here-document in a substitution or arithmetic never ends in it.");
+            self.pending.retain(|pending| !inside(pending));
+        }
     }
 
     fn list_inside(&mut self, close: Option<char>) {
@@ -1195,6 +1237,20 @@ impl<'a> Parser<'a> {
                     // `f() …` defines a function; `a=(…)` writes an array, whose elements may be
                     // read as commands, but are values.
                     let array = self.pos > 0 && self.chars[self.pos - 1] == '=';
+                    // `(( … ))` as a command is arithmetic, where `<<` is a shift; read as
+                    // commands where `$(( … ))` would be (see [`Parser::arithmetic`]).
+                    if !array
+                        && self.peek(1) == Some('(')
+                        && cur.words.is_empty()
+                        && cur.assignments.is_empty()
+                    {
+                        self.finish(&mut cur);
+                        if !self.arithmetic_command() {
+                            self.pos += 1;
+                            self.substitution();
+                        }
+                        continue;
+                    }
                     let mut after = self.pos + 1;
                     while matches!(self.chars.get(after), Some(' ' | '\t')) {
                         after += 1;
@@ -1227,7 +1283,7 @@ impl<'a> Parser<'a> {
                 // reaches here only at its start: `a=(…)` is an array).
                 '<' | '>' | '=' if self.peek(1) == Some('(') => {
                     self.pos += 2;
-                    self.list(Some(')'));
+                    self.substitution();
                     cur.words.push(Word::dynamic(format!("{c}(…)")));
                 }
                 '<' | '>' => self.redirect(&mut cur),
@@ -1441,11 +1497,11 @@ impl<'a> Parser<'a> {
                 }
                 '<' | '>' if self.peek(1) == Some('(') => {
                     self.pos += 2;
-                    self.list(Some(')'));
+                    self.substitution();
                 }
                 '=' if self.peek(1) == Some('(') && self.starts_word() => {
                     self.pos += 2;
-                    self.list(Some(')'));
+                    self.substitution();
                 }
                 // Quotes and substitutions read whole: `for x in "a;b"`, `for x in $(…)`.
                 '$' | '`' | '\'' | '"' | '\\' => {
@@ -1498,9 +1554,24 @@ impl<'a> Parser<'a> {
         self.after_time = false;
         self.function_head = false;
         let done = std::mem::take(cur);
+        // zsh's `if [[ a ]] cmd` and `while [[ a ]] cmd`: a command may follow a test's `]]` at
+        // once. bash reads no word there. The test is kept whole as well.
+        let fixed = |w: &Word, text: &str| w.kind == WordKind::Fixed && w.text == text;
+        let after = done
+            .words
+            .first()
+            .filter(|w| fixed(w, "[["))
+            .and_then(|_| done.words.iter().position(|w| fixed(w, "]]")))
+            .filter(|&end| end + 1 < done.words.len())
+            .map(|end| Part {
+                assignments: vec![],
+                words: done.words[end + 1..].to_vec(),
+                ..done.clone()
+            });
         if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
         }
+        self.parts.extend(after);
     }
 
     fn skip_blanks(&mut self) {
@@ -1883,7 +1954,7 @@ impl<'a> Parser<'a> {
             Some('(') => {
                 self.pos += 2;
                 text.push_str("$(…)");
-                self.list(Some(')'));
+                self.substitution();
                 Expansion::Text
             }
             Some('{') => {
@@ -1982,15 +2053,62 @@ impl<'a> Parser<'a> {
                 self.pos += 2;
                 Expansion::Text
             }
-            // A lone dollar is a dollar. `$[…]` is arithmetic, whose substitutions are read as the
-            // word goes on.
+            // `$[…]` is arithmetic: no command or redirect is in it (`$[ 1<<2 ]` is a shift).
+            Some('[') => {
+                self.seen.evals = true;
+                self.pos += 2;
+                text.push_str("$[…]");
+                if self.nesting >= MAX_BRACKETS {
+                    self.fail("It nests commands too deeply to follow.");
+                    self.pos = self.chars.len();
+                } else {
+                    self.nesting += 1;
+                    self.bracket_arithmetic();
+                    self.nesting -= 1;
+                }
+                Expansion::Text
+            }
+            // A lone dollar is a dollar.
             _ => {
-                self.seen.evals |= self.peek(1) == Some('[');
                 text.push('$');
                 self.pos += 1;
                 Expansion::None
             }
         }
+    }
+
+    /// The rest of a `$[…]` from the cursor, past its `]`, substitutions inside read. Where it
+    /// holds a quote or backslash, Trek can't tell where bash and zsh end it.
+    fn bracket_arithmetic(&mut self) {
+        let mut depth = 1usize;
+        while let Some(c) = self.peek(0) {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.pos += 1;
+                        return;
+                    }
+                }
+                '\'' | '"' | '\\' => {
+                    self.fail("It holds a quote in a `$[…]`, which Trek can't tell the end of.")
+                }
+                '$' => {
+                    let mut inner = String::new();
+                    self.dollar(&mut inner, false);
+                    continue;
+                }
+                '`' => {
+                    let mut inner = String::new();
+                    self.backtick(&mut inner);
+                    continue;
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.fail("A bracket never closes.");
     }
 
     /// `$((…))` at the cursor. It's arithmetic, read past, only if its brackets close with `))`
@@ -2000,8 +2118,33 @@ impl<'a> Parser<'a> {
     /// arithmetic inside another is read once more as commands if it turns out not to be, so
     /// only a few are tried as arithmetic at once.
     fn arithmetic(&mut self, text: &mut String) -> Expansion {
+        if self.whole_arithmetic(3) {
+            text.push_str("$((…))");
+            return Expansion::Text;
+        }
+        self.pos += 2;
+        text.push_str("$(…)");
+        self.substitution();
+        Expansion::Text
+    }
+
+    /// `((…))` at the cursor, a command: past it, as arithmetic, where `$((…))` would be (see
+    /// [`Parser::arithmetic`]). Whether it was.
+    fn arithmetic_command(&mut self) -> bool {
+        self.whole_arithmetic(2)
+    }
+
+    /// Whether the arithmetic at the cursor, opened by `open` characters (`$((`, `((`), is whole
+    /// (see [`Parser::arithmetic`]): past it if so, where it was, and as it was, if not.
+    fn whole_arithmetic(&mut self, open: usize) -> bool {
         const MAX_TRIED: usize = 4;
+        // One that isn't is read again as commands, the arithmetic in it tried again: a line built
+        // of them would take minutes, so only a few may turn out not to be.
+        const MAX_FAILED: usize = 8;
         self.seen.evals = true;
+        if self.arithmetic_open >= MAX_TRIED || self.arithmetic_failed >= MAX_FAILED {
+            return false;
+        }
         let start = self.pos;
         let saved = (
             self.parts.len(),
@@ -2009,30 +2152,24 @@ impl<'a> Parser<'a> {
             self.pending.len(),
             self.bodies.len(),
         );
-        if self.arithmetic_open < MAX_TRIED {
-            self.arithmetic_open += 1;
-            let whole = self.arithmetic_body();
-            self.arithmetic_open -= 1;
-            if whole {
-                text.push_str("$((…))");
-                return Expansion::Text;
-            }
+        self.arithmetic_open += 1;
+        let whole = self.arithmetic_body(open);
+        self.arithmetic_open -= 1;
+        if !whole {
+            self.arithmetic_failed += 1;
             self.pos = start;
             self.parts.truncate(saved.0);
             self.opaque = saved.1;
             self.pending.truncate(saved.2);
             self.bodies.truncate(saved.3);
         }
-        self.pos += 2;
-        text.push_str("$(…)");
-        self.list(Some(')'));
-        Expansion::Text
+        whole
     }
 
-    /// Past the `$((…))` at the cursor, its substitutions read: whether it's whole arithmetic
-    /// (see [`Parser::arithmetic`]).
-    fn arithmetic_body(&mut self) -> bool {
-        self.pos += 3;
+    /// Past the arithmetic at the cursor, opened by `open` characters (`$((`, `((`), its
+    /// substitutions read: whether it's whole arithmetic (see [`Parser::arithmetic`]).
+    fn arithmetic_body(&mut self, open: usize) -> bool {
+        self.pos += open;
         // Brackets open, the two of `$((` among them.
         let mut depth = 2usize;
         while let Some(c) = self.peek(0) {
@@ -2144,6 +2281,21 @@ impl<'a> Parser<'a> {
     /// follows: a single quote in a quoted one (`"${x:-'}'}"`), and a bare `{` in one that isn't,
     /// which zsh pairs with a `}` and bash doesn't.
     fn braced(&mut self, quoted: bool) -> String {
+        // Each `${…}` in one is read again for what it holds: past Trek's nesting limit, a line
+        // built of them would take seconds.
+        if self.nesting >= MAX_BRACKETS {
+            self.fail("It nests commands too deeply to follow.");
+            self.pos = self.chars.len();
+            return String::new();
+        }
+        self.nesting += 1;
+        let inside = self.braced_inside(quoted);
+        self.nesting -= 1;
+        inside
+    }
+
+    /// [`Parser::braced`], within Trek's nesting limit.
+    fn braced_inside(&mut self, quoted: bool) -> String {
         const UNSURE: &str = "bash and zsh would end one of its `${…}` in different places.";
         self.pos += 1;
         let start = self.pos;

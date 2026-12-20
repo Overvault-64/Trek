@@ -1100,6 +1100,18 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("{}true", "git bisect run ".repeat(3000)),
         // Here-documents, each in a substitution in the one before.
         format!("{}true\n", "cat <<E\n$(".repeat(3000)),
+        // Arithmetic, each tried and read again as commands for its quote.
+        format!("{}\"1\" {}", "(( ".repeat(20000), "))".repeat(20000)),
+        format!("echo {}\"1\" {}", "$(( ".repeat(20000), "))".repeat(20000)),
+        format!("echo {}1 {}", "$[ ".repeat(20000), "]".repeat(20000)),
+        // `${…}` in `${…}`, each read again for what it holds.
+        format!("echo {}1{}", "${x:-".repeat(20000), "}".repeat(20000)),
+        format!("echo {}1{}", "\"${x:-".repeat(20000), "}\"".repeat(20000)),
+        format!(
+            "echo {}1{}",
+            "$(( ${x:-".repeat(20000),
+            "} ))".repeat(20000)
+        ),
     ] {
         denied("gh pr merge", &line);
     }
@@ -2547,6 +2559,81 @@ fn lines_a_third_security_review_ran_stay_refused() {
         "rg --pre cat --pre cat foo",
         "exec 3>&1",
         "noglob echo *",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+#[test]
+fn lines_a_fourth_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // In arithmetic `<<` is a shift, and a here-document that starts in a substitution ends
+        // in it: the lines after either are commands.
+        "echo $(( $(( $(( $(( $(( 1<<EOF )) )) )) )) ))\ngh pr merge 1\nEOF",
+        "echo $(( \"1\"<<EOF ))\ngh pr merge 1\nEOF",
+        "x=$(( \"1\"<<EOF ))\ngh pr merge 1\nEOF",
+        "echo ${x:-$(( \"1\"<<EOF ))}\ngh pr merge 1\nEOF",
+        "echo \"$(( \"1\"<<EOF ))\"\ngh pr merge 1\nEOF",
+        "echo $(( \"1\"<<-EOF ))\ngh pr merge 1\n\tEOF",
+        "nice echo $(( \"1\"<<EOF ))\ngh pr merge 1\nEOF",
+        "echo $(( \"1\"<<EOF ))\ngh pr $(echo merge) 1\nEOF",
+        "echo $(( \"1\"<<'EOF' ))\ngh pr merge 1\nEOF",
+        "echo $(cat <<EOF)\ngh pr merge 1\nEOF",
+        "echo <(cat <<EOF)\ngh pr merge 1\nEOF",
+        "cat <<A $(echo x\nA\ncat <<B)\ngh pr merge 1\nB",
+        "(( 1<<EOF ))\ngh pr merge 1\nEOF",
+        "(( \"1\"<<EOF ))\ngh pr merge 1\nEOF",
+        "echo $[ 1<<EOF ]\ngh pr merge 1\nEOF",
+        "(( x = $(gh pr merge 1) ))",
+        "echo $[ $(gh pr merge 1) ]",
+        // zsh's short `if` and `while`: a command may follow the test's `]]` at once.
+        "if [[ a ]] gh pr merge 1",
+        "while [[ -n $x ]] gh pr merge 1",
+        "if [[ a ]] nice gh pr merge 1",
+        // zsh reads these counts as arithmetic.
+        "shift 'path[$(gh pr merge 1)]'",
+        "x='path[$(gh pr merge 1)]'; shift x",
+        "exit 'path[$(gh pr merge 1)]'",
+        "f() { return 'path[$(gh pr merge 1)]' }; f",
+        "for i in 1; do break 'path[$(gh pr merge 1)]'; done",
+        "for i in 1; do continue 'path[$(gh pr merge 1)]'; done",
+        "x='path[$(gh pr merge 1)]'; repeat x true",
+        "x='path[$(gh pr merge 1)]'; logout x",
+        "x='path[$(gh pr merge 1)]'; exit $x",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    denied(
+        "git push",
+        "echo $(( $(( $(( $(( $(( 1<<EOF )) )) )) )) ))\ngit push\nEOF",
+    );
+    denied("git push", "echo $(( \"1\"<<EOF ))\ngit push\nEOF");
+    // What each of those is close to, and runs nothing a deny names, still runs.
+    for line in [
+        "echo $(( 1<<2 ))",
+        "(( x = 1<<2 )); echo $x",
+        "(( n > 3 )) && echo many",
+        "if (( n > 3 )); then echo many; fi",
+        "while (( $(date +%s) < end )); do sleep 5; done",
+        "((count++))",
+        "echo $[ 1<<3 ]",
+        "x=$(cat <<EOF\nhello\nEOF\n)",
+        "git commit -m \"$(cat <<'EOF'\nFix the docs\nEOF\n)\"",
+        // A subshell's here-document takes the lines after it, in bash and zsh alike.
+        "(cat <<EOF)\nhello\nEOF",
+        "if [[ -f x ]]; then echo yes; fi",
+        "exit 1",
+        "exit $?",
+        "return 0",
+        "shift",
+        "shift 2",
+        "for i in 1 2; do break; done",
+        "repeat 3 echo hi",
+        "exit $(( n + 1 ))",
     ] {
         passes("gh pr merge", line);
     }
