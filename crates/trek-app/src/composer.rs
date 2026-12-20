@@ -1809,8 +1809,16 @@ impl Composer {
         if self.limit_tick.is_none() {
             self.limit_tick = Some(cx.spawn(async move |this, cx| {
                 loop {
+                    // Waiting for the connection, the next try is seconds or minutes off.
+                    let every = this.update(cx, |this, cx| {
+                        let ws = this.workspace.read(cx);
+                        let offline = ws
+                            .thread_id_in(&this.scope)
+                            .is_some_and(|id| ws.pause(id).is_some_and(|p| p.offline));
+                        if offline { 5 } else { 30 }
+                    });
                     cx.background_executor()
-                        .timer(std::time::Duration::from_secs(30))
+                        .timer(std::time::Duration::from_secs(every.unwrap_or(30)))
                         .await;
                     let paused = this.update(cx, |this, cx| {
                         let ws = this.workspace.read(cx);
@@ -2107,8 +2115,7 @@ impl Composer {
     }
 
     /// The bar above the prompt while the network has the thread paused (`workspace::recover`):
-    /// Trek is waiting for the connection and goes on by itself once it's back. "Try now" goes
-    /// at once; "Cancel" leaves the turn where it stopped.
+    /// when Trek tries again. "Try now" goes at once; "Stop" leaves the turn where it stopped.
     fn offline_bar(
         &mut self,
         id: &str,
@@ -2119,24 +2126,12 @@ impl Composer {
     ) -> AnyElement {
         let theme = cx.theme().clone();
         let tone = palette::caution(cx);
-        let mut detail = "Retrying when the connection is back".to_string();
+        let mut detail = trek_core::recover::trying_again(pause.resets_at, now);
         if !pause.queued.is_empty() {
             detail.push_str(&format!(" · {} waiting to send", pause.queued.len()));
         }
-        if !compact {
-            if pause.tries > 0 {
-                detail.push_str(&format!(
-                    " · try {} of {}",
-                    pause.tries + 1,
-                    trek_core::recover::MAX_TRIES
-                ));
-            }
-            if let Some(at) = pause.resets_at.filter(|at| *at > now + 15_000) {
-                detail.push_str(&format!(
-                    " · next look {}",
-                    crate::time::reset_clock(at, now)
-                ));
-            }
+        if !compact && pause.tries > 0 {
+            detail.push_str(&format!(" · {} tries so far", pause.tries));
         }
         let action = |key: &'static str, label: &'static str, strong: bool| {
             div()
@@ -2168,10 +2163,10 @@ impl Composer {
             },
         );
         let (ws, thread) = (self.workspace.clone(), id.to_string());
-        let cancel = action("offline-cancel", "Cancel", false)
+        let stop = action("offline-stop", "Stop", false)
             .tip("Leaves the turn where it stopped")
             .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                ws.update(cx, |ws, cx| ws.end_pause(&thread, false, cx))
+                ws.update(cx, |ws, cx| ws.interrupt(&thread, cx))
             });
         let corners = self.bar_corners();
         v_flex()
@@ -2211,7 +2206,7 @@ impl Composer {
                             .child(detail),
                     )
                     .child(try_now)
-                    .child(cancel),
+                    .child(stop),
             )
             .into_any_element()
     }
@@ -3216,6 +3211,9 @@ impl Composer {
             cx.stop_propagation();
             let input = self.input.clone();
             self.submit(input, window, cx);
+        } else if (self.cmd_enter || action.shift) && continue_list(&self.input, window, cx) {
+            // A new line, which the textarea would make: it carries a list on instead.
+            cx.stop_propagation();
         }
     }
 
@@ -4743,6 +4741,55 @@ pub fn with_files(text: &str, files: &[PathBuf]) -> String {
     v.push_str(&refs.join(" "));
     v.push(' ');
     v
+}
+
+/// A new line typed on a `-`, `1.`, checklist or `>` line carries it on, as in Notes
+/// (`notes::newline`); typed on an empty item, it ends the list instead. Whether it did: on any
+/// other line the textarea makes the new line itself. Only the span that changes is replaced, so
+/// the tokens around it and the textarea's undo stay as they are.
+pub(crate) fn continue_list(
+    input: &Entity<TextareaState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    input.update(cx, |s, cx| {
+        let text = s.value().to_string();
+        let sel = s.selected_range();
+        let edit = trek_core::notes::newline(&text, sel.clone());
+        if edit.text == format!("{}\n{}", &text[..sel.start], &text[sel.end..]) {
+            return false;
+        }
+        let (old, new) = changed_span(&text, &edit.text);
+        s.set_selected_range(old, cx);
+        s.replace(edit.text[new].to_string(), window, cx);
+        s.set_selected_range(edit.selection, cx);
+        true
+    })
+}
+
+/// Where `a` and `b` differ, as a range of each: what's between their common start and end.
+fn changed_span(a: &str, b: &str) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let start = a
+        .char_indices()
+        .zip(b.chars())
+        .find(|((_, x), y)| x != y)
+        .map(|((i, _), _)| i)
+        .unwrap_or(a.len().min(b.len()));
+    let room = a.len().min(b.len()) - start;
+    let end = a[start..]
+        .chars()
+        .rev()
+        .zip(b[start..].chars().rev())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .scan(0, |sum, n| {
+            *sum += n;
+            Some(*sum)
+        })
+        .take_while(|sum| *sum <= room)
+        .last()
+        .unwrap_or(0);
+    (start..a.len() - end, start..b.len() - end)
 }
 
 impl Attaching for Composer {

@@ -297,4 +297,12 @@ struct ComposerChipsTests {
         #expect(LimitBar.detail(LimitPause(resetsAt: at), now: now).hasPrefix("Resets "))
         #expect(LimitBar.detail(LimitPause(resetsAt: at), now: now).contains("(in 2h"))
     }
+
+    @Test func theOfflineBarSaysWhen() throws {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let said = [15, 60, 119, 0, -5].map { OfflineBar.detail(OfflineWait(retriesAt: Int64(1_000 + $0) * 1000), now: now) }
+        #expect(said == ["Trying again in 15 s", "Trying again in 1 min", "Trying again in 2 min", "Trying again now", "Trying again now"])
+        let row = try decode(OfflineWait.self, ["retries_at": 5])
+        #expect(row == OfflineWait(retriesAt: 5))
+    }
 }

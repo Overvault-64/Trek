@@ -1512,6 +1512,11 @@ pub struct ThreadSummary {
     /// Paused at a usage limit: the limit bar's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause: Option<LimitPause>,
+    /// The network failed its turn and Trek is trying again by itself: the Mac's offline bar.
+    /// `thread_action` `try_again` goes at once, `cancel_resume` stops the wait (feature
+    /// `limit_actions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_wait: Option<OfflineWait>,
     /// `needs` is an approval of this thread's own: what answering it from outside the thread
     /// takes (the phone's Live Activity).
     #[serde(default, skip_serializing_if = "Option::is_none")]

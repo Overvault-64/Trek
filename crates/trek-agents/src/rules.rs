@@ -44,7 +44,7 @@ pub(crate) fn ruling(
     if let Some((v, call)) = named(RuleAction::Deny) {
         let rule = &list[v.rule];
         return Ruling::Refuse {
-            message: rules::refusal(rule),
+            message: rules::refusal_for(rule, v),
             note: rules::stopped_note(rule, call),
         };
     }
@@ -192,6 +192,38 @@ mod tests {
         assert!(
             note.contains("rm -rf x") && note.contains("Deny command `rm`"),
             "{note}"
+        );
+        assert!(
+            message.starts_with("Refused by a permission rule"),
+            "{message}"
+        );
+        // A rule that only might apply, because a word can't be read, says that instead.
+        let refused = |line: &str| match ruling(
+            &[r(RuleKind::Command, "gh pr merge", RuleAction::Deny)],
+            &[Call::command("Bash", line)],
+            Path::new("/p"),
+            true,
+        ) {
+            Ruling::Refuse { message, .. } => message,
+            other => panic!("`{line}`: {other:?}"),
+        };
+        let unsure = refused("$G pr merge 1");
+        assert!(
+            unsure.starts_with("Trek can't tell what this line runs")
+                && unsure.contains("Deny command `gh pr merge`"),
+            "{unsure}"
+        );
+        assert!(refused("gh pr merge 1").starts_with("Refused by a permission rule"));
+        // And a test with `[ … ]` runs: it isn't the rule's program.
+        let line = r#"for p in a b; do d=$(ls | grep "$p"); [ -n "$d" ] && echo "$d"; done"#;
+        assert_eq!(
+            ruling(
+                &[r(RuleKind::Command, "gh pr merge", RuleAction::Deny)],
+                &[Call::command("Bash", line)],
+                Path::new("/p"),
+                true,
+            ),
+            Ruling::Level
         );
     }
 

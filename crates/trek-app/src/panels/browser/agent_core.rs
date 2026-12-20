@@ -785,6 +785,14 @@ pub fn types_a_character(key: &Value) -> bool {
         && !held("meta")
 }
 
+/// Whether pressing `key` is probed and asked about first (`approve`): Enter can submit a form,
+/// and a key that types is typing (a password spelled out a key at a time is still one typed
+/// into a password field; Space types, and clicks a button). In a tab whose probe ran in the
+/// page's own world (`untrusted`), every key is.
+pub fn press_asks(key: &Value, untrusted: bool) -> bool {
+    untrusted || key["key"] == "Enter" || types_a_character(key)
+}
+
 /// `ask`, for an action in a frame from another site (`probe` says which page the frame is in:
 /// `inside`): the card names both, and "for this session" covers that frame's site in that
 /// page's alone, since the same sign-in box framed by another page is another thing to allow.
@@ -980,6 +988,7 @@ pub fn ask_for(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {
                     "The agent's {} submits a form on {page} to {action} (another site).",
                     match tool {
                         "browser_click" => format!("click on {what}"),
+                        "browser_press" if pressed(args) == " " => format!("Space on {what}"),
                         _ => format!("Enter in {what}"),
                     }
                 ),
@@ -1519,8 +1528,17 @@ mod tests {
 
     #[test]
     fn the_probe_reads_what_the_browser_will_act_on() {
+        // A key as `browser_press` sends it to the probe: parsed, with its modifiers.
+        let key = |spelled: &str| parse_key(spelled).unwrap().to_string();
+        let (enter, shift_enter, ctrl_enter, ctrl_space, alt_enter) = (
+            key("Enter"),
+            key("Shift+Enter"),
+            key("Ctrl+Enter"),
+            key("Ctrl+Space"),
+            key("Alt+Enter"),
+        );
         let steps = format!(
-            "{PROBE} ({{ pw: probe('e1'), user: probe('e2'), go: probe('e3'), child: probe('e4'), label: probe('e5'), outside: probe('e6'), dots: probe('e7'), search: probe('e8'), file: probe('e9'), enter_field: probe('e2', 'Enter'), enter_button: probe('e3', 'Enter'), enter_search: probe('e8', 'Enter'), space_button: probe('e3', ' ') }})"
+            "{PROBE} ({{ pw: probe('e1'), user: probe('e2'), go: probe('e3'), child: probe('e4'), label: probe('e5'), outside: probe('e6'), dots: probe('e7'), search: probe('e8'), file: probe('e9'), enter_field: probe('e2', 'Enter'), enter_button: probe('e3', 'Enter'), enter_search: probe('e8', 'Enter'), space_button: probe('e3', ' '), tab_button: probe('e3', 'Tab'), escape_button: probe('e3', 'Escape'), arrow_button: probe('e3', 'ArrowDown'), letter_button: probe('e3', 'a'), enter_parsed: probe('e3', {enter}), shift_enter_field: probe('e2', {shift_enter}), ctrl_enter_field: probe('e2', {ctrl_enter}), ctrl_enter_button: probe('e3', {ctrl_enter}), ctrl_space_button: probe('e3', {ctrl_space}), alt_enter_field: probe('e2', {alt_enter}) }})"
         );
         let Some(v) = in_a_page("", true, &steps) else {
             return; // no node here (CI on Windows): the checks on the script's text still run
@@ -1549,6 +1567,32 @@ mod tests {
             assert_eq!(v[which]["submits"]["action"], away, "{which}");
         }
         assert!(v["enter_search"]["submits"].is_null());
+        // No other key on the button sends it: Tab moves the focus, and the rest do nothing.
+        for which in [
+            "tab_button",
+            "escape_button",
+            "arrow_button",
+            "letter_button",
+        ] {
+            assert!(v[which]["submits"].is_null(), "{which}: {}", v[which]);
+            assert_eq!(v[which]["describe"], v["go"]["describe"], "{which}");
+        }
+        // A key as `browser_press` sends it, with its modifiers: Enter and Shift+Enter send the
+        // form, as `A.press` does; held with Ctrl, Alt or Cmd, Enter and Space do nothing of
+        // their own.
+        for which in ["enter_parsed", "shift_enter_field"] {
+            assert_eq!(v[which]["submits"]["action"], away, "{which}");
+        }
+        for which in [
+            "ctrl_enter_field",
+            "ctrl_enter_button",
+            "ctrl_space_button",
+            "alt_enter_field",
+        ] {
+            assert!(v[which]["submits"].is_null(), "{which}: {}", v[which]);
+        }
+        let shortcut = json!({"key": "Ctrl+Enter"});
+        assert!(ask_for("browser_press", &shortcut, Some(&v["ctrl_enter_field"])).is_none());
         // And what Trek asks follows from it.
         let ask = ask_for("browser_click", &json!({}), Some(&v["child"])).unwrap();
         assert_eq!(ask.kind, Sensitive::ForeignSubmit);
@@ -1564,6 +1608,25 @@ mod tests {
             Some(&v["enter_button"]),
         );
         assert_eq!(ask.unwrap().kind, Sensitive::ForeignSubmit);
+        let ask = ask_for(
+            "browser_press",
+            &json!({"key": "Space"}),
+            Some(&v["space_button"]),
+        )
+        .unwrap();
+        assert_eq!(ask.kind, Sensitive::ForeignSubmit);
+        assert!(
+            ask.detail.starts_with("The agent's Space on "),
+            "{}",
+            ask.detail
+        );
+        // Tab on it isn't a form sent, so allowing it can't lower the form guard
+        // (`submit_ok`). In a tab whose probe ran in the page's world it's still asked about,
+        // as that.
+        let tab = json!({"key": "Tab"});
+        assert!(ask_for("browser_press", &tab, Some(&v["tab_button"])).is_none());
+        let ask = page_world_ask("browser_press", Some(&v["tab_button"]));
+        assert_eq!(ask.kind, Sensitive::PageWorld);
     }
 
     /// Something a page made clickable is called what it says, as in a snapshot, and what the
@@ -2114,6 +2177,18 @@ Focused: textbox \"Email\"
         let text = outline(&json!({"title": "t", "url": "https://a.b/", "nodes": nodes}));
         assert!(text.len() < OUTLINE_MAX + 200);
         assert!(text.ends_with("take another snapshot.)\n"));
+    }
+
+    #[test]
+    fn every_key_is_asked_about_in_a_tab_whose_probe_ran_in_the_page() {
+        let key = |k: &str| parse_key(k).unwrap();
+        for k in ["Enter", "a", "space"] {
+            assert!(press_asks(&key(k), false), "{k}");
+        }
+        for k in ["Tab", "shift+tab", "ArrowDown", "Escape", "Ctrl+a"] {
+            assert!(!press_asks(&key(k), false), "{k}");
+            assert!(press_asks(&key(k), true), "{k} in a marked tab");
+        }
     }
 
     #[test]

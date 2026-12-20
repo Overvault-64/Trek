@@ -1462,9 +1462,9 @@ fn a_turn_that_fails_as_its_turned_off_isnt_gone_on_with() {
         // What went on with `id`, if anything did.
         let goes_on = |ws: &Workspace, id: &str| {
             let l = &ws.live[id];
-            let told = |i: &Item| matches!(i, Item::User { text, .. } if text == CONTINUE);
+            // A turn that carries on adds no message: it just runs.
             ws.pause(id).is_some_and(|p| p.resume)
-                || l.items.iter().any(told)
+                || l.turn_started.is_some()
                 || l.queued.iter().any(|q| q.text == CONTINUE)
         };
         for (n, (what, events)) in ends.into_iter().enumerate() {

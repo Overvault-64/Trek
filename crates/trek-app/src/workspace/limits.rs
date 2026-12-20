@@ -589,6 +589,11 @@ impl Workspace {
     /// Call the scheduled resume off. What was queued for it goes back to the composer (what
     /// agents sent waits above it, as after any stop).
     pub fn cancel_resume(&mut self, id: &str, cx: &mut Context<Self>) {
+        // Waiting for the connection, calling it off is a Stop: the wait ends, and so does
+        // whatever still runs under the thread, which would wake it otherwise.
+        if self.pause(id).is_some_and(|p| p.offline) {
+            return self.interrupt(id, cx);
+        }
         let queued = self.pause(id).map(|p| p.queued.clone()).unwrap_or_default();
         self.update_pause(id, cx, |p| {
             p.resume = false;
@@ -662,7 +667,10 @@ impl Workspace {
         if send {
             self.send_resume(id, &pause, cx);
         } else {
-            self.hand_back(id, pause.queued, cx);
+            // What the agent never got goes back too.
+            let mut back = pause.unheard.map_or_else(Vec::new, |u| self.lost(u.said));
+            back.extend(pause.queued);
+            self.hand_back(id, back, cx);
         }
         self.schedule_limits(cx);
     }
@@ -694,6 +702,12 @@ impl Workspace {
         if pause.offline {
             self.recovery_over(id);
         }
+        // What the agent may never have had goes along with it, unless it was only "continue".
+        if let Some(u) = &pause.unheard
+            && !self.lost(u.said.clone()).is_empty()
+        {
+            self.live.entry(id.to_string()).or_default().carry = Some(u.clone());
+        }
         if pause.queued.is_empty() {
             return Some(message);
         }
@@ -707,6 +721,7 @@ impl Workspace {
     /// Set the timer for the next pause to end (one timer for all threads), or none. A thread whose
     /// agent is being asked about its limit waits for the answer (`resume_when_clear`).
     pub fn schedule_limits(&mut self, cx: &mut Context<Self>) {
+        self.watch_network(cx);
         let checking = &self.limit_checks;
         let next = trek_core::limit::next_end(
             self.threads

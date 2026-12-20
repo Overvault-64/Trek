@@ -137,6 +137,23 @@ pub fn with_waiting(waiting: &Queued, text: &str, goes_on: bool) -> String {
     )
 }
 
+/// A message a turn took to its agent, kept until the agent shows it's working on it: a turn
+/// that fails before then may have left the agent without it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unheard {
+    /// The messages it was made of, as the transcript has them: what goes back to the user.
+    pub said: Vec<Queued>,
+    /// Exactly what went to the agent: what goes again.
+    pub sent: Queued,
+}
+
+/// What the agent is told when the user writes after a message that may not have reached it.
+pub fn with_unheard(earlier: &str, text: &str) -> String {
+    format!(
+        "[Trek: sent here earlier, while there was no connection. It may not have reached you.]\n{earlier}\n\n[Trek: written after that. Where the two differ, follow this one.]\n{text}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

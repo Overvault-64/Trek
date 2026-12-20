@@ -143,7 +143,8 @@ pub struct Thread {
     /// The title the last import gave it; a different current title is one the user typed.
     pub imported_title: Option<String>,
     /// Why an import archived it: the `import::Skip` rule it matched (by key), or
-    /// `import::DELETED`. Brought back if a later import finds it as a conversation again.
+    /// `import::DELETED`. Brought back if a later import finds it as a conversation again; never
+    /// when it's `import::REMOVED`, as the user deleted it.
     pub import_hidden: Option<String>,
     /// The user chose to keep it although a rule matches it ("Show in sidebar" in Settings).
     pub import_kept: bool,
@@ -410,6 +411,8 @@ const DECLINED: &[&str] = &[
     "{\"message\":\"The user rejected",
     // A permission rule the user set in Trek: their no, given ahead of time.
     "Refused by a permission rule the user set",
+    // One that only might apply, because Trek can't read the line: still their no.
+    crate::permission_rules::UNSURE,
 ];
 
 impl ToolStatus {
@@ -1429,6 +1432,9 @@ impl Store {
             out.left_out = imp.skip.is_some();
             return Ok(out);
         };
+        if t.import_hidden.as_deref() == Some(crate::import::REMOVED) {
+            return Ok(out);
+        }
         let before = t.clone();
         match imp.skip {
             // Threads the user kept (pinned, continued in Trek, or shown anyway) stay where they are.
@@ -1564,9 +1570,11 @@ impl Store {
     pub fn imported_native_ids(&self, source: ThreadSource) -> Result<HashSet<String>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT native_id FROM threads WHERE source = ?1 AND native_id IS NOT NULL AND (archived_at IS NULL OR import_hidden IS NOT NULL)",
+                "SELECT native_id FROM threads WHERE source = ?1 AND native_id IS NOT NULL AND (archived_at IS NULL OR (import_hidden IS NOT NULL AND import_hidden != ?2))",
             )?;
-            let rows = st.query_map([source.key()], |r| r.get::<_, String>(0))?;
+            let rows = st.query_map(params![source.key(), crate::import::REMOVED], |r| {
+                r.get::<_, String>(0)
+            })?;
             rows.collect()
         })
     }
@@ -3833,6 +3841,37 @@ mod tests {
     }
 
     #[test]
+    fn threads_the_user_deleted_stay_out() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_imported(&[imported("gone", "t")]).unwrap();
+        s.update_thread(&by_native(&s, "gone").id, |t| {
+            t.archived_at = Some(3);
+            t.import_hidden = Some(crate::import::REMOVED.into());
+        })
+        .unwrap();
+        assert!(s.archived_threads(10).unwrap().is_empty());
+        assert!(
+            s.imported_native_ids(ThreadSource::ClaudeCode)
+                .unwrap()
+                .is_empty()
+        );
+        // Found again, as a conversation or not: no import brings it back.
+        let skipped = ImportedThread {
+            skip: Some(crate::import::Skip::OneShotRun),
+            ..imported("gone", "t")
+        };
+        assert_eq!(
+            s.upsert_imported(&[imported("gone", "t"), skipped])
+                .unwrap(),
+            [Upserted::default(), Upserted::default()]
+        );
+        let t = by_native(&s, "gone");
+        assert!(
+            t.archived_at.is_some() && t.import_hidden.as_deref() == Some(crate::import::REMOVED)
+        );
+    }
+
+    #[test]
     fn sessions_shown_anyway_stay() {
         let s = Store::in_memory().unwrap();
         let skip = |id: &str| ImportedThread {
@@ -4267,6 +4306,12 @@ mod tests {
             RuleAction::Deny,
         ));
         assert_eq!(ended(false, &ruled), ToolStatus::Denied, "{ruled}");
+        let rule = PermissionRule::new(RuleKind::Command, "rm", RuleAction::Deny);
+        let call = crate::permission_rules::Call::command("Bash", "$X y");
+        let unsure = crate::permission_rules::decide(std::slice::from_ref(&rule), &call, None)
+            .map(|v| crate::permission_rules::refusal_for(&rule, &v))
+            .unwrap_or_default();
+        assert_eq!(ended(false, &unsure), ToolStatus::Denied, "{unsure}");
         // Words like those inside a failure's output (a grep that found them) aren't a no.
         assert_eq!(
             ended(false, "src/a.rs:3: \"The user declined this action.\""),

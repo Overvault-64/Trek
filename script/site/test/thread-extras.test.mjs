@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backgroundWork, checksWords, cutWords, limitLine, queuedPlaces, queuedPreview, queuedSub, subAgentCounts, switchSentence, tokens } from '../../../site/remote/js/features/thread-extras.js';
+import { backgroundWork, checksWords, cutWords, limitLine, offlineLine, queuedPlaces, queuedPreview, queuedSub, subAgentCounts, switchSentence, tokens } from '../../../site/remote/js/features/thread-extras.js';
 import { confirmWords, previewVerb, responseText, retryModels, turnEnds } from '../../../site/remote/js/features/turn-actions.js';
 import answers, { seed } from '../../../site/remote/js/demo/thread.js';
 
@@ -66,6 +66,9 @@ test('the limit bar says when it resets, or resumes', () => {
   assert.equal(limitLine({ resets_at: now + 90_000, resume: true }, now, at), 'Resumes at 4:30 PM (in 1m 30s)');
   assert.equal(limitLine({ resets_at: now - 1000, resume: false }, now, at), 'Resets 4:30 PM');
   assert.equal(limitLine({ resets_at: null }, now, at), 'Reset time unknown');
+  // Waiting for the network, in the computer's words.
+  assert.deepEqual([15_000, 60_000, 119_500, 0, -5_000].map((ms) => offlineLine({ retries_at: now + ms }, now)), ['Trying again in 15 s', 'Trying again in 1 min', 'Trying again in 2 min', 'Trying again now', 'Trying again now']);
+  assert.equal(offlineLine({}, now), 'Trying again now');
 });
 
 test('the bars word what happened as the iPhone does', () => {

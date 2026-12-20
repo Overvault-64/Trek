@@ -617,6 +617,8 @@ impl Parser<'_> {
         let start = self.pos;
         let mut text = String::new();
         let mut kind = WordKind::Fixed;
+        // Where the first unquoted `[` is in `text`.
+        let mut bracket = None;
         let raise = |kind: &mut WordKind, to: WordKind| {
             if *kind != WordKind::Dynamic {
                 *kind = to;
@@ -701,8 +703,14 @@ impl Parser<'_> {
                     self.backtick(&mut text);
                     kind = WordKind::Dynamic;
                 }
-                '*' | '?' | '[' => {
+                '*' | '?' => {
                     raise(&mut kind, WordKind::Glob);
+                    text.push(c);
+                    self.pos += 1;
+                }
+                // Whether it opens a pattern is known at the word's end.
+                '[' => {
+                    bracket.get_or_insert(text.len());
                     text.push(c);
                     self.pos += 1;
                 }
@@ -717,6 +725,12 @@ impl Parser<'_> {
                 }
             }
         }
+        // A `[` is a pattern only with a `]` after it in the word (`g[h]` can be `gh`); a lone `[`
+        // or `[[` is the test command, and `a[` is text. A quoted or escaped `]` counts too, which
+        // bash wouldn't: on the safe side.
+        if bracket.is_some_and(|at| text[at + 1..].contains(']')) {
+            raise(&mut kind, WordKind::Glob);
+        }
         let written = &self.chars[start..self.pos];
         let raw = written
             .contains(&'\\')
@@ -724,7 +738,9 @@ impl Parser<'_> {
         Word { text, kind, raw }
     }
 
-    /// `{a,b}` or `{1..3}`: the shell makes words of it. (`{` alone is just a brace.)
+    /// `{a,b}` or `{1..3}`: the shell makes words of it. (`{` alone is just a brace.) What's
+    /// quoted or escaped inside is text: it doesn't end the word (`{rm,"x y"}` is `rm` and
+    /// `x y`), and a comma or brace there doesn't count (`{a\,b}` is just text).
     fn is_brace_expansion(&self) -> bool {
         let mut i = 1;
         let mut found = false;
@@ -734,6 +750,22 @@ impl Parser<'_> {
                 ',' => found = true,
                 '.' if self.peek(i + 1) == Some('.') => found = true,
                 ' ' | '\t' | '\n' | ';' | '|' | '&' => return false,
+                '\\' => i += 1,
+                '\'' => {
+                    i += 1;
+                    while self.peek(i).is_some_and(|c| c != '\'') {
+                        i += 1;
+                    }
+                }
+                '"' => {
+                    i += 1;
+                    while let Some(c) = self.peek(i).filter(|c| *c != '"') {
+                        if c == '\\' {
+                            i += 1;
+                        }
+                        i += 1;
+                    }
+                }
                 _ => {}
             }
             i += 1;

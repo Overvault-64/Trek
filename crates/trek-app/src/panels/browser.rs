@@ -1087,10 +1087,10 @@ struct Tab {
     sheet: Option<(f64, f64)>,
     /// When the page's process last ended: once it's reloaded, twice in a minute it's an error.
     crashed: Option<Instant>,
-    /// The agent's safety probe for this tab last ran in the page's own world (Windows' fallback
-    /// when its isolated world couldn't be made): it can't be trusted, so every agent action
-    /// here asks (`agent.rs`).
-    untrusted_probe: bool,
+    /// An agent's script ran in this tab's page's own world (Windows' fallback when its isolated
+    /// world couldn't be made): its probe can't be trusted, so every agent action here asks
+    /// (`agent.rs`). The fallback sets it itself, as it falls back (`isolated::Untrusted`).
+    untrusted_probe: isolated::Untrusted,
     /// When it was last the tab in front (now, while it is): idle tabs are suspended (`suspend`).
     seen: Instant,
     /// The user marked it "Keep awake" (its menu in the strip): never suspended.
@@ -3104,7 +3104,7 @@ impl BrowserPanel {
                 opener: popup.map(|(opener, _)| opener),
                 sheet: popup.and_then(|(_, size)| size),
                 crashed: None,
-                untrusted_probe: false,
+                untrusted_probe: isolated::Untrusted::default(),
                 seen: Instant::now(),
                 keep_awake: false,
                 #[cfg(windows)]
@@ -4227,7 +4227,7 @@ impl BrowserPanel {
             self.pick_heard = None;
             // Windows' fallback when Trek's world can't be made runs the picker in the page's:
             // then the page could write its answer, and none is taken (`picked`).
-            let untrusted = Rc::new(std::cell::Cell::new(false));
+            let untrusted = isolated::Untrusted::default();
             let in_world = untrusted.clone();
             self.with_active(cx, |wv| {
                 let _ = isolated::eval(wv, PICK_JS, PICK_JS, Some(in_world), Box::new(|_| {}));
@@ -4253,7 +4253,7 @@ impl BrowserPanel {
     fn watch_pick(
         &mut self,
         id: u64,
-        untrusted: Rc<std::cell::Cell<bool>>,
+        untrusted: isolated::Untrusted,
         cx: &mut Context<Self>,
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
@@ -4263,6 +4263,12 @@ impl BrowserPanel {
             loop {
                 cx.background_executor().timer(PICK_POLL).await;
                 asks += 1;
+                // A poll that falls back to the page's own world reads what the page may have
+                // written there: its own mark says so, set before its answer is read. Each answer
+                // is judged by its own poll (and by where the picker was put), so one poll that
+                // fell back doesn't cost a pick a later one reads in Trek's world.
+                let polled = isolated::Untrusted::default();
+                let in_poll = polled.clone();
                 let asked = this.update(cx, |p, cx| {
                     if !p.picking || p.active != id {
                         return None;
@@ -4276,7 +4282,7 @@ impl BrowserPanel {
                         tab.view.read(cx).raw(),
                         PICK_POLL_JS,
                         PICK_POLL_JS,
-                        None,
+                        Some(in_poll),
                         done,
                     )
                     .ok()?;
@@ -4291,8 +4297,9 @@ impl BrowserPanel {
                 if gone && !seen && asks < PICK_SETTLE {
                     continue;
                 }
+                let pages = untrusted.get() || polled.get();
                 let done = this
-                    .update(cx, |p, cx| p.picked(id, &answer, untrusted.get(), cx))
+                    .update(cx, |p, cx| p.picked(id, &answer, pages, cx))
                     .unwrap_or(true);
                 if done {
                     return;

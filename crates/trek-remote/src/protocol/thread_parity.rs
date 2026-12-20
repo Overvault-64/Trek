@@ -80,6 +80,15 @@ pub struct LimitPause {
     pub other_account: Option<super::OtherAccount>,
 }
 
+/// A thread waiting out a network failure (`ThreadSummary::offline_wait`). Not a `LimitPause`:
+/// a client that knows only that one would call this a usage limit.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct OfflineWait {
+    /// When Trek tries next (ms).
+    #[serde(default)]
+    pub retries_at: Option<i64>,
+}
+
 /// The approval behind a row's `needs` (`ThreadSummary::ask`): which request it is, and all of what
 /// it would do, so whoever answers from outside the thread can read it and judge it first.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

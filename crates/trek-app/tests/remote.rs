@@ -5416,6 +5416,98 @@ fn the_limit_bar_the_context_card_and_the_confirm_card_from_the_phone() {
     });
 }
 
+async fn wait_for_the_network(trek: &common::Trek, cx: &mut gpui_kit::TestAppContext, id: &str) {
+    let thread = id.to_string();
+    trek.wait(cx, "the thread to wait offline", move |ws| {
+        ws.pause(&thread).is_some_and(|p| p.offline) && !ws.turn_running(&thread)
+    })
+    .await;
+}
+
+#[test]
+fn a_phone_sees_a_thread_wait_for_the_network_and_can_try_or_stop() {
+    run(async |cx| {
+        let trek = common::open(cx);
+        trek.update(cx, |ws, _| {
+            ws.online_probe = Some(std::rc::Rc::new(|_| {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(false);
+                rx
+            }))
+        });
+        let id = trek.send(cx, "mock:offline fix the parser");
+        wait_for_the_network(&trek, cx, &id).await;
+        // Its own words: not a usage limit, and nothing needed of the user.
+        let r = row(&trek, cx, &id);
+        assert!(r.offline_wait.is_some_and(|w| w.retries_at.is_some()));
+        assert!(r.pause.is_none() && r.needs.is_none(), "{:?}", r.needs);
+
+        // "Try now" goes at once (and fails: still no network).
+        ask(&trek, cx, thread_action(&id, tr::ThreadAction::TryAgain)).unwrap();
+        wait_for_the_network(&trek, cx, &id).await;
+        let sent = trek
+            .items(cx, &id)
+            .iter()
+            .filter(|i| matches!(i, trek_core::store::Item::User { .. }))
+            .count();
+        assert_eq!(sent, 1, "a retry adds no message");
+
+        // "Stop" ends the wait.
+        ask(
+            &trek,
+            cx,
+            thread_action(&id, tr::ThreadAction::CancelResume),
+        )
+        .unwrap();
+        assert!(row(&trek, cx, &id).offline_wait.is_none());
+        assert!(trek.read(cx, |ws, _| ws.pause(&id).is_none()));
+    });
+}
+
+#[test]
+fn a_phones_stop_on_an_offline_wait_stops_the_sub_agents_too() {
+    use trek_app::workspace::TaskState;
+    run(async |cx| {
+        let trek = common::open(cx);
+        trek.update(cx, |ws, _| {
+            ws.online_probe = Some(std::rc::Rc::new(|_| {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(false);
+                rx
+            }))
+        });
+        let id = trek.send(cx, "mock:delegate mock:long 600s");
+        let parent = id.clone();
+        trek.wait(
+            cx,
+            "a sub-agent at work, its parent's turn over",
+            move |ws| {
+                !ws.turn_running(&parent)
+                    && ws
+                        .children(&parent)
+                        .first()
+                        .is_some_and(|c| ws.task_state(&c.id) == TaskState::Running)
+            },
+        )
+        .await;
+        let child = trek.read(cx, |ws, _| ws.children(&id)[0].id.clone());
+        trek.send(cx, "mock:offline fix the parser");
+        wait_for_the_network(&trek, cx, &id).await;
+
+        ask(
+            &trek,
+            cx,
+            thread_action(&id, tr::ThreadAction::CancelResume),
+        )
+        .unwrap();
+        let task = child.clone();
+        trek.wait(cx, "the sub-agent to stop with it", move |ws| {
+            ws.task_state(&task) == TaskState::Cancelled
+        })
+        .await;
+    });
+}
+
 #[test]
 fn a_message_goes_with_consultants_as_the_composer_sends_it() {
     use trek_core::store::Item;
