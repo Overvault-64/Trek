@@ -144,6 +144,9 @@ pub struct Line {
     /// `opaque` only because of a string that may not be a command at all (see
     /// [`Part::guessed`]).
     pub opaque_guessed: bool,
+    /// Something in it evaluates text a variable holds (arithmetic, `${!x}`, `${x@P}`), so a
+    /// `$(…)` written in quotes may run: `x='a[$(rm y)]'; (( x ))` runs `rm y`.
+    evals: bool,
 }
 
 impl Line {
@@ -161,6 +164,7 @@ impl Line {
         if let Some(why) = inner.opaque {
             self.not_read(why, guessed || inner.opaque_guessed);
         }
+        self.evals |= inner.evals;
         self.parts.extend(inner.parts.into_iter().map(|mut part| {
             part.guessed |= guessed;
             part
@@ -182,13 +186,141 @@ pub fn program_name(word: &str) -> String {
 }
 
 pub fn parse(line: &str) -> Line {
-    parse_at(line, 0)
+    let mut out = with_held_code(parse_at(line, 0));
+    if expands_held_patterns(line, &out) {
+        out.not_read(
+            "It may expand a pattern held in a variable, and zsh runs code in one.",
+            false,
+        );
+    }
+    out
+}
+
+/// Whether zsh may read a variable's value as a pattern, whose glob qualifier runs code
+/// (`q='*(e:…:)'; print $~q`): `$~x`, `${~x}`, a `~` among `${(…)x}`'s flags, or the
+/// `GLOB_SUBST` option, which `emulate sh` and `emulate ksh` set too.
+fn expands_held_patterns(text: &str, line: &Line) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let tilde = chars.windows(3).enumerate().any(|(at, w)| {
+        let flags_hold_one = || {
+            chars[at + 3..]
+                .iter()
+                .take_while(|c| **c != ')')
+                .any(|c| *c == '~')
+        };
+        w[0] == '$'
+            && ((w[1] == '~' && (w[2].is_alphanumeric() || matches!(w[2], '_' | '{' | '(')))
+                || (w[1] == '{' && w[2] == '~')
+                || (w[1] == '{' && w[2] == '(' && flags_hold_one()))
+    });
+    let option = line.parts.iter().any(|part| {
+        part.assignments.iter().chain(part.words.iter()).any(|w| {
+            let text = w.text.to_lowercase().replace('_', "");
+            text.contains("globsubst") || text == "emulate" || text == "--emulate"
+        })
+    });
+    tilde || option
 }
 
 /// A command line as cmd.exe reads it: what `cmd /c` runs, and a line Trek runs in cmd.exe (its
 /// own agent, on a PC without Git Bash). Its commands are followed as any line's are.
 pub fn parse_cmd(line: &str) -> Line {
-    parse_cmd_at(line, 0)
+    with_held_code(parse_cmd_at(line, 0))
+}
+
+/// Builtins that evaluate text a variable holds, as arithmetic or as a name with a subscript
+/// (`declare -i x='a[$(…)]'`, `read 'a[$(…)]'`, `[[ x -eq 1 ]]`), where a `$(…)` runs.
+const EVALUATORS: &[&str] = &[
+    "let",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "export",
+    "integer",
+    "float",
+    "unset",
+    "read",
+    "mapfile",
+    "readarray",
+    "printf",
+    "getopts",
+    "wait",
+    "test",
+    "[",
+    "[[",
+];
+
+/// The line, with the commands it would run from text it holds in quotes when something on it
+/// evaluates that text: arithmetic reads a variable's value as an expression, and a subscript in
+/// it runs its `$(…)` (`x='a[$(gh pr merge 1)]'; (( x ))`), and so do `${!x}`, `${x@P}`, zsh's
+/// `${(e)x}`, builtins that take a name with a subscript, and xtrace's `PS4`. (`a[x]=1` does too,
+/// but Trek reads such a word as a command whose name is a pattern, which it can't tell.)
+fn with_held_code(mut line: Line) -> Line {
+    let named = |part: &Part| {
+        part.words
+            .iter()
+            .any(|w| w.kind == WordKind::Fixed && EVALUATORS.contains(&w.text.as_str()))
+            || part.assignments.iter().chain(part.words.iter()).any(|w| {
+                ["PS0=", "PS1=", "PS2=", "PS3=", "PS4="]
+                    .iter()
+                    .any(|p| w.text.starts_with(p))
+            })
+    };
+    if !(line.evals || line.parts.iter().any(named)) {
+        return line;
+    }
+    let texts: Vec<String> = line
+        .parts
+        .iter()
+        .flat_map(|p| {
+            p.assignments
+                .iter()
+                .chain(p.words.iter())
+                .chain(p.reads.iter())
+                .chain(p.stdin.iter())
+        })
+        .filter(|w| w.text.contains("$(") || w.text.contains('`'))
+        .map(|w| w.text.clone())
+        .collect();
+    for text in texts {
+        let held = substituted(&text);
+        line.absorb(held, false);
+    }
+    line
+}
+
+/// The commands that the substitutions written in `text` run when the shell expands it again.
+/// Text that isn't whole code (an unclosed `$(`) is just text: only a reason Trek can't read it
+/// other than that counts.
+fn substituted(text: &str) -> Line {
+    const SYNTAX: &[&str] = &[
+        "A bracket never closes.",
+        "A quote never closes.",
+        "A backtick never closes.",
+        "A backslash has nothing after it.",
+        "A here-document never ends.",
+    ];
+    let chars: Vec<char> = text.chars().collect();
+    let mut p = Parser::new(&chars, 1);
+    while let Some(c) = p.peek(0) {
+        let mut ignored = String::new();
+        match c {
+            '$' => {
+                let _ = p.dollar(&mut ignored);
+            }
+            '`' => p.backtick(&mut ignored),
+            _ => p.pos += 1,
+        }
+    }
+    let mut out = Line::default();
+    if let Some(why) = p.opaque.filter(|why| !SYNTAX.contains(why)) {
+        out.not_read(why, false);
+    }
+    for part in std::mem::take(&mut p.parts) {
+        follow(part, &mut out, 1);
+    }
+    out
 }
 
 fn parse_cmd_at(line: &str, depth: usize) -> Line {
@@ -390,32 +522,22 @@ fn parse_at(line: &str, depth: usize) -> Line {
         out.opaque = Some("It nests commands too deeply to follow.");
         return out;
     }
-    let (parts, opaque) = read_all(line, depth);
+    let (parts, opaque, evals) = read_all(line, depth);
     if let Some(why) = opaque {
         out.not_read(why, false);
     }
+    out.evals = evals;
     for part in parts {
         follow(part, &mut out, depth);
     }
     out
 }
 
-/// A line's simple commands, as written (what they run inside them is `follow`'s).
-fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>) {
+/// A line's simple commands, as written (what they run inside them is `follow`'s), and whether
+/// something in it evaluates text a variable holds (see [`Line::evals`]).
+fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, bool) {
     let chars: Vec<char> = line.chars().collect();
-    let mut p = Parser {
-        chars: &chars,
-        pos: 0,
-        depth,
-        nesting: 0,
-        parts: vec![],
-        opaque: None,
-        pending: vec![],
-        bodies: vec![],
-        cases: 0,
-        pattern_next: false,
-        after_time: false,
-    };
+    let mut p = Parser::new(&chars, depth);
     p.list(None);
     if !p.pending.is_empty() {
         p.fail("A here-document never ends.");
@@ -427,7 +549,7 @@ fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>) {
             part.stdin = body;
         }
     }
-    (parts, p.opaque)
+    (parts, p.opaque, p.evals)
 }
 
 struct Parser<'a> {
@@ -447,6 +569,8 @@ struct Parser<'a> {
     pattern_next: bool,
     /// The command being read began with the reserved word `time`, whose flags come next.
     after_time: bool,
+    /// Something read evaluates text a variable holds (see [`Line::evals`]).
+    evals: bool,
 }
 
 /// What a `$…` stands for.
@@ -468,7 +592,24 @@ const RESERVED: &[&str] = &[
     "coproc",
 ];
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    fn new(chars: &'a [char], depth: usize) -> Parser<'a> {
+        Parser {
+            chars,
+            pos: 0,
+            depth,
+            nesting: 0,
+            parts: vec![],
+            opaque: None,
+            pending: vec![],
+            bodies: vec![],
+            cases: 0,
+            pattern_next: false,
+            after_time: false,
+            evals: false,
+        }
+    }
+
     fn peek(&self, ahead: usize) -> Option<char> {
         self.chars.get(self.pos + ahead).copied()
     }
@@ -543,6 +684,11 @@ impl Parser<'_> {
                     }
                 }
                 '(' => {
+                    // `(( x ))` evaluates x's value as arithmetic.
+                    self.evals |= self.peek(1) == Some('(');
+                    if self.qualifier_runs_code() {
+                        self.fail("It runs code in a zsh glob qualifier.");
+                    }
                     self.finish(&mut cur);
                     self.pos += 1;
                     self.list(Some(')'));
@@ -554,7 +700,9 @@ impl Parser<'_> {
                         return;
                     }
                 }
-                '<' | '>' if self.peek(1) == Some('(') => {
+                // Process substitution, and zsh's `=(…)`, which names a file of its output (a word
+                // reaches here only at its start: `a=(…)` is an array).
+                '<' | '>' | '=' if self.peek(1) == Some('(') => {
                     self.pos += 2;
                     self.list(Some(')'));
                     cur.words.push(Word::dynamic(format!("{c}(…)")));
@@ -584,6 +732,60 @@ impl Parser<'_> {
                 }
             }
         }
+    }
+
+    /// Whether the cursor starts a word: nothing is written right before it.
+    fn starts_word(&self) -> bool {
+        self.pos == 0
+            || matches!(
+                self.chars[self.pos - 1],
+                ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '(' | ')'
+            )
+    }
+
+    /// Whether the bracket at the cursor is zsh's glob qualifiers that run code: written right
+    /// after a word (`*(e:'rm x':)`, `*(+f)`), not after `=` (an array) and with no `|` in it (a
+    /// pattern's alternatives).
+    fn qualifier_runs_code(&self) -> bool {
+        if self.starts_word() || self.chars[self.pos - 1] == '=' {
+            return false;
+        }
+        // `if(true)`, `while(…)`: a reserved word before a subshell.
+        let before: String = self.chars[..self.pos]
+            .iter()
+            .rev()
+            .take_while(|c| !c.is_whitespace() && !matches!(c, ';' | '&' | '|' | '(' | ')'))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if RESERVED.contains(&before.as_str()) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut quote = None;
+        let mut code = false;
+        for (i, &c) in self.chars[self.pos..].iter().enumerate() {
+            match (quote, c) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '\'' | '"') => quote = Some(c),
+                (None, '(') => depth += 1,
+                (None, ')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return code;
+                    }
+                }
+                (None, '|') if depth == 1 => return false,
+                (None, 'e' | '+') if depth == 1 => code = true,
+                _ => {}
+            }
+            if i > 4096 {
+                break;
+            }
+        }
+        code
     }
 
     /// A `case` item's patterns, up to their `)`: `a|b)`, `(*)`. They're matched, not run, though
@@ -662,7 +864,8 @@ impl Parser<'_> {
                     }
                     if c == '(' {
                         // `for ((i = 0; i < 3; i++))`, and zsh's `for x (a b) cmd`, whose command
-                        // follows at once: read on from the bracket's end.
+                        // follows at once: read on from the bracket's end. The first is arithmetic.
+                        self.evals = true;
                         self.skip_brackets();
                         return;
                     }
@@ -1032,6 +1235,7 @@ impl Parser<'_> {
         match self.peek(1) {
             Some('(') if self.peek(2) == Some('(') => {
                 // Arithmetic, which can hold substitutions of its own.
+                self.evals = true;
                 self.pos += 3;
                 text.push_str("$((…))");
                 let mut depth = 2;
@@ -1072,13 +1276,11 @@ impl Parser<'_> {
                 self.pos += 1;
                 text.push_str("${…}");
                 let inside = self.braced();
-                // `"${a[@]}"`, `"${@:2}"` and `"${!a@}"` are several words in quotes too, and so
-                // are zsh's flags and modifiers: `${(f)x}`, `${=x}`, `${~x}`, `${^x}`.
-                let several = inside.contains('@') || inside.starts_with(['(', '=', '~', '^']);
-                if several {
-                    Expansion::Words
-                } else {
+                self.evals |= braced_evaluates(&inside);
+                if braced_is_one(&inside) {
                     Expansion::Text
+                } else {
+                    Expansion::Words
                 }
             }
             // `$'\x72m'` spells any text at all, so it reads as unknown.
@@ -1134,7 +1336,9 @@ impl Parser<'_> {
                     text.push(c);
                     self.pos += 1;
                 }
-                // zsh reads `$a[@]` as a's words and `$a:h` as a changed, in quotes too.
+                // zsh reads `$a[@]` as a's words and `$a:h` as a changed, in quotes too. A
+                // subscript is arithmetic.
+                self.evals |= self.peek(0) == Some('[');
                 let zsh = match self.peek(0) {
                     Some('[') => true,
                     Some(':') => self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()),
@@ -1157,8 +1361,10 @@ impl Parser<'_> {
                 self.pos += 2;
                 Expansion::Text
             }
-            // A lone dollar is a dollar.
+            // A lone dollar is a dollar. `$[…]` is arithmetic, whose substitutions are read as the
+            // word goes on.
             _ => {
+                self.evals |= self.peek(1) == Some('[');
                 text.push('$');
                 self.pos += 1;
                 Expansion::None
@@ -1232,12 +1438,43 @@ impl Parser<'_> {
             self.fail("It nests commands too deeply to follow.");
             return;
         }
-        let (parts, opaque) = read_all(&inner, self.depth + 1);
+        let (parts, opaque, evals) = read_all(&inner, self.depth + 1);
         if let Some(why) = opaque {
             self.fail(why);
         }
+        self.evals |= evals;
         self.parts.extend(parts);
     }
+}
+
+/// Whether `${…}`, with `inside` between its braces, is one word in double quotes whatever it
+/// holds: a name (`x`, `1`, `#`), its length (`#x`), or a name with only written text after it
+/// (`x:-a`, `x%.*`, `x:0:3`, `a[0]`). An indirect name (`!n`, which may be `a[@]`), anything
+/// nested (`y:-$=x`, `y:-${(f)x}`), `@` (`a[@]`, `x@Q`) and zsh's flags (`(f)x`, `=x`, `~x`)
+/// may make several.
+fn braced_is_one(inside: &str) -> bool {
+    if inside.contains(['$', '`', '@']) {
+        return false;
+    }
+    let name = inside
+        .strip_prefix('#')
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(inside);
+    name.starts_with(|c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '#' | '?' | '-' | '*')
+    })
+}
+
+/// Whether `${…}` evaluates text a variable holds: a subscript or an offset is arithmetic
+/// (`${a[x]}`, `${s:x}`), `${!x}` reads the name x holds, `${x@P}` expands it as a prompt, and
+/// zsh's flags can evaluate it (`${(e)x}`).
+fn braced_evaluates(inside: &str) -> bool {
+    inside.contains('[')
+        || inside.starts_with(['!', '('])
+        || inside.contains("@P")
+        || inside
+            .split_once(':')
+            .is_some_and(|(_, rest)| !rest.starts_with(['-', '=', '+', '?']))
 }
 
 pub(super) fn is_assignment(word: &str) -> bool {
@@ -1298,11 +1535,69 @@ const RUNS_STRINGS: &[&str] = &[
 pub(super) const JOINERS: &[&str] = &["ssh", "rsh", "watch", "parallel"];
 
 /// Programs that never run what they're given: a word after one of them is its data. After a
-/// program Trek doesn't know, a word may be a command it runs (`op run -- env -S '${X}'`).
+/// program Trek doesn't know, a word may be a command it runs (`op run -- env -S '${X}'`). (`ag`
+/// isn't one: its `--pager` runs a command line.)
 const RUNS_NOTHING: &[&str] = &[
-    "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "jq", "yq", "cat", "head", "tail",
-    "wc", "cut", "tr", "ls", "base64",
+    "echo", "printf", "grep", "egrep", "fgrep", "rg", "jq", "yq", "cat", "head", "tail", "wc",
+    "cut", "tr", "ls", "base64",
 ];
+
+/// Whether the command at `words[at]` surely runs nothing it's given: it's named plainly and is
+/// one of [`RUNS_NOTHING`]. `printf -v` isn't: bash evaluates the name it's given, and a
+/// subscript in it runs its `$(…)`.
+fn runs_nothing(words: &[Word], at: usize) -> bool {
+    let word = &words[at];
+    let name = program_name(&word.text);
+    word.kind == WordKind::Fixed
+        && RUNS_NOTHING.contains(&name.as_str())
+        && !(name == "printf" && words[at + 1..].iter().any(|w| w.text.starts_with("-v")))
+}
+
+/// Whether the word at `at` is surely data. Every program that may receive it, at each place
+/// before it where the wrapper's command may start, has to either run nothing (`timeout 5
+/// printf %s env '$x'`) or read it as data (gh's `--jq '…'`): a program Trek doesn't know may
+/// run it (`op run -- env …`, `caffeinate -i hyperfine echo '…'`). A place where a command may
+/// start is never data.
+pub(super) fn is_data(words: &[Word], sure: &std::collections::BTreeSet<usize>, at: usize) -> bool {
+    if at < 2 {
+        return false;
+    }
+    let mut receivers = sure.range(1..at).peekable();
+    receivers.peek().is_some()
+        && !sure.contains(&at)
+        && receivers
+            .all(|&program| runs_nothing(words, program) || is_data_value(words, program, at))
+}
+
+/// Flags whose value a program reads as data, never as a command line: gh's jq filter and Go
+/// template (`gh run list --jq '.[] | .id'`), which can't run anything, and its title.
+const DATA_FLAGS: &[(&str, &[&str])] = &[("gh", &["--jq", "-q", "--template", "-t"])];
+
+/// Whether the word at `at` is the value of one of [`DATA_FLAGS`] of the program at `program`:
+/// after the flag (`--jq '…'`) or on it (`--jq='…'`, `-q'…'`).
+fn is_data_value(words: &[Word], program: usize, at: usize) -> bool {
+    let name = &words[program];
+    let Some((_, flags)) = DATA_FLAGS
+        .iter()
+        .find(|(p, _)| name.kind == WordKind::Fixed && *p == program_name(&name.text))
+    else {
+        return false;
+    };
+    let word = &words[at].text;
+    flags.iter().any(|flag| {
+        let after = at > program + 1
+            && words[at - 1].kind == WordKind::Fixed
+            && words[at - 1].text == *flag;
+        let on = word.strip_prefix(flag).is_some_and(|rest| {
+            if flag.starts_with("--") {
+                rest.starts_with('=')
+            } else {
+                !rest.is_empty()
+            }
+        });
+        after || on
+    })
+}
 
 /// Whether the wrapper `name` may run a string among its words as a command line.
 pub(super) fn runs_strings(name: &str) -> bool {
@@ -1318,6 +1613,167 @@ pub(super) fn wrapper_operands(name: &str) -> usize {
         "timeout" | "gtimeout" | "flock" | "lockf" | "ssh" | "rsh" | "su" | "repeat" => 1,
         _ => 0,
     }
+}
+
+/// A wrapper's flags: (wrapper, short flags that take no value, short flags that take one, long
+/// flags that take none, long flags that take one).
+type WrapperFlags = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+/// The flags of wrappers Trek knows, from their manuals on macOS, Linux and BSD. A flag not
+/// listed may take a value, as sudo's `-h` may (`-h host`, or help). A short flag that takes a
+/// value takes the rest of its word, or the next word.
+const WRAPPER_FLAGS: &[WrapperFlags] = &[
+    ("nice", "", "n", &[], &["--adjustment"]),
+    (
+        "timeout",
+        "fpv",
+        "ks",
+        &["--foreground", "--preserve-status", "--verbose"],
+        &["--kill-after", "--signal"],
+    ),
+    (
+        "gtimeout",
+        "fpv",
+        "ks",
+        &["--foreground", "--preserve-status", "--verbose"],
+        &["--kill-after", "--signal"],
+    ),
+    ("caffeinate", "dimsu", "tw", &[], &[]),
+    (
+        "env",
+        "0iv",
+        "aCLPSUu",
+        &[
+            "--null",
+            "--ignore-environment",
+            "--debug",
+            "--list-signal-handling",
+        ],
+        &["--unset", "--chdir", "--split-string", "--argv0"],
+    ),
+    (
+        "sudo",
+        "AbBEeHiKklNnPSsVv",
+        "aCcDgpRrTtUu",
+        &[
+            "--askpass",
+            "--background",
+            "--bell",
+            "--preserve-env",
+            "--edit",
+            "--set-home",
+            "--login",
+            "--remove-timestamp",
+            "--reset-timestamp",
+            "--list",
+            "--non-interactive",
+            "--no-update",
+            "--preserve-groups",
+            "--stdin",
+            "--shell",
+            "--validate",
+        ],
+        &[
+            "--auth-type",
+            "--close-from",
+            "--login-class",
+            "--chdir",
+            "--group",
+            "--host",
+            "--prompt",
+            "--chroot",
+            "--role",
+            "--command-timeout",
+            "--type",
+            "--other-user",
+            "--user",
+        ],
+    ),
+    ("doas", "Lns", "Cu", &[], &[]),
+    (
+        "ionice",
+        "t",
+        "cnpPu",
+        &["--ignore"],
+        &["--class", "--classdata", "--pid", "--pgid", "--uid"],
+    ),
+    (
+        "stdbuf",
+        "",
+        "eio",
+        &[],
+        &["--input", "--output", "--error"],
+    ),
+    ("setsid", "cfw", "", &["--ctty", "--fork", "--wait"], &[]),
+    (
+        "flock",
+        "eFnosux",
+        "cEw",
+        &[
+            "--shared",
+            "--exclusive",
+            "--unlock",
+            "--nonblock",
+            "--nb",
+            "--close",
+            "--no-fork",
+            "--verbose",
+        ],
+        &["--timeout", "--wait", "--conflict-exit-code", "--command"],
+    ),
+    ("lockf", "knpsTw", "t", &[], &[]),
+    ("command", "pVv", "", &[], &[]),
+    ("exec", "cl", "a", &[], &[]),
+    (
+        "time",
+        "ahlpqVv",
+        "fo",
+        &["--append", "--portability", "--quiet", "--verbose"],
+        &["--format", "--output"],
+    ),
+    ("unbuffer", "p", "", &[], &[]),
+    ("chronic", "ev", "", &[], &[]),
+];
+
+/// Whether the wrapper `name`'s flag word `flag` takes the next word as its value: `None` where
+/// Trek doesn't know.
+pub(super) fn flag_takes_value(name: &str, flag: &str) -> Option<bool> {
+    let (_, none, value, long_none, long_value) = WRAPPER_FLAGS
+        .iter()
+        .find(|(wrapper, ..)| *wrapper == name)?;
+    if let Some(long) = flag.strip_prefix("--").filter(|long| !long.is_empty()) {
+        let (long, attached) = match long.split_once('=') {
+            Some((long, _)) => (long, true),
+            None => (long, false),
+        };
+        let long = format!("--{long}");
+        let known = long_none.contains(&long.as_str()) || long_value.contains(&long.as_str());
+        return known.then(|| !attached && long_value.contains(&long.as_str()));
+    }
+    let cluster = flag
+        .strip_prefix('-')
+        .filter(|cluster| !cluster.is_empty())?;
+    for (at, letter) in cluster.char_indices() {
+        if value.contains(letter) {
+            return Some(cluster[at + letter.len_utf8()..].is_empty());
+        }
+        if !none.contains(letter) {
+            return None;
+        }
+    }
+    Some(false)
+}
+
+/// Wrappers that read every `NAME=value` before their command as a variable to set, never as
+/// the command: `env A=1 gh …`, `sudo A=1 gh …`.
+pub(super) fn assigns(name: &str) -> bool {
+    matches!(name, "env" | "sudo")
 }
 
 const SHELLS: &[&str] = &[
@@ -1340,6 +1796,22 @@ const INTERPRETERS: &[(&str, &[&str])] = &[
     ("tclsh", &["-c"]),
 ];
 
+/// The flags that hand the interpreter `name` its code, if it's one.
+fn interpreter(name: &str) -> Option<&'static [&'static str]> {
+    INTERPRETERS
+        .iter()
+        .find(|(n, _)| *n == name || (*n == "python" && name.starts_with("python")))
+        .map(|(_, flags)| *flags)
+}
+
+/// What a string needs in it to be read as a command line: where it may run, anything a shell
+/// reads (`su -c '$X'`, `op run -- env -S '${X}'`); as data, a space or `;|&`, as before.
+const WIDE: &[char] = &[
+    ' ', '\t', '\n', ';', '|', '&', '$', '`', '(', ')', '<', '>', '\'', '"', '\\', '*', '?', '[',
+    '{',
+];
+const NARROW: &[char] = &[' ', '\t', '\n', ';', '|', '&'];
+
 /// Add `part` to `out`, with the commands it runs inside it.
 fn follow(mut part: Part, out: &mut Line, depth: usize) {
     let Some(name) = part.program() else {
@@ -1351,89 +1823,134 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
         out.parts.push(part);
         return;
     }
-    // A string's commands: they run, or (`guessed`) only might.
-    let nested = |text: &str, out: &mut Line, guessed: bool| {
-        out.absorb(parse_at(text, depth + 1), guessed);
-    };
-    let as_opaque = |why: &'static str, out: &mut Line| out.not_read(why, false);
     if SHELLS.contains(&name.as_str()) {
         follow_shell(part, out, depth);
         return;
     }
+    // `command -v rm` only asks where `rm` is.
+    let asks_only = name == "command"
+        && part
+            .words
+            .get(1)
+            .is_some_and(|w| w.text == "-v" || w.text == "-V");
+    let wraps = WRAPPERS.contains(&name.as_str()) && !asks_only;
+    if wraps {
+        part.wraps_from = Some(1);
+        split_env_strings(&mut part.words);
+    }
+    if let Some(flags) = interpreter(&name) {
+        follow_interpreter(&mut part, flags, out, false);
+    } else {
+        follow_program(&mut part, 0, out, depth, false, true);
+    }
+    if wraps {
+        follow_wrapped(&mut part, out, depth);
+    }
+    out.parts.push(part);
+}
+
+/// What a program Trek knows does with the words of the command that starts at `words[at]`, at
+/// a line's start or wrapped (`nice find …`, `builtin trap …`): the commands it runs (`find
+/// -exec`, `trap '…'`, `alias x='…'`, `eval`, `source /dev/stdin`), the code it holds (`awk`,
+/// `git -c`), and the words it fills in (`xargs`, `parallel`). `guessed`: the command may not
+/// run at all, being only another program's data. `sure`: a command surely may start here, so
+/// what its name alone does counts (`fc`, a bare `cmd`); elsewhere only what its words say does
+/// (`go build ./cmd` runs no cmd.exe).
+fn follow_program(
+    part: &mut Part,
+    at: usize,
+    out: &mut Line,
+    depth: usize,
+    guessed: bool,
+    sure: bool,
+) {
+    let first = &part.words[at];
+    if !first.names_program() {
+        return;
+    }
+    let name = program_name(&first.text);
+    // zsh's `r` runs the last command again.
+    let zsh_r = first.text == "r";
+    let args = &part.words[at + 1..];
+    let nested = |text: &str, out: &mut Line| out.absorb(parse_at(text, depth + 1), guessed);
+    let unreadable = |why: &'static str, out: &mut Line| out.not_read(why, guessed);
+    // `eval -- '…'`, `trap -- '…' EXIT`, `source -- f`: what follows `--`.
+    let after_dashes = |args: &[Word]| -> usize {
+        usize::from(
+            args.first()
+                .is_some_and(|w| w.kind == WordKind::Fixed && w.text == "--"),
+        )
+    };
     match name.as_str() {
         "eval" => {
-            if part.words[1..].iter().any(|w| w.kind == WordKind::Dynamic) {
-                as_opaque("It runs text only known when it runs.", out);
+            let args = &args[after_dashes(args)..];
+            if args.iter().any(|w| w.kind == WordKind::Dynamic) {
+                unreadable("It runs text only known when it runs.", out);
             } else {
-                let text = join(&part.words[1..]);
-                nested(&text, out, false);
+                let text = join(args);
+                nested(&text, out);
             }
-            part.transparent = true;
+            part.transparent = at == 0;
         }
         "cmd" => {
             // `//c` is how Git Bash users write `/c` (its path conversion would turn `/c` into
             // `C:/`).
-            let at = part.words[1..].iter().position(|w| {
+            let flag = args.iter().position(|w| {
                 let flag = w.text.to_ascii_lowercase();
                 matches!(flag.trim_start_matches('/'), "c" | "k" | "r") && flag.starts_with('/')
             });
-            match at {
-                Some(at)
-                    if part.words[at + 2..]
-                        .iter()
-                        .all(|w| w.kind == WordKind::Fixed) =>
-                {
+            match flag {
+                Some(c) if args[c + 1..].iter().all(|w| w.kind == WordKind::Fixed) => {
                     // What follows is read as cmd.exe reads it: `cmd /c d^el x` runs `del`.
-                    let text = join(&part.words[at + 2..]);
-                    out.absorb(parse_cmd_at(&text, depth + 1), false);
-                    part.transparent = true;
+                    let text = join(&args[c + 1..]);
+                    out.absorb(parse_cmd_at(&text, depth + 1), guessed);
+                    part.transparent = at == 0;
                 }
-                _ => as_opaque("It runs text only known when it runs.", out),
+                Some(_) => unreadable("It runs text only known when it runs.", out),
+                None if sure => unreadable("It runs text only known when it runs.", out),
+                None => {}
             }
         }
         "powershell" | "pwsh" => {
             let flag = |w: &Word| w.text.to_ascii_lowercase();
-            let code = part.words[1..].iter().position(|w| {
+            let code = args.iter().position(|w| {
                 let f = flag(w);
                 f.len() > 1 && f.starts_with('-') && "-command".starts_with(&f)
             });
-            let encoded = part.words[1..].iter().any(|w| {
+            let encoded = args.iter().any(|w| {
                 let f = flag(w);
                 f.len() > 2 && f.starts_with("-e") && "-encodedcommand".starts_with(&f)
             });
-            let file = part.words[1..].iter().any(|w| {
+            let file = args.iter().any(|w| {
                 let f = flag(w);
                 f.len() > 1 && f.starts_with('-') && "-file".starts_with(&f)
             });
             if encoded {
-                as_opaque("Its command is encoded.", out);
-            } else if let Some(at) = code {
-                if part.words[at + 2..]
-                    .iter()
-                    .all(|w| w.kind == WordKind::Fixed)
-                {
-                    let text = join(&part.words[at + 2..]);
-                    nested(&text, out, false);
-                    part.transparent = true;
+                unreadable("Its command is encoded.", out);
+            } else if let Some(c) = code {
+                if args[c + 1..].iter().all(|w| w.kind == WordKind::Fixed) {
+                    let text = join(&args[c + 1..]);
+                    nested(&text, out);
+                    part.transparent = at == 0;
                 } else {
-                    as_opaque("It runs text only known when it runs.", out);
+                    unreadable("It runs text only known when it runs.", out);
                 }
-            } else if !file && part.words.len() == 1 {
-                as_opaque("It reads its commands from somewhere Trek can't see.", out);
+            } else if !file && args.is_empty() && sure {
+                unreadable("It reads its commands from somewhere Trek can't see.", out);
             }
         }
         "find" => {
-            let mut i = 1;
-            while i < part.words.len() {
+            let mut i = 0;
+            while i < args.len() {
                 if matches!(
-                    part.words[i].text.as_str(),
+                    args[i].text.as_str(),
                     "-exec" | "-execdir" | "-ok" | "-okdir"
                 ) {
-                    let end = part.words[i + 1..]
+                    let end = args[i + 1..]
                         .iter()
                         .position(|w| w.text == ";" || w.text == "+")
-                        .map_or(part.words.len(), |e| e + i + 1);
-                    let mut words = part.words[i + 1..end].to_vec();
+                        .map_or(args.len(), |e| e + i + 1);
+                    let mut words = args[i + 1..end].to_vec();
                     // `{}` is each file found: any name at all.
                     for word in &mut words {
                         word.filled_in |= word.text.contains("{}");
@@ -1442,18 +1959,20 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                         words,
                         ..Part::default()
                     };
-                    follow(inner, out, depth + 1);
+                    let mut runs = Line::default();
+                    follow(inner, &mut runs, depth + 1);
+                    out.absorb(runs, guessed);
                     i = end;
                 }
                 i += 1;
             }
         }
         "fd" | "fdfind" => {
-            let at = part.words[1..]
+            let exec = args
                 .iter()
                 .position(|w| matches!(w.text.as_str(), "-x" | "-X" | "--exec" | "--exec-batch"));
-            if let Some(at) = at {
-                let mut words = part.words[at + 2..].to_vec();
+            if let Some(x) = exec {
+                let mut words = args[x + 1..].to_vec();
                 // `{}`, `{/}`, `{.}`…: each file found. With none, fd puts it last.
                 let mut placeholder = false;
                 for word in &mut words {
@@ -1467,220 +1986,332 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                     more_from_input: !placeholder,
                     ..Part::default()
                 };
-                follow(inner, out, depth + 1);
+                let mut runs = Line::default();
+                follow(inner, &mut runs, depth + 1);
+                out.absorb(runs, guessed);
             }
         }
         "git" => {
             // `git -c alias.x='!rm y' x` and `-c core.sshCommand=…`: a value can be a command.
-            let values: Vec<&str> = part
-                .words
+            let values: Vec<String> = args
                 .iter()
-                .zip(part.words.iter().skip(1))
+                .zip(args.iter().skip(1))
                 .filter(|(flag, _)| flag.text == "-c")
-                .map(|(_, value)| value.text.as_str())
+                .map(|(_, value)| value.text.clone())
                 .collect();
             if !values.is_empty() {
-                part.code = Some(values.join("\n"));
+                add_code(part, values.join("\n"));
             }
         }
         "alias" => {
-            let values: Vec<String> = part.words[1..]
+            let values: Vec<String> = args
                 .iter()
                 .filter_map(|w| w.text.split_once('=').map(|(_, v)| v.to_string()))
                 .collect();
             for value in values {
-                nested(&value, out, false);
+                nested(&value, out);
             }
         }
         "trap" => {
-            if let Some(code) = part.words.get(1) {
-                if code.kind == WordKind::Fixed {
+            // `trap -p` and `trap -l` only list.
+            let args = &args[after_dashes(args)..];
+            let code = args.first().filter(|w| {
+                !(w.kind == WordKind::Fixed && w.text.starts_with('-') && w.text.len() > 1)
+            });
+            match code {
+                Some(code) if code.kind == WordKind::Fixed => {
                     let text = code.text.clone();
-                    nested(&text, out, false);
-                } else {
-                    as_opaque("It runs text only known when it runs.", out);
+                    nested(&text, out);
                 }
+                Some(_) => unreadable("It runs text only known when it runs.", out),
+                None => {}
             }
         }
         "awk" | "gawk" | "nawk" | "mawk" => {
             // Its first plain word is its program, and `system()` runs commands from it.
-            part.code = part.words[1..]
+            let code = args
                 .iter()
                 .find(|w| !w.text.starts_with('-'))
                 .map(|w| w.text.clone());
+            if let Some(code) = code {
+                add_code(part, code);
+            }
         }
-        other => {
-            let interpreter = INTERPRETERS
-                .iter()
-                .find(|(n, _)| *n == other || (*n == "python" && other.starts_with("python")));
-            // `command -v rm` only asks where `rm` is.
-            let asks_only = other == "command"
-                && part
-                    .words
-                    .get(1)
-                    .is_some_and(|w| w.text == "-v" || w.text == "-V");
-            if let Some((_, flags)) = interpreter {
-                follow_interpreter(&mut part, flags, out, false);
-            } else if WRAPPERS.contains(&other) && !asks_only {
-                part.wraps_from = Some(1);
-                match other {
-                    "xargs" => fill_xargs(&mut part),
-                    "parallel" => fill_parallel(&mut part),
-                    _ => {}
-                }
-                // A wrapped shell's string, or `watch 'rm x'`: what it runs is in one word. A
-                // string runs only under a wrapper that runs strings, or a program among its
-                // words that may, and only among that wrapper's own words (`sudo -s '…'`, `env
-                // -S '…'`): under `timeout 30 gh api x --jq '.a | .b'` or `sudo gh api x --jq
-                // '.a | .b'` it's only gh's argument, read as commands just in case.
-                // Where this wrapper, or one it surely wraps, may run its command and strings
-                // (`sudo -s '…'`); and how far a string may still run under a word that only
-                // names such a wrapper (`nice foo sudo -s 'a; b'`, `rg -n sudo -g '*.rs'`).
-                let (sure_starts, sure_to) = super::wrapped(&part.words, &[0]);
-                let runs_to = super::string_reach(&part.words);
-                // Whether the word at `at` is surely the data of a program that runs nothing:
-                // the nearest place before it where a command surely starts holds one (`timeout
-                // 5 printf %s env '$x'`), not a program Trek doesn't know (`op run -- env …`).
-                let only_data = |at: usize| {
-                    sure_starts.range(1..at).next_back().is_some_and(|&s| {
-                        part.words[s].kind == WordKind::Fixed
-                            && RUNS_NOTHING.contains(&program_name(&part.words[s].text).as_str())
-                    })
+        // History: `fc -s old=new` runs an earlier command again, changed; `fc -l` only lists.
+        "fc" if sure
+            && !args.iter().any(|w| {
+                w.text.starts_with('-') && !w.text.starts_with("--") && w.text.contains('l')
+            }) =>
+        {
+            unreadable(
+                "It runs a command from the shell's history, which Trek can't see.",
+                out,
+            );
+        }
+        "r" if zsh_r && sure => unreadable(
+            "It runs a command from the shell's history, which Trek can't see.",
+            out,
+        ),
+        "source" | "." => {
+            let args = &args[after_dashes(args)..];
+            if let Some(file) = args.first() {
+                read_script(file, part.stdin.as_ref(), out, depth, guessed);
+            }
+        }
+        // Filling words in only changes how a deny reads them: where they're only data, as
+        // before.
+        "xargs" if !guessed => {
+            let more = fill_xargs(&mut part.words[at..]);
+            part.more_from_input |= more;
+        }
+        "parallel" if !guessed => {
+            let more = fill_parallel(&mut part.words[at..]);
+            part.more_from_input |= more;
+        }
+        _ => {}
+    }
+}
+
+/// A wrapper's words (`nice`, `timeout 5`, `sudo`): what runs at each place its command could
+/// start (`nice xargs gh pr`, `builtin trap '…' EXIT`, `timeout 5 sh -c '…'`), and strings among
+/// them that may be command lines.
+fn follow_wrapped(part: &mut Part, out: &mut Line, depth: usize) {
+    // Where this wrapper, or one it surely wraps, may start its command; how far it may run
+    // strings (`sudo -s '…'`); and how far a string may still run under a word that only names
+    // such a wrapper (`nice foo sudo -s 'a; b'`, `rg -n sudo -g '*.rs'`).
+    let (sure_starts, sure_to) = super::wrapped(&part.words, &[0]);
+    let runs_to = super::string_reach(&part.words);
+    let reaches = |to: Option<usize>, i: usize| to.is_some_and(|to| i <= to);
+    for i in 1..part.words.len() {
+        let data = is_data(&part.words, &sure_starts, i);
+        let word = part.words[i].clone();
+        let name = program_name(&word.text);
+        let runs_strings = reaches(runs_to, i);
+        if word.names_program() && !word.text.starts_with('-') {
+            if SHELLS.contains(&name.as_str()) || name == "eval" {
+                let inner = Part {
+                    words: part.words[i..].to_vec(),
+                    stdin: part.stdin.clone(),
+                    ..Part::default()
                 };
-                let tail = part.words[1..].to_vec();
-                for start in 0..tail.len() {
-                    let word = &tail[start];
-                    let name = program_name(&word.text);
-                    let runs_strings = runs_to.is_some_and(|to| start < to);
-                    // Where it may run, a string needs no space to be a command line: `su -c
-                    // '$X'`, `op run -- env -S '${X}'`. As data, it's read as before.
-                    let line_in_it: &[char] = if sure_to.is_some_and(|to| start < to)
-                        || (runs_strings && !only_data(start + 1))
-                    {
-                        &[
-                            ' ', '\t', '\n', ';', '|', '&', '$', '`', '(', ')', '<', '>', '\'',
-                            '"', '\\', '*', '?', '[', '{',
-                        ]
-                    } else {
-                        &[' ', '\t', '\n', ';', '|', '&']
-                    };
-                    if SHELLS.contains(&name.as_str()) || name == "eval" {
-                        let inner = Part {
-                            words: tail[start..].to_vec(),
-                            stdin: part.stdin.clone(),
-                            ..Part::default()
-                        };
-                        follow(inner, out, depth + 1);
-                        break;
-                    }
-                    // `timeout 30 python3 -c '…'`: the code is this part's to look in. Where the
-                    // name is only another program's data (`timeout 5 printf %s python3 -c
-                    // "$x"`), code Trek can't read may not run at all.
-                    let interpreter = INTERPRETERS.iter().find(|(n, _)| {
-                        *n == name || (*n == "python" && name.starts_with("python"))
-                    });
-                    if let Some((_, flags)) = interpreter.filter(|_| word.names_program()) {
-                        let mut inner = Part {
-                            words: tail[start..].to_vec(),
-                            stdin: part.stdin.clone(),
-                            ..Part::default()
-                        };
-                        let guessed = !sure_starts.contains(&(start + 1)) && only_data(start + 1);
-                        follow_interpreter(&mut inner, flags, out, guessed);
-                        if let Some(code) = inner.code {
-                            part.code = Some(match part.code.take() {
-                                Some(earlier) => format!("{earlier}\n{code}"),
-                                None => code,
-                            });
-                        }
-                    }
-                    if word.kind == WordKind::Fixed && word.text.contains(line_in_it) {
-                        nested(&word.text.clone(), out, !runs_strings);
-                        // A flag's value written onto it: `env -S'…'`, `--split-string=…`.
-                        let value = match word.text.strip_prefix("--") {
-                            Some(long) => long.split_once('=').map(|(_, v)| v),
-                            None => word.text.strip_prefix('-').and_then(|f| f.get(1..)),
-                        };
-                        if let Some(value) = value.filter(|v| !v.is_empty()) {
-                            nested(value, out, !runs_strings);
-                        }
-                    }
+                let mut runs = Line::default();
+                follow(inner, &mut runs, depth + 1);
+                out.absorb(runs, data);
+                if data {
+                    continue;
                 }
+                break;
+            }
+            // `timeout 30 python3 -c '…'`: the code is this part's to look in. Where the name is
+            // only another program's data (`timeout 5 printf %s python3 -c "$x"`), code Trek
+            // can't read may not run at all.
+            if let Some(flags) = interpreter(&name) {
+                let mut inner = Part {
+                    words: part.words[i..].to_vec(),
+                    stdin: part.stdin.clone(),
+                    ..Part::default()
+                };
+                follow_interpreter(&mut inner, flags, out, data);
+                if let Some(code) = inner.code {
+                    add_code(part, code);
+                }
+            } else {
+                follow_program(part, i, out, depth, data, sure_starts.contains(&i));
+            }
+        }
+        // A string runs only under a wrapper that runs strings, or a program among its words
+        // that may, and only among that wrapper's own words (`sudo -s '…'`, `env -S '…'`).
+        // Past them it's an argument of the program the wrapper runs, read as commands in case
+        // that program runs it; only where that program surely doesn't (`timeout 5 printf %s
+        // '…'`), or reads it as data (gh's `--jq '.[] | .id'`), does a command found in it
+        // count just where it surely is one.
+        let line_in_it = if reaches(sure_to, i) || (runs_strings && !data) {
+            WIDE
+        } else {
+            NARROW
+        };
+        if word.kind == WordKind::Fixed && word.text.contains(line_in_it) {
+            let guessed = !runs_strings && data;
+            out.absorb(parse_at(&word.text, depth + 1), guessed);
+            // A flag's value written onto it: `su -c'…'`, `--command=…`.
+            let value = match word.text.strip_prefix("--") {
+                Some(long) => long.split_once('=').map(|(_, v)| v),
+                None => word.text.strip_prefix('-').and_then(|f| f.get(1..)),
+            };
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                out.absorb(parse_at(value, depth + 1), guessed);
             }
         }
     }
-    out.parts.push(part);
+}
+
+/// More code for a deny to look in.
+fn add_code(part: &mut Part, code: String) {
+    part.code = Some(match part.code.take() {
+        Some(earlier) => format!("{earlier}\n{code}"),
+        None => code,
+    });
 }
 
 /// `sh -c '…'` is what's in the string; `sh` fed from a pipe could be anything; `sh x.sh` is a
-/// program like any other.
+/// program like any other. Its options are read as bash, zsh and sh read them, up to `--`, `-`
+/// or its first operand, which `-c` makes its code: `bash -c -x '…'` runs the string. fish and
+/// csh take the word right after `-c`, so each word from there to the first operand is read as
+/// code. A word only known when it runs may be an option, `-c` even (`bash "$F" '…'`): every
+/// word after it may then be code.
 fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
-    let mut script = None;
-    let mut simple = true;
+    let words = &part.words;
     let mut i = 1;
+    // Where its code may begin: right after the flags that hold `c`.
+    let mut code_from = None;
+    let mut simple = true;
     let mut from_stdin = false;
-    let mut code_at = None;
-    while i < part.words.len() {
-        let w = &part.words[i].text;
-        if w == "--" {
-            script = part.words.get(i + 1).map(|_| i + 1);
+    let mut operand = None;
+    // A word only known when it runs, where an option may be.
+    let mut unsure = None;
+    while let Some(word) = words.get(i) {
+        let w = word.text.as_str();
+        if word.kind != WordKind::Fixed {
+            // A path (`"$S/x.sh"`), or text that can't start a flag, is its script.
+            let operand_like = is_process_substitution(word)
+                || word.one_word.as_ref().is_some_and(|around| {
+                    around.after.contains(['/', '\\'])
+                        || (!around.before.is_empty() && !around.before.starts_with(['-', '+']))
+                });
+            if operand_like {
+                operand = Some(i);
+            } else {
+                unsure = Some(i);
+            }
+            simple = false;
             break;
         }
-        if w.starts_with("--") || w == "-" {
+        if w == "--" || w == "-" {
+            from_stdin |= w == "-";
             simple = false;
-            if w == "-" {
-                from_stdin = true;
-            }
-            i += 1;
+            operand = (i + 1 < words.len()).then_some(i + 1);
+            break;
+        }
+        if let Some(long) = w.strip_prefix("--") {
+            simple = false;
+            i += 1 + usize::from(matches!(long, "rcfile" | "init-file" | "emulate"));
             continue;
         }
         if let Some(cluster) = w.strip_prefix('-').or_else(|| w.strip_prefix('+')) {
-            if w.starts_with('-') && cluster.contains('c') {
-                code_at = Some(i + 1);
+            if w.starts_with('-') && cluster.contains('c') && code_from.is_none() {
+                code_from = Some(i + 1);
                 simple &= cluster.chars().all(|c| "cleiux".contains(c));
-                break;
+            } else {
+                simple = false;
             }
-            if cluster.contains('s') {
-                from_stdin = true;
-            }
+            from_stdin |= cluster.contains('s');
             // These take a value of their own.
-            if cluster.ends_with(['o', 'O']) {
-                i += 1;
-            }
-            simple = false;
-            i += 1;
+            i += 1 + usize::from(cluster.ends_with(['o', 'O']));
             continue;
         }
-        script = Some(i);
+        operand = Some(i);
         break;
     }
-    let run = |text: &str, out: &mut Line| out.absorb(parse_at(text, depth + 1), false);
-    if let Some(at) = code_at {
-        match part.words.get(at) {
-            Some(code) if code.kind == WordKind::Fixed => {
-                let text = code.text.clone();
-                run(&text, out);
-                part.transparent = simple;
-            }
-            Some(_) => out.not_read("It runs text only known when it runs.", false),
-            None => out.not_read(
+    let run = |at: usize, out: &mut Line| match words.get(at) {
+        Some(code) if code.kind == WordKind::Fixed => {
+            out.absorb(parse_at(&code.text, depth + 1), false);
+        }
+        Some(_) => out.not_read("It runs text only known when it runs.", false),
+        None => {}
+    };
+    if let Some(from) = code_from {
+        let to = match (operand, unsure) {
+            (Some(at), None) => at,
+            _ => words.len().saturating_sub(1),
+        };
+        if from > to || from >= words.len() {
+            out.not_read(
                 "It reads its commands from somewhere Trek can't see.",
                 false,
-            ),
+            );
         }
-    } else if script.is_none() || from_stdin {
+        for at in from..=to.min(words.len().saturating_sub(1)) {
+            run(at, out);
+        }
+        part.transparent = simple && operand == Some(from);
+    } else if let Some(at) = unsure {
+        for at in at + 1..words.len() {
+            run(at, out);
+        }
         match &part.stdin {
             Some(body) if body.kind == WordKind::Fixed => {
-                let text = body.text.clone();
-                run(&text, out);
+                out.absorb(parse_at(&body.text, depth + 1), false)
+            }
+            Some(_) => out.not_read("It runs text only known when it runs.", false),
+            None => {}
+        }
+    } else if operand.is_none() || from_stdin {
+        match &part.stdin {
+            Some(body) if body.kind == WordKind::Fixed => {
+                out.absorb(parse_at(&body.text, depth + 1), false)
             }
             _ => out.not_read(
                 "It reads its commands from somewhere Trek can't see.",
                 false,
             ),
         }
+    } else if let Some(at) = operand {
+        read_script(&words[at], part.stdin.as_ref(), out, depth, false);
     }
     out.parts.push(part);
+}
+
+/// `<(…)`, `>(…)` or zsh's `=(…)`: a name for a command's output.
+fn is_process_substitution(word: &Word) -> bool {
+    word.kind == WordKind::Dynamic && matches!(word.text.as_str(), "<(…)" | ">(…)" | "=(…)")
+}
+
+/// A script that a shell or `source` runs: a file is a program like any other, but standard
+/// input (`/dev/stdin`, `/dev/fd/0`, a name only known when it runs that may be one) is the
+/// here-document or here-string it's given, and a process substitution (`<(…)`) is text Trek
+/// can't see.
+fn read_script(file: &Word, stdin: Option<&Word>, out: &mut Line, depth: usize, guessed: bool) {
+    if is_process_substitution(file) {
+        out.not_read(
+            "It reads its commands from somewhere Trek can't see.",
+            guessed,
+        );
+        return;
+    }
+    let surely = file.kind == WordKind::Fixed && reads_stdin(&file.text);
+    let maybe = match (&file.kind, &file.one_word) {
+        (WordKind::Fixed, _) => false,
+        (_, None) => true,
+        (_, Some(around)) => {
+            let end = around.after.trim_end_matches(|c: char| c.is_ascii_digit());
+            "/dev/stdin".ends_with(&around.after)
+                || ["/dev/fd/", "/proc/self/fd/"]
+                    .iter()
+                    .any(|path| path.ends_with(end) || end.ends_with("/fd/"))
+        }
+    };
+    if !(surely || maybe) {
+        return;
+    }
+    match stdin {
+        Some(body) if body.kind == WordKind::Fixed => {
+            out.absorb(parse_at(&body.text, depth + 1), guessed);
+        }
+        Some(_) => out.not_read("It runs text only known when it runs.", guessed),
+        None if surely => out.not_read(
+            "It reads its commands from somewhere Trek can't see.",
+            guessed,
+        ),
+        None => {}
+    }
+}
+
+/// Whether the file at `path` is standard input, or one of the shell's descriptors (a
+/// here-string on descriptor 3 is `/dev/fd/3`).
+fn reads_stdin(path: &str) -> bool {
+    path == "/dev/stdin"
+        || path.starts_with("/dev/fd/")
+        || (path.starts_with("/proc/") && path.contains("/fd/"))
 }
 
 /// `python -c '…'`: code a deny can look in, and an opaque line if it's only known when it runs
@@ -1701,27 +2332,32 @@ fn follow_interpreter(part: &mut Part, flags: &[&str], out: &mut Line, guessed: 
     }
 }
 
-/// xargs puts the words it reads where its replace string is (`-I{}`), or else after the
-/// command's own.
-fn fill_xargs(part: &mut Part) {
-    let (replaces, only_there) = xargs_flags(&part.words);
-    part.more_from_input = !only_there;
-    for (replace, from) in replaces {
-        for word in part.words.iter_mut().skip(from) {
+/// xargs (`words[0]`) puts the words it reads where its replace string is (`-I{}`), or else
+/// after the command's own: whether some may go there.
+fn fill_xargs(words: &mut [Word]) -> bool {
+    let (replaces, mut only_there) = xargs_flags(words);
+    for (replace, from, whole) in replaces {
+        // BSD's `-J %` puts them in place of a word that is just `%`, or else at the end.
+        let mut found = !whole;
+        for word in words.iter_mut().skip(from) {
             // A replace string only known when it runs (`-I "$R"`) could be in any word.
             word.filled_in |= replace.as_deref().is_none_or(|r| word.text.contains(r));
+            found |= replace.as_deref().is_some_and(|r| word.text == r);
         }
+        only_there &= found;
     }
+    !only_there
 }
 
 /// xargs's own flags, read as GNU and BSD xargs read them, up to its command: the replace strings
 /// they set (`-I{}`, `-J %`, `-0rtI%`, `-i`, `--replace=%`), each with the word after it (`None`:
-/// only known when it runs), and whether what it reads surely goes only there. A count (`-n`,
-/// `-L`, `-l`, `--max-args`, `--max-lines`) has GNU xargs add it at the end again. A flag it
-/// doesn't know could take the next word or not: past one nothing is sure, and the search for
-/// replace strings goes on as if the next word were its value. A word only known when it runs
-/// may be a flag that sets one.
-fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize)>, bool) {
+/// only known when it runs) and whether it must be a word of its own (`-J`), and whether what it
+/// reads surely goes only there. A count (`-n`, `-L`, `-l`, `--max-args`, `--max-lines`) has GNU
+/// xargs add it at the end again. A flag it doesn't know could take the next word or not: past
+/// one nothing is sure, and the search for replace strings goes on as if the next word were its
+/// value. A word only known when it runs may be a flag that sets one.
+#[allow(clippy::type_complexity)]
+fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize, bool)>, bool) {
     // Short flags that take a value, written on them or as the next word; that may carry one
     // written on them; that take none.
     const VALUE: &str = "adEIJLnPRSs";
@@ -1740,7 +2376,7 @@ fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize)>, bool) {
             // A flag, a flag's value or the command: only known when it runs.
             sure = false;
             maybe_value = true;
-            replaces.push((None, i + 1));
+            replaces.push((None, i + 1, false));
         } else if text == "--" {
             break;
         } else if let Some(long) = text.strip_prefix("--") {
@@ -1749,7 +2385,7 @@ fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize)>, bool) {
                 None => (long, None),
             };
             match name {
-                "replace" => replaces.push((Some(value.unwrap_or("{}").to_string()), i + 1)),
+                "replace" => replaces.push((Some(value.unwrap_or("{}").to_string()), i + 1, false)),
                 "max-args" | "max-lines" => sure = false,
                 "null" | "verbose" | "interactive" | "exit" | "no-run-if-empty" | "open-tty"
                 | "show-limits" | "eof" => {}
@@ -1784,7 +2420,11 @@ fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize)>, bool) {
                         if value.is_none() {
                             sure = false;
                         }
-                        replaces.push((value.map(str::to_string), i + 1 + usize::from(next)));
+                        replaces.push((
+                            value.map(str::to_string),
+                            i + 1 + usize::from(next),
+                            letter == 'J',
+                        ));
                     }
                     i += usize::from(next);
                     break;
@@ -1802,19 +2442,320 @@ fn xargs_flags(words: &[Word]) -> (Vec<(Option<String>, usize)>, bool) {
         }
         i += 1;
     }
-    replaces.retain(|(replace, _)| replace.as_deref() != Some(""));
+    replaces.retain(|(replace, ..)| replace.as_deref() != Some(""));
     let only_there = sure && !replaces.is_empty();
     (replaces, only_there)
 }
 
-/// GNU parallel puts its inputs (from `:::` on, or read) where `{}`, `{.}`… are, or else last.
-fn fill_parallel(part: &mut Part) {
-    part.more_from_input = true;
+/// GNU parallel (`words[0]`) puts its inputs (from `:::` on, or read) where its replacement
+/// strings are (`{}`, `{.}`, `-I @@`'s `@@`), or else last. Where it can't be told which strings
+/// those are, any word may be one.
+fn fill_parallel(words: &mut [Word]) -> bool {
+    let strings = parallel_strings(words);
     let mut inputs = false;
-    for word in part.words.iter_mut().skip(1) {
+    for word in words.iter_mut().skip(1) {
         inputs |= matches!(word.text.as_str(), ":::" | "::::" | ":::+" | "::::+");
-        word.filled_in |= inputs || (word.text.contains('{') && word.text.contains('}'));
+        let named = strings
+            .as_ref()
+            .is_none_or(|s| s.iter().any(|s| word.text.contains(s.as_str())));
+        word.filled_in |= inputs || named || (word.text.contains('{') && word.text.contains('}'));
     }
+    true
+}
+
+/// The replacement strings GNU parallel's flags set besides `{}` and its kin (`-I @@`, `--er
+/// x`), read up to its command; `None` if that can't be told: a flag Trek doesn't know (or a
+/// shortened one), one that defines them another way (`--rpl`, `--parens`, `--arg-sep`), or a
+/// word only known when it runs.
+fn parallel_strings(words: &[Word]) -> Option<Vec<String>> {
+    // Flags that take no value; that take one; that take a replacement string.
+    const NONE: &[&str] = &[
+        "0",
+        "null",
+        "k",
+        "keep-order",
+        "u",
+        "ungroup",
+        "v",
+        "verbose",
+        "q",
+        "quote",
+        "tag",
+        "lb",
+        "line-buffer",
+        "bar",
+        "progress",
+        "eta",
+        "dry-run",
+        "dryrun",
+        "X",
+        "m",
+        "xargs",
+        "will-cite",
+        "no-notice",
+        "files",
+        "shuf",
+        "group",
+        "t",
+        "plus",
+        "pipe",
+    ];
+    const VALUE: &[&str] = &[
+        "j",
+        "jobs",
+        "P",
+        "max-procs",
+        "n",
+        "max-args",
+        "N",
+        "L",
+        "max-lines",
+        "l",
+        "d",
+        "delimiter",
+        "a",
+        "arg-file",
+        "C",
+        "colsep",
+        "halt",
+        "joblog",
+        "results",
+        "res",
+        "delay",
+        "timeout",
+        "retries",
+        "nice",
+        "memfree",
+        "load",
+        "block",
+        "tmpdir",
+        "workdir",
+        "wd",
+        "S",
+        "sshlogin",
+        "sshloginfile",
+        "slf",
+        "env",
+        "header",
+        "return",
+        "basefile",
+        "bf",
+        "transferfile",
+        "tf",
+        "s",
+        "max-chars",
+        "E",
+        "eof",
+        "tagstring",
+    ];
+    const STRING: &[&str] = &[
+        "I",
+        "er",
+        "extensionreplace",
+        "bnr",
+        "basenamereplace",
+        "dnr",
+        "dirnamereplace",
+        "bner",
+        "basenameextensionreplace",
+        "seqreplace",
+        "slotreplace",
+    ];
+    let mut strings = vec![];
+    let mut i = 1;
+    // The word after `i`, as a flag's value.
+    let next = |i: &mut usize| -> Option<String> {
+        *i += 1;
+        let word = words.get(*i)?;
+        (word.kind == WordKind::Fixed).then(|| word.text.clone())
+    };
+    while let Some(word) = words.get(i) {
+        if word.kind != WordKind::Fixed {
+            return None;
+        }
+        let text = word.text.as_str();
+        if text == "--" || !text.starts_with('-') || text == "-" {
+            break;
+        }
+        if let Some(long) = text.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_string())),
+                None => (long, None),
+            };
+            if name == "replace" {
+                strings.push(value.unwrap_or_else(|| "{}".to_string()));
+            } else if VALUE.contains(&name) || STRING.contains(&name) {
+                let value = match value {
+                    Some(value) => value,
+                    None => next(&mut i)?,
+                };
+                if STRING.contains(&name) {
+                    strings.push(value);
+                }
+            } else if !NONE.contains(&name) {
+                return None;
+            }
+        } else {
+            let cluster = &text[1..];
+            for (at, letter) in cluster.char_indices() {
+                let rest = &cluster[at + letter.len_utf8()..];
+                let flag = &cluster[at..at + letter.len_utf8()];
+                if letter == 'i' {
+                    strings.push(if rest.is_empty() { "{}" } else { rest }.to_string());
+                    break;
+                }
+                if NONE.contains(&flag) {
+                    continue;
+                }
+                if VALUE.contains(&flag) || STRING.contains(&flag) {
+                    let value = if rest.is_empty() {
+                        next(&mut i)?
+                    } else {
+                        rest.to_string()
+                    };
+                    if STRING.contains(&flag) {
+                        strings.push(value);
+                    }
+                    break;
+                }
+                return None;
+            }
+        }
+        i += 1;
+    }
+    Some(strings)
+}
+
+/// `env -S '…'` splits its string into words and reads them as its own, in the string's place:
+/// `env -S 'gh pr' merge 1` runs `gh pr merge 1`, and `env -S '-u X gh'` unsets X first. Every
+/// env among a wrapper's words gets its strings put in so.
+fn split_env_strings(words: &mut Vec<Word>) {
+    // env's short flags that take a value.
+    const VALUE: &str = "aCLPSu";
+    let mut budget = MAX_BRACKETS;
+    let mut i = 0;
+    while i < words.len() {
+        if !(words[i].names_program() && program_name(&words[i].text) == "env") {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while let Some(word) = words.get(j) {
+            if word.kind != WordKind::Fixed || budget == 0 {
+                break;
+            }
+            let text = word.text.clone();
+            // Its string, and how many words it and its flag take.
+            let split = if let Some(rest) = text.strip_prefix("--split-string") {
+                match rest.strip_prefix('=') {
+                    Some(value) => Some((Word::fixed(value), 1)),
+                    None if rest.is_empty() => words.get(j + 1).map(|w| (w.clone(), 2)),
+                    None => None,
+                }
+            } else if text == "--" {
+                None
+            } else if text.starts_with("--") {
+                // `--unset X`, `--chdir D` and `--argv0 A` take the next word.
+                j += 1 + usize::from(matches!(text.as_str(), "--unset" | "--chdir" | "--argv0"));
+                continue;
+            } else if text == "-" {
+                j += 1;
+                continue;
+            } else if let Some(cluster) = text.strip_prefix('-') {
+                // The first letter that takes a value takes the rest, or the next word.
+                match cluster.char_indices().find(|(_, c)| VALUE.contains(*c)) {
+                    Some((at, 'S')) => {
+                        let rest = &cluster[at + 1..];
+                        if rest.is_empty() {
+                            words.get(j + 1).map(|w| (w.clone(), 2))
+                        } else {
+                            Some((Word::fixed(rest), 1))
+                        }
+                    }
+                    Some((at, _)) => {
+                        j += 1 + usize::from(cluster[at + 1..].is_empty());
+                        continue;
+                    }
+                    None => {
+                        j += 1;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let Some((value, used)) = split else {
+                break;
+            };
+            budget -= 1;
+            let end = (j + used).min(words.len());
+            // What it's split into is env's next words: flags, maybe, or its command.
+            words.splice(j..end, env_split(&value));
+        }
+        i += 1;
+    }
+}
+
+/// The words `env -S` makes of its string: split at blanks, with quotes and backslashes read; a
+/// `#` that starts a word begins a comment, and `\c` ends the string. `${X}` is only known when
+/// it runs.
+fn env_split(value: &Word) -> Vec<Word> {
+    if value.kind != WordKind::Fixed {
+        return vec![Word::dynamic(value.text.clone())];
+    }
+    let mut out = vec![];
+    let mut text = String::new();
+    let (mut open, mut dynamic) = (false, false);
+    let mut quote: Option<char> = None;
+    let mut chars = value.text.chars();
+    let mut end = |text: &mut String, open: &mut bool, dynamic: &mut bool| {
+        if std::mem::take(open) {
+            let text = std::mem::take(text);
+            out.push(if std::mem::take(dynamic) {
+                Word::dynamic(text)
+            } else {
+                Word::fixed(text)
+            });
+        }
+    };
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c') => {
+                end(&mut text, &mut open, &mut dynamic);
+            }
+            (None, '#') if !open => break,
+            (Some(q), c) if c == q => quote = None,
+            (Some('\''), c) => text.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                open = true;
+            }
+            (_, '\\') => {
+                open = true;
+                match chars.next() {
+                    Some('c') | None => break,
+                    Some('_') => text.push(' '),
+                    Some('t') => text.push('\t'),
+                    Some('n') => text.push('\n'),
+                    Some('r') => text.push('\r'),
+                    Some('f') => text.push('\x0c'),
+                    Some('v') => text.push('\x0b'),
+                    Some(other) => text.push(other),
+                }
+            }
+            (_, '$') => {
+                dynamic = true;
+                open = true;
+                text.push('$');
+            }
+            (_, c) => {
+                open = true;
+                text.push(c);
+            }
+        }
+    }
+    end(&mut text, &mut open, &mut dynamic);
+    out
 }
 
 fn join(words: &[Word]) -> String {

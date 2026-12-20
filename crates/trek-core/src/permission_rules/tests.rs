@@ -951,6 +951,8 @@ fn a_bracket_in_quotes_neither_opens_nor_closes_a_for_list() {
 
 /// With a replace string xargs puts what it reads only there (`xargs -I{} gh pr view {}`), unless
 /// a count flag (`-n`, `-L`) has it add what it reads at the end again, as GNU xargs then does.
+/// BSD's `-J %` replaces only a word that is exactly `%`, and with none adds what it reads at the
+/// end.
 #[test]
 fn xargs_with_a_replace_string_adds_nothing_at_the_end() {
     for line in [
@@ -960,11 +962,14 @@ fn xargs_with_a_replace_string_adds_nothing_at_the_end() {
         "xargs -0rtI{} gh pr view 7",
         "xargs -P 4 -I % gh pr view 7",
         "xargs --replace=% -- gh pr view 7",
-        "xargs -J % gh pr view 7",
+        "xargs -J % gh pr list %",
     ] {
         passes("gh pr view 42", line);
     }
+    passes("gh pr merge", "echo 1 | xargs -J % gh pr view %");
     for line in [
+        "xargs -J % gh pr view 7",
+        "xargs -J % gh pr view 4%",
         "xargs gh pr view",
         "xargs -0 gh pr view",
         "xargs -I{} gh pr view {}",
@@ -2017,4 +2022,189 @@ fn treks_rule_holds_under_the_users_rules_and_says_whose_it_is() {
     // The same words as the user's own deny are just words.
     assert!(!deny("security").is_built_in());
     assert!(!allow(own_secrets::PATTERN).is_built_in());
+}
+
+/// Neighbours of the lines a security review ran: other flags, wrappers and quoting that reach
+/// the same places. Every one has to stay refused too.
+#[test]
+fn neighbours_of_the_reviewed_lines_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        "builtin eval 'gh pr merge 1'",
+        r#"C='gh pr merge 1'; command eval "$C""#,
+        "builtin source /dev/stdin <<< 'gh pr merge 1'",
+        "builtin . /dev/stdin <<< 'gh pr merge 1'",
+        "builtin alias x='gh pr merge 1'",
+        "command fc -s",
+        r#"n=(pr merge); gh "${n[@]}" 1"#,
+        r#"gh "${@}" 1"#,
+        r#"gh "$@" 1"#,
+        r#"x='pr merge'; gh "${=x}" 1"#,
+        r#"x='pr merge'; gh "${(s: :)x}" 1"#,
+        r#"x='pr merge'; gh "${(@)x}" 1"#,
+        r#"echo "${x:-$(gh pr merge 1)}""#,
+        r#"echo "${x//a/$(gh pr merge 1)}""#,
+        r#"echo "${x[$(gh pr merge 1)]}""#,
+        r"nice find . -exec gh pr merge {} \;",
+        "nice fd -x gh pr merge",
+        "nice git -c alias.x='!gh pr merge 1' x",
+        r#"nice awk 'BEGIN{system("gh pr merge 1")}'"#,
+        "echo merge | timeout 5 sudo -u me xargs gh pr",
+        "echo merge | stdbuf -oL xargs gh pr",
+        "nice -n10 parallel gh pr ::: merge",
+        "echo merge | nice -- xargs gh pr",
+        "echo merge | nohup xargs gh pr",
+        "echo merge | env -i xargs gh pr",
+        "echo merge | env -S 'xargs gh pr'",
+        "echo merge | caffeinate -t 5 xargs gh pr",
+        "echo merge | sudo -E xargs gh pr",
+        "echo merge | sudo A=1 xargs gh pr",
+        "echo merge | time -p xargs gh pr",
+        "bash -ec 'gh pr merge 1'",
+        "bash -xc 'gh pr merge 1'",
+        "bash -lc 'gh pr merge 1'",
+        "bash -c -l 'gh pr merge 1'",
+        "bash -O extglob -c 'gh pr merge 1'",
+        "bash +O extglob -c 'gh pr merge 1'",
+        "bash -o errexit -c 'gh pr merge 1'",
+        "bash +o posix -c 'gh pr merge 1'",
+        "bash +x -c 'gh pr merge 1'",
+        r#"sh -c "gh pr merge 1" -- x"#,
+        r#"env -S"gh pr merge 1""#,
+        "env --split-string='gh pr' merge 1",
+        "env -iS 'gh pr' merge 1",
+        "env -u X -S 'gh pr' merge 1",
+        "declare -ia x='a[$(gh pr merge 1)]'",
+        "typeset -i x; x='a[$(gh pr merge 1)]'",
+        "bash /dev/fd/0 <<< 'gh pr merge 1'",
+        "bash /proc/self/fd/0 <<< 'gh pr merge 1'",
+        "bash - <<< 'gh pr merge 1'",
+        "bash -s <<< 'gh pr merge 1'",
+        "bash < <(echo 'gh pr merge 1')",
+        "echo 'gh pr merge 1' | bash",
+        "echo merge | xargs -J% gh pr %",
+        "echo merge | xargs -o gh pr",
+        "echo merge | xargs -r gh pr",
+        "caffeinate -i -t 5 hyperfine echo 'gh pr merge 1'",
+        "sudo -h hyperfine echo 'gh pr merge 1'",
+        "nice -n 1 hyperfine printf 'gh pr merge 1'",
+        "timeout -s KILL 5 hyperfine printf 'gh pr merge 1'",
+        "env A=1 hyperfine printf 'gh pr merge 1'",
+        "sudo -u me -- hyperfine printf 'gh pr merge 1'",
+        "nice watch printf 'gh pr merge 1'",
+        "nice ssh h printf 'gh pr merge 1'",
+        "nice su -c 'gh pr merge 1'",
+        "builtin command trap 'gh pr merge 1' EXIT",
+        "exec -a x bash -c 'gh pr merge 1'",
+        "time bash -c 'gh pr merge 1'",
+        "nice -n 1 -- bash -c 'gh pr merge 1'",
+        "x='a[$(gh pr merge 1)]'; for ((i=x; i<0; i++)); do :; done",
+        "x='a[$(gh pr merge 1)]'; s=hi; echo ${s:x}",
+        "x='a[$(gh pr merge 1)]'; echo $((x))",
+        "x='a[$(gh pr merge 1)]'; echo $[x]",
+        "x='a[$(gh pr merge 1)]'; let x",
+        "x='a[$(gh pr merge 1)]'; unset 'b[x]'",
+        "x='a[$(gh pr merge 1)]'; echo ${#b[x]}",
+        "zsh -c 'q=\"*(e:gh pr merge 1:)\"; print $~q'",
+        "zsh -o globsubst -c 'print $q'",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+}
+
+/// Lines a security review ran with a fake `gh` on PATH: each really ran `gh pr merge 1` (or
+/// `git push`), and each has to stay refused.
+#[test]
+fn lines_a_security_review_ran_stay_refused() {
+    for line in [
+        // A string only counts as maybe not running where the program that gets it surely runs
+        // nothing; `trap` runs its string, under `builtin` or `command` too.
+        r#"C='gh pr merge 1'; builtin trap 'eval "$C"' EXIT"#,
+        r#"C='gh pr merge 1'; command trap 'eval "$C"' EXIT"#,
+        "builtin trap 'gh pr $(echo merge) 1' EXIT",
+        "trap -- 'gh pr merge 1' EXIT",
+        // Every program that may get a string counts, not just the nearest: here hyperfine runs
+        // it, and `nice`'s unknown flag may or may not take hyperfine as its value.
+        "caffeinate -i hyperfine echo 'gh pr merge 1'",
+        "nice --frob hyperfine echo 'gh pr merge 1'",
+        "nice ag --pager 'gh pr merge 1' x",
+        // A quoted `${…}` is one word only when it surely is: not `${!…}`, a nested expansion,
+        // or zsh's flags and `$=`.
+        r#"a=(pr merge); n='a[@]'; gh "${!n}" 1"#,
+        r#"set -- pr merge; n=@; gh "${!n}" 1"#,
+        r#"x='pr merge'; gh "${y:-$=x}" 1"#,
+        r#"x=$'pr\nmerge'; gh "${y:-${(f)x}}" 1"#,
+        // xargs and parallel fill in words wherever a wrapper may start them.
+        "nice parallel gh pr ::: merge",
+        "timeout 60 parallel -I @@ gh pr @@ 1 ::: merge",
+        "echo merge | nice xargs gh pr",
+        "echo merge | xargs -J % gh pr",
+        // eval and shells read their options first.
+        "eval -- 'gh pr merge 1'",
+        "bash -c -- 'gh pr merge 1'",
+        "bash -c -x 'gh pr merge 1'",
+        "sh -c -e 'gh pr merge 1'",
+        "bash --rcfile /dev/null -c 'gh pr merge 1'",
+        r#"F=-c; bash "$F" 'gh pr merge 1'"#,
+        // `env -S` splits its string into words env goes on reading.
+        "env -S 'gh pr' merge 1",
+        // Arithmetic, and the builtins that read a variable as a subscript, run what's in it.
+        "x='a[$(gh pr merge 1)]'; (( x ))",
+        "declare -i x='a[$(gh pr merge 1)]'",
+        "x='a[$(gh pr merge 1)]'; [[ x -eq 0 ]]",
+        r#"x='a[$(gh pr merge 1)]'; echo "${a[x]}""#,
+        "printf -v 'a[$(gh pr merge 1)]' %s x",
+        "read 'a[$(gh pr merge 1)]' <<< x",
+        "PS4='$(gh pr merge 1)'; set -x; true",
+        "x='a[$(gh pr merge 1)]'; arr[x]=1",
+        "x='a[$(gh pr merge 1)]'; arr[x]+=1",
+        // zsh reads a variable's value as a pattern, whose qualifier runs code.
+        "q='*(e:gh pr merge 1:)'; print -l $~q",
+        "q='*(e:gh pr merge 1:)'; print -l ${~q}",
+        "setopt globsubst; q='*(e:gh pr merge 1:)'; print -l $q",
+        "emulate sh -c 'print -l $q'",
+        // A script read from standard input, or from a file Trek can't see.
+        "bash /dev/stdin <<< 'gh pr merge 1'",
+        "source /dev/stdin <<< 'gh pr merge 1'",
+        "bash <(echo 'gh pr merge 1')",
+        "source =(print 'gh pr merge 1')",
+        // zsh's glob qualifier runs code for each file, and `fc -s` a command from history.
+        "ls *(e:'gh pr merge 1':)",
+        "fc -s",
+    ] {
+        denied("gh pr merge", line);
+    }
+    for line in ["nice parallel git {} ::: push", "env -S 'git -C .' push"] {
+        denied("git push", line);
+    }
+    // What each of those is close to, and runs nothing a deny names, still runs.
+    for line in [
+        "trap 'echo done' EXIT",
+        "trap -p",
+        "builtin trap -- 'rm -f /tmp/x' EXIT",
+        r#"gh pr view "${n}" 1"#,
+        r#"gh "${y:-pr}" view 1"#,
+        r#"a=(one two); echo "${a[@]}""#,
+        "nice parallel gh pr view ::: 1 2",
+        "echo 1 | nice xargs gh pr view",
+        "eval -- 'gh pr view 1'",
+        "bash -c -x 'gh pr view 1'",
+        "sh -c -e 'echo hi'",
+        "env -S 'gh pr' view 1",
+        "env -S 'A=1 B=2' gh pr view 1",
+        "x=$((1 + 2)); echo $x",
+        "declare -i n=5",
+        "a=(x y); echo ${a[1]}",
+        "ls ~/x; echo ~",
+        "[[ $x -eq 0 ]] && echo zero",
+        "bash /dev/stdin <<< 'gh pr view 1'",
+        "fc -l",
+        "caffeinate -i hyperfine 'gh pr view 1'",
+        r#"timeout 5 printf '%s\n' 'gh pr "$N" 1'"#,
+    ] {
+        passes("gh pr merge", line);
+    }
 }

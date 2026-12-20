@@ -551,9 +551,16 @@ fn joined_fit(pattern: &[String], words: &[Word], budget: &mut usize) -> Fit {
             return Fit::Maybe;
         }
         *budget -= 1;
+        // A word it fills in from its input (`parallel gh pr ::: merge`) could be any words.
         let text = words[start..]
             .iter()
-            .map(|w| w.text.as_str())
+            .map(|w| {
+                if w.filled_in {
+                    "$__FILLED_IN"
+                } else {
+                    w.text.as_str()
+                }
+            })
             .collect::<Vec<_>>()
             .join(" ");
         let line = shell::parse(&text);
@@ -597,9 +604,20 @@ fn program_starts(words: &[Word], wraps: bool, any_named: bool) -> Vec<usize> {
     }
     let (mut starts, _) = wrapped(words, &[0]);
     // What it runs may hand on to a program Trek doesn't know runs others (`nice lockf -k f git
-    // push`), so any later word that names a program may begin a command too. Only words that
-    // may be anything are held to the places above.
+    // push`), so any later word that names a program may begin a command too, and a wrapper's
+    // command may begin after it (`op run -- env -S '${X}' pr merge 1`), unless it's only the
+    // data of a program that runs nothing (`printf %s env …`). Only words that may be anything
+    // are held to the places above.
     if any_named {
+        let seeds: Vec<usize> = std::iter::once(0)
+            .chain((1..words.len()).filter(|&i| {
+                is_wrapper(&words[i])
+                    && !words[i].text.starts_with('-')
+                    && !shell::is_data(words, &starts, i)
+            }))
+            .collect();
+        let (more, _) = wrapped(words, &seeds);
+        starts.extend(more);
         starts.extend(
             (1..words.len())
                 .filter(|&i| words[i].names_program() && !words[i].text.starts_with('-')),
@@ -641,17 +659,23 @@ fn wrapped(words: &[Word], seeds: &[usize]) -> (std::collections::BTreeSet<usize
         let runs = inherited || shell::runs_strings(&name);
         let operands = shell::wrapper_operands(&name);
         let flags = !shell::NO_FLAGS.contains(&name.as_str());
-        // (word, operands passed, the word before was a flag)
-        let mut stack = vec![(at + 1, 0, false)];
-        while let Some((i, passed, after_flag)) = stack.pop() {
+        let mut stack = vec![(at + 1, 0, After::Word)];
+        while let Some((i, passed, after)) = stack.pop() {
             let Some(word) = words.get(i).filter(|_| i < all_from) else {
                 continue;
             };
-            if !seen.insert((i, passed, after_flag, operands, flags, runs)) {
+            if !seen.insert((i, passed, after, operands, flags, runs, name.clone())) {
                 continue;
             }
             if runs {
                 reach = reach.max(Some(i));
+            }
+            if after == After::Value {
+                match shape(word) {
+                    Shape::Many => all_from = i,
+                    _ => stack.push((i + 1, passed, After::Word)),
+                }
+                continue;
             }
             let mut start = |i: usize| {
                 starts.insert(i);
@@ -668,27 +692,38 @@ fn wrapped(words: &[Word], seeds: &[usize]) -> (std::collections::BTreeSet<usize
                         one_could_be("--", around)
                     };
                     if could_flag {
-                        stack.push((i + 1, passed, true));
+                        stack.push((i + 1, passed, After::Flag));
                     }
-                    if after_flag {
-                        stack.push((i + 1, passed, false));
+                    if after == After::Flag {
+                        stack.push((i + 1, passed, After::Word));
                     }
                     if passed < operands {
-                        stack.push((i + 1, passed + 1, false));
+                        stack.push((i + 1, passed + 1, After::Word));
                     } else {
                         start(i);
                     }
                 }
                 Shape::Known(text) => {
                     if text.starts_with('-') || (text.starts_with('+') && text.len() > 1) {
-                        stack.push((i + 1, passed, true));
+                        // A flag Trek knows takes a value or doesn't; any other may.
+                        let next = match shell::flag_takes_value(&name, text) {
+                            Some(true) => After::Value,
+                            Some(false) => After::Word,
+                            None => After::Flag,
+                        };
+                        stack.push((i + 1, passed, next));
                         continue;
                     }
-                    if after_flag || shell::is_assignment(text) {
-                        stack.push((i + 1, passed, false));
+                    let assignment = shell::is_assignment(text);
+                    if after == After::Flag || assignment {
+                        stack.push((i + 1, passed, After::Word));
+                    }
+                    // `env A=1 gh`: env and sudo read it as a variable, never as the command.
+                    if assignment && shell::assigns(&name) {
+                        continue;
                     }
                     if passed < operands {
-                        stack.push((i + 1, passed + 1, false));
+                        stack.push((i + 1, passed + 1, After::Word));
                     } else {
                         start(i);
                     }
@@ -701,6 +736,17 @@ fn wrapped(words: &[Word], seeds: &[usize]) -> (std::collections::BTreeSet<usize
         reach = Some(words.len() - 1);
     }
     (starts, reach)
+}
+
+/// What a wrapper's word follows, as [`wrapped`] reads them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum After {
+    /// A word that's no flag, or a flag that takes no value: it may be anything.
+    Word,
+    /// A flag that may take a value: it may be that value.
+    Flag,
+    /// A flag that takes a value: it's that value.
+    Value,
 }
 
 fn is_wrapper(word: &Word) -> bool {
