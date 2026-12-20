@@ -40,6 +40,9 @@ pub use agent::{AgentCall, AgentCallSlot};
 mod asks;
 // Which files of this computer each tab may show (`file:`), for every backend's navigation policy.
 mod file_gate;
+// WebKit's completion handlers kept for later, each answered even if it's let go of first.
+#[cfg(target_os = "macos")]
+pub(crate) mod owed;
 #[cfg(target_os = "macos")]
 mod passkeys;
 #[cfg(target_os = "macos")]
@@ -2284,6 +2287,10 @@ impl BrowserPanel {
         // Windows a quit closes the windows first).
         subscriptions.push(cx.on_app_quit(|this: &mut Self, cx| {
             this.save_now(cx);
+            // What pages still wait on (an `alert`, a permission) is answered "no" now, while
+            // WebKit is all there.
+            #[cfg(target_os = "macos")]
+            webkit::answer_everything();
             async {}
         }));
         subscriptions.push(cx.on_release(|this: &mut Self, cx| this.save_now(cx)));

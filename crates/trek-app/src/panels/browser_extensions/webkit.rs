@@ -11,6 +11,7 @@
 //! state is a thread local that no WebKit call is made while borrowing (a call can come back in).
 
 use super::{Extension, channel, compat, extensions_dir, manifest, registry, updates};
+use crate::panels::browser::owed::Owed;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
@@ -76,7 +77,13 @@ struct State {
     devtools: HashMap<String, Retained<WKWebView>>,
 }
 
-type NewTab = RcBlock<dyn Fn(*mut ProtocolObject<dyn WKWebExtensionTab>, *mut NSError)>;
+/// A `tabs.create` waiting for its tab: let go of first (Trek exiting), it gets none.
+type NewTab = Owed<NewTabFn>;
+type NewTabFn = dyn Fn(*mut ProtocolObject<dyn WKWebExtensionTab>, *mut NSError);
+
+fn no_tab(done: &DynBlock<NewTabFn>) {
+    done.call((std::ptr::null_mut(), std::ptr::null_mut()));
+}
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -1024,7 +1031,14 @@ pub struct Prompt {
     pub asks: Vec<String>,
 }
 
-type Answer<T> = RcBlock<dyn Fn(NonNull<NSSet<T>>, *mut NSDate)>;
+/// WebKit's handler for a permission prompt: let go of unanswered (Trek exiting), it allows
+/// nothing (`none_allowed`).
+type Answer<T> = Owed<dyn Fn(NonNull<NSSet<T>>, *mut NSDate)>;
+
+fn none_allowed<T: objc2::Message>(done: &DynBlock<dyn Fn(NonNull<NSSet<T>>, *mut NSDate)>) {
+    let none = NSSet::<T>::new();
+    done.call((NonNull::from(&*none), std::ptr::null_mut()));
+}
 
 enum Reply {
     Permissions(
@@ -1101,16 +1115,17 @@ pub fn answer(id: u64, allow: bool) {
     .flatten() else {
         return;
     };
+    let Pending { ext, reply, .. } = pending;
     let mut allowed: Vec<String> = vec![];
     let mut sites: Vec<String> = vec![];
-    match &pending.reply {
+    match reply {
         Reply::Host(host, done) => {
             if let Some(done) = done.take() {
                 // Kept first: what it starts may ask WebKit for this extension again.
                 if allow {
                     registry::update(&extensions_dir(), |all| {
-                        if let Some(e) = all.iter_mut().find(|e| e.id == pending.ext)
-                            && !e.allowed_hosts.contains(host)
+                        if let Some(e) = all.iter_mut().find(|e| e.id == ext)
+                            && !e.allowed_hosts.contains(&host)
                         {
                             e.allowed_hosts.push(host.clone());
                         }
@@ -1120,29 +1135,32 @@ pub fn answer(id: u64, allow: bool) {
             }
         }
         Reply::Permissions(done, asked) => {
-            let given = if allow { asked.clone() } else { NSSet::new() };
+            let given = if allow { asked } else { NSSet::new() };
             allowed.extend(given.iter().map(|p| p.to_string()));
-            done.call((NonNull::from(&*given), std::ptr::null_mut()));
+            done.pay()
+                .call((NonNull::from(&*given), std::ptr::null_mut()));
         }
         Reply::Urls(done, asked) => {
-            let given = if allow { asked.clone() } else { NSSet::new() };
+            let given = if allow { asked } else { NSSet::new() };
             for url in given.iter() {
                 if let (Some(scheme), Some(host)) = (url.scheme(), url.host()) {
                     sites.push(format!("{scheme}://{host}/*"));
                 }
             }
-            done.call((NonNull::from(&*given), std::ptr::null_mut()));
+            done.pay()
+                .call((NonNull::from(&*given), std::ptr::null_mut()));
         }
         Reply::Patterns(done, asked) => {
-            let given = if allow { asked.clone() } else { NSSet::new() };
+            let given = if allow { asked } else { NSSet::new() };
             // SAFETY: main thread, live patterns.
             sites.extend(given.iter().map(|m| unsafe { m.string() }.to_string()));
-            done.call((NonNull::from(&*given), std::ptr::null_mut()));
+            done.pay()
+                .call((NonNull::from(&*given), std::ptr::null_mut()));
         }
     }
     if !allowed.is_empty() || !sites.is_empty() {
         registry::update(&extensions_dir(), |all| {
-            if let Some(e) = all.iter_mut().find(|e| e.id == pending.ext) {
+            if let Some(e) = all.iter_mut().find(|e| e.id == ext) {
                 for p in allowed {
                     if !e.allowed.contains(&p) {
                         e.allowed.push(p);
@@ -1249,11 +1267,11 @@ pub fn sync_tabs(
     })
     .unwrap_or_default();
     for (done, _) in late {
-        done.call((std::ptr::null_mut(), std::ptr::null_mut()));
+        no_tab(&done.pay());
     }
     for (done, tab) in waiting.into_iter().zip(&opened) {
         let tab: &ProtocolObject<dyn WKWebExtensionTab> = ProtocolObject::from_ref(&**tab);
-        done.call((
+        done.pay().call((
             (tab as *const ProtocolObject<dyn WKWebExtensionTab>).cast_mut(),
             std::ptr::null_mut(),
         ));
@@ -1627,7 +1645,8 @@ define_class!(
             if tab {
                 // The tab, once the Browser has made it (`sync_tabs`): an extension that opens a
                 // sign-in page waits for that tab's updates by its id.
-                with(|s| s.new_tabs.push((done.copy(), Instant::now())));
+                let done = Owed::new(done.copy(), no_tab);
+                with(|s| s.new_tabs.push((done, Instant::now())));
             } else {
                 done.call((std::ptr::null_mut(), std::ptr::null_mut()));
             }
@@ -1681,7 +1700,7 @@ define_class!(
                 asked,
                 vec![],
                 Reply::Permissions(
-                    done.copy(),
+                    Owed::new(done.copy(), none_allowed),
                     NSSet::from_retained_slice(&permissions.to_vec()),
                 ),
             );
@@ -1704,7 +1723,10 @@ define_class!(
                 context,
                 vec![],
                 hosts,
-                Reply::Urls(done.copy(), NSSet::from_retained_slice(&urls.to_vec())),
+                Reply::Urls(
+                    Owed::new(done.copy(), none_allowed),
+                    NSSet::from_retained_slice(&urls.to_vec()),
+                ),
             );
         }
 
@@ -1726,7 +1748,10 @@ define_class!(
                 context,
                 vec![],
                 hosts,
-                Reply::Patterns(done.copy(), NSSet::from_retained_slice(&patterns.to_vec())),
+                Reply::Patterns(
+                    Owed::new(done.copy(), none_allowed),
+                    NSSet::from_retained_slice(&patterns.to_vec()),
+                ),
             );
         }
 

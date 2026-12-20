@@ -8,6 +8,7 @@
 
 use super::bridge::{self, Notice};
 use super::webkit;
+use crate::panels::browser::owed::Owed;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
@@ -178,13 +179,18 @@ pub fn send(
 ) {
     let message = to_json(message);
     let app = app.map(|a| a.to_string()).unwrap_or_default();
-    let reply = reply.copy();
-    let answer = move |result: Result<Value, String>| match result {
-        Ok(v) => match from_json(&v) {
+    // Kept until the host answers, maybe in `State::waiting`: let go of first (Trek exiting), the
+    // extension's call fails, as WebKit needs.
+    let reply = Owed::new(reply.copy(), |reply| {
+        let e = ns_error("Trek closed before the program answered.");
+        reply.call((std::ptr::null_mut(), Retained::as_ptr(&e).cast_mut()));
+    });
+    let answer = move |result: Result<Value, String>| match (reply.pay(), result) {
+        (reply, Ok(v)) => match from_json(&v) {
             Some(o) => reply.call((Retained::as_ptr(&o).cast_mut(), std::ptr::null_mut())),
             None => reply.call((std::ptr::null_mut(), std::ptr::null_mut())),
         },
-        Err(e) => reply.call((
+        (reply, Err(e)) => reply.call((
             std::ptr::null_mut(),
             Retained::as_ptr(&ns_error(&e)).cast_mut(),
         )),
@@ -256,11 +262,15 @@ pub fn connect(
         }
     };
     // WebKit waits for the answer before the port is open: answered once the user has.
-    let done = std::rc::Rc::new(RefCell::new(Some(done.copy())));
+    let done = Owed::new(done.copy(), |done| {
+        let e = ns_error("Trek closed before the program started.");
+        done.call((Retained::as_ptr(&e).cast_mut(),));
+    });
+    let done = std::rc::Rc::new(RefCell::new(Some(done)));
     let open = {
         let (done, port, host, id) = (done.clone(), port.clone(), host.clone(), id.clone());
         move || {
-            let Some(done) = done.borrow_mut().take() else {
+            let Some(done) = done.borrow_mut().take().map(Owed::pay) else {
                 return;
             };
             match bridge::start(&host, &id) {
@@ -308,7 +318,7 @@ pub fn connect(
         }
     };
     let denied = move || {
-        if let Some(done) = done.borrow_mut().take() {
+        if let Some(done) = done.borrow_mut().take().map(Owed::pay) {
             let e = ns_error("The user didn't allow it to start that program.");
             done.call((Retained::as_ptr(&e).cast_mut(),));
         }
