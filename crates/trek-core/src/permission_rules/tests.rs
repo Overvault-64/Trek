@@ -2564,6 +2564,27 @@ fn lines_a_third_security_review_ran_stay_refused() {
     }
 }
 
+/// `command -v` and `command -V` only look a name up, in bash and zsh: a `printf -v` after them
+/// stores nothing. Without them `command` runs it. (From CodeRabbit's review of the fourth round.)
+#[test]
+fn command_v_only_looks_a_name_up() {
+    for line in [
+        "command -v printf -v 'a[$(gh pr merge 1)]'",
+        "command -V printf %d 'path[$(gh pr merge 1)]'",
+    ] {
+        passes("gh pr merge", line);
+    }
+    for line in [
+        "command printf -v 'a[$(gh pr merge 1)]'",
+        "command -p printf -v 'a[$(gh pr merge 1)]'",
+        "command -- printf -v 'a[$(gh pr merge 1)]'",
+        "exec printf -v 'a[$(gh pr merge 1)]'",
+        "command -v x; command printf -v 'a[$(gh pr merge 1)]'",
+    ] {
+        denied("gh pr merge", line);
+    }
+}
+
 #[test]
 fn lines_a_fourth_security_review_ran_stay_refused() {
     let mut missed = Vec::new();

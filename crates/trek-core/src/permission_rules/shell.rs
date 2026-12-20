@@ -597,12 +597,21 @@ fn stores_held(part: &Part, seen: &Seen, decodes: bool) -> bool {
 /// Where the command is in `words`: past `builtin` and `command`, and zsh's precommand modifiers,
 /// which run a builtin as well (`noglob let …`, `repeat 1 printf …`, and `exec printf …`): `noglob`,
 /// `nocorrect`, `-`, `exec` and `command` with their flags (`exec -a name`), and `repeat N`.
+/// `command -v` and `command -V` only look a name up, in bash and zsh: the command is then
+/// `command` itself, as [`follow`] reads it.
 fn after_builtin(words: &[Word]) -> usize {
     let mut i = 0;
     while let Some(word) = words.get(i).filter(|w| w.kind == WordKind::Fixed) {
         match word.text.as_str() {
             "builtin" | "noglob" | "nocorrect" | "-" => i += 1,
             "repeat" => i += 2,
+            "command"
+                if words
+                    .get(i + 1)
+                    .is_some_and(|w| w.known() && matches!(w.text.as_str(), "-v" | "-V")) =>
+            {
+                break;
+            }
             "command" | "exec" => {
                 i += 1;
                 while let Some(flag) = words
