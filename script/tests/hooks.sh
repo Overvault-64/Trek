@@ -206,7 +206,8 @@ print(",".join(module.failed_targets(sys.stdin.read())))' "$ROOT/.agents/skills/
   same "every failed test file of a run that went on" "$(printf '%s\n' "test result: FAILED." "" "error: 2 targets failed:" '    `-p one --test first`' '    `-p two --lib`' | targets)" "-p one --test first,-p two --lib"
   same "the only one" "$(printf '%s\n' 'error: test failed, to rerun pass `-p one --lib`' | targets)" "-p one --lib"
   same "none in a build error" "$(printf '%s\n' 'error[E0425]: cannot find value `x`' 'error: could not compile `one`' | targets)" ""
-  has "check runs every test file" "$(grep -c -- '"test", "--locked", "--workspace", "--no-fail-fast"' "$ROOT/.agents/skills/verify-trek/scripts/trek-dev")" 1
+  has "check runs every test file" "$(grep -c -- '"test", "--locked", \*chosen, "--no-fail-fast"' "$ROOT/.agents/skills/verify-trek/scripts/trek-dev")" 1
+  has "and every crate when it runs them all" "$(grep -c -- 'chosen = \["--workspace"\] if scope\["full"\]' "$ROOT/.agents/skills/verify-trek/scripts/trek-dev")" 1
 fi
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
