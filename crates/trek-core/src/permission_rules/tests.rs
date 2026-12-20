@@ -923,6 +923,141 @@ fn a_quoted_expansion_is_one_word_known_by_its_ends() {
     );
 }
 
+/// zsh's `for x (…) cmd` runs `cmd` right after the bracket. A bracket in quotes neither opens
+/// nor closes it, and one that never closes leaves the line unread.
+#[test]
+fn a_bracket_in_quotes_neither_opens_nor_closes_a_for_list() {
+    for line in [
+        r#"for x ("(") gh pr merge 1"#,
+        r#"for x (")") gh pr merge 1"#,
+        r#"for x ('(' a) gh pr merge 1"#,
+        r#"for x (\( a) gh pr merge 1"#,
+        r#"for x ("$(echo "(")") gh pr merge 1"#,
+        "for x (a b gh pr merge 1",
+        // bash's list in quotes: a `;` in them doesn't end it.
+        r#"for x in "a;'"; do gh pr merge 1; done; echo "'" '"'"#,
+        r#"for x in 'a;b'; do gh pr merge "$x"; done"#,
+    ] {
+        denied("gh pr merge", line);
+    }
+    for line in [
+        r#"for x ("(" ")") gh pr view 1"#,
+        r#"for x in "a;b" 'c;d'; do gh pr view "$x"; done"#,
+        r#"for x in a\;b; do gh pr view "$x"; done"#,
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+/// With a replace string xargs puts what it reads only there (`xargs -I{} gh pr view {}`), unless
+/// a count flag (`-n`, `-L`) has it add what it reads at the end again, as GNU xargs then does.
+#[test]
+fn xargs_with_a_replace_string_adds_nothing_at_the_end() {
+    for line in [
+        "xargs -I{} gh pr view",
+        "xargs -I {} gh pr view 7",
+        "xargs -0 -I {} gh pr view 7",
+        "xargs -0rtI{} gh pr view 7",
+        "xargs -P 4 -I % gh pr view 7",
+        "xargs --replace=% -- gh pr view 7",
+        "xargs -J % gh pr view 7",
+    ] {
+        passes("gh pr view 42", line);
+    }
+    for line in [
+        "xargs gh pr view",
+        "xargs -0 gh pr view",
+        "xargs -I{} gh pr view {}",
+        "xargs -I{} gh pr view 4{}",
+        "xargs -I{} -n1 gh pr view",
+        "xargs -n 1 -I{} gh pr view",
+        "xargs -L1 -I{} gh pr view",
+        "xargs -0I{} -tn1 gh pr view",
+        "xargs -I{} --max-args=1 gh pr view",
+        "xargs -I{} --max-lines gh pr view",
+        // Flags it doesn't know may take the next word, or not.
+        "xargs -I{} -q gh pr view",
+        "xargs -I{} --frob gh pr view",
+        "xargs -I{} - gh pr view",
+    ] {
+        denied("gh pr view 42", line);
+    }
+    for line in [
+        "xargs -I{} gh pr {}",
+        "xargs -I % gh pr % 1",
+        // Replace strings set in a cluster of flags, or past a flag it doesn't know.
+        "xargs -0rtI{} gh pr {}",
+        "xargs -0J% gh pr % 1",
+        "xargs -ifoo gh pr foo",
+        "xargs -i gh pr {}",
+        "xargs -q -I{} gh pr {}",
+        "xargs --frob x -I % gh pr %",
+        r#"xargs "$F" -I % gh pr %"#,
+    ] {
+        denied("gh pr merge", line);
+    }
+}
+
+/// A string needs no space to be a command line only among the words of a wrapper that surely
+/// runs strings (`sudo -s '$X'`). Where a word only names one, as another program's argument
+/// (`rg -n sudo`), a string is read as a command line only if it has a space or `;|&` in it,
+/// as before; and code for an interpreter that may not run (`printf %s python3 -c "$x"`) can't
+/// refuse the line by itself.
+#[test]
+fn a_word_that_only_names_a_wrapper_or_interpreter_runs_nothing_for_sure() {
+    for line in [
+        r#"timeout 30 printf %s env '$label'"#,
+        r#"timeout 60 rg -n sudo -g '*.rs' src"#,
+        r#"timeout 60 rg -n -e env -e '$HOME' src"#,
+        r#"timeout 30 printf %s python3 -c "$label""#,
+        r#"timeout 30 echo python3 -c "$(cat code.py)""#,
+    ] {
+        passes("gh pr merge", line);
+    }
+    for line in [
+        r#"timeout 5 sudo -s '$X'"#,
+        r#"nice -n 5 env -S'$X'"#,
+        r#"nice foo sudo -s 'gh pr merge 1'"#,
+        r#"nice foo sudo -s 'eval "$x"; true'"#,
+        r#"timeout 30 python3 -c "$code""#,
+        r#"nice -n 5 timeout 30 python3 -c "$code""#,
+        r#"timeout $T python3 -c "$code""#,
+        r#"timeout 30 python3 -c 'import os; os.system("gh pr merge 1")'"#,
+        r#"timeout 30 printf %s python3 -c 'os.system("gh pr merge 1")'"#,
+    ] {
+        denied("gh pr merge", line);
+    }
+}
+
+/// A one-word expansion can only be a deny's word, wildcards and all, if it could start and end
+/// the way it does: `"log-$id"` isn't `vi?w`, and `"docs/$id"` isn't `42`.
+#[test]
+fn a_one_word_expansion_is_ruled_out_by_its_ends() {
+    passes("gh pr vi?w", r#"gh pr "log-$id""#);
+    passes("gh pr *ew", r#"gh pr "$x-list""#);
+    denied("gh pr vi?w", r#"gh pr "vi$x""#);
+    denied("gh pr *ew", r#"gh pr "$x-view""#);
+    denied("gh pr m*", r#"gh pr "$x""#);
+    denied("gh pr m*e", r#"gh pr "me$x""#);
+    // Where it stands, it can still rule the line out, though the known words fit by themselves.
+    passes("gh pr view", r#"gh "topic-$id" pr view"#);
+    passes("gh pr view", r#"gh "topic-$id" pr view 7"#);
+    denied("gh pr view", r#"gh "$id" pr view"#);
+    denied("gh pr view", r#"gh pr view "$id""#);
+    denied("gh pr view", r#"gh -R "$r" pr view 7"#);
+    // And among a deny's words that come in any order after the subcommands.
+    passes("gh pr view 42", r#"gh pr view "docs/$id""#);
+    passes("docker rm", r#"docker logs "app-$x""#);
+    // docker's words count in any order: `"$t"` could be `rm`.
+    denied("docker rm", r#"docker logs --since "$t" app"#);
+    denied("gh pr view 42", r#"gh pr view "$id""#);
+    denied("gh pr view 42", r#"gh pr view "4$x""#);
+    denied("gh pr view 42", "gh pr view $id");
+    denied("docker rm", r#"docker "$c" rm x"#);
+    denied("docker rm", r#"docker container "r$x" app"#);
+    denied("docker rm", "docker container $X app");
+}
+
 /// Lines built to make the matcher try every reading are still decided, and quickly.
 #[test]
 fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {

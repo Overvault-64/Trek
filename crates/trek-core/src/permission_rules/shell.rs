@@ -655,7 +655,8 @@ impl Parser<'_> {
                     if c == ';' || c == '\n' {
                         break;
                     }
-                    if c == '$' || c == '`' {
+                    // Quotes and substitutions read whole: `for x in "a;b"`, `for x in $(…)`.
+                    if matches!(c, '$' | '`' | '\'' | '"' | '\\') {
                         let _ = self.word();
                         continue;
                     }
@@ -673,12 +674,14 @@ impl Parser<'_> {
         cur.words.push(word);
     }
 
-    /// Past the brackets that open here, and what's between them, substitutions read.
+    /// Past the brackets that open here, and what's between them, quotes and substitutions read
+    /// whole: a bracket in quotes (`for x ("(") …`) neither opens nor closes one. One that never
+    /// closes leaves the line unread.
     fn skip_brackets(&mut self) {
         let mut depth = 0usize;
         while let Some(c) = self.peek(0) {
             match c {
-                '$' | '`' => {
+                '$' | '`' | '\'' | '"' | '\\' => {
                     let _ = self.word();
                     continue;
                 }
@@ -694,6 +697,7 @@ impl Parser<'_> {
             }
             self.pos += 1;
         }
+        self.fail("A bracket never closes.");
     }
 
     fn finish(&mut self, cur: &mut Part) {
@@ -1509,7 +1513,7 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                     .get(1)
                     .is_some_and(|w| w.text == "-v" || w.text == "-V");
             if let Some((_, flags)) = interpreter {
-                follow_interpreter(&mut part, flags, out);
+                follow_interpreter(&mut part, flags, out, false);
             } else if WRAPPERS.contains(&other) && !asks_only {
                 part.wraps_from = Some(1);
                 match other {
@@ -1522,14 +1526,19 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                 // words that may, and only among that wrapper's own words (`sudo -s '…'`, `env
                 // -S '…'`): under `timeout 30 gh api x --jq '.a | .b'` or `sudo gh api x --jq
                 // '.a | .b'` it's only gh's argument, read as commands just in case.
+                // Where this wrapper, or one it surely wraps, may run its command and strings
+                // (`sudo -s '…'`); and how far a string may still run under a word that only
+                // names such a wrapper (`nice foo sudo -s 'a; b'`, `rg -n sudo -g '*.rs'`).
+                let (sure_starts, sure_to) = super::wrapped(&part.words, &[0]);
                 let runs_to = super::string_reach(&part.words);
                 let tail = part.words[1..].to_vec();
                 for start in 0..tail.len() {
                     let word = &tail[start];
                     let name = program_name(&word.text);
                     let runs_strings = runs_to.is_some_and(|to| start < to);
-                    // Where it runs, a string needs no space to be a command line: `su -c '$X'`.
-                    let line_in_it: &[char] = if runs_strings {
+                    // Where it surely runs, a string needs no space to be a command line: `su -c
+                    // '$X'`. Under a word that only names a wrapper, it's read as before.
+                    let line_in_it: &[char] = if sure_to.is_some_and(|to| start < to) {
                         &[
                             ' ', '\t', '\n', ';', '|', '&', '$', '`', '(', ')', '<', '>', '\'',
                             '"', '\\', '*', '?', '[', '{',
@@ -1546,7 +1555,9 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                         follow(inner, out, depth + 1);
                         break;
                     }
-                    // `timeout 30 python3 -c '…'`: the code is this part's to look in.
+                    // `timeout 30 python3 -c '…'`: the code is this part's to look in. Where the
+                    // name may only be another program's argument (`timeout 5 printf %s python3
+                    // -c "$x"`), code Trek can't read may not run at all.
                     let interpreter = INTERPRETERS.iter().find(|(n, _)| {
                         *n == name || (*n == "python" && name.starts_with("python"))
                     });
@@ -1556,7 +1567,8 @@ fn follow(mut part: Part, out: &mut Line, depth: usize) {
                             stdin: part.stdin.clone(),
                             ..Part::default()
                         };
-                        follow_interpreter(&mut inner, flags, out);
+                        let guessed = !sure_starts.contains(&(start + 1));
+                        follow_interpreter(&mut inner, flags, out, guessed);
                         if let Some(code) = inner.code {
                             part.code = Some(match part.code.take() {
                                 Some(earlier) => format!("{earlier}\n{code}"),
@@ -1653,8 +1665,9 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
     out.parts.push(part);
 }
 
-/// `python -c '…'`: code a deny can look in, and an opaque line if it's only known when it runs.
-fn follow_interpreter(part: &mut Part, flags: &[&str], out: &mut Line) {
+/// `python -c '…'`: code a deny can look in, and an opaque line if it's only known when it runs
+/// (`guessed`: if this may not be the interpreter running at all).
+fn follow_interpreter(part: &mut Part, flags: &[&str], out: &mut Line, guessed: bool) {
     let code = part
         .words
         .iter()
@@ -1665,46 +1678,106 @@ fn follow_interpreter(part: &mut Part, flags: &[&str], out: &mut Line) {
         if code.kind == WordKind::Fixed {
             part.code = Some(code.text.clone());
         } else {
-            out.not_read("It runs text only known when it runs.", false);
+            out.not_read("It runs text only known when it runs.", guessed);
         }
     }
 }
 
 /// xargs puts the words it reads where its replace string is (`-I{}`), or else after the
-/// command's own. Its flags come before the command, so the search stops at the first word that
-/// can't be a flag or a flag's value.
+/// command's own.
 fn fill_xargs(part: &mut Part) {
-    part.more_from_input = true;
-    let mut replace = None;
-    let mut after_flag = false;
-    for (i, word) in part.words.iter().enumerate().skip(1) {
-        let text = word.text.as_str();
-        let found = match text {
-            "-I" | "-J" => part
-                .words
-                .get(i + 1)
-                .map(|value| (value.text.clone(), i + 2)),
-            "-i" | "--replace" => Some(("{}".to_string(), i + 1)),
-            _ => ["-I", "-J", "-i", "--replace="]
-                .iter()
-                .find_map(|flag| text.strip_prefix(flag))
-                .map(|value| (value.to_string(), i + 1)),
-        };
-        if found.is_some() {
-            replace = found;
-            break;
-        }
-        let flag = text.starts_with('-');
-        if !flag && !after_flag {
-            break;
-        }
-        after_flag = flag;
-    }
-    if let Some((replace, from)) = replace.filter(|(r, _)| !r.is_empty()) {
+    let (replaces, only_there) = xargs_flags(&part.words);
+    part.more_from_input = !only_there;
+    for (replace, from) in replaces {
         for word in part.words.iter_mut().skip(from) {
             word.filled_in |= word.text.contains(&replace);
         }
     }
+}
+
+/// xargs's own flags, read as GNU and BSD xargs read them, up to its command: the replace strings
+/// they set (`-I{}`, `-J %`, `-0rtI%`, `-i`, `--replace=%`), each with the word after it, and
+/// whether what it reads surely goes only there. A count (`-n`, `-L`, `-l`, `--max-args`,
+/// `--max-lines`) has GNU xargs add it at the end again. A flag it doesn't know could take the
+/// next word or not: past one nothing is sure, and the search for replace strings goes on as if
+/// the next word were its value.
+fn xargs_flags(words: &[Word]) -> (Vec<(String, usize)>, bool) {
+    // Short flags that take a value, written on them or as the next word; that may carry one
+    // written on them; that take none.
+    const VALUE: &str = "adEIJLnPRSs";
+    const MAYBE_VALUE: &str = "eil";
+    const NONE: &str = "0oprtx";
+    const COUNTS: &str = "nLl";
+    let mut replaces = vec![];
+    let mut sure = true;
+    // The word at `i` may be the value of a flag it doesn't know.
+    let mut maybe_value = false;
+    let mut i = 1;
+    while let Some(word) = words.get(i) {
+        let text = word.text.as_str();
+        let after_unknown = std::mem::take(&mut maybe_value);
+        if word.kind != WordKind::Fixed {
+            // A flag, a flag's value or the command: only known when it runs.
+            sure = false;
+            maybe_value = true;
+        } else if text == "--" {
+            break;
+        } else if let Some(long) = text.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            match name {
+                "replace" => replaces.push((value.unwrap_or("{}").to_string(), i + 1)),
+                "max-args" | "max-lines" => sure = false,
+                "null" | "verbose" | "interactive" | "exit" | "no-run-if-empty" | "open-tty"
+                | "show-limits" | "eof" => {}
+                "arg-file" | "delimiter" | "max-procs" | "max-chars" | "process-slot-var" => {
+                    i += usize::from(value.is_none());
+                }
+                _ => {
+                    sure = false;
+                    maybe_value = value.is_none();
+                }
+            }
+        } else if let Some(cluster) = text.strip_prefix('-').filter(|c| !c.is_empty()) {
+            for (at, letter) in cluster.char_indices() {
+                let rest = &cluster[at + letter.len_utf8()..];
+                if VALUE.contains(letter) || MAYBE_VALUE.contains(letter) {
+                    sure &= !COUNTS.contains(letter);
+                    let next = VALUE.contains(letter) && rest.is_empty();
+                    let value = if next {
+                        words.get(i + 1).map(|w| w.text.as_str())
+                    } else {
+                        Some(rest)
+                    };
+                    let value = match (letter, value) {
+                        ('i', Some("")) => Some("{}"),
+                        ('I' | 'J' | 'i', value) => value,
+                        _ => None,
+                    };
+                    if let Some(value) = value {
+                        replaces.push((value.to_string(), i + 1 + usize::from(next)));
+                    }
+                    i += usize::from(next);
+                    break;
+                }
+                if !NONE.contains(letter) {
+                    // It may take the rest of the word, or the next one.
+                    sure = false;
+                    maybe_value = true;
+                }
+            }
+        } else if !after_unknown {
+            // The command's first word (or `-`, which no xargs reads as a flag).
+            sure &= text != "-";
+            break;
+        }
+        i += 1;
+    }
+    replaces.retain(|(replace, _)| !replace.is_empty());
+    let only_there = sure && !replaces.is_empty();
+    (replaces, only_there)
 }
 
 /// GNU parallel puts its inputs (from `:::` on, or read) where `{}`, `{.}`… are, or else last.

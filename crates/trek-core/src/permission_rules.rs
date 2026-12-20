@@ -730,14 +730,19 @@ fn shape(word: &Word) -> Shape<'_> {
 
 /// Whether a one-word expansion could be `want` (a deny's word, maybe with `*` or `?`).
 fn one_could_be(want: &str, around: &shell::Around) -> bool {
-    if want.contains(['*', '?']) {
-        return true;
-    }
     let (want, before, after) = (
         want.to_lowercase(),
         around.before.to_lowercase(),
         around.after.to_lowercase(),
     );
+    if want.contains(['*', '?']) {
+        // A word both starts with the pattern's text before its first wildcard and with
+        // `before`, so one of them starts the other; and the same at the end.
+        let head = &want[..want.find(['*', '?']).unwrap_or(want.len())];
+        let tail = &want[want.rfind(['*', '?']).map_or(0, |at| at + 1)..];
+        return (head.starts_with(&before) || before.starts_with(head))
+            && (tail.ends_with(&after) || after.ends_with(tail));
+    }
     want.len() >= before.len() + after.len() && want.starts_with(&before) && want.ends_with(&after)
 }
 
@@ -777,16 +782,20 @@ const SUBCOMMANDS: &[(&str, usize, &[&str])] = &[
 
 /// The rest of a deny's words against the rest of a command's, for `program`'s subcommands
 /// (`None`: in any order). A word that isn't known yet could be any it might hold: then it's
-/// `Maybe`, unless the known words fit by themselves.
+/// `Maybe`, unless the known words fit by themselves, or `No` if nothing it could hold fits.
 fn rest_fit(program: Option<&str>, pattern: &[String], words: &[Word]) -> Fit {
     let known: Vec<Word> = words
         .iter()
         .filter(|w| matches!(shape(w), Shape::Known(_)))
         .cloned()
         .collect();
-    if words_fit(program, pattern, &known) {
+    // Unknown words where they stand can still rule it out: `gh "topic-$id" pr view` isn't `gh
+    // pr view`, though `pr view` is among its words.
+    if known.len() < words.len() && !words_fit(program, pattern, words) {
+        Fit::No
+    } else if words_fit(program, pattern, &known) {
         Fit::Yes
-    } else if known.len() < words.len() && words_fit(program, pattern, words) {
+    } else if known.len() < words.len() {
         Fit::Maybe
     } else {
         Fit::No
@@ -877,14 +886,28 @@ fn loose_fit(pattern: &[String], tail: &[Word], all: &[Word]) -> bool {
     let unknown = |words: &[Word]| words.iter().any(|w| !matches!(shape(w), Shape::Known(_)));
     let (flags, plain): (Vec<&String>, Vec<&String>) =
         pattern.iter().partition(|p| p.starts_with('-'));
-    let plain_fit = plain.is_empty() || unknown(tail) || {
-        let mut rest = tail.iter().filter(|w| !w.text.starts_with('-'));
-        plain.iter().all(|p| {
-            let p = p.to_lowercase();
-            rest.any(|w| glob(&p, &w.text.to_lowercase()))
-        })
-    };
-    plain_fit && (unknown(all) || flags.iter().all(|flag| flag_present(flag, all)))
+    let plain: Vec<String> = plain.iter().map(|p| p.to_lowercase()).collect();
+    // Each in turn at the first word that could be it: a word that may be several could be all
+    // that are left, and one that's one word only one whose ends it has (`"docs/$id"` isn't
+    // `42`).
+    let mut wanted = plain.iter().peekable();
+    for word in tail {
+        let Some(want) = wanted.peek() else {
+            break;
+        };
+        let fits = match shape(word) {
+            Shape::Many => {
+                wanted.by_ref().for_each(drop);
+                break;
+            }
+            Shape::One(around) => !around.before.starts_with('-') && one_could_be(want, around),
+            Shape::Known(text) => !text.starts_with('-') && glob(want, &text.to_lowercase()),
+        };
+        if fits {
+            wanted.next();
+        }
+    }
+    wanted.peek().is_none() && (unknown(all) || flags.iter().all(|flag| flag_present(flag, all)))
 }
 
 /// Whether the command has `flag`, the way tools read flags: short ones cluster (`-rf` is `-f
