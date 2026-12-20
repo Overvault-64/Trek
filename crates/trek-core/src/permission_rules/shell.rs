@@ -298,13 +298,34 @@ fn sets_glob_subst(part: &Part) -> bool {
         "setopt" | "unsetopt" => rest
             .iter()
             .any(|w| w.kind != WordKind::Fixed || names_it(w)),
-        // Their options, up to `--` or the first operand: `set -- GLOB_SUBST` only sets `$1`.
+        // Their options, up to `--` or the first operand: `set -- GLOB_SUBST` only sets `$1`. A
+        // word only known when it runs may be one (`set "$O" globsubst`, `O=-oglobsubst`),
+        // unless it starts with written text (`"x$y"`) or ends in a path (`"$S/x.zsh"`). For
+        // `zsh`, only where the code Trek reads after it (see [`follow_shell`]) expands
+        // something: `GLOB_SUBST` reads what a `$…` or a backtick gives as a pattern.
         "set" | "zsh" => {
+            let zsh = program_name(&program.text) == "zsh";
             let mut i = 0;
             while let Some(word) = rest.get(i) {
                 let text = word.text.as_str();
+                if word.kind != WordKind::Fixed || word.filled_in {
+                    let operand = word.kind == WordKind::Dynamic
+                        && !word.filled_in
+                        && word.one_word.as_ref().is_some_and(|around| {
+                            around.after.contains(['/', '\\'])
+                                || around
+                                    .before
+                                    .chars()
+                                    .next()
+                                    .is_some_and(|c| c != '-' && c != '+')
+                        });
+                    let expands = |w: &Word| w.text.contains(['$', '`']);
+                    let code_expands = rest[i + 1..].iter().any(expands)
+                        || part.stdin.as_ref().is_some_and(expands);
+                    return !operand && (!zsh || code_expands);
+                }
                 let option = text.starts_with(['-', '+']) && !matches!(text, "--" | "-");
-                if word.kind != WordKind::Fixed || !option {
+                if !option {
                     return false;
                 }
                 if names_it(word) {
@@ -654,8 +675,13 @@ fn evaluates(words: &[Word]) -> bool {
                     )
                 })
         }
-        // bash's `test -v 'a[$(…)]'` evaluates the subscript; the rest takes only numbers.
-        "test" | "[" => rest.iter().any(|w| matches!(w.text.as_str(), "-v" | "-R")),
+        // bash's `test -v 'a[$(…)]'` evaluates the subscript; the rest takes only numbers. A word
+        // only known when it runs may be `-v` (`V=-v; test "$V" 'a[…]'`), where the word after
+        // it may be a name with a subscript.
+        "test" | "[" => rest.iter().enumerate().any(|(i, w)| {
+            matches!(w.text.as_str(), "-v" | "-R")
+                || (!w.known() && rest.get(i + 1).is_some_and(unread))
+        }),
         name => EVALUATORS.contains(&name),
     }
 }
@@ -2482,6 +2508,11 @@ const NARROW: &[char] = &[' ', '\t', '\n', ';', '|', '&'];
 
 /// Add `part` to `out`, with the commands it runs inside it.
 fn follow(mut part: Part, out: &mut Line, depth: usize) {
+    // `git bisect run git bisect run …`, `xargs xargs …`: each runs the next.
+    if depth > MAX_DEPTH {
+        out.not_read("It nests commands too deeply to follow.", part.guessed);
+        return;
+    }
     let Some(name) = part.program() else {
         out.parts.push(part);
         return;
@@ -3517,10 +3548,16 @@ fn split_env_strings(words: &mut Vec<Word>) {
                 break;
             }
             let text = word.text.clone();
+            // An attached string keeps the mark of text another program fills in (`find -exec
+            // env -S'sh -c {}'`).
+            let attached = |value: &str| Word {
+                filled_in: word.filled_in,
+                ..Word::fixed(value)
+            };
             // Its string, and how many words it and its flag take.
             let split = if let Some(rest) = text.strip_prefix("--split-string") {
                 match rest.strip_prefix('=') {
-                    Some(value) => Some((Word::fixed(value), 1)),
+                    Some(value) => Some((attached(value), 1)),
                     None if rest.is_empty() => words.get(j + 1).map(|w| (w.clone(), 2)),
                     None => None,
                 }
@@ -3541,7 +3578,7 @@ fn split_env_strings(words: &mut Vec<Word>) {
                         if rest.is_empty() {
                             words.get(j + 1).map(|w| (w.clone(), 2))
                         } else {
-                            Some((Word::fixed(rest), 1))
+                            Some((attached(rest), 1))
                         }
                     }
                     Some((at, _)) => {

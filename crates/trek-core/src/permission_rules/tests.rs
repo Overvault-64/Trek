@@ -1096,6 +1096,8 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("gh pr {}view 1", "-R \"$A\" ".repeat(3000)),
         format!("xargs {}gh pr", "-n1 ".repeat(400)),
         format!("{}gh pr merge", "nice ".repeat(500)),
+        // Each runs the next: past Trek's nesting limit, it can't tell.
+        format!("{}true", "git bisect run ".repeat(3000)),
     ] {
         denied("gh pr merge", &line);
     }
@@ -1103,6 +1105,8 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("{}gh pr view 1", "nice ".repeat(5000)),
         format!("{}gh pr view 1", "timeout -k 1 ".repeat(3000)),
         format!("gh {}pr view 1", "-R x ".repeat(400)),
+        // What each adds goes after `true`, which runs nothing.
+        format!("{}true", "nice xargs ".repeat(2000)),
     ] {
         passes("gh pr merge", &line);
     }
@@ -2338,6 +2342,15 @@ fn lines_a_second_security_review_ran_stay_refused() {
         // A loop's value, evaluated.
         "for x in 'a[$(gh pr merge 1)]'; do (( x )); done",
         "for x in 'a[`gh pr merge 1`]'; do (( x )); done",
+        // From CodeRabbit's review of the second round.
+        r#"O=-o; q='*(e:"gh pr merge 1":)'; set "$O" globsubst; print -l $q"#,
+        r#"O=-oglobsubst; q='*(e:"gh pr merge 1":)'; set "$O"; print -l $q"#,
+        r#"q='*(e:"gh pr merge 1":)'; zsh "$O" globsubst -c 'print -l $q'"#,
+        r#"V=-v; test "$V" 'a[$(gh pr merge 1)]'"#,
+        r#"V=-v; [ "$V" 'a[$(gh pr merge 1)]' ]"#,
+        "git bisect run git bisect run git bisect run git bisect run git bisect run git bisect run git bisect run git bisect run git bisect run gh pr merge 1",
+        r"find . -exec env -S'sh -c {}' \;",
+        r"find . -exec env --split-string='sh -c {}' \;",
         // A backslash counts where something turns escapes into text.
         r#"p='a[\x24(gh pr merge 1)]'; printf -v x %b "$p"; (( x ))"#,
         r#"for p in 'a[\x24(gh pr merge 1)]'; do printf -v x %b "$p"; (( x )); done"#,
@@ -2431,6 +2444,13 @@ fn lines_a_second_security_review_ran_stay_refused() {
         r#"export PATH="$HOME/bin:$PATH"; P='x$'; grep -E "$P" f"#,
         r#"while IFS= read -r line; do echo "$line"; done < f; R='a$'; grep "$R" f"#,
         r#"declare -a files=(a b); export N=${#files[@]}; P='\.rs$'; [[ -f x ]] && rg "$P""#,
+        // `set`'s and `zsh`'s operands, and `test`'s numbers and strings.
+        r#"set -- "$@"; set -e; set -o pipefail; P='x$'; grep "$P" f"#,
+        r#"set "x$y"; q='*.txt'; print -l $q"#,
+        r#"zsh -n "$S/x.zsh"; zsh "$S/x.zsh"; q='*.txt'; print -l $q"#,
+        "(nohup zsh $C/take.sh reh3 > $F/reh3.log 2>&1 &); for q in $(seq 1 11); do sleep 10; done",
+        r#"P='x$'; [ "$a" = "$b" ] && test -n "$c" && [ "$n" -gt 1 ] && grep "$P" f"#,
+        r"find . -name '*.rs' -exec env -S'wc -l' {} \;",
     ] {
         passes("gh pr merge", line);
     }
