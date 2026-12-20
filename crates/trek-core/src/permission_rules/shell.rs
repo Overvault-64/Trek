@@ -69,6 +69,12 @@ impl Word {
         }
     }
 
+    /// Whether all its text is known before it runs: written plainly, and not filled in by
+    /// another program (`sh -c {}` under `find -exec` runs each path found as code).
+    pub(super) fn known(&self) -> bool {
+        self.kind == WordKind::Fixed && !self.filled_in
+    }
+
     /// Whether the program it names is known: it's known itself, or it's one word whose end is a
     /// path (`"$HOME/bin/gh"` runs a `gh`, whatever `$HOME` holds).
     pub fn names_program(&self) -> bool {
@@ -187,39 +193,74 @@ pub fn program_name(word: &str) -> String {
 
 pub fn parse(line: &str) -> Line {
     let mut out = with_held_code(parse_at(line, 0));
-    if expands_held_patterns(line, &out) {
-        out.not_read(
-            "It may expand a pattern held in a variable, and zsh runs code in one.",
-            false,
-        );
+    if out.parts.iter().any(sets_glob_subst) {
+        out.not_read(HELD_PATTERN, false);
     }
     out
 }
 
-/// Whether zsh may read a variable's value as a pattern, whose glob qualifier runs code
-/// (`q='*(e:…:)'; print $~q`): `$~x`, `${~x}`, a `~` among `${(…)x}`'s flags, or the
-/// `GLOB_SUBST` option, which `emulate sh` and `emulate ksh` set too.
-fn expands_held_patterns(text: &str, line: &Line) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let tilde = chars.windows(3).enumerate().any(|(at, w)| {
-        let flags_hold_one = || {
-            chars[at + 3..]
-                .iter()
-                .take_while(|c| **c != ')')
-                .any(|c| *c == '~')
-        };
-        w[0] == '$'
-            && ((w[1] == '~' && (w[2].is_alphanumeric() || matches!(w[2], '_' | '{' | '(')))
-                || (w[1] == '{' && w[2] == '~')
-                || (w[1] == '{' && w[2] == '(' && flags_hold_one()))
-    });
-    let option = line.parts.iter().any(|part| {
-        part.assignments.iter().chain(part.words.iter()).any(|w| {
-            let text = w.text.to_lowercase().replace('_', "");
-            text.contains("globsubst") || text == "emulate" || text == "--emulate"
+/// Why a line that may expand a variable's value as a pattern can't be read: a glob qualifier in
+/// it runs code (`q='*(e:…:)'; print $~q`).
+const HELD_PATTERN: &str = "It may expand a pattern held in a variable, and zsh runs code in one.";
+
+/// Whether `part` turns on zsh's `GLOB_SUBST`, which reads every variable's value as a pattern:
+/// `setopt globsubst`, `set -o GLOB_SUBST`, `zsh -o globsubst`, and `emulate sh` or `ksh`, which
+/// set it too.
+fn sets_glob_subst(part: &Part) -> bool {
+    let at = part
+        .words
+        .iter()
+        .position(|w| {
+            !(w.kind == WordKind::Fixed && matches!(w.text.as_str(), "builtin" | "command"))
         })
-    });
-    tilde || option
+        .unwrap_or(part.words.len());
+    let Some(program) = part.words.get(at).filter(|w| w.kind == WordKind::Fixed) else {
+        return false;
+    };
+    let rest = &part.words[at + 1..];
+    let names_it = |w: &Word| {
+        let text = w.text.to_lowercase().replace('_', "");
+        w.kind == WordKind::Fixed && (text.contains("globsubst") || text == "--emulate")
+    };
+    // An option only known when it runs: `setopt "$o"`, `set -o "$o"`.
+    let unknown_option = |i: usize| {
+        rest[i].kind != WordKind::Fixed
+            && i > 0
+            && matches!(rest[i - 1].text.as_str(), "-o" | "+o" | "--emulate")
+    };
+    match program_name(&program.text).as_str() {
+        "emulate" => true,
+        "setopt" | "unsetopt" => rest
+            .iter()
+            .any(|w| w.kind != WordKind::Fixed || names_it(w)),
+        "set" | "zsh" => (0..rest.len()).any(|i| names_it(&rest[i]) || unknown_option(i)),
+        _ => false,
+    }
+}
+
+/// Whether a `${…}` holding `inside` reads the value as a pattern: `${~x}`, after zsh's other
+/// prefixes too (`${=~x}`), or with a `~` among its flags (`${(~)x}`).
+fn braced_pattern(inside: &str) -> bool {
+    let mut rest = inside;
+    loop {
+        if let Some(flags) = rest.strip_prefix('(') {
+            match flags.split_once(')') {
+                Some((flags, after)) => {
+                    if flags.contains('~') {
+                        return true;
+                    }
+                    rest = after;
+                }
+                None => return false,
+            }
+            continue;
+        }
+        match rest.chars().next() {
+            Some('~') => return true,
+            Some(c @ ('=' | '^' | '+')) => rest = &rest[c.len_utf8()..],
+            _ => return false,
+        }
+    }
 }
 
 /// A command line as cmd.exe reads it: what `cmd /c` runs, and a line Trek runs in cmd.exe (its
@@ -229,7 +270,8 @@ pub fn parse_cmd(line: &str) -> Line {
 }
 
 /// Builtins that evaluate text a variable holds, as arithmetic or as a name with a subscript
-/// (`declare -i x='a[$(…)]'`, `read 'a[$(…)]'`, `[[ x -eq 1 ]]`), where a `$(…)` runs.
+/// (`declare -i x='a[$(…)]'`, `read 'a[$(…)]'`, `[[ x -eq 1 ]]`), where a `$(…)` runs. `test`
+/// and `[` take only numbers, in bash and zsh alike; `printf` only with `-v`.
 const EVALUATORS: &[&str] = &[
     "let",
     "declare",
@@ -246,8 +288,6 @@ const EVALUATORS: &[&str] = &[
     "printf",
     "getopts",
     "wait",
-    "test",
-    "[",
     "[[",
 ];
 
@@ -258,9 +298,7 @@ const EVALUATORS: &[&str] = &[
 /// but Trek reads such a word as a command whose name is a pattern, which it can't tell.)
 fn with_held_code(mut line: Line) -> Line {
     let named = |part: &Part| {
-        part.words
-            .iter()
-            .any(|w| w.kind == WordKind::Fixed && EVALUATORS.contains(&w.text.as_str()))
+        evaluates(&part.words)
             || part.assignments.iter().chain(part.words.iter()).any(|w| {
                 ["PS0=", "PS1=", "PS2=", "PS3=", "PS4="]
                     .iter()
@@ -288,6 +326,22 @@ fn with_held_code(mut line: Line) -> Line {
         line.absorb(held, false);
     }
     line
+}
+
+/// Whether `words` run a builtin of [`EVALUATORS`]: in the command's place, maybe after
+/// `builtin` or `command`, and for `printf` only with `-v`.
+fn evaluates(words: &[Word]) -> bool {
+    let at = words
+        .iter()
+        .position(|w| {
+            !(w.kind == WordKind::Fixed && matches!(w.text.as_str(), "builtin" | "command"))
+        })
+        .unwrap_or(words.len());
+    words.get(at).is_some_and(|w| {
+        w.kind == WordKind::Fixed
+            && EVALUATORS.contains(&w.text.as_str())
+            && (w.text != "printf" || words[at + 1..].iter().any(|w| w.text.starts_with("-v")))
+    })
 }
 
 /// The commands that the substitutions written in `text` run when the shell expands it again.
@@ -1276,6 +1330,9 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 text.push_str("${…}");
                 let inside = self.braced();
+                if braced_pattern(&inside) {
+                    self.fail(HELD_PATTERN);
+                }
                 self.evals |= braced_evaluates(&inside);
                 if braced_is_one(&inside) {
                     Expansion::Text
@@ -1314,13 +1371,20 @@ impl<'a> Parser<'a> {
             {
                 text.push('$');
                 self.pos += 1;
+                let mut pattern = false;
                 while let Some(op) = self.peek(0).filter(|c| matches!(c, '=' | '~' | '^')) {
+                    pattern |= op == '~';
                     text.push(op);
                     self.pos += 1;
                 }
+                if pattern {
+                    self.fail(HELD_PATTERN);
+                }
                 if self.peek(0) == Some('{') {
                     text.push_str("{…}");
-                    self.braced();
+                    if braced_pattern(&self.braced()) {
+                        self.fail(HELD_PATTERN);
+                    }
                 } else {
                     while let Some(c) = self.peek(0).filter(|c| c.is_alphanumeric() || *c == '_') {
                         text.push(c);
@@ -1884,7 +1948,7 @@ fn follow_program(
     match name.as_str() {
         "eval" => {
             let args = &args[after_dashes(args)..];
-            if args.iter().any(|w| w.kind == WordKind::Dynamic) {
+            if args.iter().any(|w| !w.known()) {
                 unreadable("It runs text only known when it runs.", out);
             } else {
                 let text = join(args);
@@ -1900,7 +1964,7 @@ fn follow_program(
                 matches!(flag.trim_start_matches('/'), "c" | "k" | "r") && flag.starts_with('/')
             });
             match flag {
-                Some(c) if args[c + 1..].iter().all(|w| w.kind == WordKind::Fixed) => {
+                Some(c) if args[c + 1..].iter().all(Word::known) => {
                     // What follows is read as cmd.exe reads it: `cmd /c d^el x` runs `del`.
                     let text = join(&args[c + 1..]);
                     out.absorb(parse_cmd_at(&text, depth + 1), guessed);
@@ -1928,7 +1992,7 @@ fn follow_program(
             if encoded {
                 unreadable("Its command is encoded.", out);
             } else if let Some(c) = code {
-                if args[c + 1..].iter().all(|w| w.kind == WordKind::Fixed) {
+                if args[c + 1..].iter().all(Word::known) {
                     let text = join(&args[c + 1..]);
                     nested(&text, out);
                     part.transparent = at == 0;
@@ -2011,6 +2075,9 @@ fn follow_program(
             for value in values {
                 nested(&value, out);
             }
+            if args.iter().any(|w| w.filled_in) {
+                unreadable("It runs text only known when it runs.", out);
+            }
         }
         "trap" => {
             // `trap -p` and `trap -l` only list.
@@ -2019,7 +2086,7 @@ fn follow_program(
                 !(w.kind == WordKind::Fixed && w.text.starts_with('-') && w.text.len() > 1)
             });
             match code {
-                Some(code) if code.kind == WordKind::Fixed => {
+                Some(code) if code.known() => {
                     let text = code.text.clone();
                     nested(&text, out);
                 }
@@ -2171,7 +2238,7 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
     let mut unsure = None;
     while let Some(word) = words.get(i) {
         let w = word.text.as_str();
-        if word.kind != WordKind::Fixed {
+        if !word.known() {
             // A path (`"$S/x.sh"`), or text that can't start a flag, is its script.
             let operand_like = is_process_substitution(word)
                 || word.one_word.as_ref().is_some_and(|around| {
@@ -2213,7 +2280,7 @@ fn follow_shell(mut part: Part, out: &mut Line, depth: usize) {
         break;
     }
     let run = |at: usize, out: &mut Line| match words.get(at) {
-        Some(code) if code.kind == WordKind::Fixed => {
+        Some(code) if code.known() => {
             out.absorb(parse_at(&code.text, depth + 1), false);
         }
         Some(_) => out.not_read("It runs text only known when it runs.", false),
@@ -2324,7 +2391,7 @@ fn follow_interpreter(part: &mut Part, flags: &[&str], out: &mut Line, guessed: 
         .and_then(|at| part.words.get(at + 1))
         .or(part.stdin.as_ref());
     if let Some(code) = code {
-        if code.kind == WordKind::Fixed {
+        if code.known() {
             part.code = Some(code.text.clone());
         } else {
             out.not_read("It runs text only known when it runs.", guessed);
@@ -2700,7 +2767,7 @@ fn split_env_strings(words: &mut Vec<Word>) {
 /// `#` that starts a word begins a comment, and `\c` ends the string. `${X}` is only known when
 /// it runs.
 fn env_split(value: &Word) -> Vec<Word> {
-    if value.kind != WordKind::Fixed {
+    if !value.known() {
         return vec![Word::dynamic(value.text.clone())];
     }
     let mut out = vec![];

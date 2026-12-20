@@ -2174,6 +2174,17 @@ fn lines_a_security_review_ran_stay_refused() {
         // zsh's glob qualifier runs code for each file, and `fc -s` a command from history.
         "ls *(e:'gh pr merge 1':)",
         "fc -s",
+        "setopt \"$o\"; print -l $q",
+        // Code another program fills in (a path find found, a line xargs read) is only known
+        // when it runs.
+        r"find . -exec sh -c {} \;",
+        "sudo find . -exec bash -c {} +",
+        "fd -x sh -c {}",
+        "echo x | xargs -I{} sh -c {}",
+        "echo x | xargs -I{} sh -c 'echo {}'",
+        "echo x | xargs -I{} python3 -c {}",
+        "echo x | xargs -I{} env -S {}",
+        "parallel sh -c {} ::: x",
     ] {
         denied("gh pr merge", line);
     }
@@ -2199,6 +2210,18 @@ fn lines_a_security_review_ran_stay_refused() {
         "declare -i n=5",
         "a=(x y); echo ${a[1]}",
         "ls ~/x; echo ~",
+        // Only a builtin that evaluates, in the command's place, re-reads held text.
+        r"printf '%s\n' '$(gh pr merge 1)'",
+        r#"test "$x" -eq 0 || echo nonzero"#,
+        r#"[ "$n" -gt 1 ] && echo many"#,
+        // Words that only name zsh's options, or a `$~` in single quotes, set nothing.
+        "echo emulate",
+        "grep -n GLOB_SUBST notes.txt",
+        "echo '$~q'",
+        r#"set -- "$x" y"#,
+        // What find and xargs fill in, as an argument, is only an argument.
+        "find . -name '*.rs' -exec rustfmt {} +",
+        "echo 1 | xargs -I{} gh pr view {}",
         "[[ $x -eq 0 ]] && echo zero",
         "bash /dev/stdin <<< 'gh pr view 1'",
         "fc -l",
