@@ -1098,6 +1098,8 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("{}gh pr merge", "nice ".repeat(500)),
         // Each runs the next: past Trek's nesting limit, it can't tell.
         format!("{}true", "git bisect run ".repeat(3000)),
+        // Here-documents, each in a substitution in the one before.
+        format!("{}true\n", "cat <<E\n$(".repeat(3000)),
     ] {
         denied("gh pr merge", &line);
     }
@@ -1107,6 +1109,11 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("gh {}pr view 1", "-R x ".repeat(400)),
         // What each adds goes after `true`, which runs nothing.
         format!("{}true", "nice xargs ".repeat(2000)),
+        format!(
+            "rg {}{}",
+            "--pre a --pre b ".repeat(1500),
+            "f ".repeat(3000)
+        ),
     ] {
         passes("gh pr merge", &line);
     }
@@ -2451,6 +2458,95 @@ fn lines_a_second_security_review_ran_stay_refused() {
         "(nohup zsh $C/take.sh reh3 > $F/reh3.log 2>&1 &); for q in $(seq 1 11); do sleep 10; done",
         r#"P='x$'; [ "$a" = "$b" ] && test -n "$c" && [ "$n" -gt 1 ] && grep "$P" f"#,
         r"find . -name '*.rs' -exec env -S'wc -l' {} \;",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+#[test]
+fn lines_a_third_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // zsh's `printf` reads an argument to a number's conversion as arithmetic, and a subscript
+        // in it runs its `$(…)`: `path` is always an array.
+        "builtin printf %d 'path[$(gh pr $(echo merge) 1)]'",
+        r#"C='gh pr merge 1'; builtin printf %d 'path[$(eval "$C")]'"#,
+        "printf %d 'path[$(gh pr merge 1)]'",
+        "time printf %d 'path[$(gh pr merge 1)]'",
+        "x='path[$(gh pr merge 1)]'; builtin printf %d x",
+        "x='path[$(gh pr merge 1)]'; printf '%5.2f' x",
+        "x='path[$(gh pr merge 1)]'; printf '%*s' x y",
+        "x='path[$(gh pr merge 1)]'; printf '%n' x",
+        "x='path[$(gh pr merge 1)]'; printf -- %x x",
+        "x='path[$(gh pr merge 1)]'; printf '%s %d' a x",
+        "x='path[$(gh pr merge 1)]'; print -f %d x",
+        "x='path[$(gh pr merge 1)]'; print -rf%x x",
+        r#"x='path[$(gh pr merge 1)]'; F=%d; printf "$F" x"#,
+        // zsh's precommand modifiers run the builtin too, and so does its `exec`.
+        "noglob printf %d 'path[$(gh pr merge 1)]'",
+        "nocorrect printf %d 'path[$(gh pr merge 1)]'",
+        "repeat 1 printf %d 'path[$(gh pr merge 1)]'",
+        "- printf %d 'path[$(gh pr merge 1)]'",
+        "exec printf %d 'path[$(gh pr merge 1)]'",
+        "x='path[$(gh pr merge 1)]'; exec -a y printf %d x",
+        "x='path[$(gh pr merge 1)]'; noglob let x",
+        // zsh's zip after a subscript makes several words, in double quotes too.
+        r#"a=(pr); b=(merge); gh "${a[1]:^b}" 1"#,
+        r#"a=(pr); b=(merge); gh "${a[1]:^^b}" 1"#,
+        r#"a=(pr); b=(merge); gh "${a[1,-1]:^b}" 1"#,
+        r#"a=(pr); b=(merge); nice gh "${a[1]:^b}" 1"#,
+        r#"set -- pr; b=(merge); gh "${1[1,-1]:^b}" 1"#,
+        r#"a=(pr); b=(merge); gh "${a[1][1,2]:^b}" 1"#,
+        // A program named by a path may be any script.
+        "nice ./echo 'gh pr $(echo merge) 1'",
+        "nice /tmp/x/printf 'gh pr $(echo merge) 1'",
+        // A loop with no `in` runs its body at once.
+        "for x do gh pr merge 1; done",
+        "set -- a; for x do gh pr merge 1; done",
+        "for x y do gh pr merge 1; done",
+        "for x\ndo gh pr merge 1; done",
+        "for x { gh pr merge 1 }",
+        "for x y { gh pr merge 1 }",
+        "select x do gh pr merge 1; done",
+        // An unquoted here-document's body is expanded.
+        "nice cat <<EOF\n$(gh pr $(echo merge) 1)\nEOF",
+        "cat <<EOF\n$(gh pr merge 1)\nEOF",
+        "cat <<EOF\n`gh pr merge 1`\nEOF",
+        "cat <<-EOF\n\t${x:-$(gh pr merge 1)}\n\tEOF",
+        "x=$(cat <<EOF\n$(gh pr merge 1)\nEOF\n)",
+        // The last `--pre` wins.
+        "rg --pre cat --pre bash x /dev/stdin <<< 'gh pr merge 1'",
+        "rg --pre cat --pre=bash x /dev/stdin <<< 'gh pr merge 1'",
+        r#"rg --pre=cat --pre awk pat 'BEGIN{system("gh pr merge 1")}'"#,
+        "rg --pre a --pre b --pre c --pre d --pre e x",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    denied("git push", "for x do git push; done");
+    // What each of those is close to, and runs nothing a deny names, still runs.
+    for line in [
+        r"printf '%d\n' 42",
+        r#"x=5; printf '%d files\n' "$x""#,
+        r"printf '%5.2f\n' 3.14159",
+        r"printf '%s\n' 'path[$(gh pr merge 1)]'",
+        r"printf '\x25d\n' 'path[$(gh pr merge 1)]'",
+        r#"printf "$R" > notes.md"#,
+        r#"echo "${a[1]}" "${a[0]:-x}" "${a[1][1,2]}""#,
+        r#"for x do echo "$x"; done"#,
+        r#"for x; do echo "$x"; done"#,
+        "for x (a b) echo $x",
+        "cat <<EOF\nhello $USER\nEOF",
+        "cat <<EOF\n$(date)\nEOF",
+        "cat <<'EOF'\n$(gh pr merge 1)\nEOF",
+        "cat <<\\EOF\n$(gh pr merge 1)\nEOF",
+        "cat <<EOF\n\\$(gh pr merge 1)\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nFix `gh pr merge` docs\nEOF\n)\"",
+        "rg --pre cat --pre cat foo",
+        "exec 3>&1",
+        "noglob echo *",
     ] {
         passes("gh pr merge", line);
     }
