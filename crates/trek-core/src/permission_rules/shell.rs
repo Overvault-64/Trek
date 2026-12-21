@@ -1108,6 +1108,9 @@ struct Parser<'a> {
     arrays_here: usize,
     /// The command being read began with the reserved word `function`: its names come next.
     function_head: bool,
+    /// The command being read is a `[[ … ]]` test that has closed. A word after it, past any
+    /// redirects, starts a command: zsh's short `if [[ a ]] >f cmd` runs cmd (bash rejects it).
+    test_closed: bool,
 }
 
 /// What a `$…` stands for.
@@ -1149,6 +1152,7 @@ impl<'a> Parser<'a> {
             arrays_open: 0,
             arrays_here: 0,
             function_head: false,
+            test_closed: false,
         }
     }
 
@@ -1171,9 +1175,12 @@ impl<'a> Parser<'a> {
         // A bracket's commands are a list of their own: a `case` in it ends in it.
         let cases = std::mem::replace(&mut self.cases, 0);
         let pattern_next = std::mem::replace(&mut self.pattern_next, false);
+        // A test closed out here still is when the bracket ends: `if [[ a ]] >$(b) cmd`.
+        let test_closed = std::mem::replace(&mut self.test_closed, false);
         self.list_inside(close);
         self.cases = cases;
         self.pattern_next = pattern_next;
+        self.test_closed = test_closed;
         self.nesting -= 1;
     }
 
@@ -1306,6 +1313,9 @@ impl<'a> Parser<'a> {
                 '<' | '>' => self.redirect(&mut cur),
                 _ if self.starts_with_fd() => self.redirect(&mut cur),
                 _ => {
+                    if self.test_closed {
+                        self.finish(&mut cur);
+                    }
                     let at = self.pos;
                     let word = self.word();
                     // Reserved words are only reserved when written plainly: `'case'` is a program.
@@ -1576,8 +1586,9 @@ impl<'a> Parser<'a> {
     /// The rest of a `[[ … ]]` test, its `[[` read: its words, up to its first `]]` written
     /// plainly. In it `&&`, `||`, brackets, `<` and `>` are the test's own and end nothing
     /// (`[[ a && b ]]`, `[[ ( a ) ]]`), and a quoted or escaped `]]` (`']]'`, `\]\]`) doesn't end
-    /// it. A word right after its `]]` is zsh's short form (`if [[ a ]] cmd`, and another test
-    /// there: `if [[ a ]] if [[ b ]] cmd`): a command, read as one. bash rejects the line.
+    /// it. A word after its `]]`, past any redirects, is zsh's short form (`if [[ a ]] cmd`,
+    /// `if [[ a ]] >f cmd`, and another test there: `if [[ a ]] if [[ b ]] cmd`): a command,
+    /// read as one (see `test_closed`). bash rejects the line.
     fn test(&mut self, cur: &mut Part) {
         loop {
             self.skip_blanks();
@@ -1633,24 +1644,17 @@ impl<'a> Parser<'a> {
             }
             let ends = self.chars[at..self.pos].iter().copied().eq("]]".chars());
             cur.words.push(word);
-            if !ends {
-                continue;
+            if ends {
+                self.test_closed = true;
+                return;
             }
-            self.skip_blanks();
-            let command_follows = match self.peek(0) {
-                None | Some(';' | '&' | '|' | '\n' | '\r' | ')' | '<' | '>' | '#') => false,
-                Some(_) => !self.starts_with_fd(),
-            };
-            if command_follows {
-                self.finish(cur);
-            }
-            return;
         }
     }
 
     fn finish(&mut self, cur: &mut Part) {
         self.after_time = false;
         self.function_head = false;
+        self.test_closed = false;
         let done = std::mem::take(cur);
         if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
