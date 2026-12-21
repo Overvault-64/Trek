@@ -487,24 +487,49 @@ fn dress(
 struct PathRef {
     /// What the agent wrote.
     raw: String,
-    /// Where it was looked for on disk ([`locate`]).
+    /// Where to look on disk, if safe to check.
     at: Option<PathBuf>,
-    /// Whether it's there.
-    found: bool,
+}
+
+struct PathChip {
+    resolved: Option<PathBuf>,
+    dir: bool,
+    tip: String,
 }
 
 impl PathRef {
-    /// The path the chip opens, when it opens one.
-    fn resolved(&self) -> Option<&Path> {
-        self.at.as_deref().filter(|_| self.found)
-    }
+    /// Look up the path when drawing: the file can change without the answer changing.
+    fn inspect(&self, is_dir: impl FnOnce(&Path) -> Result<bool, std::io::ErrorKind>) -> PathChip {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
 
-    /// The chip's tooltip: where it is, or where it was looked for, or as written when it wasn't.
-    fn tip(&self) -> String {
-        match &self.at {
-            Some(p) if self.found => trek_core::paths::tildify(p),
-            Some(p) => format!("Not found: {}", trek_core::paths::tildify(p)),
-            None => self.raw.clone(),
+        // Normalizing the separators in locate drops a trailing separator.
+        let folder_only = path_part(&self.raw).ends_with(['/', '\\']);
+        let Some(at) = &self.at else {
+            return PathChip {
+                resolved: None,
+                dir: folder_only,
+                tip: self.raw.clone(),
+            };
+        };
+        let mut shown = trek_core::paths::tildify(at);
+        if folder_only && !shown.ends_with(std::path::MAIN_SEPARATOR) {
+            shown.push(std::path::MAIN_SEPARATOR);
+        }
+        let tip = match is_dir(at) {
+            Ok(dir) if dir || !folder_only => {
+                return PathChip {
+                    resolved: Some(at.clone()),
+                    dir,
+                    tip: shown,
+                };
+            }
+            Ok(_) | Err(NotFound | NotADirectory) => format!("Not found: {shown}"),
+            Err(_) => format!("Unavailable: {shown}"),
+        };
+        PathChip {
+            resolved: None,
+            dir: folder_only,
+            tip,
         }
     }
 }
@@ -907,14 +932,12 @@ impl MarkdownPlugin for PathChips {
         }
         let raw = code.value.trim().to_string();
         let at = locate(&raw, self.cwd.as_deref());
-        let found = at.as_deref().is_some_and(crate::system::lately::exists);
         Some(
             MarkdownNode::new(
                 "trek-path",
                 PathRef {
                     raw: raw.clone(),
                     at,
-                    found,
                 },
             )
             .text(raw),
@@ -932,8 +955,7 @@ impl MarkdownPlugin for PathChips {
         let theme = cx.theme();
         // `\` separates here too: a chip is only made of a `\` path where it does.
         let seps: &[char] = &['/', '\\'];
-        let dir =
-            data.raw.ends_with(seps) || data.resolved().is_some_and(crate::system::lately::is_dir);
+        let PathChip { resolved, dir, tip } = data.inspect(crate::system::lately::is_dir);
         let trimmed = data.raw.trim_end_matches(seps);
         let label = trimmed
             .rsplit(seps)
@@ -944,7 +966,6 @@ impl MarkdownPlugin for PathChips {
         // scale: ok, in proportion to the answer's text
         let size = context.font_size() * 0.88;
         let height = context.line_height().min(context.font_size() * 1.5);
-        let resolved = data.resolved().map(Path::to_path_buf);
         let id = SharedString::from(format!("path-{}", data.raw));
         // Files wear their type's colour, folders the project's (others' folders stay neutral). A
         // path that isn't there wears none, its name muted and its icon dimmed: it opens nothing.
@@ -994,7 +1015,7 @@ impl MarkdownPlugin for PathChips {
                     }),
             )
             .child(label)
-            .tip(data.tip())
+            .tip(tip)
             .when_some(resolved, |el, path| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -1927,26 +1948,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A path chip's tooltip says where its path is, or where it was looked for and not found; one
-    /// that wasn't looked for shows what the agent wrote.
     #[test]
     fn a_path_chip_tells_where_it_looked() {
-        let here = std::env::temp_dir().join("trek-md-tip");
-        let chip = |at: Option<PathBuf>, found| PathRef {
-            raw: "src/main.rs".into(),
-            at,
-            found,
-        };
-        let at = here.join("src/main.rs");
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let at = std::env::temp_dir().join("trek-md-tip").join("main.rs");
         let shown = trek_core::paths::tildify(&at);
-        assert_eq!(chip(Some(at.clone()), true).tip(), shown);
-        assert_eq!(chip(Some(at.clone()), true).resolved(), Some(at.as_path()));
-        assert_eq!(
-            chip(Some(at.clone()), false).tip(),
-            format!("Not found: {shown}")
-        );
-        assert_eq!(chip(Some(at), false).resolved(), None);
-        assert_eq!(chip(None, false).tip(), "src/main.rs");
+        let mut chip = PathRef {
+            raw: "src/main.rs".into(),
+            at: Some(at.clone()),
+        };
+        let file = chip.inspect(|_| Ok(false));
+        assert_eq!(file.tip, shown);
+        assert_eq!(file.resolved, Some(at));
+        for (error, label) in [(NotFound, "Not found"), (PermissionDenied, "Unavailable")] {
+            let dead = chip.inspect(|_| Err(error));
+            assert_eq!(dead.tip, format!("{label}: {shown}"));
+            assert!(dead.resolved.is_none());
+        }
+        chip.at = None;
+        let skipped = chip.inspect(|_| panic!("must not inspect a remote path"));
+        assert_eq!(skipped.tip, chip.raw);
+        assert!(skipped.resolved.is_none());
+    }
+
+    #[test]
+    fn a_path_chip_requires_a_directory_after_a_trailing_separator() {
+        let cwd = std::env::temp_dir();
+        let native = format!("report.txt{}", std::path::MAIN_SEPARATOR);
+        for raw in ["report.txt/", &native, "report.txt/:12"] {
+            let chip = PathRef {
+                raw: raw.into(),
+                at: locate(raw, Some(&cwd)),
+            };
+            let file = chip.inspect(|_| Ok(false));
+            assert!(file.resolved.is_none());
+            assert!(file.tip.starts_with("Not found: "));
+            let folder = chip.inspect(|_| Ok(true));
+            assert!(folder.dir);
+            assert_eq!(folder.resolved, Some(cwd.join("report.txt")));
+        }
+    }
+
+    #[test]
+    fn a_path_chip_follows_changes_on_disk_without_reparsing() {
+        use crate::system::lately::is_dir;
+        let path = std::env::temp_dir().join(format!("trek-md-chip-{}.txt", std::process::id()));
+        let chip = PathRef {
+            raw: path.display().to_string(),
+            at: Some(path.clone()),
+        };
+        assert!(chip.inspect(is_dir).resolved.is_none());
+        std::fs::File::create_new(&path).unwrap();
+        let found = chip.inspect(is_dir);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(found.resolved, Some(path));
+        assert!(chip.inspect(is_dir).resolved.is_none());
     }
 
     /// A picture, link or path chip an answer names on another computer isn't looked up as the
