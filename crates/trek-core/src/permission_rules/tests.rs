@@ -1082,10 +1082,23 @@ fn a_one_word_expansion_is_ruled_out_by_its_ends() {
     denied("docker rm", "docker container $X app");
 }
 
-/// Lines built to make the matcher try every reading are still decided, and quickly.
+/// Lines built to make the matcher try every reading are still decided, and quickly: each in
+/// under 10 s, all in under 60 s. CI builds trek-core unoptimized (.github/ci-profile.toml) and
+/// runs it beside other tests, where the slowest line takes about 4 s; one that blows up takes
+/// minutes (20,000 here-documents waiting took 96 s before Trek capped them).
 #[test]
 fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
     let began = std::time::Instant::now();
+    let quickly = |line: &str, decide: fn(&str, &str)| {
+        let began = std::time::Instant::now();
+        decide("gh pr merge", line);
+        let took = began.elapsed();
+        let start: String = line.chars().take(60).collect();
+        assert!(
+            took < std::time::Duration::from_secs(10),
+            "took {took:?}: {start:?}…"
+        );
+    };
     for line in [
         format!("{}gh pr view 1", "ssh h ".repeat(3000)),
         format!("{}gh pr view 1", "watch ".repeat(2000)),
@@ -1103,11 +1116,12 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // Arithmetic, each tried and read again as commands for its quote.
         format!("{}\"1\" {}", "(( ".repeat(20000), "))".repeat(20000)),
         format!("echo {}\"1\" {}", "$(( ".repeat(20000), "))".repeat(20000)),
-        // And each read again as arithmetic for its substitution, past Trek's nesting limit.
+        // And each read again as arithmetic for its substitution, 2,000 deep: far past Trek's
+        // nesting limit.
         format!(
             "echo {}1{}",
-            "$(( \"1\" + $(true) + ".repeat(20000),
-            " ))".repeat(20000)
+            "$(( \"1\" + $(true) + ".repeat(2000),
+            " ))".repeat(2000)
         ),
         // A comment in arithmetic read as commands, with 20,000 places the shells may end it.
         format!("(( \"1\" #{}\n))", "))".repeat(20000)),
@@ -1132,12 +1146,12 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "))".repeat(20000)
         ),
         // 63 here-documents whose delimiters end in zsh's brace, each with zsh's end and
-        // bash's; and 5,000 such commands, past Trek's limit on places to read again.
+        // bash's; and 1,000 such commands, past Trek's limit on places to read again.
         format!("{{ cat{}\n{}}}", " <<E}".repeat(63), "E\nE}\n".repeat(63)),
-        format!("{}true", "{ cat <<E}\nE\nE}\n}; ".repeat(5000)),
-        // 5,000 where bash's ends first, each searched on to the line's end for zsh's: past
+        format!("{}true", "{ cat <<E}\nE\nE}\n}; ".repeat(1000)),
+        // 1,000 where bash's ends first, each searched on to the line's end for zsh's: past
         // Trek's limit on searching.
-        format!("{}true", "{ cat <<E}\nE}\n}; ".repeat(5000)),
+        format!("{}true", "{ cat <<E}\nE}\n}; ".repeat(1000)),
         // Arithmetic that isn't, in backticks 8 deep, a carriage return in the last: each
         // `$((` is tried, and read again as commands, and the line twice for its `\r`.
         format!(
@@ -1148,7 +1162,7 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             })
         ),
     ] {
-        denied("gh pr merge", &line);
+        quickly(&line, denied);
     }
     for line in [
         format!("{}gh pr view 1", "nice ".repeat(5000)),
@@ -1191,10 +1205,10 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // 20,000 substitutions over two lines each, a here-document waiting past each.
         format!("cat <<EOF; {}true\nEOF", "x=$(echo a\n); ".repeat(20000)),
     ] {
-        passes("gh pr merge", &line);
+        quickly(&line, passes);
     }
     assert!(
-        began.elapsed() < std::time::Duration::from_secs(20),
+        began.elapsed() < std::time::Duration::from_secs(60),
         "took {:?}",
         began.elapsed()
     );
