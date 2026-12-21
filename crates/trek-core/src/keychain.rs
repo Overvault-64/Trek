@@ -288,26 +288,20 @@ pub struct Moved {
     pub moved: usize,
     /// Names still in the older store: read from there until a later try moves them.
     pub left: BTreeSet<String>,
-    /// Whether the older store said what it holds. When it couldn't, a connection's names are
-    /// looked for there too, each until it's settled.
+    /// Whether the older store said what it holds. Until it does, nothing is read from there,
+    /// and what's there stays whole for a later try.
     pub listed: bool,
-    /// Names settled since: not to be looked for in the older store again this run.
-    pub settled: BTreeSet<String>,
 }
 
 impl Moved {
-    /// Whether `account`, a connection's, may still be in the older store: it was left there, or
-    /// that store couldn't say what it holds, and it isn't settled since.
+    /// Whether `account`, a connection's, is still in the older store, as far as it said.
     pub fn holds(&self, account: &str) -> bool {
-        is_mcp(account)
-            && !self.settled.contains(account)
-            && (self.left.contains(account) || !self.listed)
+        is_mcp(account) && self.left.contains(account)
     }
 
     /// `account` isn't to be looked for in the older store again this run.
     pub fn settle(&mut self, account: &str) {
         self.left.remove(account);
-        self.settled.insert(account.to_string());
     }
 }
 
@@ -771,14 +765,22 @@ fn old_for(account: &str) -> Option<&'static dyn Store> {
 /// connection's credentials: once a run, and every time in an isolated process (tests plant as
 /// they go, and memory is cheap). Whoever comes for one meanwhile waits for it, rather than read
 /// it on its way. The app starts it as it opens, off the window's thread. A build that doesn't
-/// move them ([`moves`]) only notes what's there.
+/// move them ([`moves`]) only notes what's there. When the older store can't say what it holds
+/// (the keychain locked, say), it's asked again a minute later at the soonest.
 pub fn move_in() {
-    static DONE: Mutex<bool> = Mutex::new(false);
+    // When it was last tried, and whether the older store said what it holds then.
+    static TRIED: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
     let Some(old) = older_store() else {
         return;
     };
-    let mut done = DONE.lock().unwrap_or_else(PoisonError::into_inner);
-    if *done && !crate::paths::isolated() {
+    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+    let again = match *tried {
+        None => true,
+        Some(_) if crate::paths::isolated() => true,
+        Some((_, true)) => false,
+        Some((at, false)) => at.elapsed() >= std::time::Duration::from_secs(60),
+    };
+    if !again {
         return;
     }
     let moves = moves();
@@ -798,8 +800,8 @@ pub fn move_in() {
             }
         );
     }
+    *tried = Some((std::time::Instant::now(), moved.listed));
     *left() = Some(moved);
-    *done = true;
 }
 
 /// What Trek checks by, on a build that has the protected keychain: opened once, and looked for
@@ -894,7 +896,9 @@ pub fn out_of_reach() -> Option<bool> {
 
 fn read_with(account: &str, access: Access) -> Lookup {
     with_store(account, |own| {
-        let Some(old) = old_for(account) else {
+        // Asking comes after a quiet read (`unlock`), which looked in the older store already;
+        // what it couldn't take is no prompt's to settle, and nothing else's meanwhile.
+        let Some(old) = old_for(account).filter(|_| access == Access::Quiet) else {
             return read_in(own, account, access);
         };
         let (found, done) = read_moving(own, old, moves(), account, access);
@@ -1420,6 +1424,31 @@ mod platform {
     /// errSecItemNotFound's exit status.
     const NOT_FOUND: i32 = 44;
 
+    /// What reading an item of the older store found, by the tool's exit `code` and what it
+    /// wrote: nothing there only when it says so; any other failure leaves the item there,
+    /// unread for now and tried again ([`Read::Locked`]). One that isn't as Trek saved it is
+    /// taken for none.
+    pub(super) fn told(code: Option<i32>, out: &[u8]) -> Read {
+        match code {
+            Some(0) => {}
+            Some(NOT_FOUND) => return Read::Missing,
+            _ => return Read::Locked,
+        }
+        let text = String::from_utf8_lossy(out);
+        use base64::Engine as _;
+        match base64::engine::general_purpose::STANDARD
+            .decode(text.trim_end_matches(['\n', '\r']))
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+        {
+            Some(v) => Read::Value(v),
+            None => {
+                tracing::warn!("an item there isn't one Trek saved");
+                Read::Missing
+            }
+        }
+    }
+
     impl Store for Shared {
         fn accounts(&self) -> Option<BTreeSet<String>> {
             // Names only, listed through Security.framework as Trek's own are.
@@ -1431,34 +1460,20 @@ mod platform {
                 return Read::Missing;
             }
             // What's logged names no item: counts and the tool's own words only.
-            let out = match crate::procs::command(TOOL)
+            match crate::procs::command(TOOL)
                 .args(["find-generic-password", "-s", self.0, "-a", account, "-w"])
                 .stdin(std::process::Stdio::null())
                 .output()
             {
-                Ok(out) => out,
+                Ok(out) => {
+                    if !out.status.success() && out.status.code() != Some(NOT_FOUND) {
+                        tracing::warn!("{TOOL} couldn't read an item: {}", said(&out));
+                    }
+                    told(out.status.code(), &out.stdout)
+                }
                 Err(e) => {
                     tracing::warn!("couldn't run {TOOL}: {e}");
-                    return Read::Missing;
-                }
-            };
-            if !out.status.success() {
-                if out.status.code() != Some(NOT_FOUND) {
-                    tracing::warn!("{TOOL} couldn't read an item: {}", said(&out));
-                }
-                return Read::Missing;
-            }
-            let text = String::from_utf8_lossy(&out.stdout);
-            use base64::Engine as _;
-            match base64::engine::general_purpose::STANDARD
-                .decode(text.trim_end_matches(['\n', '\r']))
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-            {
-                Some(v) => Read::Value(v),
-                None => {
-                    tracing::warn!("an item there isn't one Trek saved");
-                    Read::Missing
+                    Read::Locked
                 }
             }
         }
@@ -1912,7 +1927,8 @@ mod tests {
 
     /// A store that fails what it's told to, for the names it's told: `adds` refuses them, `keeps`
     /// takes them and reads back something else, `deletes` won't let them go, and `reads` lists
-    /// them and reads nothing (as when the tool can't run). The rest is `Fake`'s.
+    /// them and can't read them now (as when the tool can't run: `platform::told`). The rest is
+    /// `Fake`'s.
     #[derive(Default)]
     struct Failing {
         fake: Fake,
@@ -1934,7 +1950,7 @@ mod tests {
         }
         fn read(&self, account: &str, access: Access) -> Read {
             match self.fake.read(account, access) {
-                Read::Value(_) if Self::on(&self.reads, account) => Read::Missing,
+                Read::Value(_) if Self::on(&self.reads, account) => Read::Locked,
                 Read::Value(_) if Self::on(&self.keeps, account) => Read::Value("garbled".into()),
                 read => read,
             }
@@ -2062,10 +2078,11 @@ mod tests {
             assert_eq!(found, Lookup::Found(values[a].clone()), "{a}");
             assert!(!settled, "{a}");
         }
-        // The one the store couldn't read reads as nothing this run, and stays for the next.
+        // The one the store couldn't read reads as nothing for now, and is still looked for.
+        assert!(moved.holds(&unread));
         assert_eq!(
             read_moving(&own, &old, true, &unread, Access::Quiet),
-            (Lookup::Missing, true)
+            (Lookup::Missing, false)
         );
         assert_eq!(old.fake.items.borrow()[&unread].0, values[&unread]);
     }
@@ -2117,7 +2134,11 @@ mod tests {
         );
         assert!(old.names().is_empty());
         assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Found(v));
-        let mut moved = Moved::default();
+        let mut moved = Moved {
+            left: BTreeSet::from(["mcp-env:none:TOKEN".to_string()]),
+            listed: true,
+            ..Moved::default()
+        };
         assert!(moved.holds("mcp-env:none:TOKEN"));
         let (found, settled) = read_moving(&own, &old, true, "mcp-env:none:TOKEN", Access::Quiet);
         assert_eq!((found, settled), (Lookup::Missing, true));
@@ -2192,7 +2213,7 @@ mod tests {
     }
 
     /// Nothing there, or a store that can't say what it holds: nothing moves, Trek's own store is
-    /// as it was, and only in the second case are a connection's names looked for there.
+    /// as it was, and nothing is looked for there until it can say.
     #[test]
     fn nothing_to_move_changes_nothing() {
         let v = made_up("v");
@@ -2212,7 +2233,7 @@ mod tests {
         };
         let moved = move_in_from(&unlisted, &own);
         assert_eq!(moved, Moved::default());
-        assert!(moved.holds("mcp-oauth:p:0") && !moved.holds("openai"));
+        assert!(!moved.holds("mcp-oauth:p:0") && !moved.holds("openai"));
         assert_eq!(own.names(), ["openai"]);
         assert_eq!(read_in(&own, "openai", Access::Quiet), Lookup::Found(v));
     }
@@ -2253,6 +2274,22 @@ mod tests {
         );
         assert_eq!(old.names(), ["openai", GRANTS]);
         assert!(own.names().is_empty());
+    }
+
+    /// What the older store answers: an item reads as missing only when it says so; anything else
+    /// that goes wrong leaves it there, to be read and moved later.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_older_store_takes_only_not_found_for_missing() {
+        use base64::Engine as _;
+        let v = made_up("v");
+        let said = format!("{}\n", base64::engine::general_purpose::STANDARD.encode(&v));
+        assert_eq!(platform::told(Some(0), said.as_bytes()), Read::Value(v));
+        assert_eq!(platform::told(Some(44), b""), Read::Missing);
+        assert_eq!(platform::told(Some(0), b"not one of Trek's"), Read::Missing);
+        for code in [Some(1), Some(36), Some(51), None] {
+            assert_eq!(platform::told(code, b""), Read::Locked, "{code:?}");
+        }
     }
 
     /// Only a release moves them: the test binary isn't one, and what tells one is well formed.

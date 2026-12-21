@@ -3030,11 +3030,16 @@ keep_in_tray = false
         let head = crate::keychain::read(&secrets::mcp_sign_in_account("survives", 0)).found();
         let parts: usize = head.unwrap().split_once('\n').unwrap().0.parse().unwrap();
         assert!(parts > 1);
-        for n in 0..parts {
-            let account = secrets::mcp_sign_in_account("survives", n);
-            let part = crate::keychain::read(&account).found().unwrap();
-            crate::keychain::delete(&account).unwrap();
-            crate::keychain::plant_shared(&account, &part);
+        // Every part read, then gone from Trek's own store, then all in the older one at once.
+        let saved: Vec<(String, String)> = (0..parts)
+            .map(|n| secrets::mcp_sign_in_account("survives", n))
+            .map(|a| (a.clone(), crate::keychain::read(&a).found().unwrap()))
+            .collect();
+        for (account, _) in &saved {
+            crate::keychain::delete(account).unwrap();
+        }
+        for (account, part) in &saved {
+            crate::keychain::plant_shared(account, part);
         }
         for _ in 0..2 {
             assert_eq!(
