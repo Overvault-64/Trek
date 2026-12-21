@@ -766,7 +766,7 @@ impl Card {
             window,
             reserved,
             parts,
-            limits: Limits::of(ws, thread),
+            limits: Limits::of(ws, scope, thread),
             compact,
             agent: thread.map(|t| t.agent.clone()),
             running: id.is_some_and(|id| ws.turn_running(id)),
@@ -1509,7 +1509,7 @@ fn flyout(part: &Part, cx: &App) -> AnyElement {
 }
 
 impl Limits {
-    fn of(ws: &Workspace, thread: Option<&Thread>) -> Limits {
+    fn of(ws: &Workspace, scope: &Scope, thread: Option<&Thread>) -> Limits {
         let Some(thread) = thread else {
             return Limits {
                 session: None,
@@ -1518,7 +1518,11 @@ impl Limits {
             };
         };
         let now = ws.now();
-        let status = ws.usage_status(&thread.agent.key());
+        let chosen = ws.chosen_prefs_in(scope);
+        let status = match chosen.account.as_deref() {
+            Some(id) => ws.status_on(&chosen.agent, Some(id)),
+            None => ws.usage_status(&chosen.agent.key()),
+        };
         let limits: &[UsageLimit] = status.map_or(&[], |s| s.limits.as_slice());
         let paused = ws.pause(&thread.id).map(|p| match p.resets_at {
             Some(at) => format!(
