@@ -1889,6 +1889,45 @@ fn every_figure_basecamp_shows_adds_up_from_the_store() {
         behind(Pick::Waited),
         [(t1.id.clone(), 150_000), (t3.id.clone(), 60_000)]
     );
+    // Each row of that list says how long its thread waited, in all and at most; the other
+    // lists keep agent time and cost.
+    let waited_rows = insights::pick(&window, &tz_now, g.threads_in(&window), &Pick::Waited);
+    assert_eq!(
+        waited_rows
+            .iter()
+            .map(|p| (p.id.clone(), p.waited_ms, p.longest_wait_ms))
+            .collect::<Vec<_>>(),
+        [
+            (t1.id.clone(), 150_000, 120_000),
+            (t3.id.clone(), 60_000, 60_000)
+        ]
+    );
+    assert_eq!(
+        waited_rows
+            .iter()
+            .map(|p| trek_app::basecamp::picked_figures(&Pick::Waited, p))
+            .collect::<Vec<_>>(),
+        [["2m", "longest 2m"], ["1m", "longest 1m"]]
+    );
+    // A wait of a few hundred milliseconds still lists its thread, and says so.
+    let quick = insights::Picked {
+        waited_ms: 400,
+        longest_wait_ms: 400,
+        ..waited_rows[0].clone()
+    };
+    assert_eq!(
+        trek_app::basecamp::picked_figures(&Pick::Waited, &quick),
+        ["<1s", "longest <1s"]
+    );
+    let failed_rows = insights::pick(&window, &tz_now, g.threads_in(&window), &Pick::Failed);
+    for row in &failed_rows {
+        let figures = trek_app::basecamp::picked_figures(&Pick::Failed, row);
+        assert!(
+            figures.iter().all(|f| !f.contains("longest")),
+            "agent time and cost: {figures:?}"
+        );
+    }
+    assert!(!failed_rows.is_empty());
     assert_eq!(
         behind(Pick::Agent(AgentId::OpenCode)),
         [(t9.id.clone(), 1_800)]
