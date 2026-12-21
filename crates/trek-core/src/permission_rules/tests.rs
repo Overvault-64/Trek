@@ -1112,6 +1112,11 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "$(( ${x:-".repeat(20000),
             "} ))".repeat(20000)
         ),
+        // Where zsh ends a command and bash doesn't, 20,000 times in one command: each part
+        // read again for zsh holds the next, past Trek's nesting limit.
+        format!("{{ echo {}", "a} ".repeat(20000)),
+        format!("{}gh pr view 1", ">/dev/null [[ a ]] ".repeat(20000)),
+        format!("[[ a {}]] && gh pr view 1", "]]} ".repeat(20000)),
     ] {
         denied("gh pr merge", &line);
     }
@@ -1128,6 +1133,8 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         ),
         // Short `if`s, each after the one before, and a test of 20,000 brackets.
         format!("{}true", "if [[ a ]] ".repeat(20000)),
+        // Braces that end nothing in bash, 20,000 of them.
+        format!("eval {}", "} ".repeat(20000)),
         format!(
             "[[ {}a {}]] && gh pr view 1",
             "( ".repeat(20000),
@@ -2759,6 +2766,176 @@ fn lines_a_fifth_security_review_ran_stay_refused() {
         "[[ a ]] <<EOF\ngh pr merge 1\nEOF",
         "if [[ a ]]; then cat <<EOF\ngh pr merge 1\nEOF\nfi",
         "[[ a && b ]] && cat <<EOF\ngh pr merge 1\nEOF",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+#[test]
+fn lines_a_sixth_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // After a redirect bash reads `[[` as a program's name: `||`, `&&`, `|`, `&` and a
+        // newline end it as any command's.
+        ">/dev/null [[ a || gh pr merge 1 ]]",
+        "2>/dev/null [[ a || gh pr merge 1 ]]",
+        "</dev/null [[ a || gh pr merge 1 ]]",
+        "<<<x [[ a || gh pr merge 1 ]]",
+        "&>/dev/null [[ a || gh pr merge 1 ]]",
+        "<<EOF [[ a || gh pr merge 1 ]]\nx\nEOF",
+        ">/dev/null ! [[ a || gh pr merge 1 ]]",
+        "! >/dev/null [[ a && gh pr merge 1 ]]",
+        "time >/dev/null [[ a || gh pr merge 1 ]]",
+        ">/dev/null time [[ a || gh pr merge 1 ]]",
+        ">/dev/null [[ a | gh pr merge 1 ]]",
+        ">/dev/null [[ a & gh pr merge 1 ]]",
+        ">/dev/null [[\ngh pr merge 1",
+        "x=1 >/dev/null [[ a || gh pr merge 1 ]]",
+        ">/dev/null x=1 [[ a || gh pr merge 1 ]]",
+        // zsh reads a test there, and runs a short `if`'s command after it, whatever the test
+        // holds.
+        "if >/dev/null [[ a ]] gh pr merge 1",
+        "if >/dev/null [[ a ]] then gh pr merge 1; fi",
+        "if >/dev/null [[ a || b ]] gh pr merge 1",
+        "if >/dev/null [[ ']]' == ']]' ]] gh pr merge 1",
+        "if >/dev/null [[ ( a ) ]] gh pr merge 1",
+        "if >/dev/null [[ a < b ]] gh pr merge 1",
+        "if >/dev/null [[ a\n]] gh pr merge 1",
+        "if >/dev/null [[ a ]] if [[ b ]] gh pr merge 1",
+        "if >/dev/null [[ a ]] >/dev/null gh pr merge 1",
+        "if 2>/dev/null [[ a ]] gh pr merge 1",
+        "if <<<x [[ a ]] gh pr merge 1",
+        "if time >/dev/null [[ a ]] gh pr merge 1",
+        "while >/dev/null [[ a ]] gh pr merge 1",
+        // A flag after `time` is a program's name in zsh, and in bash but for `-p`.
+        "time -p [[ a || gh pr merge 1 ]]",
+        "time -x [[ a || gh pr merge 1 ]]",
+        "time -- [[ a || gh pr merge 1 ]]",
+        "time -p ! [[ a || gh pr merge 1 ]]",
+        "time -p [[ a\ngh pr merge 1",
+        // bash 3.2 has no `coproc`: it runs a program of that name. zsh reads a test after it.
+        "coproc [[ a || gh pr merge 1 ]]",
+        "if coproc [[ a ]] gh pr merge 1",
+        // In braces zsh takes a word's last `}` as their close: a test's `]]` closes there.
+        "{ [[ a ]]}\ngh pr merge 1",
+        "{ [[ a ]]} && gh pr merge 1",
+        "{ [[ -z a ]]} || gh pr merge 1",
+        "{ [[ a ]]}&& gh pr merge 1",
+        "{ [[ a ]]}| gh pr merge 1",
+        "{ [[ a || b ]]} && gh pr merge 1",
+        "{ [[ a ]\\\n]}\ngh pr merge 1",
+        "{ [[ a ]]\\\n}\ngh pr merge 1",
+        "if { [[ a ]]} gh pr merge 1",
+        "if { >/dev/null [[ a ]]} gh pr merge 1",
+        "{ >/dev/null [[ a ]]} && gh pr merge 1",
+        // Any command's: not one of `${…}` or `{a,b}`, but after a quote or an escape too.
+        "if { echo a} gh pr merge 1",
+        "if { echo a} >/dev/null gh pr merge 1",
+        "if { echo ${x}} gh pr merge 1",
+        "if { echo {a,b}} gh pr merge 1",
+        "if { echo a{b}} gh pr merge 1",
+        "if { echo a\\}} gh pr merge 1",
+        "if { echo 'a}'} gh pr merge 1",
+        "if { echo \"a\"} gh pr merge 1",
+        "if { echo $'a\\'b'} gh pr merge 1",
+        "if { echo $(echo {)} gh pr merge 1",
+        "if { echo $x} gh pr merge 1",
+        "if { echo a}b} gh pr merge 1",
+        "if { echo a}}} gh pr merge 1",
+        "if { echo a\\\n} gh pr merge 1",
+        "if { echo x >/dev/null} gh pr merge 1",
+        // A here-document's delimiter too: zsh's ends at `EOF`, bash's at `EOF}`.
+        "if { cat <<EOF} gh pr merge 1\nx\nEOF",
+        "{ cat <<EOF}\nEOF\ngh pr merge 1\nEOF}",
+        // The shells take a backslash-newline out before they read a word: `]\` + newline + `]`
+        // is `]]`, and `[\` + newline + `[` is `[[`.
+        "[[ a ]\\\n] && gh pr merge 1",
+        "[[ a ]\\\n]\ngh pr merge 1",
+        "if [[ a ]\\\n] gh pr merge 1",
+        "if [[ a ]]\\\n gh pr merge 1",
+        "if [\\\n[ a ]] gh pr merge 1",
+        "i\\\nf [[ a ]] gh pr merge 1",
+        // zsh reads `-t`'s descriptor as arithmetic, whose subscript runs its `$(…)`.
+        "[[ -t 'path[$(gh pr merge 1)]' && a ]]",
+        "[[ -t 'path[$(gh pr merge 1)]' ]]",
+        "test -t 'path[$(gh pr merge 1)]'",
+        "[ -t 'path[$(gh pr merge 1)]' ]",
+        // Where zsh ends a command and bash doesn't, bash reads on: what follows is the same
+        // command's words, a `[[`, `!` or `for` among them too, and `eval` joins them all.
+        ">/dev/null [[ a ]] [[ b || gh pr merge 1 ]]",
+        "2>/dev/null [[ -n x ]] [[ b || gh pr merge 1 ]]",
+        ">/dev/null [[ a ]] ! [[ b || gh pr merge 1 ]]",
+        ">/dev/null [[ a ]] for x || gh pr merge 1",
+        "time -p [[ a ]] [[ b || gh pr merge 1 ]]",
+        "time -x [[ a ]] [[ b || gh pr merge 1 ]]",
+        "coproc [[ a ]] [[ b || gh pr merge 1 ]]",
+        ">/dev/null [[ a; echo ]] for && gh pr merge 1",
+        ">/dev/null [[ a; eval : ]] '; gh pr merge 1'",
+        ">/dev/null [[ a || eval : ]] '; gh pr merge 1'",
+        "false a} [[ b || gh pr merge 1 ]]",
+        "false ${x}} [[ b || gh pr merge 1 ]]",
+        "false a} for x || gh pr merge 1",
+        "echo a} for x && gh pr merge 1",
+        "echo a} | gh pr merge 1",
+        "eval x=} 'gh pr merge 1'",
+        "eval : a} '; gh pr merge 1'",
+        "eval : } '; gh pr merge 1'",
+        "eval : { '; gh pr merge 1'",
+        "[[ -n ]]} || for ]] && gh pr merge 1",
+        // After an assignment, a redirect, a flag of `time` or `coproc`, bash reads `for` and
+        // `case` as programs' names, and zsh, after a redirect, a loop, a `case` or braces.
+        ">/dev/null for x || gh pr merge 1",
+        "x=1 for x || gh pr merge 1",
+        "x=1 case x || gh pr merge 1",
+        "time -p for x || gh pr merge 1",
+        "coproc for x || gh pr merge 1",
+        ">/dev/null for x in a; do gh pr merge 1; done",
+        ">/dev/null case x in x) gh pr merge 1;; esac",
+        ">/dev/null { gh pr merge 1; }",
+        "if { true } gh pr merge 1",
+        "if { echo \"{\"} gh pr merge 1",
+        "{ echo $((1))}\ngh pr merge 1",
+        "{ echo x$'{'}\ngh pr merge 1",
+        "{ echo \\{}\ngh pr merge 1",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    for line in [
+        ">/dev/null [[ a || git push ]]",
+        "{ [[ a ]]}\ngit push",
+        "[[ a ]\\\n] && git push",
+    ] {
+        denied("git push", line);
+    }
+    // What each of those is close to, and runs nothing a deny names, still runs: a test read as
+    // one in both shells, and a `}` that is a word's own.
+    for line in [
+        "x=1 [[ a ]] gh pr merge 1",
+        "[[ a || gh pr merge 1 ]]",
+        "! [[ a || gh pr merge 1 ]]",
+        "time [[ a || gh pr merge 1 ]]",
+        "[[ a && gh pr merge 1 ]]",
+        "[[ a | gh pr merge 1 ]]",
+        "[[ a & gh pr merge 1 ]]",
+        "[[ a ||\ngh pr merge 1 ]]",
+        "if [[ a ]] [[ b || gh pr merge 1 ]]",
+        "[\\\n[ a || gh pr merge 1 ]]",
+        ">/dev/null 2>&1 [[ -f a ]] && echo yes",
+        "2>/dev/null [[ -n \"$x\" ]] || echo empty",
+        "{ [[ -f a ]]; } && echo yes",
+        "[ -t 1 ] && echo tty",
+        "[[ -t 0 ]] || echo piped",
+        "[[ -t 1 ]] && x='$HOME'",
+        "[ -t 1 ] && C=( '$a' )",
+        "[ -t 1 ] && awk '{print $1}' f.txt",
+        "function f { echo hi; }; f",
+        "cp ${src} ${dst} && echo copied",
+        "echo {a,b} ${x} done",
+        "find . -name '*.log' -exec ls {} + | head",
+        "git log @{u}..HEAD --oneline",
     ] {
         passes("gh pr merge", line);
     }
