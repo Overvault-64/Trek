@@ -85,7 +85,7 @@ pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
-pub use sign_in::SignedIn;
+pub use sign_in::{SignedIn, offers_sign_in, without_hint};
 pub use turn_changes::{TurnRange, TurnSpans};
 pub use verification::ago;
 
