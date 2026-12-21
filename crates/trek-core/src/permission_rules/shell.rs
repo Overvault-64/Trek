@@ -207,6 +207,11 @@ struct Seen {
     /// A `for` loop's values that hold a `$(` or backtick, which no command's words keep: read
     /// again where the line evaluates (see [`with_held_code`]).
     loop_values: Vec<String>,
+    /// The text of each `((…))` Trek read as commands, or of a `for ((…))`, where it holds a
+    /// `$(` or backtick. bash and zsh may read it as arithmetic, which runs every `$(…)` in it as
+    /// if in double quotes: a `#`, a quote or a redirect hides none (`$(( "1" #$(…)⏎))`,
+    /// `$(( "1" > '$(…)' ))`). Read again that way (see [`with_held_code`]).
+    arithmetic_text: Vec<String>,
     /// The names it defines as functions or aliases, which may store any word they're given in
     /// a variable.
     functions: Vec<String>,
@@ -222,6 +227,7 @@ impl Seen {
         self.held_escape |= other.held_escape;
         self.decodes |= other.decodes;
         self.loop_values.extend(other.loop_values);
+        self.arithmetic_text.extend(other.arithmetic_text);
         self.functions.extend(other.functions);
         self.any_function |= other.any_function;
     }
@@ -518,7 +524,9 @@ const HELD_VALUE: &str =
 /// `${(e)x}`, builtins that take a name with a subscript, and xtrace's `PS4`. (`a[x]=1` does too,
 /// but Trek reads such a word as a command whose name is a pattern, which it can't tell.) A
 /// value that holds a quoted `$` that isn't a whole `$(…)` may become one, joined to another
-/// (`a='a[$'; b='(…)]'; x=$a$b`), so Trek can't tell what such a line runs.
+/// (`a='a[$'; b='(…)]'; x=$a$b`), so Trek can't tell what such a line runs. Arithmetic that
+/// Trek read as commands is read again here too, as the shells may read it (see
+/// `Seen::arithmetic_text`).
 fn with_held_code(mut line: Line) -> Line {
     let named = |part: &Part| {
         evaluates(&part.words)
@@ -532,7 +540,7 @@ fn with_held_code(mut line: Line) -> Line {
     if !(line.seen.evals || line.parts.iter().any(named)) {
         return line;
     }
-    let texts: Vec<String> = line
+    let mut texts: Vec<String> = line
         .parts
         .iter()
         .flat_map(|p| {
@@ -544,8 +552,12 @@ fn with_held_code(mut line: Line) -> Line {
         })
         .map(|w| w.text.clone())
         .chain(line.seen.loop_values.iter().cloned())
+        .chain(line.seen.arithmetic_text.iter().cloned())
         .filter(|text| text.contains("$(") || text.contains('`'))
         .collect();
+    // zsh's readings of a line read some of it more than once.
+    let mut once = std::collections::HashSet::new();
+    texts.retain(|text| once.insert(text.clone()));
     for text in texts {
         let held = substituted(&text);
         line.absorb(held, false);
@@ -873,13 +885,30 @@ fn substituted(text: &str) -> Line {
     ];
     let chars: Vec<char> = text.chars().collect();
     let mut p = Parser::new(&chars, 1);
+    // `$((…))` read as commands, then as text: each reads the rest of the text again, so only
+    // so many are.
+    let mut read_as_text = 0;
     while let Some(c) = p.peek(0) {
         let mut ignored = String::new();
         match c {
             // As the shell reads it again, in a subscript: as in double quotes, so a `$'` is just
             // text and a `$(` after it runs.
             '$' => {
+                let at = p.pos;
+                let kept = p.seen.arithmetic_text.len();
                 let _ = p.dollar(&mut ignored, true);
+                // A `$((…))` read as commands, with a substitution in it, may be arithmetic, which
+                // a `#` or a quote doesn't hide it from (see `Seen::arithmetic_text`): what it
+                // holds is read as text too.
+                let opened = p.chars.get(at + 1..at + 3) == Some(&['(', '('][..]);
+                if opened && p.seen.arithmetic_text.len() > kept {
+                    read_as_text += 1;
+                    if read_as_text > MAX_BRACKETS {
+                        p.fail("It nests commands too deeply to follow.");
+                        break;
+                    }
+                    p.pos = at + 3;
+                }
             }
             '`' => p.backtick(&mut ignored),
             _ => p.pos += 1,
@@ -1160,6 +1189,9 @@ struct Parser<'a> {
     seen: Seen,
     /// `$((…))` read as arithmetic, one inside another, right now (see [`Parser::arithmetic`]).
     arithmetic_open: usize,
+    /// `$((…))` or `((…))` read as commands, one inside another, right now: only the outermost
+    /// one's text is kept, and it holds the others' (see `Seen::arithmetic_text`).
+    arithmetic_as_commands_open: usize,
     /// Arrays being written (`a=(…)`), one inside another, right now.
     arrays_open: usize,
     /// Of those, the ones whose own brackets are being read: not inside a substitution in one,
@@ -1235,6 +1267,7 @@ impl<'a> Parser<'a> {
             after_time: false,
             seen: Seen::default(),
             arithmetic_open: 0,
+            arithmetic_as_commands_open: 0,
             arrays_open: 0,
             arrays_here: 0,
             function_head: false,
@@ -1378,8 +1411,7 @@ impl<'a> Parser<'a> {
                     {
                         self.finish(&mut cur);
                         if !self.arithmetic_command() {
-                            self.pos += 1;
-                            self.substitution();
+                            self.arithmetic_as_commands(2);
                         }
                         continue;
                     }
@@ -1678,9 +1710,12 @@ impl<'a> Parser<'a> {
         while let Some(c) = self.peek(0) {
             match c {
                 ';' | '\n' if !values => return,
+                // Its quotes hide no `$(…)` from zsh: `for (( i='$(…)'; … ))`.
                 '(' if !values && self.peek(1) == Some('(') => {
                     self.seen.evals = true;
+                    let from = self.pos;
                     self.skip_brackets();
+                    self.keep_arithmetic_text(from);
                     return;
                 }
                 '(' if !values => {
@@ -1690,6 +1725,12 @@ impl<'a> Parser<'a> {
                 ')' if values => {
                     self.pos += 1;
                     return;
+                }
+                // zsh takes a here-document's text from the line after this one (`sh <<EOF; for
+                // x (a` ⏎ `cmd`), as at a line's end.
+                '\n' => {
+                    self.pos += 1;
+                    self.read_heredocs();
                 }
                 '<' | '>' if self.peek(1) == Some('(') => {
                     self.pos += 2;
@@ -2507,7 +2548,9 @@ impl<'a> Parser<'a> {
     /// `$((…))` at the cursor. It's arithmetic, read past, only if its brackets close with `))`
     /// and it holds no quote or backslash of its own. Otherwise bash and zsh read a command
     /// substitution whose first command is a subshell (`$(( a ) ; b )` runs `a` and `b`), and so
-    /// does Trek: as commands, the arithmetic's text too, on the safe side. A `$((` read as
+    /// does Trek: as commands, the arithmetic's text too, on the safe side. Where they read it as
+    /// arithmetic all the same (`$(( "1" #$(…)⏎))`), a `#`, a quote or a redirect hides no
+    /// `$(…)`: Trek reads its text again so (see `Seen::arithmetic_text`). A `$((` read as
     /// arithmetic inside another is read once more as commands if it turns out not to be, so
     /// only a few are tried as arithmetic at once.
     fn arithmetic(&mut self, text: &mut String) -> Expansion {
@@ -2515,10 +2558,36 @@ impl<'a> Parser<'a> {
             text.push_str("$((…))");
             return Expansion::Text;
         }
-        self.pos += 2;
         text.push_str("$(…)");
-        self.substitution();
+        self.arithmetic_as_commands(3);
         Expansion::Text
+    }
+
+    /// The `$((…))` or `((…))` at the cursor, opened by `open` characters, that Trek doesn't read
+    /// as whole arithmetic: read as commands, a command substitution or subshell whose first
+    /// command is a subshell (see [`Parser::arithmetic`]). Its text is kept as well: bash and zsh
+    /// may read it as arithmetic all the same (see `Seen::arithmetic_text`).
+    fn arithmetic_as_commands(&mut self, open: usize) {
+        let from = self.pos + open - 2;
+        self.pos += open - 1;
+        self.arithmetic_as_commands_open += 1;
+        self.substitution();
+        self.arithmetic_as_commands_open -= 1;
+        self.keep_arithmetic_text(from);
+    }
+
+    /// The text from `from` to the cursor, arithmetic that bash and zsh may read otherwise than
+    /// Trek did, kept where it holds a substitution (see `Seen::arithmetic_text`). Not in another
+    /// such text, which holds it.
+    fn keep_arithmetic_text(&mut self, from: usize) {
+        if self.arithmetic_as_commands_open > 0 {
+            return;
+        }
+        let to = self.pos.min(self.chars.len());
+        let text = String::from_iter(self.chars.get(from..to).unwrap_or_default());
+        if text.contains("$(") || text.contains('`') {
+            self.seen.arithmetic_text.push(text);
+        }
     }
 
     /// `((…))` at the cursor, a command: past it, as arithmetic, where `$((…))` would be (see
@@ -2541,6 +2610,7 @@ impl<'a> Parser<'a> {
             self.opaque,
             self.pending.len(),
             self.bodies.len(),
+            self.seen.arithmetic_text.len(),
         );
         // What it reads again as zsh reads it is thrown away with the rest if it isn't
         // arithmetic: read as commands, it's read again then.
@@ -2555,6 +2625,7 @@ impl<'a> Parser<'a> {
             self.opaque = saved.1;
             self.pending.truncate(saved.2);
             self.bodies.truncate(saved.3);
+            self.seen.arithmetic_text.truncate(saved.4);
             self.readings_done = readings_done;
         }
         whole

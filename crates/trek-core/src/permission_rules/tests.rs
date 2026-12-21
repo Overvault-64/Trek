@@ -1103,6 +1103,12 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // Arithmetic, each tried and read again as commands for its quote.
         format!("{}\"1\" {}", "(( ".repeat(20000), "))".repeat(20000)),
         format!("echo {}\"1\" {}", "$(( ".repeat(20000), "))".repeat(20000)),
+        // And each read again as arithmetic for its substitution, past Trek's nesting limit.
+        format!(
+            "echo {}1{}",
+            "$(( \"1\" + $(true) + ".repeat(20000),
+            " ))".repeat(20000)
+        ),
         format!("echo {}1 {}", "$[ ".repeat(20000), "]".repeat(20000)),
         // `${…}` in `${…}`, each read again for what it holds.
         format!("echo {}1{}", "${x:-".repeat(20000), "}".repeat(20000)),
@@ -1149,6 +1155,9 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // Such a place in each of 40 substitutions, one in another: a reading from one finds
         // the ones in it already read, and doesn't read them again.
         format!("{}true{}", "echo a} b $(".repeat(40), ")".repeat(40)),
+        // 20,000 arithmetics read as commands for a quote, and again as arithmetic.
+        format!("echo {}", "$(( \"1\" + $(true) )) ".repeat(20000)),
+        "(( \"1\" + $(true) )); ".repeat(20000),
         format!(
             "[[ {}a {}]] && gh pr view 1",
             "( ".repeat(20000),
@@ -2982,6 +2991,31 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "if { for x y z} gh pr merge 1",
         "if { select x } gh pr merge 1",
         "if { for x (a) } gh pr merge 1",
+        // A `$((…))` with a quote in it Trek reads as commands, and bash and zsh as arithmetic
+        // all the same, where a `#`, a quote or a redirect hides no `$(…)`. So does zsh in a
+        // `for ((…))`.
+        "echo $(( \"1\" #$(gh pr merge 1)\n))",
+        "echo $(( \"1\" #`gh pr merge 1`\n))",
+        "(( \"1\" #$(gh pr merge 1)\n))",
+        "x=$(( \"1\" #$(gh pr merge 1)\n))",
+        "echo \"$(( \"1\" #$(gh pr merge 1)\n))\"",
+        "for x in 1; do echo $(( \"1\" #$(gh pr merge 1)\n)); done",
+        "echo $(( \"1\" > '$(gh pr merge 1)' ))",
+        "echo $(( \"1\" >> '$(gh pr merge 1)' ))",
+        "echo $(( \"1\" 2>'$(gh pr merge 1)' ))",
+        "echo $(( \"1\" #$(( \"2\" #$(gh pr merge 1)\n))\n))",
+        "echo $(( \"1\" #$((gh pr merge 1) )\n))",
+        "x='a[$(( \"1\" #$(gh pr merge 1)\n))]'; (( x ))",
+        "for (( i='$(gh pr merge 1)'; i<1; i++ )); do :; done",
+        "for (( i=0; i<'$(gh pr merge 1)'; i++ )); do :; done",
+        // And as commands where Trek's limits on tries at arithmetic run out.
+        "echo $(( $(( $(( $(( $(( 1 #$(gh pr merge 1)\n)) )) )) )) ))",
+        "echo $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) \
+         $((\"1\")) $(( 1 #$(gh pr merge 1)\n))",
+        // zsh reads a here-document's text from the line after the one where its `for x (`
+        // breaks.
+        "sh <<EOF; for x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
+        "sh <<EOF; select x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
     ] {
         if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
             missed.push(line);
@@ -3029,6 +3063,12 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "[[ a\r|| gh pr merge 1 ]]",
         "for f in a b; do echo $f; done && echo done",
         "echo $(( 1 + 2 )) $(( x * 3 ))",
+        "echo $(( $(wc -l < f) + 1 ))",
+        "total=$(( total + $(stat -f %z \"$f\") ))",
+        "echo \"took $(( $(date +%s) - start ))s\"",
+        "(( count++ )) || true",
+        "for ((i=0;i<3;i++)); do echo $i; done",
+        "for x (a\nb) echo $x",
     ] {
         passes("gh pr merge", line);
     }
