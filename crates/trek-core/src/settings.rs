@@ -1415,6 +1415,10 @@ pub struct Usage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
+    /// The language Trek's own words are shown in, by its tag (`de`, `pt-BR`; `trek_i18n`).
+    /// Unset: the system's, as far as Trek has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// `AgentId::key()` of the default agent.
     pub default_agent: String,
     pub default_model: Option<String>,
@@ -1502,6 +1506,7 @@ impl General {
 impl Default for General {
     fn default() -> Self {
         Self {
+            language: None,
             default_agent: "claude-code".into(),
             default_model: None,
             default_effort: Effort::High,

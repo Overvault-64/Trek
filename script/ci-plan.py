@@ -59,6 +59,8 @@ WALKERS = {
     'trek-palette': ('crates/trek-app/src/', 'crates/trek-line-breakdown/src/', 'crates/trek-motion/src/'),
     # The gate count reads every crate's source; the ledger and its pages are its own.
     'trek-parity': ('crates/', 'docs/parity/', 'docs/PARITY.md'),
+    # The catalog checks read every crate's source for the keys it asks for (`t!`).
+    'trek-i18n': ('crates/',),
 }
 # The files that leave their crate to read others with `CARGO_MANIFEST_DIR` and `..`, and what
 # catches them: 'walker' (in WALKERS above) or 'named' (the whole path is in a string, which the
@@ -68,6 +70,7 @@ WALKER_FILES = {
     'crates/trek-parity/src/bin/parity-live.rs': 'walker',
     'crates/trek-parity/tests/parity.rs': 'walker',
     'crates/trek-parity/tests/google_sign_in_files.rs': 'walker',
+    'crates/trek-i18n/tests/catalog.rs': 'walker',
     'crates/trek-words/src/lib.rs': 'named',
     'crates/trek-agents/src/opencode.rs': 'named',
     'crates/trek-app/src/winsys.rs': 'named',

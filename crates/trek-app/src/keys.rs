@@ -1491,7 +1491,9 @@ pub fn localize_for(text: &str, mac: bool) -> Cow<'_, str> {
             Some(c)
                 if modifiers > 0
                     && c.is_ascii_alphanumeric()
-                    && !after.is_some_and(char::is_alphanumeric) =>
+                    // Only a Latin letter or digit after it makes a word: Japanese writes
+                    // "⌘⇧Sで" with no space.
+                    && !after.is_some_and(|c| c.is_ascii_alphanumeric()) =>
             {
                 Some(c.to_ascii_lowercase().to_string())
             }
@@ -1531,7 +1533,8 @@ pub fn localize_for(text: &str, mac: bool) -> Cow<'_, str> {
     }
     if taken_away {
         // "Settings (⌘,)" with ⌘, taken away is "Settings", not "Settings ()".
-        out = out.replace(" ()", "").replace("()", "");
+        // "設定（⌘,）" is "設定".
+        out = out.replace(" ()", "").replace("()", "").replace("（）", "");
     }
     Cow::Owned(out)
 }
@@ -2490,6 +2493,9 @@ mod tests {
             ("Agents (⌥⌘E)", "Agents (Alt+Shift+E)"),
             ("AI side bar (⌥⌘B)", "AI side bar (Alt+Shift+B)"),
             ("Settings (⌘,)", "Settings (Ctrl+,)"),
+            // Japanese puts no space after a shortcut.
+            ("⌘⇧Sで送信", "Ctrl+Shift+Sで送信"),
+            ("⌘-クリックで開きます", "Ctrl-クリックで開きます"),
             (
                 "Open in new window (⌘⇧↩)",
                 "Open in new window (Ctrl+Shift+Enter)",
@@ -2802,6 +2808,7 @@ mod tests {
                 "Settings (Ctrl+Shift+,)"
             );
             assert_eq!(localize_for("Quit (⌘Q)", true), "Quit");
+            assert_eq!(localize_for("終了（⌘Q）", true), "終了");
             // Untouched shortcuts read as they're written, glyph order and all.
             assert_eq!(localize_for("Redo (⇧⌘Z)", true), "Redo (⇧⌘Z)");
             assert_eq!(localize_for("Agents (⌥⌘E)", false), "Agents (Alt+Shift+E)");
@@ -2982,6 +2989,51 @@ mod tests {
         ("root.rs", "toggle(\"toggle-panel\""),
         ("root.rs", "toggle(\"toggle-ai\""),
     ];
+
+    /// The same for the catalog: a message whose English has a key glyph is asked for on a line
+    /// that says `keys::` too (`keys::shared(&t!(…))`, or a comment where it's localized further
+    /// down), so a changed shortcut or another platform's keys show in every language.
+    #[test]
+    fn no_catalog_glyph_is_shown_without_being_localized() {
+        let glyph_keys: Vec<String> = trek_i18n::FILES
+            .iter()
+            .filter(|(lang, _, _)| *lang == "en")
+            .flat_map(|(_, _, text)| text.lines())
+            .filter_map(|line| {
+                let (key, value) = line.split_once(" = ")?;
+                (!key.starts_with(' ') && has_glyphs(value)).then(|| key.trim().to_string())
+            })
+            .collect();
+        assert!(!glyph_keys.is_empty());
+        let mut files = vec![];
+        let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let mut bare = vec![];
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                for key in &glyph_keys {
+                    if line.contains(&format!("t!(\"{key}\"")) && !line.contains("keys::") {
+                        bare.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(
+            bare.is_empty(),
+            "catalog texts with key glyphs shown as they are (wrap them in keys::shared):\n{}",
+            bare.join("\n")
+        );
+    }
 
     /// No glyph reaches the screen without passing `keys`: every line of the app's own code that
     /// has a key glyph in it (outside comments, tests and this file) says `keys::` too, or in a

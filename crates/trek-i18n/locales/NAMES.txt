@@ -1,0 +1,30 @@
+# Names Trek never translates. Where English has one as a word of its own, every translation
+# keeps it, spelled the same (tests/catalog.rs). Each language's GLOSSARY.md has these and the
+# agreed words for Trek's own terms.
+Trek
+Basecamp
+Muse
+Claude
+Claude Code
+Codex
+Devin
+Gemini
+OpenCode
+Cursor
+GitHub
+Git
+Google Fonts
+cdnjs
+Apple
+iPhone
+Mac
+macOS
+Windows
+Linux
+Tab
+Esc
+Apple Intelligence
+Siri
+Ollama
+LM Studio
+llama.cpp
