@@ -177,8 +177,8 @@ def run():
     # 7. Another origin of the same host is not this one.
     load(f"{OTHER}/passwords.html")
     t = wait("fields", lambda: (lambda t: t if t and t.get("password_field") else None)(front_tab()))
-    check("passwords for localhost aren't offered on 127.0.0.1 (only the one the frame saved for it)",
-          t and all(o["username"] == "zoe@example.test" for o in t.get("offers") or []), t)
+    check("passwords for localhost aren't offered on 127.0.0.1 (only those kept for it in the frame step)",
+          t and sorted(o["username"] for o in t.get("offers") or []) == ["pre@example.test", "zoe@example.test"], t)
 
     # 8. An agent on a page Trek filled: its outline shows dots, its script asks the user.
     agent(ada)
@@ -198,13 +198,18 @@ def frames():
     passwords, what the user sends there is saved under the frame's origin, and a fill goes into
     that frame's document alone, which the page around it can't read."""
     zoe = fake_password()
+    # One kept for the frame's origin: its offer coming shows Trek has read what the frame may
+    # take.
+    control("passwords-add", f"{OTHER} pre@example.test {fake_password()}")
     url = f"{SITE}/passwords.html?frame={OTHER}&u=zoe@example.test&p={zoe}"
     load(url)
     t = wait("the frame's fields", lambda: (lambda f: f if f and f.get("password_field") else None)(frame_of(front_tab(), OTHER)))
     check("a sign-in in a frame from another origin is seen, as the frame's own", t, front_tab())
+    f = wait("the frame's offers", lambda: (frame_of(front_tab(), OTHER) or {}).get("offers"))
     t = front_tab() or {}
-    check("…and offered none of the page's passwords (a look-alike gets nothing)",
-          not (frame_of(t, OTHER) or {}).get("offers") and not t.get("offered") and not t.get("offers"), t)
+    check("…and offered only what's kept for its origin, none of the page's (a look-alike gets nothing)",
+          f and [o["username"] for o in f] == ["pre@example.test"] and not t.get("offers")
+          and (t.get("offered") or {}).get("accounts") == ["pre@example.test"], t)
     check("the page around it has no field of its own", not t.get("password_field"), t)
     # The user signs in inside the frame: a click of their own on its button.
     at = wait("the frame's button", lambda: js("window.__atFrame()"))
@@ -220,14 +225,16 @@ def frames():
 
     # Back on that page: the key fills the frame, after Touch ID.
     load(f"{SITE}/passwords.html?frame={OTHER}")
-    o = wait("the frame's offer", lambda: (front_tab() or {}).get("offered"))
-    check("the key offers the frame's own password, for the frame's origin on this page",
-          o and o.get("origin") == OTHER and o.get("within") == SITE and o.get("accounts") == ["zoe@example.test"], o)
+    o = wait("the frame's offer", lambda: (lambda o: o if o and len(o.get("accounts") or []) == 2 else None)((front_tab() or {}).get("offered")))
+    check("the key offers the frame's own passwords, for the frame's origin on this page",
+          o and o.get("origin") == OTHER and o.get("within") == SITE
+          and sorted(o.get("accounts") or []) == ["pre@example.test", "zoe@example.test"], o)
     control("password", "offer")
     b = bar("fill")
     check("…and the bar names the frame's site and the page it sits on",
           b and f"{OTHER} in a frame on {SITE}" in (b.get("headline") or "") and "frame from" in (b.get("note") or ""), b)
-    control("password", "yes 0")
+    names = (b or {}).get("yes") or []
+    control("password", f"yes {next((i for i, n in enumerate(names) if n.startswith('zoe@')), 0)}")
     held = wait("filled", lambda: (lambda h: h if h and h.get("len") else None)(js("window.__frameHolds()")), 30)
     check("Touch ID, then the frame holds the saved password and account",
           held and held.get("digest") == sha256(zoe) and held.get("user") == "zoe@example.test", held)

@@ -417,6 +417,98 @@ pub(super) struct TabPasswords {
 }
 
 impl TabPasswords {
+    /// What frame `key`'s script said of its sign-in's fields, kept unless the frame is the page
+    /// before's (it began before this page did). Whether it was kept.
+    fn frame_said(
+        &mut self,
+        key: &str,
+        origin: String,
+        info: Option<Retained<WKFrameInfo>>,
+        (password_field, username_field): (bool, bool),
+        born: u64,
+    ) -> bool {
+        if born < self.born {
+            return false;
+        }
+        match self.frames.iter_mut().find(|f| f.key == key) {
+            Some(f) => {
+                f.password_field = password_field;
+                f.username_field = username_field;
+                if info.is_some() {
+                    f.info = info;
+                }
+            }
+            None => {
+                self.frames.push(FrameSignIn {
+                    key: key.to_string(),
+                    origin,
+                    info,
+                    password_field,
+                    username_field,
+                    born,
+                    offers: vec![],
+                });
+                if self.frames.len() > MAX_FRAMES {
+                    let at = self.frames.iter().position(|f| !f.password_field);
+                    self.frames.remove(at.unwrap_or(0));
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether frame `key`, at `origin`, told Trek of its sign-in in this page.
+    fn knows_frame(&self, key: &str, origin: &str) -> bool {
+        self.frames
+            .iter()
+            .any(|f| f.key == key && f.origin == origin)
+    }
+
+    /// What Trek reads offers for: the page's origin, when it has a sign-in's field, and each
+    /// frame's that has one (its key and origin). The rest offer nothing from now.
+    fn wants_offers(&mut self, on: bool) -> (Option<String>, Vec<(String, String)>) {
+        let page =
+            (on && (self.password_field || self.username_field)).then(|| self.origin.clone());
+        if page.is_none() {
+            self.offers.clear();
+        }
+        let mut frames = vec![];
+        for f in &mut self.frames {
+            match on && (f.password_field || f.username_field) {
+                true => frames.push((f.key.clone(), f.origin.clone())),
+                false => f.offers.clear(),
+            }
+        }
+        (page, frames)
+    }
+
+    /// The offers read for what `wants_offers` named, in its order: each to the page or frame it
+    /// was read for, if that is still at the same origin.
+    fn take_offers(
+        &mut self,
+        page: Option<String>,
+        frames: Vec<(String, String)>,
+        found: Vec<Vec<(Entry, Fill)>>,
+    ) {
+        let mut found = found.into_iter();
+        if let Some(origin) = page {
+            let offers = found.next().unwrap_or_default();
+            if self.origin == origin {
+                self.offers = offers;
+            }
+        }
+        for (key, origin) in frames {
+            let offers = found.next().unwrap_or_default();
+            if let Some(f) = self
+                .frames
+                .iter_mut()
+                .find(|f| f.key == key && f.origin == origin)
+            {
+                f.offers = offers;
+            }
+        }
+    }
+
     /// Offer nothing more here, in the page or its frames, until Trek reads again.
     #[cfg(feature = "shots")]
     pub(super) fn forget_offers(&mut self) {
@@ -1080,59 +1172,24 @@ impl BrowserPanel {
         let text = |k: &str| msg[k].as_str().unwrap_or_default().to_string();
         match msg["kind"].as_str() {
             Some("fields") => {
+                let fields = (
+                    msg["password"].as_bool() == Some(true),
+                    msg["username"].as_bool() == Some(true),
+                );
                 let born = msg["born"].as_u64().unwrap_or(0);
                 let entry = self.passwords.tabs.entry(tab).or_default();
-                // A frame of the page before, whose word came late.
-                if born < entry.born {
-                    return;
+                if entry.frame_said(&key, origin, info, fields, born) {
+                    self.password_offers_refresh(tab, cx);
                 }
-                let password_field = msg["password"].as_bool() == Some(true);
-                let username_field = msg["username"].as_bool() == Some(true);
-                match entry.frames.iter_mut().find(|f| f.key == key) {
-                    Some(f) => {
-                        f.password_field = password_field;
-                        f.username_field = username_field;
-                        if info.is_some() {
-                            f.info = info;
-                        }
-                    }
-                    None => {
-                        entry.frames.push(FrameSignIn {
-                            key: key.clone(),
-                            origin,
-                            info,
-                            password_field,
-                            username_field,
-                            born,
-                            offers: vec![],
-                        });
-                        if entry.frames.len() > MAX_FRAMES {
-                            let at = entry.frames.iter().position(|f| !f.password_field);
-                            entry.frames.remove(at.unwrap_or(0));
-                        }
-                    }
-                }
-                self.password_offers_refresh(tab, cx);
             }
-            Some("gone") => {
-                if let Some(t) = self.passwords.tabs.get_mut(&tab) {
-                    t.frames.retain(|f| f.key != key);
-                }
-                // An offer to fill that document goes with it.
-                if self.passwords.bar.as_ref().is_some_and(|(a, _)| {
-                    matches!(a, BarAsk::Fill { tab: t, frame: Some(k), .. } if *t == tab && *k == key)
-                }) {
-                    self.passwords.bar = None;
-                }
-                cx.notify();
-            }
+            Some("gone") => self.password_frame_gone(tab, &key, cx),
             // Only from a frame of this page that told Trek of its sign-in (not one of the page
             // before, nor one Trek let go).
             _ if !self
                 .passwords
                 .tabs
                 .get(&tab)
-                .is_some_and(|t| t.frames.iter().any(|f| f.key == key && f.origin == origin)) => {}
+                .is_some_and(|t| t.knows_frame(&key, &origin)) => {}
             Some("username") => self.password_first_step(tab, origin, &text("username")),
             Some("submitted") => {
                 // The page it sits on, named on the bar: only a site's own page.
@@ -1150,6 +1207,20 @@ impl BrowserPanel {
             }
             _ => {}
         }
+    }
+
+    /// Tab `tab`'s frame `key` went (its document, or it took no fill): nothing is offered there
+    /// again, and an offer to fill it goes.
+    fn password_frame_gone(&mut self, tab: u64, key: &str, cx: &mut Context<Self>) {
+        if let Some(t) = self.passwords.tabs.get_mut(&tab) {
+            t.frames.retain(|f| f.key != key);
+        }
+        if self.passwords.bar.as_ref().is_some_and(|(a, _)| {
+            matches!(a, BarAsk::Fill { tab: t, frame: Some(k), .. } if *t == tab && k == key)
+        }) {
+            self.passwords.bar = None;
+        }
+        cx.notify();
     }
 
     /// The origin of tab `tab`'s page, WebKit's word for it, when it is a site's own page.
@@ -1245,18 +1316,7 @@ impl BrowserPanel {
         let Some(t) = self.passwords.tabs.get_mut(&tab) else {
             return;
         };
-        let on = ENABLED.load(Ordering::Relaxed);
-        let page = (on && (t.password_field || t.username_field)).then(|| t.origin.clone());
-        if page.is_none() {
-            t.offers.clear();
-        }
-        let mut frames: Vec<(String, String)> = vec![];
-        for f in &mut t.frames {
-            match on && (f.password_field || f.username_field) {
-                true => frames.push((f.key.clone(), f.origin.clone())),
-                false => f.offers.clear(),
-            }
-        }
+        let (page, frames) = t.wants_offers(ENABLED.load(Ordering::Relaxed));
         cx.notify();
         if page.is_none() && frames.is_empty() {
             return;
@@ -1273,28 +1333,11 @@ impl BrowserPanel {
                     Vault::default().for_pages(&pages).unwrap_or_default()
                 })
                 .await;
-            let mut found = found.into_iter();
             let _ = this.update(cx, |p, cx| {
-                let Some(t) = p.passwords.tabs.get_mut(&tab) else {
-                    return;
-                };
-                if let Some(origin) = page {
-                    let offers = found.next().unwrap_or_default();
-                    if t.origin == origin {
-                        t.offers = offers;
-                    }
+                if let Some(t) = p.passwords.tabs.get_mut(&tab) {
+                    t.take_offers(page, frames, found);
+                    cx.notify();
                 }
-                for (key, origin) in frames {
-                    let offers = found.next().unwrap_or_default();
-                    if let Some(f) = t
-                        .frames
-                        .iter_mut()
-                        .find(|f| f.key == key && f.origin == origin)
-                    {
-                        f.offers = offers;
-                    }
-                }
-                cx.notify();
             });
         })
         .detach();
@@ -1852,6 +1895,12 @@ impl BrowserPanel {
                     });
                     let Ok(Some(rx)) = answer else { return };
                     let said = rx.recv().await.unwrap_or_default();
+                    // A frame that's gone, or holds another document now, is offered no more.
+                    if let Some(key) = frame.as_deref()
+                        && matches!(said.as_str(), "" | "moved")
+                    {
+                        let _ = this.update(cx, |p, cx| p.password_frame_gone(tab, key, cx));
+                    }
                     if matches!(said.as_str(), "filled" | "username") {
                         let id = entry.id.clone();
                         let framed = within.is_some();
@@ -2378,6 +2427,87 @@ mod tests {
             ..Default::default()
         };
         assert!(offered(&local).is_none());
+    }
+
+    /// What a page keeps of its frames: a frame of the page before isn't heard, nor a word from
+    /// a frame that never said it had a sign-in; past eight, an email box alone goes before a
+    /// sign-in; and what Trek reads for the page and its frames goes back to the one it was read
+    /// for, or nowhere if that one went meanwhile.
+    #[test]
+    fn a_pages_frames_are_kept_heard_and_offered_each_their_own() {
+        let (shop, bank, news) = (
+            "https://shop.example",
+            "https://login.bank.example",
+            "https://news.example",
+        );
+        let mut t = TabPasswords {
+            origin: shop.into(),
+            born: 100,
+            ..Default::default()
+        };
+        assert!(!t.frame_said("old", bank.into(), None, (true, true), 99));
+        assert!(t.frames.is_empty(), "a frame of the page before");
+        assert!(t.frame_said("b", bank.into(), None, (true, true), 100));
+        assert!(t.knows_frame("b", bank));
+        assert!(!t.knows_frame("b", news), "its key, from another origin");
+        assert!(
+            !t.knows_frame("old", bank),
+            "a key that never said it had a sign-in"
+        );
+        // Its fields change: the same frame, not another.
+        assert!(t.frame_said("b", bank.into(), None, (false, true), 100));
+        assert_eq!((t.frames.len(), t.frames[0].password_field), (1, false));
+        t.frame_said("b", bank.into(), None, (true, true), 100);
+        t.frame_said("box", news.into(), None, (false, true), 101);
+        for n in 0..6 {
+            t.frame_said(&format!("s{n}"), bank.into(), None, (true, true), 102);
+        }
+        t.frame_said("late", bank.into(), None, (true, true), 103);
+        assert_eq!(t.frames.len(), 8);
+        assert!(!t.knows_frame("box", news), "the email box went first");
+        assert!(t.knows_frame("b", bank) && t.knows_frame("late", bank));
+
+        let saved = [("p", shop), ("b", bank), ("n", news)];
+        let mut t = TabPasswords {
+            origin: shop.into(),
+            password_field: true,
+            ..Default::default()
+        };
+        t.frame_said("n", news.into(), None, (false, true), 0);
+        t.frame_said("e", "https://evil.example".into(), None, (false, false), 0);
+        t.frame_said("b", bank.into(), None, (true, false), 0);
+        let (page, frames) = t.wants_offers(true);
+        assert_eq!(page.as_deref(), Some(shop));
+        assert_eq!(
+            frames,
+            vec![
+                ("n".to_string(), news.to_string()),
+                ("b".to_string(), bank.to_string())
+            ],
+            "only frames with a sign-in's field"
+        );
+        // Frame "n" went while the vault was read.
+        t.frames.retain(|f| f.key != "n");
+        let found = page
+            .iter()
+            .chain(frames.iter().map(|(_, o)| o))
+            .map(|o| kept_for(o, &saved))
+            .collect();
+        t.take_offers(page, frames, found);
+        let users = |o: &[(Entry, Fill)]| -> Vec<String> {
+            o.iter().map(|(e, _)| e.username.clone()).collect()
+        };
+        assert_eq!(users(&t.offers), ["p"]);
+        let each: Vec<(&str, Vec<String>)> = t
+            .frames
+            .iter()
+            .map(|f| (f.key.as_str(), users(&f.offers)))
+            .collect();
+        assert_eq!(each, vec![("e", vec![]), ("b", vec!["b".to_string()])]);
+        // Switched off: nothing is read, and what was on offer goes.
+        let (page, frames) = t.wants_offers(false);
+        assert!(page.is_none() && frames.is_empty());
+        assert!(t.offers.is_empty() && t.frames.iter().all(|f| f.offers.is_empty()));
     }
 
     #[test]

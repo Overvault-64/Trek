@@ -66,11 +66,14 @@
   // What was added to the page since the last look, to look through for shadow roots.
   let added = [];
   let lookedAll = -Infinity;
-  // Meet each open shadow root in `node` (an element, a document or a shadow root) not met yet.
+  // Meet each open shadow root in `node` (an element, a document or a shadow root) not met yet,
+  // inside the ones met before too (a component in one can attach its own late).
   function discover(node) {
     const at = (el) => {
       const inner = el.shadowRoot;
-      if (inner && !roots.has(inner)) { heard(inner); discover(inner); }
+      if (!inner) return;
+      if (!roots.has(inner)) heard(inner);
+      discover(inner);
     };
     if (node.nodeType === 1) at(node);
     for (const el of node.querySelectorAll('*')) at(el);
@@ -89,26 +92,33 @@
   // is. The browser's own search in each, so a large page costs little.
   function deep(scope, sel) {
     look();
-    return within(scope, sel);
-  }
-  function within(scope, sel) {
-    const tree = scope.getRootNode();
-    const hosts = new Map();
+    // The roots by the tree their host stands in, gone ones let go.
+    const inTree = new Map();
     for (const r of roots) {
       if (!r.host.isConnected) { roots.delete(r); continue; }
-      if (r.host.getRootNode() === tree && (scope === tree || scope.contains(r.host))) hosts.set(r.host, r);
+      const tree = r.host.getRootNode();
+      if (!inTree.has(tree)) inTree.set(tree, []);
+      inTree.get(tree).push(r);
     }
-    const found = [...scope.querySelectorAll(sel)];
-    if (!hosts.size) return found;
-    const matched = new Set(found);
-    const out = [];
-    const order = [...new Set([...found, ...hosts.keys()])]
-      .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
-    for (const el of order) {
-      if (matched.has(el)) out.push(el);
-      if (hosts.has(el)) out.push(...within(hosts.get(el), sel));
-    }
-    return out;
+    const within = (at) => {
+      const tree = at.getRootNode();
+      const hosts = new Map();
+      for (const r of inTree.get(tree) || []) {
+        if (at === tree || at.contains(r.host)) hosts.set(r.host, r);
+      }
+      const found = [...at.querySelectorAll(sel)];
+      if (!hosts.size) return found;
+      const matched = new Set(found);
+      const out = [];
+      const order = [...new Set([...found, ...hosts.keys()])]
+        .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+      for (const el of order) {
+        if (matched.has(el)) out.push(el);
+        if (hosts.has(el)) out.push(...within(hosts.get(el)));
+      }
+      return out;
+    };
+    return within(scope);
   }
   const passwordFields = () => (web ? deep(document, 'input[type=password]').filter(visible) : []);
   function isUserField(el) {
@@ -146,11 +156,15 @@
   globalThis.__trekScripted = () => { scripted = true; said = ''; report(); return globalThis.__trekHolds(); };
   globalThis.__trekHolds = () => (filledHere ? 'filled' : 'ok');
   let said = '';
+  // Looks again while no sign-in is found: a component can attach its shadow root late, with
+  // nothing an observer hears.
+  let again = 0;
   function report() {
     // A frame tells Trek of a sign-in only for the user's own saving and filling.
     if (!top && !keep) return;
     const pw = roomy() ? passwordFields() : [];
     const user = !roomy() ? null : pw.length ? userFieldFor(pw[0]) : loneUserField();
+    if (!pw.length && !user && again < 6) { again += 1; setTimeout(report, 2100); }
     const now = JSON.stringify({ kind: 'fields', password: pw.length > 0, username: !!user, scripted, filled: filledHere, born });
     if (now === said) return;
     // Most frames are adverts: one says nothing until it has a sign-in's field.
