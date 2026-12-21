@@ -613,7 +613,10 @@ fn keep_link(link: &Path, at: &Path, symlinks: bool) -> anyhow::Result<()> {
             target.clone()
         };
         if symlinks && std::os::windows::fs::symlink_dir(&target, at).is_ok() {
-            return Ok(());
+            if gone_through(at) {
+                return Ok(());
+            }
+            let _ = std::fs::remove_dir(at);
         }
         return link_folder(&resolved, at, false).map_err(|e| {
             anyhow::anyhow!(
@@ -623,7 +626,10 @@ fn keep_link(link: &Path, at: &Path, symlinks: bool) -> anyhow::Result<()> {
         });
     }
     if symlinks && std::os::windows::fs::symlink_file(&target, at).is_ok() {
-        return Ok(());
+        if gone_through(at) {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(at);
     }
     // What the link reads as now: the file it leads to, from where it is.
     std::fs::copy(link, at).map(|_| ()).map_err(|e| {
@@ -638,24 +644,32 @@ fn keep_link(link: &Path, at: &Path, symlinks: bool) -> anyhow::Result<()> {
 /// to try and Windows lets Trek make one, else a junction, as long as Windows will go through it.
 #[cfg(windows)]
 fn link_folder(target: &Path, at: &Path, symlinks: bool) -> anyhow::Result<()> {
-    /// What Windows says going through a junction it doesn't trust.
-    const ERROR_UNTRUSTED_MOUNT_POINT: i32 = 448;
     if symlinks && std::os::windows::fs::symlink_dir(target, at).is_ok() {
-        return Ok(());
+        if gone_through(at) {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir(at);
     }
     junction(target, at)?;
-    // With Redirection Guard on (some Windows 11 builds have it for every process), no one goes
-    // through a junction made without an administrator: one that can't be gone through keeps
-    // nothing. (One whose folder isn't there is kept, as a link to nothing is elsewhere.)
-    let untrusted =
-        std::fs::metadata(at).is_err_and(|e| e.raw_os_error() == Some(ERROR_UNTRUSTED_MOUNT_POINT));
-    if untrusted {
+    // A link that can't be gone through keeps nothing.
+    if !gone_through(at) {
         let _ = std::fs::remove_dir(at);
         anyhow::bail!(
             "this Windows goes through no junction made without an administrator (Redirection Guard), and makes links only in Developer Mode"
         );
     }
     Ok(())
+}
+
+/// Whether Windows goes through the link at `at`. With Redirection Guard on (some Windows 11
+/// builds have it for every process), no one goes through a link made without an administrator:
+/// a junction, or a symbolic link Developer Mode let a user make. (One whose target isn't there
+/// is gone through, as a link to nothing is elsewhere.)
+#[cfg(windows)]
+fn gone_through(at: &Path) -> bool {
+    /// What Windows says going through a link it doesn't trust.
+    const ERROR_UNTRUSTED_MOUNT_POINT: i32 = 448;
+    !std::fs::metadata(at).is_err_and(|e| e.raw_os_error() == Some(ERROR_UNTRUSTED_MOUNT_POINT))
 }
 
 /// Remove the link `path` itself, whether it stands for a folder or a file.
@@ -1526,11 +1540,23 @@ mod tests {
         for symlinks in [false, true] {
             let copy = dir.join("copy");
             match copy_tree(&skill, &copy, symlinks) {
-                // Where Trek may make links (an administrator, as CI is): the same link, which
-                // the guard doesn't touch.
+                // Where Developer Mode lets Trek make links and the guard covers junctions alone:
+                // the same link, gone through. Where it covers links too, the error below.
                 Ok(()) if symlinks => {
-                    assert!(is_link(&copy.join("out")));
-                    assert!(std::fs::read_dir(copy.join("out")).is_ok());
+                    let out = copy.join("out");
+                    assert!(is_link(&out));
+                    if let Err(e) = std::fs::read_dir(&out) {
+                        let listed = std::process::Command::new("cmd")
+                            .args(["/C", "dir", "/AL"])
+                            .arg(&copy)
+                            .output()
+                            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+                        panic!(
+                            "the kept link can't be gone through ({e}, os error {:?}); it leads to {:?}; {listed:?}",
+                            e.raw_os_error(),
+                            std::fs::read_link(&out)
+                        );
+                    }
                     std::fs::remove_dir_all(&copy).unwrap();
                 }
                 Ok(()) => panic!("a junction no one goes through was kept"),

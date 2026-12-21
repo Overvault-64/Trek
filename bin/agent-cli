@@ -1252,7 +1252,11 @@ def cmd_sims(a):
     """iOS simulators: booted ones first, then Trek-named and newest iPhones (udid, state, runtime)."""
     if shutil.which("xcrun") is None:
         return {"note": "xcrun not available", "devices": []}
-    rc, out = run(["xcrun", "simctl", "list", "devices", "available", "--json"], timeout=30)
+    # The first simctl call after a boot starts the simulator service, which can take over 30
+    # seconds on a fresh CI runner. A service that still hasn't answered is a note, not an error.
+    rc, out = run(["xcrun", "simctl", "list", "devices", "available", "--json"], timeout=90)
+    if rc == 124:
+        return {"note": "the simulator service didn't answer in 90s", "devices": []}
     if rc != 0:
         raise CliError(out.strip()[-200:])
     devs = []

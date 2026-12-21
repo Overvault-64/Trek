@@ -334,6 +334,12 @@ struct PasteTarget {
     selections: Vec<CursorSelection>,
 }
 
+/// Undo and redo history for a particular version of an input's text.
+pub struct InputHistory {
+    text: Rope,
+    undo: UndoManager,
+}
+
 /// The shared text-editing engine behind [`crate::input::InputState`],
 /// [`crate::input::TextareaState`] and [`crate::input::EditorState`].
 ///
@@ -951,6 +957,22 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         self.undo_manager.clear();
         cx.notify();
+    }
+
+    /// Detach the history when switching documents in a shared input.
+    pub fn take_history(&mut self) -> InputHistory {
+        self.undo_manager.break_transaction_coalescing();
+        InputHistory {
+            text: self.text.clone(),
+            undo: std::mem::replace(&mut self.undo_manager, UndoManager::new()),
+        }
+    }
+
+    /// Only restore edits if their offsets still refer to the same text.
+    pub fn restore_history(&mut self, history: InputHistory) {
+        if self.text == history.text {
+            self.undo_manager = history.undo;
+        }
     }
 
     /// Replace the entire text content while preserving undo history.

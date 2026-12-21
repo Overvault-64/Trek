@@ -487,8 +487,51 @@ fn dress(
 struct PathRef {
     /// What the agent wrote.
     raw: String,
-    /// Resolved on disk, when it exists.
+    /// Where to look on disk, if safe to check.
+    at: Option<PathBuf>,
+}
+
+struct PathChip {
     resolved: Option<PathBuf>,
+    dir: bool,
+    tip: String,
+}
+
+impl PathRef {
+    /// Look up the path when drawing: the file can change without the answer changing.
+    fn inspect(&self, is_dir: impl FnOnce(&Path) -> Result<bool, std::io::ErrorKind>) -> PathChip {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+
+        // Normalizing the separators in locate drops a trailing separator.
+        let folder_only = path_part(&self.raw).ends_with(['/', '\\']);
+        let Some(at) = &self.at else {
+            return PathChip {
+                resolved: None,
+                dir: folder_only,
+                tip: self.raw.clone(),
+            };
+        };
+        let mut shown = trek_core::paths::tildify(at);
+        if folder_only && !shown.ends_with(std::path::MAIN_SEPARATOR) {
+            shown.push(std::path::MAIN_SEPARATOR);
+        }
+        let tip = match is_dir(at) {
+            Ok(dir) if dir || !folder_only => {
+                return PathChip {
+                    resolved: Some(at.clone()),
+                    dir,
+                    tip: shown,
+                };
+            }
+            Ok(_) | Err(NotFound | NotADirectory) => format!("Not found: {shown}"),
+            Err(_) => format!("Unavailable: {shown}"),
+        };
+        PathChip {
+            resolved: None,
+            dir: folder_only,
+            tip,
+        }
+    }
 }
 
 /// What clicking a link in an answer, a note or a message does ([`click`]).
@@ -822,12 +865,9 @@ fn path_part(raw: &str) -> &str {
     }
 }
 
-fn resolve(raw: &str, cwd: Option<&Path>) -> Option<PathBuf> {
-    resolve_by(raw, cwd, crate::system::lately::exists)
-}
-
-/// [`resolve`], asking `exists` of the disk.
-fn resolve_by(raw: &str, cwd: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+/// Where a path an answer names would be on disk, without looking. `None` where it isn't looked
+/// for: relative with no folder to be in, or on another computer.
+fn locate(raw: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     // The whole text first: a GVFS mount's name has colons in it (`smb-share:server=…`), which
     // `path_part` would take for a line number's and cut the server off.
     if trek_core::paths::reaches_out(Path::new(raw.trim()), cwd) {
@@ -841,11 +881,11 @@ fn resolve_by(raw: &str, cwd: Option<&Path>, exists: impl Fn(&Path) -> bool) -> 
     } else {
         cwd?.join(raw)
     };
+    // Rebuilt from its parts, so it's written with the platform's separators: `src/x.rs` joined
+    // to a Windows folder mixes them, and the tooltip shows it.
+    let p: PathBuf = p.components().collect();
     // Another computer's (`\\server\share`): looking would connect there as the chip is drawn.
-    if trek_core::paths::reaches_out(&p, cwd) {
-        return None;
-    }
-    exists(&p).then_some(p)
+    (!trek_core::paths::reaches_out(&p, cwd)).then_some(p)
 }
 
 /// A path that stays in the thread's folder `cwd`: relative ones that don't climb out of it, and
@@ -891,13 +931,13 @@ impl MarkdownPlugin for PathChips {
             return None;
         }
         let raw = code.value.trim().to_string();
-        let resolved = resolve(&raw, self.cwd.as_deref());
+        let at = locate(&raw, self.cwd.as_deref());
         Some(
             MarkdownNode::new(
                 "trek-path",
                 PathRef {
                     raw: raw.clone(),
-                    resolved,
+                    at,
                 },
             )
             .text(raw),
@@ -915,11 +955,7 @@ impl MarkdownPlugin for PathChips {
         let theme = cx.theme();
         // `\` separates here too: a chip is only made of a `\` path where it does.
         let seps: &[char] = &['/', '\\'];
-        let dir = data.raw.ends_with(seps)
-            || data
-                .resolved
-                .as_ref()
-                .is_some_and(|p| crate::system::lately::is_dir(p));
+        let PathChip { resolved, dir, tip } = data.inspect(crate::system::lately::is_dir);
         let trimmed = data.raw.trim_end_matches(seps);
         let label = trimmed
             .rsplit(seps)
@@ -930,15 +966,16 @@ impl MarkdownPlugin for PathChips {
         // scale: ok, in proportion to the answer's text
         let size = context.font_size() * 0.88;
         let height = context.line_height().min(context.font_size() * 1.5);
-        let resolved = data.resolved.clone();
-        let tooltip = data
-            .resolved
-            .as_ref()
-            .map(|p| trek_core::paths::tildify(p))
-            .unwrap_or_else(|| data.raw.clone());
         let id = SharedString::from(format!("path-{}", data.raw));
-        // Files wear their type's colour, folders the project's (others' folders stay neutral).
-        let tint = if dir {
+        // Files wear their type's colour, folders the project's (others' folders stay neutral). A
+        // path that isn't there wears none, its name muted and its icon dimmed: it opens nothing.
+        let tint = if resolved.is_none() {
+            crate::file_icon::Tint {
+                fill: transparent_black(),
+                edge: transparent_black(),
+                ink: theme.muted_foreground,
+            }
+        } else if dir {
             match self
                 .folder
                 .filter(|_| in_folder(&data.raw, self.cwd.as_deref()))
@@ -957,7 +994,8 @@ impl MarkdownPlugin for PathChips {
             .id(id)
             .test_support()
             .h(height)
-            .px(px(5.))
+            // Without a rim to pad from, a dead chip's name sits against the text after it.
+            .px(px(if resolved.is_some() { 5. } else { 0. }))
             .gap(px(4.))
             .rounded(px(fluent::control(radius::CONTROL)))
             .border_1()
@@ -966,13 +1004,18 @@ impl MarkdownPlugin for PathChips {
             .text_size(size)
             .font_family(theme.mono_font_family.clone())
             .text_color(tint.ink)
-            .child(if dir {
-                crate::file_icon::folder(path_part(trimmed), false, size, cx)
-            } else {
-                crate::file_icon::badge(path_part(trimmed), size, cx)
-            })
+            .child(
+                div()
+                    .flex_none()
+                    .when(resolved.is_none(), |el| el.opacity(0.5))
+                    .child(if dir {
+                        crate::file_icon::folder(path_part(trimmed), false, size, cx)
+                    } else {
+                        crate::file_icon::badge(path_part(trimmed), size, cx)
+                    }),
+            )
             .child(label)
-            .tip(tooltip.clone())
+            .tip(tip)
             .when_some(resolved, |el, path| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -1257,12 +1300,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    use super::resolve;
     use super::{
-        COLUMN, Click, IMAGE_MAX, Ink, LINE_HEIGHT, Metrics, Tone, click, column, image_size,
-        in_folder, is_url, link_path, link_path_by, looks_like_path, looks_like_path_on, path_part,
-        resolve_by,
+        COLUMN, Click, IMAGE_MAX, Ink, LINE_HEIGHT, Metrics, PathRef, Tone, click, column,
+        image_size, in_folder, is_url, link_path, link_path_by, locate, looks_like_path,
+        looks_like_path_on, path_part,
     };
     use gpui_kit::{Hsla, px, rgb};
     use std::path::{Path, PathBuf};
@@ -1625,15 +1666,20 @@ mod tests {
         let file = dir.join("src").join("main.rs");
         std::fs::write(&file, b"fn main() {}").unwrap();
         let shown = file.display().to_string();
-        assert_eq!(resolve(&shown, None).as_deref(), Some(file.as_path()));
+        assert_eq!(locate(&shown, None).as_deref(), Some(file.as_path()));
         assert_eq!(
-            resolve(&format!("{shown}:12"), None).as_deref(),
+            locate(&format!("{shown}:12"), None).as_deref(),
             Some(file.as_path()),
             "the line number goes"
         );
         assert_eq!(
-            resolve(r"src\main.rs", Some(&dir)).as_deref(),
+            locate(r"src\main.rs", Some(&dir)).as_deref(),
             Some(file.as_path())
+        );
+        // Written as Windows writes it, whatever the answer's separators: the tooltip shows it.
+        assert_eq!(
+            locate("src/main.rs", Some(&dir)).map(|p| p.display().to_string()),
+            Some(shown.clone())
         );
         let url = format!("file:///{}", shown.replace('\\', "/"));
         assert_eq!(link_path(&url, None).as_deref(), Some(file.as_path()));
@@ -1903,6 +1949,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_path_chip_tells_where_it_looked() {
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        let at = std::env::temp_dir().join("trek-md-tip").join("main.rs");
+        let shown = trek_core::paths::tildify(&at);
+        let mut chip = PathRef {
+            raw: "src/main.rs".into(),
+            at: Some(at.clone()),
+        };
+        let file = chip.inspect(|_| Ok(false));
+        assert_eq!(file.tip, shown);
+        assert_eq!(file.resolved, Some(at));
+        for (error, label) in [(NotFound, "Not found"), (PermissionDenied, "Unavailable")] {
+            let dead = chip.inspect(|_| Err(error));
+            assert_eq!(dead.tip, format!("{label}: {shown}"));
+            assert!(dead.resolved.is_none());
+        }
+        chip.at = None;
+        let skipped = chip.inspect(|_| panic!("must not inspect a remote path"));
+        assert_eq!(skipped.tip, chip.raw);
+        assert!(skipped.resolved.is_none());
+    }
+
+    #[test]
+    fn a_path_chip_requires_a_directory_after_a_trailing_separator() {
+        let cwd = std::env::temp_dir();
+        let native = format!("report.txt{}", std::path::MAIN_SEPARATOR);
+        for raw in ["report.txt/", &native, "report.txt/:12"] {
+            let chip = PathRef {
+                raw: raw.into(),
+                at: locate(raw, Some(&cwd)),
+            };
+            let file = chip.inspect(|_| Ok(false));
+            assert!(file.resolved.is_none());
+            assert!(file.tip.starts_with("Not found: "));
+            let folder = chip.inspect(|_| Ok(true));
+            assert!(folder.dir);
+            assert_eq!(folder.resolved, Some(cwd.join("report.txt")));
+        }
+    }
+
+    #[test]
+    fn a_path_chip_follows_changes_on_disk_without_reparsing() {
+        use crate::system::lately::is_dir;
+        let path = std::env::temp_dir().join(format!("trek-md-chip-{}.txt", std::process::id()));
+        let chip = PathRef {
+            raw: path.display().to_string(),
+            at: Some(path.clone()),
+        };
+        assert!(chip.inspect(is_dir).resolved.is_none());
+        std::fs::File::create_new(&path).unwrap();
+        let found = chip.inspect(is_dir);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(found.resolved, Some(path));
+        assert!(chip.inspect(is_dir).resolved.is_none());
+    }
+
     /// A picture, link or path chip an answer names on another computer isn't looked up as the
     /// answer is drawn: asking the disk would connect to that server (on Windows, offering it the
     /// user's sign-in). A project kept on a share still finds its own files.
@@ -1932,18 +2035,18 @@ mod tests {
         assert!(link_path_by(far, Some(here), exists).is_none());
         assert!(link_path_by(far_url, None, exists).is_none());
         assert!(link_path_by(&far.replace("x.png", "x%20y.png"), None, exists).is_none());
-        assert!(resolve_by(far, Some(here), exists).is_none());
-        assert!(resolve_by(far, None, exists).is_none());
+        assert!(locate(far, Some(here)).is_none());
+        assert!(locate(far, None).is_none());
         // Linux's file manager's mounts (GVFS) of another computer's share.
         if !cfg!(windows) {
             let gvfs = "/run/user/1000/gvfs/smb-share:server=attacker.example,share=s/x.png";
             assert!(link_path_by(gvfs, Some(here), exists).is_none());
-            assert!(resolve_by(gvfs, Some(here), exists).is_none());
+            assert!(locate(gvfs, Some(here)).is_none());
         }
         assert!(asked.borrow().is_empty(), "looked at {:?}", asked.borrow());
         // The thread's own share is looked at, as any project's folder is.
         assert_eq!(
-            resolve_by("src/main.rs", Some(share), exists),
+            locate("src/main.rs", Some(share)),
             Some(share.join("src/main.rs"))
         );
         assert_eq!(
