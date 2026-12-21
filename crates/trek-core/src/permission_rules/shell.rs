@@ -15,6 +15,24 @@ const MAX_DEPTH: usize = 8;
 /// How many brackets may stand open at once.
 const MAX_BRACKETS: usize = 64;
 
+/// How many times one line, its nested commands' lines included, may be read again as zsh reads
+/// it (see [`Parser::read_again`]) before it counts as opaque. Each reading reads all that follows
+/// a place, and a reading's commands are followed as the line's are: unbounded, a line built of
+/// many such places, or of a few in each of many nested `sh -c`, would take without end.
+const MAX_READINGS: usize = 64;
+
+const TOO_MANY_READINGS: &str = "bash and zsh read it in too many different ways to follow.";
+
+thread_local! {
+    /// The readings the line being decided has left (see [`MAX_READINGS`]). [`parse`] and
+    /// [`parse_cmd`] start a line with all of them.
+    static READINGS_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_READINGS) };
+}
+
+/// A here-document waiting for the end of its line: (delimiter, strip tabs, quoted, slot, whether
+/// zsh's delimiter is that without its last `}`: see [`Parser::heredoc`]).
+type Pending = (String, bool, bool, usize, bool);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordKind {
     /// Exactly this text.
@@ -262,6 +280,7 @@ pub fn program_name(word: &str) -> String {
 }
 
 pub fn parse(line: &str) -> Line {
+    READINGS_LEFT.set(MAX_READINGS);
     let mut out = with_held_code(parse_at(line, 0));
     if out.parts.iter().any(sets_glob_subst) {
         out.not_read(HELD_PATTERN, false);
@@ -376,6 +395,7 @@ fn braced_pattern(inside: &str) -> bool {
 /// A command line as cmd.exe reads it: what `cmd /c` runs, and a line Trek runs in cmd.exe (its
 /// own agent, on a PC without Git Bash). Its commands are followed as any line's are.
 pub fn parse_cmd(line: &str) -> Line {
+    READINGS_LEFT.set(MAX_READINGS);
     with_held_code(parse_cmd_at(line, 0))
 }
 
@@ -1076,7 +1096,21 @@ fn parse_at(line: &str, depth: usize) -> Line {
 /// A line's simple commands, as written (what they run inside them is `follow`'s), and what
 /// reading it noticed.
 fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, Seen) {
-    let chars: Vec<char> = line.chars().collect();
+    let (mut parts, mut opaque, mut seen) = read_all_chars(line.chars().collect(), depth);
+    // bash and zsh read a carriage return as a character of a word (`if\r[[ a || cmd ]]` and
+    // `cat <<EOF x\r; cmd` run cmd), and PowerShell as a line's end: read the line both ways,
+    // the second with `␍` for it.
+    if line.contains('\r') {
+        let chars = line.chars().map(|c| if c == '\r' { '␍' } else { c });
+        let (more, why, also) = read_all_chars(chars.collect(), depth);
+        parts.extend(more);
+        opaque = opaque.or(why);
+        seen.add(also);
+    }
+    (parts, opaque, seen)
+}
+
+fn read_all_chars(chars: Vec<char>, depth: usize) -> (Vec<Part>, Option<&'static str>, Seen) {
     let mut p = Parser::new(&chars, depth);
     p.list(None);
     if !p.pending.is_empty() {
@@ -1100,9 +1134,8 @@ struct Parser<'a> {
     nesting: usize,
     parts: Vec<Part>,
     opaque: Option<&'static str>,
-    /// Here-documents waiting for the end of their line: (delimiter, strip tabs, quoted, slot,
-    /// whether zsh's delimiter is that without its last `}`: see [`Parser::heredoc`]).
-    pending: Vec<(String, bool, bool, usize, bool)>,
+    /// Here-documents waiting for the end of their line.
+    pending: Vec<Pending>,
     bodies: Vec<Option<Word>>,
     /// `case` commands open in the list being read.
     cases: usize,
@@ -1129,21 +1162,28 @@ struct Parser<'a> {
     /// Something before the command's first word makes bash read no word there as reserved:
     /// a redirect (`>f [[ a || cmd ]]` and `>f for x || cmd` run cmd), a flag of `time`
     /// (`time -p`, which zsh reads as a program), or `coproc`, a program in bash 3.2. (So does
-    /// an assignment, in both shells.) zsh still reads a test or a loop after a redirect.
+    /// an assignment, in both shells.) zsh still reads a test, a loop or braces after a
+    /// redirect: a `[[` there starts a command of zsh's (see `zsh_from`).
     prefixed: bool,
-    /// A `[[` read as bash reads it after one of those (see `prefixed`) is open, one that zsh
-    /// may read as a test: `if >f [[ a || b ]] cmd` runs cmd in zsh. Its first `]]` written
-    /// plainly closes it as a test's does, for zsh (see `zsh_from`).
-    test_maybe: bool,
     /// The word just read ends in a `}` that zsh may take as a brace's close (see
     /// [`Parser::word`]).
     closed_brace: bool,
-    /// Where, in the command being read, zsh starts a command that bash doesn't: after a `]]`
-    /// that closes zsh's test (see `test_maybe`, and `]]}` in [`Parser::test`]), or a `}` that
-    /// closes zsh's braces (see [`Parser::word`]). The command is read as bash reads it, its
-    /// words all its own (`eval : a} '; cmd'` runs cmd in bash), and the text from there to its
-    /// end again as a line of its own (see [`Parser::read_again`]).
-    zsh_from: Option<usize>,
+    /// Where, in the command being read, zsh starts a command that bash doesn't, and the
+    /// here-documents waiting there: at a `[[` that zsh reads as a test and bash as a program's
+    /// name (see `prefixed`, and zsh's `repeat 3 [[ a ]]`), after a `]]` that closes zsh's test
+    /// (`]]}` in [`Parser::test`]), or after a `}` that closes zsh's braces (see
+    /// [`Parser::word`]). The command is read as bash reads it, its words all its own
+    /// (`eval : a} '; cmd'` runs cmd in bash), and the text from there to the end of its list
+    /// again as zsh reads it (see `zsh_starts` and [`Parser::read_again`]).
+    zsh_from: Option<(usize, Vec<Pending>)>,
+    /// Those places, in the list being read, to read again once it ends.
+    zsh_starts: Vec<(usize, Vec<Pending>)>,
+    /// Where `chars` starts in the text the reading began with: a reading again (see
+    /// [`Parser::read_again`]) reads part of it.
+    base: usize,
+    /// The readings again done so far of that text, from where to where, with which
+    /// here-documents waiting: a reading inside one finds the places the line did.
+    readings_done: std::collections::HashSet<(usize, usize, Vec<Pending>)>,
 }
 
 /// What a `$…` stands for.
@@ -1190,9 +1230,11 @@ impl<'a> Parser<'a> {
             function_head: false,
             test_closed: false,
             prefixed: false,
-            test_maybe: false,
             closed_brace: false,
             zsh_from: None,
+            zsh_starts: vec![],
+            base: 0,
+            readings_done: std::collections::HashSet::new(),
         }
     }
 
@@ -1216,18 +1258,27 @@ impl<'a> Parser<'a> {
         let cases = std::mem::replace(&mut self.cases, 0);
         let pattern_next = std::mem::replace(&mut self.pattern_next, false);
         // A test closed out here still is when the bracket ends: `if [[ a ]] >$(b) cmd`. So is
-        // a redirect read here, and a test that may be open (`>$(b) [[ a`, `>f [[ $(b) ]] cmd`).
+        // a redirect read here (`>$(b) [[ a`), and a place where zsh starts a command.
         let test_closed = std::mem::replace(&mut self.test_closed, false);
         let prefixed = std::mem::replace(&mut self.prefixed, false);
-        let test_maybe = std::mem::replace(&mut self.test_maybe, false);
         let zsh_from = self.zsh_from.take();
+        let zsh_starts = std::mem::take(&mut self.zsh_starts);
         self.list_inside(close);
         self.cases = cases;
         self.pattern_next = pattern_next;
         self.test_closed = test_closed;
         self.prefixed = prefixed;
-        self.test_maybe = test_maybe;
         self.zsh_from = zsh_from;
+        // zsh's reading from a place where it starts a command goes on past bash's end of it
+        // (`if >f [[ a ]] if [[ b && c ]] cmd`): to the end of the list, before its `)`.
+        let end = if close.is_some() && self.pos > 0 && self.chars[self.pos - 1] == ')' {
+            self.pos - 1
+        } else {
+            self.pos
+        };
+        for (from, pending) in std::mem::replace(&mut self.zsh_starts, zsh_starts) {
+            self.read_again(from, end, pending);
+        }
         self.nesting -= 1;
     }
 
@@ -1242,7 +1293,7 @@ impl<'a> Parser<'a> {
         let arrays_here = std::mem::replace(&mut self.arrays_here, 0);
         self.list(Some(')'));
         self.arrays_here = arrays_here;
-        let inside = |&(_, _, _, slot, _): &(String, bool, bool, usize, bool)| slot >= first;
+        let inside = |&(_, _, _, slot, _): &Pending| slot >= first;
         if self.pending.iter().any(inside) {
             self.fail("A here-document in a substitution or arithmetic never ends in it.");
             self.pending.retain(|pending| !inside(pending));
@@ -1253,6 +1304,8 @@ impl<'a> Parser<'a> {
         let mut cur = Part::default();
         // The command being read began with the reserved word `case`, written plainly.
         let mut case_head = false;
+        // The command being read began with zsh's reserved word `repeat`, written plainly.
+        let mut repeat_head = false;
         loop {
             self.skip_blanks();
             let Some(c) = self.peek(0) else {
@@ -1278,8 +1331,6 @@ impl<'a> Parser<'a> {
                 }
                 ';' => {
                     self.finish(&mut cur);
-                    // zsh rejects a `;` in a test: none is open after one.
-                    self.test_maybe = false;
                     // `;;`, `;&`, `;;&` and zsh's `;|` end a `case` item: a pattern comes next.
                     let ends_item = matches!(self.peek(1), Some(';' | '&' | '|'));
                     while self.peek(0).is_some_and(|c| c == ';' || c == '&') {
@@ -1374,22 +1425,28 @@ impl<'a> Parser<'a> {
                         self.plain_at(at, text)
                             .is_some_and(|end| self.past_joins(end) == self.pos)
                     };
+                    let plainly = plain(&word.text);
+                    // A `}` by itself closes braces in both shells, or is a word in bash and
+                    // starts a command in zsh (see [`Parser::take_word`]).
+                    let brace = plainly && word.text == "}";
                     let (is_case, is_in) = (plain("case"), plain("in"));
-                    let (is_test, ends_test) = (plain("[["), plain("]]"));
+                    let (is_test, is_repeat) = (plain("[["), plain("repeat"));
                     let began = cur.words.is_empty();
-                    self.take_word(word, &mut cur);
+                    self.take_word(word, plainly, &mut cur);
                     if began && cur.words.len() == 1 {
                         // After an assignment bash and zsh read `[[` and `case` as programs'
                         // names, and an `||` after them as their own (`x=1 [[ a || cmd ]]` runs
-                        // cmd in bash). After a redirect, a flag of `time` or `coproc`, bash does
-                        // and zsh may not: read as bash reads it, its `]]` closes it for zsh
-                        // (see `test_maybe`), and a `case`'s items are commands to both.
+                        // cmd in bash). After a redirect, a flag of `time` or `coproc`, bash does,
+                        // and zsh reads a test (`if >f [[ a || b ]] cmd` runs cmd): read as bash
+                        // reads it, and from the `[[` again as zsh does (see `zsh_from`). A
+                        // `case`'s items are commands to both.
                         let reserved = cur.assignments.is_empty() && !self.prefixed;
                         case_head = is_case && reserved;
+                        repeat_head = is_repeat && cur.assignments.is_empty();
                         if is_test && reserved {
                             self.test(&mut cur);
                         } else if is_test && cur.assignments.is_empty() {
-                            self.test_maybe = true;
+                            self.zsh_starts_at(at);
                         }
                     } else if case_head && cur.words.len() == 3 {
                         case_head = false;
@@ -1399,11 +1456,16 @@ impl<'a> Parser<'a> {
                             self.cases += 1;
                             self.pattern_next = true;
                         }
+                    } else if repeat_head && cur.words.len() == 3 {
+                        // zsh's `repeat 3 cmd` runs cmd, a test or braces too (`if repeat 1
+                        // [[ a || b ]] cmd`), where bash reads the words of a program's.
+                        repeat_head = false;
+                        self.zsh_starts_at(at);
                     }
-                    // zsh's `if >f [[ a ]] cmd` and `if { echo a} cmd` run cmd: the `]]` closed
-                    // the test, the `}` the braces, and the command with them. bash reads on.
-                    if (ends_test && std::mem::take(&mut self.test_maybe)) || closes_brace {
-                        self.zsh_from.get_or_insert(self.pos);
+                    // zsh's `if { echo a} cmd` runs cmd: the `}` closed the braces, and the
+                    // command with them. bash reads on.
+                    if closes_brace && !brace {
+                        self.zsh_starts_at(self.pos);
                     }
                 }
             }
@@ -1502,17 +1564,19 @@ impl<'a> Parser<'a> {
         false
     }
 
-    fn take_word(&mut self, word: Word, cur: &mut Part) {
+    /// A word of the command being read, `plain` if it's written with no quote or escape: only
+    /// then is a reserved word or a brace one (`'if' [[ a || cmd ]]` and `\{ a || cmd` run cmd).
+    fn take_word(&mut self, word: Word, plain: bool, cur: &mut Part) {
         let bare = word.kind == WordKind::Fixed;
         // `{ a; }` and `function f { a; }`: the brace starts a new command. After anything else
         // in a command but a function's name, bash reads it as a word (`eval : } '; cmd'` and
         // `>f { a || cmd; }` run cmd), and zsh may not (`if { true } cmd` runs cmd): the command
         // goes on, and what follows it is read again as zsh reads it (see `zsh_from`).
-        if bare && (word.text == "{" || word.text == "}") {
+        if plain && (word.text == "{" || word.text == "}") {
             let begun = !cur.words.is_empty() || !cur.assignments.is_empty() || self.prefixed;
             if begun && !self.function_head {
                 cur.words.push(word);
-                self.zsh_from.get_or_insert(self.pos);
+                self.zsh_starts_at(self.pos);
                 return;
             }
             // zsh's `function { … } a b`: a function with no name, run at once.
@@ -1534,7 +1598,7 @@ impl<'a> Parser<'a> {
                 cur.assignments.push(word);
                 return;
             }
-            if bare && RESERVED.contains(&word.text.as_str()) {
+            if plain && RESERVED.contains(&word.text.as_str()) {
                 if word.text == "esac" {
                     self.cases = self.cases.saturating_sub(1);
                 }
@@ -1548,11 +1612,11 @@ impl<'a> Parser<'a> {
             // (`>f for x || cmd` runs cmd): its words are read as any command's, a loop's
             // values and body too.
             let reserved = cur.assignments.is_empty() && !self.prefixed;
-            if bare && reserved && (word.text == "for" || word.text == "select") {
+            if plain && reserved && (word.text == "for" || word.text == "select") {
                 self.loop_head();
                 return;
             }
-            self.function_head = bare && word.text == "function";
+            self.function_head = plain && word.text == "function";
         } else if self.function_head {
             // `function f g { … }`: zsh defines both.
             self.seen.define(&word);
@@ -1733,7 +1797,7 @@ impl<'a> Parser<'a> {
                     return;
                 }
                 if after == Some('}') {
-                    self.zsh_from.get_or_insert(end);
+                    self.zsh_starts_at(end);
                 }
             }
             let at = self.pos;
@@ -1776,29 +1840,66 @@ impl<'a> Parser<'a> {
         if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
         }
-        if let Some(from) = self.zsh_from.take() {
-            self.read_again(from);
+        if let Some(start) = self.zsh_from.take() {
+            self.zsh_starts.push(start);
         }
     }
 
-    /// The text of the command just read from `from`, where zsh starts a command that bash
-    /// doesn't (see `zsh_from`), read as a line of its own: what zsh runs of it. A
-    /// here-document it opens takes its text from the lines after it, read with the command.
-    fn read_again(&mut self, from: usize) {
+    /// Notes that zsh starts a command at `at` that bash doesn't, unless it has earlier in the
+    /// command being read (see `zsh_from`).
+    fn zsh_starts_at(&mut self, at: usize) {
+        if self.zsh_from.is_none() {
+            self.zsh_from = Some((at, self.pending.clone()));
+        }
+    }
+
+    /// The text from `from`, where zsh starts a command that bash doesn't (see `zsh_from`), to
+    /// `end`, the end of its list, read as a line of its own: what zsh runs of it. The
+    /// here-documents waiting at `from` (`pending`) take their text from the lines after it, as
+    /// they do in the line, and so do those it opens, whose text is its commands' input (`if {
+    /// a} sh <<EOF`). A reading inside it of what the line already read again isn't done twice,
+    /// and a line with too many readings in all is opaque (see [`MAX_READINGS`]).
+    fn read_again(&mut self, from: usize, end: usize, pending: Vec<Pending>) {
         let chars: &'a [char] = self.chars;
-        let text = &chars[from.min(self.pos)..self.pos];
+        let Some(text) = chars.get(from..end) else {
+            return;
+        };
         if text.iter().all(|c| c.is_whitespace()) {
             return;
         }
+        let waiting = pending
+            .iter()
+            .map(|(delim, strip, quoted, _, brace)| (delim.clone(), *strip, *quoted, 0, *brace));
+        let key = (self.base + from, self.base + end, waiting.collect());
+        if !self.readings_done.insert(key) {
+            return;
+        }
+        let left = READINGS_LEFT.get();
+        if left == 0 {
+            self.fail(TOO_MANY_READINGS);
+            return;
+        }
+        READINGS_LEFT.set(left - 1);
         let mut p = Parser::new(text, self.depth);
         p.nesting = self.nesting + 1;
+        p.base = self.base + from;
+        p.readings_done = std::mem::take(&mut self.readings_done);
+        for (delim, strip, quoted, _, brace) in pending {
+            p.pending
+                .push((delim, strip, quoted, p.bodies.len(), brace));
+            p.bodies.push(None);
+        }
         p.list(None);
+        self.readings_done = std::mem::take(&mut p.readings_done);
         if let Some(why) = p.opaque {
             self.fail(why);
         }
         self.seen.add(std::mem::take(&mut p.seen));
-        for mut part in p.parts {
-            part.heredoc = None;
+        let bodies = std::mem::take(&mut p.bodies);
+        for mut part in std::mem::take(&mut p.parts) {
+            if let Some(body) = part.heredoc.take().and_then(|i| bodies.get(i).cloned()) {
+                part.stdin = body;
+            }
             self.parts.push(part);
         }
     }
@@ -1833,7 +1934,7 @@ impl<'a> Parser<'a> {
         self.closed_brace = false;
         self.redirect_word(cur);
         if self.closed_brace {
-            self.zsh_from.get_or_insert(self.pos);
+            self.zsh_starts_at(self.pos);
         }
     }
 

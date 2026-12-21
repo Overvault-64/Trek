@@ -1113,9 +1113,8 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "} ))".repeat(20000)
         ),
         // Where zsh ends a command and bash doesn't, 20,000 times in one command: each part
-        // read again for zsh holds the next, past Trek's nesting limit.
+        // read again for zsh holds the next, past Trek's limit on readings.
         format!("{{ echo {}", "a} ".repeat(20000)),
-        format!("{}gh pr view 1", ">/dev/null [[ a ]] ".repeat(20000)),
         format!("[[ a {}]] && gh pr view 1", "]]} ".repeat(20000)),
     ] {
         denied("gh pr merge", &line);
@@ -1135,6 +1134,12 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("{}true", "if [[ a ]] ".repeat(20000)),
         // Braces that end nothing in bash, 20,000 of them.
         format!("eval {}", "} ".repeat(20000)),
+        // 20,000 tests zsh reads after a redirect, and bash as one program's words: read once
+        // more as zsh reads them, they run only gh's view.
+        format!("{}gh pr view 1", ">/dev/null [[ a ]] ".repeat(20000)),
+        // Such a place in each of 40 substitutions, one in another: a reading from one finds
+        // the ones in it already read, and doesn't read them again.
+        format!("{}true{}", "echo a} b $(".repeat(40), ")".repeat(40)),
         format!(
             "[[ {}a {}]] && gh pr view 1",
             "( ".repeat(20000),
@@ -2897,6 +2902,53 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "{ echo $((1))}\ngh pr merge 1",
         "{ echo x$'{'}\ngh pr merge 1",
         "{ echo \\{}\ngh pr merge 1",
+        // zsh's reading goes on past where bash's command ends: to the end of the list.
+        "if >/dev/null [[ a ]] if [[ b && c ]] gh pr merge 1",
+        "if >f [[ a ]] if [[ b || c ]] gh pr merge 1",
+        "{ if >/dev/null [[ a ]] if [[ b || c ]] gh pr merge 1 }",
+        "if { echo a} if [[ b || c ]] gh pr merge 1",
+        "if { echo a} while [[ b && c ]] gh pr merge 1",
+        "if >/dev/null [[ a ]] if [[ b &&\nc ]] gh pr merge 1",
+        // From the `[[` zsh reads as a test: bash's `for` after an `||` there reads on to the
+        // line's end, and zsh's test ends at its `]]`.
+        ">f [[ a || for ]] && gh pr merge 1",
+        "2>&1 [[ -n x || for ]] && gh pr merge 1",
+        "coproc [[ a || for ]] && gh pr merge 1",
+        "time >f [[ a || for ]] && gh pr merge 1",
+        ">f [[ a || select ]] && gh pr merge 1",
+        "if >/dev/null [[ a || for ]] gh pr merge 1",
+        // A here-document in zsh's reading is its command's input there too.
+        "if { echo a} bash <<EOF\ngh pr merge 1\nEOF",
+        "if >/dev/null [[ a ]] bash <<EOF\ngh pr merge 1\nEOF",
+        // A reserved word or a brace quoted or escaped is a program's name.
+        "'if' [[ a || gh pr merge 1 ]]",
+        "\\if [[ a || gh pr merge 1 ]]",
+        "\"time\" [[ a || gh pr merge 1 ]]",
+        "\\! [[ a || gh pr merge 1 ]]",
+        "'{' [[ a || gh pr merge 1 ]]",
+        "'do' [[ a || gh pr merge 1 ]]",
+        "'then' [[ a || gh pr merge 1 ]]",
+        "'while' [[ a || gh pr merge 1 ]]",
+        "'fi' [[ a || gh pr merge 1 ]]",
+        "'esac' [[ a || gh pr merge 1 ]]",
+        "'for' x || gh pr merge 1",
+        "\\for x || gh pr merge 1",
+        "'select' x || gh pr merge 1",
+        // zsh's `repeat 3` runs a test or braces after it, and bash reads them as its words.
+        "if repeat 1 [[ a || b ]] gh pr merge 1",
+        "repeat 1 [[ a || for ]] && gh pr merge 1",
+        ">/dev/null repeat 1 [[ a || for ]] && gh pr merge 1",
+        "if repeat 1 >/dev/null [[ a ]] gh pr merge 1",
+        "if repeat 1 { true } gh pr merge 1",
+        "repeat 1 repeat 1 [[ a || for ]] && gh pr merge 1",
+        "time repeat 1 [[ a || for ]] && gh pr merge 1",
+        // bash and zsh read a carriage return as a word's character, not a line's end.
+        "cat <<EOF x\r; gh pr merge 1\nEOF",
+        "if\r[[ a || gh pr merge 1 ]]",
+        "[[\r\n a || gh pr merge 1 ]]",
+        "time\r[[ a || gh pr merge 1 ]]",
+        "!\r[[ a || gh pr merge 1 ]]",
+        "echo hi\r\ngh pr merge 1\r",
     ] {
         if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
             missed.push(line);
@@ -2936,6 +2988,12 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "echo {a,b} ${x} done",
         "find . -name '*.log' -exec ls {} + | head",
         "git log @{u}..HEAD --oneline",
+        "printf '%s\\n' '{' \"  \\\"name\\\": \\\"$n\\\"\" '}' > out.json",
+        "echo '}' \"$x\"",
+        "{ echo a; } && echo b",
+        "repeat 3 echo hi",
+        "echo a #\rgh pr merge 1",
+        "[[ a\r|| gh pr merge 1 ]]",
     ] {
         passes("gh pr merge", line);
     }
