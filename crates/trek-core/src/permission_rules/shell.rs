@@ -1219,7 +1219,8 @@ struct Parser<'a> {
     /// (`eval : a} '; cmd'` runs cmd in bash), and the text from there to the end of its list
     /// again as zsh reads it (see `zsh_starts` and [`Parser::read_again`]).
     zsh_from: Option<(usize, Vec<Pending>)>,
-    /// Those places, in the list being read, to read again once it ends.
+    /// Those places, in the list being read, to read again once it ends; and the places where
+    /// bash and zsh may end arithmetic that Trek reads as commands (see [`Parser::skip_comment`]).
     zsh_starts: Vec<(usize, Vec<Pending>)>,
     /// Where `chars` starts in the text the reading began with: a reading again (see
     /// [`Parser::read_again`]) reads part of it.
@@ -1362,11 +1363,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             match c {
-                '#' => {
-                    while self.peek(0).is_some_and(|c| c != '\n') {
-                        self.pos += 1;
-                    }
-                }
+                '#' => self.skip_comment(),
                 '\n' | '\r' => {
                     self.finish(&mut cur);
                     self.pos += 1;
@@ -1808,9 +1805,7 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 '#' if self.starts_word() => {
-                    while self.peek(0).is_some_and(|c| c != '\n') {
-                        self.pos += 1;
-                    }
+                    self.skip_comment();
                     continue;
                 }
                 // `&&`, `||`, and a regex's `|` (`[[ $x =~ ^(a|b)$ ]]`).
@@ -1903,6 +1898,20 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Past the comment at the cursor, to its line's end. In arithmetic Trek reads as commands
+    /// (see `arithmetic_as_commands_open`) bash and zsh read no comment: they may end the
+    /// arithmetic at a `))` in it and run what follows (`(( "1" #)); cmd`). What follows each is
+    /// read again, to the end of the list, as a line of its own (see [`Parser::read_again`]).
+    fn skip_comment(&mut self) {
+        let in_arithmetic = self.arithmetic_as_commands_open > 0;
+        while let Some(c) = self.peek(0).filter(|&c| c != '\n') {
+            self.pos += 1;
+            if in_arithmetic && c == ')' && self.peek(0) == Some(')') {
+                self.zsh_starts.push((self.pos + 1, self.pending.clone()));
+            }
+        }
+    }
+
     /// Notes that zsh starts a command at `at` that bash doesn't, unless it has earlier in the
     /// command being read (see `zsh_from`).
     fn zsh_starts_at(&mut self, at: usize) {
@@ -1911,8 +1920,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The text from `from`, where zsh starts a command that bash doesn't (see `zsh_from`), to
-    /// `end`, the end of its list, read as a line of its own: what zsh runs of it. The
+    /// The text from `from`, where zsh starts a command that bash doesn't (see `zsh_from`) or
+    /// the shells may end arithmetic (see [`Parser::skip_comment`]), to `end`, the end of its
+    /// list, read as a line of its own: what they run of it. The
     /// here-documents waiting at `from` (`pending`) take their text from the lines after it, as
     /// they do in the line, and so do those it opens, whose text is its commands' input (`if {
     /// a} sh <<EOF`). A reading inside it of what the line already read again isn't done twice,

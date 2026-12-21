@@ -1109,6 +1109,8 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "$(( \"1\" + $(true) + ".repeat(20000),
             " ))".repeat(20000)
         ),
+        // A comment in arithmetic read as commands, with 20,000 places the shells may end it.
+        format!("(( \"1\" #{}\n))", "))".repeat(20000)),
         format!("echo {}1 {}", "$[ ".repeat(20000), "]".repeat(20000)),
         // `${…}` in `${…}`, each read again for what it holds.
         format!("echo {}1{}", "${x:-".repeat(20000), "}".repeat(20000)),
@@ -3012,6 +3014,21 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "echo $(( $(( $(( $(( $(( 1 #$(gh pr merge 1)\n)) )) )) )) ))",
         "echo $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) \
          $((\"1\")) $(( 1 #$(gh pr merge 1)\n))",
+        // There a `#` opens no comment either: bash and zsh end the arithmetic at a `))` after
+        // it, and run what follows.
+        "(( \"1\" #)); gh pr merge 1\n))",
+        "(( \"1\" #)) || gh pr merge 1\n))",
+        "(( \"1\" #)) | gh pr merge 1\n))",
+        "(( \"1\" # x )) ; gh pr merge 1\n))",
+        "if (( \"1\" #)); then :; fi; gh pr merge 1\n))",
+        "(( \"1\" + #x)); gh pr merge 1\n))",
+        "echo $(( \"1\" + #x)); gh pr merge 1\n))",
+        "(( [[ \"1\" #)); gh pr merge 1\n]] ))",
+        "(( { \"1\" #)); gh pr merge 1\n} ))",
+        "(( \"1\" #)); sh <<EOF\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" #)); if >/dev/null [[ a ]] gh pr merge 1\n))",
+        "((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); \
+         (( 1 #)); gh pr merge 1\n))",
         // zsh reads a here-document's text from the line after the one where its `for x (`
         // breaks.
         "sh <<EOF; for x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
@@ -3069,6 +3086,9 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "(( count++ )) || true",
         "for ((i=0;i<3;i++)); do echo $i; done",
         "for x (a\nb) echo $x",
+        "(( x++ )) # done ))",
+        "echo $(( 1 + 2 )) # sum ))",
+        "echo $(echo a #) ; gh pr merge 1\n)",
     ] {
         passes("gh pr merge", line);
     }
