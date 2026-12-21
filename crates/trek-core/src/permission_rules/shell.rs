@@ -1872,7 +1872,11 @@ impl<'a> Parser<'a> {
                     self.read_heredocs();
                     continue;
                 }
+                // bash reads a comment here. zsh may read the `#` as part of a pattern
+                // (after `(` or `|`), end the test at its `]]` and run what follows.
+                // Trek can't tell which.
                 '#' if self.starts_word() => {
+                    self.fail("It has a `#` in a test, which zsh reads as a pattern and bash as a comment.");
                     self.skip_comment();
                     continue;
                 }

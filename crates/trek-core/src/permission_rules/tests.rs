@@ -3255,6 +3255,28 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "(( \"1\" <<EOF ))\ngh pr merge 1\nEOF",
         "echo $(( \"1\" <<EOF ))\ngh pr merge 1\nEOF",
         "x=$(( \"1\" <<-EOF ))\ngh pr merge 1\nEOF",
+        // zsh reads a `#` at a word's start in a test as a pattern's, not a comment's, closes
+        // the test at its `]]` and runs what follows.
+        "[[ a == (#x|a) ]] && gh pr merge 1",
+        "[[ a == (#x|a) ]] &&\ngh pr merge 1",
+        "[[ a == (#x|a) ]]\ngh pr merge 1",
+        "[[ a == (a|#) ]] && gh pr merge 1",
+        "[[ a == (a| #) ]]; gh pr merge 1",
+        "[[ a == a(#c1) ]]; gh pr merge 1",
+        "setopt extendedglob; [[ X == (#i)x ]] && gh pr merge 1",
+        "if [[ a == (#x|a) ]] gh pr merge 1",
+        "[[ a == (#x|a) ]] | gh pr merge 1",
+        "! [[ a == (#x|a) ]] || gh pr merge 1",
+        "time [[ a == (#x|a) ]] && gh pr merge 1",
+        "if [[ a == (#x|a) ]]; then gh pr merge 1; fi",
+        "while [[ a == (#x|a) ]]; do gh pr merge 1; break; done",
+        "[[ a == ( #x|a) ]] && gh pr merge 1",
+        "[[ a == (a|b|#) ]] && gh pr merge 1",
+        "[[ a == ((#x|a)) ]] && gh pr merge 1",
+        "[[ -n a && a == (#x|a) ]] && gh pr merge 1",
+        "{ [[ a == (#x|a) ]] && gh pr merge 1; }",
+        "zsh -fc '[[ a == (#x|a) ]] && gh pr merge 1'",
+        "[[ a == (#x|a) ]] && gh pr merge 1 # done",
     ] {
         if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
             missed.push(line);
@@ -3268,6 +3290,7 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "(( \"1\"; [[ a ))\ngit push\n]] ))",
         "echo $( [[ a )\ngit push\n]] )",
         "(( \"1\" <<EOF\n))\ngit push\nEOF\n))",
+        "[[ a == (#x|a) ]] && git push",
     ] {
         denied("git push", line);
     }
@@ -3356,6 +3379,16 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
          echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n(( 1 + 2 ))\necho done",
         "(( 1 <<EOF\nEOF\n))",
         "cat <<EOF\na ))\nEOF",
+        // A `#` in a test that is quoted, escaped or in a word, and comments after one.
+        "[[ $x == \\#* ]] && echo y",
+        "[[ $x == '#'* ]] && echo y",
+        "[[ $x == \"#\"* ]] && echo y",
+        "[[ a#b == a#b ]] && echo y",
+        "[[ -n a ]] # a comment",
+        "[[ -n a ]] && echo y # (#x|a)",
+        "[[ $x =~ ^#[0-9]+$ ]] && echo y",
+        "[[ ${#x} -gt 0 ]] && echo y",
+        "[[ $# -eq 0 ]] && echo y",
     ] {
         passes("gh pr merge", line);
     }
