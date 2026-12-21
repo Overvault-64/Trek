@@ -848,16 +848,17 @@ pub mod lately {
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     enum Asked {
-        Exists,
         IsDir,
         InRepo,
     }
 
+    type Answer = Result<bool, std::io::ErrorKind>;
+
     thread_local! {
-        static ANSWERS: RefCell<HashMap<(Asked, PathBuf), (Instant, bool)>> = RefCell::default();
+        static ANSWERS: RefCell<HashMap<(Asked, PathBuf), (Instant, Answer)>> = RefCell::default();
     }
 
-    fn answer(asked: Asked, path: &Path, ask: impl FnOnce() -> bool) -> bool {
+    fn answer(asked: Asked, path: &Path, ask: impl FnOnce() -> Answer) -> Answer {
         ANSWERS.with(|a| {
             let mut a = a.borrow_mut();
             let now = Instant::now();
@@ -877,16 +878,20 @@ pub mod lately {
     }
 
     pub fn exists(path: &Path) -> bool {
-        answer(Asked::Exists, path, || path.exists())
+        is_dir(path).is_ok()
     }
 
-    pub fn is_dir(path: &Path) -> bool {
-        answer(Asked::IsDir, path, || path.is_dir())
+    pub fn is_dir(path: &Path) -> Answer {
+        answer(Asked::IsDir, path, || {
+            path.metadata().map(|m| m.is_dir()).map_err(|e| e.kind())
+        })
     }
 
     /// `workspace::in_repo`, for a view.
     pub fn in_repo(cwd: Option<&Path>) -> bool {
-        cwd.is_some_and(|c| answer(Asked::InRepo, c, || crate::workspace::in_repo(Some(c))))
+        cwd.is_some_and(|c| {
+            answer(Asked::InRepo, c, || Ok(crate::workspace::in_repo(Some(c)))) == Ok(true)
+        })
     }
 
     /// `Worktree::is_missing`, for a view.

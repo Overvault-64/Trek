@@ -399,6 +399,25 @@ fn answer_all(asked: &Asked, cx: &mut TestAppContext) {
 }
 
 #[test]
+fn choosing_an_agent_reads_its_limits_before_the_next_message() {
+    use trek_app::workspace::Scope;
+    run(async |cx| {
+        let trek = open(cx);
+        install(&trek, cx);
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let asked = record(&trek, cx);
+        trek.update(cx, |ws, cx| {
+            let mut prefs = ws.chosen_prefs_in(&Scope::Main);
+            prefs.agent = AgentId::Codex;
+            ws.choose_prefs_in(&Scope::Main, prefs, cx);
+        });
+        assert_eq!(reads(&asked, &AgentId::Codex).0, 1);
+        answer_all(&asked, cx);
+    });
+}
+
+#[test]
 fn only_the_providers_on_the_card_have_their_usage_read_the_others_commands_still_load() {
     run(async |cx| {
         let trek = open(cx);

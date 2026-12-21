@@ -70,6 +70,10 @@ impl Workspace {
             account: self.account_on(&prefs.agent, prefs.account.clone()),
             ..prefs
         };
+        let chosen = self.chosen_prefs_in(scope);
+        if prefs.agent != chosen.agent || prefs.account != chosen.account {
+            self.read_chosen_usage(&prefs, cx);
+        }
         let held = self
             .thread_id_in(scope)
             .filter(|id| !crate::machines::is_remote(id))

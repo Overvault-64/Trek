@@ -1737,8 +1737,6 @@ pub struct Inbox {
     /// Settle finished threads after this many idle days (0 = never).
     pub auto_settle_days: u32,
     pub auto_settle_on_merge: bool,
-    pub project_grouping: ProjectGrouping,
-    pub show_working_shelf: bool,
 }
 
 impl Default for Inbox {
@@ -1746,17 +1744,8 @@ impl Default for Inbox {
         Self {
             auto_settle_days: 3,
             auto_settle_on_merge: true,
-            project_grouping: ProjectGrouping::Repository,
-            show_working_shelf: true,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectGrouping {
-    Repository,
-    Folder,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -2641,6 +2630,26 @@ keep_in_tray = false
         let partial: Settings = toml::from_str("[general]\nhand_holding = \"auto\"\n").unwrap();
         assert_eq!(partial.general.hand_holding, HandHolding::Auto);
         assert_eq!(partial.inbox.auto_settle_days, 3);
+    }
+
+    #[test]
+    fn a_file_that_still_has_the_removed_inbox_keys_loads() {
+        // `project_grouping` and `show_working_shelf` were saved but never read (#358). A file
+        // written with them loads with no problem and keeps the rest of its [inbox]; like any
+        // key this build has no setting for, they stay in the file on a save.
+        let (mut s, problem) = Settings::parse(
+            "[inbox]\nauto_settle_days = 7\nauto_settle_on_merge = false\nproject_grouping = \"folder\"\nshow_working_shelf = false\n",
+        );
+        assert!(problem.is_none(), "{problem:?}");
+        assert_eq!(s.inbox.auto_settle_days, 7);
+        assert!(!s.inbox.auto_settle_on_merge);
+        s.inbox.auto_settle_days = 1;
+        let back: toml::Table = toml::from_str(&s.to_toml().unwrap()).unwrap();
+        assert_eq!(back["inbox"]["auto_settle_days"].as_integer(), Some(1));
+        assert_eq!(back["inbox"]["project_grouping"].as_str(), Some("folder"));
+        // A new file never writes them.
+        let fresh = Settings::default().to_toml().unwrap();
+        assert!(!fresh.contains("project_grouping") && !fresh.contains("show_working_shelf"));
     }
 
     #[test]

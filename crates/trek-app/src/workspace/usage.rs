@@ -6,7 +6,7 @@
 //! (`Settings::usage`, up to three). Only those have their usage read: the others' commands and
 //! models are read once, without it.
 
-use super::{Workspace, devin_agent};
+use super::{Prefs, Workspace, devin_agent};
 use gpui_kit::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -463,8 +463,15 @@ impl Workspace {
             .collect()
     }
 
-    /// Read `agent`'s plan limits for the context card, even when the Usage card doesn't show
-    /// it: the agent's own report, which sends no prompt. Nothing when it can't be read.
+    /// The context card follows the composer's selection, including a pending switch.
+    pub fn read_chosen_usage(&mut self, prefs: &Prefs, cx: &mut Context<Self>) {
+        match prefs.account.as_deref() {
+            Some(id) => self.fetch_account(id, false, cx),
+            None => self.read_usage_for(prefs.agent.clone(), cx),
+        }
+    }
+
+    /// Read the normal login's limits even when the Usage card hides the agent.
     pub fn read_usage_for(&mut self, agent: AgentId, cx: &mut Context<Self>) {
         if self.usage_readable(&agent) {
             self.fetch_usage(agent, false, cx);

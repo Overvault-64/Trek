@@ -2062,13 +2062,7 @@ impl Basecamp {
             Some(found) => v_flex()
                 .children(found.iter().enumerate().map(|(n, t)| {
                     let id = t.id.clone();
-                    let mut figures = vec![];
-                    if t.agent_secs > 0 {
-                        figures.push(agent_time(t.agent_secs));
-                    }
-                    if t.usd > 0. {
-                        figures.push(crate::cost::usd(t.usd));
-                    }
+                    let figures = picked_figures(&p.pick, t);
                     h_flex()
                         .id(("basecamp-picked", n))
                         .test_support()
@@ -2392,6 +2386,31 @@ fn day_span(from: NaiveDate, n: usize) -> (i64, i64) {
         midnight(&tz, from),
         midnight(&tz, from + Days::days(n.max(1) as i64)),
     )
+}
+
+/// The figures at a drawer row's right edge: the thread's agent time and cost, and on the list
+/// behind "Waited on you" what that list is about, how long it waited in all and its longest
+/// wait ("4m · longest 2m").
+pub fn picked_figures(pick: &Pick, t: &Picked) -> Vec<String> {
+    if *pick == Pick::Waited {
+        // A thread whose waits were all under a second is still on the list.
+        let wait = |ms: i64| match ms {
+            ..1000 => "<1s".to_string(),
+            _ => waited(ms),
+        };
+        return vec![
+            wait(t.waited_ms),
+            format!("longest {}", wait(t.longest_wait_ms)),
+        ];
+    }
+    let mut figures = vec![];
+    if t.agent_secs > 0 {
+        figures.push(agent_time(t.agent_secs));
+    }
+    if t.usd > 0. {
+        figures.push(crate::cost::usd(t.usd));
+    }
+    figures
 }
 
 /// How long an agent waited: "12s", "4m", "1h 5m".
