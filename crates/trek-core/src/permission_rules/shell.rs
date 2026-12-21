@@ -779,8 +779,8 @@ fn evaluates(words: &[Word]) -> bool {
         }),
         // Names with a subscript.
         "read" | "mapfile" | "readarray" => rest.iter().any(|w| unread(w) || sets_integer(&w.text)),
-        // Arithmetic tests and names: and, where Trek reads its `]]` as another command's
-        // (`[[ a && b ]]`, `[[ ( a ) ]]`), anything.
+        // Arithmetic tests and names: and, where it doesn't end in `]]` (one that never closes,
+        // or one after an assignment, where bash's `&&` ends it: `x=1 [[ a && b ]]`), anything.
         "[[" => {
             rest.last().is_none_or(|w| w.text != "]]")
                 || rest.iter().any(|w| {
@@ -1103,6 +1103,9 @@ struct Parser<'a> {
     arithmetic_failed: usize,
     /// Arrays being written (`a=(…)`), one inside another, right now.
     arrays_open: usize,
+    /// Of those, the ones whose own brackets are being read: not inside a substitution in one,
+    /// where commands are a list of their own (see [`Parser::redirect`]).
+    arrays_here: usize,
     /// The command being read began with the reserved word `function`: its names come next.
     function_head: bool,
 }
@@ -1144,6 +1147,7 @@ impl<'a> Parser<'a> {
             arithmetic_open: 0,
             arithmetic_failed: 0,
             arrays_open: 0,
+            arrays_here: 0,
             function_head: false,
         }
     }
@@ -1181,7 +1185,9 @@ impl<'a> Parser<'a> {
     /// lines after it: `(cat <<EOF)`.)
     fn substitution(&mut self) {
         let first = self.bodies.len();
+        let arrays_here = std::mem::replace(&mut self.arrays_here, 0);
         self.list(Some(')'));
+        self.arrays_here = arrays_here;
         let inside = |&(_, _, _, slot): &(String, bool, bool, usize)| slot >= first;
         if self.pending.iter().any(inside) {
             self.fail("A here-document in a substitution or arithmetic never ends in it.");
@@ -1278,8 +1284,10 @@ impl<'a> Parser<'a> {
                     self.finish(&mut cur);
                     self.pos += 1;
                     self.arrays_open += usize::from(array);
+                    self.arrays_here += usize::from(array);
                     self.list(Some(')'));
                     self.arrays_open -= usize::from(array);
+                    self.arrays_here -= usize::from(array);
                 }
                 ')' => {
                     self.finish(&mut cur);
@@ -1304,10 +1312,16 @@ impl<'a> Parser<'a> {
                     let plain =
                         |text: &str| self.chars[at..self.pos].iter().copied().eq(text.chars());
                     let (is_case, is_in) = (plain("case"), plain("in"));
+                    let is_test = plain("[[");
                     let began = cur.words.is_empty();
                     self.take_word(word, &mut cur);
                     if began && cur.words.len() == 1 {
                         case_head = is_case && cur.assignments.is_empty();
+                        // After an assignment bash reads `[[` as a program's name, and an `||`
+                        // after it as its own (`x=1 [[ a || cmd ]]` runs cmd).
+                        if is_test && cur.assignments.is_empty() {
+                            self.test(&mut cur);
+                        }
                     } else if case_head && cur.words.len() == 3 {
                         case_head = false;
                         // `case x in`: what follows is a pattern, not a command.
@@ -1559,28 +1573,88 @@ impl<'a> Parser<'a> {
         self.fail("A bracket never closes.");
     }
 
+    /// The rest of a `[[ … ]]` test, its `[[` read: its words, up to its first `]]` written
+    /// plainly. In it `&&`, `||`, brackets, `<` and `>` are the test's own and end nothing
+    /// (`[[ a && b ]]`, `[[ ( a ) ]]`), and a quoted or escaped `]]` (`']]'`, `\]\]`) doesn't end
+    /// it. A word right after its `]]` is zsh's short form (`if [[ a ]] cmd`, and another test
+    /// there: `if [[ a ]] if [[ b ]] cmd`): a command, read as one. bash rejects the line.
+    fn test(&mut self, cur: &mut Part) {
+        loop {
+            self.skip_blanks();
+            let Some(c) = self.peek(0) else {
+                return;
+            };
+            match c {
+                // A test may go on over lines (`[[ a &&` … `b ]]`).
+                '\n' | '\r' => {
+                    self.pos += 1;
+                    self.read_heredocs();
+                    continue;
+                }
+                '#' if self.starts_word() => {
+                    while self.peek(0).is_some_and(|c| c != '\n') {
+                        self.pos += 1;
+                    }
+                    continue;
+                }
+                // `&&`, `||`, and a regex's `|` (`[[ $x =~ ^(a|b)$ ]]`).
+                '&' | '|' => {
+                    let two = self.peek(1) == Some(c);
+                    let text = if two {
+                        format!("{c}{c}")
+                    } else {
+                        c.to_string()
+                    };
+                    cur.words.push(Word::fixed(text));
+                    self.pos += 1 + usize::from(two);
+                    continue;
+                }
+                // bash runs a process substitution in a test: `[[ -e >(cmd) ]]`.
+                '<' | '>' if self.peek(1) == Some('(') => {
+                    self.pos += 2;
+                    self.substitution();
+                    cur.words.push(Word::dynamic(format!("{c}(…)")));
+                    continue;
+                }
+                '<' | '>' | '(' | ')' => {
+                    cur.words.push(Word::fixed(c.to_string()));
+                    self.pos += 1;
+                    continue;
+                }
+                // Not in a test: where the shell stops, the list goes on.
+                ';' => return,
+                _ => {}
+            }
+            let at = self.pos;
+            let word = self.word();
+            if self.pos == at {
+                self.pos += 1;
+                continue;
+            }
+            let ends = self.chars[at..self.pos].iter().copied().eq("]]".chars());
+            cur.words.push(word);
+            if !ends {
+                continue;
+            }
+            self.skip_blanks();
+            let command_follows = match self.peek(0) {
+                None | Some(';' | '&' | '|' | '\n' | '\r' | ')' | '<' | '>' | '#') => false,
+                Some(_) => !self.starts_with_fd(),
+            };
+            if command_follows {
+                self.finish(cur);
+            }
+            return;
+        }
+    }
+
     fn finish(&mut self, cur: &mut Part) {
         self.after_time = false;
         self.function_head = false;
         let done = std::mem::take(cur);
-        // zsh's `if [[ a ]] cmd` and `while [[ a ]] cmd`: a command may follow a test's `]]` at
-        // once. bash reads no word there. The test is kept whole as well.
-        let fixed = |w: &Word, text: &str| w.kind == WordKind::Fixed && w.text == text;
-        let after = done
-            .words
-            .first()
-            .filter(|w| fixed(w, "[["))
-            .and_then(|_| done.words.iter().position(|w| fixed(w, "]]")))
-            .filter(|&end| end + 1 < done.words.len())
-            .map(|end| Part {
-                assignments: vec![],
-                words: done.words[end + 1..].to_vec(),
-                ..done.clone()
-            });
         if !(done.words.is_empty() && done.assignments.is_empty() && done.reads.is_empty()) {
             self.parts.push(done);
         }
-        self.parts.extend(after);
     }
 
     fn skip_blanks(&mut self) {
@@ -1616,6 +1690,15 @@ impl<'a> Parser<'a> {
         if op == "<<" {
             let strip = self.peek(0) == Some('-');
             self.pos += usize::from(strip);
+            // In an array's brackets (`a=(1 <<EOF)`, a subshell in them too) bash rejects the
+            // line and runs the lines after it, and zsh rejects it all: neither takes their text
+            // as a here-document's. A substitution in an array is a list of its own, where one
+            // is a here-document (`a=( $(cat <<EOF` … `EOF` … `) )`).
+            if self.arrays_here > 0 {
+                self.skip_blanks();
+                let _ = self.word();
+                return;
+            }
             return self.heredoc(strip, cur);
         }
         // `2>&-` closes a descriptor.

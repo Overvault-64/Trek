@@ -1126,6 +1126,13 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "--pre a --pre b ".repeat(1500),
             "f ".repeat(3000)
         ),
+        // Short `if`s, each after the one before, and a test of 20,000 brackets.
+        format!("{}true", "if [[ a ]] ".repeat(20000)),
+        format!(
+            "[[ {}a {}]] && gh pr view 1",
+            "( ".repeat(20000),
+            ") ".repeat(20000)
+        ),
     ] {
         passes("gh pr merge", &line);
     }
@@ -2655,6 +2662,78 @@ fn lines_a_fourth_security_review_ran_stay_refused() {
         "for i in 1 2; do break; done",
         "repeat 3 echo hi",
         "exit $(( n + 1 ))",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+#[test]
+fn lines_a_fifth_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // zsh's short `if` runs what follows the test's first plain `]]`: not a quoted or
+        // escaped one, and another short `if` may follow it.
+        "if [[ ']]' == ']]' ]] gh pr merge 1",
+        "if [[ \"]]\" == \"]]\" ]] gh pr merge 1",
+        "if [[ \\]\\] == \\]\\] ]] gh pr merge 1",
+        "if [[ a ]] if [[ b ]] gh pr merge 1",
+        // In a test `&&`, `||`, brackets and `<` are the test's, and it may go on over lines.
+        "if [[ a && b ]] gh pr merge 1",
+        "if [[ a || b ]] gh pr merge 1",
+        "if [[ ( a ) ]] gh pr merge 1",
+        "if [[ a < b ]] gh pr merge 1",
+        "if [[ $x =~ ^(a|b)$ ]] gh pr merge 1",
+        "if [[ a &&\nb ]] gh pr merge 1",
+        // zsh reads a test over lines (bash rejects it), and what comes after it still runs.
+        "[[ a\n]]\ngh pr merge 1",
+        "[[\na ]]\ngh pr merge 1",
+        "[[ a == $(cat <<EOF\nx\nEOF\n) ]]\ngh pr merge 1",
+        "while [[ -z $d ]] if [[ b ]] gh pr merge 1",
+        "if [[ a ]] if [[ b ]] if [[ c ]] gh pr merge 1",
+        "if [[ a ]] ! gh pr merge 1",
+        "if [[ a ]] x=1 gh pr merge 1",
+        "if [[ a ]] time gh pr merge 1",
+        "if [[ a ]] (gh pr merge 1)",
+        // After an assignment bash reads `[[` as a program's name, and `||` as its own.
+        "x=1 [[ a || gh pr merge 1 ]]",
+        // A test's substitutions run.
+        "[[ -e >(gh pr merge 1) ]]",
+        "[[ -n <(gh pr merge 1) ]]",
+        "if [[ -n $(gh pr merge 1) ]] true",
+        "[[ x -eq $(( $(gh pr merge 1) )) ]]",
+        "[[ -n `gh pr merge 1` ]]",
+        // bash rejects a here-document in an array's brackets, and runs the lines after it.
+        "a=(1 <<EOF)\ngh pr merge 1\nEOF",
+        "c=(1 <<EOF\ngh pr merge 1\nEOF\n)",
+        "a=( (cat <<EOF) )\ngh pr merge 1\nEOF",
+        "declare -a b=(1 <<EOF)\ngh pr merge 1\nEOF",
+        "a=(1 <<-EOF)\ngh pr merge 1\n\tEOF",
+        "a=(1 <<'EOF')\ngh pr merge 1\nEOF",
+        "a+=(1 <<EOF)\ngh pr merge 1\nEOF",
+        "f() { local a=(1 <<EOF)\ngh pr merge 1\nEOF\n}; f",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    denied("git push", "if [[ ']]' == ']]' ]] git push");
+    denied("git push", "a=(1 <<EOF)\ngit push\nEOF");
+    // What each of those is close to, and runs nothing a deny names, still runs. Here-documents
+    // whose text is text in bash and zsh alike stay text.
+    for line in [
+        r#"if [[ "$x" == "]]" ]]; then echo ok; fi"#,
+        r#"[[ $a == b && $c == d ]] && echo yes"#,
+        r#"[[ $x =~ ^(a|b)$ ]] && echo match"#,
+        "[[ -n \"$x\" ]] || echo empty",
+        "if [[ -f a ]] echo yes",
+        "if [[ a ]] if [[ b ]] echo yes",
+        "a=(1 2 3); echo \"${a[@]}\"",
+        "files=(\n  one\n  two\n)",
+        "a=(x) <<EOF\ngh pr merge 1\nEOF",
+        "[[ a ]] <<EOF\ngh pr merge 1\nEOF",
+        "if [[ a ]]; then cat <<EOF\ngh pr merge 1\nEOF\nfi",
+        "[[ a && b ]] && cat <<EOF\ngh pr merge 1\nEOF",
     ] {
         passes("gh pr merge", line);
     }
