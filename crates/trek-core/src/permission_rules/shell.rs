@@ -28,23 +28,39 @@ const TOO_MANY_READINGS: &str = "bash and zsh read it in too many different ways
 /// in it tried again: unbounded, a line of them nested in backticks would take minutes.
 const MAX_ARITHMETIC_FAILS: usize = 8;
 
+/// How many characters one line, its nested commands' lines included, may be searched past the
+/// end of bash's here-document for zsh's (see [`Parser::zsh_runs_on`]). Each search may run to
+/// the line's end: unbounded, a line of many such here-documents would take minutes.
+const MAX_SEARCHED: usize = 1 << 22;
+
 thread_local! {
     /// The readings the line being decided has left (see [`MAX_READINGS`]).
     static READINGS_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_READINGS) };
     /// The arithmetic it may yet find isn't (see [`MAX_ARITHMETIC_FAILS`]).
     static ARITHMETIC_FAILS_LEFT: std::cell::Cell<usize> =
         const { std::cell::Cell::new(MAX_ARITHMETIC_FAILS) };
+    /// The characters it may yet search (see [`MAX_SEARCHED`]).
+    static SEARCH_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_SEARCHED) };
 }
 
 /// Starts deciding a line: [`parse`] and [`parse_cmd`] give it all its readings and tries.
 fn start_line() {
     READINGS_LEFT.set(MAX_READINGS);
     ARITHMETIC_FAILS_LEFT.set(MAX_ARITHMETIC_FAILS);
+    SEARCH_LEFT.set(MAX_SEARCHED);
 }
 
 /// A here-document waiting for the end of its line: (delimiter, strip tabs, quoted, slot, whether
-/// zsh's delimiter is that without its last `}`: see [`Parser::heredoc`]).
-type Pending = (String, bool, bool, usize, bool);
+/// the delimiter's last `}` is written plainly: see [`Parser::read_heredocs`]). A place read
+/// again keeps a copy of those waiting there, so the delimiter is shared.
+type Pending = (std::rc::Rc<str>, bool, bool, usize, bool);
+
+/// The most here-documents a line may have waiting at once (bash and zsh take more).
+const MAX_PENDING: usize = 64;
+
+/// The most places to read again one reading may note (see `Parser::places_left`). Each keeps
+/// a copy of the here-documents waiting there.
+const MAX_PLACES: usize = 4 * MAX_READINGS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordKind {
@@ -1228,6 +1244,11 @@ struct Parser<'a> {
     /// The readings again done so far of that text, from where to where, with which
     /// here-documents waiting: a reading inside one finds the places the line did.
     readings_done: std::collections::HashSet<(usize, usize, Vec<Pending>)>,
+    /// How many more places to read again this reading may note (see [`MAX_PLACES`]).
+    places_left: usize,
+    /// Whether the text ends before the line does: a reading again of a list in brackets, which
+    /// ends at their `)`. What runs on past that end isn't in it.
+    cut: bool,
 }
 
 /// What a `$…` stands for.
@@ -1279,6 +1300,8 @@ impl<'a> Parser<'a> {
             zsh_starts: vec![],
             base: 0,
             readings_done: std::collections::HashSet::new(),
+            places_left: MAX_PLACES,
+            cut: false,
         }
     }
 
@@ -1332,15 +1355,34 @@ impl<'a> Parser<'a> {
     /// and in `$(( 1<<EOF ))` the `<<` is a shift). One that doesn't end leaves the line unread,
     /// and the lines after it are read as commands. (A subshell's here-document does take the
     /// lines after it: `(cat <<EOF)`.)
+    ///
+    /// The shells read a substitution whole before the here-documents waiting from before it:
+    /// those take their text from the lines after the one it ends on (`cat <<EOF; x=$(a` …
+    /// `)`), not from its own.
     fn substitution(&mut self) {
+        self.bracketed(true);
+    }
+
+    /// The commands up to a `)`, as [`Parser::substitution`] reads them; where `waits` is false,
+    /// a subshell's (a `((` command that isn't arithmetic), where the here-documents waiting from
+    /// before it take their text from its first line's end, as they would from a line's.
+    fn bracketed(&mut self, waits: bool) {
         let first = self.bodies.len();
         let arrays_here = std::mem::replace(&mut self.arrays_here, 0);
+        let waiting = if waits {
+            std::mem::take(&mut self.pending)
+        } else {
+            vec![]
+        };
         self.list(Some(')'));
         self.arrays_here = arrays_here;
         let inside = |&(_, _, _, slot, _): &Pending| slot >= first;
         if self.pending.iter().any(inside) {
             self.fail("A here-document in a substitution or arithmetic never ends in it.");
             self.pending.retain(|pending| !inside(pending));
+        }
+        if waits {
+            self.pending = waiting;
         }
     }
 
@@ -1906,7 +1948,7 @@ impl<'a> Parser<'a> {
         let in_arithmetic = self.arithmetic_as_commands_open > 0;
         while let Some(c) = self.peek(0).filter(|&c| c != '\n') {
             self.pos += 1;
-            if in_arithmetic && c == ')' && self.peek(0) == Some(')') {
+            if in_arithmetic && c == ')' && self.peek(0) == Some(')') && self.take_place() {
                 self.zsh_starts.push((self.pos + 1, self.pending.clone()));
             }
         }
@@ -1915,9 +1957,20 @@ impl<'a> Parser<'a> {
     /// Notes that zsh starts a command at `at` that bash doesn't, unless it has earlier in the
     /// command being read (see `zsh_from`).
     fn zsh_starts_at(&mut self, at: usize) {
-        if self.zsh_from.is_none() {
+        if self.zsh_from.is_none() && self.take_place() {
             self.zsh_from = Some((at, self.pending.clone()));
         }
+    }
+
+    /// Whether this reading may note one more place to read again (see [`MAX_PLACES`]). Past
+    /// that the line is opaque: it would have more readings than a line may.
+    fn take_place(&mut self) -> bool {
+        if self.places_left == 0 {
+            self.fail(TOO_MANY_READINGS);
+            return false;
+        }
+        self.places_left -= 1;
+        true
     }
 
     /// The text from `from`, where zsh starts a command that bash doesn't (see `zsh_from`) or
@@ -1930,6 +1983,8 @@ impl<'a> Parser<'a> {
     fn read_again(&mut self, from: usize, end: usize, pending: Vec<Pending>) {
         let chars: &'a [char] = self.chars;
         let Some(text) = chars.get(from..end) else {
+            // zsh's text of a here-document in brackets runs on past their `)`.
+            self.fail("A here-document's text runs on past its brackets.");
             return;
         };
         if text.iter().all(|c| c.is_whitespace()) {
@@ -1952,6 +2007,7 @@ impl<'a> Parser<'a> {
         let mut p = Parser::new(text, self.depth);
         p.nesting = self.nesting + 1;
         p.base = self.base + from;
+        p.cut = self.cut || end < chars.len();
         p.readings_done = std::mem::take(&mut self.readings_done);
         for (delim, strip, quoted, _, brace) in pending {
             p.pending
@@ -1959,6 +2015,10 @@ impl<'a> Parser<'a> {
             p.bodies.push(None);
         }
         p.list(None);
+        // Their text would come from past the end, after the brackets' `)`.
+        if p.cut && !p.pending.is_empty() {
+            p.fail("A here-document's text runs on past its brackets.");
+        }
         self.readings_done = std::mem::take(&mut p.readings_done);
         if let Some(why) = p.opaque {
             self.fail(why);
@@ -2056,51 +2116,70 @@ impl<'a> Parser<'a> {
     fn heredoc(&mut self, strip: bool, cur: &mut Part) {
         self.skip_blanks();
         let start = self.pos;
+        self.closed_brace = false;
         let word = self.word();
-        let quoted = self.chars[start..self.pos]
-            .iter()
-            .any(|c| matches!(c, '\'' | '"' | '\\'));
-        // In braces zsh takes a last `}` as their close (`{ cat <<EOF}`), and the word without it
-        // as the delimiter; bash takes the whole word. The text ends at the first of the two.
         let brace = self.closed_brace;
+        // A quote or an escape in the word, not a backslash-newline: the shells take that out
+        // first (`<<EO\` + newline + `F` is `<<EOF`).
+        let written = &self.chars[start..self.pos];
+        let quoted = written.iter().enumerate().any(|(i, c)| match c {
+            '\'' | '"' => true,
+            '\\' => written.get(i + 1) != Some(&'\n'),
+            _ => false,
+        });
+        if self.pending.len() >= MAX_PENDING {
+            self.fail("It opens too many here-documents at once to follow.");
+            return;
+        }
         let slot = self.bodies.len();
         self.bodies.push(None);
         cur.heredoc = Some(slot);
-        self.pending.push((word.text, strip, quoted, slot, brace));
+        self.pending
+            .push((word.text.into(), strip, quoted, slot, brace));
     }
 
-    /// The bodies of the here-documents this line opened.
+    /// The bodies of the here-documents this line opened. In braces zsh takes a delimiter's last
+    /// `}`, written plainly, as their close (`{ cat <<EOF}`, `<<'EOF'}` too), and the word without
+    /// it as the delimiter; bash takes the whole word. A reading again may start in braces it
+    /// doesn't see, so any such `}` counts. A body is bash's, up to the whole word, or zsh's where
+    /// that runs on past it: the program's input either way, and expanded unless quoted. zsh
+    /// reads on as commands after its delimiter, before bash's or after it: what follows is read
+    /// again as a line of its own (see [`Parser::read_again`]), the here-documents after this one
+    /// waiting.
     fn read_heredocs(&mut self) {
-        for (delim, strip, quoted, slot, brace) in std::mem::take(&mut self.pending) {
-            let zsh_delim = delim.strip_suffix('}').filter(|_| brace);
+        let pending = std::mem::take(&mut self.pending);
+        for (at, (delim, strip, quoted, slot, brace)) in pending.iter().cloned().enumerate() {
+            let zsh_delim = delim
+                .strip_suffix('}')
+                .filter(|zsh| brace && !zsh.is_empty());
+            // Where zsh reads on: the newline after its delimiter's line.
+            let mut zsh_end = None;
             let mut body = String::new();
             let mut closed = false;
-            loop {
-                if self.peek(0).is_none() {
-                    break;
-                }
-                let mut line = String::new();
-                while let Some(c) = self.peek(0) {
-                    self.pos += 1;
-                    if c == '\n' {
-                        break;
-                    }
-                    line.push(c);
-                }
-                let test = if strip {
-                    line.trim_start_matches('\t')
-                } else {
-                    line.as_str()
-                };
-                if test == delim || zsh_delim == Some(test) {
+            while let Some((line, next)) = self.heredoc_line(self.pos, strip, !quoted) {
+                self.pos = next;
+                if line == *delim {
                     closed = true;
                     break;
+                }
+                if zsh_end.is_none() && zsh_delim == Some(line.as_str()) {
+                    zsh_end = self.newline_before(next);
                 }
                 body.push_str(&line);
                 body.push('\n');
             }
             if !closed {
                 self.fail("A here-document never ends.");
+            }
+            if let Some(zsh) = zsh_delim.filter(|_| closed && zsh_end.is_none()) {
+                let (more, end) = self.zsh_runs_on(zsh, strip, !quoted);
+                body.push_str(&delim);
+                body.push('\n');
+                body.push_str(&more);
+                zsh_end = end;
+            }
+            if let Some(end) = zsh_end.filter(|_| self.take_place()) {
+                self.zsh_starts.push((end, pending[at + 1..].to_vec()));
             }
             if !quoted {
                 self.expand_body(&body);
@@ -2117,6 +2196,79 @@ impl<'a> Parser<'a> {
                 }
             });
         }
+    }
+
+    /// The line of a here-document's text at `at`, as the shells match it with the delimiter and
+    /// keep it, and where the next starts; None at the text's end. With `strip` (`<<-`) its
+    /// leading tabs go. With `joins` (an unquoted delimiter) a backslash-newline is taken out and
+    /// the line runs on, the tabs after it kept: `E\` + newline + `OF` is `EOF`. In a text that
+    /// ends before the line does (see `cut`), a last line with no newline after it goes on past
+    /// that end (`EOF)`), so it is None too.
+    fn heredoc_line(&self, mut at: usize, strip: bool, joins: bool) -> Option<(String, usize)> {
+        if at >= self.chars.len() {
+            return None;
+        }
+        if strip {
+            while self.chars.get(at) == Some(&'\t') {
+                at += 1;
+            }
+        }
+        let mut line = String::new();
+        // The backslashes the line ends with: after an odd number, the last escapes a newline.
+        let mut backslashes = 0usize;
+        let mut ended = false;
+        while let Some(&c) = self.chars.get(at) {
+            at += 1;
+            if c == '\n' {
+                if joins && backslashes % 2 == 1 {
+                    line.pop();
+                    backslashes -= 1;
+                    continue;
+                }
+                ended = true;
+                break;
+            }
+            backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+            line.push(c);
+        }
+        if self.cut && !ended {
+            return None;
+        }
+        Some((line, at))
+    }
+
+    /// The newline right before `at`, if the text has one there.
+    fn newline_before(&self, at: usize) -> Option<usize> {
+        at.checked_sub(1).filter(|&nl| self.chars[nl] == '\n')
+    }
+
+    /// zsh's text of a here-document from here, where bash's ended first, to its first line that
+    /// is `delim` or the text's end; and the newline after that line, where zsh reads on as
+    /// commands. Past [`MAX_SEARCHED`], or with no such line in a text that ends before the line
+    /// does (see `cut`), the line is opaque.
+    fn zsh_runs_on(&mut self, delim: &str, strip: bool, joins: bool) -> (String, Option<usize>) {
+        let mut text = String::new();
+        let mut at = self.pos;
+        loop {
+            if SEARCH_LEFT.get() == 0 {
+                self.fail(TOO_MANY_READINGS);
+                return (text, None);
+            }
+            let Some((line, next)) = self.heredoc_line(at, strip, joins) else {
+                break;
+            };
+            SEARCH_LEFT.set(SEARCH_LEFT.get().saturating_sub(next - at));
+            if line == delim {
+                return (text, self.newline_before(next));
+            }
+            text.push_str(&line);
+            text.push('\n');
+            at = next;
+        }
+        if self.cut {
+            self.fail("A here-document's text runs on past its brackets.");
+        }
+        (text, None)
     }
 
     /// The substitutions in an unquoted here-document's `body`, which the shell expands as in
@@ -2581,7 +2733,8 @@ impl<'a> Parser<'a> {
         let from = self.pos + open - 2;
         self.pos += open - 1;
         self.arithmetic_as_commands_open += 1;
-        self.substitution();
+        // `$((` is a substitution; a `((` command is a subshell in a subshell (`(( a ) )`).
+        self.bracketed(open == 3);
         self.arithmetic_as_commands_open -= 1;
         self.keep_arithmetic_text(from);
     }

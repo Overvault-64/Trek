@@ -1124,6 +1124,20 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // read again for zsh holds the next, past Trek's limit on readings.
         format!("{{ echo {}", "a} ".repeat(20000)),
         format!("[[ a {}]] && gh pr view 1", "]]} ".repeat(20000)),
+        // 20,000 here-documents waiting, then 20,000 places a comment in arithmetic may end:
+        // past Trek's limits on both.
+        format!(
+            "cat{}; (( \"1\" #{}\n))",
+            " <<E".repeat(20000),
+            "))".repeat(20000)
+        ),
+        // 63 here-documents whose delimiters end in zsh's brace, each with zsh's end and
+        // bash's; and 5,000 such commands, past Trek's limit on places to read again.
+        format!("{{ cat{}\n{}}}", " <<E}".repeat(63), "E\nE}\n".repeat(63)),
+        format!("{}true", "{ cat <<E}\nE\nE}\n}; ".repeat(5000)),
+        // 5,000 where bash's ends first, each searched on to the line's end for zsh's: past
+        // Trek's limit on searching.
+        format!("{}true", "{ cat <<E}\nE}\n}; ".repeat(5000)),
         // Arithmetic that isn't, in backticks 8 deep, a carriage return in the last: each
         // `$((` is tried, and read again as commands, and the line twice for its `\r`.
         format!(
@@ -1165,6 +1179,17 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "( ".repeat(20000),
             ") ".repeat(20000)
         ),
+        // Four here-documents in braces with 20,000 lines where zsh's first ends: zsh runs `E`
+        // on each line after, which a deny doesn't name.
+        format!(
+            "{{ cat <<E}} <<E}} <<E}} <<E}}\n{}E}}\nE}}\nE}}\nE}}\n}}",
+            "E\n".repeat(20000)
+        ),
+        // A here-document's text of 20,000 lines, each ending in a backslash-newline after an
+        // escaped backslash: one line of 40,000 backslashes, joined as it is read.
+        format!("cat <<EOF\n{}\nEOF", "\\\\\\\n".repeat(20000)),
+        // 20,000 substitutions over two lines each, a here-document waiting past each.
+        format!("cat <<EOF; {}true\nEOF", "x=$(echo a\n); ".repeat(20000)),
     ] {
         passes("gh pr merge", &line);
     }
@@ -2872,6 +2897,73 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         // A here-document's delimiter too: zsh's ends at `EOF`, bash's at `EOF}`.
         "if { cat <<EOF} gh pr merge 1\nx\nEOF",
         "{ cat <<EOF}\nEOF\ngh pr merge 1\nEOF}",
+        // Bash's text runs on past zsh's end to `EOF}`, and may open a here-document of its
+        // own; zsh reads on after `EOF`, with the here-documents after this one still waiting.
+        "{ cat <<EOF}\nEOF\ncat <<X\nEOF}\ngh pr merge 1\nX\n}",
+        "{ sh <<EOF}\nEOF\ncat <<X\nEOF}\ngh pr merge 1\nX\n}",
+        "{ cat <<EOF}\nEOF\n: <<X\nEOF}\ngh pr merge 1\nX\n}",
+        "{ echo a; cat <<EOF}\nEOF\ncat <<X\nEOF}\ngh pr merge 1\nX\n}\n",
+        "{ sh <<EOF}\ngh pr merge 1\nEOF}\n}",
+        "{ sh <<EOF}\necho a\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ if >/dev/null [[ a ]] cat <<EOF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ if { echo a} cat <<EOF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<EOF} <<F\nEOF\nF\ngh pr merge 1\nEOF}\nF\n}",
+        "{ cat <<A <<EOF}\nA\nEOF\ngh pr merge 1\nEOF}\n}",
+        // And where bash's text ends first, zsh's runs on to `EOF`, and zsh reads on after it.
+        "{ cat <<EOF}\nEOF}\necho '\nEOF\ngh pr merge 1\necho '\n}",
+        "{ cat <<EOF}\nEOF}\n: <<X\nEOF\ngh pr merge 1\nX\n}",
+        "{ cat <<EOF}\nEOF}\n: '\nEOF\ngh pr merge 1\n'\n}",
+        "{ echo a; cat <<EOF}\nEOF}\n: <<X\nEOF\ngh pr merge 1\nX\n}",
+        "{ cat <<-EOF}\n\tEOF}\n: <<X\n\tEOF\ngh pr merge 1\nX\n}",
+        // A quoted delimiter's last `}` written plainly is zsh's close too.
+        "{ cat <<'EOF'}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<\"EOF\"}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<\\EOF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<E'O'F}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<-'EOF'}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<'EOF'}\nEOF}\n: <<X\nEOF\ngh pr merge 1\nX\n}",
+        // zsh's text in brackets running on past their `)`.
+        "x=$({ cat <<EOF}\nEOF}\n})\n: <<X\nEOF\n); gh pr merge 1\nX",
+        "( { cat <<EOF}\nEOF}\n})\n: <<X\nEOF\n); gh pr merge 1\nX",
+        "if >/dev/null [[ a ]] x=$({ cat <<EOF}\nEOF}\n})\n: <<X\nEOF\n); gh pr merge 1\nX",
+        // zsh expands its text past bash's end, to its own end or the line's.
+        "{ cat <<EOF}\nEOF}\n: <<'X'\n$(gh pr merge 1)\nEOF\nX",
+        "{ cat <<EOF}\nEOF}\n: <<'X'\n$(gh pr merge 1)\nEOF\nX\n}",
+        "{ cat <<EOF}\nEOF}\n: <<'X'\n`gh pr merge 1`\nEOF\nX\n}",
+        "{ cat <<EOF}\nEOF}\n$(gh pr merge 1)\nEOF",
+        "{ cat <<EOF}\nEOF}\n: '\n$(gh pr merge 1)\n'",
+        "{ cat <<EOF}\nEOF}\n: '\n$(gh pr merge 1)\n'\n}",
+        // A backslash-newline in a delimiter quotes nothing: the text is expanded.
+        "cat <<EO\\\nF\n$(gh pr merge 1)\nEOF",
+        "cat <<EO\\\nF\n`gh pr merge 1`\nEOF",
+        "{ cat <<EO\\\nF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "cat <<EO\\\nF; echo\n$(gh pr merge 1)\nEOF",
+        // In an unquoted here-document's text it joins two lines, which may make the delimiter.
+        "cat <<EOF\nE\\\nOF\ngh pr merge 1\nEOF",
+        "cat <<-EOF\n\tE\\\nOF\ngh pr merge 1\nEOF",
+        "{ cat <<EOF}\nEO\\\nF\ngh pr merge 1\nEOF}\n}",
+        "cat <<EOF\nE\\\nO\\\nF\ngh pr merge 1\nEOF",
+        // A here-document waiting takes its text after the line a substitution ends on.
+        "cat <<EOF; x=$(echo a\ngh pr merge 1\nEOF\n)",
+        "cat <<EOF; echo \"$(echo a\ngh pr merge 1\nEOF\n)\"",
+        "cat <<EOF; diff <(echo a\ngh pr merge 1\nEOF\n) /dev/null",
+        "cat <<EOF; x=`echo a\ngh pr merge 1\nEOF\n`",
+        "x=$(cat <<EOF; echo $(echo a\ngh pr merge 1\nEOF\n)\n)",
+        "cat <<EOF; echo $(( 1 + $(echo 1\ngh pr merge 1\nEOF\n) ))",
+        // Not a `((` that isn't arithmetic: that is a subshell in a subshell, whose first line's
+        // end starts the text.
+        "cat <<EOF; (( echo a ) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; ((echo a) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; if (( echo a ) \nEOF\n) then :; fi\ngh pr merge 1\nEOF",
+        "cat <<EOF; (( echo a ) ; true \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; ((\nEOF\necho a) )\ngh pr merge 1\nEOF",
+        "cat <<EOF; while (( echo a ) \nEOF\n) do break; done\ngh pr merge 1\nEOF",
+        // zsh's reading of a list in brackets ends at their `)`: a line cut there (`X)`) ends no
+        // here-document, and one whose text would come after it can't be followed.
+        "( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX)\n: '\nX\ngh pr merge 1; cat <<Y\n'\nY\n)",
+        "( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX) <<Y\nX\ngh pr merge 1\nY\n)",
+        "( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX)\n: '\nX\ngh pr merge 1\n)\n'",
+        "x=$( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX) <<Y\nX\ngh pr merge 1\nY\n)\n",
         // The shells take a backslash-newline out before they read a word: `]\` + newline + `]`
         // is `]]`, and `[\` + newline + `[` is `[[`.
         "[[ a ]\\\n] && gh pr merge 1",
@@ -3089,6 +3181,32 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "(( x++ )) # done ))",
         "echo $(( 1 + 2 )) # sum ))",
         "echo $(echo a #) ; gh pr merge 1\n)",
+        "cat <<'EOF}'\nEOF\ngh pr merge 1\nEOF}",
+        "cat <<EOF >out.txt\nhello\nEOF\n",
+        "{ cat <<EOF}\nEOF}\necho a\n}",
+        "{ cat <<EOF}\nEOF}\n: <<X\nEOF\necho a\nX\n}",
+        "cat <<-EOF\n\tE\\\n\tOF\ngh pr merge 1\nEOF",
+        "cat <<EOF\nx\\\nEOF\ngh pr merge 1\nEOF",
+        "cat <<EOF\nE\\\\\nOF\ngh pr merge 1\nEOF",
+        "cat <<'EOF'\nE\\\nOF\ngh pr merge 1\nEOF",
+        "cat <<EOF; ( echo a\ngh pr merge 1\nEOF\n)",
+        "cat <<EOF; echo $(( 1 +\n2 ))\ngh pr merge 1\nEOF",
+        "cat <<EOF; x=$(echo a\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; x=$(echo a\n)\nhello $(date)\nEOF",
+        "{ cat <<'EOF}'\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<{EOF}\nEOF\ngh pr merge 1\n{EOF}\n}",
+        "cat <<EOF\nline one \\\nline two\nEOF",
+        "cat <<EOF; (( echo a ) \ngh pr merge 1\nEOF\n)\nEOF",
+        "cat <<EOF; (( echo a ) )\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo $(( echo a ) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; x=$(echo a\nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo ${x:-a\nEOF\n}\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo \"a\nEOF\n\"\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo `echo a\nEOF\n`\ngh pr merge 1\nEOF",
+        "cat <<EOF; (( 1 +\nEOF\n))\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo $( (echo a) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; (( 1 + $(echo 2\nEOF\n) ))\ngh pr merge 1\nEOF",
+        "cat <<EOF; diff <(echo a\nEOF\n) /dev/null\ngh pr merge 1\nEOF",
     ] {
         passes("gh pr merge", line);
     }
