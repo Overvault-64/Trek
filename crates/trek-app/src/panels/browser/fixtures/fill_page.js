@@ -101,7 +101,11 @@ const document = Object.assign(page, {
 });
 const sandbox = {
   Element, HTMLInputElement, HTMLFormElement, HTMLTextAreaElement: class {}, URL, JSON, Date, Set, WeakSet, sent, console,
-  location: { href: url.href, protocol: url.protocol, origin: url.origin },
+  location: {
+    href: url.href, protocol: url.protocol, origin: url.origin,
+    // A frame's: the page around it, at another origin.
+    ancestorOrigins: flags.includes('in-a-frame') ? ['https://page.example'] : [],
+  },
   origin: flags.includes('sandboxed') ? 'null' : url.origin,
   innerWidth: flags.includes('tiny') ? 90 : 800, innerHeight: flags.includes('tiny') ? 40 : 600,
   crypto: require('crypto').webcrypto,

@@ -196,12 +196,15 @@ def sha256(text):
 def frames():
     """A frame from another origin, styled as the page's own sign-in: it gets none of the page's
     passwords, what the user sends there is saved under the frame's origin, and a fill goes into
-    that frame's document alone, which the page around it can't read."""
-    zoe = fake_password()
+    that frame's document alone, which the page around it can't read. What the frame's own script
+    put in its form is never offered to be saved; what the user types there is. A frame inside
+    another site's frame isn't heard."""
+    # Typed with real keys, so of the letters the harness's `browser press` has.
+    zoe = "".join(secrets.choice("afzxcvk") for _ in range(18))
     # One kept for the frame's origin: its offer coming shows Trek has read what the frame may
     # take.
     control("passwords-add", f"{OTHER} pre@example.test {fake_password()}")
-    url = f"{SITE}/passwords.html?frame={OTHER}&u=zoe@example.test&p={zoe}"
+    url = f"{SITE}/passwords.html?frame={OTHER}&u=zoe@example.test&p={fake_password()}"
     load(url)
     t = wait("the frame's fields", lambda: (lambda f: f if f and f.get("password_field") else None)(frame_of(front_tab(), OTHER)))
     check("a sign-in in a frame from another origin is seen, as the frame's own", t, front_tab())
@@ -211,8 +214,20 @@ def frames():
           f and [o["username"] for o in f] == ["pre@example.test"] and not t.get("offers")
           and (t.get("offered") or {}).get("accounts") == ["pre@example.test"], t)
     check("the page around it has no field of its own", not t.get("password_field"), t)
-    # The user signs in inside the frame: a click of their own on its button.
+    # The frame's own script filled its form: a click of the user's on its button offers nothing.
     at = wait("the frame's button", lambda: js("window.__atFrame()"))
+    control("click-page", str(at[0]), str(at[1]))
+    time.sleep(3)
+    b = pw_state().get("bar")
+    check("a password the frame's own script put in is never offered to be saved, even after the user's click",
+          not b or b.get("kind") != "save", b)
+    # The user types their password into the frame, with real keys, and signs in.
+    pw_at = js("window.__atFramePw()")
+    control("click-page", str(pw_at[0]), str(pw_at[1]))
+    control("focus")
+    control("press", " ".join(["cmd-a", *zoe]))
+    typed = wait("typed", lambda: (lambda h: h if h and h.get("digest") == sha256(zoe) else None)(js("window.__frameHolds()")), 30)
+    check("the user's keys reach the frame's password field", typed, js("window.__frameHolds()"))
     control("click-page", str(at[0]), str(at[1]))
     b = bar("save")
     check("signing in inside the frame offers to save it, naming the frame's site and the page",
@@ -273,6 +288,18 @@ def frames():
     time.sleep(1)
     held = js("window.__frameHolds()") or {}
     check("…and its fill goes into the page, never the frame beside it", held.get("len") == 0, held)
+
+    # One frame deeper: inside a frame of its own site it's heard; inside another site's frame
+    # (an advert's, say) it isn't, though it's the page's own origin.
+    load(f"{SITE}/passwords.html?frame={OTHER}&nest={OTHER}")
+    f = wait("the deeper frame's offers", lambda: (frame_of(front_tab(), OTHER) or {}).get("offers"))
+    check("a sign-in inside a frame of its own site is heard",
+          f and sorted(o["username"] for o in f) == ["pre@example.test", "zoe@example.test"], front_tab())
+    load(f"{SITE}/passwords.html?frame={OTHER}&nest={SITE}")
+    time.sleep(6)
+    t = front_tab() or {}
+    check("a sign-in inside another site's frame isn't heard, nor offered anything",
+          not frame_of(t, SITE) and not t.get("offered"), t)
 
 
 def shadow():

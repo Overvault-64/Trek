@@ -13,13 +13,14 @@
 //                                          password (it is remembered for the next step)
 //   {kind: "submitted", username, password} the user sent a password: Trek may offer to save it
 // A frame adds `frame`, its document's own key (made here, so a frame that went to another
-// document since has another), and says `{kind: "gone"}` as its document goes. A frame says
-// nothing until it has a sign-in's field (most frames are adverts), nothing while it is too small
-// to hold a sign-in, and nothing at all with the user's setting off.
+// document since has another), and `ancestors`, the origins of the frames around it; and says
+// `{kind: "gone"}` as its document goes. A frame says nothing until it has a sign-in's field
+// (most frames are adverts), nothing while it is too small to hold a sign-in, and nothing at all
+// with the user's setting off.
 // A submission counts only from the user's own input (a trusted click or Enter, or a submit while
 // the page has the user's activation), never from an event the page's script made up: WebKit
 // marks the submit a script's `button.click()` or `requestSubmit()` causes as trusted, so a submit
-// needs the user's activation too.
+// needs the user's activation too. In a frame, what it sends counts only as the user typed it.
 //
 // It fills only when Trek calls it in this world: `__trekFill` after the user picked an account on
 // Trek's own bar and Touch ID confirmed it, `__trekFillRef` after they allowed an agent's
@@ -40,8 +41,11 @@
   // A frame's document's own key: Trek names it when it fills this frame.
   const key = top ? '' : Array.from(crypto.getRandomValues(new Uint32Array(4)),
     (n) => n.toString(16).padStart(8, '0')).join('');
+  // The origins of the frames around this one, its parent's first and the page's last: Trek
+  // hears a frame only with no other site's frame between it and the page.
+  const ancestors = top ? [] : Array.from(location.ancestorOrigins || [], String);
   const post = (m) => {
-    if (!top) m.frame = key;
+    if (!top) { m.frame = key; m.ancestors = ancestors; }
     try { handler.postMessage(JSON.stringify(m)); } catch (_) {}
   };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.
@@ -160,15 +164,16 @@
   // nothing an observer hears.
   let again = 0;
   function report() {
-    // A frame tells Trek of a sign-in only for the user's own saving and filling.
-    if (!top && !keep) return;
+    // A frame tells Trek of a sign-in only for the user's own saving and filling; and that Trek
+    // filled it, whatever it holds now.
+    if (!top && !keep && !filledHere) return;
     const pw = roomy() ? passwordFields() : [];
     const user = !roomy() ? null : pw.length ? userFieldFor(pw[0]) : loneUserField();
     if (!pw.length && !user && again < 6) { again += 1; setTimeout(report, 2100); }
     const now = JSON.stringify({ kind: 'fields', password: pw.length > 0, username: !!user, scripted, filled: filledHere, born });
     if (now === said) return;
     // Most frames are adverts: one says nothing until it has a sign-in's field.
-    if (!top && !said && !pw.length && !user) return;
+    if (!top && !said && !pw.length && !user && !filledHere) return;
     said = now;
     post(JSON.parse(now));
   }
@@ -181,15 +186,19 @@
     soon();
   });
   const watching = { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] };
+  // The document's own events only: a page can make up any of them, as often as it likes.
+  const real = (f) => (e) => { if (e.isTrusted) f(e); };
   if (top || keep) {
     observer.observe(document, watching);
-    addEventListener('DOMContentLoaded', report);
-    addEventListener('load', report);
-    addEventListener('pageshow', () => { said = ''; report(); });
+    addEventListener('DOMContentLoaded', real(report));
+    addEventListener('load', real(report));
     if (!top) addEventListener('resize', soon);
   }
+  // The back/forward cache brought it back: say it all again, a frame Trek filled with the
+  // setting off too (once; a page can make up its own `pageshow` as often as it likes).
+  addEventListener('pageshow', real(() => { said = ''; report(); }));
   // A frame's document that's going for good takes its fields with it.
-  addEventListener('pagehide', (e) => { if (!top && said && !e.persisted) { said = ''; post({ kind: 'gone' }); } });
+  addEventListener('pagehide', real((e) => { if (!top && said && !e.persisted) { said = ''; post({ kind: 'gone' }); } }));
 
   // What the user sent. Once per value: a click on Sign In and the submit it causes are one.
   let sent = '';
@@ -208,16 +217,17 @@
       if (pw.value.length > 4096 || given.has(pw.value)) return;
       const user = userFieldFor(pw);
       const key = `${user ? user.value : ''}\u0000${pw.value}`;
-      if (key === sent) return;
-      sent = key;
       // A new-password form (sign-up, change) names the new one: the last filled password field.
       const filled = passwordFields().filter((f) => f.value);
       const chosen = filled.length > 1 ? filled[filled.length - 1] : pw;
+      if (!byTheUser(chosen)) return;
+      if (key === sent) return;
+      sent = key;
       post({ kind: 'submitted', username: user ? user.value.slice(0, 4096) : '', password: chosen.value });
       return;
     }
     const user = loneUserField();
-    if (user && user.value && !given.has(user.value)) post({ kind: 'username', username: user.value.slice(0, 4096) });
+    if (user && user.value && !given.has(user.value) && byTheUser(user)) post({ kind: 'username', username: user.value.slice(0, 4096) });
   }
   // A shadow root's changes don't reach the document's observer, nor its form's submit the
   // document: each root is listened to as well.
@@ -231,6 +241,29 @@
   // What the user's click or key landed on, inside an open shadow root too: the document hears
   // the shadow root's host as the event's target.
   const struck = (e) => (e.composedPath()[0] || e.target);
+  // What the user last typed into each field of a frame. A frame's own script can fill its form
+  // and wait for a click: what a frame sends counts only as the user typed it there. An `input`
+  // the engine makes for a script (`execCommand`) is trusted too, so one counts only right after
+  // the user's own key, paste or drop on that same field, one for each.
+  const typed = new WeakMap();
+  let touched = null;
+  let touchedAt = 0;
+  for (const kind of ['keydown', 'paste', 'drop']) {
+    document.addEventListener(kind, (e) => {
+      if (top || !e.isTrusted) return;
+      touched = struck(e);
+      touchedAt = Date.now();
+    }, true);
+  }
+  document.addEventListener('input', (e) => {
+    if (top || !e.isTrusted) return;
+    const el = struck(e);
+    if (!(el instanceof HTMLInputElement)) return;
+    if (el === touched && Date.now() - touchedAt < 1000) typed.set(el, el.value);
+    else typed.delete(el);
+    touched = null;
+  }, true);
+  const byTheUser = (el) => top || typed.get(el) === el.value;
   document.addEventListener('click', (e) => {
     const b = e.composedPath().find((n) => n instanceof Element
       && n.matches('button, input[type=submit], input[type=image], [role=button]'));
