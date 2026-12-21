@@ -251,12 +251,7 @@ fn tile_width(frame: &Frame) -> f32 {
 
 /// Paper's mark, for the card and Settings.
 pub fn logo(size: f32, cx: &App) -> AnyElement {
-    let theme = if cx.theme().mode.is_dark() {
-        "dark"
-    } else {
-        "light"
-    };
-    img(SharedString::from(format!("logos/{theme}/paper.png")))
+    img(crate::ui::logo_file(cx.theme().mode.is_dark(), "paper"))
         .size(px(size))
         .flex_none()
         .into_any_element()

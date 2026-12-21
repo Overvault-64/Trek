@@ -1,0 +1,597 @@
+{
+ "integrations": {
+  "1password": {
+   "slug": "1password"
+  },
+  "ahrefs": {
+   "slug": "ahrefs"
+  },
+  "airtable": {
+   "slug": "airtable"
+  },
+  "algolia": {
+   "slug": "algolia"
+  },
+  "amplitude": {
+   "slug": "amplitude"
+  },
+  "appwrite": {
+   "slug": "appwrite"
+  },
+  "argocd": {
+   "slug": "argocd"
+  },
+  "astrodocs": {
+   "slug": "astro"
+  },
+  "atlassian": {
+   "slug": "atlassian"
+  },
+  "attio": {
+   "slug": "attio"
+  },
+  "aws": {
+   "slug": "aws",
+   "variant": "default"
+  },
+  "awsknowledge": {
+   "slug": "aws",
+   "variant": "default"
+  },
+  "axiom": {
+   "slug": "axiom"
+  },
+  "azure": {
+   "slug": "azure"
+  },
+  "azuredevops": {
+   "slug": "azure-azure-devops"
+  },
+  "betterstack": {
+   "slug": "better-stack"
+  },
+  "bigquery": {
+   "slug": "gcp-bigquery"
+  },
+  "bitly": {
+   "slug": "bitly"
+  },
+  "bitwarden": {
+   "slug": "bitwarden"
+  },
+  "brave": {
+   "slug": "brave"
+  },
+  "buffer": {
+   "slug": "buffer"
+  },
+  "buildkite": {
+   "slug": "buildkite"
+  },
+  "calcom": {
+   "slug": "cal-com"
+  },
+  "canva": {
+   "slug": "canva"
+  },
+  "circleci": {
+   "slug": "circleci"
+  },
+  "claudecodedocs": {
+   "slug": "claude"
+  },
+  "claudedocs": {
+   "slug": "claude"
+  },
+  "clerk": {
+   "slug": "clerk"
+  },
+  "clickhouse": {
+   "slug": "clickhouse"
+  },
+  "clickup": {
+   "slug": "clickup"
+  },
+  "cloudflare": {
+   "slug": "cloudflare"
+  },
+  "cloudflaredocs": {
+   "slug": "cloudflare"
+  },
+  "cloudinary": {
+   "slug": "cloudinary"
+  },
+  "cloudrun": {
+   "slug": "gcp-cloud-run"
+  },
+  "cloudsql": {
+   "slug": "gcp-cloud-sql"
+  },
+  "codacy": {
+   "slug": "codacy"
+  },
+  "contentful": {
+   "slug": "contentful"
+  },
+  "context7": {
+   "slug": "context7"
+  },
+  "convex": {
+   "slug": "convex"
+  },
+  "customerio": {
+   "slug": "customerio"
+  },
+  "databricks": {
+   "slug": "databricks"
+  },
+  "datadog": {
+   "slug": "datadog"
+  },
+  "dbt": {
+   "slug": "dbt"
+  },
+  "digitalocean": {
+   "slug": "digitalocean"
+  },
+  "discord": {
+   "slug": "discord"
+  },
+  "docker": {
+   "slug": "docker"
+  },
+  "dodopayments": {
+   "slug": "dodo-payments"
+  },
+  "doppler": {
+   "slug": "doppler"
+  },
+  "dropbox": {
+   "slug": "dropbox"
+  },
+  "elastic": {
+   "slug": "elastic"
+  },
+  "excel": {
+   "slug": "microsoft-excel"
+  },
+  "expo": {
+   "slug": "expo"
+  },
+  "fal": {
+   "slug": "fal"
+  },
+  "firebase": {
+   "slug": "firebase"
+  },
+  "firecrawl": {
+   "slug": "firecrawl"
+  },
+  "firestore": {
+   "slug": "gcp-firestore"
+  },
+  "flyio": {
+   "slug": "fly-io"
+  },
+  "framer": {
+   "slug": "framer"
+  },
+  "gcloud": {
+   "slug": "google-cloud"
+  },
+  "gcplogging": {
+   "slug": "gcp-cloud-logging"
+  },
+  "github": {
+   "slug": "github"
+  },
+  "gitlab": {
+   "slug": "gitlab"
+  },
+  "gke": {
+   "slug": "gcp-google-kubernetes-engine"
+  },
+  "gmail": {
+   "slug": "gmail"
+  },
+  "google": {
+   "slug": "google"
+  },
+  "googlecalendar": {
+   "slug": "google-calendar"
+  },
+  "googlecolab": {
+   "slug": "google-colab"
+  },
+  "googledocs": {
+   "slug": "google-docs"
+  },
+  "googledrive": {
+   "slug": "google-drive"
+  },
+  "googlesheets": {
+   "slug": "google-sheets"
+  },
+  "googleslides": {
+   "slug": "google-slides"
+  },
+  "grafana": {
+   "slug": "grafana"
+  },
+  "granola": {
+   "slug": "granola"
+  },
+  "heroku": {
+   "slug": "heroku"
+  },
+  "honeycomb": {
+   "slug": "honeycomb"
+  },
+  "huggingface": {
+   "slug": "hugging-face"
+  },
+  "incidentio": {
+   "slug": "incident"
+  },
+  "infisical": {
+   "slug": "infisical"
+  },
+  "intercom": {
+   "slug": "intercom"
+  },
+  "jina": {
+   "slug": "jina-ai"
+  },
+  "jupyter": {
+   "slug": "jupyter"
+  },
+  "kaggle": {
+   "slug": "kaggle"
+  },
+  "kagi": {
+   "slug": "kagi"
+  },
+  "kit": {
+   "slug": "kit"
+  },
+  "kubernetes": {
+   "slug": "kubernetes"
+  },
+  "langchaindocs": {
+   "slug": "langchain"
+  },
+  "launchdarkly": {
+   "slug": "launchdarkly"
+  },
+  "linear": {
+   "slug": "linear"
+  },
+  "lucid": {
+   "slug": "lucid"
+  },
+  "make": {
+   "slug": "make"
+  },
+  "mapbox": {
+   "slug": "mapbox"
+  },
+  "meilisearch": {
+   "slug": "meilisearch"
+  },
+  "memory": {
+   "slug": "model-context-protocol"
+  },
+  "mermaid": {
+   "slug": "mermaid"
+  },
+  "microsoftlearn": {
+   "slug": "microsoft"
+  },
+  "miro": {
+   "slug": "miro",
+   "variant": "mono",
+   "bg": "#FFD02F",
+   "ink": "#050038"
+  },
+  "mixpanel": {
+   "slug": "mixpanel"
+  },
+  "monday": {
+   "slug": "monday"
+  },
+  "mongodb": {
+   "slug": "mongodb"
+  },
+  "mysql": {
+   "slug": "mysql"
+  },
+  "n8n": {
+   "slug": "n8n"
+  },
+  "neo4j": {
+   "slug": "neo4j"
+  },
+  "neon": {
+   "slug": "neon"
+  },
+  "netlify": {
+   "slug": "netlify"
+  },
+  "newrelic": {
+   "slug": "new-relic"
+  },
+  "notion": {
+   "slug": "notion"
+  },
+  "nuxt": {
+   "slug": "nuxt"
+  },
+  "obsidian": {
+   "slug": "obsidian"
+  },
+  "onedrive": {
+   "slug": "microsoft-onedrive"
+  },
+  "outlook": {
+   "slug": "microsoft-outlook"
+  },
+  "paypal": {
+   "slug": "paypal"
+  },
+  "perplexity": {
+   "slug": "perplexity"
+  },
+  "pinecone": {
+   "slug": "pinecone"
+  },
+  "pipedrive": {
+   "slug": "pipedrive"
+  },
+  "plane": {
+   "slug": "plane"
+  },
+  "planetscale": {
+   "slug": "planetscale"
+  },
+  "postgres": {
+   "slug": "postgresql"
+  },
+  "posthog": {
+   "slug": "posthog"
+  },
+  "postman": {
+   "slug": "postman"
+  },
+  "postmark": {
+   "slug": "postmark"
+  },
+  "prisma": {
+   "slug": "prisma"
+  },
+  "productboard": {
+   "slug": "productboard"
+  },
+  "pulumi": {
+   "slug": "pulumi"
+  },
+  "qdrant": {
+   "slug": "qdrant"
+  },
+  "railway": {
+   "slug": "railway"
+  },
+  "ramp": {
+   "slug": "ramp"
+  },
+  "render": {
+   "slug": "render"
+  },
+  "replicate": {
+   "slug": "replicate"
+  },
+  "resend": {
+   "slug": "resend"
+  },
+  "retool": {
+   "slug": "retool"
+  },
+  "revenuecat": {
+   "slug": "revenuecat"
+  },
+  "roboflow": {
+   "slug": "roboflow"
+  },
+  "runpod": {
+   "slug": "runpod"
+  },
+  "sanity": {
+   "slug": "sanity"
+  },
+  "sentry": {
+   "slug": "sentry"
+  },
+  "sequentialthinking": {
+   "slug": "model-context-protocol"
+  },
+  "sharepoint": {
+   "slug": "microsoft-sharepoint"
+  },
+  "shopifydev": {
+   "slug": "shopify"
+  },
+  "shortcut": {
+   "slug": "shortcut"
+  },
+  "snowflake": {
+   "slug": "snowflake"
+  },
+  "socket": {
+   "slug": "socket"
+  },
+  "square": {
+   "slug": "square"
+  },
+  "statsig": {
+   "slug": "statsig"
+  },
+  "stripe": {
+   "bg": "#635BFF",
+   "ink": "#FFFFFF",
+   "slug": "stripe",
+   "variant": "mono"
+  },
+  "supabase": {
+   "slug": "supabase"
+  },
+  "svelte": {
+   "slug": "svelte"
+  },
+  "tavily": {
+   "slug": "tavily"
+  },
+  "teams": {
+   "slug": "microsoft-teams"
+  },
+  "terraform": {
+   "slug": "terraform"
+  },
+  "time": {
+   "slug": "model-context-protocol"
+  },
+  "todoist": {
+   "slug": "todoist"
+  },
+  "trello": {
+   "slug": "trello"
+  },
+  "twiliodocs": {
+   "slug": "twilio"
+  },
+  "upstash": {
+   "slug": "upstash"
+  },
+  "vapi": {
+   "slug": "vapi"
+  },
+  "vercel": {
+   "slug": "vercel"
+  },
+  "wandb": {
+   "slug": "weights-and-biases"
+  },
+  "webflow": {
+   "slug": "webflow"
+  },
+  "wix": {
+   "slug": "wix",
+   "variant": "mono",
+   "bg": "#FFFFFF",
+   "ink": "#000000"
+  },
+  "wolfram": {
+   "slug": "wolfram"
+  },
+  "wordpresscom": {
+   "slug": "wordpress"
+  },
+  "workos": {
+   "slug": "workos"
+  },
+  "xero": {
+   "slug": "xero"
+  },
+  "zapier": {
+   "slug": "zapier",
+   "variant": "default",
+   "bg": "own"
+  }
+ },
+ "kept_logos": {
+  "amp": "thesvg's `amp` is Google's AMP project; its Sourcegraph Amp mark is only a colour variant of it, so the mapping isn't reliable",
+  "claude-code": "thesvg's `claude-code` is the pixel mascot; Claude Code's own site and docs show the orange starburst, which Trek already shows",
+  "codex": "thesvg lists it as 'brand-use' (brand guidelines, not a licence to copy the file)",
+  "devin": "thesvg lists it as 'Trademark'",
+  "droid": "thesvg has no icon for Factory's Droid",
+  "groq": "thesvg's mark is Groq's earlier \"g\"; groq.com now shows a bolt on orange",
+  "openai": "thesvg lists it as 'brand-use' (brand guidelines, not a licence to copy the file)",
+  "openrouter": "thesvg's mark is OpenRouter's earlier arrows logo; its site now uses the OR glyph, which Trek already shows",
+  "paper": "the Mac app icon of Paper (paper.design), which thesvg's flat mark doesn't replace",
+  "pi": "thesvg has no icon for Pi",
+  "qwen-code": "thesvg has Qwen only as one-colour marks; Trek keeps the coloured one it has"
+ },
+ "logos": {
+  "anthropic": {
+   "slug": "anthropic"
+  },
+  "codex": {
+   "slug": "codex"
+  },
+  "cursor": {
+   "slug": "cursor"
+  },
+  "deepseek": {
+   "slug": "deepseek"
+  },
+  "devin": {
+   "slug": "devin"
+  },
+  "figma": {
+   "slug": "figma"
+  },
+  "gemini": {
+   "slug": "gemini"
+  },
+  "github-copilot": {
+   "slug": "github-copilot"
+  },
+  "google": {
+   "slug": "google"
+  },
+  "goose": {
+   "slug": "goose-codename"
+  },
+  "grok": {
+   "slug": "grok"
+  },
+  "kimi": {
+   "slug": "kimi"
+  },
+  "lmstudio": {
+   "slug": "lm-studio"
+  },
+  "mistral": {
+   "slug": "mistral"
+  },
+  "ollama": {
+   "slug": "ollama"
+  },
+  "openai": {
+   "slug": "openai"
+  },
+  "opencode": {
+   "slug": "opencode"
+  },
+  "xai": {
+   "slug": "xai"
+  }
+ },
+ "outdated_in_thesvg": {
+  "auth0": "thesvg has the earlier Auth0 shield",
+  "braintrust": "thesvg has the earlier Braintrust mark",
+  "browserstack": "thesvg has the earlier BrowserStack eye",
+  "exa": "thesvg has Exa's earlier mark; exa.ai now shows a white wireframe pyramid on blue",
+  "greptile": "thesvg has the earlier Greptile mark",
+  "langsmith": "LangSmith's own site now shows the LangChain mark",
+  "mailgun": "thesvg has the earlier Mailgun mark",
+  "nx": "thesvg has the earlier Nx mark",
+  "paddle": "Paddle's site now shows a sparkle on yellow",
+  "polar": "thesvg has the earlier Polar mark",
+  "redis": "thesvg has the earlier Redis cube",
+  "semrush": "Semrush's comet is now purple",
+  "snyk": "Snyk's site now shows only a wordmark",
+  "sonarqube": "thesvg has the earlier SonarQube mark",
+  "weaviate": "its mark is too small to read on a tile",
+  "xcode": "thesvg has the earlier Xcode icon"
+ },
+ "thesvg_commit": "254a12699a4389a66312affc9c067f16cf9b9b90"
+}
