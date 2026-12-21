@@ -1145,6 +1145,9 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             " <<E".repeat(20000),
             "))".repeat(20000)
         ),
+        // 20,000 arithmetics read as commands for a quote: past Trek's tries at arithmetic.
+        format!("echo {}", "$(( \"1\" + $(true) )) ".repeat(20000)),
+        "(( \"1\" + $(true) )); ".repeat(20000),
         // 40 waiting outside a substitution and 40 in it: past the limit on all at once. The
         // same in a backtick's text, in a here-document's text with 40 after it, and in zsh's
         // reading on from a place in a substitution.
@@ -1216,9 +1219,6 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // Such a place in each of 40 substitutions, one in another: a reading from one finds
         // the ones in it already read, and doesn't read them again.
         format!("{}true{}", "echo a} b $(".repeat(40), ")".repeat(40)),
-        // 20,000 arithmetics read as commands for a quote, and again as arithmetic.
-        format!("echo {}", "$(( \"1\" + $(true) )) ".repeat(20000)),
-        "(( \"1\" + $(true) )); ".repeat(20000),
         format!(
             "[[ {}a {}]] && gh pr view 1",
             "( ".repeat(20000),
@@ -3200,6 +3200,61 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         // breaks.
         "sh <<EOF; for x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
         "sh <<EOF; select x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
+        // bash reads `((…))`, `$((…))`, and in 3.2 `$(…)`, `<(…)` and `a=(…)` by counting
+        // brackets: a test in one ends at a `)` it didn't open, which closes them, and bash runs
+        // the lines after (rejecting the test when it runs).
+        "(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))",
+        "(( '1'; [[ a ))\ngh pr merge 1\n]] ))",
+        "(( \"1\" || [[ a ))\ngh pr merge 1\n]] ))",
+        "(( \"1\" && [[ a ))\ngh pr merge 1\n]] ))",
+        "(( \"1\"; [[ ( a )))\ngh pr merge 1\n) ]] ))",
+        "echo $(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))",
+        "x=$(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))",
+        "echo $( [[ a )\ngh pr merge 1\n]] )",
+        "x=$( [[ a )\ngh pr merge 1\n]] )",
+        "echo $( $( [[ a )\ngh pr merge 1\n]] )",
+        "echo <( [[ a )\ngh pr merge 1\n]] )",
+        "echo >( [[ a )\ngh pr merge 1\n]] )",
+        "a=( [[ a )\ngh pr merge 1\n]] )",
+        "a+=( [[ a )\ngh pr merge 1\n]] )",
+        "declare -a a=( [[ a )\ngh pr merge 1\n]] )",
+        "local a=( [[ a )\ngh pr merge 1\n]] )",
+        "echo $( [[ ( a ))\ngh pr merge 1\n) ]] )",
+        "a=( [[ ( a ))\ngh pr merge 1\n) ]] )",
+        "echo $( [[ a\n)\ngh pr merge 1\n]] )",
+        "echo $( ! [[ a )\ngh pr merge 1\n]] )",
+        "echo $( time [[ a )\ngh pr merge 1\n]] )",
+        "echo $( [[ a || [[ b )\ngh pr merge 1\n]] )",
+        "echo $( if [[ a ]] [[ b )\ngh pr merge 1\n]] )",
+        "`(( \"1\"; [[ a ))`\ngh pr merge 1\n]] ))",
+        "`(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))`",
+        "echo `(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))`",
+        "echo `echo $( [[ a )\ngh pr merge 1\n]] )`",
+        "bash -c '(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))'",
+        "sh -c 'echo $( [[ a )\ngh pr merge 1\n]] )'",
+        "bash -c 'a=( [[ a )\ngh pr merge 1\n]] )'",
+        // Past Trek's tries at arithmetic the line is unread: `(( 1; [[ a ))` is arithmetic to
+        // bash, but read as commands its test would run on.
+        "echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         (( 1; [[ a ))\ngh pr merge 1\n]] ))",
+        "echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( 1; [[ a ))\ngh pr merge 1\n]] ))",
+        "echo $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) \
+         $(( \"1\" )) $(( \"1\" )); (( 1; [[ a ))\ngh pr merge 1\n]] ))",
+        // A `<<` in arithmetic is a shift: bash ends the arithmetic at a `))` in what Trek would
+        // take for the here-document's text, or on its own line, and runs the lines after.
+        "(( \"1\" <<EOF\n))\ngh pr merge 1\nEOF\n))",
+        "echo $(( \"1\" <<EOF\n))\ngh pr merge 1\nEOF\n))",
+        "x=$(( \"1\" <<EOF\n))\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" <<-EOF\n\t))\ngh pr merge 1\n\tEOF\n))",
+        "echo $(( \"1\" <<-EOF\n\t))\ngh pr merge 1\n\tEOF\n))",
+        "(( \"1\" <<'EOF'\n))\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" <<EOF\na ))\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" <<EOF ))\ngh pr merge 1\nEOF",
+        "echo $(( \"1\" <<EOF ))\ngh pr merge 1\nEOF",
+        "x=$(( \"1\" <<-EOF ))\ngh pr merge 1\nEOF",
     ] {
         if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
             missed.push(line);
@@ -3210,6 +3265,9 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         ">/dev/null [[ a || git push ]]",
         "{ [[ a ]]}\ngit push",
         "[[ a ]\\\n] && git push",
+        "(( \"1\"; [[ a ))\ngit push\n]] ))",
+        "echo $( [[ a )\ngit push\n]] )",
+        "(( \"1\" <<EOF\n))\ngit push\nEOF\n))",
     ] {
         denied("git push", line);
     }
@@ -3282,6 +3340,22 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "cat <<EOF; echo $( (echo a) \nEOF\n)\ngh pr merge 1\nEOF",
         "cat <<EOF; (( 1 + $(echo 2\nEOF\n) ))\ngh pr merge 1\nEOF",
         "cat <<EOF; diff <(echo a\nEOF\n) /dev/null\ngh pr merge 1\nEOF",
+        // Brackets a test opened, and tests that close in brackets; seven tries at arithmetic,
+        // then arithmetic; a `<<` in arithmetic that is arithmetic, and a `))` in a
+        // here-document's text outside it.
+        "x=$( [[ -n a ]] && echo y )",
+        "[[ $x =~ ^(a|b)$ ]] && echo y",
+        "[[ ( a ) ]] && echo y",
+        "echo $( [[ ( a ) ]] && echo b )",
+        "echo $( [[ a ]] )",
+        "echo $( [[ a &&\nb ]] )",
+        "echo $( [[ $(echo a) == a ]] )",
+        "echo $( [[ \"$(echo a)\" == a ]] )",
+        "echo <( [[ -e >(cat) ]] )",
+        "echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n(( 1 + 2 ))\necho done",
+        "(( 1 <<EOF\nEOF\n))",
+        "cat <<EOF\na ))\nEOF",
     ] {
         passes("gh pr merge", line);
     }

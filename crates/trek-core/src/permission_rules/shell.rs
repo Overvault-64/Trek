@@ -25,7 +25,8 @@ const TOO_MANY_READINGS: &str = "bash and zsh read it in too many different ways
 
 /// How many `$((…))` one line, its nested commands' lines included, may try as arithmetic and
 /// find aren't (see [`Parser::whole_arithmetic`]). Each is read again as commands, the arithmetic
-/// in it tried again: unbounded, a line of them nested in backticks would take minutes.
+/// in it tried again: unbounded, a line of them nested in backticks would take minutes. Past it
+/// the line is opaque: Trek can no longer tell arithmetic from commands.
 const MAX_ARITHMETIC_FAILS: usize = 8;
 
 /// How many characters one line, its nested commands' lines included, may be searched past the
@@ -1212,7 +1213,8 @@ struct Parser<'a> {
     /// `$((…))` read as arithmetic, one inside another, right now (see [`Parser::arithmetic`]).
     arithmetic_open: usize,
     /// `$((…))` or `((…))` read as commands, one inside another, right now: only the outermost
-    /// one's text is kept, and it holds the others' (see `Seen::arithmetic_text`).
+    /// one's text is kept, and it holds the others' (see `Seen::arithmetic_text`). A
+    /// here-document opened in one leaves the line unread (see [`Parser::heredoc`]).
     arithmetic_as_commands_open: usize,
     /// Arrays being written (`a=(…)`), one inside another, right now.
     arrays_open: usize,
@@ -1851,7 +1853,13 @@ impl<'a> Parser<'a> {
     /// it. A word after its `]]`, past any redirects, is zsh's short form (`if [[ a ]] cmd`,
     /// `if [[ a ]] >f cmd`, and another test there: `if [[ a ]] if [[ b ]] cmd`): a command,
     /// read as one (see `test_closed`). bash rejects the line.
+    ///
+    /// A `)` that no `(` in the test opened ends it, as `;` does: bash reads `((…))`, `$((…))`,
+    /// and in 3.2 `$(…)`, `<(…)` and `a=(…)` too, by counting brackets, so it closes the one the
+    /// test is in, and the lines after it run (`$( [[ a )` + newline + `cmd`).
     fn test(&mut self, cur: &mut Part) {
+        // The brackets the test opened, still open.
+        let mut open = 0usize;
         loop {
             self.skip_blanks();
             let Some(c) = self.peek(0) else {
@@ -1887,7 +1895,13 @@ impl<'a> Parser<'a> {
                     cur.words.push(Word::dynamic(format!("{c}(…)")));
                     continue;
                 }
+                ')' if open == 0 => return,
                 '<' | '>' | '(' | ')' => {
+                    if c == '(' {
+                        open += 1;
+                    } else if c == ')' {
+                        open -= 1;
+                    }
                     cur.words.push(Word::fixed(c.to_string()));
                     self.pos += 1;
                     continue;
@@ -2146,6 +2160,14 @@ impl<'a> Parser<'a> {
             '\\' => written.get(i + 1) != Some(&'\n'),
             _ => false,
         });
+        // In arithmetic read as commands, bash and zsh may read the `<<` as a shift all the
+        // same: no here-document, and its lines run (`(( "1" <<EOF ))` + newline + `cmd`). Or
+        // bash ends the arithmetic at a `))` in its text, and runs what follows.
+        if self.arithmetic_as_commands_open > 0 {
+            self.fail(
+                "It opens a here-document in arithmetic, which bash and zsh may read as a shift.",
+            );
+        }
         if self.waiting() >= MAX_PENDING {
             self.fail("It opens too many here-documents at once to follow.");
             return;
@@ -2758,7 +2780,8 @@ impl<'a> Parser<'a> {
     /// arithmetic all the same (`$(( "1" #$(…)⏎))`), a `#`, a quote or a redirect hides no
     /// `$(…)`: Trek reads its text again so (see `Seen::arithmetic_text`). A `$((` read as
     /// arithmetic inside another is read once more as commands if it turns out not to be, so
-    /// only a few are tried as arithmetic at once.
+    /// only a few are tried as arithmetic at once: past that, or past the line's tries (see
+    /// [`MAX_ARITHMETIC_FAILS`]), the line is opaque.
     fn arithmetic(&mut self, text: &mut String) -> Expansion {
         if self.whole_arithmetic(3) {
             text.push_str("$((…))");
@@ -2808,7 +2831,10 @@ impl<'a> Parser<'a> {
     fn whole_arithmetic(&mut self, open: usize) -> bool {
         const MAX_TRIED: usize = 4;
         self.seen.evals = true;
+        // Past these Trek can't tell: read as commands, what bash and zsh take as arithmetic
+        // may hide one (`(( 1; [[ a ))` + newline + `cmd`).
         if self.arithmetic_open >= MAX_TRIED || ARITHMETIC_FAILS_LEFT.get() == 0 {
+            self.fail("It holds more arithmetic than Trek can follow.");
             return false;
         }
         let start = self.pos;
