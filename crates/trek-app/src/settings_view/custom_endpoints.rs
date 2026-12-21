@@ -1,0 +1,370 @@
+//! Settings › Models, its third part: servers the user added themselves, anything that speaks
+//! OpenAI's Chat Completions (a company's gateway, LiteLLM, vLLM, Ollama on another computer).
+//! One row each, with what asking it for its models found; a form to add one or change its name,
+//! key and typed models. Its address stays (a key saved for one address never goes to another), so
+//! a new address is a new endpoint. The work is `workspace::custom_endpoints`.
+
+use super::SettingsView;
+use super::connections::Tone;
+use crate::ui;
+use crate::workspace::SettingsSection;
+use crate::workspace::custom_endpoints::EndpointStatus;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use trek_core::AgentId;
+use trek_core::custom_endpoint as ce;
+
+/// The form that adds an endpoint or changes one, while it's open.
+pub(super) struct EndpointForm {
+    /// The endpoint being changed; `None` while a new one is added.
+    pub id: Option<String>,
+    /// What the last Save or Add said was wrong, in a sentence.
+    pub error: Option<String>,
+}
+
+/// The form's fields: made once, filled each time the form opens.
+pub(super) struct EndpointInputs {
+    pub name: Entity<InputState>,
+    pub address: Entity<InputState>,
+    pub key: Entity<InputState>,
+    pub models: Entity<InputState>,
+}
+
+impl EndpointInputs {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+        Self {
+            name: cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Work gateway")),
+            address: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Address, e.g. https://llm.example.com/v1")
+            }),
+            key: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder("Key, if it wants one")
+            }),
+            models: cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Model ids, if it lists none: a, b")
+            }),
+        }
+    }
+}
+
+impl SettingsView {
+    pub(super) fn custom_endpoints_section(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let ws = self.workspace.read(cx);
+        let endpoints = ws.custom_endpoints().to_vec();
+        let statuses: Vec<Option<EndpointStatus>> = endpoints
+            .iter()
+            .map(|e| ws.custom_status.get(&e.id).cloned())
+            .collect();
+        let mut out = vec![self.section(
+            Some(SettingsSection::CustomEndpoints),
+            "Your own endpoint",
+            "Any server that speaks the OpenAI Chat Completions API: a company's gateway, LiteLLM, vLLM, or Ollama on another computer. Its models show up in the model menu.",
+            cx,
+        )];
+        let editing = self.endpoint_form.as_ref().and_then(|f| f.id.clone());
+        let adding = self.endpoint_form.as_ref().is_some_and(|f| f.id.is_none());
+        let mut rows: Vec<AnyElement> = vec![];
+        for (e, status) in endpoints.iter().zip(statuses) {
+            let id = e.id.clone();
+            let (words, detail, tone) = match &status {
+                Some(s) => {
+                    let (words, bad) = s.words();
+                    let tone = match (s, bad) {
+                        (_, true) => Tone::Bad,
+                        (EndpointStatus::Works(_), _) => Tone::Good,
+                        (EndpointStatus::NoList, _) => Tone::NeedsYou,
+                        _ => Tone::Quiet,
+                    };
+                    (words, Some(ce::place(&e.base_url)), tone)
+                }
+                None => (ce::place(&e.base_url), None, Tone::Quiet),
+            };
+            let title = Self::model_title(
+                &AgentId::Direct(id.clone()),
+                e.name.clone(),
+                Self::status_line(
+                    SharedString::from(format!("endpoint-{id}-status")),
+                    tone,
+                    words,
+                    detail,
+                    cx,
+                ),
+                cx,
+            );
+            let open = editing.as_deref() == Some(id.as_str());
+            let control = h_flex()
+                .gap(px(6.))
+                .child(
+                    Button::new(SharedString::from(format!("endpoint-{id}-check")))
+                        .small()
+                        .ghost()
+                        .label("Check")
+                        .on_click({
+                            let id = id.clone();
+                            cx.listener(move |this, _, _, cx| {
+                                this.workspace
+                                    .update(cx, |ws, cx| ws.check_custom_endpoint(&id, None, cx));
+                            })
+                        }),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("endpoint-{id}-edit")))
+                        .small()
+                        .outline()
+                        .label(if open { "Close" } else { "Edit" })
+                        .on_click({
+                            let id = id.clone();
+                            cx.listener(move |this, _, window, cx| {
+                                if open {
+                                    this.endpoint_form = None;
+                                } else {
+                                    this.open_endpoint_form(Some(id.clone()), window, cx);
+                                }
+                                cx.notify();
+                            })
+                        }),
+                );
+            rows.push(Self::row(title, "", control, cx));
+            if open {
+                rows.extend(self.endpoint_form_rows(Some(e), cx));
+            }
+        }
+        if adding {
+            rows.extend(self.endpoint_form_rows(None, cx));
+        } else if self.endpoint_form.is_none() {
+            rows.push(Self::row(
+                if endpoints.is_empty() {
+                    "No endpoint added"
+                } else {
+                    "Another endpoint"
+                },
+                "",
+                Button::new("endpoint-add")
+                    .small()
+                    .outline()
+                    .label("Add endpoint…")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_endpoint_form(None, window, cx);
+                        cx.notify();
+                    })),
+                cx,
+            ));
+        }
+        out.push(ui::group(rows, cx));
+        out
+    }
+
+    /// The form's rows, for a new endpoint (`None`) or `existing`.
+    fn endpoint_form_rows(
+        &self,
+        existing: Option<&trek_core::settings::CustomEndpoint>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(inputs) = self.endpoint_inputs.as_ref() else {
+            return vec![];
+        };
+        let store = crate::words::words().your_credential_store;
+        let field = |input: &Entity<InputState>| {
+            div()
+                .w(px(360.))
+                .child(Input::new(input).small())
+                .into_any_element()
+        };
+        let mut rows = vec![Self::row(
+            "Name",
+            "What the model menu calls it. Empty: its address.",
+            field(&inputs.name),
+            cx,
+        )];
+        rows.push(match existing {
+            // A key saved for an address is never sent to another: a new address is a new one.
+            Some(e) => Self::row(
+                "Address",
+                "To use another address, add another endpoint.",
+                div()
+                    .w(px(360.))
+                    .text_size(px(crate::scale::text::BODY))
+                    .child(e.base_url.clone()),
+                cx,
+            ),
+            None => Self::row(
+                "Address",
+                "https, or http for this computer and your own network. Where the API starts, usually ending in /v1.",
+                field(&inputs.address),
+                cx,
+            ),
+        });
+        let key_note = format!("Optional. Kept in {store}, never in a file.");
+        rows.push(Self::row(
+            "Key",
+            if existing.is_some() {
+                format!("{key_note} Empty: the saved key stays.")
+            } else {
+                key_note
+            },
+            field(&inputs.key),
+            cx,
+        ));
+        rows.push(Self::row(
+            "Models",
+            "Only for a server that lists none, or fewer than you use: their ids, separated by commas.",
+            field(&inputs.models),
+            cx,
+        ));
+        let error = self.endpoint_form.as_ref().and_then(|f| f.error.clone());
+        let id = existing.map(|e| e.id.clone());
+        let buttons = h_flex()
+            .gap(px(6.))
+            .child(
+                Button::new("endpoint-save")
+                    .small()
+                    .label(if id.is_some() { "Save" } else { "Add" })
+                    .on_click(cx.listener(|this, _, window, cx| this.save_endpoint(window, cx))),
+            )
+            .child(
+                Button::new("endpoint-cancel")
+                    .small()
+                    .ghost()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.endpoint_form = None;
+                        cx.notify();
+                    })),
+            )
+            .when_some(id.clone(), |el, id| {
+                el.child(
+                    Button::new("endpoint-remove-key")
+                        .small()
+                        .ghost()
+                        .label("Remove key")
+                        .on_click({
+                            let id = id.clone();
+                            cx.listener(move |this, _, window, cx| {
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.remove_custom_key(&id, cx).detach();
+                                });
+                                crate::toast::push(window, "Key removed", cx);
+                            })
+                        }),
+                )
+                .child(
+                    Button::new("endpoint-remove")
+                        .small()
+                        .ghost()
+                        .label("Remove endpoint")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.endpoint_form = None;
+                            this.workspace.update(cx, |ws, cx| {
+                                ws.remove_custom_endpoint(&id, cx).detach();
+                            });
+                            crate::toast::push(window, "Endpoint removed", cx);
+                            cx.notify();
+                        })),
+                )
+            });
+        rows.push(Self::row(
+            v_flex().child(match error {
+                Some(why) => Self::status_line("endpoint-error", Tone::Bad, why, None, cx),
+                None => div().into_any_element(),
+            }),
+            "",
+            buttons,
+            cx,
+        ));
+        rows
+    }
+
+    /// Open the form, empty for a new endpoint or filled from endpoint `id`.
+    pub(super) fn open_endpoint_form(
+        &mut self,
+        id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.endpoint_inputs.is_none() {
+            self.endpoint_inputs = Some(EndpointInputs::new(window, cx));
+        }
+        let existing = id.as_deref().and_then(|id| {
+            self.workspace
+                .read(cx)
+                .custom_endpoints()
+                .iter()
+                .find(|e| e.id == id)
+                .cloned()
+        });
+        let Some(inputs) = self.endpoint_inputs.as_ref() else {
+            return;
+        };
+        let (name, address, models) = match &existing {
+            Some(e) => (e.name.clone(), e.base_url.clone(), e.models.join(", ")),
+            None => Default::default(),
+        };
+        inputs
+            .name
+            .update(cx, |s, cx| s.set_value(name, window, cx));
+        inputs
+            .address
+            .update(cx, |s, cx| s.set_value(address, window, cx));
+        inputs.key.update(cx, |s, cx| s.set_value("", window, cx));
+        inputs
+            .models
+            .update(cx, |s, cx| s.set_value(models, window, cx));
+        // The cursor starts in the name.
+        inputs.name.update(cx, |s, cx| s.focus(window, cx));
+        self.endpoint_form = Some(EndpointForm { id, error: None });
+        cx.notify();
+    }
+
+    /// Add the endpoint typed in the form, or save what was changed in the one it holds.
+    pub(super) fn save_endpoint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(form), Some(inputs)) =
+            (self.endpoint_form.as_ref(), self.endpoint_inputs.as_ref())
+        else {
+            return;
+        };
+        let id = form.id.clone();
+        let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let (name, address, key, models) = (
+            read(&inputs.name),
+            read(&inputs.address),
+            read(&inputs.key),
+            read(&inputs.models),
+        );
+        match id {
+            None => {
+                let added = self.workspace.update(cx, |ws, cx| {
+                    ws.add_custom_endpoint(&name, &address, &key, &models, cx)
+                });
+                match added {
+                    Ok(_) => {
+                        self.endpoint_form = None;
+                        crate::toast::push(window, "Endpoint added", cx);
+                    }
+                    Err(why) => {
+                        if let Some(f) = self.endpoint_form.as_mut() {
+                            f.error = Some(why);
+                        }
+                    }
+                }
+            }
+            Some(id) => {
+                self.workspace.update(cx, |ws, cx| {
+                    ws.edit_custom_endpoint(&id, &name, &models, cx);
+                    if !key.is_empty() {
+                        ws.save_custom_key(&id, &key, cx);
+                    } else {
+                        ws.check_custom_endpoint(&id, None, cx);
+                    }
+                });
+                self.endpoint_form = None;
+                crate::toast::push(window, "Saved", cx);
+            }
+        }
+        cx.notify();
+    }
+}

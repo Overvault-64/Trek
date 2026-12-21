@@ -301,6 +301,8 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
         .iter()
         .map(|p| p.id.to_string())
         .collect();
+    // The keys of the endpoints the user added.
+    named.extend(s.custom_endpoints.iter().map(|e| e.id.clone()));
     // What a sign-in gave, in parts (`secrets::set_mcp_sign_in`): more than any sign-in takes.
     const SIGN_IN_PARTS: usize = 16;
     for server in &s.tools.mcp_servers {

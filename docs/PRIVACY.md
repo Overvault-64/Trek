@@ -164,7 +164,7 @@ What's typed, dictated or attached on the iPhone goes to the paired computer and
 
 ## Other hosts the app talks to
 
-Apart from PostHog, and apart from the agents' and model providers' own servers (which receive what the user sends them, as in a terminal), Trek makes these requests. The privacy page on the site lists them in plain words; keep the two in step.
+Apart from PostHog, and apart from the agents' and model providers' own servers (which receive what the user sends them, as in a terminal; a custom endpoint the user added is one, at the address they typed, and its models are asked for with its key, if it has one), Trek makes these requests. The privacy page on the site lists them in plain words; keep the two in step.
 
 | Host | When |
 | --- | --- |

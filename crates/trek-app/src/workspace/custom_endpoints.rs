@@ -1,0 +1,318 @@
+//! Custom OpenAI-compatible endpoints in the app (`trek_core::custom_endpoint`): adding, changing
+//! and removing them, asking each what models it has, and what it says about itself in Settings ›
+//! Models. An endpoint is a provider like any other once it's in `Settings::custom_endpoints`
+//! (`custom_endpoint::sync` puts it where `catalog::direct_provider` finds it); its key is in the
+//! platform's secret store under its id, as every provider's is.
+
+use super::Workspace;
+use gpui_kit::{AppContext as _, Context, Task};
+use trek_agents::CustomCheck;
+use trek_core::AgentId;
+use trek_core::catalog::ModelInfo;
+use trek_core::custom_endpoint as ce;
+use trek_core::settings::{CustomEndpoint, secrets};
+
+/// What the last look at an endpoint's models found.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EndpointStatus {
+    Checking,
+    /// It lists this many models.
+    Works(usize),
+    /// It answers but lists none: the ids are typed.
+    NoList,
+    /// It can't be used as it is, and why.
+    Failed(String),
+}
+
+impl EndpointStatus {
+    /// In a few words for beside its name, and whether it is bad news.
+    pub fn words(&self) -> (String, bool) {
+        match self {
+            EndpointStatus::Checking => ("Checking…".into(), false),
+            EndpointStatus::Works(1) => ("Works · 1 model".into(), false),
+            EndpointStatus::Works(n) => (format!("Works · {n} models"), false),
+            EndpointStatus::NoList => (
+                "Answers, but lists no models. Type the ids you want to use.".into(),
+                false,
+            ),
+            EndpointStatus::Failed(why) => (why.clone(), true),
+        }
+    }
+}
+
+/// Whether Trek may ask `provider` anything in this process: always outside an isolated one, and
+/// in one only an endpoint on this computer (a stand-in server in a test), never a real address.
+pub fn reachable(provider: &str) -> bool {
+    trek_core::paths::real_agents()
+        || ce::provider(provider).is_some_and(|p| ce::is_loopback(p.base_url))
+}
+
+impl Workspace {
+    /// The endpoints the user added, in the order they were added.
+    pub fn custom_endpoints(&self) -> &[CustomEndpoint] {
+        &self.settings.custom_endpoints
+    }
+
+    /// The model ids typed by hand for provider `id`, when it's a custom endpoint.
+    pub fn typed_models(&self, id: &str) -> &[String] {
+        self.settings
+            .custom_endpoints
+            .iter()
+            .find(|e| e.id == id)
+            .map_or(&[], |e| &e.models)
+    }
+
+    /// `models`, then the ones typed for endpoint `id` that its list doesn't have.
+    pub(super) fn with_typed_models(&self, id: &str, mut models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+        for typed in self.typed_models(id) {
+            if !models.iter().any(|m| m.id == *typed) {
+                models.push(ModelInfo {
+                    id: typed.clone(),
+                    name: typed.clone(),
+                    efforts: vec![],
+                    tier: models.len().min(255) as u8,
+                    fast: None,
+                    context: None,
+                    caps: None,
+                });
+            }
+        }
+        models
+    }
+
+    /// Add an endpoint: `name` (the address's host when empty), `address` as typed, a `key` when
+    /// it wants one, and `models` typed for a server with no list. Its models are asked for at
+    /// once. The error is a sentence for whoever typed the address.
+    pub fn add_custom_endpoint(
+        &mut self,
+        name: &str,
+        address: &str,
+        key: &str,
+        models: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let base_url = ce::normalize(address)?;
+        let name = match ce::clean_name(name) {
+            n if n.is_empty() => ce::default_name(&base_url),
+            n => n,
+        };
+        let id = ce::new_id();
+        self.settings.custom_endpoints.push(CustomEndpoint {
+            id: id.clone(),
+            name,
+            base_url,
+            models: ce::parse_models(models),
+        });
+        self.endpoints_changed(cx);
+        let key = key.trim().to_string();
+        if key.is_empty() {
+            self.check_custom_endpoint(&id, None, cx);
+        } else {
+            self.save_custom_key(&id, &key, cx);
+        }
+        Ok(id)
+    }
+
+    /// Change endpoint `id`'s name and typed models. Its address stays: a key saved for one
+    /// address is never sent to another, so a new address is a new endpoint.
+    pub fn edit_custom_endpoint(
+        &mut self,
+        id: &str,
+        name: &str,
+        models: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(e) = self
+            .settings
+            .custom_endpoints
+            .iter_mut()
+            .find(|e| e.id == id)
+        else {
+            return;
+        };
+        e.name = match ce::clean_name(name) {
+            n if n.is_empty() => ce::default_name(&e.base_url),
+            n => n,
+        };
+        e.models = ce::parse_models(models);
+        self.endpoints_changed(cx);
+    }
+
+    /// Save `key` for endpoint `id`, off the main thread (the store can take its time), then ask
+    /// the endpoint for its models with it.
+    pub fn save_custom_key(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+        let (id, key) = (id.to_string(), key.to_string());
+        let write = cx.background_spawn({
+            let (id, key) = (id.clone(), key.clone());
+            async move { secrets::set_api_key(&id, &key) }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let saved = write.await;
+            let gone = ce::provider(&id).is_none();
+            if gone && saved.is_ok() {
+                // The endpoint was removed while the key was being written: take it out again.
+                let _ = cx
+                    .background_executor()
+                    .spawn({
+                        let id = id.clone();
+                        async move { secrets::delete_api_key(&id) }
+                    })
+                    .await;
+                return;
+            }
+            let _ = this.update(cx, |this, cx| match saved {
+                Ok(()) => this.check_custom_endpoint(&id, Some(key), cx),
+                Err(e) => {
+                    this.custom_status.insert(
+                        id,
+                        EndpointStatus::Failed(format!("Couldn't save the key: {e}")),
+                    );
+                    cx.notify();
+                }
+            });
+        });
+        self.keep(task);
+    }
+
+    /// Remove endpoint `id`'s saved key, off the main thread.
+    pub fn remove_custom_key(&mut self, id: &str, cx: &mut Context<Self>) -> Task<()> {
+        let id = id.to_string();
+        let delete = cx.background_spawn({
+            let id = id.clone();
+            async move { secrets::delete_api_key(&id) }
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = delete.await {
+                tracing::warn!("remove the key of {id}: {e}");
+            }
+            let _ = this.update(cx, |this, cx| this.check_custom_endpoint(&id, None, cx));
+        })
+    }
+
+    /// Take endpoint `id` away, with its key and its list of models. A thread that was on it says
+    /// so at its next message.
+    pub fn remove_custom_endpoint(&mut self, id: &str, cx: &mut Context<Self>) -> Task<()> {
+        // First what Trek knows, then the key: a key write still on its way finds the endpoint
+        // gone when it lands (`save_custom_key`) and takes the key out again.
+        self.settings.custom_endpoints.retain(|e| e.id != id);
+        let key = AgentId::Direct(id.to_string()).key();
+        self.settings.disabled_agents.retain(|d| *d != key);
+        let prefix = format!("{key}/");
+        self.settings
+            .general
+            .favorite_models
+            .retain(|f| !f.starts_with(&prefix));
+        if self.settings.general.default_agent == key {
+            let fresh = trek_core::settings::General::default();
+            self.settings.general.default_agent = fresh.default_agent;
+            self.settings.general.default_model = None;
+        }
+        if self.draft_prefs.agent.key() == key {
+            self.draft_prefs.agent = AgentId::from_key(&self.settings.general.default_agent);
+            self.draft_prefs.model = self.settings.general.default_model.clone();
+        }
+        self.direct_models.remove(id);
+        self.custom_status.remove(id);
+        self.custom_checks.remove(id);
+        trek_agents::forget_direct_models(id);
+        self.endpoints_changed(cx);
+        let id = id.to_string();
+        let delete = cx.background_spawn({
+            let id = id.clone();
+            async move { secrets::delete_api_key(&id) }
+        });
+        cx.spawn(async move |_, _| {
+            if let Err(e) = delete.await {
+                tracing::warn!("remove the key of {id}: {e}");
+            }
+        })
+    }
+
+    /// The list changed: where `direct_provider` finds it, the file, and what's offered.
+    fn endpoints_changed(&mut self, cx: &mut Context<Self>) {
+        ce::sync(&self.settings.custom_endpoints);
+        self.detect_again |= self.detecting;
+        self.save_settings(cx);
+        cx.notify();
+    }
+
+    /// Ask endpoint `id` for its models, with `key` or else the saved one, and say what it found
+    /// (`custom_status`). Its list is kept for the model menu.
+    pub fn check_custom_endpoint(&mut self, id: &str, key: Option<String>, cx: &mut Context<Self>) {
+        let Some(provider) = ce::provider(id) else {
+            return;
+        };
+        if !reachable(id) {
+            return;
+        }
+        self.custom_status
+            .insert(id.to_string(), EndpointStatus::Checking);
+        let turn = self.custom_checks.get(id).copied().unwrap_or(0) + 1;
+        self.custom_checks.insert(id.to_string(), turn);
+        let (id, base) = (id.to_string(), provider.base_url);
+        let (tx, rx) = async_channel::bounded(1);
+        let asked = id.clone();
+        trek_core::runtime().spawn(async move {
+            // Read here, not on the main thread: the store can take its time.
+            let key = match key {
+                Some(k) => Some(k),
+                None => match secrets::api_key_lookup(&asked) {
+                    trek_core::keychain::Lookup::Found(k) => Some(k),
+                    trek_core::keychain::Lookup::Locked => {
+                        let why = "The saved key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Paste the key again.";
+                        let _ = tx.send((asked, CustomCheck::Failed(why.into()))).await;
+                        return;
+                    }
+                    _ => None,
+                },
+            };
+            let found = trek_agents::check_custom_endpoint(base, key.as_deref()).await;
+            let _ = tx.send((asked, found)).await;
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let Ok((id, found)) = rx.recv().await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Removed while it was asked.
+                if ce::provider(&id).is_none() {
+                    return;
+                }
+                // An older answer, when a newer check has begun since.
+                if this.custom_checks.get(&id) != Some(&turn) {
+                    return;
+                }
+                let status = match found {
+                    CustomCheck::Works(models) => {
+                        let n = models.len();
+                        trek_agents::cache_direct_models(&id, &models);
+                        this.direct_models.insert(id.clone(), models);
+                        EndpointStatus::Works(n)
+                    }
+                    CustomCheck::NoList => {
+                        this.direct_models.remove(&id);
+                        trek_agents::forget_direct_models(&id);
+                        EndpointStatus::NoList
+                    }
+                    CustomCheck::Failed(why) => EndpointStatus::Failed(why),
+                };
+                this.custom_status.insert(id, status);
+                cx.notify();
+            });
+        });
+        self.keep(task);
+    }
+
+    /// Ask every endpoint for its models: when agents are looked for at launch.
+    pub(super) fn check_custom_endpoints(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .settings
+            .custom_endpoints
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
+        for id in ids {
+            self.check_custom_endpoint(&id, None, cx);
+        }
+    }
+}

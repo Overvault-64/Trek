@@ -709,6 +709,13 @@ fn find(key: &str, agent: &AgentId, day: NaiveDate) -> Option<&'static Price> {
     {
         return None;
     }
+    // A custom endpoint's prices aren't known: a gateway may bill what it likes for a model of
+    // the same name, so it's neither priced nor counted under the model's name.
+    if let AgentId::Direct(p) = agent
+        && crate::custom_endpoint::is_custom_id(p)
+    {
+        return None;
+    }
     let devin = matches!(agent, AgentId::Acp(a) if a == "devin");
     let applies = |p: &&Price| {
         p.from
