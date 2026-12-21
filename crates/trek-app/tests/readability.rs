@@ -202,6 +202,34 @@ fn the_users_own_words_can_be_selected_as_answers_can() {
 }
 
 #[test]
+fn the_copy_key_copies_the_users_words_selected_from_the_composer() {
+    run(async |cx| {
+        let trek = open(cx);
+        let said = "mock:say Done.";
+        let id = trek.send(cx, said);
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let draft = "half a thought";
+        trek.type_text(cx, draft);
+        trek.press(cx, "secondary-a");
+        trek.press(cx, "secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some(draft)
+        );
+        // Leave the composer focused with no selection.
+        trek.press(cx, "right");
+
+        assert_eq!(select_message(&trek, cx, &id).0, said);
+        trek.press(cx, "secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some(said)
+        );
+    });
+}
+
+#[test]
 fn the_right_button_copies_a_selection_or_a_link_and_opens_none() {
     run(async |cx| {
         let trek = open(cx);
