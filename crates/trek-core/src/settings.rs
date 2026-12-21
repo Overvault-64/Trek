@@ -2272,7 +2272,10 @@ pub mod secrets {
 
     pub fn set_api_key(provider: &str, key: &str) -> anyhow::Result<()> {
         // A provider's name never takes a connection's.
-        anyhow::ensure!(!keychain::is_mcp(provider), "{provider} isn't a provider's name");
+        anyhow::ensure!(
+            !keychain::is_mcp(provider),
+            "{provider} isn't a provider's name"
+        );
         keychain::write(provider, key)?;
         crate::session_secrets::remember(&format!("{provider} API key"), key);
         Ok(())
@@ -3039,6 +3042,10 @@ keep_in_tray = false
                 Some(long.as_str())
             );
             assert!(!secrets::mcp_sign_in_locked("survives"));
+        }
+        for n in 0..parts {
+            let account = secrets::mcp_sign_in_account("survives", n);
+            assert!(!crate::keychain::in_older_store(&account), "part {n} moved");
         }
         secrets::delete_mcp_sign_in("survives");
         assert_eq!(secrets::mcp_sign_in("survives"), None);
