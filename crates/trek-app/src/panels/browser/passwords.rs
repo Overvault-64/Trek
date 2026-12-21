@@ -418,6 +418,7 @@ pub(super) struct TabPasswords {
 
 impl TabPasswords {
     /// Offer nothing more here, in the page or its frames, until Trek reads again.
+    #[cfg(feature = "shots")]
     pub(super) fn forget_offers(&mut self) {
         self.offers.clear();
         for f in &mut self.frames {
