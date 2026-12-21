@@ -17,8 +17,8 @@ use crate::workspace::permission_requests::ReplyNote;
 use crate::workspace::{Route, Scope, Workspace, WorkspaceEvent};
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, InputEvent, MoveDown, MoveToNextWord, MoveUp, Textarea,
-    TextareaState,
+    Enter, Escape, IndentInline, InputEvent, InputHistory, MoveDown, MoveToNextWord, MoveUp,
+    Textarea, TextareaState,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
@@ -146,7 +146,9 @@ pub struct Composer {
 }
 
 /// A message in progress for a thread or draft the composer isn't showing.
+#[derive(Default)]
 struct Draft {
+    history: Option<InputHistory>,
     text: String,
     cursor: usize,
     images: Vec<PathBuf>,
@@ -967,6 +969,7 @@ impl Composer {
             self.drafts.borrow_mut().insert(
                 old,
                 Draft {
+                    history: Some(self.input.update(cx, |input, _| input.take_history())),
                     text,
                     cursor,
                     images,
@@ -977,16 +980,21 @@ impl Composer {
             self.drafts.borrow_mut().remove(&old);
         }
         let parked = self.drafts.borrow_mut().remove(&key);
-        let next = parked.or_else(|| self.kept_for(&key, cx)).unwrap_or(Draft {
-            text: String::new(),
-            cursor: 0,
-            images: Vec::new(),
-            restate: false,
-        });
-        self.restate = next.restate;
+        let next = parked
+            .or_else(|| self.kept_for(&key, cx))
+            .unwrap_or_default();
         self.pickers.trigger = None;
-        self.put_back(&next.text, next.images, Some(next.cursor), window, cx);
+        self.restore_draft(next, window, cx);
         self.sync_overlay(cx);
+    }
+
+    fn restore_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.restate = draft.restate;
+        self.put_back(&draft.text, draft.images, Some(draft.cursor), window, cx);
+        if let Some(history) = draft.history {
+            self.input
+                .update(cx, |input, _| input.restore_history(history));
+        }
     }
 
     /// Share what's put away with `other`'s composer (a split's two), and take up what's there for
@@ -1016,8 +1024,7 @@ impl Composer {
         let Some(draft) = self.drafts.borrow_mut().remove(&self.draft_key) else {
             return;
         };
-        self.restate = draft.restate;
-        self.put_back(&draft.text, draft.images, Some(draft.cursor), window, cx);
+        self.restore_draft(draft, window, cx);
         // It's this composer's message now (`set_value` says nothing of a change): sent from
         // here, it's no message in progress, whichever pane first had it.
         self.note_unsent(cx);
@@ -1070,7 +1077,7 @@ impl Composer {
             cursor: text.len(),
             text,
             images,
-            restate: false,
+            ..Default::default()
         })
     }
 
@@ -4824,12 +4831,7 @@ impl Attaching for Composer {
 
     fn land_elsewhere(&mut self, target: &str, paths: Vec<PathBuf>) {
         let mut drafts = self.drafts.borrow_mut();
-        let draft = drafts.entry(target.to_string()).or_insert(Draft {
-            text: String::new(),
-            cursor: 0,
-            images: Vec::new(),
-            restate: false,
-        });
+        let draft = drafts.entry(target.to_string()).or_default();
         for path in paths {
             if !draft.images.contains(&path) {
                 draft.images.push(path);

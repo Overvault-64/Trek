@@ -38,6 +38,52 @@ fn drafts_stay_with_their_thread() {
     });
 }
 
+/// Undo takes back what was typed for a thread across a visit to another.
+#[test]
+fn undo_takes_back_what_was_typed_before_a_thread_switch() {
+    run(async |cx| {
+        let trek = open(cx);
+        let a = trek.quiet_thread(cx);
+        trek.type_text(cx, "for A");
+        let b = trek.quiet_thread(cx);
+        trek.type_text(cx, "for B");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a), cx));
+        assert_eq!(trek.composer_text(cx), "for A");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(b), cx));
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "", "B keeps its own history");
+    });
+}
+
+#[test]
+fn leaving_an_empty_draft_discards_its_history() {
+    run(async |cx| {
+        let trek = open(cx);
+        let a = trek.quiet_thread(cx);
+        trek.type_text(cx, "discard me");
+        trek.press(cx, "secondary-a");
+        trek.press(cx, "backspace");
+        assert_eq!(trek.composer_text(cx), "");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "discard me");
+        trek.press(
+            cx,
+            if cfg!(target_os = "macos") {
+                "cmd-shift-z"
+            } else {
+                "ctrl-y"
+            },
+        );
+        assert_eq!(trek.composer_text(cx), "");
+        trek.quiet_thread(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a), cx));
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "");
+    });
+}
+
 /// A message a rewind puts back lands in its own thread's composer and doesn't follow the user
 /// to another thread.
 #[test]
