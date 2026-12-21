@@ -1140,7 +1140,7 @@ fn parse_at(line: &str, depth: usize) -> Line {
         out.opaque = Some("It nests commands too deeply to follow.");
         return out;
     }
-    let (parts, opaque, seen) = read_all(line, depth);
+    let (parts, opaque, seen) = read_all(line, depth, 0);
     if let Some(why) = opaque {
         out.not_read(why, false);
     }
@@ -1152,15 +1152,16 @@ fn parse_at(line: &str, depth: usize) -> Line {
 }
 
 /// A line's simple commands, as written (what they run inside them is `follow`'s), and what
-/// reading it noticed.
-fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, Seen) {
-    let (mut parts, mut opaque, mut seen) = read_all_chars(line.chars().collect(), depth);
+/// reading it noticed. `waiting`: the here-documents waiting outside it, as outside a
+/// backtick's text (see [`Parser::waiting_outside`]).
+fn read_all(line: &str, depth: usize, waiting: usize) -> (Vec<Part>, Option<&'static str>, Seen) {
+    let (mut parts, mut opaque, mut seen) = read_all_chars(line.chars().collect(), depth, waiting);
     // bash and zsh read a carriage return as a character of a word (`if\r[[ a || cmd ]]` and
     // `cat <<EOF x\r; cmd` run cmd), and PowerShell as a line's end: read the line both ways,
     // the second with `␍` for it.
     if line.contains('\r') {
         let chars = line.chars().map(|c| if c == '\r' { '␍' } else { c });
-        let (more, why, also) = read_all_chars(chars.collect(), depth);
+        let (more, why, also) = read_all_chars(chars.collect(), depth, waiting);
         parts.extend(more);
         opaque = opaque.or(why);
         seen.add(also);
@@ -1168,8 +1169,13 @@ fn read_all(line: &str, depth: usize) -> (Vec<Part>, Option<&'static str>, Seen)
     (parts, opaque, seen)
 }
 
-fn read_all_chars(chars: Vec<char>, depth: usize) -> (Vec<Part>, Option<&'static str>, Seen) {
+fn read_all_chars(
+    chars: Vec<char>,
+    depth: usize,
+    waiting: usize,
+) -> (Vec<Part>, Option<&'static str>, Seen) {
     let mut p = Parser::new(&chars, depth);
+    p.waiting_outside = waiting;
     p.list(None);
     if !p.pending.is_empty() {
         p.fail("A here-document never ends.");
@@ -1249,8 +1255,9 @@ struct Parser<'a> {
     /// Whether the text ends before the line does: a reading again of a list in brackets, which
     /// ends at their `)`. What runs on past that end isn't in it.
     cut: bool,
-    /// The here-documents waiting outside the substitutions being read, set aside until they
-    /// end (see [`Parser::bracketed`]): they count against [`MAX_PENDING`] too.
+    /// The here-documents waiting outside the text being read: set aside until a substitution
+    /// ends (see [`Parser::bracketed`]), outside a backtick's or a here-document's text, or
+    /// outside a part of the line read again. They count against [`MAX_PENDING`] too.
     waiting_outside: usize,
 }
 
@@ -1307,6 +1314,11 @@ impl<'a> Parser<'a> {
             cut: false,
             waiting_outside: 0,
         }
+    }
+
+    /// The here-documents waiting here and outside, which [`MAX_PENDING`] limits.
+    fn waiting(&self) -> usize {
+        self.pending.len() + self.waiting_outside
     }
 
     fn peek(&self, ahead: usize) -> Option<char> {
@@ -2012,6 +2024,7 @@ impl<'a> Parser<'a> {
         self.readings_done.insert(key);
         let mut p = Parser::new(text, self.depth);
         p.nesting = self.nesting + 1;
+        p.waiting_outside = self.waiting_outside;
         p.base = self.base + from;
         p.cut = self.cut || end < chars.len();
         p.readings_done = std::mem::take(&mut self.readings_done);
@@ -2133,7 +2146,7 @@ impl<'a> Parser<'a> {
             '\\' => written.get(i + 1) != Some(&'\n'),
             _ => false,
         });
-        if self.pending.len() + self.waiting_outside >= MAX_PENDING {
+        if self.waiting() >= MAX_PENDING {
             self.fail("It opens too many here-documents at once to follow.");
             return;
         }
@@ -2188,7 +2201,8 @@ impl<'a> Parser<'a> {
                 self.zsh_starts.push((end, pending[at + 1..].to_vec()));
             }
             if !quoted {
-                self.expand_body(&body);
+                // The ones after it on the line wait while it is expanded.
+                self.expand_body(&body, pending.len() - at - 1);
             }
             // Unquoted, the shell expands it first, and what it runs is only known then.
             let dynamic = !quoted && (body.contains('$') || body.contains('`'));
@@ -2273,6 +2287,11 @@ impl<'a> Parser<'a> {
                 return (text, None);
             }
             let Some((line, next)) = self.heredoc_line(at, strip, joins, left) else {
+                // In a cut text, a last line with no newline was read for nothing, and the line
+                // is opaque below: what is left of the search goes too.
+                if self.cut {
+                    SEARCH_LEFT.set(0);
+                }
                 break;
             };
             let Some(left) = left.checked_sub(next - at) else {
@@ -2296,8 +2315,9 @@ impl<'a> Parser<'a> {
 
     /// The substitutions in an unquoted here-document's `body`, which the shell expands as in
     /// double quotes (`cat <<EOF` … `$(…)` … `EOF`): their commands become parts. A backslash
-    /// keeps the character after it as it is.
-    fn expand_body(&mut self, body: &str) {
+    /// keeps the character after it as it is. `waiting`: the line's here-documents still to read
+    /// after this one.
+    fn expand_body(&mut self, body: &str, waiting: usize) {
         if self.nesting >= MAX_BRACKETS {
             self.fail("It nests commands too deeply to follow.");
             return;
@@ -2305,6 +2325,7 @@ impl<'a> Parser<'a> {
         let chars: Vec<char> = body.chars().collect();
         let mut p = Parser::new(&chars, self.depth);
         p.nesting = self.nesting + 1;
+        p.waiting_outside = self.waiting() + waiting;
         while let Some(c) = p.peek(0) {
             let mut ignored = String::new();
             match c {
@@ -3047,7 +3068,7 @@ impl<'a> Parser<'a> {
             self.fail("It nests commands too deeply to follow.");
             return;
         }
-        let (parts, opaque, seen) = read_all(&inner, self.depth + 1);
+        let (parts, opaque, seen) = read_all(&inner, self.depth + 1, self.waiting());
         if let Some(why) = opaque {
             self.fail(why);
         }

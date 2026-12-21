@@ -1145,9 +1145,32 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             " <<E".repeat(20000),
             "))".repeat(20000)
         ),
-        // 40 waiting outside a substitution and 40 in it: past the limit on all at once.
+        // 40 waiting outside a substitution and 40 in it: past the limit on all at once. The
+        // same in a backtick's text, in a here-document's text with 40 after it, and in zsh's
+        // reading on from a place in a substitution.
         format!(
             "cat{} $(cat{}\n{})\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        format!(
+            "cat{} `cat{}\n{}`\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        format!(
+            "cat <<C{}\n$(cat{}\n{})\nC\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        format!(
+            "cat{} $({{ cat <<E}}\nE\ncat{}\n{}E}}\n}})\n{}",
             " <<A".repeat(40),
             " <<B".repeat(40),
             "B\n".repeat(40),
@@ -1212,6 +1235,36 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         format!("cat <<EOF\n{}\nEOF", "\\\\\\\n".repeat(20000)),
         // 20,000 substitutions over two lines each, a here-document waiting past each.
         format!("cat <<EOF; {}true\nEOF", "x=$(echo a\n); ".repeat(20000)),
+        // 10 here-documents waiting outside and 10 in, as in the four refused above: in all
+        // under the limit.
+        format!(
+            "cat{} $(cat{}\n{})\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
+        format!(
+            "cat{} `cat{}\n{}`\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
+        format!(
+            "cat <<C{}\n$(cat{}\n{})\nC\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
+        format!(
+            "cat{} $({{ cat <<E}}\nE\ncat{}\n{}E}}\n}})\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
     ] {
         quickly(&line, passes);
     }
