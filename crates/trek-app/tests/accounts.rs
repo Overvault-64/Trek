@@ -388,6 +388,54 @@ fn each_account_has_its_own_meters_and_they_outlast_a_restart() {
 }
 
 #[test]
+fn the_context_card_reads_the_chosen_account_before_the_next_message() {
+    run(async |cx| {
+        let trek = open(cx);
+        let work = add(&trek, cx, &mock(), "Work");
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let reads = Rc::new(std::cell::Cell::new(0));
+        let fetch: AccountFetch = Rc::new({
+            let reads = reads.clone();
+            move |account, _| {
+                assert_eq!(account.label, "Work");
+                reads.set(reads.get() + 1);
+                let (tx, rx) = async_channel::bounded(1);
+                tx.try_send(Ok(signed_in(30., None))).unwrap();
+                rx
+            }
+        });
+        trek.update(cx, |ws, cx| {
+            ws.accounts.fetch = Some(fetch);
+            let live = ws.live.entry(id.clone()).or_default();
+            live.context = Some((100_000, 200_000));
+            live.revision += 1;
+            let mut prefs = ws.chosen_prefs_in(&Scope::Main);
+            prefs.account = Some(work);
+            ws.choose_prefs_in(&Scope::Main, prefs, cx);
+        });
+        assert_eq!(reads.get(), 1);
+        assert_eq!(account_of(&trek, cx, &id), None, "switch still pending");
+        cx.run_until_parked();
+        trek.update(cx, |ws, cx| {
+            // Past the cache lifetime, a plan toggle still needs no usage read.
+            let later = ws.now() + 60_000;
+            ws.clock = trek_app::workspace::Clock::new(move || later);
+            let mut prefs = ws.chosen_prefs_in(&Scope::Main);
+            prefs.plan = !prefs.plan;
+            ws.choose_prefs_in(&Scope::Main, prefs, cx);
+        });
+        assert_eq!(reads.get(), 1);
+        trek.render(cx);
+        trek.click(cx, "context-ring");
+        cx.run_until_parked();
+        trek.render(cx);
+        assert_eq!(reads.get(), 2, "opening the card refreshes Work");
+        assert!(trek.visible(cx, "context-limit-session"));
+    });
+}
+
+#[test]
 fn an_account_not_signed_in_says_so_on_the_usage_card() {
     run(async |cx| {
         let trek = open(cx);

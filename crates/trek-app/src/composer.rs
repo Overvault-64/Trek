@@ -1421,17 +1421,9 @@ impl Composer {
             if before.is_some_and(|before| used.is_some_and(|used| used > before)) {
                 self.compact = crate::context_popover::Compact::Idle;
             }
-            // The plan's limits, read without asking the agent anything, so the card has
-            // them even when the Usage card doesn't show this agent.
-            let agent = self
-                .workspace
-                .read(cx)
-                .thread_in(&self.scope)
-                .map(|t| t.agent.clone());
-            if let Some(agent) = agent {
-                self.workspace
-                    .update(cx, |ws, cx| ws.read_usage_for(agent, cx));
-            }
+            self.workspace.update(cx, |ws, cx| {
+                ws.read_chosen_usage(&ws.chosen_prefs_in(&self.scope), cx);
+            });
         }
         cx.notify();
     }
