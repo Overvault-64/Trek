@@ -9,8 +9,10 @@ tool:browser`:
 It keeps a few passwords as a save in the Browser does (`control browser passwords-add`; every
 password made now, at random, and never one of the user's), then on pages it serves on
 http://localhost: fills a saved password through the toolbar's key and the bar, saves a new one
-after a sign-in (one step and two), checks that a frame from another origin gets nothing, and has
-an agent fill one by reference (`browser_fill_secret`) after the user's card.
+after a sign-in (one step and two), saves and fills a sign-in in a frame from another origin under
+that origin (none of the page's passwords offered there, nothing the page around it can read) and
+one in shadow roots, and has an agent fill one by reference (`browser_fill_secret`) after the
+user's card.
 Ends with "Browser passwords: all N checks passed." or the ones that failed (exit 1).
 
 The isolated app's authenticator is the stand-in: `control browser passkey-uv allow|deny` stands
@@ -167,20 +169,133 @@ def run():
           b and "kai@example.test" in (b.get("headline") or ""), b)
     control("password", "no")
 
-    # 6. A frame from another origin: no offer, no fields seen.
-    load(f"{SITE}/passwords.html?frame={OTHER}")
-    time.sleep(2)
-    t = front_tab() or {}
-    check("a password field in another origin's frame is not seen", not t.get("password_field"), t)
-    check("…and nothing is offered", not (t.get("offers") or []), t)
+    # 6. A frame from another origin (as Apple's sign-in sits inside App Store Connect), and a
+    # sign-in built of web components (as Reddit's is).
+    frames()
+    shadow()
 
     # 7. Another origin of the same host is not this one.
     load(f"{OTHER}/passwords.html")
     t = wait("fields", lambda: (lambda t: t if t and t.get("password_field") else None)(front_tab()))
-    check("passwords for localhost aren't offered on 127.0.0.1", t and not t.get("offers"), t)
+    check("passwords for localhost aren't offered on 127.0.0.1 (only the one the frame saved for it)",
+          t and all(o["username"] == "zoe@example.test" for o in t.get("offers") or []), t)
 
     # 8. An agent on a page Trek filled: its outline shows dots, its script asks the user.
     agent(ada)
+
+
+def frame_of(t, origin):
+    return next((f for f in (t or {}).get("frames") or [] if f.get("origin") == origin), None)
+
+
+def sha256(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def frames():
+    """A frame from another origin, styled as the page's own sign-in: it gets none of the page's
+    passwords, what the user sends there is saved under the frame's origin, and a fill goes into
+    that frame's document alone, which the page around it can't read."""
+    zoe = fake_password()
+    url = f"{SITE}/passwords.html?frame={OTHER}&u=zoe@example.test&p={zoe}"
+    load(url)
+    t = wait("the frame's fields", lambda: (lambda f: f if f and f.get("password_field") else None)(frame_of(front_tab(), OTHER)))
+    check("a sign-in in a frame from another origin is seen, as the frame's own", t, front_tab())
+    t = front_tab() or {}
+    check("…and offered none of the page's passwords (a look-alike gets nothing)",
+          not (frame_of(t, OTHER) or {}).get("offers") and not t.get("offered") and not t.get("offers"), t)
+    check("the page around it has no field of its own", not t.get("password_field"), t)
+    # The user signs in inside the frame: a click of their own on its button.
+    at = wait("the frame's button", lambda: js("window.__atFrame()"))
+    control("click-page", str(at[0]), str(at[1]))
+    b = bar("save")
+    check("signing in inside the frame offers to save it, naming the frame's site and the page",
+          b and b.get("origin") == OTHER and b.get("within") == SITE
+          and "zoe@example.test" in (b.get("headline") or "")
+          and f"{OTHER} in a frame on {SITE}" in (b.get("headline") or ""), b)
+    control("password", "yes")
+    saved = wait("saved", lambda: next((e for e in pw_state().get("list") or [] if e["username"] == "zoe@example.test"), None))
+    check("…and Save keeps it under the frame's origin, not the page's", saved and saved.get("origin") == OTHER, saved)
+
+    # Back on that page: the key fills the frame, after Touch ID.
+    load(f"{SITE}/passwords.html?frame={OTHER}")
+    o = wait("the frame's offer", lambda: (front_tab() or {}).get("offered"))
+    check("the key offers the frame's own password, for the frame's origin on this page",
+          o and o.get("origin") == OTHER and o.get("within") == SITE and o.get("accounts") == ["zoe@example.test"], o)
+    control("password", "offer")
+    b = bar("fill")
+    check("…and the bar names the frame's site and the page it sits on",
+          b and f"{OTHER} in a frame on {SITE}" in (b.get("headline") or "") and "frame from" in (b.get("note") or ""), b)
+    control("password", "yes 0")
+    held = wait("filled", lambda: (lambda h: h if h and h.get("len") else None)(js("window.__frameHolds()")), 30)
+    check("Touch ID, then the frame holds the saved password and account",
+          held and held.get("digest") == sha256(zoe) and held.get("user") == "zoe@example.test", held)
+    check("…and Trek counts the page around it as filled", (front_tab() or {}).get("filled") is True, front_tab())
+    # The page around it tries to read it.
+    reach = js("(() => { try { return 'read: ' + frames[0].document.querySelector('input[type=password]').value; } catch (e) { return 'blocked: ' + e.name; } })()")
+    check("the page around the frame can't read what Trek filled there", reach == "blocked: SecurityError", reach)
+    heard = json.dumps(js("window.__heard"))
+    check("…and nothing it heard from the frame holds it", zoe not in heard and zoe not in json.dumps(state()), "")
+
+    # A fill offered to one document of the frame doesn't land in the next one there.
+    load(f"{SITE}/passwords.html?frame={OTHER}")
+    wait("the frame's offer", lambda: (front_tab() or {}).get("offered"))
+    control("password", "offer")
+    bar("fill")
+    js("(() => { window.__heard = []; const f = document.getElementById('inner'); f.src = f.src + '&again'; return true; })()")
+    wait("the new document", lambda: js("window.__frameHolds()"), 20)
+    time.sleep(1)
+    b = pw_state().get("bar")
+    if b and b.get("kind") == "fill":
+        control("password", "yes 0")
+        time.sleep(3)
+    held = js("window.__frameHolds()") or {}
+    check("a frame that went to another document since the offer gets nothing", held.get("len") == 0, held)
+
+    # A page with a sign-in of its own beside the frame: the key offers the page's first, and its
+    # fill goes into the page alone.
+    load(f"{SITE}/passwords.html?frame={OTHER}&keep")
+    o = wait("the page's offer", lambda: (front_tab() or {}).get("offered"))
+    check("with a sign-in of its own, the page's passwords are offered first", o and o.get("origin") == SITE
+          and o.get("within") is None and "zoe@example.test" not in (o.get("accounts") or []), o)
+    control("password", "offer")
+    bar("fill")
+    control("password", "yes 0")
+    wait("filled", lambda: js("document.getElementById('password').value"), 30)
+    time.sleep(1)
+    held = js("window.__frameHolds()") or {}
+    check("…and its fill goes into the page, never the frame beside it", held.get("len") == 0, held)
+
+
+def shadow():
+    """A sign-in whose fields and button sit in open shadow roots: seen, filled and saved. In
+    closed ones it's the page's alone."""
+    load(f"{SITE}/passwords_shadow.html")
+    t = wait("fields", lambda: (lambda t: t if t and t.get("password_field") else None)(front_tab()))
+    check("a sign-in in open shadow roots is seen", t and t.get("password_field") and t.get("username_field"), t)
+    check("…and offered this origin's passwords", t and len(t.get("offers") or []) >= 2, t)
+    control("password", "offer")
+    bar("fill")
+    names = (pw_state().get("bar") or {}).get("yes") or []
+    control("password", f"yes {next((i for i, n in enumerate(names) if n.startswith('grace@')), 0)}")
+    wait("filled", lambda: js("window.__value('pw-host')"), 30)
+    check("Touch ID, then the fields in the shadow roots hold the account and password, as the form sends them",
+          js("window.__value('email-host')") == "grace@example.test"
+          and js("window.__formValue('username')") == "grace@example.test"
+          and (js("String(window.__formValue('password') || '').length") or 0) > 6, "")
+    load(f"{SITE}/passwords_shadow.html?again")
+    wait("fields", lambda: (front_tab() or {}).get("password_field"))
+    js("window.__set('email-host', 'yui@example.test') && window.__set('pw-host', %s)" % json.dumps(fake_password()))
+    click("go")
+    b = bar("save")
+    check("a click on the Log In button inside a shadow root offers to save",
+          b and "yui@example.test" in (b.get("headline") or "") and b.get("within") is None, b)
+    control("password", "no")
+    load(f"{SITE}/passwords_shadow.html?closed")
+    time.sleep(2)
+    t = front_tab() or {}
+    check("a sign-in in closed shadow roots is the page's alone: nothing is seen", not t.get("password_field"), t)
 
 
 def items(query, *args):

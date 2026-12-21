@@ -18,8 +18,12 @@
 //!   Such an offer names the origin the password was saved for, so the user sees it is a
 //!   neighbour's.
 //! - **Never** from https to http (a password saved on a secure page doesn't go to an
-//!   insecure one of the same name), never for an IP address or `localhost` except on its
-//!   exact origin, and never into a frame: the Browser fills the top page only.
+//!   insecure one of the same name), and never for an IP address or `localhost` except on its
+//!   exact origin.
+//!
+//! A sign-in in a frame (Apple's inside App Store Connect) is the frame's own origin's: the
+//! Browser saves it under that origin and asks this rule with the frame's origin, never the
+//! page's around it.
 
 use crate::rp::{Origin, site};
 use crate::text;
@@ -115,6 +119,21 @@ impl Entry {
 pub enum Fill {
     Exact,
     SameSite,
+}
+
+/// The entries of `saved` that may be offered on a page at `page` (`fills`): the exact origin's
+/// first, then the same site's, each by when it was last used.
+pub fn offered(saved: &[Entry], page: &str) -> Vec<(Entry, Fill)> {
+    let mut found: Vec<(Entry, Fill)> = saved
+        .iter()
+        .filter_map(|e| fills(&e.origin, page).map(|f| (e.clone(), f)))
+        .collect();
+    found.sort_by(|(a, fa), (b, fb)| {
+        fa.cmp(fb)
+            .then(b.last_used.cmp(&a.last_used))
+            .then(a.username.cmp(&b.username))
+    });
+    found
 }
 
 /// Whether a password saved for `saved` may be offered on a page at `page` (both origins), and
@@ -351,18 +370,13 @@ impl Vault {
     /// The passwords that may be offered on a page at `page_origin`: the exact origin's first,
     /// then the same site's (`fills`), each by when it was last used.
     pub fn for_page(&self, page_origin: &str) -> Result<Vec<(Entry, Fill)>, VaultError> {
-        let mut found: Vec<(Entry, Fill)> = self
-            .read()?
-            .logins
-            .iter()
-            .filter_map(|l| fills(&l.origin, page_origin).map(|f| (Entry::of(l), f)))
-            .collect();
-        found.sort_by(|(a, fa), (b, fb)| {
-            fa.cmp(fb)
-                .then(b.last_used.cmp(&a.last_used))
-                .then(a.username.cmp(&b.username))
-        });
-        Ok(found)
+        Ok(self.for_pages(&[page_origin])?.pop().unwrap_or_default())
+    }
+
+    /// `for_page` for each of `pages` (a page and the frames in it), from one reading.
+    pub fn for_pages(&self, pages: &[&str]) -> Result<Vec<Vec<(Entry, Fill)>>, VaultError> {
+        let all: Vec<Entry> = self.read()?.logins.iter().map(Entry::of).collect();
+        Ok(pages.iter().map(|page| offered(&all, page)).collect())
     }
 
     /// The password of entry `id`, for filling it, showing it or copying it: the caller has

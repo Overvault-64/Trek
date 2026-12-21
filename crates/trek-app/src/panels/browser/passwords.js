@@ -1,7 +1,8 @@
 // Saved passwords in Trek's Browser (macOS): this script runs in a content world of Trek's own
 // (`TrekPasswords`), so the page's scripts can't see it, call it, or replace what it uses. The
-// page's DOM is shared; nothing else is. It is in every frame, and in a frame it only waits to be
-// called for an agent's fill there (`__trekFillRef`): it reads nothing and tells Trek nothing.
+// page's DOM is shared; nothing else is. It runs in every frame. It reads the document it is in,
+// and the open shadow roots in it (a sign-in built of web components keeps its fields there); a
+// closed shadow root is the page's alone.
 //
 // It tells Trek three things, as text, through the one handler that exists in this world
 // (`trekPasswords`; WebKit says which frame and origin each message came from, so nothing here
@@ -11,6 +12,10 @@
 //   {kind: "username", username}           a sign-in's first step, the account without the
 //                                          password (it is remembered for the next step)
 //   {kind: "submitted", username, password} the user sent a password: Trek may offer to save it
+// A frame adds `frame`, its document's own key (made here, so a frame that went to another
+// document since has another), and says `{kind: "gone"}` as its document goes. A frame says
+// nothing until it has a sign-in's field (most frames are adverts), nothing while it is too small
+// to hold a sign-in, and nothing at all with the user's setting off.
 // A submission counts only from the user's own input (a trusted click or Enter, or a submit while
 // the page has the user's activation), never from an event the page's script made up: WebKit
 // marks the submit a script's `button.click()` or `requestSubmit()` causes as trusted, so a submit
@@ -18,7 +23,8 @@
 //
 // It fills only when Trek calls it in this world: `__trekFill` after the user picked an account on
 // Trek's own bar and Touch ID confirmed it, `__trekFillRef` after they allowed an agent's
-// `browser_fill_secret`. Never by itself, and only while the page is still at the origin Trek named.
+// `browser_fill_secret`. Never by itself, only while the document is still the one Trek named
+// (the page itself, or the frame with that key) at the origin Trek named.
 //
 // With the user's setting off (`__trekKeep` is false) it is here for an agent's fills alone: what
 // the user types and sends is never read.
@@ -30,15 +36,23 @@
   const born = Date.now();
   const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.trekPasswords;
   if (!handler) return;
-  // Only the page itself offers, saves and reports; a frame fills when Trek names it.
   const top = window.top === window;
-  const post = (m) => { if (!top) return; try { handler.postMessage(JSON.stringify(m)); } catch (_) {} };
+  // A frame's document's own key: Trek names it when it fills this frame.
+  const key = top ? '' : Array.from(crypto.getRandomValues(new Uint32Array(4)),
+    (n) => n.toString(16).padStart(8, '0')).join('');
+  const post = (m) => {
+    if (!top) m.frame = key;
+    try { handler.postMessage(JSON.stringify(m)); } catch (_) {}
+  };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.
   const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   // A page of the site itself: a `blob:` page a script made has the site's origin too, and is
-  // whatever that script wrote.
-  const web = /^https?:$/.test(location.protocol);
+  // whatever that script wrote; a sandboxed document has an origin all its own, not its
+  // address's.
+  const web = /^https?:$/.test(location.protocol) && self.origin === location.origin;
   const USER_HINT = /user|login|email|e-mail|account|identifier|phone/i;
+  // A frame too small to hold a sign-in the user could see and type in is offered nothing.
+  const roomy = () => top || (innerWidth >= 120 && innerHeight >= 60);
 
   function visible(el) {
     if (!el || el.disabled || el.readOnly) return false;
@@ -47,8 +61,56 @@
     const s = getComputedStyle(el);
     return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05;
   }
-  const passwordFields = () =>
-    web ? [...document.querySelectorAll('input[type=password]')].filter(visible) : [];
+  // The open shadow roots met here: each one's changes and its form's submit are heard too.
+  const roots = new Set();
+  // What was added to the page since the last look, to look through for shadow roots.
+  let added = [];
+  let lookedAll = -Infinity;
+  // Meet each open shadow root in `node` (an element, a document or a shadow root) not met yet.
+  function discover(node) {
+    const at = (el) => {
+      const inner = el.shadowRoot;
+      if (inner && !roots.has(inner)) { heard(inner); discover(inner); }
+    };
+    if (node.nodeType === 1) at(node);
+    for (const el of node.querySelectorAll('*')) at(el);
+  }
+  // Meet the shadow roots in what was added since, and every two seconds look through all of
+  // the page (a component can attach one with no change an observer hears).
+  function look() {
+    const now = Date.now();
+    if (now - lookedAll > 2000) { lookedAll = now; added = []; discover(document); return; }
+    const some = added;
+    added = [];
+    for (const n of some) if (n.isConnected) discover(n);
+  }
+  // Each element matching `sel` in `scope` (a document, a shadow root or a form) and in the open
+  // shadow roots within it, in the order they stand on the page: a shadow root's where its host
+  // is. The browser's own search in each, so a large page costs little.
+  function deep(scope, sel) {
+    look();
+    return within(scope, sel);
+  }
+  function within(scope, sel) {
+    const tree = scope.getRootNode();
+    const hosts = new Map();
+    for (const r of roots) {
+      if (!r.host.isConnected) { roots.delete(r); continue; }
+      if (r.host.getRootNode() === tree && (scope === tree || scope.contains(r.host))) hosts.set(r.host, r);
+    }
+    const found = [...scope.querySelectorAll(sel)];
+    if (!hosts.size) return found;
+    const matched = new Set(found);
+    const out = [];
+    const order = [...new Set([...found, ...hosts.keys()])]
+      .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+    for (const el of order) {
+      if (matched.has(el)) out.push(el);
+      if (hosts.has(el)) out.push(...within(hosts.get(el), sel));
+    }
+    return out;
+  }
+  const passwordFields = () => (web ? deep(document, 'input[type=password]').filter(visible) : []);
   function isUserField(el) {
     if (!el || el.tagName !== 'INPUT') return false;
     const t = (el.type || 'text').toLowerCase();
@@ -59,10 +121,10 @@
     return USER_HINT.test(`${el.name} ${el.id} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`);
   }
   // The user-name field that goes with password field `pw`: the last visible one before it in
-  // its form (or the document, for a page without forms).
+  // its form (or the document, for a page without forms, or a field in a shadow root).
   function userFieldFor(pw) {
     const scope = (pw && pw.form) || document;
-    const inputs = [...scope.querySelectorAll('input')].filter(visible);
+    const inputs = deep(scope, 'input').filter(visible);
     const at = pw ? inputs.indexOf(pw) : inputs.length;
     const before = inputs.slice(0, at < 0 ? inputs.length : at).reverse();
     return before.find(isUserField) || before.find((el) =>
@@ -70,7 +132,7 @@
   }
   function loneUserField() {
     if (!web) return null;
-    return [...document.querySelectorAll('input')].filter(visible).find(isUserField) || null;
+    return deep(document, 'input').filter(visible).find(isUserField) || null;
   }
 
   // What this document has been through, kept in this world (so a page the back/forward cache
@@ -85,20 +147,35 @@
   globalThis.__trekHolds = () => (filledHere ? 'filled' : 'ok');
   let said = '';
   function report() {
-    if (!top) return;
-    const pw = passwordFields();
-    const user = pw.length ? userFieldFor(pw[0]) : loneUserField();
+    // A frame tells Trek of a sign-in only for the user's own saving and filling.
+    if (!top && !keep) return;
+    const pw = roomy() ? passwordFields() : [];
+    const user = !roomy() ? null : pw.length ? userFieldFor(pw[0]) : loneUserField();
     const now = JSON.stringify({ kind: 'fields', password: pw.length > 0, username: !!user, scripted, filled: filledHere, born });
-    if (now !== said) { said = now; post(JSON.parse(now)); }
+    if (now === said) return;
+    // Most frames are adverts: one says nothing until it has a sign-in's field.
+    if (!top && !said && !pw.length && !user) return;
+    said = now;
+    post(JSON.parse(now));
   }
   let timer = 0;
   const soon = () => { clearTimeout(timer); timer = setTimeout(report, 250); };
-  if (top) {
-    new MutationObserver(soon).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] });
+  const observer = new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) added.push(n);
+    // A page that changed wholesale is looked through whole.
+    if (added.length > 2000) { added = []; lookedAll = -Infinity; }
+    soon();
+  });
+  const watching = { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden'] };
+  if (top || keep) {
+    observer.observe(document, watching);
     addEventListener('DOMContentLoaded', report);
     addEventListener('load', report);
     addEventListener('pageshow', () => { said = ''; report(); });
+    if (!top) addEventListener('resize', soon);
   }
+  // A frame's document that's going for good takes its fields with it.
+  addEventListener('pagehide', (e) => { if (!top && said && !e.persisted) { said = ''; post({ kind: 'gone' }); } });
 
   // What the user sent. Once per value: a click on Sign In and the submit it causes are one.
   let sent = '';
@@ -110,7 +187,7 @@
     ? navigator.userActivation.isActive
     : Date.now() - gesture < 5000);
   function capture(e) {
-    if (!top || !keep || !e.isTrusted) return;
+    if (!keep || !e.isTrusted || !roomy()) return;
     if (e.type === 'submit' && !activated()) return;
     const pw = passwordFields().find((f) => f.value);
     if (pw) {
@@ -128,24 +205,55 @@
     const user = loneUserField();
     if (user && user.value && !given.has(user.value)) post({ kind: 'username', username: user.value.slice(0, 4096) });
   }
+  // A shadow root's changes don't reach the document's observer, nor its form's submit the
+  // document: each root is listened to as well.
+  function heard(root) {
+    roots.add(root);
+    if (!(top || keep)) return;
+    observer.observe(root, watching);
+    root.addEventListener('submit', capture, true);
+  }
   document.addEventListener('submit', capture, true);
+  // What the user's click or key landed on, inside an open shadow root too: the document hears
+  // the shadow root's host as the event's target.
+  const struck = (e) => (e.composedPath()[0] || e.target);
   document.addEventListener('click', (e) => {
-    const b = e.target instanceof Element && e.target.closest('button, input[type=submit], input[type=image], [role=button]');
+    const b = e.composedPath().find((n) => n instanceof Element
+      && n.matches('button, input[type=submit], input[type=image], [role=button]'));
     if (b && !(b.type && ['button', 'reset'].includes(b.type) && b.tagName === 'INPUT')) capture(e);
   }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) capture(e);
+    if (e.key === 'Enter' && struck(e) instanceof HTMLInputElement) capture(e);
+  }, true);
+  // A field the user goes to in a shadow root no look has met yet.
+  document.addEventListener('focusin', (e) => {
+    if (!e.isTrusted) return;
+    let met = false;
+    for (const n of e.composedPath()) {
+      if (n.nodeType === 11 && n.host && !roots.has(n)) { heard(n); discover(n); met = true; }
+    }
+    if (met && (top || keep)) soon();
   }, true);
 
   function put(el, value) {
     el.focus();
     valueSetter.call(el, value);
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText', data: value }));
+    // As typing has it: `input` crosses a shadow root's edge, `change` doesn't.
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: value }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  // Fill the account Trek's user picked: `expected` is the origin Trek offered it for.
-  globalThis.__trekFill = (expected, username, password) => {
-    if (!web || location.origin !== expected || window.top !== window) return 'moved';
+  // Whether this document is the one Trek names: the page itself (`frame` empty), or the frame
+  // whose key `frame` is; and at `expected`, Trek's origin for it.
+  const named_here = (expected, frame) => {
+    const inFrame = window.top !== window;
+    return web && location.origin === expected && self.origin === expected && inFrame !== top
+      && (inFrame ? !!frame && frame === key : !frame);
+  };
+  // Fill the account Trek's user picked: `expected` is the origin Trek offered it for, `frame`
+  // the key of the frame it is for ("" for the page itself).
+  globalThis.__trekFill = (expected, username, password, frame) => {
+    // A frame made too small to see since takes nothing either.
+    if (!named_here(expected, frame || '') || !roomy()) return 'moved';
     if (scripted) return 'scripted';
     const pw = passwordFields()[0] || null;
     const user = pw ? userFieldFor(pw) : loneUserField();
